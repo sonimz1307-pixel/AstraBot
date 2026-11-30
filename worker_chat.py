@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 
 from ai_chat import openai_chat_answer
+from kie_gpt_chat import KIE_GPT_MODEL, KIE_GPT_TITLE, kie_gpt_chat_answer, kie_gpt_image_url
 from chat_file_text import extract_file_text
 from chat_attachment_storage import (
     CHAT_ATTACHMENTS_BUCKET,
@@ -24,6 +25,7 @@ from chat_job_store import set_chat_job_status
 from chat_memory_redis import (
     AI_CHAT_HISTORY_MAX,
     add_tg_chat_turn,
+    get_tg_chat_memory,
     maybe_summarize_tg_chat_memory,
 )
 from kie_claude_chat import (
@@ -106,7 +108,8 @@ def _job_kind(job: Dict[str, Any]) -> str:
 
 def _job_model_key(job: Dict[str, Any]) -> str:
     model_key = str(job.get("model_key") or "").strip().lower()
-    if model_key in {"openai", "chatgpt", "gpt"}:
+    model_id = str(job.get("model") or job.get("model_actual") or "").lower()
+    if model_key in {"openai", "chatgpt", "gpt"} or (not model_key and model_id.startswith("gpt-")):
         return "openai"
     if model_key in {"fable", "claude_fable", "claude-fable", "claude-fable-5"}:
         return "claude_fable"
@@ -380,10 +383,10 @@ async def _refund_paid_chat_job(job: Dict[str, Any], *, stage: str, error: str =
     except Exception as exc:
         print(f"[chat_worker] paid chat refund failed job={job.get('job_id')}: {exc}", flush=True)
 
-async def _prepare_tg_file_context(job: Dict[str, Any], incoming_text: str) -> tuple[str, str, List[bytes]]:
+async def _prepare_tg_file_context(job: Dict[str, Any], incoming_text: str) -> tuple[str, str, List[bytes], str]:
     file_meta = job.get("file") if isinstance(job.get("file"), dict) else None
     if not file_meta:
-        return incoming_text, incoming_text, []
+        return incoming_text, incoming_text, [], ""
 
     user_id = int(job.get("user_id") or 0)
     filename = str(file_meta.get("filename") or "file").strip() or "file"
@@ -418,7 +421,7 @@ async def _prepare_tg_file_context(job: Dict[str, Any], incoming_text: str) -> t
         if storage_ref.get("storage_path"):
             file_context += f"\nStorage: {storage_ref.get('storage_bucket')}/{storage_ref.get('storage_path')}"
         memory_user = user_text + f"\n🖼 Изображение: {filename} ({max(1, round(len(raw) / 1024))} KB)"
-        return f"{user_text}\n\n{file_context}", memory_user, [raw]
+        return f"{user_text}\n\n{file_context}", memory_user, [raw], str(storage_ref.get("storage_url") or "")
 
     kind, extracted, notice = extract_file_text(raw, filename, mime_type)
     extracted = (extracted or "")[:AI_CHAT_FILE_TEXT_MAX_CHARS]
@@ -435,7 +438,7 @@ async def _prepare_tg_file_context(job: Dict[str, Any], incoming_text: str) -> t
         file_context += "\n\nТекст из файла извлечь не удалось. Ответь пользователю честно и попроси прислать текстовый/PDF/DOCX файл, если нужен анализ содержимого."
 
     memory_user = user_text + f"\n📎 Файл: {filename} ({kind}, {max(1, round(len(raw) / 1024))} KB)"
-    return f"{user_text}\n\n{file_context}", memory_user, []
+    return f"{user_text}\n\n{file_context}", memory_user, [], ""
 
 
 async def process_tg_ai_chat_job(job: Dict[str, Any]) -> None:
@@ -444,8 +447,9 @@ async def process_tg_ai_chat_job(job: Dict[str, Any]) -> None:
     status_message_id = int(job.get("status_message_id") or 0) or None
     reply_markup = job.get("reply_markup") if isinstance(job.get("reply_markup"), dict) else None
     incoming_text = str(job.get("text") or "").strip()
-    system_prompt = str(job.get("system_prompt") or DEFAULT_TG_SYSTEM_PROMPT).strip() or DEFAULT_TG_SYSTEM_PROMPT
     model_key = _job_model_key(job)
+    default_prompt = f"Ты {KIE_GPT_TITLE}, помощник в Telegram." if model_key == "openai" else DEFAULT_TG_SYSTEM_PROMPT
+    system_prompt = str(job.get("system_prompt") or "").strip() or default_prompt
 
     if not chat_id or not user_id:
         print(f"[chat_worker] bad tg job={job.get('job_id')}: missing chat_id/user_id", flush=True)
@@ -455,21 +459,24 @@ async def process_tg_ai_chat_job(job: Dict[str, Any]) -> None:
     typing_task = asyncio.create_task(_typing_heartbeat(chat_id, stop))
     try:
         async with _redis_lock(f"tgchat:{chat_id}:{user_id}"):
-            user_payload, memory_user, image_bytes_list = await _prepare_tg_file_context(job, incoming_text)
-            memory = await maybe_summarize_tg_chat_memory(chat_id, user_id)
+            user_payload, memory_user, image_bytes_list, storage_url = await _prepare_tg_file_context(job, incoming_text)
+            if model_key == "openai":
+                memory = await get_tg_chat_memory(chat_id, user_id)
+            else:
+                memory = await maybe_summarize_tg_chat_memory(chat_id, user_id)
             history = (memory.get("hist") or [])[-AI_CHAT_HISTORY_MAX:]
             summary = str(memory.get("summary") or "")
 
             model_actual = str(job.get("model") or "").strip()
             if model_key == "openai":
-                answer = await openai_chat_answer(
+                model_actual = KIE_GPT_MODEL
+                image_urls = [await kie_gpt_image_url(raw, storage_url) for raw in image_bytes_list]
+                answer = await kie_gpt_chat_answer(
                     user_text=user_payload,
                     system_prompt=system_prompt,
                     history=history,
-                    temperature=0.4,
                     max_tokens=1500,
-                    model=model_actual or str(os.getenv("OPENAI_CHAT_MODEL", "gpt-4o-mini") or "gpt-4o-mini"),
-                    image_bytes_list=image_bytes_list or None,
+                    image_urls=image_urls,
                 )
             else:
                 model_actual = normalize_kie_claude_model(model_actual) or KIE_CLAUDE_MODEL_ID
@@ -508,7 +515,7 @@ async def process_tg_ai_chat_job(job: Dict[str, Any]) -> None:
                 "text_length": len(incoming_text or ""),
             },
         )
-        print(f"[chat_worker] completed tg job={job.get('job_id')} model={model_key}", flush=True)
+        print(f"[chat_worker] completed tg job={job.get('job_id')} model={model_actual}", flush=True)
     except Exception as exc:
         await _refund_paid_chat_job(job, stage="tg_worker_exception", error=str(exc))
         await tg_delete_message(chat_id, status_message_id)
@@ -563,6 +570,31 @@ async def _load_image_bytes_from_storage_refs(items: Any) -> List[bytes]:
     return out
 
 
+async def _workspace_gpt_image_urls(job: Dict[str, Any]) -> List[str]:
+    refs = job.get("image_storage_refs") or []
+    if not refs:
+        encoded = (job.get("image_bytes_b64") or [])[:4]
+        images = _decode_image_bytes_list(encoded)
+        if len(images) != len(encoded):
+            raise RuntimeError("Не удалось прочитать изображение. Прикрепите его ещё раз.")
+        return [await kie_gpt_image_url(raw) for raw in images]
+
+    urls = []
+    for ref in refs[:4]:
+        path = ref.get("storage_path") or ""
+        url = ref.get("storage_url") or ""
+        if path:
+            bucket = ref.get("storage_bucket") or CHAT_ATTACHMENTS_BUCKET
+            # An older job may have waited longer than its original signed URL.
+            url = await create_signed_url(bucket, path) or url
+            if not url.startswith("https://"):
+                url = await kie_gpt_image_url(await download_chat_attachment_bytes(bucket, path))
+        if not url.startswith("https://"):
+            raise RuntimeError("Не удалось получить изображение. Прикрепите его ещё раз.")
+        urls.append(url)
+    return urls
+
+
 async def process_workspace_ai_chat_job(job: Dict[str, Any]) -> None:
     job_id = str(job.get("job_id") or "").strip()
     if not job_id:
@@ -579,11 +611,23 @@ async def process_workspace_ai_chat_job(job: Dict[str, Any]) -> None:
         max_tokens = int(job.get("max_tokens") or 900)
         temperature = float(job.get("temperature") or 0.6)
         attachments = job.get("attachments") if isinstance(job.get("attachments"), list) else []
-        image_bytes_list = await _load_image_bytes_from_storage_refs(job.get("image_storage_refs"))
-        if not image_bytes_list:
-            image_bytes_list = _decode_image_bytes_list(job.get("image_bytes_b64"))
+        gpt_chat = mode == "chat" and not is_kie_claude_model(model_actual)
+        if not gpt_chat:
+            image_bytes_list = await _load_image_bytes_from_storage_refs(job.get("image_storage_refs"))
+            if not image_bytes_list:
+                image_bytes_list = _decode_image_bytes_list(job.get("image_bytes_b64"))
 
-        if is_kie_claude_model(model_actual) and mode == "chat":
+        if gpt_chat:
+            if model_label and model_label != KIE_GPT_TITLE:
+                # Requests accepted before the deploy may still name the retired model.
+                system_prompt = system_prompt.replace(f"названием модели: {model_label}.", f"названием модели: {KIE_GPT_TITLE}.")
+            model_actual, model_label = KIE_GPT_MODEL, KIE_GPT_TITLE
+            image_urls = await _workspace_gpt_image_urls(job)
+            answer = await kie_gpt_chat_answer(
+                user_text=user_text, system_prompt=system_prompt, history=history,
+                max_tokens=max_tokens, image_urls=image_urls,
+            )
+        elif mode == "chat":
             history_limit = kie_claude_history_messages_for_model(model_actual)
             summary_limit = kie_claude_summary_chars_for_model(model_actual)
             max_tokens = kie_claude_max_tokens_for_model(model_actual)
@@ -636,7 +680,7 @@ async def process_workspace_ai_chat_job(job: Dict[str, Any]) -> None:
                 "kind": "workspace_ai_chat",
                 "workspace_user_id": workspace_uid,
                 "attachments_count": len(attachments or []),
-                "image_refs_count": len(image_bytes_list or []),
+                "image_refs_count": len(image_urls) if gpt_chat else len(image_bytes_list),
                 "is_prompt_builder": bool(is_prompt),
                 "text_length": len(user_text or ""),
             },

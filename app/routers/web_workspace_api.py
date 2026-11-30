@@ -28,6 +28,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ai_chat import openai_chat_answer
+from kie_gpt_chat import KIE_GPT_MODEL, KIE_GPT_TITLE, KieGptChatError, kie_gpt_chat_answer, kie_gpt_image_url
 from chat_file_text import extract_file_text
 from chat_attachment_storage import (
     CHAT_ATTACHMENTS_BUCKET,
@@ -515,7 +516,6 @@ from app.services.video_editor_service import (
 )
 
 router = APIRouter(prefix="/api/workspace", tags=["workspace"])
-OPENAI_CHAT_MODEL = (os.getenv("OPENAI_CHAT_MODEL", "gpt-4o-mini") or "gpt-4o-mini").strip()
 PROMPT_BUILDER_MODEL = (os.getenv("PROMPT_BUILDER_MODEL", "gpt-5.4") or "gpt-5.4").strip()
 _tts_client: ElevenTTS | None = None
 
@@ -827,7 +827,6 @@ def _prepare_seedance_video_file(
     return raw, ext, duration_sec
 
 
-CHAT_MODEL_LABEL_DEFAULT = "gpt-4o-mini"
 PROMPT_MODEL_LABEL = "gpt-5.4"
 MAX_CHAT_ATTACHMENTS = 5
 MAX_CHAT_IMAGE_ATTACHMENTS = 4
@@ -1033,9 +1032,8 @@ def _resolve_workspace_chat_model(requested_model: Any, mode: str) -> Dict[str, 
     claude_model = normalize_kie_claude_model(requested)
     if claude_model:
         return {"label": kie_claude_display_name(claude_model), "actual": claude_model}
-    if requested in {OPENAI_CHAT_MODEL, PROMPT_BUILDER_MODEL}:
-        return {"label": requested, "actual": requested}
-    return {"label": CHAT_MODEL_LABEL_DEFAULT, "actual": OPENAI_CHAT_MODEL}
+    # Cached clients can still request the former GPT names in ordinary chat.
+    return {"label": KIE_GPT_TITLE, "actual": KIE_GPT_MODEL}
 
 
 _PROMPT_KEYWORDS = (
@@ -1135,7 +1133,9 @@ def _guess_attachment_kind(filename: str, content_type: str) -> str:
     return "binary"
 
 
-async def _prepare_workspace_chat_attachments(files: List[UploadFile], *, user_id: Any = None, origin: str = "workspace") -> Dict[str, Any]:
+async def _prepare_workspace_chat_attachments(
+    files: List[UploadFile], *, user_id: Any = None, origin: str = "workspace", gpt_chat: bool = False,
+) -> Dict[str, Any]:
     """Prepare chat attachments without putting raw bytes into Redis.
 
     Raw files are uploaded to Supabase Storage. The async chat worker receives only
@@ -1204,7 +1204,13 @@ async def _prepare_workspace_chat_attachments(files: List[UploadFile], *, user_i
             if len(image_bytes_list) < MAX_CHAT_IMAGE_ATTACHMENTS:
                 # Only for the old synchronous endpoint. Async jobs use image_storage_refs instead.
                 image_bytes_list.append(raw)
-                if item.get("storage_path"):
+                image_url = str(item.get("storage_url") or "")
+                if gpt_chat:
+                    try:
+                        image_url = await kie_gpt_image_url(raw, image_url)
+                    except KieGptChatError as exc:
+                        raise HTTPException(status_code=502, detail=str(exc)) from exc
+                if item.get("storage_path") or image_url:
                     image_storage_refs.append({
                         "name": filename,
                         "kind": kind,
@@ -1212,7 +1218,7 @@ async def _prepare_workspace_chat_attachments(files: List[UploadFile], *, user_i
                         "size_bytes": size_bytes,
                         "storage_bucket": item.get("storage_bucket") or CHAT_ATTACHMENTS_BUCKET,
                         "storage_path": item.get("storage_path") or "",
-                        "storage_url": item.get("storage_url") or "",
+                        "storage_url": image_url,
                     })
                 item["parsed"] = True
             else:
@@ -1268,12 +1274,7 @@ async def _prepare_workspace_chat_attachments(files: List[UploadFile], *, user_i
 
 
 def _chat_models() -> List[str]:
-    out: List[str] = []
-    for m in [OPENAI_CHAT_MODEL, PROMPT_BUILDER_MODEL, *kie_claude_model_ids()]:
-        m = (m or "").strip()
-        if m and m not in out:
-            out.append(m)
-    return out or ["gpt-4o-mini"]
+    return [KIE_GPT_MODEL, *kie_claude_model_ids()]
 
 
 def _get_tts() -> ElevenTTS:
@@ -5163,7 +5164,10 @@ async def _workspace_chat_sync_legacy_body(request: Request, user: Dict[str, Any
     uid = int(user["telegram_user_id"])
     free_limit = None
 
-    prepared_files = await _prepare_workspace_chat_attachments(files, user_id=user.get("telegram_user_id"), origin="workspace-sync") if files else {"items": [], "context": "", "image_bytes_list": [], "image_storage_refs": []}
+    gpt_chat = mode == "chat" and resolved_model["actual"] == KIE_GPT_MODEL
+    prepared_files = await _prepare_workspace_chat_attachments(
+        files, user_id=uid, origin="workspace-sync", gpt_chat=gpt_chat,
+    ) if files else {}
     image_refs = [f"@image{i}" for i in range(1, len(prepared_files.get("image_bytes_list") or []) + 1)]
     audio_count = sum(1 for item in (prepared_files.get("items") or []) if str(item.get("kind") or "") == "audio")
     audio_refs = [f"@audio{i}" for i in range(1, audio_count + 1)]
@@ -5227,6 +5231,15 @@ async def _workspace_chat_sync_legacy_body(request: Request, user: Dict[str, Any
         except Exception as exc:
             _workspace_refund_fable_chat(uid, tokens=charge_tokens, ref_id=charge_ref_id, stage="site_sync_exception", error=str(exc))
             raise
+    elif gpt_chat:
+        try:
+            answer = await kie_gpt_chat_answer(
+                user_text=user_text, system_prompt=system_prompt, history=history,
+                max_tokens=max_tokens,
+                image_urls=[ref["storage_url"] for ref in prepared_files.get("image_storage_refs", [])],
+            )
+        except KieGptChatError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
     else:
         answer = await openai_chat_answer(
             user_text=user_text,
@@ -5284,7 +5297,10 @@ async def workspace_chat_async(request: Request, user: Dict[str, Any] = Depends(
     uid = int(user["telegram_user_id"])
     free_limit = None
 
-    prepared_files = await _prepare_workspace_chat_attachments(files, user_id=user.get("telegram_user_id"), origin="workspace-async") if files else {"items": [], "context": "", "image_bytes_list": [], "image_storage_refs": []}
+    gpt_chat = mode == "chat" and resolved_model["actual"] == KIE_GPT_MODEL
+    prepared_files = await _prepare_workspace_chat_attachments(
+        files, user_id=uid, origin="workspace-async", gpt_chat=gpt_chat,
+    ) if files else {}
     image_refs = [f"@image{i}" for i in range(1, len(prepared_files.get("image_bytes_list") or []) + 1)]
     audio_count = sum(1 for item in (prepared_files.get("items") or []) if str(item.get("kind") or "") == "audio")
     audio_refs = [f"@audio{i}" for i in range(1, audio_count + 1)]

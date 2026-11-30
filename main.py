@@ -42,6 +42,7 @@ from queue_redis import (
 )
 from chat_file_text import extract_file_text
 from chat_memory_redis import reset_tg_chat_memory
+from kie_gpt_chat import KIE_GPT_MODEL, KIE_GPT_TITLE
 from kie_claude_chat import (
     KIE_CLAUDE_DISPLAY_NAME,
     KIE_CLAUDE_HISTORY_MESSAGES,
@@ -2471,7 +2472,6 @@ def _yookassa_enabled() -> bool:
     return any_shop_configured()
 PIAPI_API_KEY = os.getenv("PIAPI_API_KEY", "")
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-OPENAI_CHAT_MODEL = os.getenv("OPENAI_CHAT_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
 OPENAI_TRANSCRIBE_MODEL = os.getenv("OPENAI_TRANSCRIBE_MODEL", "gpt-4o-mini-transcribe").strip() or "gpt-4o-mini-transcribe"
 AI_CHAT_VOICE_ENABLED = os.getenv("AI_CHAT_VOICE_ENABLED", "true").strip().lower() in ("1", "true", "yes", "y", "on")
 try:
@@ -7314,7 +7314,7 @@ def _ai_chat_mode_inline_kb(fable_thinking: bool = False, *, selected_model: Any
         ],
         [
             {"text": f"💬 {KIE_CLAUDE_FABLE_DISPLAY_NAME}", "callback_data": "aichat:model:fable"},
-            {"text": "💬 ChatGPT", "callback_data": "aichat:model:openai"},
+            {"text": f"💬 {KIE_GPT_TITLE}", "callback_data": "aichat:model:openai"},
         ],
     ]
     if _ai_chat_model_key_from_value(selected_model) == "claude_fable":
@@ -7345,7 +7345,7 @@ def _ai_chat_model_key_from_value(value: Any) -> str:
 def _ai_chat_model_title(model: str) -> str:
     key = _ai_chat_model_key_from_value(model)
     if key == "openai":
-        return "ChatGPT"
+        return KIE_GPT_TITLE
     if key == "claude_opus":
         return kie_claude_display_name(KIE_CLAUDE_OPUS_MODEL_ID)
     if key == "claude_fable":
@@ -7360,7 +7360,7 @@ def _ai_chat_model_key(st: Dict[str, Any]) -> str:
 def _ai_chat_model_actual(model_key: str) -> str:
     key = _ai_chat_model_key_from_value(model_key)
     if key == "openai":
-        return OPENAI_CHAT_MODEL
+        return KIE_GPT_MODEL
     if key == "claude_opus":
         return normalize_kie_claude_model(KIE_CLAUDE_OPUS_MODEL_ID) or KIE_CLAUDE_OPUS_MODEL_ID
     if key == "claude_fable":
@@ -7371,7 +7371,7 @@ def _ai_chat_model_actual(model_key: str) -> str:
 def _ai_chat_system_prompt(model_key: str) -> str:
     key = _ai_chat_model_key_from_value(model_key)
     if key == "openai":
-        return DEFAULT_TEXT_SYSTEM_PROMPT
+        return f"Ты {KIE_GPT_TITLE}. {DEFAULT_TEXT_SYSTEM_PROMPT}"
     title = _ai_chat_model_title(key)
     thinking_line = (
         "Углублённое мышление может быть включено отдельной настройкой, но внутренние рассуждения не раскрывай — сразу давай готовый ответ. "
@@ -7470,60 +7470,6 @@ async def _enqueue_tg_ai_chat_job(
         except Exception:
             pass
         return False
-
-
-async def _enqueue_tg_fable_image_chat_or_notify(
-    *,
-    chat_id: int,
-    user_id: int,
-    st: Dict[str, Any],
-    file_id: str,
-    filename: str = "telegram_photo.jpg",
-    mime_type: str = "image/jpeg",
-    size_bytes: int = 0,
-    prompt: str = "",
-) -> bool:
-    """Handle Telegram photo/image-document through Claude Fable when Fable is selected.
-
-    Returns True when the message was handled (queued, rejected for balance, or
-    failed with a user-facing error). Returns False for non-Fable models so the
-    legacy OpenAI vision path can continue unchanged.
-    """
-    model_key = _ai_chat_model_key(st)
-    if not _is_fable_chat_model_key(model_key):
-        return False
-
-    charge_tokens = _tg_fable_chat_cost_tokens(st, has_files=True)
-    charge_ref_id = await _tg_charge_fable_chat_or_notify(chat_id=chat_id, user_id=user_id, st=st, has_files=True)
-    if not charge_ref_id:
-        st["ts"] = _now()
-        return True
-
-    queued = await _enqueue_tg_ai_chat_job(
-        chat_id=chat_id,
-        user_id=user_id,
-        text=(prompt or VISION_DEFAULT_USER_PROMPT),
-        model_key=model_key,
-        file_meta={
-            "filename": filename or "telegram_photo.jpg",
-            "file_id": str(file_id or ""),
-            "mime_type": mime_type or "image/jpeg",
-            "size_bytes": int(size_bytes or 0),
-            "kind": "image",
-        },
-        thinking=_tg_fable_thinking_enabled(st),
-        charge_tokens=charge_tokens,
-        charge_ref_id=charge_ref_id,
-    )
-    if queued:
-        return True
-
-    try:
-        add_tokens(user_id, int(charge_tokens), reason="claude_fable_chat_refund", ref_id=charge_ref_id, meta={"stage": "enqueue_failed", "source": "telegram_photo"})
-    except Exception:
-        pass
-    await tg_send_message(chat_id, "❌ Не удалось поставить Claude Fable 5 в очередь. Проверь REDIS_URL и worker_chat.py.", reply_markup=_main_menu_for(user_id))
-    return True
 
 
 def _ai_prompt_root_inline_kb() -> dict:
@@ -11187,7 +11133,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     st["ai_chat_mode"] = "menu"
                     msg = (
                         "✅ New Chat создан. История очищена.\n\n"
-                        "Выбери модель чата: Claude Sonnet 5, Claude Opus 4.7, Claude Fable 5 или ChatGPT."
+                        f"Выбери модель чата: Claude Sonnet 5, Claude Opus 4.7, Claude Fable 5 или {KIE_GPT_TITLE}."
                     )
                 st["ts"] = _now()
                 await tg_send_message(chat_id, msg, reply_markup=_ai_chat_mode_inline_kb(_tg_fable_thinking_enabled(st), selected_model=model))
@@ -11826,7 +11772,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         if st.get("ai_chat_mode") != "chat":
             await tg_send_message(
                 chat_id,
-                "Голосовое получил, но сначала выбери модель чата: Claude Sonnet 5, Claude Opus 4.7, Claude Fable 5 или ChatGPT.",
+                f"Голосовое получил, но сначала выбери модель чата: Claude Sonnet 5, Claude Opus 4.7, Claude Fable 5 или {KIE_GPT_TITLE}.",
                 reply_markup=_ai_chat_mode_inline_kb(),
             )
             return {"ok": True}
@@ -12062,13 +12008,18 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         return {"ok": True}
 
 
-    # ---------------- Документы в режиме ИИ-чата ----------------
+    # Telegram photos and image documents use the same chat queue as text.
     document = message.get("document") or {}
-    if document and st.get("mode") == "chat":
-        filename = str(document.get("file_name") or "file").strip() or "file"
-        file_id = str(document.get("file_id") or "").strip()
-        mime_type = str(document.get("mime_type") or "application/octet-stream").strip()
-        size_bytes = int(document.get("file_size") or 0)
+    photos = message.get("photo") or []
+    chat_photo = photos[-1] if photos and st.get("ai_chat_mode") == "chat" else None
+    attachment = document or chat_photo
+    if attachment and st.get("mode") == "chat":
+        default_name = "telegram_photo.jpg" if chat_photo else "file"
+        filename = str(attachment.get("file_name") or default_name).strip() or default_name
+        file_id = str(attachment.get("file_id") or "").strip()
+        mime_type = str(attachment.get("mime_type") or ("image/jpeg" if chat_photo else "application/octet-stream")).strip()
+        size_bytes = int(attachment.get("file_size") or 0)
+        is_image = bool(chat_photo) or mime_type.lower().startswith("image/") or filename.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gif"))
 
         if not file_id:
             await tg_send_message(chat_id, "Не смог прочитать file_id файла. Отправь файл ещё раз.", reply_markup=_main_menu_for(user_id))
@@ -12080,7 +12031,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         if st.get("ai_chat_mode") != "chat":
             await tg_send_message(
                 chat_id,
-                "Файл получил, но сначала выбери модель чата: Claude Sonnet 5, Claude Opus 4.7, Claude Fable 5 или ChatGPT.",
+                f"Файл получил, но сначала выбери модель чата: Claude Sonnet 5, Claude Opus 4.7, Claude Fable 5 или {KIE_GPT_TITLE}.",
                 reply_markup=_ai_chat_mode_inline_kb(),
             )
             return {"ok": True}
@@ -12102,13 +12053,14 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         queued = await _enqueue_tg_ai_chat_job(
             chat_id=chat_id,
             user_id=user_id,
-            text=incoming_text or "Проанализируй приложенный файл и дай краткий полезный вывод.",
+            text=incoming_text or (VISION_DEFAULT_USER_PROMPT if is_image else "Проанализируй приложенный файл и дай краткий полезный вывод."),
             model_key=model_key,
             file_meta={
                 "filename": filename,
                 "file_id": file_id,
                 "mime_type": mime_type,
                 "size_bytes": size_bytes,
+                "kind": "image" if is_image else "document",
             },
             thinking=_tg_fable_thinking_enabled(st) if _is_fable_chat_model_key(model_key) else True,
             charge_tokens=charge_tokens,
@@ -13697,7 +13649,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
     if st.get("mode") == "chat" and st.get("ai_chat_mode") == "menu" and incoming_text and not _is_nav_or_menu_text(incoming_text):
         await tg_send_message(
             chat_id,
-            "Сначала выбери модель чата: Claude Sonnet 5, Claude Opus 4.7, Claude Fable 5 или ChatGPT. Либо выбери 🪄 Промт.",
+            f"Сначала выбери модель чата: Claude Sonnet 5, Claude Opus 4.7, Claude Fable 5 или {KIE_GPT_TITLE}. Либо выбери 🪄 Промт.",
             reply_markup=_ai_chat_mode_inline_kb(),
         )
         return {"ok": True}
@@ -16364,27 +16316,12 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
         # CHAT mode
         if st.get("mode") == "chat":
-            if st.get("ai_chat_mode") != "chat":
-                await tg_send_message(
-                    chat_id,
-                    "Фото получил, но сначала выбери модель чата: Claude Sonnet 5, Claude Opus 4.7, Claude Fable 5 или ChatGPT.",
-                    reply_markup=_ai_chat_mode_inline_kb(),
-                )
-                return {"ok": True}
-            if await _enqueue_tg_fable_image_chat_or_notify(
-                chat_id=chat_id,
-                user_id=user_id,
-                st=st,
-                file_id=str(file_id or ""),
-                filename="telegram_photo.jpg",
-                mime_type="image/jpeg",
-                size_bytes=int(largest.get("file_size") or 0),
-                prompt=incoming_text or "",
-            ):
-                return {"ok": True}
-            if not await _tg_consume_free_chat_or_notify(chat_id, user_id):
-                st["ts"] = _now()
-                return {"ok": True}
+            await tg_send_message(
+                chat_id,
+                f"Фото получил, но сначала выбери модель чата: Claude Sonnet 5, Claude Opus 4.7, Claude Fable 5 или {KIE_GPT_TITLE}.",
+                reply_markup=_ai_chat_mode_inline_kb(),
+            )
+            return {"ok": True}
 
         if _is_math_request(incoming_text) or _infer_intent_from_text(incoming_text) == "math":
             prompt = incoming_text if incoming_text else "Реши задачу с картинки. Дай решение по шагам и строку 'Ответ: ...'."
@@ -16395,9 +16332,6 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 temperature=0.3,
                 max_tokens=900,
             )
-            if st.get("mode") == "chat":
-                _ai_hist_add(st, "user", prompt)
-                _ai_hist_add(st, "assistant", answer)
             await tg_send_message(chat_id, answer, reply_markup=_main_menu_for(user_id))
             return {"ok": True}
             await tg_send_message(chat_id, "Фото получил. Анализирую...", reply_markup=_main_menu_for(user_id))
@@ -16409,9 +16343,6 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             temperature=0.4,
             max_tokens=700,
         )
-        if st.get("mode") == "chat":
-            _ai_hist_add(st, "user", prompt)
-            _ai_hist_add(st, "assistant", answer)
         await tg_send_message(chat_id, answer, reply_markup=_main_menu_for(user_id))
         return {"ok": True}
 
@@ -17413,27 +17344,12 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 return {"ok": True}
 
             if st.get("mode") == "chat":
-                if st.get("ai_chat_mode") != "chat":
-                    await tg_send_message(
-                        chat_id,
-                        "Фото получил, но сначала выбери модель чата: Claude Sonnet 5, Claude Opus 4.7, Claude Fable 5 или ChatGPT.",
-                        reply_markup=_ai_chat_mode_inline_kb(),
-                    )
-                    return {"ok": True}
-                if await _enqueue_tg_fable_image_chat_or_notify(
-                    chat_id=chat_id,
-                    user_id=user_id,
-                    st=st,
-                    file_id=str(file_id or ""),
-                    filename=filename or "telegram_image.jpg",
-                    mime_type=mime or "image/jpeg",
-                    size_bytes=int(doc.get("file_size") or 0),
-                    prompt=incoming_text or "",
-                ):
-                    return {"ok": True}
-                if not await _tg_consume_free_chat_or_notify(chat_id, user_id):
-                    st["ts"] = _now()
-                    return {"ok": True}
+                await tg_send_message(
+                    chat_id,
+                    f"Фото получил, но сначала выбери модель чата: Claude Sonnet 5, Claude Opus 4.7, Claude Fable 5 или {KIE_GPT_TITLE}.",
+                    reply_markup=_ai_chat_mode_inline_kb(),
+                )
+                return {"ok": True}
 
             if _is_math_request(incoming_text) or _infer_intent_from_text(incoming_text) == "math":
                 prompt = incoming_text if incoming_text else "Реши задачу с картинки. Дай решение по шагам и строку 'Ответ: ...'."
@@ -17444,9 +17360,6 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     temperature=0.3,
                     max_tokens=900,
                 )
-                if st.get("mode") == "chat":
-                    _ai_hist_add(st, "user", prompt)
-                    _ai_hist_add(st, "assistant", answer)
                 await tg_send_message(chat_id, answer, reply_markup=_main_menu_for(user_id))
                 return {"ok": True}
 
@@ -17459,9 +17372,6 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 temperature=0.4,
                 max_tokens=700,
             )
-            if st.get("mode") == "chat":
-                _ai_hist_add(st, "user", prompt)
-                _ai_hist_add(st, "assistant", answer)
             await tg_send_message(chat_id, answer, reply_markup=_main_menu_for(user_id))
             return {"ok": True}
 
@@ -19626,7 +19536,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             if st.get("ai_chat_mode") != "chat":
                 await tg_send_message(
                     chat_id,
-                    "Сначала выбери модель чата: Claude Sonnet 5, Claude Opus 4.7, Claude Fable 5 или ChatGPT. Либо выбери 🪄 Промт.",
+                    f"Сначала выбери модель чата: Claude Sonnet 5, Claude Opus 4.7, Claude Fable 5 или {KIE_GPT_TITLE}. Либо выбери 🪄 Промт.",
                     reply_markup=_ai_chat_mode_inline_kb(),
                 )
                 return {"ok": True}

@@ -23,8 +23,16 @@ const PENDING_TOPUP_RETURN_KEY = 'astrabot:pendingTopupReturnUrl';
 const SITE_BUILDER_BRIEF_SAMPLE_URL = 'https://storage.yandexcloud.net/astrabot-media-andre/brief.txt?response-content-disposition=attachment%3B%20filename%3Dbrief.txt&response-content-type=application%2Foctet-stream';
 
 const CHAT_WELCOME_TEXT = 'Новый диалог открыт. Выбери модель, задай вопрос или прикрепи файл.';
-const DEFAULT_CHAT_MODEL = localStorage.getItem('astrabot:chatModel') || 'gpt-4o-mini';
-const DEFAULT_CHAT_MODE = localStorage.getItem('astrabot:chatMode') || 'chat';
+const GPT_CHAT_MODEL = 'gpt-6-2-sol';
+const PROMPT_BUILDER_CHAT_MODEL = 'gpt-5.4';
+const DEFAULT_CHAT_MODELS = [GPT_CHAT_MODEL, 'claude-sonnet-5', 'claude-opus-4-7', 'claude-fable-5'];
+const DEFAULT_CHAT_MODE = safeStorageGet('astrabot:chatMode', 'chat') || 'chat';
+const DEFAULT_CHAT_MODEL_RAW = safeStorageGet('astrabot:chatModel', '');
+const DEFAULT_CHAT_MODEL = chatModelForMode(DEFAULT_CHAT_MODEL_RAW, DEFAULT_CHAT_MODE);
+const activeLegacyChat = DEFAULT_CHAT_MODE === 'chat' ? DEFAULT_CHAT_MODEL_RAW : '';
+const preferredGptChat = DEFAULT_CHAT_MODEL === GPT_CHAT_MODEL ? activeLegacyChat : '';
+migrateLegacyChatSession(GPT_CHAT_MODEL, [preferredGptChat, 'gpt-4o-mini', 'gpt-5.4'], activeLegacyChat);
+migrateLegacyChatSession('claude-sonnet-5', ['claude-sonnet-4-6'], activeLegacyChat);
 
 function createChatWelcomeMessage() {
   return { role: 'system', content: CHAT_WELCOME_TEXT };
@@ -43,6 +51,33 @@ function safeJsonParse(value, fallback) {
   }
 }
 
+function safeStorageGet(key, fallback = '') {
+  try {
+    const value = localStorage.getItem(key);
+    return value === null || value === undefined ? fallback : value;
+  } catch (_e) {
+    return fallback;
+  }
+}
+
+function safeStorageSet(key, value) {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (_e) {
+    return false;
+  }
+}
+
+function safeStorageRemove(key) {
+  try {
+    localStorage.removeItem(key);
+    return true;
+  } catch (_e) {
+    return false;
+  }
+}
+
 function cleanChatStoragePart(value) {
   return String(value || 'chat').trim().replace(/[^a-zA-Z0-9_.-]+/g, '_').slice(0, 90) || 'chat';
 }
@@ -57,11 +92,11 @@ function isValidChatMessages(value) {
 
 function readChatMessagesForSession(model, mode, options = {}) {
   const { allowLegacy = false } = options;
-  const stored = safeJsonParse(localStorage.getItem(chatSessionStorageKey('messages', model, mode)), null);
+  const stored = safeJsonParse(safeStorageGet(chatSessionStorageKey('messages', model, mode), null), null);
   if (isValidChatMessages(stored)) return stored;
 
   if (allowLegacy) {
-    const legacy = safeJsonParse(localStorage.getItem('astrabot:chatMessages'), null);
+    const legacy = safeJsonParse(safeStorageGet('astrabot:chatMessages', null), null);
     if (isValidChatMessages(legacy)) return legacy;
   }
   return defaultChatMessages();
@@ -69,16 +104,44 @@ function readChatMessagesForSession(model, mode, options = {}) {
 
 function readChatSummaryForSession(model, mode, options = {}) {
   const { allowLegacy = false } = options;
-  const stored = localStorage.getItem(chatSessionStorageKey('summary', model, mode));
+  const stored = safeStorageGet(chatSessionStorageKey('summary', model, mode), null);
   if (stored !== null) return String(stored || '');
-  return allowLegacy ? String(localStorage.getItem('astrabot:chatSummary') || '') : '';
+  return allowLegacy ? String(safeStorageGet('astrabot:chatSummary', '') || '') : '';
+}
+
+function chatModelForMode(model, mode) {
+  if (mode === 'prompt_builder') return PROMPT_BUILDER_CHAT_MODEL;
+  if (model === 'claude-sonnet-4-6') return 'claude-sonnet-5';
+  return String(model || '').startsWith('claude-') ? model : GPT_CHAT_MODEL;
+}
+
+function migrateLegacyChatSession(targetModel, sourceModels, activeModel) {
+  const target = chatSessionStorageKey('messages', targetModel, 'chat');
+  const migrated = targetModel === GPT_CHAT_MODEL ? 'astrabot:gptSolChatMigrated' : 'astrabot:sonnet5ChatMigrated';
+  if (safeStorageGet(target, null) !== null || safeStorageGet(migrated) === '1') return;
+
+  for (const model of new Set(sourceModels)) {
+    if (!model || model === targetModel) continue;
+    const allowGlobal = model === activeModel;
+    const raw = safeStorageGet(chatSessionStorageKey('messages', model, 'chat'), allowGlobal ? safeStorageGet('astrabot:chatMessages', null) : null);
+    if (!isValidChatMessages(safeJsonParse(raw, null))) continue;
+    if (safeStorageSet(target, raw)) {
+      const summary = readChatSummaryForSession(model, 'chat', { allowLegacy: allowGlobal });
+      safeStorageSet(chatSessionStorageKey('summary', targetModel, 'chat'), summary);
+      safeStorageSet(migrated, '1');
+    }
+    return;
+  }
 }
 
 function chatModelTitle(model) {
   const titles = {
-    'gpt-4o-mini': 'GPT 4 mini',
+    [GPT_CHAT_MODEL]: 'GPT-6.2 Sol',
     'gpt-5.4': 'GPT 5.4',
-    'claude-sonnet-4-6': 'Claude Sonnet 4.6',
+    'claude-sonnet-4-6': 'Claude Sonnet 5',
+    'claude-sonnet-5': 'Claude Sonnet 5',
+    'claude-opus-4-7': 'Claude Opus 4.7',
+    'claude-fable-5': 'Claude Fable 5',
   };
   return titles[String(model || '')] || String(model || 'AI Chat');
 }
@@ -206,7 +269,7 @@ const state = {
   recentRuns: JSON.parse(localStorage.getItem('astrabot:recentRuns') || '[]'),
   workspaceNotes: localStorage.getItem('astrabot:workspaceNotes') || '',
   bootstrap: {
-    chatModels: ['gpt-4o-mini', 'gpt-5.4', 'claude-sonnet-4-6'],
+    chatModels: DEFAULT_CHAT_MODELS,
     liveIntegrations: ['workspace_chat', 'balance', 'kling3', 'tts', 'songwriter', 'prompts'],
   },
   chat: {
@@ -214,6 +277,7 @@ const state = {
     mode: DEFAULT_CHAT_MODE,
     temperature: Number(localStorage.getItem('astrabot:chatTemperature') || '0.6'),
     maxTokens: Number(localStorage.getItem('astrabot:chatMaxTokens') || '900'),
+    fableThinking: safeStorageGet('astrabot:chatFableThinking', '0') === '1',
     input: '',
     messages: readChatMessagesForSession(DEFAULT_CHAT_MODEL, DEFAULT_CHAT_MODE, { allowLegacy: true }),
     summary: readChatSummaryForSession(DEFAULT_CHAT_MODEL, DEFAULT_CHAT_MODE, { allowLegacy: true }),
@@ -1291,6 +1355,7 @@ function writeStateSnapshot() {
   localStorage.setItem('astrabot:chatMode', state.chat.mode);
   localStorage.setItem('astrabot:chatTemperature', String(state.chat.temperature));
   localStorage.setItem('astrabot:chatMaxTokens', String(state.chat.maxTokens));
+  safeStorageSet('astrabot:chatFableThinking', state.chat.fableThinking ? '1' : '0');
   persistCurrentChatSession();
   localStorage.removeItem('astrabot:chatMessages');
   localStorage.removeItem('astrabot:chatSummary');
@@ -1967,8 +2032,8 @@ function clearChatAttachments() {
 
 function persistCurrentChatSession() {
   const messages = Array.isArray(state?.chat?.messages) ? state.chat.messages.slice(-50) : defaultChatMessages();
-  localStorage.setItem(chatSessionStorageKey('messages', state.chat.model, state.chat.mode), JSON.stringify(messages));
-  localStorage.setItem(chatSessionStorageKey('summary', state.chat.model, state.chat.mode), state.chat.summary || '');
+  safeStorageSet(chatSessionStorageKey('messages', state.chat.model, state.chat.mode), JSON.stringify(messages));
+  safeStorageSet(chatSessionStorageKey('summary', state.chat.model, state.chat.mode), state.chat.summary || '');
 }
 
 function loadCurrentChatSession(options = {}) {
@@ -1992,8 +2057,8 @@ function startNewChatSession(options = {}) {
   state.chat.summary = '';
   state.chat.input = '';
   clearChatAttachments();
-  localStorage.removeItem(chatSessionStorageKey('messages', state.chat.model, state.chat.mode));
-  localStorage.removeItem(chatSessionStorageKey('summary', state.chat.model, state.chat.mode));
+  safeStorageRemove(chatSessionStorageKey('messages', state.chat.model, state.chat.mode));
+  safeStorageRemove(chatSessionStorageKey('summary', state.chat.model, state.chat.mode));
   if (options.renderNow !== false) {
     saveState();
     render();
@@ -2069,16 +2134,17 @@ function ensureChatModeCompatibility(showToast = false) {
     state.chat.mode = 'chat';
     if (showToast) toast('info', 'Режим изменён', 'Выбран обычный режим Chat.');
   }
-  if (state.chat.mode === 'prompt_builder' && state.chat.model !== 'gpt-5.4') {
-    state.chat.model = 'gpt-5.4';
-    if (showToast) toast('info', 'Модель изменена', 'Для Prompt Builder автоматически включён GPT 5.4.');
+  const model = chatModelForMode(state.chat.model, state.chat.mode);
+  if (model !== state.chat.model && showToast && state.chat.mode === 'prompt_builder') {
+    toast('info', 'Модель изменена', 'Для Prompt Builder автоматически включён GPT 5.4.');
   }
+  state.chat.model = model;
 }
 
 function currentMeta() {
   switch (state.studio) {
     case 'chat':
-      return { studio: 'AI Chat', provider: state.chat.model === 'claude-sonnet-4-6' ? 'KIE Claude' : 'Chat GPT', model: state.chat.model, mode: state.chat.mode === 'prompt_builder' ? 'Prompt Builder' : 'Chat' };
+      return { studio: 'AI Chat', provider: state.chat.model === GPT_CHAT_MODEL ? 'Kie.ai' : (String(state.chat.model || '').startsWith('claude-') ? 'KIE Claude' : 'Chat GPT'), model: state.chat.model, mode: state.chat.mode === 'prompt_builder' ? 'Prompt Builder' : 'Chat' };
     case 'video': {
       const provider = VIDEO_REGISTRY[state.video.provider];
       const model = provider?.models?.[state.video.model];
@@ -7551,17 +7617,30 @@ function renderChatInspector() {
     ['prompt_builder', 'Prompt Builder'],
   ].map(([value, label]) => `<option value="${value}" ${state.chat.mode === value ? 'selected' : ''}>${label}</option>`).join('');
 
+  const modelList = state.chat.mode === 'prompt_builder' ? [PROMPT_BUILDER_CHAT_MODEL] : state.bootstrap.chatModels;
+  const modelOptions = modelList.map((model) => {
+    const value = String(model || '').trim();
+    if (!value) return '';
+    const isClaude = value.startsWith('claude-');
+    const isFable = value === 'claude-fable-5';
+    const label = isFable ? `${chatModelTitle(value)} · 2 токена` : `${chatModelTitle(value)}${isClaude ? ' · Free' : ''}`;
+    return `<option value="${escapeHtml(value)}" ${state.chat.model === value ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+  }).join('');
+
   return `
     <div class="inspector-card">
       <div class="section-title">ChatGPT Studio</div>
       <div class="input-group"><label class="label">Assistant</label><input type="text" value="AI Chat" disabled></div>
       <div class="input-group"><label class="label">Model</label>
-        <select id="chat_model">
-          <option value="gpt-4o-mini" ${state.chat.model === 'gpt-4o-mini' ? 'selected' : ''}>GPT 4 mini</option>
-          <option value="gpt-5.4" ${state.chat.model === 'gpt-5.4' ? 'selected' : ''}>GPT 5.4</option>
-          <option value="claude-sonnet-4-6" ${state.chat.model === 'claude-sonnet-4-6' ? 'selected' : ''}>Claude Sonnet 4.6 · Free</option>
-        </select>
+        <select id="chat_model">${modelOptions}</select>
       </div>
+      ${state.chat.model === 'claude-fable-5' && state.chat.mode === 'chat' ? `
+        <label class="check-row">
+          <input id="chat_fableThinking" type="checkbox" ${state.chat.fableThinking ? 'checked' : ''}>
+          <span>Углублённое мышление (+2 токена)</span>
+        </label>
+        <div class="help-text">Обычный запрос — 2 токена, с файлом — 3 токена. Мышление добавляет +2 токена.</div>
+      ` : ''}
       <div class="input-group"><label class="label">Режим</label>
         <select id="chat_mode">${modeOptions}</select>
       </div>
@@ -8529,7 +8608,9 @@ async function loadBootstrap() {
   try {
     const res = await apiFetch('/api/workspace/bootstrap');
     const data = await res.json();
-    if (Array.isArray(data.chat_models) && data.chat_models.length) state.bootstrap.chatModels = data.chat_models;
+    if (Array.isArray(data.chat_models) && data.chat_models.length) {
+      state.bootstrap.chatModels = [...new Set([GPT_CHAT_MODEL, ...data.chat_models.map((model) => chatModelForMode(model, 'chat'))])];
+    }
     if (Array.isArray(data.live_integrations)) state.bootstrap.liveIntegrations = data.live_integrations;
     if (data.user) state.me = data.user;
     if (typeof data.balance_tokens !== 'undefined') state.balance = Number(data.balance_tokens || 0);
@@ -8911,6 +8992,7 @@ async function sendChat() {
       form.append('mode', state.chat.mode);
       form.append('temperature', String(state.chat.temperature));
       form.append('max_tokens', String(state.chat.maxTokens));
+      form.append('thinking', state.chat.fableThinking ? '1' : '0');
       attachments.forEach((item) => {
         if (item?.file) form.append('files', item.file, item.name || item.file.name || 'file');
       });
@@ -8930,6 +9012,7 @@ async function sendChat() {
           mode: state.chat.mode,
           temperature: state.chat.temperature,
           max_tokens: state.chat.maxTokens,
+          thinking: !!state.chat.fableThinking,
         }),
       });
     }
@@ -8940,7 +9023,7 @@ async function sendChat() {
     }
     if (typeof data.summary === 'string') state.chat.summary = data.summary;
     replacePending({ role: 'assistant', content: data.answer || 'Пустой ответ.', isPrompt: data.is_prompt !== false });
-    pushRun({ studio: 'ChatGPT', title: `Chat · ${state.chat.mode === 'prompt_builder' ? 'Prompt Builder' : 'Chat'}`, summary: (outgoing || filePreview).slice(0, 100) });
+    pushRun({ studio: chatModelTitle(state.chat.model), title: `Chat · ${state.chat.mode === 'prompt_builder' ? 'Prompt Builder' : 'Chat'}`, summary: (outgoing || filePreview).slice(0, 100) });
     clearChatAttachments();
     render();
     scrollChatToBottom();
@@ -10777,6 +10860,7 @@ function handleInputChange(target, eventType = 'change') {
       break;
     case 'chat_temperature': state.chat.temperature = Number(value); break;
     case 'chat_maxTokens': state.chat.maxTokens = Number(value); break;
+    case 'chat_fableThinking': state.chat.fableThinking = !!target.checked; break;
 
     case 'video_provider':
       state.video.provider = value;
@@ -10952,6 +11036,7 @@ function handleInputChange(target, eventType = 'change') {
   const structuralRerenderIds = new Set([
     'chat_model',
     'chat_mode',
+    'chat_fableThinking',
     'video_provider', 'video_model', 'video_mode',
     'image_provider', 'image_model', 'image_mode',
     'music_ai', 'music_backend', 'music_mode', 'music_model',
