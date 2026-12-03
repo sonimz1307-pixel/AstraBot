@@ -1419,4 +1419,8 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    from app.services.redactor_supabase_fallback import redactor_supabase_fallback
+
+    with redactor_supabase_fallback(os.getenv("SUPABASE_URL", ""),
+                                   os.getenv("REDACTOR_SUPABASE_FALLBACK_URL", "")):
+        asyncio.run(main())
