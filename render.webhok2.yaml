@@ -11,61 +11,27 @@ services:
     numInstances: 1
     autoDeployTrigger: commit
     buildCommand: pip install -r requirements.txt
-    startCommand: python -u worker_tg_with_media.py
-    maxShutdownDelaySeconds: 300
+    startCommand: python worker_tg_update.py
+    maxShutdownDelaySeconds: 30
     envVars:
-      # Only the media child gets these values from the original media worker.
+      # Clearing the earlier media-only values keeps their secrets off this worker.
       - key: SITE_MEDIA_ENV_KIE_VEO31_RELAX_MODEL
-        fromService:
-          type: worker
-          name: AstraBot-SiteMedia
-          envVarKey: KIE_VEO31_RELAX_MODEL
+        value: ''
       - key: SITE_MEDIA_ENV_MEDIA_DOWNLOADER_ENABLED
-        fromService:
-          type: worker
-          name: AstraBot-SiteMedia
-          envVarKey: MEDIA_DOWNLOADER_ENABLED
+        value: ''
       - key: SITE_MEDIA_ENV_MEDIA_DOWNLOADER_SECRET
-        fromService:
-          type: worker
-          name: AstraBot-SiteMedia
-          envVarKey: MEDIA_DOWNLOADER_SECRET
+        value: ''
       - key: SITE_MEDIA_ENV_MEDIA_DOWNLOADER_URL
-        fromService:
-          type: worker
-          name: AstraBot-SiteMedia
-          envVarKey: MEDIA_DOWNLOADER_URL
+        value: ''
       - key: SITE_MEDIA_ENV_WORKSPACE_VEO_RELAX_CONCURRENCY
-        fromService:
-          type: worker
-          name: AstraBot-SiteMedia
-          envVarKey: WORKSPACE_VEO_RELAX_CONCURRENCY
+        value: ''
       - key: SITE_MEDIA_ENV_WORKSPACE_VIDEO_CONCURRENCY
-        fromService:
-          type: worker
-          name: AstraBot-SiteMedia
-          envVarKey: WORKSPACE_VIDEO_CONCURRENCY
+        value: ''
       - key: SITE_MEDIA_ENV_SUNOAPI_API_KEY
-        fromService:
-          type: worker
-          name: AstraBot-SiteMedia
-          envVarKey: SUNOAPI_API_KEY
+        value: ''
       - key: SITE_MEDIA_ENV_ADMIN_IDS
-        fromService:
-          type: worker
-          name: AstraBot-SiteMedia
-          envVarKey: ADMIN_IDS
+        value: ''
       - key: SITE_MEDIA_ENV_WORKSPACE_ALLOWED_ORIGINS
-        fromService:
-          type: worker
-          name: AstraBot-SiteMedia
-          envVarKey: WORKSPACE_ALLOWED_ORIGINS
+        value: ''
       - key: SITE_MEDIA_UNSET
-        value: >-
-          ADMIN_SESSION_COOKIE_SAMESITE ADMIN_SESSION_COOKIE_SECURE ADMIN_SESSION_TTL_SEC
-          GOOGLE_CLIENT_ID KIE_API_KEY KIE_CLAUDE_MODEL MAX_BOT_TOKEN MAX_BOT_USERNAME
-          MIDJOURNEY_TG_QUEUE_NAME PARTNER_BOT_USERNAME PARTNER_EVENTS_QUEUE_NAME
-          PARTNER_MIN_PAYOUT_RUB PARTNER_REF_PREFIX PARTNER_SITE_URL VEO31_FAST_RELAX_TOKENS
-          WORKSPACE_IMAGE_QUEUE_NAME WORKSPACE_NB2LITE_CONCURRENCY WORKSPACE_NB2LITE_QUEUE_NAME
-          WORKSPACE_SESSION_TTL_SEC YOOKASSA_DEFAULT_ACCOUNT YOOKASSA_LEGACY_CHECKOUT_ENABLED
-          YOOKASSA_NEW_MODE YOOKASSA_NEW_TEST_USER_IDS
+        value: ''

@@ -2,7 +2,7 @@ import asyncio
 import os
 import time
 import traceback
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from main import process_telegram_update
 from tg_update_queue import (
@@ -74,7 +74,7 @@ async def _recover_if_needed(last_recovery_ts: float) -> float:
     return now_ts
 
 
-async def main_loop(stopping: Optional[asyncio.Event] = None) -> None:
+async def main_loop() -> None:
     print(
         f"[tg_update_worker] started queue={TG_UPDATE_QUEUE_NAME} "
         f"max_attempts={TG_UPDATE_MAX_ATTEMPTS} processing_timeout={TG_UPDATE_PROCESSING_TIMEOUT_SEC}s",
@@ -83,7 +83,7 @@ async def main_loop(stopping: Optional[asyncio.Event] = None) -> None:
 
     last_recovery_ts = 0.0
 
-    while stopping is None or not stopping.is_set():
+    while True:
         try:
             last_recovery_ts = await _recover_if_needed(last_recovery_ts)
 
