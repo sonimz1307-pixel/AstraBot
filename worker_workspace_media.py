@@ -126,7 +126,10 @@ async def _handle(job: Dict[str, Any]) -> None:
         print(f"[workspace_media] skipped unsupported kind={kind} job={job.get('job_id')}", flush=True)
 
 
-async def _consume_queue(queue_name: str, label: str, *, promote_delayed: bool = False) -> None:
+async def _consume_queue(
+    queue_name: str, label: str, *, promote_delayed: bool = False,
+    stopping: Optional[asyncio.Event] = None,
+) -> None:
     """Consume one Redis queue inside this worker process.
 
     Veo Relax intentionally uses its own queue, but this consumer runs inside the
@@ -143,7 +146,7 @@ async def _consume_queue(queue_name: str, label: str, *, promote_delayed: bool =
         flush=True,
     )
     tasks: set[asyncio.Task] = set()
-    while True:
+    while stopping is None or not stopping.is_set():
         if promote_delayed:
             await promote_due_delayed_jobs(queue_name=queue_name, limit=DELAYED_PROMOTE_BATCH_SIZE)
         job: Optional[Dict[str, Any]] = await dequeue_job(timeout_sec=5 if promote_delayed else 10, queue_name=queue_name)
@@ -155,6 +158,10 @@ async def _consume_queue(queue_name: str, label: str, *, promote_delayed: bool =
         tasks.add(task)
         done = {t for t in tasks if t.done()}
         tasks -= done
+    # BLPOP has already removed these jobs, even those waiting for a semaphore.
+    # Finish them before this process gives up ownership of the media queues.
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def _wan3_load_task_id_from_ledger(charge_ref_id: str) -> str:
@@ -540,7 +547,7 @@ async def _wan3_worker_slot(slot: int) -> None:
             await asyncio.sleep(2.0)
 
 
-async def main() -> None:
+async def main(stopping: Optional[asyncio.Event] = None) -> None:
     assert_wan3_queue_isolated(WAN3_QUEUE_NAME)
     print(
         f"[workspace_media] worker started "
@@ -555,10 +562,10 @@ async def main() -> None:
     )
     media_promotes_delayed = WORKSPACE_VEO_RELAX_QUEUE_NAME == WORKSPACE_MEDIA_QUEUE_NAME
     consumers = [
-        asyncio.create_task(_consume_queue(WORKSPACE_MEDIA_QUEUE_NAME, "media", promote_delayed=media_promotes_delayed)),
+        asyncio.create_task(_consume_queue(WORKSPACE_MEDIA_QUEUE_NAME, "media", promote_delayed=media_promotes_delayed, stopping=stopping)),
     ]
     if WORKSPACE_VEO_RELAX_QUEUE_NAME != WORKSPACE_MEDIA_QUEUE_NAME:
-        consumers.append(asyncio.create_task(_consume_queue(WORKSPACE_VEO_RELAX_QUEUE_NAME, "veo_relax", promote_delayed=True)))
+        consumers.append(asyncio.create_task(_consume_queue(WORKSPACE_VEO_RELAX_QUEUE_NAME, "veo_relax", promote_delayed=True, stopping=stopping)))
     else:
         print(
             "[workspace_media] WARNING: WORKSPACE_VEO_RELAX_QUEUE_NAME equals WORKSPACE_MEDIA_QUEUE_NAME; "
@@ -566,7 +573,7 @@ async def main() -> None:
             flush=True,
         )
     if WORKSPACE_GROK15_QUEUE_NAME not in {WORKSPACE_MEDIA_QUEUE_NAME, WORKSPACE_VEO_RELAX_QUEUE_NAME}:
-        consumers.append(asyncio.create_task(_consume_queue(WORKSPACE_GROK15_QUEUE_NAME, "grok15")))
+        consumers.append(asyncio.create_task(_consume_queue(WORKSPACE_GROK15_QUEUE_NAME, "grok15", stopping=stopping)))
     else:
         print(
             "[workspace_media] WARNING: WORKSPACE_GROK15_QUEUE_NAME overlaps another queue; "
@@ -574,7 +581,7 @@ async def main() -> None:
             flush=True,
         )
     if TG_TTS_QUEUE_NAME not in {WORKSPACE_MEDIA_QUEUE_NAME, WORKSPACE_VEO_RELAX_QUEUE_NAME, WORKSPACE_GROK15_QUEUE_NAME}:
-        consumers.append(asyncio.create_task(_consume_queue(TG_TTS_QUEUE_NAME, "tg_tts")))
+        consumers.append(asyncio.create_task(_consume_queue(TG_TTS_QUEUE_NAME, "tg_tts", stopping=stopping)))
     else:
         print(
             "[workspace_media] WARNING: TG_TTS_QUEUE_NAME overlaps another queue; "
@@ -583,18 +590,36 @@ async def main() -> None:
         )
     # Wan 3.0 has a separate reliable queue and semaphore, but stays inside
     # this existing worker process. It never consumes regular video/Seedance slots.
-    for slot in range(1, WAN3_CONCURRENCY + 1):
-        consumers.append(asyncio.create_task(_wan3_worker_slot(slot)))
+    durable = [asyncio.create_task(_wan3_worker_slot(slot)) for slot in range(1, WAN3_CONCURRENCY + 1)]
     # Reconcile the only cross-system uncertainty: charge committed in Supabase
     # while the Redis enqueue response was lost/unavailable. No extra worker is
     # created; this lightweight loop runs inside the existing media process.
-    consumers.append(asyncio.create_task(_wan3_refund_reconciler_loop()))
+    durable.append(asyncio.create_task(_wan3_refund_reconciler_loop()))
     from app.services.trend_model_consumer import run_model_group
-    consumers.append(asyncio.create_task(run_model_group('wan3', ['wan3'], wan3_sem, WAN3_CONCURRENCY)))
+    durable.append(asyncio.create_task(run_model_group('wan3', ['wan3'], wan3_sem, WAN3_CONCURRENCY)))
     # Same existing Render worker; separate durable DB queue and global KIE cap.
     from app.services.kling4_service import run_worker as run_kling4_worker
-    consumers.append(asyncio.create_task(run_kling4_worker()))
-    await asyncio.gather(*consumers)
+    durable.append(asyncio.create_task(run_kling4_worker()))
+    workers = asyncio.gather(*consumers, *durable)
+    if stopping is None:
+        await workers
+        return
+    stop_requested = asyncio.create_task(stopping.wait())
+    try:
+        done, _ = await asyncio.wait({workers, stop_requested}, return_when=asyncio.FIRST_COMPLETED)
+        if workers in done:
+            await workers
+            return
+        print("[workspace_media] draining active jobs", flush=True)
+        # Wan returns its active job on cancellation. SQL workers retain their leases.
+        for task in durable:
+            task.cancel()
+        await asyncio.gather(*durable, return_exceptions=True)
+        await asyncio.gather(*consumers)
+    finally:
+        stop_requested.cancel()
+        workers.cancel()
+        await asyncio.gather(stop_requested, workers, return_exceptions=True)
 
 
 if __name__ == "__main__":
