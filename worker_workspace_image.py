@@ -1240,4 +1240,11 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    from app.services.supabase_fallback import supabase_connection_fallback
+
+    with supabase_connection_fallback(
+        os.getenv("SUPABASE_URL", ""),
+        os.getenv("SITEIMAGE_SUPABASE_FALLBACK_URL", ""),
+        worker="workspace_image",
+    ):
+        asyncio.run(main())
