@@ -2822,6 +2822,7 @@ async def _run_workspace_video_job(
     reference_images: List[bytes],
     reference_audio_clips: List[bytes],
     reference_video_clips: List[bytes],
+    start_frame_url: Optional[str] = None,
     source_video_upload_id: Optional[str] = None,
     reference_image_url: Optional[str] = None,
     reference_image_urls_direct: Optional[List[str]] = None,
@@ -3047,22 +3048,24 @@ async def _run_workspace_video_job(
             if is_grok15_model(model):
                 if mode != "image_to_video":
                     raise RuntimeError("Grok 1.5 Preview пока доступен только в Image→Video")
-                if not start_frame:
+                if not (start_frame_url or start_frame):
                     raise RuntimeError("Для Grok 1.5 Image→Video нужен start_frame")
                 provider_video_url = await run_grok15_image_to_video(
                     user_id=user_id,
                     image_bytes=start_frame,
+                    image_url=start_frame_url,
                     prompt=prompt,
                     duration=duration,
                     resolution=resolution,
                     aspect_ratio=aspect_ratio,
                 )
             elif mode == "image_to_video":
-                if not start_frame:
+                if not (start_frame_url or start_frame):
                     raise RuntimeError("Для Grok Image→Video нужен start_frame")
                 provider_video_url = await run_grok_image_to_video(
                     user_id=user_id,
                     image_bytes=start_frame,
+                    image_url=start_frame_url,
                     prompt=prompt,
                     duration=duration,
                     resolution=resolution,

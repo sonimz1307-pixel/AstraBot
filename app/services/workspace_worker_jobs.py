@@ -250,7 +250,9 @@ async def process_workspace_video_job(job: Dict[str, Any], on_provider_task_id: 
 
     ww._update_workspace_generation(generation_id, {"status": "processing", "error_message": None, "updated_at": ww._utc_now_iso()})
 
-    start_frame = await _download_optional_bytes(job.get("start_frame_url"))
+    provider_name = str(job.get("provider") or "").strip()
+    start_frame_url = str(job.get("start_frame_url") or "").strip() or None
+    start_frame = None if provider_name == "grok" else await _download_optional_bytes(start_frame_url)
     end_frame = await _download_optional_bytes(job.get("end_frame_url"))
     last_frame = await _download_optional_bytes(job.get("last_frame_url"))
     avatar_image = await _download_optional_bytes(job.get("avatar_image_url"))
@@ -260,7 +262,6 @@ async def process_workspace_video_job(job: Dict[str, Any], on_provider_task_id: 
     if motion_video_upload_id:
         motion_video = await _download_bytes(_workspace_upload_url(user_id, motion_video_upload_id), timeout=600.0)
 
-    provider_name = str(job.get("provider") or "").strip()
     reference_image_urls_direct = [str(url or "").strip() for url in (job.get("reference_image_urls") or []) if str(url or "").strip()]
     reference_images: List[bytes] = []
     reference_audio_clips: List[bytes] = []
@@ -318,6 +319,7 @@ async def process_workspace_video_job(job: Dict[str, Any], on_provider_task_id: 
         quality=str(job.get("quality") or "pro").strip().lower() or "pro",
         provider_mode=str(job.get("provider_mode") or "normal").strip().lower() or "normal",
         start_frame=start_frame,
+        start_frame_url=start_frame_url,
         end_frame=end_frame,
         last_frame=last_frame,
         avatar_image=avatar_image,
@@ -726,29 +728,24 @@ async def process_tg_grok_video_job(job: Dict[str, Any]) -> None:
 
     try:
         video_url: Optional[str] = None
+        start_frame_url = str(job.get("start_frame_url") or "").strip()
+        if mode == "image_to_video" and not start_frame_url:
+            raise GrokVideoError(f"Для {display_name} Image → Video нужен start frame")
         if is_grok15_model(model):
             if mode != "image_to_video":
                 raise GrokVideoError("Grok 1.5 Preview поддерживает только Image → Video")
-            start_frame = await _download_optional_bytes(job.get("start_frame_url"), timeout=600.0)
-            if not start_frame:
-                raise GrokVideoError("Для Grok 1.5 Image → Video нужен start frame")
             video_url = await run_grok15_image_to_video(
                 user_id=user_id,
-                image_bytes=start_frame,
-                image_url=str(job.get("start_frame_url") or "").strip() or None,
+                image_url=start_frame_url,
                 prompt=prompt,
                 duration=duration,
                 resolution=resolution,
                 aspect_ratio=aspect_ratio,
             )
         elif mode == "image_to_video":
-            start_frame = await _download_optional_bytes(job.get("start_frame_url"), timeout=600.0)
-            if not start_frame:
-                raise GrokVideoError("Для Grok Image → Video нужен start frame")
             video_url = await run_grok_image_to_video(
                 user_id=user_id,
-                image_bytes=start_frame,
-                image_url=str(job.get("start_frame_url") or "").strip() or None,
+                image_url=start_frame_url,
                 prompt=prompt,
                 duration=duration,
                 resolution=resolution,

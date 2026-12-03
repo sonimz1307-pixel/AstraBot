@@ -5,7 +5,6 @@ import json
 import os
 import time
 from typing import Any, Dict, Optional
-from uuid import uuid4
 
 import aiohttp
 
@@ -308,10 +307,12 @@ async def _run_grok_kie(*, task_model: str, input_payload: Dict[str, Any]) -> st
         payload: Dict[str, Any] = {"model": task_model, "input": input_payload}
         if KIE_GROK_CALLBACK_URL:
             payload["callBackUrl"] = KIE_GROK_CALLBACK_URL
+        print(f"[grok] createTask model={task_model}", flush=True)
         created = await _kie_request_json(session, "POST", "/api/v1/jobs/createTask", payload=payload)
         task_id = _extract_kie_task_id(created)
         if not task_id:
             raise GrokVideoError(f"KIE did not return taskId: {created}")
+        print(f"[grok] accepted model={task_model} task_id={task_id}", flush=True)
         return await _poll_kie_task(session, task_id)
 
 
@@ -339,7 +340,7 @@ async def run_grok_text_to_video(
 async def run_grok_image_to_video(
     *,
     user_id: int,
-    image_bytes: bytes,
+    image_bytes: Optional[bytes] = None,
     prompt: str,
     duration: Any = 6,
     resolution: Any = "480p",
@@ -351,10 +352,10 @@ async def run_grok_image_to_video(
     clean_prompt = str(prompt or "").strip()
     if not clean_prompt:
         raise GrokVideoError("Prompt is required for Grok Image → Video")
+    image_url = (image_url or "").strip()
     if not image_url:
-        image_url = upload_grok_input_image(user_id=int(user_id), image_bytes=image_bytes, filename_hint=filename_hint)
+        image_url = upload_grok_input_image(user_id=int(user_id), image_bytes=image_bytes or b"", filename_hint=filename_hint)
     input_payload = {
-        "task_id": f"task_grok_{uuid4().hex[:16]}",
         "image_urls": [str(image_url)],
         "prompt": clean_prompt,
         "mode": normalize_grok_provider_mode(provider_mode),
@@ -368,7 +369,7 @@ async def run_grok_image_to_video(
 async def run_grok15_image_to_video(
     *,
     user_id: int,
-    image_bytes: bytes,
+    image_bytes: Optional[bytes] = None,
     prompt: str,
     duration: Any = 5,
     resolution: Any = "480p",
@@ -379,9 +380,12 @@ async def run_grok15_image_to_video(
     clean_prompt = str(prompt or "").strip()
     if not clean_prompt:
         raise GrokVideoError("Prompt is required for Grok 1.5 Image → Video")
-    validate_grok15_input_image(image_bytes, filename_hint)
+    image_url = (image_url or "").strip()
+    # Both intake handlers validate the photo before putting its URL on the queue.
+    if image_bytes is not None or not image_url:
+        validate_grok15_input_image(image_bytes or b"", filename_hint)
     if not image_url:
-        image_url = upload_grok_input_image(user_id=int(user_id), image_bytes=image_bytes, filename_hint=filename_hint)
+        image_url = upload_grok_input_image(user_id=int(user_id), image_bytes=image_bytes or b"", filename_hint=filename_hint)
     input_payload = {
         "prompt": clean_prompt,
         "image_urls": [str(image_url)],
