@@ -74,6 +74,33 @@ def _seedance25_draft_key(chat_id: int, user_id: int) -> str:
     return f"{_SEEDANCE25_DRAFT_PREFIX}:{cid}:{uid}"
 
 
+async def try_lock_seedance25_draft(
+    chat_id: int, user_id: int, owner: str, *, required: bool, navigation: bool,
+) -> Optional[bool]:
+    """True if acquired, False if busy, None if this update has no draft."""
+    # Check the snapshot and the in-flight creator in one Redis operation.
+    # Older workers also put ordinary messages under a 'tg:' lease. A menu
+    # command can ignore that legacy lease only when no draft has been saved.
+    script = """
+local holder = redis.call('GET', KEYS[2])
+if holder == ARGV[1] then return 1 end
+if ARGV[2] == '0' and redis.call('EXISTS', KEYS[1]) == 0 then
+    if not holder then return -1 end
+    if ARGV[3] == '1' and string.sub(holder, 1, 3) == 'tg:' then return -1 end
+end
+if holder then return 0 end
+redis.call('SET', KEYS[2], ARGV[1], 'EX', 120)
+return 1
+"""
+    client = await get_redis()
+    result = await client.eval(
+        script, 2, _seedance25_draft_key(chat_id, user_id),
+        _generation_lock_key(user_id, "seedance25_tg_draft"),
+        owner, int(required), int(navigation),
+    )
+    return None if result == -1 else bool(result)
+
+
 async def save_seedance25_draft(
     chat_id: int,
     user_id: int,

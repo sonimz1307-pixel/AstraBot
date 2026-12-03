@@ -1,0 +1,165 @@
+"""Telegram update routing with offline Redis, Telegram and handler boundaries."""
+import ast
+import asyncio
+import copy
+import json
+import re
+import time
+import unittest
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def definitions(filename, names):
+    tree = ast.parse((ROOT / filename).read_text(encoding="utf-8"))
+    nodes = [node for node in tree.body if getattr(node, "name", "") in names.split()]
+    assert len(nodes) == len(names.split())
+    return compile(ast.Module(nodes, type_ignores=[]), filename, "exec")
+
+
+ROUTER = definitions("main.py", """
+    process_telegram_update _telegram_update_actor _telegram_update_message_marker
+    _seedance25_update_needs_shared_lookup _seedance25_update_is_reset _seedance25_webapp_selection
+    _seedance25_selection _telegram_message_text _telegram_rich_message_to_plain
+    _normalize_btn_text _is_nav_or_menu_text _ensure_state _get_user_key _seedance25_is_active
+    _seedance25_acquire_draft_update_lock _seedance25_restore_shared_draft _seedance25_apply_shared_draft
+    _forget_processed_message_for_retry _TelegramDraftRoutingError _Seedance25DraftRestoreError
+    _Seedance25DraftPersistenceError
+""")
+LOCK = definitions("queue_redis.py", "try_lock_seedance25_draft _seedance25_draft_key _generation_lock_key")
+WORKER = definitions("worker_tg_update.py", "_handle_job")
+
+
+def message(**fields):
+    return {"update_id": 42, "message": {"chat": {"id": 8}, "from": {"id": 9}, "message_id": 6, **fields}}
+
+
+def snapshot():
+    return {"mode": "seedance_omni", "seedance_settings": {"provider_kind": "seedance25"},
+            "context": {"prompt": "keep my prompt", "image_file_ids": ["frame"]}, "saved_at": time.time()}
+
+
+class RoutingTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.client = AsyncMock()
+        self.s = dict(globals(), STATE={}, PROCESSED_MESSAGES={}, logging=Mock(), _now=time.time,
+                      _LOCK_PREFIX="lock", _SEEDANCE25_DRAFT_PREFIX="draft",
+                      SEEDANCE25_DRAFT_IO_TIMEOUT_SECONDS=1, SEEDANCE25_DRAFT_LOCK_WAIT_SECONDS=0.1,
+                      get_redis=AsyncMock(return_value=self.client), load_seedance25_draft=AsyncMock(return_value=None),
+                      _seedance25_save_shared_draft=AsyncMock(), _seedance25_clear_shared_draft=AsyncMock(),
+                      _seedance25_release_draft_update_lock=AsyncMock(), _seedance25_send_required=AsyncMock(),
+                      _help_menu_for=Mock(), _process_telegram_update_impl=AsyncMock(return_value={"ok": True}),
+                      TG_UPDATE_MAX_ATTEMPTS=3)
+        for code in (LOCK, ROUTER, WORKER):
+            exec(code, self.s)
+        self.run_update = self.s["process_telegram_update"]
+        self.dispatch = self.s["_process_telegram_update_impl"]
+        self.notice = self.s["_seedance25_send_required"]
+        self.release = self.s["_seedance25_release_draft_update_lock"]
+
+    async def test_idle_message_reaches_normal_handler_without_a_draft_lease(self):
+        self.client.eval.return_value = -1
+        for fields, navigation in [({"text": "/start abc"}, 1), ({"text": "💰 Баланс"}, 1),
+                                   ({"text": "hello"}, 0), ({"photo": [{"file_id": "f"}]}, 0),
+                                   ({"web_app_data": {"data": '{"provider":"wan3"}'}}, 0)]:
+            with self.subTest(fields=fields):
+                update = message(**fields)
+                self.assertEqual(await self.run_update(update), {"ok": True})
+                self.dispatch.assert_awaited_with(update)
+                self.assertEqual(self.client.eval.await_args.args[-2:], (0, navigation))
+        self.s["load_seedance25_draft"].assert_not_awaited()
+        self.s["_seedance25_save_shared_draft"].assert_not_awaited()
+        self.s["_seedance25_clear_shared_draft"].assert_not_awaited()
+        self.notice.assert_not_awaited()
+        self.release.assert_not_awaited()
+
+    async def test_seedance_webapp_reserves_lease_before_creating_first_snapshot(self):
+        self.client.eval.return_value = 1
+        for payload in ({"provider": "seedance_25"}, {"type": "seedance_settings", "variant": "2.5"},
+                        {"preset": "seedance25-480p"}):
+            self.s["STATE"].clear()
+            def open_draft(_update):
+                self.s["_seedance25_apply_shared_draft"](self.s["STATE"][8, 9], snapshot())
+            self.dispatch.side_effect = open_draft
+            await self.run_update(message(web_app_data={"data": json.dumps(payload)}))
+            args = self.client.eval.await_args.args
+            self.assertEqual(args[2:4], ("draft:8:9", "lock:seedance25_tg_draft:9"))
+            self.assertEqual(args[-2:], (1, 0))
+            self.s["_seedance25_save_shared_draft"].assert_awaited_with(8, 9, self.s["STATE"][8, 9])
+            self.release.assert_awaited_with(9, args[4])
+
+    async def test_prompt_waits_for_creator_then_recovers_saved_context_on_fresh_worker(self):
+        self.s["SEEDANCE25_DRAFT_LOCK_WAIT_SECONDS"] = 1
+        self.client.eval.side_effect = [0, 1]
+        self.s["load_seedance25_draft"].return_value = snapshot()
+        def append_prompt(_update):
+            draft = self.s["STATE"][8, 9]["seedance_omni"]
+            self.assertEqual(draft["image_file_ids"], ["frame"])
+            draft["prompt"] += " plus this"
+        self.dispatch.side_effect = append_prompt
+        await self.run_update(message(text="plus this"))
+        self.assertEqual(self.s["STATE"][8, 9]["seedance_omni"]["prompt"], "keep my prompt plus this")
+        self.s["_seedance25_save_shared_draft"].assert_awaited_once()
+        self.release.assert_awaited_once()
+        self.notice.assert_not_awaited()
+
+    async def test_reset_clears_draft_without_restoring_it(self):
+        self.client.eval.return_value = 1
+        await self.run_update(message(text="/reset"))
+        self.assertEqual(self.client.eval.await_args.args[-2], 1)
+        self.s["load_seedance25_draft"].assert_not_awaited()
+        self.s["_seedance25_clear_shared_draft"].assert_awaited_once_with(8, 9)
+
+    async def test_balance_preserves_saved_draft_and_start_leaves_it(self):
+        self.client.eval.return_value = 1
+        self.s["load_seedance25_draft"].return_value = snapshot()
+        await self.run_update(message(text="💰 Баланс"))
+        self.s["_seedance25_save_shared_draft"].assert_awaited_once()
+        self.s["_seedance25_clear_shared_draft"].assert_not_awaited()
+        self.dispatch.side_effect = lambda _: self.s["STATE"][8, 9].update(mode="chat")
+        await self.run_update(message(text="/start"))
+        self.s["_seedance25_clear_shared_draft"].assert_awaited_once_with(8, 9)
+
+    async def test_shared_wan_callback_without_seedance_draft_reaches_handler(self):
+        self.client.eval.return_value = -1
+        update = {"callback_query": {"from": {"id": 9}, "message": {"chat": {"id": 8}},
+                                     "data": "seedance_refs:done"}}
+        await self.run_update(update)
+        self.dispatch.assert_awaited_once_with(update)
+        self.s["load_seedance25_draft"].assert_not_awaited()
+        self.release.assert_not_awaited()
+
+    async def test_busy_retries_only_report_on_last_attempt_without_touching_other_lease(self):
+        self.client.eval.return_value = 0
+        for attempt in range(1, 4):
+            with self.assertRaises(self.s["_TelegramDraftRoutingError"]):
+                await self.s["_handle_job"]({"update": message(text="Баланс"), "_attempt": attempt})
+            self.assertEqual(self.notice.await_count, int(attempt == 3))
+        self.assertNotIn("Seedance", self.notice.await_args.args[1])
+        self.assertFalse(self.notice.await_args.kwargs["sync_active_draft"])
+        self.dispatch.assert_not_awaited()
+        self.s["_seedance25_save_shared_draft"].assert_not_awaited()
+        self.release.assert_not_awaited()
+
+    async def test_redis_error_does_not_dispatch_ambiguous_prompt_or_name_a_model(self):
+        self.client.eval.side_effect = TimeoutError()
+        with self.assertRaises(self.s["_TelegramDraftRoutingError"]):
+            await self.run_update(message(text="my prompt"))
+        self.dispatch.assert_not_awaited()
+        self.assertNotIn("Seedance", self.notice.await_args.args[1])
+        self.release.assert_not_awaited()
+
+    async def test_invalid_existing_snapshot_is_not_dispatched(self):
+        self.client.eval.return_value = 1
+        self.s["load_seedance25_draft"].return_value = {"mode": "broken"}
+        with self.assertRaises(self.s["_Seedance25DraftRestoreError"]):
+            await self.run_update(message(text="my prompt"))
+        self.dispatch.assert_not_awaited()
+        self.assertIn("Seedance", self.notice.await_args.args[1])
+        self.assertFalse(self.notice.await_args.kwargs["sync_active_draft"])
+        self.release.assert_awaited_once()

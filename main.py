@@ -37,6 +37,7 @@ from queue_redis import (
     refresh_reliable_submission_claim,
     release_generation_lock,
     save_seedance25_draft,
+    try_lock_seedance25_draft,
     set_reliable_submission_status,
     set_reliable_user_settlement_block,
 )
@@ -5191,6 +5192,10 @@ class _Seedance25DraftRestoreError(RuntimeError):
     """The shared pre-enqueue Seedance 2.5 draft could not be checked/restored."""
 
 
+class _TelegramDraftRoutingError(RuntimeError):
+    """The update cannot yet be safely routed to a Telegram handler."""
+
+
 def _seedance25_shared_draft_snapshot(st: Dict[str, Any]) -> Dict[str, Any]:
     """Build a JSON-safe, narrowly scoped snapshot of the active TG draft."""
     if not _seedance25_is_active(st):
@@ -5323,32 +5328,33 @@ async def _seedance25_clear_shared_draft(chat_id: int, user_id: int) -> None:
         raise _Seedance25DraftPersistenceError(str(exc)) from exc
 
 
-async def _seedance25_acquire_draft_update_lock(user_id: int, update: Dict[str, Any]) -> str:
-    """Serialize one user's draft mutations across Render processes."""
+async def _seedance25_acquire_draft_update_lock(
+    chat_id: int, user_id: int, update: Dict[str, Any], *, required: bool, navigation: bool,
+) -> str:
+    """Return a lease for a draft mutation, or an empty string for ordinary input."""
     update_id = str((update or {}).get("update_id") or "").strip()
-    owner = f"tg:{int(user_id)}:{update_id or uuid4().hex}:{uuid4().hex}"
+    owner = f"seedance25:{int(chat_id)}:{update_id}:{uuid4().hex}"
     loop = asyncio.get_running_loop()
     deadline = loop.time() + SEEDANCE25_DRAFT_LOCK_WAIT_SECONDS
     while True:
         remaining = deadline - loop.time()
         if remaining <= 0:
-            raise _Seedance25DraftRestoreError(
+            raise _TelegramDraftRoutingError(
                 "another Telegram update still owns the Seedance 2.5 draft lock"
             )
         try:
             acquired = await asyncio.wait_for(
-                acquire_generation_lock(
-                    int(user_id),
-                    owner,
-                    lock_name="seedance25_tg_draft",
-                    ttl_sec=120,
+                try_lock_seedance25_draft(
+                    chat_id, user_id, owner, required=required, navigation=navigation,
                 ),
                 timeout=min(SEEDANCE25_DRAFT_IO_TIMEOUT_SECONDS, remaining),
             )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            raise _Seedance25DraftRestoreError(str(exc)) from exc
+            raise _TelegramDraftRoutingError("could not check Telegram draft lock") from exc
+        if acquired is None:
+            return ""
         if acquired:
             return owner
         await asyncio.sleep(min(0.2, max(0.05, remaining)))
@@ -12405,11 +12411,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
         if is_seedance:
             provider_kind = "seedance"
-            if (
-                seedance_provider_raw in ("seedance25", "seedance_25", "seedance-2-5")
-                or seedance_variant_raw in ("25", "2.5", "seedance25")
-                or seedance_model_raw in ("seedance25-480p", "seedance25-720p", "seedance-2-5")
-            ):
+            if _seedance25_selection(payload):
                 provider_kind = "seedance25"
             elif (
                 seedance_provider_raw in ("seedance_kie", "seedance-kie")
@@ -19628,6 +19630,30 @@ def _telegram_update_message_marker(update: Dict[str, Any]) -> Tuple[int, int]:
         return chat_id, 0
 
 
+def _seedance25_selection(payload: Dict[str, Any]) -> bool:
+    provider = str(payload.get("provider") or "").strip().lower()
+    variant = str(payload.get("seedance_variant") or payload.get("variant") or "").strip().lower()
+    model = str(payload.get("seedance_model") or payload.get("model") or payload.get("preset") or "").strip().lower()
+    return (
+        provider in ("seedance25", "seedance_25", "seedance-2-5")
+        or variant in ("25", "2.5", "seedance25")
+        or model in ("seedance25-480p", "seedance25-720p", "seedance-2-5")
+    )
+
+
+def _seedance25_webapp_selection(message: Dict[str, Any]) -> bool:
+    data = message.get("web_app_data")
+    if not isinstance(data, dict):
+        return False
+    payload = data.get("data")
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except ValueError:
+            return False
+    return isinstance(payload, dict) and _seedance25_selection(payload)
+
+
 def _seedance25_update_needs_shared_lookup(update: Dict[str, Any]) -> bool:
     """Identify updates that can continue a draft on a different TG process."""
     if not isinstance(update, dict):
@@ -19674,7 +19700,7 @@ def _forget_processed_message_for_retry(update: Dict[str, Any]) -> None:
         PROCESSED_MESSAGES.pop((chat_id, message_id), None)
 
 
-async def process_telegram_update(update: Dict[str, Any]):
+async def process_telegram_update(update: Dict[str, Any], *, notify_draft_error: bool = True):
     """Process an update and keep a Seedance 2.5 draft cross-process safe.
 
     V6 restores the pre-enqueue draft before text/media/callback processing and
@@ -19688,10 +19714,18 @@ async def process_telegram_update(update: Dict[str, Any]):
     draft_lock_owner = ""
     try:
         if chat_id and user_id:
-            if _seedance25_update_needs_shared_lookup(update) or reset_requested:
-                draft_lock_owner = await _seedance25_acquire_draft_update_lock(user_id, update)
             st = _ensure_state(chat_id, user_id)
-            if _seedance25_update_needs_shared_lookup(update) and not _seedance25_is_active(st):
+            lookup = _seedance25_update_needs_shared_lookup(update)
+            local_draft = _seedance25_is_active(st)
+            if lookup or reset_requested or local_draft:
+                message = update.get("message") or update.get("edited_message") or {}
+                text = _telegram_message_text(message)
+                draft_lock_owner = await _seedance25_acquire_draft_update_lock(
+                    chat_id, user_id, update,
+                    required=local_draft or reset_requested or _seedance25_webapp_selection(message),
+                    navigation=text.startswith("/start") or _is_nav_or_menu_text(text),
+                )
+            if draft_lock_owner and lookup and not local_draft:
                 restored = await _seedance25_restore_shared_draft(chat_id, user_id, st)
                 if restored:
                     logging.info(
@@ -19705,9 +19739,9 @@ async def process_telegram_update(update: Dict[str, Any]):
         result = await _process_telegram_update_impl(update)
 
         st_after = STATE.get(_get_user_key(chat_id, user_id)) if chat_id and user_id else None
-        if chat_id and user_id and _seedance25_is_active(st_after):
+        if draft_lock_owner and _seedance25_is_active(st_after):
             await _seedance25_save_shared_draft(chat_id, user_id, st_after)
-        elif chat_id and user_id and (seedance_was_active or reset_requested):
+        elif draft_lock_owner and (seedance_was_active or reset_requested):
             await _seedance25_clear_shared_draft(chat_id, user_id)
         return result
     except asyncio.CancelledError:
@@ -19716,22 +19750,24 @@ async def process_telegram_update(update: Dict[str, Any]):
         st = STATE.get(_get_user_key(chat_id, user_id)) if chat_id and user_id else None
         mode_now = str((st or {}).get("mode") or "").strip()
 
-        if isinstance(exc, _Seedance25DraftRestoreError):
+        if isinstance(exc, (_TelegramDraftRoutingError, _Seedance25DraftRestoreError)):
             logging.exception(
-                "Seedance 2.5 shared draft restore failed chat_id=%s user_id=%s",
+                "Telegram update awaiting draft routing or restoration chat_id=%s user_id=%s",
                 chat_id,
                 user_id,
             )
-            try:
-                await _seedance25_send_required(
-                    chat_id,
-                    "⚠️ Не удалось восстановить сессию Seedance 2.5 из общего хранилища. "
-                    "Сообщение пока не обработано — повтори его через несколько секунд. "
-                    "Токены не списаны.",
-                    reply_markup=_help_menu_for(user_id),
+            if notify_draft_error:
+                notice = (
+                    "Не удалось обработать это действие. Попробуй ещё раз через несколько секунд."
+                    if isinstance(exc, _TelegramDraftRoutingError)
+                    else "Не удалось загрузить сохранённый черновик Seedance 2.5. Попробуй ещё раз через несколько секунд."
                 )
-            except Exception:
-                pass
+                try:
+                    await _seedance25_send_required(
+                        chat_id, notice, reply_markup=_help_menu_for(user_id), sync_active_draft=False,
+                    )
+                except Exception:
+                    pass
             _forget_processed_message_for_retry(update)
             raise
 
@@ -19760,7 +19796,7 @@ async def process_telegram_update(update: Dict[str, Any]):
             _forget_processed_message_for_retry(update)
             raise
 
-        if _seedance25_is_active(st):
+        if draft_lock_owner and _seedance25_is_active(st):
             _busy_end(user_id)
             st["seedance_last_error"] = str(exc)[:1000]
             st["ts"] = _now()

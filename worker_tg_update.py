@@ -51,7 +51,8 @@ async def _handle_job(job: Dict[str, Any]) -> None:
                 flush=True,
             )
 
-    await process_telegram_update(update)
+    attempt = int(job.get("_attempt") or 1)
+    await process_telegram_update(update, notify_draft_error=attempt >= TG_UPDATE_MAX_ATTEMPTS)
 
 
 async def _recover_if_needed(last_recovery_ts: float) -> float:
