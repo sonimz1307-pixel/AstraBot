@@ -44,6 +44,7 @@ from kie_claude_chat import (
 from queue_redis import dequeue_job, get_redis
 from app.services.partner_program import apply_topup_event, bind_referral
 from app.services.free_usage_events import log_free_usage_event_async
+from app.services.workspace_storage_urls import workspace_storage_public_url
 from billing_db import add_tokens
 from db_supabase import supabase as sb
 
@@ -591,7 +592,7 @@ async def _workspace_gpt_image_urls(job: Dict[str, Any]) -> List[str]:
                 url = await kie_gpt_image_url(await download_chat_attachment_bytes(bucket, path))
         if not url.startswith("https://"):
             raise RuntimeError("Не удалось получить изображение. Прикрепите его ещё раз.")
-        urls.append(url)
+        urls.append(workspace_storage_public_url(url))
     return urls
 
 
@@ -1094,4 +1095,11 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    from app.services.supabase_fallback import supabase_connection_fallback
+
+    with supabase_connection_fallback(
+        os.getenv("SUPABASE_URL", ""),
+        os.getenv("CHAT_SUPABASE_FALLBACK_URL", ""),
+        worker="chat_worker",
+    ):
+        asyncio.run(main())

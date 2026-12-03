@@ -17,6 +17,8 @@ from uuid import uuid4
 
 import httpx
 
+from app.services.workspace_storage_urls import workspace_storage_public_url
+
 SUPABASE_URL = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
 SUPABASE_SERVICE_KEY = (os.getenv("SUPABASE_SERVICE_KEY") or "").strip()
 CHAT_ATTACHMENTS_BUCKET = (
@@ -77,7 +79,8 @@ def build_chat_attachment_path(*, user_id: Any, origin: str, filename: str, job_
 
 
 def public_object_url(bucket: str, path: str) -> str:
-    return f"{SUPABASE_URL}/storage/v1/object/public/{quote(bucket.strip('/'))}/{quote(path.lstrip('/'), safe='/')}"
+    url = f"{SUPABASE_URL}/storage/v1/object/public/{quote(bucket.strip('/'))}/{quote(path.lstrip('/'), safe='/')}"
+    return workspace_storage_public_url(url)
 
 
 async def create_signed_url(bucket: str, path: str, *, expires_in: int = CHAT_ATTACHMENT_SIGNED_URL_TTL_SEC) -> str:
@@ -99,10 +102,13 @@ async def create_signed_url(bucket: str, path: str, *, expires_in: int = CHAT_AT
             return ""
         data = response.json()
         signed = str(data.get("signedURL") or data.get("signedUrl") or data.get("signed_url") or "")
-        if signed.startswith("http://") or signed.startswith("https://"):
-            return signed
         if signed:
-            return f"{SUPABASE_URL}/storage/v1{signed if signed.startswith('/') else '/' + signed}"
+            if not signed.startswith(("https://", "http://")):
+                suffix = "/" + signed.lstrip("/")
+                if not suffix.startswith("/storage/v1/"):
+                    suffix = "/storage/v1" + suffix
+                signed = SUPABASE_URL + suffix
+            return workspace_storage_public_url(signed)
     except Exception:
         return ""
     return ""
