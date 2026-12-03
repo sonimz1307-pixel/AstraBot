@@ -8,6 +8,7 @@ from typing import Optional, Dict, Any
 
 from supabase import create_client
 
+from app.services.workspace_storage_urls import workspace_storage_public_url
 from kling_motion import run_motion_control
 
 # NEW: billing
@@ -141,7 +142,7 @@ def upload_bytes_to_supabase(path: str, data: bytes, content_type: str) -> str:
         },
     )
 
-    return sb.storage.from_(SUPABASE_BUCKET).get_public_url(path)
+    return workspace_storage_public_url(sb.storage.from_(SUPABASE_BUCKET).get_public_url(path))
 
 
 def _make_paths(user_id: int) -> tuple[str, str]:

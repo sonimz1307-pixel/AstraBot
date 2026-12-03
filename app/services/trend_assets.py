@@ -394,7 +394,7 @@ def _signed_storage_url(asset: dict, *, expires_in: int) -> str:
     expected = urlparse(base)
     if url.scheme not in {"https", "http"} or url.netloc != expected.netloc or "/object/sign/" not in url.path:
         raise RuntimeError("Unexpected storage signing response")
-    public_base = str(os.getenv("SUPABASE_PUBLIC_URL") or "").rstrip("/")
+    public_base = str(os.getenv("SUPABASE_PUBLIC_URL") or os.getenv("WORKSPACE_STORAGE_PUBLIC_URL") or "").rstrip("/")
     if public_base:
         public_origin = urlparse(public_base)
         if public_origin.scheme not in {"https", "http"} or not public_origin.netloc or public_origin.query or public_origin.fragment:

@@ -65,6 +65,7 @@ from kling3_turbo_kie import (
     run_kling3_turbo_task_and_wait,
 )
 from app.routers import web_workspace_api as ww
+from app.services.workspace_storage_urls import workspace_storage_download_url
 from app.services.legnext_midjourney import (
     LegnextMidjourneyError,
     create_midjourney_diffusion,
@@ -212,7 +213,7 @@ async def _tg_download_file_id(file_id: str, *, timeout: float = 600.0) -> tuple
 
 
 async def _download_bytes(url: str, *, timeout: float = 300.0) -> bytes:
-    target = str(url or "").strip()
+    target = workspace_storage_download_url(str(url or "").strip())
     if not target:
         raise RuntimeError("Empty file url")
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:

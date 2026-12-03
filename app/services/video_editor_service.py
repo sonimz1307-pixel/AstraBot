@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import httpx
 
+from app.services.workspace_storage_urls import workspace_storage_public_url
 from db_supabase import supabase
 
 WORKSPACE_VIDEO_GENERATIONS_TABLE = "workspace_video_generations"
@@ -130,12 +131,10 @@ def _absolutize_supabase_url(url: Optional[str]) -> Optional[str]:
     value = str(url or "").strip()
     if not value:
         return None
-    if value.startswith("http://") or value.startswith("https://"):
-        return value
-    base = (os.getenv("SUPABASE_URL", "") or "").strip().rstrip("/")
-    if base and value.startswith("/"):
-        return f"{base}{value}"
-    return value
+    if value.startswith("/"):
+        base = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
+        value = base + value
+    return workspace_storage_public_url(value)
 
 
 def build_workspace_video_access_urls(*, storage_path: Optional[str], fallback_url: Optional[str], expires_in: int = 3600) -> Dict[str, Optional[str]]:

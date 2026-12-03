@@ -346,6 +346,7 @@ def _workspace_auth_after_identity(
     return _workspace_pending_legal_payload(response, account=account, legal_status=legal_status)
 
 from db_supabase import supabase, track_user_activity
+from app.services.workspace_storage_urls import workspace_storage_download_url, workspace_storage_public_url
 from kling3_flow import Kling3Error, create_kling3_task, get_kling3_task
 from kling_flow import (
     KlingFlowError,
@@ -1738,11 +1739,9 @@ def _workspace_video_storage_path(*, user_id: int, generation_id: str, ext: str)
 
 
 def _extract_storage_public_url(public_result: Any) -> Optional[str]:
-    if isinstance(public_result, str):
-        return public_result
     if isinstance(public_result, dict):
-        return public_result.get("publicUrl") or public_result.get("public_url")
-    return None
+        public_result = public_result.get("publicUrl") or public_result.get("public_url")
+    return workspace_storage_public_url(public_result) if isinstance(public_result, str) else None
 
 
 def _extract_storage_signed_url(signed_result: Any) -> Optional[str]:
@@ -1762,12 +1761,10 @@ def _absolutize_supabase_url(url: Optional[str]) -> Optional[str]:
     value = str(url or "").strip()
     if not value:
         return None
-    if value.startswith("http://") or value.startswith("https://"):
-        return value
-    base = (os.getenv("SUPABASE_URL", "") or "").strip().rstrip("/")
-    if base and value.startswith("/"):
-        return f"{base}{value}"
-    return value
+    if value.startswith("/"):
+        base = (os.getenv("SUPABASE_URL") or "").strip().rstrip("/")
+        value = base + value
+    return workspace_storage_public_url(value)
 
 
 def _build_workspace_video_access_urls(*, storage_path: Optional[str], fallback_url: Optional[str], expires_in: int = 3600) -> Dict[str, Optional[str]]:
@@ -1860,7 +1857,7 @@ def _get_workspace_generation_by_task(user_id: int, task_id: Optional[str]) -> O
 
 
 async def _download_video_to_tempfile(url: str) -> tuple[str, int, str]:
-    target_url = str(url or "").strip()
+    target_url = workspace_storage_download_url(str(url or "").strip())
     if not target_url:
         raise RuntimeError("Missing provider video url")
 
@@ -3886,7 +3883,7 @@ def _supabase_public_object_url(bucket: str, path: str) -> str:
     base = (os.getenv("SUPABASE_URL", "") or "").strip().rstrip("/")
     if not base:
         raise RuntimeError("SUPABASE_URL is not set")
-    return f"{base}/storage/v1/object/public/{bucket}/{path.lstrip('/')}"
+    return workspace_storage_public_url(f"{base}/storage/v1/object/public/{bucket}/{path.lstrip('/')}")
 
 
 async def _upload_workspace_topaz_input_image(user_id: int, raw: bytes, *, filename: Optional[str], slot: str) -> str:
@@ -3970,7 +3967,7 @@ def _strip_workspace_image_optional_columns(payload: Dict[str, Any]) -> Dict[str
 
 
 async def _download_workspace_image_bytes(url: str) -> tuple[bytes, str]:
-    target_url = str(url or "").strip()
+    target_url = workspace_storage_download_url(str(url or "").strip())
     if not target_url:
         raise RuntimeError("Missing image url")
 
