@@ -47,7 +47,7 @@ class Verifier(TokenVerifier):
 
 def build_server(issuer, resource, verifier, *, reader=query):
     server = FastMCP("NABEX Analytics", stateless_http=True, json_response=True,
-                     host="127.0.0.1",
+                     host="0.0.0.0",
                      transport_security=TransportSecuritySettings(
                          enable_dns_rebinding_protection=True,
                          allowed_hosts=[urlsplit(resource).netloc],
