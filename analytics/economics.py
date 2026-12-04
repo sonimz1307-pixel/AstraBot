@@ -25,6 +25,9 @@ def read_financial_metrics(connection, metric, start, end):
     # changing the global query map.
     from datetime import date, timedelta
     queries = {
+        "payment_reconciliation": "SELECT * FROM nabex_analytics.daily_payment_reconciliation WHERE day_msk >= %s AND day_msk < %s ORDER BY day_msk",
+        "token_refunds": "SELECT * FROM nabex_analytics.daily_token_refunds WHERE day_msk >= %s AND day_msk < %s ORDER BY day_msk",
+        "provider_estimates": "SELECT * FROM nabex_analytics.daily_provider_estimates WHERE day_msk >= %s AND day_msk < %s ORDER BY day_msk, model",
         "revenue": "SELECT * FROM nabex_analytics.daily_revenue WHERE day_msk >= %s AND day_msk < %s ORDER BY day_msk, reason",
         "paid_generations": "SELECT * FROM nabex_analytics.daily_paid_generations WHERE day_msk >= %s AND day_msk < %s ORDER BY day_msk, model",
     }
