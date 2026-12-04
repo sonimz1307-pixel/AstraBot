@@ -5651,3 +5651,118 @@ body.workspace-view .workspace-main.placeholder-stage.chat {
     right: 8px;
   }
 }
+
+
+/* NABEX Premium mobile polish — safe-area, readable controls and stable bottom actions */
+@media (max-width: 900px) {
+  body.workspace-view {
+    min-width: 320px;
+    overscroll-behavior-x: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body.workspace-view .mobile-appbar {
+    padding-top: max(10px, env(safe-area-inset-top));
+    min-height: calc(66px + env(safe-area-inset-top));
+  }
+
+  body.workspace-view .shell {
+    padding-top: calc(76px + env(safe-area-inset-top)) !important;
+    padding-bottom: calc(92px + env(safe-area-inset-bottom)) !important;
+  }
+
+  body.workspace-view .mobile-bottom-bar {
+    bottom: max(10px, env(safe-area-inset-bottom));
+    padding-bottom: max(7px, env(safe-area-inset-bottom));
+  }
+
+  body.workspace-view .mobile-bottom-item,
+  body.workspace-view .mobile-icon-btn,
+  body.workspace-view .mobile-studio-item,
+  body.workspace-view .mobile-sheet-close {
+    touch-action: manipulation;
+  }
+
+  body.workspace-view .mobile-bottom-item:focus-visible,
+  body.workspace-view .mobile-icon-btn:focus-visible,
+  body.workspace-view .mobile-studio-item:focus-visible,
+  body.workspace-view .mobile-sheet-close:focus-visible {
+    outline: 2px solid #ffc36d;
+    outline-offset: 2px;
+  }
+
+  body.workspace-view .mobile-studio-item {
+    min-height: 64px;
+  }
+
+  body.workspace-view .inspector {
+    padding-bottom: calc(18px + env(safe-area-inset-bottom)) !important;
+  }
+
+  body.workspace-view .inspector-body {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  body.workspace-view .mobile-nav-drawer {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  body.workspace-view .workspace-prompt-textarea,
+  body.workspace-view .chat-composer textarea,
+  body.workspace-view .voice-textarea {
+    font-size: 16px !important;
+    line-height: 1.55;
+  }
+
+  body.workspace-view .result-card,
+  body.workspace-view .asset-card,
+  body.workspace-view .history-card,
+  body.workspace-view .library-card,
+  body.workspace-view .billing-card,
+  body.workspace-view .profile-card,
+  body.workspace-view .planner-card {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 420px) {
+  body.workspace-view .mobile-appbar {
+    grid-template-columns: 40px minmax(0, 1fr) auto;
+    gap: 7px;
+  }
+
+  body.workspace-view .mobile-appbar__title span {
+    font-size: 11px;
+  }
+
+  body.workspace-view .mobile-bottom-item strong {
+    font-size: 10px;
+  }
+
+  body.workspace-view .mobile-bottom-bar {
+    gap: 3px;
+    padding: 6px;
+    border-radius: 20px;
+  }
+
+  body.workspace-view .mobile-bottom-item {
+    min-height: 48px;
+    border-radius: 15px;
+  }
+
+  body.workspace-view .inspector {
+    height: calc(100dvh - 70px - env(safe-area-inset-top));
+    max-height: calc(100dvh - 70px - env(safe-area-inset-top));
+    border-radius: 24px 24px 0 0 !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.workspace-view .mobile-nav-drawer,
+  body.workspace-view .inspector {
+    transition: none !important;
+  }
+}
