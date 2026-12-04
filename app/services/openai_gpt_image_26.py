@@ -119,7 +119,6 @@ async def generate_or_edit(
         "prompt": prompt,
         "size": size_for_aspect_ratio(aspect_ratio),
         "quality": quality,
-        "complexity": complexity,
         "background": background,
         "output_format": output_format,
         "n": "1",
