@@ -683,3 +683,197 @@ body.showcase-view .showcase-models__note {
 @media (prefers-reduced-motion: reduce) {
   body.showcase-view .model-feature-card { transition: none; }
 }
+
+
+/* Unified premium treatment for the four AI workspaces. Logic and controls remain unchanged. */
+body.workspace-view .workspace-shell.panel {
+  border-color: rgba(176,190,231,.15);
+  background:
+    radial-gradient(circle at 8% 0%, rgba(132,113,255,.075), transparent 32%),
+    linear-gradient(155deg, rgba(17,23,41,.98), rgba(9,13,25,.99));
+  box-shadow: 0 24px 70px rgba(0,0,0,.24), inset 0 1px 0 rgba(255,255,255,.035);
+}
+body.workspace-view .workspace-topline {
+  border-bottom-color: rgba(185,199,238,.13);
+}
+body.workspace-view .workspace-meta .meta-pill,
+body.workspace-view .workspace-meta-right .meta-pill {
+  border-color: rgba(190,204,255,.16);
+  color: #dce4f8;
+  background: rgba(255,255,255,.045);
+}
+body.workspace-view #workspaceBody {
+  color: #f3f6ff;
+}
+body.workspace-view #workspaceBody .image-workspace-grid,
+body.workspace-view #workspaceBody .video-workspace-grid,
+body.workspace-view #workspaceBody .music-workspace-grid,
+body.workspace-view #workspaceBody .voice-workspace-grid {
+  gap: 18px;
+}
+body.workspace-view #workspaceBody .image-workspace-main,
+body.workspace-view #workspaceBody .video-workspace-main,
+body.workspace-view #workspaceBody .music-workspace-main,
+body.workspace-view #workspaceBody .voice-workspace-main {
+  min-width: 0;
+  gap: 18px;
+}
+body.workspace-view #workspaceBody .image-stage-card,
+body.workspace-view #workspaceBody .video-stage-card,
+body.workspace-view #workspaceBody .music-panel,
+body.workspace-view #workspaceBody .voice-editor-card,
+body.workspace-view #workspaceBody .voice-result-card,
+body.workspace-view #workspaceBody .prompt-card,
+body.workspace-view #workspaceBody .result-card,
+body.workspace-view #workspaceBody .upload-grid > .media-card {
+  border: 1px solid rgba(183,198,239,.16);
+  border-radius: 22px;
+  background: linear-gradient(155deg, rgba(22,29,50,.96), rgba(12,17,31,.98));
+  box-shadow: 0 16px 42px rgba(0,0,0,.16), inset 0 1px 0 rgba(255,255,255,.035);
+}
+body.workspace-view #workspaceBody .music-clean-shell {
+  gap: 16px;
+}
+body.workspace-view #workspaceBody .music-panel,
+body.workspace-view #workspaceBody .voice-editor-card,
+body.workspace-view #workspaceBody .voice-result-card {
+  padding: clamp(16px, 2vw, 22px);
+}
+body.workspace-view #workspaceBody .voice-editor-head h3,
+body.workspace-view #workspaceBody .field-head h4,
+body.workspace-view #workspaceBody .music-panel h4,
+body.workspace-view #workspaceBody .voice-result-card h4 {
+  color: #f5f7ff;
+  letter-spacing: -.025em;
+}
+body.workspace-view #workspaceBody .voice-editor-head p,
+body.workspace-view #workspaceBody .help-text,
+body.workspace-view #workspaceBody .field-head .help-text,
+body.workspace-view #workspaceBody .voice-result-empty,
+body.workspace-view #workspaceBody .music-stage-subtitle {
+  color: #c1cbe1;
+}
+body.workspace-view #workspaceBody .voice-textarea,
+body.workspace-view #workspaceBody textarea,
+body.workspace-view #workspaceBody input:not([type="file"]):not([type="checkbox"]):not([type="radio"]),
+body.workspace-view #workspaceBody select,
+body.workspace-view .inspector-body textarea,
+body.workspace-view .inspector-body input:not([type="file"]):not([type="checkbox"]):not([type="radio"]),
+body.workspace-view .inspector-body select {
+  border-color: rgba(190,204,255,.22);
+  color: #f4f6ff;
+  background-color: rgba(7,12,24,.78);
+}
+body.workspace-view #workspaceBody textarea::placeholder,
+body.workspace-view #workspaceBody input::placeholder,
+body.workspace-view .inspector-body textarea::placeholder,
+body.workspace-view .inspector-body input::placeholder {
+  color: #8996b2;
+  opacity: 1;
+}
+body.workspace-view #workspaceBody textarea:focus,
+body.workspace-view #workspaceBody input:focus,
+body.workspace-view #workspaceBody select:focus,
+body.workspace-view .inspector-body textarea:focus,
+body.workspace-view .inspector-body input:focus,
+body.workspace-view .inspector-body select:focus {
+  border-color: rgba(157,145,255,.72);
+  box-shadow: 0 0 0 3px rgba(139,124,255,.16);
+  outline: none;
+}
+body.workspace-view .inspector.panel {
+  border-color: rgba(176,190,231,.15);
+  background: linear-gradient(180deg, rgba(16,22,39,.98), rgba(9,13,25,.99));
+  box-shadow: 0 22px 60px rgba(0,0,0,.2);
+}
+body.workspace-view .inspector-head {
+  border-bottom-color: rgba(190,204,255,.13);
+}
+body.workspace-view .inspector-head h2 {
+  color: #f3f6ff;
+}
+body.workspace-view .inspector-head .eyebrow {
+  color: #b8c4df;
+}
+body.workspace-view .inspector-body .inspector-card,
+body.workspace-view .inspector-body .voice-config-card,
+body.workspace-view .inspector-body .music-inspector-card {
+  border-color: rgba(183,198,239,.16);
+  border-radius: 19px;
+  background: linear-gradient(155deg, rgba(23,30,51,.94), rgba(12,17,31,.98));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.03);
+}
+body.workspace-view .inspector-body .section-title,
+body.workspace-view .inspector-body h4,
+body.workspace-view .inspector-body label,
+body.workspace-view .inspector-body .field-label {
+  color: #edf1ff;
+}
+body.workspace-view .inspector-body .help-text,
+body.workspace-view .inspector-body small {
+  color: #bdc8df;
+}
+body.workspace-view #workspaceBody .btn.primary,
+body.workspace-view .inspector-body .btn.primary,
+body.workspace-view .inspector-body .video-run-btn,
+body.workspace-view .inspector-body .music-run-btn {
+  border-color: rgba(199,190,255,.38);
+  color: #fff;
+  background: linear-gradient(120deg, #7567df, #5b55b8);
+  box-shadow: 0 9px 24px rgba(91,85,184,.24);
+}
+body.workspace-view #workspaceBody .btn.ghost,
+body.workspace-view #workspaceBody .btn.outline,
+body.workspace-view .inspector-body .btn.ghost,
+body.workspace-view .inspector-body .btn.outline {
+  border-color: rgba(190,204,255,.22);
+  color: #e1e8fa;
+  background: rgba(255,255,255,.045);
+}
+body.workspace-view #workspaceBody button:focus-visible,
+body.workspace-view #workspaceBody a:focus-visible,
+body.workspace-view .inspector-body button:focus-visible,
+body.workspace-view .inspector-body a:focus-visible {
+  outline: 3px solid #8feaf2;
+  outline-offset: 3px;
+}
+body.workspace-view #workspaceBody .media-card,
+body.workspace-view #workspaceBody .upload-card {
+  border-color: rgba(183,198,239,.16);
+  background-color: rgba(15,21,37,.88);
+}
+@media (max-width: 900px) {
+  body.workspace-view #workspaceBody .image-workspace-main,
+  body.workspace-view #workspaceBody .video-workspace-main,
+  body.workspace-view #workspaceBody .music-workspace-main,
+  body.workspace-view #workspaceBody .voice-workspace-main {
+    gap: 14px;
+  }
+  body.workspace-view #workspaceBody .music-panel,
+  body.workspace-view #workspaceBody .voice-editor-card,
+  body.workspace-view #workspaceBody .voice-result-card {
+    padding: 16px;
+  }
+}
+@media (max-width: 600px) {
+  body.workspace-view #workspaceBody .image-stage-card,
+  body.workspace-view #workspaceBody .video-stage-card,
+  body.workspace-view #workspaceBody .music-panel,
+  body.workspace-view #workspaceBody .voice-editor-card,
+  body.workspace-view #workspaceBody .voice-result-card,
+  body.workspace-view #workspaceBody .prompt-card,
+  body.workspace-view #workspaceBody .result-card {
+    border-radius: 17px;
+  }
+  body.workspace-view #workspaceBody .music-panel,
+  body.workspace-view #workspaceBody .voice-editor-card,
+  body.workspace-view #workspaceBody .voice-result-card {
+    padding: 14px;
+  }
+  body.workspace-view #workspaceBody .voice-editor-head {
+    gap: 12px;
+  }
+  body.workspace-view #workspaceBody .voice-toolbar-meta {
+    flex-wrap: wrap;
+  }
+}
