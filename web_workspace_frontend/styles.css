@@ -149,6 +149,125 @@ textarea { resize: vertical; min-height: 110px; }
 .asset-card h4, .result-card h4, .history-card h4, .library-card h4, .billing-card h4, .profile-card h4, .planner-card h4, .inspector-card h4 { margin: 0 0 8px; font-size: 14px; }
 .asset-card small, .result-card small, .history-card small, .library-card small, .billing-card small, .profile-card small { color: var(--muted); display: block; margin-top: 6px; }
 .asset-thumb { width: 100%; height: 160px; border-radius: 16px; object-fit: cover; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.06); }
+
+/* NABEX Premium — profile preferences */
+.profile-preferences-card {
+  display: grid;
+  gap: 20px;
+  padding: clamp(16px, 2.2vw, 24px);
+  border: 1px solid rgba(148, 163, 255, 0.16);
+  border-radius: 24px;
+  background:
+    radial-gradient(circle at 100% 0%, rgba(124,92,255,0.12), transparent 34%),
+    linear-gradient(145deg, rgba(18,24,43,0.94), rgba(10,14,26,0.96));
+  box-shadow: 0 18px 44px rgba(0,0,0,0.18), inset 0 1px 0 rgba(255,255,255,0.035);
+}
+.profile-preferences-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+.profile-preferences-heading h3 {
+  margin: 6px 0 5px;
+  color: var(--text);
+  font-size: clamp(18px, 2vw, 22px);
+  letter-spacing: -0.025em;
+}
+.profile-preferences-heading p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.profile-overview-kicker {
+  color: #b6a9ff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .14em;
+}
+.profile-preferences-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.profile-preferences-fields .input-group {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid rgba(255,255,255,0.075);
+  border-radius: 17px;
+  background: rgba(255,255,255,0.028);
+}
+.profile-preferences-fields .label {
+  display: block;
+  margin-bottom: 9px;
+  color: #dce4ff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.profile-preferences-fields select {
+  width: 100%;
+  min-height: 44px;
+  color: var(--text);
+  border: 1px solid rgba(160,174,220,0.2);
+  border-radius: 12px;
+  background-color: rgba(7,11,22,0.92);
+}
+.profile-preferences-fields select:focus-visible {
+  outline: 2px solid rgba(124,92,255,0.8);
+  outline-offset: 2px;
+}
+.profile-preferences-fields small {
+  display: block;
+  margin-top: 8px;
+  color: #9eabc9;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.profile-preferences-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255,255,255,0.075);
+}
+.profile-preferences-footer > span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.profile-preferences-footer .btn {
+  min-height: 44px;
+  padding-inline: 20px;
+  white-space: nowrap;
+  box-shadow: 0 8px 22px rgba(124,92,255,0.2);
+}
+.profile-preferences-error {
+  padding: 11px 13px;
+  color: #fecdd3;
+  border: 1px solid rgba(251,113,133,0.24);
+  border-radius: 12px;
+  background: rgba(251,113,133,0.08);
+  font-size: 12px;
+  line-height: 1.5;
+}
+body.profile-density-compact .profile-preferences-fields .input-group {
+  padding: 10px;
+}
+@media (max-width: 740px) {
+  .profile-preferences-card { gap: 16px; padding: 16px; border-radius: 20px; }
+  .profile-preferences-fields { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .profile-preferences-fields .input-group { padding: 12px; }
+  .profile-preferences-footer { align-items: stretch; flex-direction: column; }
+  .profile-preferences-footer .btn { width: 100%; }
+}
+@media (max-width: 380px) {
+  .profile-preferences-card { padding: 13px; }
+  .profile-preferences-heading p { font-size: 12px; }
+  .profile-preferences-fields .input-group { padding: 10px; }
+}
+
 .asset-thumb.fit-contain { object-fit: contain; background: rgba(9,12,20,0.9); }
 .asset-empty { min-height: 140px; display: grid; place-items: center; border-radius: 16px; border: 1px dashed rgba(255,255,255,0.12); color: var(--muted); }
 .workspace-body,
