@@ -2254,7 +2254,7 @@ function syncImageSelection() {
     }
   }
 
-  if (state.image.provider === 'gpt_image_2') {
+  if (['gpt_image_2', 'gpt_image_26'].includes(state.image.provider)) {
     const allowedAspect = state.image.mode === 'image_to_image'
       ? ['match_input_image', '16:9', '9:16', '1:1', '4:5']
       : ['16:9', '9:16', '1:1', '4:5'];
@@ -2322,8 +2322,6 @@ function imageRunCost() {
       return 1;
     case 'gpt_image_2':
       return 0;
-    case 'gpt_image_26':
-      return String(state.image.model || '').endsWith('flare') ? 2 : 4;
     case 'gpt_image_26':
       return String(state.image.model || '').endsWith('flare') ? 2 : 4;
     case 'midjourney':
@@ -8033,7 +8031,7 @@ function renderImageModeFields() {
     addFields(`${fieldSelect('Aspect ratio', state.image.mode === 'image_to_image' ? 'image_aspectRatio' : 'image_aspectRatioText', state.image.aspectRatio || (state.image.mode === 'image_to_image' ? 'match_input_image' : '1:1'), aspectOptions)}`);
     parts.push(`
       <div class="inspector-card">
-        <div class="help-text">GPT Image: генерация и редактирование. Для GPT Image 2.6 доступны Flare (быстро) и Sunburst (премиум). Для Image → Image можно загрузить до 4 reference images, затем опиши правку.</div>
+        <div class="help-text">GPT Image: генерация и редактирование. Для GPT Image 2.6 доступны Flare (быстро) и Sunburst (премиум). Для Image → Image можно загрузить до 16 reference images, затем опиши правку.</div>
       </div>
     `);
     return parts.join('');
@@ -10727,9 +10725,9 @@ function handleInputChange(target, eventType = 'change') {
     setFile(key, normalizedFiles, effectiveMultiple);
     if (id === 'image_sourceImage' && ['gpt_image_2', 'gpt_image_26'].includes(state.image.provider) && state.image.mode === 'image_to_image') {
       const refs = getFile('image.sourceImage');
-      if (Array.isArray(refs) && refs.length > 4) {
-        const trimmed = refs.slice(0, 4);
-        refs.slice(4).forEach((entry) => revokeRuntimeFileEntry(entry));
+      if (Array.isArray(refs) && refs.length > 16) {
+        const trimmed = refs.slice(0, 16);
+        refs.slice(16).forEach((entry) => revokeRuntimeFileEntry(entry));
         runtime.files['image.sourceImage'] = trimmed;
         toast('info', 'Ограничение GPT Image', 'Оставил только первые 16 reference images.');
       }
