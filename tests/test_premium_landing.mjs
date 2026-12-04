@@ -111,7 +111,10 @@ test('featured card action applies validated model selection before opening work
   assert.match(helper, /keepPrompt:\s*true/);
   assert.match(helper, /keepFiles:\s*true/);
   assert.match(helper, /ensureMusicCompatibility/);
-  const action = app.slice(handlerStart, handlerStart + 1000);
+  const openCaseStart = app.indexOf("case 'open-workspace':", handlerStart);
+  const openCaseEnd = app.indexOf("case 'show-showcase':", openCaseStart);
+  const action = app.slice(openCaseStart, openCaseEnd);
+  assert.ok(openCaseStart > handlerStart && openCaseEnd > openCaseStart);
   assert.match(action, /applyFeaturedModelSelection\(dataset\)/);
   assert.ok(action.indexOf('applyFeaturedModelSelection(dataset)') < action.indexOf("activateStudio(dataset.studio"));
 });
