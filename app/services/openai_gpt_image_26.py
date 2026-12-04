@@ -126,6 +126,9 @@ async def generate_or_edit(
         "output_format": output_format,
         "n": "1",
     }
+    safety = str(os.getenv("OPENAI_SAFETY_IDENTIFIER") or "").strip()
+    if safety:
+        fields["safety_identifier"] = safety[:128]
     timeout = httpx.Timeout(180.0, connect=20.0)
     async with httpx.AsyncClient(
         base_url=API_BASE, timeout=timeout, transport=transport
@@ -134,7 +137,7 @@ async def generate_or_edit(
             headers = {"Authorization": f"Bearer {key}"}
             if refs:
                 files = [
-                    ("image[]", (str(name or f"reference_{i}.png"), bytes(data), mime))
+                    ("image", (str(name or f"reference_{i}.png"), bytes(data), mime))
                     for i, (data, name, mime) in enumerate(refs, 1)
                 ]
                 response = await client.post(
