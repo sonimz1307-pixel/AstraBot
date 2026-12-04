@@ -11248,6 +11248,49 @@ function renderLandingView() {
   }
 }
 
+function applyFeaturedModelSelection(dataset = {}) {
+  const studio = String(dataset.studio || '');
+  const provider = String(dataset.provider || '');
+  const model = String(dataset.model || '');
+  const mode = String(dataset.mode || '');
+
+  if (studio === 'image' && provider && model) {
+    const providerConfig = IMAGE_REGISTRY[provider];
+    const modelConfig = providerConfig?.models?.[model];
+    if (!modelConfig || (mode && !modelConfig.modes?.[mode]) || state.image.isGenerating) return false;
+    state.image.provider = provider;
+    state.image.model = model;
+    state.image.mode = mode || Object.keys(modelConfig.modes)[0];
+    state.image.panel = 'params';
+    clearImageRunState({ keepPrompt: true, keepFiles: true });
+    syncImageSelection();
+    return true;
+  }
+
+  if (studio === 'video' && provider && model) {
+    const providerConfig = VIDEO_REGISTRY[provider];
+    const modelConfig = providerConfig?.models?.[model];
+    if (!modelConfig || (mode && !modelConfig.modes?.[mode]) || state.video.isGenerating) return false;
+    state.video.provider = provider;
+    state.video.model = model;
+    state.video.mode = mode || Object.keys(modelConfig.modes)[0];
+    state.video.panel = 'params';
+    resetVideoTransientState({ keepPrompt: true, keepFiles: true });
+    syncVideoSelection();
+    return true;
+  }
+
+  if (studio === 'music' && dataset.musicAi) {
+    state.music.ai = String(dataset.musicAi);
+    ensureMusicCompatibility({ preserveLyricsTab: false });
+    state.music.activeTab = 'idea';
+    state.music.mode = 'idea';
+    return true;
+  }
+
+  return false;
+}
+
 function handleAction(action, dataset = {}) {
   switch (action) {
     case 'switch-studio': {
@@ -11256,7 +11299,10 @@ function handleAction(action, dataset = {}) {
       break;
     }
     case 'open-workspace': {
-      if (dataset.studio) activateStudio(dataset.studio, { skipRender: true, skipSave: true });
+      if (dataset.studio) {
+        applyFeaturedModelSelection(dataset);
+        activateStudio(dataset.studio, { skipRender: true, skipSave: true });
+      }
       render();
       saveState();
       setAppView('workspace');
