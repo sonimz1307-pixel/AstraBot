@@ -93,7 +93,7 @@ async def generate_or_edit(
     if not prompt or len(prompt) > 32000:
         raise ValueError("Prompt must contain 1–32000 characters")
     selected, quality, background, output_format = _validate_options(
-        model, quality, complexity, background, output_format
+        model, quality, background, output_format
     )
     refs = list(source_images or ())
     if len(refs) > MAX_REFERENCE_IMAGES:
