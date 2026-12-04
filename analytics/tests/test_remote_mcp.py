@@ -50,7 +50,7 @@ class RemoteTests(unittest.TestCase):
         headers = {"Accept":"application/json, text/event-stream",
                    "Authorization":"Bearer "+self.token(),
                    "MCP-Protocol-Version":"2025-03-26"}
-        with TestClient(server.streamable_http_app()) as client:
+        with TestClient(server.streamable_http_app(), base_url="https://analytics.example.test") as client:
             def rpc(method, params=None, auth=True):
                 body = {"jsonrpc":"2.0","id":1,"method":method,"params":params or {}}
                 return client.post("/mcp",json=body,headers=headers if auth else {"Accept":headers["Accept"]})
