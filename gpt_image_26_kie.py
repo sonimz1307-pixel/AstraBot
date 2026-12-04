@@ -14,7 +14,7 @@ CREATE_TIMEOUT = float(os.getenv("KIE_GPT_IMAGE_26_CREATE_TIMEOUT_SECONDS", "60"
 MAX_WAIT = float(os.getenv("KIE_GPT_IMAGE_26_MAX_WAIT_SECONDS", "900"))
 MAX_REFERENCE_IMAGES = 16
 ALLOWED_MODELS = {"gpt-image-2.6-flare", "gpt-image-2.6-sunburst"}
-ALLOWED_RATIOS = {"auto", "1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "21:9"}
+ALLOWED_RATIOS = {"auto", "1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16", "2:1", "1:2", "21:9", "9:21", "3:1", "1:3"}
 ALLOWED_QUALITIES = {"low", "medium", "high"}
 ALLOWED_BACKGROUNDS = {"auto", "opaque", "transparent"}
 ALLOWED_FORMATS = {"png", "webp", "jpeg"}
@@ -116,7 +116,8 @@ async def handle_gpt_image_26_kie(
     model: str,
     mode: str = "text_to_image",
     source_image_urls: Sequence[str] = (),
-    aspect_ratio: str = "1:1",
+    aspect_ratio: str = "auto",
+    resolution: str = "1K",
     quality: str = "medium",
     background: str = "auto",
     output_format: str = "png",
@@ -148,6 +149,9 @@ async def handle_gpt_image_26_kie(
     ratio = str(aspect_ratio or "1:1").strip().lower()
     if ratio not in ALLOWED_RATIOS:
         raise ValueError("Unsupported GPT Image 2.6 aspect ratio")
+    resolution_key = str(resolution or "1K").strip().upper()
+    if resolution_key not in {"1K", "2K", "4K"}:
+        raise ValueError("Unsupported GPT Image 2.6 resolution")
     quality_key = str(quality or "medium").strip().lower()
     background_key = str(background or "auto").strip().lower()
     format_key = str(output_format or "png").strip().lower()
@@ -167,11 +171,12 @@ async def handle_gpt_image_26_kie(
     input_data = {
         "prompt": clean_prompt,
         "aspect_ratio": ratio,
-        "resolution": "1K",
+        "resolution": resolution_key,
         "quality": quality_key,
-        "background": background_key,
         "output_format": format_key,
     }
+    if resolution_key == "1K":
+        input_data["background"] = background_key
     if image_to_image:
         input_data["input_urls"] = refs
 
