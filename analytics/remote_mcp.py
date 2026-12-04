@@ -6,6 +6,7 @@ import jwt
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from analytics.mcp_server import query
 
 SCOPE = "analytics:read"
@@ -47,10 +48,14 @@ class Verifier(TokenVerifier):
 def build_server(issuer, resource, verifier, *, reader=query):
     server = FastMCP("NABEX Analytics", stateless_http=True, json_response=True,
                      host="127.0.0.1",
+                     transport_security=TransportSecuritySettings(
+                         enable_dns_rebinding_protection=True,
+                         allowed_hosts=[urlsplit(resource).netloc],
+                         allowed_origins=["https://" + urlsplit(resource).netloc]),
                      token_verifier=verifier,
                      auth=AuthSettings(issuer_url=https_url(issuer),
                                        resource_server_url=https_url(resource),
-                                       required_scopes=[SCOPE]))
+                                       required_scopes=[SCOPE], validate_token_resource=False))
     @server.tool()
     def get_clients() -> list[dict]:
         """Aggregate client counts; no personal identifiers."""
