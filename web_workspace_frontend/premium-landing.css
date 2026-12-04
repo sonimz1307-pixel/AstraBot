@@ -877,3 +877,121 @@ body.workspace-view #workspaceBody .upload-card {
     flex-wrap: wrap;
   }
 }
+
+
+/* Mobile workspace comfort: safe-area spacing, larger controls, and consistent premium chrome. */
+@media (max-width: 900px) {
+  body.workspace-view .mobile-appbar {
+    background: rgba(12,16,30,.96);
+    border-bottom-color: rgba(190,204,255,.14);
+    box-shadow: 0 14px 34px rgba(0,0,0,.30);
+  }
+  body.workspace-view .mobile-icon-btn,
+  body.workspace-view .mobile-balance-pill {
+    border: 1px solid rgba(190,204,255,.20);
+    color: #eef2ff;
+    background: rgba(255,255,255,.055);
+  }
+  body.workspace-view .mobile-appbar__title strong {
+    color: #f4f6ff;
+  }
+  body.workspace-view .mobile-appbar__title span {
+    color: #b8c4df;
+  }
+  body.workspace-view .mobile-bottom-bar {
+    bottom: max(10px, env(safe-area-inset-bottom));
+    padding: 8px;
+    border-color: rgba(190,204,255,.18);
+    border-radius: 22px;
+    background: rgba(12,17,32,.96);
+    box-shadow: 0 18px 46px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.045);
+  }
+  body.workspace-view .mobile-bottom-item {
+    min-height: 54px;
+    border-radius: 16px;
+    color: #c3cde3;
+  }
+  body.workspace-view .mobile-bottom-item strong {
+    font-size: 11px;
+    letter-spacing: .01em;
+  }
+  body.workspace-view .mobile-bottom-item.active,
+  body.workspace-view .mobile-bottom-item:active {
+    color: #fff;
+    background: linear-gradient(135deg, #796ce8, #5554b5);
+    box-shadow: 0 8px 20px rgba(91,85,184,.24);
+  }
+  body.workspace-view .mobile-nav-drawer {
+    background: linear-gradient(180deg, rgba(18,24,43,.99), rgba(8,12,24,.99));
+    border-right-color: rgba(190,204,255,.16);
+  }
+  body.workspace-view .mobile-studio-item {
+    border-color: rgba(190,204,255,.14);
+    color: #e3e9fa;
+    background: rgba(255,255,255,.045);
+    min-height: 58px;
+  }
+  body.workspace-view .mobile-studio-item.active {
+    border-color: rgba(157,145,255,.42);
+    background: linear-gradient(135deg, rgba(121,108,232,.22), rgba(85,84,181,.12));
+  }
+  body.workspace-view .mobile-sheet-backdrop {
+    background: rgba(2,5,14,.68);
+  }
+  body.workspace-view .inspector {
+    background: linear-gradient(180deg, rgba(18,24,43,.99), rgba(8,12,24,1)) !important;
+    border-color: rgba(190,204,255,.18) !important;
+    padding-bottom: calc(22px + env(safe-area-inset-bottom)) !important;
+  }
+  body.workspace-view .mobile-sheet-close {
+    border-color: rgba(190,204,255,.20);
+    color: #f2f5ff;
+    background: rgba(255,255,255,.07);
+  }
+  body.workspace-view .shell {
+    padding-bottom: calc(108px + env(safe-area-inset-bottom)) !important;
+  }
+  body.workspace-view #workspaceBody .workspace-prompt-textarea,
+  body.workspace-view #workspaceBody .voice-textarea,
+  body.workspace-view #workspaceBody textarea {
+    min-height: 150px;
+    line-height: 1.6;
+  }
+  body.workspace-view #workspaceBody .actions .btn,
+  body.workspace-view .inspector-body .actions .btn,
+  body.workspace-view .inspector-body .btn.full {
+    min-height: 48px;
+  }
+}
+@media (max-width: 420px) {
+  body.workspace-view .mobile-appbar {
+    grid-template-columns: 42px minmax(0,1fr) auto;
+    gap: 7px;
+  }
+  body.workspace-view .mobile-balance-pill {
+    max-width: 96px;
+    font-size: 11px;
+  }
+  body.workspace-view .mobile-bottom-bar {
+    left: 8px;
+    right: 8px;
+    gap: 4px;
+    padding: 6px;
+  }
+  body.workspace-view .mobile-bottom-item {
+    min-height: 52px;
+    padding: 5px 2px;
+  }
+  body.workspace-view .mobile-bottom-item strong {
+    font-size: 10px;
+  }
+  body.workspace-view #workspaceBody .music-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0,1fr));
+    gap: 7px;
+  }
+  body.workspace-view #workspaceBody .music-tab {
+    min-height: 44px;
+    padding: 9px 8px;
+  }
+}
