@@ -137,7 +137,7 @@ async def generate_or_edit(
             headers = {"Authorization": f"Bearer {key}"}
             if refs:
                 files = [
-                    ("image", (str(name or f"reference_{i}.png"), bytes(data), mime))
+                    ("image[]", (str(name or f"reference_{i}.png"), bytes(data), mime))
                     for i, (data, name, mime) in enumerate(refs, 1)
                 ]
                 response = await client.post(
