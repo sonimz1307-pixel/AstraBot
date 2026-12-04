@@ -1156,3 +1156,142 @@ body.workspace-view #inspectorBody .mini-list .empty-state { color: #c4cde2; lin
   body.workspace-view #inspectorBody .history-item-row { padding-right: 48px; }
   body.workspace-view #inspectorBody .voice-history-list .history-item-row { padding-right: 0; }
 }
+
+/* Premium account overview and wallet summary. Existing account and ledger actions are unchanged. */
+body.workspace-view .profile-overview-card {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(220px,.58fr);
+  align-items: stretch;
+  gap: 22px;
+  padding: clamp(20px,3vw,30px);
+  margin-bottom: 16px;
+  overflow: hidden;
+  border: 1px solid rgba(176,190,231,.2);
+  border-radius: 24px;
+  background:
+    radial-gradient(circle at 4% 0%, rgba(132,113,255,.2), transparent 42%),
+    linear-gradient(145deg,#1a2340,#101729 72%,#11182a);
+  box-shadow: 0 22px 54px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.05);
+}
+body.workspace-view .profile-overview-kicker {
+  display: block;
+  margin-bottom: 12px;
+  color: #b9b0ff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .16em;
+}
+body.workspace-view .profile-overview-copy h3 {
+  margin: 0;
+  color: #f6f7ff;
+  font-size: clamp(22px,3vw,30px);
+  line-height: 1.18;
+  letter-spacing: -.04em;
+  overflow-wrap: anywhere;
+}
+body.workspace-view .profile-overview-copy p {
+  max-width: 520px;
+  margin: 12px 0 0;
+  color: #c5cfe4;
+  font-size: 14px;
+  line-height: 1.65;
+}
+body.workspace-view .profile-overview-balance {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid rgba(197,190,255,.2);
+  border-radius: 19px;
+  background: rgba(7,12,26,.42);
+}
+body.workspace-view .profile-overview-balance span {
+  color: #c5cfe4;
+  font-size: 12px;
+  font-weight: 650;
+}
+body.workspace-view .profile-overview-balance strong {
+  color: #fff;
+  font-size: clamp(26px,3vw,36px);
+  font-weight: 800;
+  letter-spacing: -.04em;
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+body.workspace-view .profile-overview-balance small {
+  margin: 0;
+  color: #aebbd5;
+  font-size: 11px;
+  line-height: 1.5;
+}
+body.workspace-view .profile-card {
+  border: 1px solid rgba(183,198,239,.16);
+  border-radius: 20px;
+  background: linear-gradient(155deg,rgba(22,29,50,.96),rgba(12,17,31,.98));
+  box-shadow: 0 14px 38px rgba(0,0,0,.15),inset 0 1px 0 rgba(255,255,255,.03);
+}
+body.workspace-view .profile-card h4 {
+  color: #f4f6ff;
+  font-size: 16px;
+  letter-spacing: -.02em;
+}
+body.workspace-view .profile-card .tableish {
+  border-color: rgba(190,204,255,.13);
+}
+body.workspace-view .profile-card .table-row {
+  border-bottom-color: rgba(190,204,255,.1);
+}
+body.workspace-view .profile-card .table-row span:first-child,
+body.workspace-view .profile-card .muted {
+  color: #c1cbe1;
+}
+body.workspace-view .profile-card .table-row span:nth-child(2) {
+  color: #f2f5ff;
+  overflow-wrap: anywhere;
+}
+body.workspace-view .balance-history-filters {
+  gap: 8px;
+}
+body.workspace-view .balance-history-filters .btn {
+  min-height: 40px;
+}
+body.workspace-view .balance-history-item {
+  padding: 13px 14px;
+  border-radius: 15px;
+  background: rgba(255,255,255,.035);
+}
+body.workspace-view .balance-history-item.income {
+  border-color: rgba(87,214,171,.32);
+  background: rgba(24,91,69,.13);
+}
+body.workspace-view .balance-history-item.expense {
+  border-color: rgba(255,198,105,.28);
+  background: rgba(110,75,25,.13);
+}
+body.workspace-view .balance-history-item .history-item-row strong {
+  color: #eef2ff;
+  line-height: 1.45;
+}
+body.workspace-view .balance-history-item small {
+  color: #bdc8df;
+}
+@media (max-width: 680px) {
+  body.workspace-view .profile-overview-card {
+    grid-template-columns: 1fr;
+    gap: 16px;
+    padding: 19px;
+    border-radius: 20px;
+  }
+  body.workspace-view .profile-overview-balance {
+    padding: 15px 16px;
+  }
+  body.workspace-view .profile-card {
+    border-radius: 17px;
+  }
+  body.workspace-view .balance-history-filters .btn {
+    flex: 1 1 auto;
+    min-height: 44px;
+  }
+}
