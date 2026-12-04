@@ -333,6 +333,9 @@ video: {
     aspectRatio: DEFAULT_IMAGE_STATE.aspectRatio || 'match_input_image',
     resolution: DEFAULT_IMAGE_STATE.resolution || '2K',
     safetyLevel: DEFAULT_IMAGE_STATE.safetyLevel || 'high',
+    image26Quality: DEFAULT_IMAGE_STATE.image26Quality || 'medium',
+    image26Background: DEFAULT_IMAGE_STATE.image26Background || 'auto',
+    image26Format: DEFAULT_IMAGE_STATE.image26Format || 'png',
     posterStyle: DEFAULT_IMAGE_STATE.posterStyle || 'cinematic',
     stylePreset: DEFAULT_IMAGE_STATE.stylePreset || 'editorial',
     moodPreset: DEFAULT_IMAGE_STATE.moodPreset || 'premium',
@@ -1425,6 +1428,9 @@ function writeStateSnapshot() {
     aspectRatio: state.image.aspectRatio,
     resolution: state.image.resolution,
     safetyLevel: state.image.safetyLevel,
+    image26Quality: state.image.image26Quality,
+    image26Background: state.image.image26Background,
+    image26Format: state.image.image26Format,
     posterStyle: state.image.posterStyle,
     stylePreset: state.image.stylePreset,
     moodPreset: state.image.moodPreset,
@@ -2254,7 +2260,18 @@ function syncImageSelection() {
     }
   }
 
-  if (['gpt_image_2', 'gpt_image_26'].includes(state.image.provider)) {
+  if (state.image.provider === 'gpt_image_26') {
+    const allowed = ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16'];
+    if (state.image.mode === 'image_to_image') allowed.push('match_input_image');
+    if (!allowed.includes(state.image.aspectRatio)) state.image.aspectRatio = 'auto';
+    state.image.resolution = '1K';
+    if (!['low', 'medium', 'high'].includes(state.image.image26Quality)) state.image.image26Quality = 'medium';
+    if (!['auto', 'opaque', 'transparent'].includes(state.image.image26Background)) state.image.image26Background = 'auto';
+    if (!['png', 'jpeg', 'webp'].includes(state.image.image26Format)) state.image.image26Format = 'png';
+    if (state.image.image26Background === 'transparent' && state.image.image26Format === 'jpeg') state.image.image26Format = 'png';
+  }
+
+  if (state.image.provider === 'gpt_image_2') {
     const allowedAspect = state.image.mode === 'image_to_image'
       ? ['match_input_image', '16:9', '9:16', '1:1', '4:5']
       : ['16:9', '9:16', '1:1', '4:5'];
@@ -8024,6 +8041,19 @@ function renderImageModeFields() {
     return parts.join('');
   }
 
+  if (state.image.provider === 'gpt_image_26') {
+    const editing = state.image.mode === 'image_to_image';
+    const aspects = [['auto','Авто'], ...['1:1','3:2','2:3','4:3','3:4','5:4','4:5','16:9','9:16'].map(value => [value,value])];
+    if (editing) aspects.unshift(['match_input_image','Как у исходника']);
+    addFields(`${fieldSelect('Пропорции', editing ? 'image_aspectRatio' : 'image_aspectRatioText', state.image.aspectRatio, aspects)}${fieldSelect('Разрешение', 'image_resolution', '1K', [['1K','1K']])}`);
+    addFields(`${fieldSelect('Качество', 'image_image26Quality', state.image.image26Quality, [['low','Низкое'],['medium','Среднее'],['high','Высокое']])}${fieldSelect('Фон', 'image_image26Background', state.image.image26Background, [['auto','Авто'],['opaque','Непрозрачный'],['transparent','Прозрачный']])}`);
+    const formats = [['png','PNG'],['webp','WebP']];
+    if (state.image.image26Background !== 'transparent') formats.push(['jpeg','JPEG']);
+    addFields(fieldSelect('Формат файла', 'image_image26Format', state.image.image26Format, formats));
+    parts.push(`<div class="inspector-card"><div class="help-text">${state.image.model.endsWith('flare') ? 'Flare — быстрые итерации.' : 'Sunburst — детализированное создание и редактирование.'} ${editing ? 'Добавь референсы и опиши изменения.' : 'Опиши изображение в промпте.'} Сейчас доступно 1K. Стоимость NABEX — предварительно ${imageRunCost()} ток.; окончательное списание рассчитывает сервер.</div></div>`);
+    return parts.join('');
+  }
+
   if (state.image.provider === 'gpt_image_2') {
     const aspectOptions = state.image.mode === 'image_to_image'
       ? [['match_input_image','Match input'],['16:9','16:9'],['9:16','9:16'],['1:1','1:1'],['4:5','4:5']]
@@ -9630,6 +9660,10 @@ async function runImage() {
   const sourceInputValue = getFile('image.sourceImage');
   const sourceItems = Array.isArray(sourceInputValue) ? sourceInputValue.filter((item) => item?.file) : (sourceInputValue?.file ? [sourceInputValue] : []);
 
+  if (state.image.provider === 'gpt_image_26' && sourceItems.length > 16) {
+    toast('error', 'Слишком много изображений', 'Можно отправить не более 16 референсов.');
+    return;
+  }
   if (imageNeedsSourceImage() && !sourceItems.length) {
     const sourceHint = state.image.provider === 'nano_banana_pro_new'
       ? 'Для Nano Banana Pro - NEW сначала загрузи хотя бы один reference image.'
@@ -9652,6 +9686,11 @@ async function runImage() {
   form.append('resolution', String(state.image.resolution || '2K'));
   form.append('aspect_ratio', String(state.image.aspectRatio || ''));
   form.append('safety_level', String(state.image.safetyLevel || 'high'));
+  if (state.image.provider === 'gpt_image_26') {
+    form.append('quality', state.image.image26Quality);
+    form.append('background', state.image.image26Background);
+    form.append('output_format', state.image.image26Format);
+  }
   form.append('poster_style', String(state.image.posterStyle || ''));
   form.append('style_preset', String(state.image.stylePreset || ''));
   form.append('mood_preset', String(state.image.moodPreset || ''));
@@ -9669,6 +9708,10 @@ async function runImage() {
   if (imageNeedsSourceImage()) {
     if (state.image.provider === 'nano_banana_pro_new') {
       sourceItems.slice(0, 8).forEach((item, index) => {
+        form.append('source_image', item.file, item.name || item.file?.name || `reference_${index + 1}.png`);
+      });
+    } else if (state.image.provider === 'gpt_image_26') {
+      sourceItems.slice(0, 16).forEach((item, index) => {
         form.append('source_image', item.file, item.name || item.file?.name || `reference_${index + 1}.png`);
       });
     } else if (state.image.provider === 'gpt_image_2') {
@@ -9735,7 +9778,7 @@ async function runImage() {
     loadBalance({ silent: true, renderNow: true }).catch(() => {});
     toast('error', 'Ошибка генерации', state.image.errorText);
   } finally {
-    state.image.isGenerating = false;
+    if (!state.image.generationId) state.image.isGenerating = false;
     saveState();
     render();
   }
@@ -9858,6 +9901,10 @@ async function pollImageTask(options = {}) {
     const imageUrl = imageUrls[0] || imageHistoryUrl(item) || item.after_image_url || item.image_url || '';
     state.image.errorText = item.error_message || '';
     state.image.statusText = item.error_message || (status === 'completed' ? 'Изображение готово и восстановлено в рабочей зоне.' : 'Изображение ещё собирается. Рабочая зона будет восстановлена автоматически.');
+    if (item.provider === 'gpt_image_26' && ['queued', 'processing', 'pending', 'running'].includes(status)) {
+      state.image.errorText = '';
+      state.image.statusText = item.error_code === 'provider_pending' ? 'Уточняем статус существующей генерации. Повторно запускать её не нужно.' : (status === 'queued' ? 'Изображение в очереди.' : 'Генерация или восстановление результата.');
+    }
 
     if (status === 'completed' && imageUrl) {
       stopImagePolling();
@@ -10995,6 +11042,9 @@ function handleInputChange(target, eventType = 'change') {
     case 'image_mjRaw': state.image.mjRaw = !!target.checked; break;
     case 'image_mjSpeedMode': state.image.mjSpeedMode = value; break;
     case 'image_mjSeed': state.image.mjSeed = value; break;
+    case 'image_image26Quality': state.image.image26Quality = value; break;
+    case 'image_image26Background': state.image.image26Background = value; break;
+    case 'image_image26Format': state.image.image26Format = value; break;
     case 'image_safetyLevel': state.image.safetyLevel = value; break;
     case 'image_posterStyle': state.image.posterStyle = value; break;
     case 'image_stylePreset': state.image.stylePreset = value; break;
