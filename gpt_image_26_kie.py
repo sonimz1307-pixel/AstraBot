@@ -170,14 +170,15 @@ async def handle_gpt_image_26_kie(
 
     input_data = {
         "prompt": clean_prompt,
-        "aspect_ratio": ratio,
         "resolution": resolution_key,
-        "quality": quality_key,
         "output_format": format_key,
     }
-    if resolution_key == "1K":
-        input_data["background"] = background_key
-    if image_to_image:
+    if not image_to_image:
+        input_data["aspect_ratio"] = ratio
+        input_data["quality"] = quality_key
+        if resolution_key == "1K":
+            input_data["background"] = background_key
+    else:
         input_data["input_urls"] = refs
 
     create_payload = {
