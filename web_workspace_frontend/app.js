@@ -258,6 +258,9 @@ const state = {
   profilePreferences: {
     start_page: 'showcase',
     density: 'comfortable',
+    language: 'ru',
+    notify_generation: true,
+    product_updates: false,
     loading: false,
     saving: false,
     loaded: false,
@@ -7559,6 +7562,9 @@ async function loadProfilePreferences(options = {}) {
     const preferences = data?.preferences || {};
     state.profilePreferences.start_page = preferences.start_page === 'workspace' ? 'workspace' : 'showcase';
     state.profilePreferences.density = preferences.density === 'compact' ? 'compact' : 'comfortable';
+    state.profilePreferences.language = preferences.language === 'en' ? 'en' : 'ru';
+    state.profilePreferences.notify_generation = preferences.notify_generation !== false;
+    state.profilePreferences.product_updates = preferences.product_updates === true;
     state.profilePreferences.loaded = true;
     applyProfilePreferences();
     return true;
@@ -7584,12 +7590,18 @@ async function saveProfilePreferences() {
       body: JSON.stringify({
         start_page: state.profilePreferences.start_page,
         density: state.profilePreferences.density,
+        language: state.profilePreferences.language,
+        notify_generation: state.profilePreferences.notify_generation,
+        product_updates: state.profilePreferences.product_updates,
       }),
     });
     const data = await response.json();
     const preferences = data?.preferences || {};
     state.profilePreferences.start_page = preferences.start_page === 'workspace' ? 'workspace' : 'showcase';
     state.profilePreferences.density = preferences.density === 'compact' ? 'compact' : 'comfortable';
+    state.profilePreferences.language = preferences.language === 'en' ? 'en' : 'ru';
+    state.profilePreferences.notify_generation = preferences.notify_generation !== false;
+    state.profilePreferences.product_updates = preferences.product_updates === true;
     state.profilePreferences.loaded = true;
     applyProfilePreferences();
     toast('success', 'Настройки сохранены', 'Они будут доступны при входе с других устройств.');
@@ -7774,6 +7786,29 @@ function renderProfileWorkspace() {
                 <option value="comfortable" ${state.profilePreferences.density === 'comfortable' ? 'selected' : ''}>Комфортная</option>
                 <option value="compact" ${state.profilePreferences.density === 'compact' ? 'selected' : ''}>Компактная</option>
               </select>
+            </div>
+            <div class="input-group">
+              <label class="label" for="profile_preference_language">Язык интерфейса</label>
+              <select id="profile_preference_language">
+                <option value="ru" ${state.profilePreferences.language === 'ru' ? 'selected' : ''}>Русский</option>
+                <option value="en" ${state.profilePreferences.language === 'en' ? 'selected' : ''}>English</option>
+              </select>
+              <small class="muted">Сохранение выбора уже работает; полный перевод интерфейса подключается отдельно.</small>
+            </div>
+            <div class="input-group">
+              <label class="label" for="profile_preference_notify_generation">Уведомления о генерациях</label>
+              <select id="profile_preference_notify_generation">
+                <option value="on" ${state.profilePreferences.notify_generation ? 'selected' : ''}>Включены</option>
+                <option value="off" ${!state.profilePreferences.notify_generation ? 'selected' : ''}>Выключены</option>
+              </select>
+            </div>
+            <div class="input-group">
+              <label class="label" for="profile_preference_product_updates">Новости и обновления NABEX</label>
+              <select id="profile_preference_product_updates">
+                <option value="on" ${state.profilePreferences.product_updates ? 'selected' : ''}>Получать</option>
+                <option value="off" ${!state.profilePreferences.product_updates ? 'selected' : ''}>Не получать</option>
+              </select>
+              <small class="muted">Это сохраняет предпочтение; отправка таких уведомлений требует отдельного канала.</small>
             </div>
           </div>
           ${state.profilePreferences.lastError ? `<div class="profile-preferences-error">${escapeHtml(state.profilePreferences.lastError)}</div>` : ''}
@@ -10980,6 +11015,18 @@ function handleInputChange(target, eventType = 'change') {
   if (id === 'profile_preference_density') {
     state.profilePreferences.density = value === 'compact' ? 'compact' : 'comfortable';
     applyProfilePreferences();
+    return;
+  }
+  if (id === 'profile_preference_language') {
+    state.profilePreferences.language = value === 'en' ? 'en' : 'ru';
+    return;
+  }
+  if (id === 'profile_preference_notify_generation') {
+    state.profilePreferences.notify_generation = value === 'on';
+    return;
+  }
+  if (id === 'profile_preference_product_updates') {
+    state.profilePreferences.product_updates = value === 'on';
     return;
   }
 
