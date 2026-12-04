@@ -1,5 +1,6 @@
 name: NABEX analytics verification
 on:
+  workflow_dispatch:
   push:
     branches: [feature/nabex-analytics]
 permissions:
