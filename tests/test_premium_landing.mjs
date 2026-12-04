@@ -264,3 +264,29 @@ test('image and video workspaces provide explicit loading and final-result state
   assert.match(videoRenderer, /loadingSubline/);
   assert.match(videoRenderer, /Видео появится здесь/);
 });
+
+
+test('generation history cards remain readable and usable on desktop and mobile', () => {
+  assert.match(css, /Generation history: readable cards/);
+  assert.match(css, /#inspectorBody \.history-item\.compact[\s\S]*?background:\s*#151c2e/);
+  assert.match(css, /#inspectorBody \.history-item\.compact\.active[\s\S]*?border-color:\s*#a69aff/);
+  assert.match(css, /#inspectorBody \.history-item small[\s\S]*?color:\s*#c4cde2/);
+  assert.match(css, /#inspectorBody \.history-item \.btn[\s\S]*?min-height:\s*44px/);
+  assert.match(css, /@media\s*\(max-width:\s*600px\)/);
+  assert.match(css, /#inspectorBody \.history-delete-btn[\s\S]*?width:\s*44px/);
+
+  for (const action of [
+    'delete-image-history-item', 'use-image-history-item',
+    'delete-history-item', 'use-history-item',
+    'use-music-history-item', 'delete-music-history-item',
+    'use-voice-history-item', 'delete-voice-history-item',
+  ]) {
+    assert.ok(app.includes(`case '${action}'`), action);
+  }
+  assert.match(app, /function renderImageInspector\(\)/);
+  assert.match(app, /function renderVideoInspector\(\)/);
+  assert.match(app, /function renderMusicInspector\(\)/);
+  assert.match(app, /function renderVoiceWorkspace\(\)/);
+  assert.match(app, /function applyImageHistoryItemToWorkspace\(item\)/);
+  assert.match(app, /function applyHistoryItemToVideoWorkspace\(item\)/);
+});
