@@ -33,3 +33,30 @@ jobs:
       - run: python -m unittest discover -s analytics/tests -v
       - run: python -m compileall -q analytics
       - run: python -c "import psycopg; from mcp.server.fastmcp import FastMCP; import analytics.mcp_server; import analytics.remote_mcp; import analytics.financial_statement"
+      - name: Verify GPT Image 2.6 API access (read-only)
+        if: ${{ secrets.OPENAI_API_KEY != '' }}
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          python - <<'PY'
+          import os
+          import urllib.error
+          import urllib.request
+
+          key = os.environ["OPENAI_API_KEY"]
+          models = ("gpt-image-2.6-flare", "gpt-image-2.6-sunburst")
+          for model in models:
+              request = urllib.request.Request(
+                  f"https://api.openai.com/v1/models/{model}",
+                  headers={"Authorization": f"Bearer {key}"},
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=20) as response:
+                      print(f"{model}: HTTP {response.status} — accessible")
+              except urllib.error.HTTPError as error:
+                  print(f"{model}: HTTP {error.code} — not accessible with this key")
+                  raise
+          PY
+      - name: Note skipped API access check when key is not configured
+        if: ${{ secrets.OPENAI_API_KEY == '' }}
+        run: echo "Skipped read-only model access check: OPENAI_API_KEY repository secret is not configured."
