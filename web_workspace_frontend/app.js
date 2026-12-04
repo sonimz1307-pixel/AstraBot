@@ -7817,7 +7817,7 @@ function renderProfileWorkspace() {
                 <option value="ru" ${state.profilePreferences.language === 'ru' ? 'selected' : ''}>Русский</option>
                 <option value="en" ${state.profilePreferences.language === 'en' ? 'selected' : ''}>English</option>
               </select>
-              <small class="muted">${isEnglishInterface() ? 'Your language choice is saved. More interface sections will be translated in upcoming updates.' : 'Сохранение выбора уже работает; полный перевод интерфейса подключается отдельно.'}</small>
+              <small class="muted">${isEnglishInterface() ? 'Your language preference is saved to your account.' : 'Выбор языка сохраняется в аккаунте и применяется к интерфейсу.'}</small>
             </div>
             <div class="input-group">
               <label class="label" for="profile_preference_notify_generation">${isEnglishInterface() ? 'Generation notifications' : 'Уведомления о генерациях'}</label>
@@ -11043,6 +11043,8 @@ function handleInputChange(target, eventType = 'change') {
   }
   if (id === 'profile_preference_language') {
     state.profilePreferences.language = value === 'en' ? 'en' : 'ru';
+    applyProfilePreferences();
+    render();
     return;
   }
   if (id === 'profile_preference_notify_generation') {
@@ -12339,6 +12341,87 @@ function restoreRenderSnapshot(snapshot) {
   window.scrollTo(snapshot.windowScrollX || 0, snapshot.windowScrollY || 0);
 }
 
+const NABEX_EN_TEXT = {
+  'Напиши задачу для ChatGPT, попроси идею, анализ, текст или помощь по проекту...': 'Describe a task for ChatGPT, ask for an idea, analysis, text or project help...',
+  'Опиши, какой prompt нужен: для фото, видео, улучшения черновика или по референсу…': 'Describe the prompt you need for an image, video, draft improvement or reference...',
+  'Скопировать промпт': 'Copy prompt',
+  'Прикрепить файлы': 'Attach files',
+  'Отправить': 'Send',
+  'Видео появится здесь': 'Your video will appear here',
+  'При открытии студии всегда показывается чистая рабочая область. Выбери модель справа, укажи параметры и нажми запуск.': 'A clean workspace is shown when you open the studio. Choose a model, set the parameters and start generation.',
+  'Скачать видео': 'Download video',
+  'Очистить': 'Clear',
+  'Убрать AI-референс': 'Remove AI reference',
+  'Сгенерирован из 1-го кадра через Nano Banana Pro.': 'Generated from the first frame with Nano Banana Pro.',
+  'Скачать изображение': 'Download image',
+  'Очистить результат': 'Clear result',
+  'В рабочую зону': 'Open in workspace',
+  'Открыт сохранённый результат из истории Image Studio.': 'Showing a saved result from Image Studio history.',
+  'История изображений': 'Image history',
+  'Параметры': 'Settings',
+  'Здесь сохраняются результаты из Image Studio. Можно открыть старую генерацию, скачать её или удалить из истории.': 'Image Studio results are saved here. You can open a previous generation, download it or remove it from history.',
+  'Обновить': 'Refresh',
+  'Загружаю историю изображений...': 'Loading image history...',
+  'Пока нет сохранённых изображений.': 'No saved images yet.',
+  'Семейство': 'Provider',
+  'Модель': 'Model',
+  'Режим': 'Mode',
+  'Стоимость и режим генерации зависят от выбранного семейства.': 'Generation mode and cost depend on the selected provider.',
+  'Базовое изображение': 'Base image',
+  'Исходное изображение': 'Source image',
+  'Reference images': 'Reference images',
+  'Source image': 'Source image',
+  'Base image': 'Base image',
+  'Start frame': 'Start frame',
+  'End frame': 'End frame',
+  'Last frame': 'Last frame',
+  'Avatar image': 'Avatar image',
+  'Motion video': 'Motion video',
+  'Reference videos': 'Reference videos',
+  'Prompt': 'Prompt',
+  'Скачать аудио': 'Download audio',
+  'Скачать трек': 'Download track',
+  'История генераций': 'Generation history',
+  'История': 'History',
+  'Генерация': 'Generation',
+  'Запустить генерацию': 'Generate',
+  'Создать': 'Create',
+  'Сохранить': 'Save',
+  'Удалить': 'Delete',
+  'Загрузить': 'Upload',
+  'Выбрать файл': 'Choose file',
+  'Перетащите файл сюда': 'Drop a file here',
+  'Ожидание': 'Waiting',
+  'Запущено': 'Started',
+  'В очереди': 'Queued',
+  'Обрабатывается': 'Processing',
+  'Готово': 'Completed',
+  'Ошибка': 'Error',
+  'Остановлено': 'Stopped',
+};
+
+function applyInterfaceTranslations(root = document) {
+  if (!isEnglishInterface()) return;
+  const walker = document.createTreeWalker(root.body || root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach((node) => {
+    const original = String(node.nodeValue || '');
+    const trimmed = original.trim();
+    const translated = NABEX_EN_TEXT[trimmed];
+    if (!translated) return;
+    const start = original.indexOf(trimmed);
+    node.nodeValue = original.slice(0, start) + translated + original.slice(start + trimmed.length);
+  });
+  const attributes = ['placeholder', 'title', 'aria-label'];
+  root.querySelectorAll?.('[placeholder], [title], [aria-label]').forEach((element) => {
+    attributes.forEach((attribute) => {
+      const value = element.getAttribute(attribute);
+      if (value && NABEX_EN_TEXT[value.trim()]) element.setAttribute(attribute, NABEX_EN_TEXT[value.trim()]);
+    });
+  });
+}
+
 function render() {
   const snapshot = captureRenderSnapshot();
   ensureChatModeCompatibility();
@@ -12354,6 +12437,7 @@ function render() {
   mountTelegramLogin('profileTelegramLoginMount', 'login');
   mountTelegramLogin('profileTelegramLinkMount', 'link');
   renderLandingView();
+  applyInterfaceTranslations(document);
   enhanceCustomSelects();
   attachImageCompareInteractions();
   if (state.view !== 'workspace') initShowcaseMedia();
