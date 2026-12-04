@@ -26,6 +26,10 @@ class GPTImage26KIEError(RuntimeError):
     """KIE rejected or failed a GPT Image 2.6 task."""
 
 
+class GPTImage26TaskFailed(GPTImage26KIEError):
+    """Explicit terminal failure returned by the task status endpoint."""
+
+
 class GPTImage26KIEPendingError(GPTImage26KIEError):
     """A KIE task exists but its final state could not be confirmed."""
 
@@ -242,7 +246,7 @@ async def handle_gpt_image_26_kie(
                 break
             if state in FAILED_STATES:
                 reason = str(task.get("failMsg") or task.get("failCode") or "KIE generation failed")
-                raise GPTImage26KIEError(reason[:500])
+                raise GPTImage26TaskFailed(reason[:500])
             if state not in PENDING_STATES:
                 raise GPTImage26KIEPendingError(f"KIE task {task_id} has unknown state: {state or 'empty'}")
             await asyncio.sleep(delays[min(attempt, len(delays) - 1)])

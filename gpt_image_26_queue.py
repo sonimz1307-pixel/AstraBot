@@ -7,7 +7,7 @@ from queue_redis import (
     enqueue_reliable_job, reliable_job_was_enqueued, dequeue_reliable_job,
     ack_reliable_job, touch_reliable_job, get_redis,
 )
-from gpt_image_26_kie import GPTImage26KIEPendingError
+from gpt_image_26_kie import GPTImage26KIEPendingError, GPTImage26TaskFailed
 
 IMAGE26_QUEUE = "workspace_gpt_image26"
 
@@ -32,11 +32,17 @@ def state_key(job):
     return "astrabot:image26:submission:" + str(job["generation_id"])
 
 
-async def process_image26(job, processor, redis):
+async def process_image26(job, processor, redis, *, settle_failure=None):
     """Persist a non-expiring submission fence before POST; resume only by saved ID."""
     key = state_key(job)
     state = await redis.get(key)
     if state == "terminal":
+        return True
+    if state and state.startswith("failed:"):
+        if settle_failure is None:
+            return False
+        await settle_failure(job)
+        await redis.set(key, "terminal")
         return True
     if state == "submitting":
         # No provider lookup by client ID is available. Hold for reconciliation.
@@ -68,12 +74,21 @@ async def process_image26(job, processor, redis):
         if not changed:
             raise GPTImage26KIEPendingError("Submission state changed")
 
-    await processor(job, on_provider_task_id=save_task, before_provider_submit=before_submit)
+    try:
+        await processor(job, on_provider_task_id=save_task, before_provider_submit=before_submit)
+    except GPTImage26TaskFailed:
+        current = await redis.get(key)
+        if not current or not current.startswith("task:"):
+            raise
+        await redis.set(key, "failed:" + current[5:])
+        if settle_failure is None:
+            return False
+        await settle_failure(job)
     await redis.set(key, "terminal")
     return True
 
 
-async def image26_worker(processor):
+async def image26_worker(processor, *, settle_failure=None):
     consumer = f"image26:{os.getpid()}:{uuid4().hex}"
     while True:
         try:
@@ -91,7 +106,7 @@ async def image26_worker(processor):
                     if await touch_reliable_job(queue_name=IMAGE26_QUEUE, job=job) is not True:
                         raise RuntimeError("Image26 lease unavailable")
 
-            task = asyncio.create_task(process_image26(job, processor, await get_redis()))
+            task = asyncio.create_task(process_image26(job, processor, await get_redis(), settle_failure=settle_failure))
             beat = asyncio.create_task(heartbeat())
             try:
                 done, _ = await asyncio.wait({task, beat}, return_when=asyncio.FIRST_COMPLETED)

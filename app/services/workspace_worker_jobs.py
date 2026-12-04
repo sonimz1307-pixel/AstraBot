@@ -1056,6 +1056,61 @@ async def _process_midjourney_workspace_image_job(job: Dict[str, Any]) -> Dict[s
 
 
 
+def _image26_generation_row(generation_id, user_id):
+    if ww.supabase is None or not generation_id:
+        raise RuntimeError("Image26 generation storage unavailable")
+    response = (ww.supabase.table(ww._WORKSPACE_IMAGE_GENERATIONS_TABLE)
+                .select("id,status,image_url").eq("id", str(generation_id)).limit(1).execute())
+    rows = getattr(response, "data", None) or []
+    if not rows:
+        raise RuntimeError("Image26 generation row unavailable")
+    return rows[0]
+
+
+async def settle_image26_failure(job):
+    """Only invoked after persisted, explicit terminal provider failure."""
+    from billing_db import resolve_billing_user_id, supabase
+    from seedance25_billing import refund_seedance25_once
+    import uuid
+    def settle():
+        generation_id = str(job["generation_id"])
+        user_id = int(job["user_id"])
+        row = _image26_generation_row(generation_id, user_id)
+        if row.get("status") == "completed":
+            raise RuntimeError("Refusing refund of completed image")
+        amount = int(job.get("charge_tokens") or 0)
+        if amount < 0:
+            raise RuntimeError("Invalid refund amount")
+        if amount:
+            reason = str(job.get("refund_reason") or "")
+            if reason not in {"gpt_image_26_flare_refund", "gpt_image_26_sunburst_refund"}:
+                raise RuntimeError("Invalid Image26 refund reason")
+            ref = str(uuid.UUID(str(job["charge_ref_id"])))
+            uid = int(resolve_billing_user_id(user_id))
+            def ledger_rows(ledger_reason):
+                return (supabase.table("bot_balance_ledger").select("delta_tokens")
+                        .eq("telegram_user_id", uid).eq("reason", ledger_reason)
+                        .eq("ref_id", ref).limit(2).execute().data or [])
+            charges = ledger_rows(reason.removesuffix("_refund"))
+            if len(charges) != 1 or int(charges[0]["delta_tokens"]) != -amount:
+                raise RuntimeError("Image26 charge not verified")
+            existing = ledger_rows(reason)
+            if not existing:
+                refund_seedance25_once(user_id, amount, reason=reason, ref_id=ref,
+                                       meta={"origin": "workspace_image", "generation_id": generation_id,
+                                             "stage": "confirmed_provider_failure"})
+                existing = ledger_rows(reason)
+            if len(existing) != 1 or int(existing[0]["delta_tokens"]) != amount:
+                raise RuntimeError("Image26 refund not verified")
+        ww._update_workspace_image_generation(generation_id, {
+            "status": "failed", "error_code": "provider_error",
+            "error_message": "Ошибка генерации", "completed_at": ww._utc_now_iso(),
+        })
+        if _image26_generation_row(generation_id, user_id).get("status") != "failed":
+            raise RuntimeError("Image26 failure status not persisted")
+    await asyncio.to_thread(settle)
+
+
 async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: Optional[Callable[[str], Any]] = None, before_provider_submit: Optional[Callable[[], Any]] = None) -> None:
     generation_id = str(job.get("generation_id") or "").strip()
     is_trend = job.get("origin") == "trend_marketplace"
@@ -1081,6 +1136,13 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
     refund_reason = str(job.get("refund_reason") or "workspace_image_refund")
     charge_tokens = int(job.get("charge_tokens") or 0)
     charge_ref_id = str(job.get("charge_ref_id") or "")
+
+    if provider == "gpt_image_26" and before_provider_submit is not None:
+        row = await asyncio.to_thread(_image26_generation_row, generation_id, user_id)
+        if row.get("status") == "completed" and row.get("image_url"):
+            return
+        if row.get("status") in {"completed", "failed"}:
+            raise RuntimeError("Image26 terminal generation requires reconciliation")
 
     source_image_urls = [str(item or "").strip() for item in (job.get("source_image_urls") or []) if str(item or "").strip()]
     source_image = None if (provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_2_kie", "seedream_5_pro"} and source_image_urls) else await _download_optional_bytes(job.get("source_image_url"))
@@ -1363,6 +1425,10 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 "completed_at": now_iso,
             },
         )
+        if provider == "gpt_image_26" and before_provider_submit is not None:
+            row = await asyncio.to_thread(_image26_generation_row, generation_id, user_id)
+            if row.get("status") != "completed" or not row.get("image_url"):
+                raise RuntimeError("Image26 completion not persisted")
     except Exception as e:
         if is_trend:
             # The combined marketplace operation owns refunds. Keep raw provider
