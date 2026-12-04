@@ -124,6 +124,7 @@ async def handle_gpt_image_26_kie(
     api_token: Optional[str] = None,
     transport: Optional[httpx.AsyncBaseTransport] = None,
     on_task_id: Optional[Callable[[str], Any]] = None,
+    on_task_complete: Optional[Callable[[dict], Any]] = None,
     resume_task_id: str = "",
 ) -> tuple[bytes, str]:
     """Create a KIE task, poll its status, then download the generated image.
@@ -146,11 +147,16 @@ async def handle_gpt_image_26_kie(
         # Keep explicit references meaningful; the caller must select edit mode.
         raise ValueError("Reference images require image_to_image mode")
 
-    ratio = str(aspect_ratio or "1:1").strip().lower()
+    ratio = str(aspect_ratio or "auto").strip().lower()
+    if image_to_image and ratio == "match_input_image":
+        ratio = "auto"
+        omit_aspect_ratio = True
+    else:
+        omit_aspect_ratio = False
     if ratio not in ALLOWED_RATIOS:
         raise ValueError("Unsupported GPT Image 2.6 aspect ratio")
     resolution_key = str(resolution or "1K").strip().upper()
-    if resolution_key != "1K":
+    if resolution_key not in {"1K", "2K", "4K"}:
         raise ValueError("Unsupported GPT Image 2.6 resolution")
     quality_key = str(quality or "medium").strip().lower()
     background_key = str(background or "auto").strip().lower()
@@ -172,13 +178,13 @@ async def handle_gpt_image_26_kie(
         "prompt": clean_prompt,
         "resolution": resolution_key,
         "output_format": format_key,
+        "quality": quality_key,
     }
-    if not image_to_image:
+    if not omit_aspect_ratio:
         input_data["aspect_ratio"] = ratio
-        input_data["quality"] = quality_key
-        if resolution_key == "1K":
-            input_data["background"] = background_key
-    else:
+    if resolution_key == "1K":
+        input_data["background"] = background_key
+    if image_to_image:
         input_data["input_urls"] = refs
 
     create_payload = {
@@ -204,21 +210,30 @@ async def handle_gpt_image_26_kie(
         attempt = 0
         result_url = ""
         while time.monotonic() - started < MAX_WAIT:
-            status_payload = await _request_json(
-                client, "GET", "/api/v1/jobs/recordInfo", token=token, params={"taskId": task_id}
-            )
+            try:
+                status_payload = await _request_json(
+                    client, "GET", "/api/v1/jobs/recordInfo", token=token, params={"taskId": task_id}
+                )
+            except GPTImage26KIEError as exc:
+                # The provider task already exists. A status API error is not proof
+                # that generation failed, so preserve the charge and resume by taskId.
+                raise GPTImage26KIEPendingError(f"KIE task {task_id} status is temporarily unavailable") from exc
             task = status_payload.get("data") if isinstance(status_payload.get("data"), dict) else {}
             state = str(task.get("state") or "").strip().lower()
             if state == "success":
                 result_url = _extract_image_url(task.get("resultJson")) or _extract_image_url(task)
                 if not result_url:
                     raise GPTImage26KIEError("KIE task succeeded without a result image URL")
+                if on_task_complete is not None:
+                    callback_result = on_task_complete(dict(task))
+                    if hasattr(callback_result, "__await__"):
+                        await callback_result
                 break
             if state in FAILED_STATES:
                 reason = str(task.get("failMsg") or task.get("failCode") or "KIE generation failed")
                 raise GPTImage26KIEError(reason[:500])
-            if state not in PENDING_STATES:
-                raise GPTImage26KIEPendingError(f"KIE task {task_id} has unknown state: {state or 'empty'}")
+            # KIE documents waiting, queuing, generating, success and fail. Unknown
+            # states are treated conservatively as pending until the polling window ends.
             await asyncio.sleep(delays[min(attempt, len(delays) - 1)])
             attempt += 1
         if not result_url:
