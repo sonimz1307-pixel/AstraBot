@@ -406,3 +406,22 @@ test('language switching keeps billing and generation action handlers intact', (
     assert.ok(app.includes("case '" + action + "'"), action);
   }
 });
+
+
+test('English dictionary covers video editor and authentication UI', () => {
+  const start = app.indexOf('const NABEX_EN_TEXT = {');
+  const end = app.indexOf('};', start);
+  assert.ok(start >= 0 && end > start);
+  const dictionary = app.slice(start, end);
+  for (const label of [
+    'Редактор видео', 'Обрезка', 'Сбросить диапазон',
+    'Звук видео', 'Аудио-вставки', 'Склейка роликов',
+    'Сохранить как новый ролик', 'Кисть', 'Ластик',
+    'Продолжить с Telegram', 'Войти в workspace можно через Telegram или по email. Если аккаунт уже создан в Telegram, почту можно привязать в профиле.',
+    'Создать аккаунт', 'Сбросить пароль', 'Забыли пароль?',
+    'Подтвердить и войти', 'Сохранить новый пароль',
+    'Голоса ещё не загружены. Обнови страницу или перезайди во вкладку Voice Studio.',
+  ]) {
+    assert.ok(dictionary.includes(JSON.stringify(label)), label);
+  }
+});
