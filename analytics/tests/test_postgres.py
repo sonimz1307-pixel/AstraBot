@@ -1,0 +1,56 @@
+import os
+import unittest
+from pathlib import Path
+from analytics.mcp_server import query
+
+@unittest.skipUnless(os.getenv("NABEX_TEST_DSN"), "Requires disposable CI database")
+class PostgresTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        cls.connect = staticmethod(lambda: psycopg.connect(os.environ["NABEX_TEST_DSN"]))
+        with cls.connect() as c:
+            c.execute("""CREATE TABLE bot_users(telegram_user_id bigint);
+            CREATE TABLE workspace_accounts(id bigint, telegram_user_id bigint);
+            CREATE TABLE bot_balance_ledger(id bigint PRIMARY KEY, created_at timestamptz,
+                delta_tokens integer, reason text, meta jsonb, ref_id text);
+            CREATE TABLE free_usage_events(created_at timestamptz,status text);
+            INSERT INTO bot_users VALUES (1),(2);
+            INSERT INTO workspace_accounts VALUES (1,1),(2,NULL);
+            INSERT INTO bot_balance_ledger VALUES
+            (1,'2026-01-01 12:00Z',5,'yookassa_topup','{"payment_id":"p1","amount_rub":60}',NULL),
+            (2,'2026-01-01 12:01Z',5,'yookassa_topup','{"payment_id":"p1","amount_rub":60}',NULL),
+            (3,'2026-01-01 12:02Z',-2,'seedance','{"provider_cost_usd":"0.2"}',NULL),
+            (4,'2026-01-01 12:03Z',2,'admin_generation_refund','{}',NULL);
+            """)
+        with cls.connect() as c:
+            c.autocommit = True
+            for path in sorted((Path(__file__).resolve().parents[1]/"sql").glob("*.sql")):
+                c.execute(path.read_text())
+            c.execute("CREATE ROLE analytics_test_reader NOLOGIN; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_test_reader; GRANT SELECT ON ALL TABLES IN SCHEMA nabex_analytics TO analytics_test_reader")
+    def reader(self):
+        c = self.connect()
+        c.execute("SET ROLE analytics_test_reader")
+        c.commit()
+        return c
+    def metric(self, name):
+        return query(name,"2026-01-01","2026-01-02",connect=self.reader)[0]
+    def test_clients(self):
+        self.assertEqual(query("clients",connect=self.reader)[0]["unique_clients"],3)
+    def test_duplicates(self):
+        row=self.metric("payment_reconciliation")
+        self.assertEqual(row["duplicate_rows"],1)
+        self.assertEqual(row["deduplicated_recorded_rub"],60)
+    def test_refunds(self):
+        self.assertEqual(self.metric("token_refunds")["refunded_tokens"],2)
+    def test_cost(self):
+        from decimal import Decimal
+        self.assertEqual(self.metric("provider_estimates")["estimated_provider_usd"],Decimal("0.2"))
+    def test_raw_access_denied(self):
+        import psycopg
+        with self.reader() as c:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                with c.transaction():
+                    c.execute("SELECT * FROM public.bot_balance_ledger")
+    def test_charge(self):
+        self.assertEqual(self.metric("paid_generations")["tokens_charged"],2)
