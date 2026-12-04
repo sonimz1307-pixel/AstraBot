@@ -25,3 +25,8 @@ class StatementTests(unittest.TestCase):
         for v in ("NaN","Infinity",-1,"bad"):
             with self.assertRaises(ValueError):
                 self.base(payment_fees=v)
+
+    def test_decimal_inputs(self):
+        r=statement(receipts="10.50",cash_refunds="0",payment_fees="0",
+                    provider_costs="2.25",operating_expenses="1",taxes="0")
+        self.assertEqual(r["cash_surplus_after_tax"],Decimal("7.25"))
