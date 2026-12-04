@@ -995,3 +995,124 @@ body.workspace-view #workspaceBody .upload-card {
     padding: 9px 8px;
   }
 }
+
+
+/* Clearer file selection and upload affordances in every workspace. */
+body.workspace-view .upload-trigger {
+  min-height: 68px;
+  padding: 14px 16px;
+  border: 1px dashed rgba(166,157,255,.42);
+  border-radius: 18px;
+  color: #f0f3ff;
+  background:
+    radial-gradient(circle at 0% 50%, rgba(126,112,240,.13), transparent 42%),
+    linear-gradient(145deg, rgba(27,34,58,.92), rgba(13,19,35,.96));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.035);
+}
+body.workspace-view .upload-trigger:hover {
+  border-color: rgba(177,168,255,.76);
+  background:
+    radial-gradient(circle at 0% 50%, rgba(126,112,240,.20), transparent 46%),
+    linear-gradient(145deg, rgba(31,39,67,.98), rgba(15,22,41,.98));
+  box-shadow: 0 12px 30px rgba(0,0,0,.20), inset 0 1px 0 rgba(255,255,255,.05);
+}
+body.workspace-view .upload-input-native:focus-visible + .upload-trigger {
+  outline: 3px solid #8feaf2;
+  outline-offset: 3px;
+  border-color: #8feaf2;
+}
+body.workspace-view .upload-trigger-plus {
+  width: 42px;
+  height: 42px;
+  border-radius: 15px;
+  background: linear-gradient(135deg, #796ce8, #5554b5);
+  box-shadow: 0 8px 20px rgba(91,85,184,.25);
+}
+body.workspace-view .upload-trigger-copy strong {
+  color: #f4f6ff;
+  font-size: 14px;
+  line-height: 1.35;
+}
+body.workspace-view .upload-trigger-copy small {
+  color: #bac5df;
+  line-height: 1.4;
+}
+body.workspace-view .upload-file-list {
+  width: 100%;
+  margin-top: 10px;
+}
+body.workspace-view .upload-file-pill {
+  width: 100%;
+  min-height: 46px;
+  padding: 8px 10px 8px 13px;
+  border-color: rgba(190,204,255,.16);
+  border-radius: 14px;
+  color: #cbd5eb;
+  background: rgba(255,255,255,.045);
+}
+body.workspace-view .upload-file-pill.has-file {
+  border-color: rgba(145,133,255,.30);
+  color: #edf0ff;
+  background: linear-gradient(110deg, rgba(121,108,232,.14), rgba(255,255,255,.035));
+}
+body.workspace-view .upload-file-remove {
+  width: 32px;
+  height: 32px;
+  border: 1px solid rgba(190,204,255,.15);
+  color: #e8edff;
+  background: rgba(255,255,255,.07);
+}
+body.workspace-view .upload-file-remove:hover {
+  border-color: rgba(255,140,140,.38);
+  color: #fff;
+  background: rgba(153,27,27,.25);
+}
+body.workspace-view .video-loader-shell {
+  border: 1px solid rgba(183,198,239,.15);
+  border-radius: 26px;
+  background: linear-gradient(155deg, rgba(20,27,47,.94), rgba(10,15,29,.98));
+  box-shadow: 0 20px 58px rgba(0,0,0,.24);
+}
+body.workspace-view .video-loader-copy strong {
+  color: #f4f6ff;
+}
+body.workspace-view .video-loader-copy div {
+  color: #c1cbe1;
+}
+@media (max-width: 900px) {
+  body.workspace-view .upload-trigger {
+    min-height: 64px;
+    padding: 13px 14px;
+    gap: 12px;
+  }
+  body.workspace-view .upload-file-pill {
+    min-height: 48px;
+  }
+  body.workspace-view .upload-file-remove {
+    width: 36px;
+    height: 36px;
+  }
+  body.workspace-view .video-loader-shell {
+    border-radius: 20px;
+  }
+}
+@media (max-width: 420px) {
+  body.workspace-view .upload-trigger {
+    min-height: 60px;
+    padding: 11px 12px;
+    border-radius: 16px;
+  }
+  body.workspace-view .upload-trigger-plus {
+    width: 38px;
+    height: 38px;
+  }
+  body.workspace-view .upload-trigger-copy strong {
+    font-size: 13px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.workspace-view .upload-trigger,
+  body.workspace-view .upload-file-remove {
+    transition: none !important;
+  }
+}
