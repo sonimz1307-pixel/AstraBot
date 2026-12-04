@@ -4926,15 +4926,24 @@ def _workspace_profile_preferences_key(account_id: int) -> str:
     return f"{WORKSPACE_PROFILE_PREFERENCES_KEY_PREFIX}:{uid}"
 
 
-def _normalize_workspace_profile_preferences(payload: Dict[str, Any]) -> Dict[str, str]:
+def _normalize_workspace_profile_preferences(payload: Dict[str, Any]) -> Dict[str, Any]:
     raw = payload if isinstance(payload, dict) else {}
     start_page = str(raw.get("start_page") or "showcase").strip().lower()
     density = str(raw.get("density") or "comfortable").strip().lower()
+    language = str(raw.get("language") or "ru").strip().lower()
     if start_page not in {"showcase", "workspace"}:
         raise HTTPException(status_code=422, detail="start_page must be showcase or workspace")
     if density not in {"comfortable", "compact"}:
         raise HTTPException(status_code=422, detail="density must be comfortable or compact")
-    return {"start_page": start_page, "density": density}
+    if language not in {"ru", "en"}:
+        raise HTTPException(status_code=422, detail="language must be ru or en")
+    return {
+        "start_page": start_page,
+        "density": density,
+        "language": language,
+        "notify_generation": raw.get("notify_generation") is True,
+        "product_updates": raw.get("product_updates") is True,
+    }
 
 
 @router.get("/profile/preferences")
@@ -4943,7 +4952,13 @@ async def workspace_profile_preferences_get(
 ) -> Dict[str, Any]:
     account_id = int(user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
     key = _workspace_profile_preferences_key(account_id)
-    defaults = {"start_page": "showcase", "density": "comfortable"}
+    defaults = {
+        "start_page": "showcase",
+        "density": "comfortable",
+        "language": "ru",
+        "notify_generation": True,
+        "product_updates": False,
+    }
     try:
         redis_client = await get_redis()
         raw = await redis_client.get(key)
