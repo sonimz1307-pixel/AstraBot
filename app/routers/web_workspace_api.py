@@ -96,6 +96,7 @@ from app.services.legal_consent_service import (
     revoke_personal_data_consent,
 )
 from billing_db import add_tokens, ensure_user_row, get_balance, get_balance_history, ledger_ref_exists
+from queue_redis import get_redis
 from seedance25_billing import refund_seedance25_once
 from wan3_billing import (
     Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending, refund_wan3_once,
@@ -4912,6 +4913,69 @@ async def workspace_account_link_telegram(payload: TelegramAuthPayload, response
 async def workspace_logout(response: Response) -> Dict[str, Any]:
     _clear_workspace_session_cookie(response)
     return {"ok": True}
+
+
+
+WORKSPACE_PROFILE_PREFERENCES_KEY_PREFIX = "nabex:profile-preferences:v1"
+
+
+def _workspace_profile_preferences_key(account_id: int) -> str:
+    uid = int(account_id or 0)
+    if uid <= 0:
+        raise HTTPException(status_code=401, detail="Auth required")
+    return f"{WORKSPACE_PROFILE_PREFERENCES_KEY_PREFIX}:{uid}"
+
+
+def _normalize_workspace_profile_preferences(payload: Dict[str, Any]) -> Dict[str, str]:
+    raw = payload if isinstance(payload, dict) else {}
+    start_page = str(raw.get("start_page") or "showcase").strip().lower()
+    density = str(raw.get("density") or "comfortable").strip().lower()
+    if start_page not in {"showcase", "workspace"}:
+        raise HTTPException(status_code=422, detail="start_page must be showcase or workspace")
+    if density not in {"comfortable", "compact"}:
+        raise HTTPException(status_code=422, detail="density must be comfortable or compact")
+    return {"start_page": start_page, "density": density}
+
+
+@router.get("/profile/preferences")
+async def workspace_profile_preferences_get(
+    user: Dict[str, Any] = Depends(get_current_workspace_user),
+) -> Dict[str, Any]:
+    account_id = int(user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
+    key = _workspace_profile_preferences_key(account_id)
+    defaults = {"start_page": "showcase", "density": "comfortable"}
+    try:
+        redis_client = await get_redis()
+        raw = await redis_client.get(key)
+        if not raw:
+            return {"ok": True, "preferences": defaults}
+        try:
+            stored = json.loads(raw)
+        except (TypeError, ValueError):
+            stored = {}
+        return {"ok": True, "preferences": _normalize_workspace_profile_preferences(stored)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Profile preferences storage is temporarily unavailable") from exc
+
+
+@router.put("/profile/preferences")
+async def workspace_profile_preferences_update(
+    payload: Dict[str, Any],
+    user: Dict[str, Any] = Depends(get_current_workspace_user),
+) -> Dict[str, Any]:
+    account_id = int(user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
+    key = _workspace_profile_preferences_key(account_id)
+    preferences = _normalize_workspace_profile_preferences(payload)
+    try:
+        redis_client = await get_redis()
+        await redis_client.set(key, json.dumps(preferences, ensure_ascii=False, separators=(",", ":")))
+        return {"ok": True, "preferences": preferences}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Profile preferences storage is temporarily unavailable") from exc
 
 
 @router.get("/me")
