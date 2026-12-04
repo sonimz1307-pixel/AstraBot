@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 const html = readFileSync(new URL('../web_workspace_frontend/index.html', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../web_workspace_frontend/premium-landing.css', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../web_workspace_frontend/app.js', import.meta.url), 'utf8');
+const tariffs = readFileSync(new URL('../web_workspace_frontend/tariffs.html', import.meta.url), 'utf8');
 
 function luminance(hex) {
   const rgb = hex.replace('#', '').match(/[a-f0-9]{2}/gi).map(v => parseInt(v, 16) / 255);
@@ -167,4 +168,18 @@ test('featured image and video card IDs map to exact nested live registry entrie
     assert.match(modelBlock, new RegExp(item.mode + ':\\s*\\{'));
     assert.match(modelBlock, /backend:\s*'live'/);
   }
+});
+
+
+test('tariff page keeps muted labels readable and responsive', () => {
+  assert.match(tariffs, /--muted-2:\s*rgba\(255,255,255,\.62\)/);
+  assert.match(tariffs, /\.muted-note\s*\{[^}]*color:\s*var\(--muted-2\)/);
+  assert.match(tariffs, /@media\s*\(max-width:\s*860px\)/);
+  assert.match(tariffs, /\.pricing-grid\s*\{[^}]*grid-template-columns:\s*1fr/);
+  assert.equal((tariffs.match(/class="card-shell (?:lite|plus|pro|ultra)"/g) || []).length, 4);
+});
+
+test('showcase provides a working route to the existing tariff page', () => {
+  assert.match(html, /href="\.\/tariffs\.html"/);
+  assert.match(tariffs, /href="\.\/index\.html"/);
 });
