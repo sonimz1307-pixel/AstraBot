@@ -4391,7 +4391,7 @@ def _workspace_image_cost(provider: str, mode: str, preset_slug: str = "", resol
     if provider_key == "text_to_image":
         return 0
     if provider_key == "gpt_image_26":
-        return max(1, int(os.getenv("GPT_IMAGE_26_FLARE_TOKENS" if str(model).endswith("flare") else "GPT_IMAGE_26_SUNBURST_TOKENS", "1" if str(model).endswith("flare") else "2")))
+        return max(1, int(os.getenv("GPT_IMAGE_26_FLARE_TOKENS" if str(model).endswith("flare") else "GPT_IMAGE_26_SUNBURST_TOKENS", "2" if str(model).endswith("flare") else "4")))
     if provider_key == "gpt_image_2":
         return 1
     if provider_key == "gpt_image_2_kie":
@@ -4404,7 +4404,7 @@ def _workspace_image_cost(provider: str, mode: str, preset_slug: str = "", resol
     raise HTTPException(status_code=400, detail=f"Unsupported image provider: {provider_key} / {mode_key}")
 
 
-def _workspace_image_charge_reason(provider: str, mode: str, action_type: str = "generate") -> Optional[str]:
+def _workspace_image_charge_reason(provider: str, mode: str, action_type: str = "generate", model: Any = None) -> Optional[str]:
     provider_key = str(provider or "").strip().lower()
     mode_key = str(mode or "").strip().lower()
 
@@ -4433,7 +4433,7 @@ def _workspace_image_charge_reason(provider: str, mode: str, action_type: str = 
     if provider_key == "topaz_photo":
         return "workspace_topaz_photo"
     if provider_key == "gpt_image_26":
-        return "gpt_image_26_" + ("flare" if "flare" in str(mode_key) else "sunburst")
+        return "gpt_image_26_" + ("flare" if str(model or "").endswith("flare") else "sunburst")
     if provider_key == "gpt_image_2":
         return "gpt_image_2"
     if provider_key == "gpt_image_2_kie":
@@ -7090,6 +7090,10 @@ async def workspace_switchx_reference_run(
     form = await request.form()
     ref_prompt = str(form.get("ref_prompt") or form.get("prompt") or "").strip()
     safety_level = str(form.get("safety_level") or "high").strip().lower() or "high"
+    quality = str(form.get("quality") or "auto").strip().lower()
+    complexity = str(form.get("complexity") or "high").strip().lower()
+    background = str(form.get("background") or "opaque").strip().lower()
+    output_format = str(form.get("output_format") or "png").strip().lower()
     source_video_upload_id = str(form.get("source_video_upload_id") or "").strip()
     source_video_file = form.get("source_video")
     if not ref_prompt:
@@ -8975,7 +8979,7 @@ async def workspace_image_run(
         raise HTTPException(status_code=402, detail=f"Недостаточно токенов. Нужно: {cost} ток.")
 
     charged = False
-    reason = _workspace_image_charge_reason(provider, mode, action_type="generate")
+    reason = _workspace_image_charge_reason(provider, mode, action_type="generate", model=model)
     ref_id = uuid4().hex if cost > 0 and reason else ""
     generation_id = _insert_workspace_image_generation(
         {
@@ -9035,6 +9039,10 @@ async def workspace_image_run(
                 "resolution": resolution,
                 "aspect_ratio": aspect_ratio,
                 "safety_level": safety_level,
+                "quality": quality if provider == "gpt_image_26" else None,
+                "complexity": complexity if provider == "gpt_image_26" else None,
+                "background": background if provider == "gpt_image_26" else None,
+                "output_format": output_format if provider == "gpt_image_26" else None,
                 "poster_style": poster_style,
                 "style_preset": style_preset,
                 "mood_preset": mood_preset,
