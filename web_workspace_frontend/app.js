@@ -248,6 +248,13 @@ const state = {
     filter: 'all',
     limit: 30,
   },
+  profileGenerations: {
+    items: { image: [], video: [], music: [], voice: [] },
+    loading: false,
+    loaded: false,
+    lastError: '',
+    updatedAt: '',
+  },
   partner: {
     dashboard: DEFAULT_PARTNER_STATE.dashboard || null,
     loading: false,
@@ -7528,6 +7535,67 @@ function renderPartnerInspector() {
   `;
 }
 
+function profileGenerationStatus(item) {
+  return String(item?.status || item?.state || '').trim().toLowerCase();
+}
+
+function profileGenerationStats() {
+  const groups = state.profileGenerations?.items || {};
+  const definitions = [
+    { key: 'image', label: 'Изображения' },
+    { key: 'video', label: 'Видео' },
+    { key: 'music', label: 'Музыка' },
+    { key: 'voice', label: 'Озвучка' },
+  ];
+  const done = new Set(['completed', 'success', 'succeeded', 'finished', 'done']);
+  const active = new Set(['queued', 'pending', 'processing', 'running', 'in_progress']);
+  const failed = new Set(['failed', 'error', 'cancelled', 'canceled']);
+  const stats = definitions.map((definition) => {
+    const items = Array.isArray(groups[definition.key]) ? groups[definition.key] : [];
+    return {
+      ...definition,
+      total: items.length,
+      completed: items.filter((item) => done.has(profileGenerationStatus(item))).length,
+      active: items.filter((item) => active.has(profileGenerationStatus(item))).length,
+      failed: items.filter((item) => failed.has(profileGenerationStatus(item))).length,
+    };
+  });
+  return { stats, total: stats.reduce((sum, item) => sum + item.total, 0) };
+}
+
+async function loadProfileGenerationStats(options = {}) {
+  const { silent = true } = options;
+  if (!state.authToken || !state.me || state.profileGenerations.loading) return false;
+  state.profileGenerations.loading = true;
+  state.profileGenerations.lastError = '';
+  if (!silent && state.studio === 'profile') render();
+  const sources = [
+    ['image', '/api/workspace/image/history?limit=24&offset=0'],
+    ['video', '/api/workspace/history?limit=24&offset=0'],
+    ['music', '/api/workspace/music/history?limit=24&offset=0'],
+    ['voice', '/api/workspace/tts/history?limit=24&offset=0'],
+  ];
+  const results = await Promise.allSettled(sources.map(async ([key, path]) => {
+    const response = await apiFetch(path);
+    const data = await response.json();
+    if (!Array.isArray(data.items)) throw new Error('Некорректный формат истории');
+    return [key, data.items];
+  }));
+  const errors = [];
+  for (let index = 0; index < results.length; index += 1) {
+    const result = results[index];
+    const [key] = sources[index];
+    if (result.status === 'fulfilled') state.profileGenerations.items[key] = result.value[1];
+    else errors.push(`${key}: ${String(result.reason?.message || result.reason || 'ошибка загрузки')}`);
+  }
+  state.profileGenerations.loaded = results.some((result) => result.status === 'fulfilled');
+  state.profileGenerations.lastError = errors.join('; ');
+  state.profileGenerations.updatedAt = new Date().toISOString();
+  state.profileGenerations.loading = false;
+  if (!silent && state.studio === 'profile') render();
+  return state.profileGenerations.loaded;
+}
+
 function renderProfileWorkspace() {
   const user = state.me || null;
   const registerPending = state.authUi.registerPendingEmail || '';
@@ -7592,6 +7660,28 @@ function renderProfileWorkspace() {
             <strong>${profileBalance}</strong>
             <small>${state.balanceHistory.loaded ? `Операций в истории: ${profileLedgerCount}` : 'История обновится при загрузке'}</small>
           </div>
+        </section>
+        <section class="profile-generations-card" aria-label="Мои генерации">
+          <div class="profile-generations-heading">
+            <div>
+              <span class="profile-overview-kicker">СТАТИСТИКА</span>
+              <h3>Мои генерации</h3>
+              <p>Записи из истории ваших AI-студий</p>
+            </div>
+            <button class="btn ghost small" data-action="refresh-profile-generations" ${state.profileGenerations.loading ? 'disabled' : ''}>Обновить</button>
+          </div>
+          ${state.profileGenerations.loading ? '<div class="help-text">Загружаю историю генераций…</div>' : ''}
+          ${state.profileGenerations.lastError ? `<div class="help-text profile-generations-note">Не все истории удалось загрузить: ${escapeHtml(state.profileGenerations.lastError)}</div>` : ''}
+          <div class="profile-generation-grid">
+            ${profileGenerationStats().stats.map((item) => `
+              <article class="profile-generation-tile">
+                <span>${escapeHtml(item.label)}</span>
+                <strong>${item.total}</strong>
+                <small>${item.completed} готово · ${item.active} в работе · ${item.failed} с ошибкой</small>
+              </article>
+            `).join('')}
+          </div>
+          <div class="profile-generations-footnote">Показаны записи из последних загруженных 24 элементов каждой истории. Это не общий счётчик за всё время.</div>
         </section>
         <div class="profile-card">
           <h4>Профиль</h4>
@@ -11226,6 +11316,9 @@ function activateStudio(studio, options = {}) {
   if (state.studio === 'profile' && state.authToken) {
     loadBalanceHistory({ silent: true, force: true, renderNow: true }).catch(() => {});
   }
+  if (state.studio === 'profile' && state.authToken) {
+    loadProfileGenerationStats({ silent: true }).catch(() => {});
+  }
   if (state.studio === 'partner' && state.authToken) {
     loadPartnerDashboard({ silent: true, force: false, renderNow: true }).catch(() => {});
   }
@@ -11921,6 +12014,9 @@ function handleAction(action, dataset = {}) {
       break;
     case 'refresh-balance-history':
       loadBalanceHistory({ silent: false, force: true, renderNow: true }).catch(() => {});
+      break;
+    case 'refresh-profile-generations':
+      loadProfileGenerationStats({ silent: false }).catch((error) => toast('error', 'Не удалось обновить статистику', String(error?.message || error)));
       break;
     case 'partner-refresh':
       loadPartnerDashboard({ silent: false, force: true, renderNow: true }).catch(() => {});
