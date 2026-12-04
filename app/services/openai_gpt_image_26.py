@@ -52,12 +52,10 @@ def size_for_aspect_ratio(value: Any) -> str:
 
 def defaults_for_model(model: Any) -> dict[str, str]:
     selected = normalize_model(model)
-    if selected.endswith("-flare"):
-        return {"quality": "auto", "complexity": "high"}
-    return {"quality": "auto", "complexity": "high"}
+    return {"quality": "auto"}
 
 
-def _validate_options(model, quality, complexity, background, output_format):
+def _validate_options(model, quality, background, output_format):
     selected = normalize_model(model)
     defaults = defaults_for_model(selected)
     quality = str(quality or defaults["quality"]).lower()
