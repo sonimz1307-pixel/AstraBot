@@ -1,7 +1,7 @@
 import json
 import unittest
 from unittest.mock import Mock
-from analytics.sunoapi_client import SunoClient, SunoAPIError
+from app.services.sunoapi_client import SunoClient, SunoAPIError
 
 class Response:
     def __init__(self, body): self.body=body
