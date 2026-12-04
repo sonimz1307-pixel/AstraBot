@@ -210,3 +210,18 @@ test('four AI workspaces share the premium theme without changing application be
   assert.match(app, /case 'run-video'/);
   assert.match(app, /case 'run-music'/);
 });
+
+
+test('mobile AI studios keep comfortable touch targets and safe-area navigation', () => {
+  assert.match(css, /Mobile workspace comfort: safe-area spacing/);
+  assert.match(css, /mobile-bottom-bar[\s\S]*?bottom:\s*max\(10px,\s*env\(safe-area-inset-bottom\)\)/);
+  assert.match(css, /mobile-bottom-item[\s\S]*?min-height:\s*54px/);
+  assert.match(css, /mobile-nav-drawer[\s\S]*?rgba\(18,24,43/);
+  assert.match(css, /inspector[\s\S]*?padding-bottom:\s*calc\(22px \+ env\(safe-area-inset-bottom\)\)/);
+  assert.match(css, /max-width:\s*420px/);
+  assert.match(css, /music-tabs[\s\S]*?grid-template-columns:\s*repeat\(2/);
+  assert.match(html, /data-action="mobile-open-settings"/);
+  assert.match(html, /data-action="mobile-open-history"/);
+  assert.match(html, /data-action="mobile-show-create"/);
+  assert.match(html, /data-action="mobile-show-result"/);
+});
