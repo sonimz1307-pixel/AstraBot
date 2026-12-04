@@ -128,3 +128,43 @@ test('featured provider and model IDs exist in the current frontend registries',
   ];
   for (const id of registryIds) assert.ok(app.includes(id), id);
 });
+
+
+function extractBalancedBlock(source, openingIndex) {
+  const brace = source.indexOf('{', openingIndex);
+  assert.ok(brace >= 0, 'opening brace found');
+  let depth = 0;
+  for (let i = brace; i < source.length; i += 1) {
+    if (source[i] === '{') depth += 1;
+    if (source[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(brace, i + 1);
+    }
+  }
+  assert.fail('balanced block not found');
+}
+
+test('featured image and video card IDs map to exact nested live registry entries', () => {
+  const imageRegistryStart = app.indexOf('const IMAGE_REGISTRY = {');
+  const videoRegistryStart = app.indexOf('const VIDEO_REGISTRY = {');
+  const imageRegistry = extractBalancedBlock(app, imageRegistryStart);
+  const videoRegistry = extractBalancedBlock(app, videoRegistryStart);
+
+  const expectations = [
+    { registry: imageRegistry, provider: 'gpt_image_26', model: 'gpt-image-2.6-sunburst', mode: 'text_to_image' },
+    { registry: videoRegistry, provider: 'kling', model: 'kling-3.0', mode: 'text_to_video' },
+    { registry: videoRegistry, provider: 'veo', model: 'veo-3.1-pro', mode: 'text_to_video' },
+    { registry: videoRegistry, provider: 'seedance_kie', model: 'seedance-kie', mode: 'text_to_video' },
+  ];
+
+  for (const item of expectations) {
+    const providerIndex = item.registry.indexOf(item.provider + ': {');
+    assert.ok(providerIndex >= 0, item.provider + ' provider exists');
+    const providerBlock = extractBalancedBlock(item.registry, providerIndex);
+    const modelIndex = providerBlock.indexOf("'" + item.model + "': {");
+    assert.ok(modelIndex >= 0, item.model + ' belongs to ' + item.provider);
+    const modelBlock = extractBalancedBlock(providerBlock, modelIndex);
+    assert.match(modelBlock, new RegExp(item.mode + ':\\s*\\{'));
+    assert.match(modelBlock, /backend:\s*'live'/);
+  }
+});
