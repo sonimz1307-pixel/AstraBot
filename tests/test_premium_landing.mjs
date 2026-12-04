@@ -290,3 +290,33 @@ test('generation history cards remain readable and usable on desktop and mobile'
   assert.match(app, /function applyImageHistoryItemToWorkspace\(item\)/);
   assert.match(app, /function applyHistoryItemToVideoWorkspace\(item\)/);
 });
+
+
+test('profile workspace presents account overview and wallet data from existing state', () => {
+  assert.match(app, /function renderProfileWorkspace\(\)/);
+  assert.match(app, /profile-overview-card/);
+  assert.match(app, /ЛИЧНЫЙ КАБИНЕТ NABEX/);
+  assert.match(app, /formatUserName\(user\)/);
+  assert.match(app, /profileBalance/);
+  assert.match(app, /state\.balanceHistory\.loaded/);
+  assert.match(app, /function renderProfileInspector\(\)/);
+  assert.match(app, /balanceHistoryFilteredItems\(\)/);
+  assert.match(app, /data-action="balance-history-filter"/);
+  assert.match(app, /data-action="refresh-balance-history"/);
+  assert.match(app, /function loadBalanceHistory\(options = \{\}\)/);
+  assert.match(css, /Premium account overview and wallet summary/);
+  assert.match(css, /\.profile-overview-card[\s\S]*?grid-template-columns:/);
+  assert.match(css, /\.profile-overview-balance[\s\S]*?background:/);
+  assert.match(css, /\.balance-history-item\.income/);
+  assert.match(css, /\.balance-history-item\.expense/);
+  assert.match(css, /@media\s*\(max-width:\s*680px\)/);
+});
+
+test('account profile keeps existing authentication and password actions', () => {
+  assert.match(app, /profileLoginBtn/);
+  assert.match(app, /profileRegisterStartBtn/);
+  assert.match(app, /profileLogoutBtn/);
+  assert.match(app, /profileChangePasswordBtn/);
+  assert.match(app, /profileLinkEmailStartBtn/);
+  assert.match(app, /profileTelegramLinkMount/);
+});
