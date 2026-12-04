@@ -425,3 +425,15 @@ test('English dictionary covers video editor and authentication UI', () => {
     assert.ok(dictionary.includes(JSON.stringify(label)), label);
   }
 });
+
+
+test('dynamic toast notifications use the active interface language', () => {
+  assert.match(app, /function toast\(type, title, text\)[\s\S]*?const displayTitle = isEnglishInterface\(\) \? \(NABEX_EN_TEXT\[title\] \|\| title\) : title/);
+  assert.match(app, /const displayText = isEnglishInterface\(\) \? \(NABEX_EN_TEXT\[text\] \|\| text\) : text/);
+  const dictionaryStart = app.indexOf('const NABEX_EN_TEXT = {');
+  const dictionaryEnd = app.indexOf('};', dictionaryStart);
+  const dictionary = app.slice(dictionaryStart, dictionaryEnd);
+  for (const label of ['Нужен вход', 'Настройки сохранены', 'Код отправлен', 'Не удалось войти', 'Генерация запущена']) {
+    assert.ok(dictionary.includes(JSON.stringify(label)), label);
+  }
+});
