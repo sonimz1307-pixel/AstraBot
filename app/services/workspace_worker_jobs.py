@@ -1244,6 +1244,7 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 mode=str(job.get("mode") or "text_to_image"),
                 source_image_urls=source_image_urls[:16],
                 aspect_ratio=aspect_ratio,
+                resolution="1K",
                 quality=str(job.get("quality") or "medium"),
                 background=str(job.get("background") or "auto"),
                 output_format=str(job.get("output_format") or "png"),
