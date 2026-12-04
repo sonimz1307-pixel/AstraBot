@@ -2324,6 +2324,8 @@ function imageRunCost() {
       return 0;
     case 'gpt_image_26':
       return String(state.image.model || '').endsWith('flare') ? 2 : 4;
+    case 'gpt_image_26':
+      return String(state.image.model || '').endsWith('flare') ? 2 : 4;
     case 'midjourney':
       return String(state.image.mjSpeedMode || 'fast') === 'turbo' ? 2 : 1;
     case 'topaz_photo': {
@@ -7994,14 +7996,14 @@ function renderImageModeFields() {
   if (imageNeedsBaseImage()) addUpload('Base image', 'image_baseImage', 'Главное фото или база, от которой нужно отталкиваться.');
   if (imageNeedsSourceImage() || (state.image.provider === 'posters' && state.image.mode === 'poster')) {
     const isProNewRefs = state.image.provider === 'nano_banana_pro_new' && state.image.mode === 'image_to_image';
-    const isGptRefs = state.image.provider === 'gpt_image_2' && state.image.mode === 'image_to_image';
+    const isGptRefs = ['gpt_image_2', 'gpt_image_26'].includes(state.image.provider) && state.image.mode === 'image_to_image';
     addUpload(
       (isProNewRefs || isGptRefs) ? 'Reference images' : 'Source image',
       'image_sourceImage',
       isProNewRefs
         ? 'Можно добавить до 8 reference images для Nano Banana Pro - NEW.'
         : (isGptRefs
-          ? 'Можно добавить до 4 reference images для GPT Image 2.0.'
+          ? 'Можно добавить до 16 reference images для GPT Image.'
           : (state.image.provider === 'posters' && state.image.mode === 'poster' ? 'Опционально: фото, которое нужно встроить в афишу.' : 'Основное изображение для редактирования или фотосессии.')),
       (isProNewRefs || isGptRefs),
       'image/*'
@@ -8031,7 +8033,7 @@ function renderImageModeFields() {
     addFields(`${fieldSelect('Aspect ratio', state.image.mode === 'image_to_image' ? 'image_aspectRatio' : 'image_aspectRatioText', state.image.aspectRatio || (state.image.mode === 'image_to_image' ? 'match_input_image' : '1:1'), aspectOptions)}`);
     parts.push(`
       <div class="inspector-card">
-        <div class="help-text">GPT Image 2.0: два режима как в боте — Text → Image и Image → Image. Для Image → Image можно загрузить до 4 reference images, затем опиши правку.</div>
+        <div class="help-text">GPT Image: генерация и редактирование. Для GPT Image 2.6 доступны Flare (быстро) и Sunburst (премиум). Для Image → Image можно загрузить до 4 reference images, затем опиши правку.</div>
       </div>
     `);
     return parts.join('');
