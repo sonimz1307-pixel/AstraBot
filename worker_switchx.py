@@ -12,6 +12,8 @@ from typing import Any, Dict, Optional
 
 import httpx
 
+from app.services.supabase_fallback import supabase_connection_fallback
+from app.services.workspace_storage_urls import workspace_storage_download_url, workspace_storage_public_url
 from billing_db import add_tokens
 try:
     from billing_db import ledger_ref_exists
@@ -147,7 +149,7 @@ async def tg_get_file_path(file_id: str) -> Optional[str]:
 
 async def http_get_bytes(url: str, *, timeout: float = 120.0) -> bytes:
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-        r = await client.get(url)
+        r = await client.get(workspace_storage_download_url(url))
     r.raise_for_status()
     return r.content
 
@@ -431,7 +433,8 @@ def _mime_from_ext(ext: str) -> str:
 
 
 def _supabase_public_object_url(bucket: str, path: str) -> str:
-    return f"{SUPABASE_URL}/storage/v1/object/public/{bucket}/{path.lstrip('/')}"
+    url = f"{SUPABASE_URL}/storage/v1/object/public/{bucket}/{path.lstrip('/')}"
+    return workspace_storage_public_url(url)
 
 
 async def supabase_upload_public_bytes(
@@ -1424,7 +1427,7 @@ async def handle_topaz_image_job(job: Dict[str, Any]) -> None:
         if not out_url:
             raise ReplicateError("Topaz Image returned empty output_url")
         out_ext = _ext_from_url(out_url, default="jpg")
-        out_bytes = await download_bytes(out_url, timeout_sec=300.0)
+        out_bytes = await download_bytes(workspace_storage_download_url(out_url), timeout_sec=300.0)
 
         public_output_url = ""
         try:
@@ -1503,7 +1506,7 @@ async def handle_topaz_video_job(job: Dict[str, Any]) -> None:
         if not out_url:
             raise ReplicateError("Topaz Video returned empty output_url")
         out_ext = _ext_from_url(out_url, default="mp4")
-        out_bytes = await download_bytes(out_url, timeout_sec=900.0)
+        out_bytes = await download_bytes(workspace_storage_download_url(out_url), timeout_sec=900.0)
 
         public_output_url = ""
         try:
@@ -1580,7 +1583,7 @@ async def handle_gpt_image2_job(job: Dict[str, Any]) -> None:
             if photo_urls and (not photo_file_ids or len(photo_urls[:4]) >= expected_refs):
                 try:
                     for source_url in photo_urls[:4]:
-                        source_images.append(await download_bytes(source_url))
+                        source_images.append(await download_bytes(workspace_storage_download_url(source_url)))
                 except Exception:
                     source_images = []
 
@@ -1840,7 +1843,10 @@ def main() -> None:
         f"nano_banana_concurrency={NANO_BANANA_CONCURRENCY} "
         f"queues={[MUSIC_QUEUE_NAME, SWITCHX_QUEUE_NAME, SORA_QUEUE_NAME, TOPAZ_PHOTO_QUEUE_NAME, TOPAZ_VIDEO_QUEUE_NAME, GPT_IMAGE2_QUEUE_NAME, SEEDREAM_T2I_QUEUE_NAME, NANO_BANANA_QUEUE_NAME]}"
     )
-    asyncio.run(worker_loop())
+    with supabase_connection_fallback(
+        SUPABASE_URL, os.getenv("SWITCHX_SUPABASE_FALLBACK_URL", ""), worker="switchx",
+    ):
+        asyncio.run(worker_loop())
 
 
 if __name__ == "__main__":
