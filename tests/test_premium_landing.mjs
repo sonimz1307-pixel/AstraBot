@@ -80,3 +80,48 @@ test('model showcase cards remain readable and responsive', () => {
   assert.match(css, /:focus-visible/);
   assert.match(css, /prefers-reduced-motion:\s*reduce/);
 });
+
+
+test('featured cards carry exact provider, model and mode selections', () => {
+  const start = html.indexOf('id="showcaseModels"');
+  const end = html.indexOf('id="showcaseStudios"', start);
+  const section = html.slice(start, end);
+  const expected = [
+    ['gpt_image_26', 'gpt-image-2.6-sunburst', 'text_to_image'],
+    ['kling', 'kling-3.0', 'text_to_video'],
+    ['veo', 'veo-3.1-pro', 'text_to_video'],
+    ['seedance_kie', 'seedance-kie', 'text_to_video'],
+  ];
+  for (const [provider, model, mode] of expected) {
+    assert.ok(section.includes('data-provider="' + provider + '"'), provider);
+    assert.ok(section.includes('data-model="' + model + '"'), model);
+    assert.ok(section.includes('data-mode="' + mode + '"'), mode);
+  }
+  assert.match(section, /data-music-ai="suno"/);
+});
+
+test('featured card action applies validated model selection before opening workspace', () => {
+  const helperStart = app.indexOf('function applyFeaturedModelSelection');
+  const handlerStart = app.indexOf('function handleAction(action');
+  assert.ok(helperStart >= 0 && handlerStart > helperStart);
+  const helper = app.slice(helperStart, handlerStart);
+  assert.match(helper, /IMAGE_REGISTRY\[provider\]/);
+  assert.match(helper, /VIDEO_REGISTRY\[provider\]/);
+  assert.match(helper, /modelConfig\.modes/);
+  assert.match(helper, /keepPrompt:\s*true/);
+  assert.match(helper, /keepFiles:\s*true/);
+  assert.match(helper, /ensureMusicCompatibility/);
+  const action = app.slice(handlerStart, handlerStart + 1000);
+  assert.match(action, /applyFeaturedModelSelection\(dataset\)/);
+  assert.ok(action.indexOf('applyFeaturedModelSelection(dataset)') < action.indexOf("activateStudio(dataset.studio"));
+});
+
+test('featured provider and model IDs exist in the current frontend registries', () => {
+  const registryIds = [
+    "'gpt-image-2.6-sunburst'",
+    "'kling-3.0'",
+    "'veo-3.1-pro'",
+    "'seedance-kie'",
+  ];
+  for (const id of registryIds) assert.ok(app.includes(id), id);
+});
