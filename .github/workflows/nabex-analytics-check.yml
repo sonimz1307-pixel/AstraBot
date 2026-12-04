@@ -31,6 +31,9 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r analytics/requirements.txt
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest tests.test_gpt_image_26_kie tests.test_openai_gpt_image_26 -v
+      - run: python -m compileall -q gpt_image_26_kie.py app/services/workspace_worker_jobs.py tests/test_gpt_image_26_kie.py
       - run: python -m unittest discover -s analytics/tests -v
       - run: python -m compileall -q analytics
       - run: python -c "import psycopg; from mcp.server.fastmcp import FastMCP; import analytics.mcp_server; import analytics.remote_mcp; import analytics.financial_statement"
