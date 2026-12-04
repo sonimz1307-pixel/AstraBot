@@ -19,6 +19,7 @@ API_BASE = "https://api.openai.com/v1"
 MAX_REFERENCE_IMAGES = 16
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 ALLOWED_QUALITIES = {"auto", "low", "medium", "high", "xhigh", "max"}
+ALLOWED_COMPLEXITIES = {"low", "medium", "high"}
 ALLOWED_BACKGROUNDS = {"auto", "opaque", "transparent"}
 ALLOWED_FORMATS = {"png", "webp", "jpeg"}
 
@@ -51,25 +52,28 @@ def size_for_aspect_ratio(value: Any) -> str:
 
 
 def defaults_for_model(model: Any) -> dict[str, str]:
-    selected = normalize_model(model)
-    return {"quality": "auto"}
+    normalize_model(model)
+    return {"quality": "auto", "complexity": "high"}
 
 
-def _validate_options(model, quality, background, output_format):
+def _validate_options(model, quality, complexity, background, output_format):
     selected = normalize_model(model)
     defaults = defaults_for_model(selected)
     quality = str(quality or defaults["quality"]).lower()
+    complexity = str(complexity or defaults["complexity"]).lower()
     background = str(background or "opaque").lower()
     output_format = str(output_format or "png").lower()
     if quality not in ALLOWED_QUALITIES:
         raise ValueError("Unsupported image quality")
+    if complexity not in ALLOWED_COMPLEXITIES:
+        raise ValueError("Unsupported image complexity")
     if background not in ALLOWED_BACKGROUNDS:
         raise ValueError("Unsupported image background")
     if output_format not in ALLOWED_FORMATS:
         raise ValueError("Unsupported image output format")
     if background == "transparent" and output_format not in {"png", "webp"}:
         raise ValueError("Transparent background requires PNG or WebP")
-    return selected, quality, background, output_format
+    return selected, quality, complexity, background, output_format
 
 
 async def generate_or_edit(
@@ -79,6 +83,7 @@ async def generate_or_edit(
     aspect_ratio: str = "1:1",
     source_images: Sequence[tuple[bytes, str, str]] = (),
     quality: str | None = None,
+    complexity: str | None = None,
     background: str = "opaque",
     output_format: str = "png",
     api_key: str | None = None,
@@ -92,8 +97,8 @@ async def generate_or_edit(
     prompt = str(prompt or "").strip()
     if not prompt or len(prompt) > 32000:
         raise ValueError("Prompt must contain 1–32000 characters")
-    selected, quality, background, output_format = _validate_options(
-        model, quality, background, output_format
+    selected, quality, complexity, background, output_format = _validate_options(
+        model, quality, complexity, background, output_format
     )
     refs = list(source_images or ())
     if len(refs) > MAX_REFERENCE_IMAGES:
@@ -114,6 +119,7 @@ async def generate_or_edit(
         "prompt": prompt,
         "size": size_for_aspect_ratio(aspect_ratio),
         "quality": quality,
+        "complexity": complexity,
         "background": background,
         "output_format": output_format,
         "n": "1",
