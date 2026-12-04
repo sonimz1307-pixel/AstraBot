@@ -183,3 +183,30 @@ test('showcase provides a working route to the existing tariff page', () => {
   assert.match(html, /href="\.\/tariffs\.html"/);
   assert.match(tariffs, /href="\.\/index\.html"/);
 });
+
+
+test('four AI workspaces share the premium theme without changing application behavior', () => {
+  for (const selector of [
+    'image-workspace-grid',
+    'video-workspace-grid',
+    'music-workspace-grid',
+    'voice-workspace-grid',
+    'inspector.panel',
+    'inspector-body .inspector-card',
+  ]) {
+    assert.ok(css.includes(selector), selector);
+  }
+  assert.match(css, /body\.workspace-view[\s\S]*?color:\s*#f4f6ff/i);
+  assert.match(css, /body\.workspace-view[\s\S]*?color:\s*#c1cbe1/i);
+  assert.match(css, /:focus-visible/);
+  assert.match(css, /@media\s*\(max-width:\s*600px\)/);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(app, /function renderImageWorkspace\(\)/);
+  assert.match(app, /function renderVideoWorkspace\(\)/);
+  assert.match(app, /function renderMusicWorkspace\(\)/);
+  assert.match(app, /function renderVoiceWorkspace\(\)/);
+  assert.match(app, /case 'run-image'/);
+  assert.match(app, /case 'run-voice'/);
+  assert.match(app, /case 'run-video'/);
+  assert.match(app, /case 'run-music'/);
+});
