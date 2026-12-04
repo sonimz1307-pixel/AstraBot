@@ -54,8 +54,8 @@ def size_for_aspect_ratio(value: Any) -> str:
 def defaults_for_model(model: Any) -> dict[str, str]:
     selected = normalize_model(model)
     if selected.endswith("-flare"):
-        return {"quality": "medium", "complexity": "medium"}
-    return {"quality": "high", "complexity": "high"}
+        return {"quality": "auto", "complexity": "high"}
+    return {"quality": "auto", "complexity": "high"}
 
 
 def _validate_options(model, quality, complexity, background, output_format):
@@ -90,7 +90,6 @@ async def generate_or_edit(
     output_format: str = "png",
     api_key: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
-    safety_identifier: str | None = None,
 ) -> tuple[bytes, str, dict]:
     """Return (image bytes, extension, usage metadata).
 
@@ -127,8 +126,6 @@ async def generate_or_edit(
         "output_format": output_format,
         "n": "1",
     }
-    if safety_identifier:
-        fields["safety_identifier"] = str(safety_identifier)[:256]
     timeout = httpx.Timeout(180.0, connect=20.0)
     async with httpx.AsyncClient(
         base_url=API_BASE, timeout=timeout, transport=transport
