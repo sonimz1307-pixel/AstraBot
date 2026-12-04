@@ -18,7 +18,7 @@ MODELS = {
 API_BASE = "https://api.openai.com/v1"
 MAX_REFERENCE_IMAGES = 16
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
-ALLOWED_QUALITIES = {"low", "medium", "high", "xhigh", "max"}
+ALLOWED_QUALITIES = {"auto", "low", "medium", "high", "xhigh", "max"}
 ALLOWED_COMPLEXITIES = {"low", "medium", "high"}
 ALLOWED_BACKGROUNDS = {"auto", "opaque", "transparent"}
 ALLOWED_FORMATS = {"png", "webp", "jpeg", "gif", "svg"}
@@ -88,6 +88,7 @@ async def generate_or_edit(
     complexity: str | None = None,
     background: str = "opaque",
     output_format: str = "png",
+    safety_identifier: str | None = None,
     api_key: str | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[bytes, str, dict]:
