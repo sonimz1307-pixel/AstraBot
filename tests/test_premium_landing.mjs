@@ -450,3 +450,17 @@ test('mobile workspace chrome respects English language for menu, balance and ge
   assert.match(app, /isEnglishInterface\(\) \? 'Close panel' : 'Закрыть панель'/);
   assert.match(app, /\['image', isEnglishInterface\(\) \? 'Image' : 'Дизайн \/ фото'\]/);
 });
+
+
+test('NABEX mobile layout protects safe areas, touch targets and reduced-motion preferences', () => {
+  assert.match(css, /@media\s*\(max-width:\s*900px\)[\s\S]*?min-width:\s*320px/);
+  assert.match(css, /env\(safe-area-inset-top\)/);
+  assert.match(css, /env\(safe-area-inset-bottom\)/);
+  assert.match(css, /touch-action:\s*manipulation/);
+  assert.match(css, /:focus-visible[\s\S]*?outline:\s*2px solid/);
+  assert.match(css, /-webkit-overflow-scrolling:\s*touch/);
+  assert.match(css, /overflow-wrap:\s*anywhere/);
+  assert.match(css, /@media\s*\(max-width:\s*420px\)/);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(css, /height:\s*calc\(100dvh - 70px - env\(safe-area-inset-top\)\)/);
+});
