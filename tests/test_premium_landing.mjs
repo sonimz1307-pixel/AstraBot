@@ -51,3 +51,32 @@ test('focus, mobile layout, and reduced-motion accessibility rules remain presen
 test('premium landing stylesheet has balanced CSS blocks', () => {
   assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length);
 });
+
+
+test('featured model cards are present and route to the matching existing studios', () => {
+  const start = html.indexOf('id="showcaseModels"');
+  const end = html.indexOf('id="showcaseStudios"', start);
+  assert.ok(start >= 0 && end > start);
+  const section = html.slice(start, end);
+  for (const [label, studio] of [
+    ['GPT Image 2.6', 'image'],
+    ['Kling 3.0', 'video'],
+    ['Veo 3.1', 'video'],
+    ['Seedance 2.0', 'video'],
+    ['Suno', 'music'],
+  ]) {
+    assert.ok(section.includes(label), label);
+    assert.ok(section.includes('data-studio="' + studio + '"'), studio);
+  }
+  assert.match(section, /showcase-models__note/);
+  assert.match(css, /\.showcase-model-grid/);
+  assert.match(css, /\.model-feature-card__description/);
+});
+
+test('model showcase cards remain readable and responsive', () => {
+  assert.match(css, /\.model-feature-card\s*\{/);
+  assert.match(css, /color:\s*#c4cde2/i);
+  assert.match(css, /@media\s*\(max-width:\s*620px\)/);
+  assert.match(css, /:focus-visible/);
+  assert.match(css, /prefers-reduced-motion:\s*reduce/);
+});
