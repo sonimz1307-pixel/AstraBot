@@ -375,3 +375,142 @@ body.showcase-view .use-case-card__link span { font-size: 17px; }
   body.showcase-view .showcase-use-cases__grid { grid-template-columns: 1fr; }
   body.showcase-view .use-case-card { min-height: 218px; }
 }
+
+
+/* Readability and contrast refinement — public showcase only. */
+body.showcase-view {
+  --text: #f4f6ff;
+  --muted: #c0c9df;
+  --stroke: rgba(190, 204, 255, .18);
+  color: #f4f6ff;
+  color-scheme: dark;
+}
+body.showcase-view .site-topbar,
+body.showcase-view .showcase-hero,
+body.showcase-view .showcase-card,
+body.showcase-view .hero-stack-card,
+body.showcase-view .metric-card,
+body.showcase-view .spotlight-banner,
+body.showcase-view .showcase-final-cta,
+body.showcase-view .site-footer-panel,
+body.showcase-view .pricing-card,
+body.showcase-view .pricing-info,
+body.showcase-view .pricing-showcase__banner,
+body.showcase-view .use-case-card {
+  color: #f4f6ff;
+}
+body.showcase-view .site-subtitle,
+body.showcase-view .showcase-hero p,
+body.showcase-view .section-head p,
+body.showcase-view .spotlight-banner p,
+body.showcase-view .showcase-final-cta p,
+body.showcase-view .metric-card span,
+body.showcase-view .value-card span,
+body.showcase-view .showcase-card small,
+body.showcase-view .hero-media__content span,
+body.showcase-view .pricing-card__top p,
+body.showcase-view .pricing-info p,
+body.showcase-view .pricing-showcase__banner span,
+body.showcase-view .site-footer-panel p,
+body.showcase-view .site-footer-panel small,
+body.showcase-view .use-case-card__description {
+  color: #c4cde2;
+}
+body.showcase-view .showcase-kicker,
+body.showcase-view .section-kicker,
+body.showcase-view .hero-media__label,
+body.showcase-view .hero-stack-card span,
+body.showcase-view .showcase-card__tag,
+body.showcase-view .model-poster span,
+body.showcase-view .result-tile span,
+body.showcase-view .pricing-card__eyebrow,
+body.showcase-view .pricing-bonus__title,
+body.showcase-view .use-case-card__eyebrow {
+  color: #e1ddff;
+}
+body.showcase-view .trust-strip span,
+body.showcase-view .pricing-tags span,
+body.showcase-view .pricing-info__list span {
+  color: #d4dcef;
+  border-color: rgba(190,204,255,.18);
+  background: rgba(255,255,255,.045);
+}
+body.showcase-view .pricing-list { color: #edf1ff; }
+body.showcase-view .pricing-list li::before { color: #c4baff; }
+body.showcase-view .pricing-badge {
+  color: #ffe3c2;
+  border-color: rgba(255,194,135,.34);
+  background: rgba(183,111,54,.20);
+}
+body.showcase-view .btn.ghost,
+body.showcase-view .btn.outline {
+  color: #f0f3ff;
+  border-color: rgba(202,213,255,.28);
+  background: rgba(255,255,255,.065);
+}
+body.showcase-view .btn.ghost:hover,
+body.showcase-view .btn.outline:hover {
+  color: #fff;
+  border-color: rgba(180,168,255,.60);
+  background: rgba(139,124,255,.15);
+}
+body.showcase-view a:not(.btn) {
+  color: #d5d0ff;
+  text-decoration-color: rgba(213,208,255,.45);
+}
+body.showcase-view a:not(.btn):hover { color: #fff; }
+body.showcase-view button:focus-visible,
+body.showcase-view a:focus-visible {
+  outline: 3px solid #91eaf2;
+  outline-offset: 3px;
+}
+body.showcase-view .site-footer-link,
+body.showcase-view .site-social-link {
+  color: #e3e9fa;
+}
+body.showcase-view .pricing-card__price,
+body.showcase-view .pricing-card h3,
+body.showcase-view .pricing-info h3,
+body.showcase-view .pricing-showcase__banner strong {
+  color: #fff;
+}
+body.showcase-view .pricing-card--popular {
+  border-color: rgba(151,166,255,.36);
+  background:
+    radial-gradient(circle at top center, rgba(115,132,255,.16), transparent 36%),
+    linear-gradient(180deg, rgba(24,30,50,.99), rgba(11,16,30,.99));
+}
+body.showcase-view .pricing-card--creator,
+body.showcase-view .pricing-card--max {
+  border-color: rgba(170,184,255,.20);
+}
+body.showcase-view .hero-media__content strong,
+body.showcase-view .showcase-card strong,
+body.showcase-view .hero-stack-card strong,
+body.showcase-view .model-poster strong,
+body.showcase-view .result-tile strong {
+  color: #fff;
+  text-shadow: 0 2px 16px rgba(0,0,0,.55);
+}
+body.showcase-view .showcase-hero__copy,
+body.showcase-view .metric-card,
+body.showcase-view .value-card,
+body.showcase-view .showcase-card,
+body.showcase-view .hero-stack-card,
+body.showcase-view .pricing-card,
+body.showcase-view .pricing-bonus {
+  border-color: rgba(190,204,255,.16);
+}
+@media (prefers-contrast: more) {
+  body.showcase-view { --muted: #e0e6f5; }
+  body.showcase-view .site-subtitle,
+  body.showcase-view .showcase-hero p,
+  body.showcase-view .section-head p,
+  body.showcase-view .spotlight-banner p,
+  body.showcase-view .showcase-final-cta p,
+  body.showcase-view .metric-card span,
+  body.showcase-view .value-card span,
+  body.showcase-view .pricing-card__top p,
+  body.showcase-view .pricing-info p,
+  body.showcase-view .use-case-card__description { color: #e0e6f5; }
+}
