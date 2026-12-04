@@ -1845,8 +1845,10 @@ function historyStatusLabel(status) {
 function toast(type, title, text) {
   const stack = document.getElementById('toastStack');
   const el = document.createElement('div');
+  const displayTitle = isEnglishInterface() ? (NABEX_EN_TEXT[title] || title) : title;
+  const displayText = isEnglishInterface() ? (NABEX_EN_TEXT[text] || text) : text;
   el.className = `toast ${type}`;
-  el.innerHTML = `<strong>${escapeHtml(title)}</strong><div>${escapeHtml(text)}</div>`;
+  el.innerHTML = `<strong>${escapeHtml(displayTitle)}</strong><div>${escapeHtml(displayText)}</div>`;
   stack.appendChild(el);
   setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(6px)'; }, 3400);
   setTimeout(() => el.remove(), 3900);
@@ -12597,6 +12599,31 @@ const NABEX_EN_TEXT = {
   "Ты вошёл по email.": "You are signed in with email.",
   "Не удалось отправить код": "Could not send code",
   "Подтверждение": "Verification",
+  "Нужен вход": "Sign-in required",
+  "Сначала войди через Telegram, чтобы использовать боевые действия.": "Sign in with Telegram before using live actions.",
+  "Настройки сохранены": "Preferences saved",
+  "Они будут доступны при входе с других устройств.": "They will be available when you sign in on other devices.",
+  "Проверь email": "Check your email",
+  "Укажи корректный email.": "Enter a valid email address.",
+  "Нужен пароль": "Password required",
+  "Введите пароль.": "Enter your password.",
+  "Слабый пароль": "Weak password",
+  "Минимум 6 символов.": "At least 6 characters.",
+  "Пароли не совпадают": "Passwords do not match",
+  "Проверь оба поля пароля.": "Check both password fields.",
+  "Код отправлен": "Code sent",
+  "Проверь почту и введи код подтверждения.": "Check your email and enter the verification code.",
+  "Вход выполнен": "Signed in",
+  "Ты вошёл по email.": "You are signed in with email.",
+  "Не удалось войти": "Sign-in failed",
+  "Не удалось отправить код": "Could not send code",
+  "Генерация запущена": "Generation started",
+  "Недостаточно токенов": "Not enough tokens",
+  "Ошибка генерации": "Generation error",
+  "Файл загружен": "File uploaded",
+  "Не удалось загрузить файл": "Could not upload file",
+  "Ссылка скопирована": "Link copied",
+  "Скопировано в буфер обмена": "Copied to clipboard",
 };
 
 function applyInterfaceTranslations(root = document) {
