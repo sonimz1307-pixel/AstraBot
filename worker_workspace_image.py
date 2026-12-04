@@ -23,6 +23,7 @@ from app.services.legnext_midjourney import (
     get_midjourney_job,
 )
 from app.services.workspace_worker_jobs import process_workspace_image_job
+from gpt_image_26_queue import image26_worker, IMAGE26_QUEUE
 
 WORKSPACE_IMAGE_QUEUE_NAME = (os.getenv("WORKSPACE_IMAGE_QUEUE_NAME", "workspace_image") or "workspace_image").strip() or "workspace_image"
 WORKSPACE_IMAGE_CONCURRENCY = int(os.getenv("WORKSPACE_IMAGE_CONCURRENCY", "3") or "3")
@@ -1185,7 +1186,10 @@ async def main() -> None:
         flush=True,
     )
 
+    if IMAGE26_QUEUE in {WORKSPACE_IMAGE_QUEUE_NAME, WORKSPACE_GPT_IMAGE2_QUEUE_NAME, WORKSPACE_NB2LITE_QUEUE_NAME, WORKSPACE_SEEDREAM5_QUEUE_NAME, MIDJOURNEY_TG_QUEUE_NAME}:
+        raise RuntimeError("GPT Image 2.6 reliable queue must be isolated")
     consumers = [
+        image26_worker(process_workspace_image_job),
         _consume_queue(
             queue_name=WORKSPACE_IMAGE_QUEUE_NAME,
             sem=image_sem,

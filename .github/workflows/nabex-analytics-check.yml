@@ -33,7 +33,8 @@ jobs:
       - run: python -m pip install -r analytics/requirements.txt
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -p 'test_gpt_image_26_kie.py' -v && python -m unittest discover -s tests -p 'test_openai_gpt_image_26.py' -v
-      - run: python -m compileall -q gpt_image_26_kie.py app/services/workspace_worker_jobs.py tests/test_gpt_image_26_kie.py
+      - run: python -m unittest discover -s tests -p 'test_gpt_image_26_queue.py' -v
+      - run: python -m compileall -q gpt_image_26_kie.py gpt_image_26_queue.py app/services/workspace_worker_jobs.py app/routers/web_workspace_api.py worker_workspace_image.py tests/test_gpt_image_26_kie.py tests/test_gpt_image_26_queue.py
       - run: python -m unittest discover -s analytics/tests -v
       - run: python -m compileall -q analytics
       - run: python -c "import psycopg; from mcp.server.fastmcp import FastMCP; import analytics.mcp_server; import analytics.remote_mcp; import analytics.financial_statement"

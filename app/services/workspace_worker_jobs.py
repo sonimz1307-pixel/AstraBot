@@ -1056,7 +1056,7 @@ async def _process_midjourney_workspace_image_job(job: Dict[str, Any]) -> Dict[s
 
 
 
-async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: Optional[Callable[[str], Any]] = None) -> None:
+async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: Optional[Callable[[str], Any]] = None, before_provider_submit: Optional[Callable[[], Any]] = None) -> None:
     generation_id = str(job.get("generation_id") or "").strip()
     is_trend = job.get("origin") == "trend_marketplace"
 
@@ -1234,6 +1234,9 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
             ext = ww._workspace_detect_image_ext(out_bytes, default="png")
         elif provider == "gpt_image_26":
             async def _save_gpt_image_26_task_id(task_id: str) -> None:
+                if on_provider_task_id is not None:
+                    await on_provider_task_id(task_id)
+                job["resume_task_id"] = task_id
                 ww._update_workspace_image_generation(
                     generation_id,
                     {"provider_task_id": str(task_id), "status": "processing", "updated_at": ww._utc_now_iso()},
@@ -1248,6 +1251,7 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 quality=str(job.get("quality") or "medium"),
                 background=str(job.get("background") or "auto"),
                 output_format=str(job.get("output_format") or "png"),
+                before_submit=before_provider_submit,
                 on_task_id=_save_gpt_image_26_task_id,
                 resume_task_id=str(job.get("resume_task_id") or ""),
             )
@@ -1371,6 +1375,9 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 "error_code": "provider_error" if terminal else "provider_pending",
                 "error_message": "Ошибка генерации" if terminal else "Проверяется статус генерации",
             })
+            raise
+        if provider == "gpt_image_26" and before_provider_submit is not None:
+            # Reliable consumer owns settlement. Do not refund on ambiguous errors.
             raise
         if isinstance(e, GPTImage26KIEPendingError):
             # A KIE task was created and may still be running. Preserve the charge

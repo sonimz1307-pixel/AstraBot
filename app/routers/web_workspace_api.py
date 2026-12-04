@@ -462,6 +462,7 @@ from kling3_turbo_kie import (
 )
 from songwriter_prompt import SONGWRITER_SYSTEM_PROMPT
 from queue_redis import enqueue_job, enqueue_job_delayed, enqueue_reliable_job
+from gpt_image_26_queue import enqueue_image26_job, Image26EnqueueUnknown
 from chat_job_store import create_chat_job_status, get_chat_job_status, set_chat_job_status
 from nano_banana import run_nano_banana
 from nano_banana_pro import handle_nano_banana_pro
@@ -8909,6 +8910,15 @@ async def workspace_image_run(
     if provider == "gpt_image_2_kie":
         resolution, aspect_ratio = _workspace_gpt_image_2_kie_options(resolution, aspect_ratio)
     if provider == "gpt_image_26":
+        quality = str(form.get("quality") or "medium").strip().lower()
+        background = str(form.get("background") or "auto").strip().lower()
+        output_format = str(form.get("output_format") or "png").strip().lower()
+        complexity = None
+        if quality not in {"low", "medium", "high"} or background not in {"auto", "opaque", "transparent"} or output_format not in {"png", "jpeg", "webp"} or (background == "transparent" and output_format == "jpeg"):
+            raise HTTPException(status_code=400, detail="Invalid GPT Image 2.6 options")
+        if mode not in {"text_to_image", "image_to_image"}:
+            raise HTTPException(status_code=400, detail="Invalid GPT Image 2.6 mode")
+        resolution = "1K"
         try:
             model = normalize_gpt_image_26_model(model)
         except ValueError as exc:
@@ -9025,9 +9035,9 @@ async def workspace_image_run(
         source_image_url = source_image_urls[0] if source_image_urls else (_upload_workspace_input_image(uid, source_image, filename=getattr(source_upload, "filename", None), slot="workspace_image_source") if source_image else None)
         base_image_url = _upload_workspace_input_image(uid, base_image, filename=getattr(base_upload, "filename", None), slot="workspace_image_base") if base_image else None
 
-        await enqueue_job(
+        await (enqueue_image26_job if provider == "gpt_image_26" else enqueue_job)(
             {
-                "job_id": uuid4().hex,
+                "job_id": generation_id if provider == "gpt_image_26" else uuid4().hex,
                 "kind": "workspace_image_run",
                 "generation_id": generation_id,
                 "user_id": uid,
@@ -9089,6 +9099,9 @@ async def workspace_image_run(
             "status_text": "Изображение поставлено в очередь. Результат появится в рабочей зоне автоматически.",
             "balance_tokens": balance_tokens,
         }
+    except Image26EnqueueUnknown:
+        # Redis may have committed the job. Preserve the charge for reconciliation.
+        return {"ok": True, "generation_id": generation_id, "status": "processing", "status_text": "Проверяется постановка задачи в очередь", "tokens_required": cost}
     except HTTPException:
         if charged:
             try:
