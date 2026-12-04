@@ -128,7 +128,7 @@ async def handle_gpt_image_26_kie(
 ) -> tuple[bytes, str]:
     """Create a KIE task, poll its status, then download the generated image.
 
-    GPT Image 2.6's documented Market request uses 1K resolution. No paid
+    GPT Image 2.6 KIE model pages currently document 1K resolution. No paid
     provider request is made until this function is explicitly called.
     """
     clean_prompt = str(prompt or "").strip()
@@ -150,7 +150,7 @@ async def handle_gpt_image_26_kie(
     if ratio not in ALLOWED_RATIOS:
         raise ValueError("Unsupported GPT Image 2.6 aspect ratio")
     resolution_key = str(resolution or "1K").strip().upper()
-    if resolution_key not in {"1K", "2K", "4K"}:
+    if resolution_key != "1K":
         raise ValueError("Unsupported GPT Image 2.6 resolution")
     quality_key = str(quality or "medium").strip().lower()
     background_key = str(background or "auto").strip().lower()
