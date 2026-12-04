@@ -255,6 +255,14 @@ const state = {
     lastError: '',
     updatedAt: '',
   },
+  profilePreferences: {
+    start_page: 'showcase',
+    density: 'comfortable',
+    loading: false,
+    saving: false,
+    loaded: false,
+    lastError: '',
+  },
   partner: {
     dashboard: DEFAULT_PARTNER_STATE.dashboard || null,
     loading: false,
@@ -7535,6 +7543,67 @@ function renderPartnerInspector() {
   `;
 }
 
+function applyProfilePreferences() {
+  const preferences = state.profilePreferences || {};
+  document.body.classList.toggle('profile-density-compact', preferences.density === 'compact');
+}
+
+async function loadProfilePreferences(options = {}) {
+  const { silent = true } = options;
+  if (!state.authToken || !state.me || state.profilePreferences.loading) return false;
+  state.profilePreferences.loading = true;
+  state.profilePreferences.lastError = '';
+  try {
+    const response = await apiFetch('/api/workspace/profile/preferences');
+    const data = await response.json();
+    const preferences = data?.preferences || {};
+    state.profilePreferences.start_page = preferences.start_page === 'workspace' ? 'workspace' : 'showcase';
+    state.profilePreferences.density = preferences.density === 'compact' ? 'compact' : 'comfortable';
+    state.profilePreferences.loaded = true;
+    applyProfilePreferences();
+    return true;
+  } catch (error) {
+    state.profilePreferences.lastError = String(error?.message || error || 'Не удалось загрузить настройки');
+    if (!silent) toast('error', 'Настройки не загружены', state.profilePreferences.lastError);
+    return false;
+  } finally {
+    state.profilePreferences.loading = false;
+    if (!silent && state.studio === 'profile') render();
+  }
+}
+
+async function saveProfilePreferences() {
+  if (!state.authToken || !state.me || state.profilePreferences.saving) return false;
+  state.profilePreferences.saving = true;
+  state.profilePreferences.lastError = '';
+  render();
+  try {
+    const response = await apiFetch('/api/workspace/profile/preferences', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        start_page: state.profilePreferences.start_page,
+        density: state.profilePreferences.density,
+      }),
+    });
+    const data = await response.json();
+    const preferences = data?.preferences || {};
+    state.profilePreferences.start_page = preferences.start_page === 'workspace' ? 'workspace' : 'showcase';
+    state.profilePreferences.density = preferences.density === 'compact' ? 'compact' : 'comfortable';
+    state.profilePreferences.loaded = true;
+    applyProfilePreferences();
+    toast('success', 'Настройки сохранены', 'Они будут доступны при входе с других устройств.');
+    return true;
+  } catch (error) {
+    state.profilePreferences.lastError = String(error?.message || error || 'Не удалось сохранить настройки');
+    toast('error', 'Не удалось сохранить настройки', state.profilePreferences.lastError);
+    return false;
+  } finally {
+    state.profilePreferences.saving = false;
+    if (state.studio === 'profile') render();
+  }
+}
+
 function profileGenerationStatus(item) {
   return String(item?.status || item?.state || '').trim().toLowerCase();
 }
@@ -7682,6 +7751,36 @@ function renderProfileWorkspace() {
             `).join('')}
           </div>
           <div class="profile-generations-footnote">Показаны записи из последних загруженных 24 элементов каждой истории. Это не общий счётчик за всё время.</div>
+        </section>
+        <section class="profile-preferences-card" aria-label="Настройки профиля">
+          <div class="profile-preferences-heading">
+            <div>
+              <span class="profile-overview-kicker">ПЕРСОНАЛИЗАЦИЯ</span>
+              <h3>Настройки профиля</h3>
+              <p>Сохраняются в аккаунте и доступны на других устройствах</p>
+            </div>
+          </div>
+          <div class="profile-preferences-fields">
+            <div class="input-group">
+              <label class="label" for="profile_preference_start_page">Экран при входе</label>
+              <select id="profile_preference_start_page">
+                <option value="showcase" ${state.profilePreferences.start_page === 'showcase' ? 'selected' : ''}>Главная витрина</option>
+                <option value="workspace" ${state.profilePreferences.start_page === 'workspace' ? 'selected' : ''}>Рабочее пространство</option>
+              </select>
+            </div>
+            <div class="input-group">
+              <label class="label" for="profile_preference_density">Плотность интерфейса</label>
+              <select id="profile_preference_density">
+                <option value="comfortable" ${state.profilePreferences.density === 'comfortable' ? 'selected' : ''}>Комфортная</option>
+                <option value="compact" ${state.profilePreferences.density === 'compact' ? 'selected' : ''}>Компактная</option>
+              </select>
+            </div>
+          </div>
+          ${state.profilePreferences.lastError ? `<div class="profile-preferences-error">${escapeHtml(state.profilePreferences.lastError)}</div>` : ''}
+          <div class="profile-preferences-footer">
+            <span>Тема NABEX остаётся тёмной</span>
+            <button class="btn primary" data-action="save-profile-preferences" ${state.profilePreferences.saving || state.profilePreferences.loading ? 'disabled' : ''}>${state.profilePreferences.saving ? 'Сохраняю…' : 'Сохранить настройки'}</button>
+          </div>
         </section>
         <div class="profile-card">
           <h4>Профиль</h4>
@@ -10874,6 +10973,16 @@ function handleInputChange(target, eventType = 'change') {
   const { id, value, type, checked, files } = target;
   if (!id) return;
 
+  if (id === 'profile_preference_start_page') {
+    state.profilePreferences.start_page = value === 'workspace' ? 'workspace' : 'showcase';
+    return;
+  }
+  if (id === 'profile_preference_density') {
+    state.profilePreferences.density = value === 'compact' ? 'compact' : 'comfortable';
+    applyProfilePreferences();
+    return;
+  }
+
   const fileConfig = FILE_INPUT_MAP[id];
   if (fileConfig) {
     if (id === 'editorAudioUpload') {
@@ -11318,6 +11427,9 @@ function activateStudio(studio, options = {}) {
   }
   if (state.studio === 'profile' && state.authToken) {
     loadProfileGenerationStats({ silent: true }).catch(() => {});
+  }
+  if (state.studio === 'profile' && state.authToken) {
+    loadProfilePreferences({ silent: true }).catch(() => {});
   }
   if (state.studio === 'partner' && state.authToken) {
     loadPartnerDashboard({ silent: true, force: false, renderNow: true }).catch(() => {});
@@ -12018,6 +12130,9 @@ function handleAction(action, dataset = {}) {
     case 'refresh-profile-generations':
       loadProfileGenerationStats({ silent: false }).catch((error) => toast('error', 'Не удалось обновить статистику', String(error?.message || error)));
       break;
+    case 'save-profile-preferences':
+      saveProfilePreferences().catch(() => {});
+      break;
     case 'partner-refresh':
       loadPartnerDashboard({ silent: false, force: true, renderNow: true }).catch(() => {});
       break;
@@ -12429,6 +12544,11 @@ async function init() {
   if (state.authToken) {
     await loadMe();
     if (state.authToken && state.me) {
+      await loadProfilePreferences({ silent: true });
+      if (state.profilePreferences.loaded) {
+        state.view = state.profilePreferences.start_page === 'workspace' ? 'workspace' : 'showcase';
+        renderLandingView();
+      }
       bindPendingPartnerRef().catch(() => {});
       loadBalanceHistory({ silent: true, force: state.studio === 'profile', renderNow: state.studio === 'profile' }).catch(() => {});
       if (state.studio === 'partner') loadPartnerDashboard({ silent: true, force: true, renderNow: true }).catch(() => {});
