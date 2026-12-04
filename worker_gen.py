@@ -10,6 +10,8 @@ from typing import Any, Dict, Optional
 
 import httpx
 
+from app.services.supabase_fallback import supabase_connection_fallback
+from app.services.workspace_storage_urls import workspace_storage_download_url, workspace_storage_public_url
 from queue_redis import dequeue_job
 
 from nano_banana_pro import handle_nano_banana_pro
@@ -443,7 +445,7 @@ async def tg_file_url_by_id(file_id: str) -> str:
 
 async def http_get_bytes(url: str, *, timeout: float = 120.0) -> bytes:
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-        r = await client.get(url)
+        r = await client.get(workspace_storage_download_url(url))
         r.raise_for_status()
         return r.content
 
@@ -477,9 +479,8 @@ SEEDANCE_REF_BUCKET = os.getenv("SEEDANCE_REF_BUCKET", "seedance-refs").strip()
 SEEDANCE_REF_PREFIX = os.getenv("SEEDANCE_REF_PREFIX", "refs").strip().strip("/")
 
 def _supabase_public_object_url(path: str) -> str:
-    # Public bucket URL format:
-    # {SUPABASE_URL}/storage/v1/object/public/{bucket}/{path}
-    return f"{SUPABASE_URL}/storage/v1/object/public/{SEEDANCE_REF_BUCKET}/{path.lstrip('/')}"
+    url = f"{SUPABASE_URL}/storage/v1/object/public/{SEEDANCE_REF_BUCKET}/{path.lstrip('/')}"
+    return workspace_storage_public_url(url)
 
 async def supabase_upload_public_bytes(data: bytes, *, ext: str = "jpg") -> str:
     """Upload bytes to Supabase Storage public bucket and return public URL."""
@@ -620,7 +621,7 @@ def _seedance_status_lower(resp: dict) -> str:
 def _first_http_url(*vals: Any) -> Optional[str]:
     for v in vals:
         if isinstance(v, str) and v.startswith("http"):
-            return v
+            return workspace_storage_public_url(v)
     return None
 
 
@@ -1522,6 +1523,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
                         on_task_id=_remember_seedance_kie_task_id,
                     )
 
+                url = workspace_storage_public_url(url)
                 stop.set()
                 try:
                     await prog_task
@@ -1710,7 +1712,10 @@ async def worker_loop() -> None:
 
 def main() -> None:
     print(f"Gen worker started. queue={GEN_QUEUE_NAME} concurrency={MAX_CONCURRENCY}")
-    asyncio.run(worker_loop())
+    with supabase_connection_fallback(
+        SUPABASE_URL, os.getenv("GEN_SUPABASE_FALLBACK_URL", ""), worker="gen",
+    ):
+        asyncio.run(worker_loop())
 
 
 if __name__ == "__main__":
