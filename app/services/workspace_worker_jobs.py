@@ -11,7 +11,7 @@ from nano_banana_2_piapi import handle_nano_banana_2
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
 from nano_banana_2_lite_kie import handle_nano_banana_2_lite
 from gpt_image_2_kie import handle_gpt_image_2_kie
-from gpt_image_26_kie import handle_gpt_image_26_kie
+from gpt_image_26_kie import GPTImage26KIEPendingError, handle_gpt_image_26_kie
 from app.services.openai_gpt_image_26 import generate_or_edit as generate_openai_gpt_image_26
 from seedream_5_pro_kie import handle_seedream_5_pro_kie
 from billing_db import add_tokens
@@ -1233,13 +1233,11 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 out_bytes = await openai_generate_image_v2(prompt=run_prompt, size=size)
             ext = ww._workspace_detect_image_ext(out_bytes, default="png")
         elif provider == "gpt_image_26":
-            refs = []
-            for index, source_url in enumerate(source_image_urls[:16], 1):
-                raw = await _download_bytes(source_url)
-                ext = ww._workspace_detect_image_ext(raw, default="png")
-                mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}.get(ext, "image/png")
-                filename = f"reference_{index}.{ext}"
-                refs.append((raw, filename, mime))
+            async def _save_gpt_image_26_task_id(task_id: str) -> None:
+                ww._update_workspace_image_generation(
+                    generation_id,
+                    {"provider_task_id": str(task_id), "status": "processing", "updated_at": ww._utc_now_iso()},
+                )
             out_bytes, ext = await handle_gpt_image_26_kie(
                 run_prompt,
                 model=model,
@@ -1249,6 +1247,8 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 quality=str(job.get("quality") or "medium"),
                 background=str(job.get("background") or "auto"),
                 output_format=str(job.get("output_format") or "png"),
+                on_task_id=_save_gpt_image_26_task_id,
+                resume_task_id=str(job.get("resume_task_id") or ""),
             )
         elif provider == "gpt_image_2_kie":
             gpt_mode = str(job.get("mode") or "text_to_image").strip().lower()
@@ -1369,6 +1369,16 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 "status": "failed" if terminal else "processing",
                 "error_code": "provider_error" if terminal else "provider_pending",
                 "error_message": "Ошибка генерации" if terminal else "Проверяется статус генерации",
+            })
+            raise
+        if isinstance(e, GPTImage26KIEPendingError):
+            # A KIE task was created and may still be running. Preserve the charge
+            # and task id; refunding here could give free output after late completion.
+            ww._update_workspace_image_generation(generation_id, {
+                "status": "processing",
+                "error_code": "provider_pending",
+                "error_message": "Проверяется статус генерации",
+                "updated_at": ww._utc_now_iso(),
             })
             raise
         if charge_tokens > 0:
