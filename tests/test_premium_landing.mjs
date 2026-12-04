@@ -320,3 +320,35 @@ test('account profile keeps existing authentication and password actions', () =>
   assert.match(app, /profileLinkEmailStartBtn/);
   assert.match(app, /profileTelegramLinkMount/);
 });
+
+
+test('profile generation statistics read only the existing studio histories', () => {
+  assert.match(app, /profileGenerations:\s*\{/);
+  assert.match(app, /async function loadProfileGenerationStats\(options = \{\}\)/);
+  assert.match(app, /Promise\.allSettled\(sources\.map/);
+  for (const endpoint of [
+    '/api/workspace/image/history?limit=24&offset=0',
+    '/api/workspace/history?limit=24&offset=0',
+    '/api/workspace/music/history?limit=24&offset=0',
+    '/api/workspace/tts/history?limit=24&offset=0',
+  ]) assert.ok(app.includes(endpoint), endpoint);
+  assert.match(app, /function profileGenerationStats\(\)/);
+  assert.match(app, /completed:\s*items\.filter/);
+  assert.match(app, /active:\s*items\.filter/);
+  assert.match(app, /failed:\s*items\.filter/);
+  assert.match(app, /Последних загруженных 24 элементов/);
+  assert.match(app, /data-action="refresh-profile-generations"/);
+  assert.match(app, /loadProfileGenerationStats\(\{ silent: true \}\)/);
+  assert.match(app, /Profile generation overview: compact, readable studio statistics/);
+  assert.match(css, /\.profile-generation-grid[\s\S]*?grid-template-columns:\s*repeat\(4/);
+  assert.match(css, /@media\s*\(max-width:\s*760px\)/);
+  assert.match(css, /@media\s*\(max-width:\s*420px\)/);
+});
+
+test('generation statistics expose partial history errors without discarding successful sources', () => {
+  assert.match(app, /const errors = \[\]/);
+  assert.match(app, /if \(result\.status === 'fulfilled'\) state\.profileGenerations\.items\[key\] = result\.value\[1\]/);
+  assert.match(app, /state\.profileGenerations\.lastError = errors\.join/);
+  assert.match(app, /state\.profileGenerations\.loaded = results\.some/);
+  assert.match(app, /Не все истории удалось загрузить/);
+});
