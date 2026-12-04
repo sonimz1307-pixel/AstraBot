@@ -7,6 +7,23 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: nabex_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nabex_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NABEX_TEST_DSN: postgresql://postgres:ci_only_password@127.0.0.1:${{ job.services.postgres.ports[5432] }}/nabex_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
