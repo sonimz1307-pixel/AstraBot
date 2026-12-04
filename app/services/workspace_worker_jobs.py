@@ -11,6 +11,7 @@ from nano_banana_2_piapi import handle_nano_banana_2
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
 from nano_banana_2_lite_kie import handle_nano_banana_2_lite
 from gpt_image_2_kie import handle_gpt_image_2_kie
+from app.services.openai_gpt_image_26 import generate_or_edit as generate_openai_gpt_image_26
 from seedream_5_pro_kie import handle_seedream_5_pro_kie
 from billing_db import add_tokens
 from wan3_billing import refund_wan3_once
@@ -1230,6 +1231,23 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
             else:
                 out_bytes = await openai_generate_image_v2(prompt=run_prompt, size=size)
             ext = ww._workspace_detect_image_ext(out_bytes, default="png")
+        elif provider == "gpt_image_26":
+            refs = []
+            for index, source_url in enumerate(source_image_urls[:16], 1):
+                raw = await _download_bytes(source_url)
+                filename = f"reference_{index}.png"
+                refs.append((raw, filename, "image/png"))
+            out_bytes, ext, usage = await generate_openai_gpt_image_26(
+                run_prompt,
+                model=model,
+                aspect_ratio=aspect_ratio,
+                source_images=refs,
+                quality=str(job.get("quality") or "") or None,
+                complexity=str(job.get("complexity") or "") or None,
+                background=str(job.get("background") or "opaque"),
+                output_format=str(job.get("output_format") or "png"),
+                safety_identifier=str(job.get("safety_identifier") or "") or None,
+            )
         elif provider == "gpt_image_2_kie":
             gpt_mode = str(job.get("mode") or "text_to_image").strip().lower()
             if gpt_mode == "image_to_image" and not source_image_urls:
