@@ -828,6 +828,27 @@ const IMAGE_REGISTRY = {
       },
     },
   },
+  gpt_image_26: {
+    name: 'GPT Image 2.6',
+    models: {
+      'gpt-image-2.6-flare': {
+        name: 'GPT Image 2.6 Flare · Fast',
+        backend: 'live',
+        modes: {
+          text_to_image: { name: 'Generate · Flare', fields: ['prompt', 'aspectRatioImageText'] },
+          image_to_image: { name: 'Edit · Flare', fields: ['sourceImage', 'prompt', 'aspectRatioImage'] },
+        },
+      },
+      'gpt-image-2.6-sunburst': {
+        name: 'GPT Image 2.6 Sunburst · Premium',
+        backend: 'live',
+        modes: {
+          text_to_image: { name: 'Generate · Sunburst', fields: ['prompt', 'aspectRatioImageText'] },
+          image_to_image: { name: 'Edit · Sunburst', fields: ['sourceImage', 'prompt', 'aspectRatioImage'] },
+        },
+      },
+    },
+  },
   posters: {
     hidden: true,
     name: 'Фото / Афиши (legacy)',
@@ -1969,7 +1990,7 @@ function getFile(key) {
 
 function isImageSourceMultipleMode() {
   return (state.image.provider === 'nano_banana_pro_new' && state.image.mode === 'image_to_image')
-    || (state.image.provider === 'gpt_image_2' && state.image.mode === 'image_to_image');
+    || (['gpt_image_2', 'gpt_image_26'].includes(state.image.provider) && state.image.mode === 'image_to_image');
 }
 
 function removeUploadFile(inputId, index = null) {
@@ -2271,7 +2292,7 @@ function imageNeedsSourceImage() {
   if (state.image.provider === 'nano_banana_pro' && state.image.mode === 'image_to_image') return true;
   if (state.image.provider === 'nano_banana_pro_new' && state.image.mode === 'image_to_image') return true;
   if (state.image.provider === 'photosession') return true;
-  if (state.image.provider === 'gpt_image_2' && state.image.mode === 'image_to_image') return true;
+  if (['gpt_image_2', 'gpt_image_26'].includes(state.image.provider) && state.image.mode === 'image_to_image') return true;
   if (state.image.provider === 'posters' && state.image.mode === 'photo_edit') return true;
   if (state.image.provider === 'seedream' && ['single', 'i2i'].includes(state.image.mode)) return true;
   if (state.image.provider === 'topaz_photo') return true;
@@ -2301,6 +2322,8 @@ function imageRunCost() {
       return 1;
     case 'gpt_image_2':
       return 0;
+    case 'gpt_image_26':
+      return String(state.image.model || '').endsWith('flare') ? 2 : 4;
     case 'midjourney':
       return String(state.image.mjSpeedMode || 'fast') === 'turbo' ? 2 : 1;
     case 'topaz_photo': {
@@ -10700,13 +10723,13 @@ function handleInputChange(target, eventType = 'change') {
       normalizedFiles = valid;
     }
     setFile(key, normalizedFiles, effectiveMultiple);
-    if (id === 'image_sourceImage' && state.image.provider === 'gpt_image_2' && state.image.mode === 'image_to_image') {
+    if (id === 'image_sourceImage' && ['gpt_image_2', 'gpt_image_26'].includes(state.image.provider) && state.image.mode === 'image_to_image') {
       const refs = getFile('image.sourceImage');
       if (Array.isArray(refs) && refs.length > 4) {
         const trimmed = refs.slice(0, 4);
         refs.slice(4).forEach((entry) => revokeRuntimeFileEntry(entry));
         runtime.files['image.sourceImage'] = trimmed;
-        toast('info', 'Ограничение GPT Image 2.0', 'Оставил только первые 4 reference images.');
+        toast('info', 'Ограничение GPT Image', 'Оставил только первые 16 reference images.');
       }
     }
     if (id === 'image_sourceImage' && state.image.provider === 'nano_banana_pro_new' && state.image.mode === 'image_to_image') {
