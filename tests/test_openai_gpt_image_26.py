@@ -23,7 +23,7 @@ class GPTImage26Tests(unittest.IsolatedAsyncioTestCase):
         body=json.loads(seen[0].content)
         self.assertEqual(body["model"],"gpt-image-2.6-flare")
         self.assertEqual(body["quality"],"auto")
-        self.assertEqual(body["complexity"], "high")
+        self.assertNotIn("complexity", body)
         self.assertEqual(seen[0].headers["Authorization"],"Bearer test")
 
     async def test_sunburst_edit(self):
