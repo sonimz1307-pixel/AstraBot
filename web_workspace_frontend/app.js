@@ -3850,18 +3850,18 @@ function mobileStudioShortTitle() {
   if (state.studio === 'voice') return 'Voice Studio';
   if (state.studio === 'history') return 'Site Creator';
   if (state.studio === 'library') return 'Prompt Library';
-  if (state.studio === 'profile') return 'Профиль';
-  if (state.studio === 'partner') return 'Партнёрка';
+  if (state.studio === 'profile') return isEnglishInterface() ? 'Profile' : 'Профиль';
+  if (state.studio === 'partner') return isEnglishInterface() ? 'Partners' : 'Партнёрка';
   return meta.title;
 }
 
 function mobileStudioSubtitle() {
   const current = currentMeta();
-  if (state.studio === 'chat') return state.chat.mode === 'prompt_builder' ? 'Prompt Builder' : 'Новый чат';
+  if (state.studio === 'chat') return state.chat.mode === 'prompt_builder' ? 'Prompt Builder' : (isEnglishInterface() ? 'New chat' : 'Новый чат');
   if (state.studio === 'video' || state.studio === 'image') return [current.mode, state.balance != null ? `${state.balance} ток.` : ''].filter(Boolean).join(' · ');
-  if (state.studio === 'music') return state.music.activeTab === 'results' ? 'История и результаты' : (current.mode || 'Генерация музыки');
-  if (state.studio === 'voice') return state.voice.isGenerating ? 'Генерация озвучки' : 'Текст в голос';
-  if (state.studio === 'profile') return state.me ? formatUserName(state.me) : 'Вход и баланс';
+  if (state.studio === 'music') return state.music.activeTab === 'results' ? (isEnglishInterface() ? 'History and results' : 'История и результаты') : (current.mode || (isEnglishInterface() ? 'Music generation' : 'Генерация музыки'));
+  if (state.studio === 'voice') return state.voice.isGenerating ? (isEnglishInterface() ? 'Generating voice' : 'Генерация озвучки') : (isEnglishInterface() ? 'Text to speech' : 'Текст в голос');
+  if (state.studio === 'profile') return state.me ? formatUserName(state.me) : (isEnglishInterface() ? 'Sign-in and balance' : 'Вход и баланс');
   return current.mode || 'Workspace';
 }
 
@@ -3993,39 +3993,39 @@ function scrollWorkspaceToResult() {
 
 
 function mobileTopBalanceLabel() {
-  if (state.authToken && state.me) return state.balance == null ? 'Баланс' : `${state.balance} ток.`;
-  return 'Войти';
+  if (state.authToken && state.me) return state.balance == null ? (isEnglishInterface() ? 'Balance' : 'Баланс') : `${state.balance} tokens`;
+  return isEnglishInterface() ? 'Sign in' : 'Войти';
 }
 
 function mobilePrimaryRunMeta() {
   if (state.studio === 'chat') {
-    return { label: 'Отправить', icon: '➤', disabled: false, runnable: true };
+    return { label: isEnglishInterface() ? 'Send' : 'Отправить', icon: '➤', disabled: false, runnable: true };
   }
   if (state.studio === 'video') {
     const locked = isVideoRunLocked();
     const cost = getVideoRunCost();
-    const label = locked ? 'Идёт…' : (cost.known ? `${cost.tokens} ток.` : 'Запуск');
+    const label = locked ? (isEnglishInterface() ? 'Running…' : 'Идёт…') : (cost.known ? `${cost.tokens} tokens` : (isEnglishInterface() ? 'Generate' : 'Запуск'));
     return { label, icon: locked ? '⏳' : '✦', disabled: locked, runnable: true };
   }
   if (state.studio === 'image') {
     const cost = imageRunCost();
-    const label = state.image.isGenerating ? 'Идёт…' : (cost > 0 ? `${cost} ток.` : 'Запуск');
+    const label = state.image.isGenerating ? (isEnglishInterface() ? 'Running…' : 'Идёт…') : (cost > 0 ? `${cost} tokens` : (isEnglishInterface() ? 'Generate' : 'Запуск'));
     return { label, icon: state.image.isGenerating ? '⏳' : '✦', disabled: !!state.image.isGenerating, runnable: true };
   }
   if (state.studio === 'voice') {
-    return { label: state.voice.isGenerating ? 'Идёт…' : 'Запуск', icon: state.voice.isGenerating ? '⏳' : '✦', disabled: !!state.voice.isGenerating, runnable: true };
+    return { label: state.voice.isGenerating ? (isEnglishInterface() ? 'Running…' : 'Идёт…') : (isEnglishInterface() ? 'Generate' : 'Запуск'), icon: state.voice.isGenerating ? '⏳' : '✦', disabled: !!state.voice.isGenerating, runnable: true };
   }
   if (state.studio === 'music') {
     const cfg = musicInspectorRunConfig();
     const label = state.music.ai === 'suno'
-      ? (cfg.loading ? 'Идёт…' : '2 ток.')
-      : (cfg.loading ? 'Идёт…' : '0 ток.');
+      ? (cfg.loading ? (isEnglishInterface() ? 'Running…' : 'Идёт…') : (isEnglishInterface() ? '2 tokens' : '2 ток.'))
+      : (cfg.loading ? (isEnglishInterface() ? 'Running…' : 'Идёт…') : (isEnglishInterface() ? '0 tokens' : '0 ток.'));
     return { label, icon: cfg.loading ? '⏳' : '✦', disabled: !!cfg.disabled, runnable: true };
   }
   if (state.studio === 'profile') {
-    return { label: state.authToken && state.me ? 'Профиль' : 'Войти', icon: '👤', disabled: false, runnable: false };
+    return { label: state.authToken && state.me ? (isEnglishInterface() ? 'Profile' : 'Профиль') : (isEnglishInterface() ? 'Sign in' : 'Войти'), icon: '👤', disabled: false, runnable: false };
   }
-  return { label: 'Запуск', icon: '✦', disabled: true, runnable: false };
+  return { label: isEnglishInterface() ? 'Generate' : 'Запуск', icon: '✦', disabled: true, runnable: false };
 }
 
 function runMobilePrimaryAction() {
@@ -4051,14 +4051,14 @@ function saveMobileSettingsAndClose() {
   saveState();
   runtime.mobileUi.sheetOpen = false;
   renderMobileChrome();
-  toast('success', 'Настройки сохранены', 'Запуск генерации теперь через нижнюю кнопку «Создать».');
+  toast('success', isEnglishInterface() ? 'Preferences saved' : 'Настройки сохранены', isEnglishInterface() ? 'Start generation using the Create button below.' : 'Запуск генерации теперь через нижнюю кнопку «Создать».');
 }
 
 function renderMobileSettingsSaveCard() {
   return `
     <div class="inspector-card mobile-settings-save-card">
       <button class="btn primary full" type="button" data-action="mobile-save-settings">${isEnglishInterface() ? 'Save preferences' : 'Сохранить настройки'}</button>
-      <div class="help-text" style="margin-top:10px;">Настройки применяются сразу. Генерация запускается нижней кнопкой «Создать».</div>
+      <div class="help-text" style="margin-top:10px;">${isEnglishInterface() ? 'Settings apply immediately. Start generation using the Create button below.' : 'Настройки применяются сразу. Генерация запускается нижней кнопкой «Создать». '}</div>
     </div>
   `;
 }
@@ -4087,14 +4087,14 @@ function renderMobileChrome() {
   const menu = document.getElementById('mobileStudioMenu');
   if (menu) {
     const groups = [
-      ['chat', 'GPT / чат'],
-      ['image', 'Дизайн / фото'],
-      ['video', 'Видео'],
-      ['voice', 'Озвучка'],
-      ['music', 'Аудио / музыка'],
-      ['library', 'Промты'],
-      ['history', 'Сайты'],
-      ['partner', 'Партнёрка'],
+      ['chat', isEnglishInterface() ? 'GPT / Chat' : 'GPT / чат'],
+      ['image', isEnglishInterface() ? 'Image' : 'Дизайн / фото'],
+      ['video', isEnglishInterface() ? 'Video' : 'Видео'],
+      ['voice', isEnglishInterface() ? 'Voice' : 'Озвучка'],
+      ['music', isEnglishInterface() ? 'Audio / Music' : 'Аудио / музыка'],
+      ['library', isEnglishInterface() ? 'Prompts' : 'Промты'],
+      ['history', isEnglishInterface() ? 'Websites' : 'Сайты'],
+      ['partner', isEnglishInterface() ? 'Partners' : 'Партнёрка'],
     ];
     menu.innerHTML = groups.map(([key, label]) => {
       const meta = STUDIO_META[key] || STUDIO_META.chat;
@@ -4110,10 +4110,10 @@ function renderMobileChrome() {
   const sheetTitle = document.querySelector('.inspector-head h2');
   const sheetEyebrow = document.querySelector('.inspector-head .eyebrow');
   if (runtime.mobileUi.sheetKind === 'history') {
-    if (sheetTitle && window.matchMedia('(max-width: 900px)').matches) sheetTitle.textContent = 'История';
-    if (sheetEyebrow && window.matchMedia('(max-width: 900px)').matches) sheetEyebrow.textContent = 'Results';
+    if (sheetTitle && window.matchMedia('(max-width: 900px)').matches) sheetTitle.textContent = isEnglishInterface() ? 'History' : 'История';
+    if (sheetEyebrow && window.matchMedia('(max-width: 900px)').matches) sheetEyebrow.textContent = isEnglishInterface() ? 'Results' : 'Results';
   } else if (window.matchMedia('(max-width: 900px)').matches && state.studio !== 'video' && state.studio !== 'image') {
-    if (sheetTitle) sheetTitle.textContent = 'Настройки';
+    if (sheetTitle) sheetTitle.textContent = isEnglishInterface() ? 'Settings' : 'Настройки';
     if (sheetEyebrow) sheetEyebrow.textContent = 'Inspector';
   }
 
@@ -4140,7 +4140,7 @@ function renderMobileChrome() {
     closeBtn.className = 'mobile-sheet-close';
     closeBtn.type = 'button';
     closeBtn.dataset.action = 'mobile-close-sheet';
-    closeBtn.setAttribute('aria-label', 'Закрыть панель');
+    closeBtn.setAttribute('aria-label', isEnglishInterface() ? 'Close panel' : 'Закрыть панель');
     closeBtn.textContent = '×';
     inspectorHead.appendChild(closeBtn);
   }
@@ -4180,7 +4180,7 @@ function renderHeader() {
   if (resetStudioBtn) resetStudioBtn.style.display = ['video', 'image', 'voice', 'library', 'history', 'profile', 'partner'].includes(state.studio) ? 'none' : '';
 
   if (inspectorTitle) {
-    inspectorTitle.textContent = state.studio === 'video' && state.video.panel === 'library' ? 'Библиотека видео' : 'Параметры';
+    inspectorTitle.textContent = state.studio === 'video' && state.video.panel === 'library' ? (isEnglishInterface() ? 'Video library' : 'Библиотека видео') : (isEnglishInterface() ? 'Settings' : 'Параметры');
   }
   if (inspectorEyebrow) {
     inspectorEyebrow.textContent = state.studio === 'video' && state.video.panel === 'library' ? 'Library' : 'Inspector';
@@ -4212,11 +4212,11 @@ function renderHeader() {
     if (state.authToken && state.me) {
       portalLoginBtn.dataset.action = 'switch-studio';
       portalLoginBtn.dataset.studio = 'profile';
-      portalLoginBtn.textContent = 'Профиль';
+      portalLoginBtn.textContent = isEnglishInterface() ? 'Profile' : 'Профиль';
     } else {
       portalLoginBtn.dataset.action = 'open-auth-modal';
       delete portalLoginBtn.dataset.studio;
-      portalLoginBtn.textContent = 'Войти';
+      portalLoginBtn.textContent = isEnglishInterface() ? 'Sign in' : 'Войти';
     }
   }
   renderAuthCard();
