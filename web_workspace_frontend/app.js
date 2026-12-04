@@ -3752,11 +3752,34 @@ function renderSwitchxMaskWorkspace() {
   `;
 }
 
+function isEnglishInterface() {
+  return state.profilePreferences?.language === 'en';
+}
+
+function localizedStudioMeta(key) {
+  const meta = STUDIO_META[key] || STUDIO_META.chat;
+  if (!isEnglishInterface()) return meta;
+  const english = {
+    chat: { title: 'ChatGPT Studio', subtitle: 'Your central AI workspace for ideas, scripts and creative workflows.', eyebrow: 'Creative AI Studio' },
+    video: { title: 'Video Studio', subtitle: 'Create videos with Kling, Veo, Grok, Seedance and Sora.', eyebrow: 'Video generation' },
+    image: { title: 'Image Studio', subtitle: 'Image generation, editing, upscaling and visual references.', eyebrow: 'Image generation' },
+    voice: { title: 'Voice Studio', subtitle: 'Text-to-speech, voice selection and audio export.', eyebrow: 'Voice workflow' },
+    music: { title: 'Music Studio', subtitle: 'Create tracks with Suno, Udio and AI songwriting tools.', eyebrow: 'Music studio' },
+    library: { title: 'Prompt Library', subtitle: 'Browse prompts and send them directly to your creative studios.', eyebrow: 'Prompt system' },
+    workspace: { title: 'Workspace', subtitle: 'Projects, references, notes and creative planning.', eyebrow: 'Project hub' },
+    history: { title: 'Site Creator', subtitle: 'Build websites, manage versions and download project files.', eyebrow: 'Website builder' },
+    billing: { title: 'Billing', subtitle: 'Balance, tokens and generation costs.', eyebrow: 'Token economy' },
+    profile: { title: 'Profile', subtitle: 'Account details, linked sign-in methods and preferences.', eyebrow: 'Account and access' },
+    partner: { title: 'Partner program', subtitle: 'Referral links, statistics, rewards and payouts.', eyebrow: 'Referral program' },
+  };
+  return { ...meta, ...(english[key] || {}) };
+}
+
 function renderNav() {
   const nav = document.getElementById('studioNav');
   const order = ['chat', 'video', 'image', 'voice', 'music', 'library', 'history', 'profile', 'partner'];
   nav.innerHTML = order.map((key) => {
-    const meta = STUDIO_META[key];
+    const meta = localizedStudioMeta(key);
     return `
       <button class="nav-item ${state.studio === key ? 'active' : ''}" data-action="switch-studio" data-studio="${key}">
         <span class="nav-icon">${renderStudioIcon(meta.icon)}</span>
@@ -4032,7 +4055,7 @@ function saveMobileSettingsAndClose() {
 function renderMobileSettingsSaveCard() {
   return `
     <div class="inspector-card mobile-settings-save-card">
-      <button class="btn primary full" type="button" data-action="mobile-save-settings">Сохранить настройки</button>
+      <button class="btn primary full" type="button" data-action="mobile-save-settings">${isEnglishInterface() ? 'Save preferences' : 'Сохранить настройки'}</button>
       <div class="help-text" style="margin-top:10px;">Настройки применяются сразу. Генерация запускается нижней кнопкой «Создать».</div>
     </div>
   `;
@@ -4122,7 +4145,7 @@ function renderMobileChrome() {
 }
 
 function renderHeader() {
-  const meta = STUDIO_META[state.studio];
+  const meta = localizedStudioMeta(state.studio);
   const shell = document.querySelector('.shell');
   const inspector = document.querySelector('.inspector');
   const workspaceTopline = document.querySelector('.workspace-topline');
@@ -6168,7 +6191,7 @@ function renderMusicPrimarySettingsPanel({ isSuno, compact = false } = {}) {
         </label>
         <label>Язык
           <select id="music_language">
-            <option value="ru" ${state.music.language === 'ru' ? 'selected' : ''}>Русский</option>
+            <option value="ru" ${state.music.language === 'ru' ? 'selected' : ''}>${isEnglishInterface() ? 'Russian' : 'Русский'}</option>
             <option value="en" ${state.music.language === 'en' ? 'selected' : ''}>English</option>
             <option value="auto" ${state.music.language === 'auto' ? 'selected' : ''}>Авто</option>
           </select>
@@ -7549,6 +7572,7 @@ function renderPartnerInspector() {
 function applyProfilePreferences() {
   const preferences = state.profilePreferences || {};
   document.body.classList.toggle('profile-density-compact', preferences.density === 'compact');
+  document.documentElement.lang = preferences.language === 'en' ? 'en' : 'ru';
 }
 
 async function loadProfilePreferences(options = {}) {
@@ -7604,7 +7628,7 @@ async function saveProfilePreferences() {
     state.profilePreferences.product_updates = preferences.product_updates === true;
     state.profilePreferences.loaded = true;
     applyProfilePreferences();
-    toast('success', 'Настройки сохранены', 'Они будут доступны при входе с других устройств.');
+    toast('success', isEnglishInterface() ? 'Preferences saved' : 'Настройки сохранены', isEnglishInterface() ? 'They will be available when you sign in on other devices.' : 'Они будут доступны при входе с других устройств.');
     return true;
   } catch (error) {
     state.profilePreferences.lastError = String(error?.message || error || 'Не удалось сохранить настройки');
@@ -7767,53 +7791,53 @@ function renderProfileWorkspace() {
         <section class="profile-preferences-card" aria-label="Настройки профиля">
           <div class="profile-preferences-heading">
             <div>
-              <span class="profile-overview-kicker">ПЕРСОНАЛИЗАЦИЯ</span>
-              <h3>Настройки профиля</h3>
-              <p>Сохраняются в аккаунте и доступны на других устройствах</p>
+              <span class="profile-overview-kicker">${isEnglishInterface() ? 'PERSONALIZATION' : 'ПЕРСОНАЛИЗАЦИЯ'}</span>
+              <h3>${isEnglishInterface() ? 'Profile preferences' : 'Настройки профиля'}</h3>
+              <p>${isEnglishInterface() ? 'Saved to your account and available across devices' : 'Сохраняются в аккаунте и доступны на других устройствах'}</p>
             </div>
           </div>
           <div class="profile-preferences-fields">
             <div class="input-group">
-              <label class="label" for="profile_preference_start_page">Экран при входе</label>
+              <label class="label" for="profile_preference_start_page">${isEnglishInterface() ? 'Startup page' : 'Экран при входе'}</label>
               <select id="profile_preference_start_page">
-                <option value="showcase" ${state.profilePreferences.start_page === 'showcase' ? 'selected' : ''}>Главная витрина</option>
-                <option value="workspace" ${state.profilePreferences.start_page === 'workspace' ? 'selected' : ''}>Рабочее пространство</option>
+                <option value="showcase" ${state.profilePreferences.start_page === 'showcase' ? 'selected' : ''}>${isEnglishInterface() ? 'Main showcase' : 'Главная витрина'}</option>
+                <option value="workspace" ${state.profilePreferences.start_page === 'workspace' ? 'selected' : ''}>${isEnglishInterface() ? 'Workspace' : 'Рабочее пространство'}</option>
               </select>
             </div>
             <div class="input-group">
-              <label class="label" for="profile_preference_density">Плотность интерфейса</label>
+              <label class="label" for="profile_preference_density">${isEnglishInterface() ? 'Interface density' : 'Плотность интерфейса'}</label>
               <select id="profile_preference_density">
-                <option value="comfortable" ${state.profilePreferences.density === 'comfortable' ? 'selected' : ''}>Комфортная</option>
-                <option value="compact" ${state.profilePreferences.density === 'compact' ? 'selected' : ''}>Компактная</option>
+                <option value="comfortable" ${state.profilePreferences.density === 'comfortable' ? 'selected' : ''}>${isEnglishInterface() ? 'Comfortable' : 'Комфортная'}</option>
+                <option value="compact" ${state.profilePreferences.density === 'compact' ? 'selected' : ''}>${isEnglishInterface() ? 'Compact' : 'Компактная'}</option>
               </select>
             </div>
             <div class="input-group">
-              <label class="label" for="profile_preference_language">Язык интерфейса</label>
+              <label class="label" for="profile_preference_language">${isEnglishInterface() ? 'Interface language' : 'Язык интерфейса'}</label>
               <select id="profile_preference_language">
                 <option value="ru" ${state.profilePreferences.language === 'ru' ? 'selected' : ''}>Русский</option>
                 <option value="en" ${state.profilePreferences.language === 'en' ? 'selected' : ''}>English</option>
               </select>
-              <small class="muted">Сохранение выбора уже работает; полный перевод интерфейса подключается отдельно.</small>
+              <small class="muted">${isEnglishInterface() ? 'Your language choice is saved. More interface sections will be translated in upcoming updates.' : 'Сохранение выбора уже работает; полный перевод интерфейса подключается отдельно.'}</small>
             </div>
             <div class="input-group">
-              <label class="label" for="profile_preference_notify_generation">Уведомления о генерациях</label>
+              <label class="label" for="profile_preference_notify_generation">${isEnglishInterface() ? 'Generation notifications' : 'Уведомления о генерациях'}</label>
               <select id="profile_preference_notify_generation">
-                <option value="on" ${state.profilePreferences.notify_generation ? 'selected' : ''}>Включены</option>
-                <option value="off" ${!state.profilePreferences.notify_generation ? 'selected' : ''}>Выключены</option>
+                <option value="on" ${state.profilePreferences.notify_generation ? 'selected' : ''}>${isEnglishInterface() ? 'On' : 'Включены'}</option>
+                <option value="off" ${!state.profilePreferences.notify_generation ? 'selected' : ''}>${isEnglishInterface() ? 'Off' : 'Выключены'}</option>
               </select>
             </div>
             <div class="input-group">
-              <label class="label" for="profile_preference_product_updates">Новости и обновления NABEX</label>
+              <label class="label" for="profile_preference_product_updates">${isEnglishInterface() ? 'NABEX news and updates' : 'Новости и обновления NABEX'}</label>
               <select id="profile_preference_product_updates">
-                <option value="on" ${state.profilePreferences.product_updates ? 'selected' : ''}>Получать</option>
-                <option value="off" ${!state.profilePreferences.product_updates ? 'selected' : ''}>Не получать</option>
+                <option value="on" ${state.profilePreferences.product_updates ? 'selected' : ''}>${isEnglishInterface() ? 'Receive' : 'Получать'}</option>
+                <option value="off" ${!state.profilePreferences.product_updates ? 'selected' : ''}>${isEnglishInterface() ? 'Do not receive' : 'Не получать'}</option>
               </select>
-              <small class="muted">Это сохраняет предпочтение; отправка таких уведомлений требует отдельного канала.</small>
+              <small class="muted">${isEnglishInterface() ? 'This saves your preference. A delivery channel is required to send these updates.' : 'Это сохраняет предпочтение; отправка таких уведомлений требует отдельного канала.'}</small>
             </div>
           </div>
           ${state.profilePreferences.lastError ? `<div class="profile-preferences-error">${escapeHtml(state.profilePreferences.lastError)}</div>` : ''}
           <div class="profile-preferences-footer">
-            <span>Тема NABEX остаётся тёмной</span>
+            <span>${isEnglishInterface() ? 'NABEX dark theme' : 'Тема NABEX остаётся тёмной'}</span>
             <button class="btn primary" data-action="save-profile-preferences" ${state.profilePreferences.saving || state.profilePreferences.loading ? 'disabled' : ''}>${state.profilePreferences.saving ? 'Сохраняю…' : 'Сохранить настройки'}</button>
           </div>
         </section>
