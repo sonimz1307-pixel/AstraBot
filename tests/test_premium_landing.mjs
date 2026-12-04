@@ -352,3 +352,27 @@ test('generation statistics expose partial history errors without discarding suc
   assert.match(app, /state\.profileGenerations\.loaded = results\.some/);
   assert.match(app, /Не все истории удалось загрузить/);
 });
+
+
+test('English interface localization is account-driven and applies without changing generation actions', () => {
+  assert.match(app, /function isEnglishInterface\(\)/);
+  assert.match(app, /state\.profilePreferences\?\.language === 'en'/);
+  assert.match(app, /function localizedStudioMeta\(key\)/);
+  for (const label of ['Video Studio', 'Image Studio', 'Voice Studio', 'Music Studio', 'Prompt Library', 'Partner program']) {
+    assert.ok(app.includes(label), label);
+  }
+  assert.match(app, /function applyInterfaceTranslations\(root = document\)/);
+  assert.match(app, /applyInterfaceTranslations\(document\)/);
+  assert.match(app, /document\.documentElement\.lang = preferences\.language === 'en' \? 'en' : 'ru'/);
+  assert.match(app, /case 'run-image'/);
+  assert.match(app, /case 'run-video'/);
+  assert.match(app, /case 'run-voice'/);
+  assert.match(app, /case 'run-music'/);
+});
+
+test('language selection updates the visible interface and remains saved through existing profile API', () => {
+  assert.match(app, /if \(id === 'profile_preference_language'\)[\s\S]*?applyProfilePreferences\(\);[\s\S]*?render\(\);/);
+  assert.match(app, /language: state\.profilePreferences\.language/);
+  assert.match(app, /apiFetch\('\/api\/workspace\/profile\/preferences'/);
+  assert.match(app, /method: 'PUT'/);
+});
