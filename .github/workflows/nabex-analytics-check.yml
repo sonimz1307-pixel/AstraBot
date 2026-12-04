@@ -39,7 +39,7 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           if [ -z "$OPENAI_API_KEY" ]; then
-            echo "Skipped read-only model access check: OPENAI_API_KEY repository secret is not configured."
+            echo "Skipped read-only model access check: OPENAI_API_KEY repository secret is not configured. Add it to repository Actions secrets."
             exit 0
           fi
           python - <<'PY'
