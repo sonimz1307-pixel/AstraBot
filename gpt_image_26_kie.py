@@ -123,6 +123,7 @@ async def handle_gpt_image_26_kie(
     api_token: Optional[str] = None,
     transport: Optional[httpx.AsyncBaseTransport] = None,
     on_task_id: Optional[Callable[[str], Any]] = None,
+    resume_task_id: str = "",
 ) -> tuple[bytes, str]:
     """Create a KIE task, poll its status, then download the generated image.
 
@@ -180,11 +181,13 @@ async def handle_gpt_image_26_kie(
     }
     timeout = httpx.Timeout(CREATE_TIMEOUT, connect=30.0)
     async with httpx.AsyncClient(timeout=timeout, transport=transport, follow_redirects=True) as client:
-        created = await _request_json(client, "POST", "/api/v1/jobs/createTask", token=token, payload=create_payload)
-        data = created.get("data") if isinstance(created.get("data"), dict) else {}
-        task_id = str(data.get("taskId") or "").strip()
+        task_id = str(resume_task_id or "").strip()
         if not task_id:
-            raise GPTImage26KIEError("KIE did not return a taskId")
+            created = await _request_json(client, "POST", "/api/v1/jobs/createTask", token=token, payload=create_payload)
+            data = created.get("data") if isinstance(created.get("data"), dict) else {}
+            task_id = str(data.get("taskId") or "").strip()
+            if not task_id:
+                raise GPTImage26KIEError("KIE did not return a taskId")
         if on_task_id is not None:
             callback_result = on_task_id(task_id)
             if hasattr(callback_result, "__await__"):
