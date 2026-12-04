@@ -36,6 +36,8 @@ from typing import Iterable, List, Optional, Tuple
 
 from supabase import create_client
 
+from app.services.supabase_fallback import supabase_connection_fallback
+
 LOG = logging.getLogger("cleanup_storage")
 
 # Marketplace references/previews are retained for the lifetime of their immutable
@@ -284,6 +286,11 @@ def main() -> int:
         LOG.error("Config error: %s", exc)
         return 2
 
+    with supabase_connection_fallback(supabase_url, _env("CLEANUP_SUPABASE_FALLBACK_URL"), worker="cleanup"):
+        return _run_cleanup(args, supabase_url, service_key)
+
+
+def _run_cleanup(args: argparse.Namespace, supabase_url: str, service_key: str) -> int:
     max_age_hours = args.hours or int(_env("CLEANUP_MAX_AGE_HOURS", "336"))
     page_size = int(_env("CLEANUP_PAGE_SIZE", "1000"))
     delete_chunk_size = int(_env("CLEANUP_DELETE_CHUNK_SIZE", "100"))
