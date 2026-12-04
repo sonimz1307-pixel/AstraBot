@@ -339,7 +339,7 @@ test('profile generation statistics read only the existing studio histories', ()
   assert.match(app, /последних загруженных 24 элементов/i);
   assert.match(app, /data-action="refresh-profile-generations"/);
   assert.match(app, /loadProfileGenerationStats\(\{ silent: true \}\)/);
-  assert.match(app, /Profile generation overview: compact, readable studio statistics/);
+  assert.match(css, /Profile generation overview: compact, readable studio statistics/);
   assert.match(css, /\.profile-generation-grid[\s\S]*?grid-template-columns:\s*repeat\(4/);
   assert.match(css, /@media\s*\(max-width:\s*760px\)/);
   assert.match(css, /@media\s*\(max-width:\s*420px\)/);
