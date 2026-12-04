@@ -108,5 +108,58 @@ class GPTImage26KieTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen, [])
 
 
+    async def test_resume_does_not_submit(self):
+        seen = []
+        marker = AsyncMock()
+        await handle_gpt_image_26_kie(
+            "Prompt", model="gpt-image-2.6-flare", api_token="test-token",
+            transport=self.make_transport(seen, task_result="https://images.example.test/result.png"),
+            resume_task_id="saved-task", before_submit=marker,
+        )
+        marker.assert_not_awaited()
+        self.assertEqual(seen[0].url.params["taskId"], "saved-task")
+        self.assertFalse(any(r.method == "POST" for r in seen))
+
+    async def test_marker_precedes_post_and_timeout_is_pending(self):
+        marker = AsyncMock()
+        seen = []
+        def handler(request):
+            marker.assert_awaited_once()
+            seen.append(request)
+            raise httpx.ReadTimeout("simulated lost response", request=request)
+        with self.assertRaises(GPTImage26KIEPendingError):
+            await handle_gpt_image_26_kie(
+                "Prompt", model="gpt-image-2.6-flare", api_token="test-token",
+                transport=httpx.MockTransport(handler), before_submit=marker,
+            )
+        self.assertEqual(len(seen), 1)
+
+    async def test_marker_failure_prevents_post(self):
+        seen = []
+        with self.assertRaises(RuntimeError):
+            await handle_gpt_image_26_kie(
+                "Prompt", model="gpt-image-2.6-flare", api_token="test-token",
+                transport=self.make_transport(seen),
+                before_submit=AsyncMock(side_effect=RuntimeError("storage unavailable")),
+            )
+        self.assertEqual(seen, [])
+
+    async def test_poll_transport_failure_preserves_task(self):
+        def handler(request):
+            raise httpx.ReadTimeout("simulated polling outage", request=request)
+        with self.assertRaises(GPTImage26KIEPendingError):
+            await handle_gpt_image_26_kie(
+                "Prompt", model="gpt-image-2.6-flare", api_token="test-token",
+                transport=httpx.MockTransport(handler), resume_task_id="saved-task",
+            )
+
+    async def test_success_without_result_is_pending(self):
+        with self.assertRaises(GPTImage26KIEPendingError):
+            await handle_gpt_image_26_kie(
+                "Prompt", model="gpt-image-2.6-flare", api_token="test-token",
+                transport=self.make_transport([]), resume_task_id="saved-task",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

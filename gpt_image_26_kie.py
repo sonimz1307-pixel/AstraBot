@@ -123,6 +123,7 @@ async def handle_gpt_image_26_kie(
     output_format: str = "png",
     api_token: Optional[str] = None,
     transport: Optional[httpx.AsyncBaseTransport] = None,
+    before_submit: Optional[Callable[[], Any]] = None,
     on_task_id: Optional[Callable[[str], Any]] = None,
     on_task_complete: Optional[Callable[[dict], Any]] = None,
     resume_task_id: str = "",
@@ -170,7 +171,7 @@ async def handle_gpt_image_26_kie(
     if background_key == "transparent" and format_key == "jpeg":
         raise ValueError("Transparent background requires PNG or WebP")
 
-    token = str(api_token or os.getenv("KIE_API_TOKEN") or os.getenv("KIE_API_KEY") or "").strip()
+    token = str(api_token if api_token is not None else (os.getenv("KIE_API_TOKEN") or os.getenv("KIE_API_KEY") or "")).strip()
     if not token:
         raise GPTImage26KIEError("KIE_API_TOKEN is not configured")
 
@@ -195,15 +196,25 @@ async def handle_gpt_image_26_kie(
     async with httpx.AsyncClient(timeout=timeout, transport=transport, follow_redirects=True) as client:
         task_id = str(resume_task_id or "").strip()
         if not task_id:
-            created = await _request_json(client, "POST", "/api/v1/jobs/createTask", token=token, payload=create_payload)
-            data = created.get("data") if isinstance(created.get("data"), dict) else {}
-            task_id = str(data.get("taskId") or "").strip()
+            if before_submit is not None:
+                marker = before_submit()
+                if hasattr(marker, "__await__"):
+                    await marker
+            try:
+                created = await _request_json(client, "POST", "/api/v1/jobs/createTask", token=token, payload=create_payload)
+                data = created.get("data") if isinstance(created.get("data"), dict) else {}
+                task_id = str(data.get("taskId") or "").strip()
+            except (httpx.HTTPError, GPTImage26KIEError) as exc:
+                raise GPTImage26KIEPendingError("KIE submission outcome unknown; do not resubmit") from exc
             if not task_id:
-                raise GPTImage26KIEError("KIE did not return a taskId")
+                raise GPTImage26KIEPendingError("KIE submission returned no taskId; do not resubmit")
         if on_task_id is not None:
-            callback_result = on_task_id(task_id)
-            if hasattr(callback_result, "__await__"):
-                await callback_result
+            try:
+                callback_result = on_task_id(task_id)
+                if hasattr(callback_result, "__await__"):
+                    await callback_result
+            except Exception as exc:
+                raise GPTImage26KIEPendingError(f"KIE task {task_id} persistence failed") from exc
 
         started = time.monotonic()
         delays = (2, 3, 5, 8, 13, 21, 34, 55)
@@ -214,16 +225,16 @@ async def handle_gpt_image_26_kie(
                 status_payload = await _request_json(
                     client, "GET", "/api/v1/jobs/recordInfo", token=token, params={"taskId": task_id}
                 )
-            except GPTImage26KIEError as exc:
+            except (GPTImage26KIEError, httpx.HTTPError) as exc:
                 # The provider task already exists. A status API error is not proof
                 # that generation failed, so preserve the charge and resume by taskId.
                 raise GPTImage26KIEPendingError(f"KIE task {task_id} status is temporarily unavailable") from exc
             task = status_payload.get("data") if isinstance(status_payload.get("data"), dict) else {}
             state = str(task.get("state") or "").strip().lower()
             if state == "success":
-                result_url = _extract_image_url(task.get("resultJson")) or _extract_image_url(task)
+                result_url = _extract_image_url(task.get("resultJson"))
                 if not result_url:
-                    raise GPTImage26KIEError("KIE task succeeded without a result image URL")
+                    raise GPTImage26KIEPendingError("KIE task succeeded without a result image URL")
                 if on_task_complete is not None:
                     callback_result = on_task_complete(dict(task))
                     if hasattr(callback_result, "__await__"):
@@ -239,9 +250,12 @@ async def handle_gpt_image_26_kie(
         if not result_url:
             raise GPTImage26KIEPendingError(f"KIE task {task_id} is still pending; do not submit a duplicate task")
 
-        image_response = await client.get(result_url)
-        image_response.raise_for_status()
-        image_bytes = image_response.content
+        try:
+            image_response = await client.get(result_url)
+            image_response.raise_for_status()
+            image_bytes = image_response.content
+        except httpx.HTTPError as exc:
+            raise GPTImage26KIEPendingError(f"KIE task {task_id} image download failed") from exc
         if not image_bytes:
-            raise GPTImage26KIEError("KIE returned an empty image")
+            raise GPTImage26KIEPendingError("KIE returned an empty image")
         return image_bytes, _extension(image_bytes)
