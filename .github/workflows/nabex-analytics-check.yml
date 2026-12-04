@@ -48,9 +48,12 @@ jobs:
           import urllib.error
           import urllib.request
 
+          token = os.environ["KIE_API_TOKEN"].strip()
+          if not token or "\r" in token or "\n" in token:
+              raise SystemExit("KIE_API_TOKEN is empty or contains an invalid line break.")
           request = urllib.request.Request(
               "https://api.kie.ai/api/v1/chat/credit",
-              headers={"Authorization": f"Bearer {os.environ['KIE_API_TOKEN']}"},
+              headers={"Authorization": f"Bearer {token}"},
               method="GET",
           )
           try:
