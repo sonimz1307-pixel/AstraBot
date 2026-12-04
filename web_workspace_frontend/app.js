@@ -2322,6 +2322,34 @@ function imageNeedsBaseImage() {
   return state.image.provider === 'seedream' && state.image.mode === 'i2i';
 }
 
+let image26Tariffs = null;
+let image26TariffsPending = null;
+
+function image26Tariff(model) {
+  const value = image26Tariffs?.[model];
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+async function loadImage26Tariffs() {
+  if (image26TariffsPending) return image26TariffsPending;
+  image26TariffsPending = (async () => {
+    try {
+      const res = await apiFetch('/api/workspace/image/gpt-image-26/tariffs', { cache: 'no-store' });
+      const data = await res.json();
+      const tokens = data.tokens;
+      if (!['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'].every(model =>
+        Number.isSafeInteger(tokens?.[model]) && tokens[model] > 0)) throw new Error('Invalid tariff');
+      image26Tariffs = tokens;
+      return true;
+    } catch (_) {
+      image26Tariffs = null;
+      return false;
+    }
+  })();
+  try { return await image26TariffsPending; }
+  finally { image26TariffsPending = null; }
+}
+
 function imageRunCost() {
   syncImageSelection();
   switch (state.image.provider) {
@@ -2340,7 +2368,7 @@ function imageRunCost() {
     case 'gpt_image_2':
       return 0;
     case 'gpt_image_26':
-      return String(state.image.model || '').endsWith('flare') ? 2 : 4;
+      return image26Tariff(state.image.model);
     case 'midjourney':
       return String(state.image.mjSpeedMode || 'fast') === 'turbo' ? 2 : 1;
     case 'topaz_photo': {
@@ -2359,6 +2387,7 @@ function imageRunCost() {
 function imageRunButtonLabel() {
   if (state.image.isGenerating) return 'Генерация...';
   const cost = imageRunCost();
+  if (state.image.provider === 'gpt_image_26' && cost === null) return 'Получить тариф';
   return cost > 0 ? `Сгенерировать · ${cost} ток.` : 'Сгенерировать';
 }
 
@@ -8050,7 +8079,7 @@ function renderImageModeFields() {
     const formats = [['png','PNG'],['webp','WebP']];
     if (state.image.image26Background !== 'transparent') formats.push(['jpeg','JPEG']);
     addFields(fieldSelect('Формат файла', 'image_image26Format', state.image.image26Format, formats));
-    parts.push(`<div class="inspector-card"><div class="help-text">${state.image.model.endsWith('flare') ? 'Flare — быстрые итерации.' : 'Sunburst — детализированное создание и редактирование.'} ${editing ? 'Добавь референсы и опиши изменения.' : 'Опиши изображение в промпте.'} Сейчас доступно 1K. Стоимость NABEX — предварительно ${imageRunCost()} ток.; окончательное списание рассчитывает сервер.</div></div>`);
+    parts.push(`<div class="inspector-card"><div class="help-text">${state.image.model.endsWith('flare') ? 'Flare — быстрые итерации.' : 'Sunburst — детализированное создание и редактирование.'} ${editing ? 'Добавь референсы и опиши изменения.' : 'Опиши изображение в промпте.'} Сейчас доступно 1K. ${imageRunCost() === null ? 'Тариф ещё не получен. Нажми «Получить тариф».' : 'Стоимость NABEX — ' + imageRunCost() + ' ток. по данным сервера.'}</div></div>`);
     return parts.join('');
   }
 
@@ -9678,6 +9707,22 @@ async function runImage() {
     return;
   }
 
+  const image26 = state.image.provider === 'gpt_image_26';
+  const quotedModel = state.image.model;
+  const shownPrice = image26 ? image26Tariff(quotedModel) : null;
+  if (image26) {
+    state.image.isGenerating = true;
+    try {
+      const loaded = await loadImage26Tariffs();
+      if (!loaded || state.image.provider !== 'gpt_image_26' || state.image.model !== quotedModel || shownPrice !== image26Tariff(quotedModel)) {
+        toast('error', 'Проверь тариф', loaded ? 'Актуальная цена обновлена. Подтверди запуск повторным нажатием.' : 'Не удалось получить стоимость. Генерация не запущена.');
+        return;
+      }
+    } finally {
+      state.image.isGenerating = false;
+      render();
+    }
+  }
   const form = new FormData();
   form.append('provider', state.image.provider);
   form.append('model', state.image.model);
@@ -9687,6 +9732,7 @@ async function runImage() {
   form.append('aspect_ratio', String(state.image.aspectRatio || ''));
   form.append('safety_level', String(state.image.safetyLevel || 'high'));
   if (state.image.provider === 'gpt_image_26') {
+    form.append('expected_tokens', String(shownPrice));
     form.append('quality', state.image.image26Quality);
     form.append('background', state.image.image26Background);
     form.append('output_format', state.image.image26Format);
@@ -9774,6 +9820,7 @@ async function runImage() {
   } catch (e) {
     state.image.requestStartedAt = '';
     state.image.errorText = String(e.message || e);
+    if (image26) await loadImage26Tariffs();
     state.image.statusText = 'Не удалось выполнить генерацию.';
     loadBalance({ silent: true, renderNow: true }).catch(() => {});
     toast('error', 'Ошибка генерации', state.image.errorText);
@@ -11015,6 +11062,7 @@ function handleInputChange(target, eventType = 'change') {
       break;
 
     case 'image_provider':
+      if (state.image.isGenerating) { render(); return; }
       state.image.provider = value;
       state.image.model = Object.keys(IMAGE_REGISTRY[value].models)[0];
       state.image.mode = Object.keys(IMAGE_REGISTRY[value].models[state.image.model].modes)[0];
@@ -11022,12 +11070,14 @@ function handleInputChange(target, eventType = 'change') {
       clearImageRunState({ keepPrompt: false, keepFiles: false });
       break;
     case 'image_model':
+      if (state.image.isGenerating) { render(); return; }
       state.image.model = value;
       state.image.mode = Object.keys(IMAGE_REGISTRY[state.image.provider].models[value].modes)[0];
       state.image.panel = 'params';
       clearImageRunState({ keepPrompt: false, keepFiles: false });
       break;
     case 'image_mode':
+      if (state.image.isGenerating) { render(); return; }
       state.image.mode = value;
       state.image.panel = 'params';
       clearImageRunState({ keepPrompt: false, keepFiles: false });
@@ -12218,6 +12268,7 @@ async function init() {
   render();
   await loadBootstrap();
   await checkApi();
+  await loadImage26Tariffs();
   if (state.authToken) {
     await loadMe();
     if (state.authToken && state.me) {

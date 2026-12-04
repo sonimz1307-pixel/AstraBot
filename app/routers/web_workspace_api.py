@@ -4405,6 +4405,14 @@ def _workspace_image_cost(provider: str, mode: str, preset_slug: str = "", resol
     raise HTTPException(status_code=400, detail=f"Unsupported image provider: {provider_key} / {mode_key}")
 
 
+@router.get("/image/gpt-image-26/tariffs")
+def workspace_image26_tariffs() -> Dict[str, Any]:
+    return {"tokens": {
+        model: _workspace_image_cost("gpt_image_26", "text_to_image", resolution="1K", model=model)
+        for model in ("gpt-image-2.6-flare", "gpt-image-2.6-sunburst")
+    }}
+
+
 def _workspace_image_charge_reason(provider: str, mode: str, action_type: str = "generate", model: Any = None) -> Optional[str]:
     provider_key = str(provider or "").strip().lower()
     mode_key = str(mode or "").strip().lower()
@@ -8977,6 +8985,13 @@ async def workspace_image_run(
     except Exception:
         bal = 0
     cost = int(_workspace_image_cost(provider, mode, preset_slug, resolution, speed_mode=mj_speed_mode, action_type="generate", model=model))
+    if provider == "gpt_image_26":
+        try:
+            expected = int(str(form.get("expected_tokens") or ""))
+        except ValueError:
+            raise HTTPException(status_code=409, detail="Обновите тариф GPT Image 2.6 перед запуском")
+        if expected != cost:
+            raise HTTPException(status_code=409, detail="Тариф GPT Image 2.6 изменился. Проверьте новую стоимость.")
     if provider == "seedream" and mode in {"text_to_image", "t2i"} and _workspace_has_seedream_t2i_included(uid):
         cost = 0
     if _workspace_has_nano_banana_basic_included(uid, provider, resolution):
