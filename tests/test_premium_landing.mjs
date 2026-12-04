@@ -437,3 +437,16 @@ test('dynamic toast notifications use the active interface language', () => {
     assert.ok(dictionary.includes(JSON.stringify(label)), label);
   }
 });
+
+
+test('mobile workspace chrome respects English language for menu, balance and generation controls', () => {
+  assert.match(app, /function renderMobileChrome\(\)/);
+  assert.match(app, /isEnglishInterface\(\) \? 'Profile' : 'Профиль'/);
+  assert.match(app, /isEnglishInterface\(\) \? 'New chat' : 'Новый чат'/);
+  assert.match(app, /isEnglishInterface\(\) \? 'Sign in' : 'Войти'/);
+  assert.match(app, /isEnglishInterface\(\) \? 'Generate' : 'Запуск'/);
+  assert.match(app, /isEnglishInterface\(\) \? 'Settings' : 'Настройки'/);
+  assert.match(app, /isEnglishInterface\(\) \? 'Video library' : 'Библиотека видео'/);
+  assert.match(app, /isEnglishInterface\(\) \? 'Close panel' : 'Закрыть панель'/);
+  assert.match(app, /\['image', isEnglishInterface\(\) \? 'Image' : 'Дизайн \/ фото'\]/);
+});
