@@ -232,8 +232,8 @@ async def handle_gpt_image_26_kie(
             if state in FAILED_STATES:
                 reason = str(task.get("failMsg") or task.get("failCode") or "KIE generation failed")
                 raise GPTImage26KIEError(reason[:500])
-            # KIE documents waiting, queuing, generating, success and fail. Unknown
-            # states are treated conservatively as pending until the polling window ends.
+            if state not in PENDING_STATES:
+                raise GPTImage26KIEPendingError(f"KIE task {task_id} has unknown state: {state or 'empty'}")
             await asyncio.sleep(delays[min(attempt, len(delays) - 1)])
             attempt += 1
         if not result_url:
