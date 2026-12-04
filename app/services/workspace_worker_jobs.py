@@ -11,6 +11,7 @@ from nano_banana_2_piapi import handle_nano_banana_2
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
 from nano_banana_2_lite_kie import handle_nano_banana_2_lite
 from gpt_image_2_kie import handle_gpt_image_2_kie
+from gpt_image_26_kie import handle_gpt_image_26_kie
 from app.services.openai_gpt_image_26 import generate_or_edit as generate_openai_gpt_image_26
 from seedream_5_pro_kie import handle_seedream_5_pro_kie
 from billing_db import add_tokens
@@ -1239,14 +1240,14 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}.get(ext, "image/png")
                 filename = f"reference_{index}.{ext}"
                 refs.append((raw, filename, mime))
-            out_bytes, ext, usage = await generate_openai_gpt_image_26(
+            out_bytes, ext = await handle_gpt_image_26_kie(
                 run_prompt,
                 model=model,
+                mode=str(job.get("mode") or "text_to_image"),
+                source_image_urls=source_image_urls[:16],
                 aspect_ratio=aspect_ratio,
-                source_images=refs,
-                quality=str(job.get("quality") or "") or None,
-                complexity=str(job.get("complexity") or "") or None,
-                background=str(job.get("background") or "opaque"),
+                quality=str(job.get("quality") or "medium"),
+                background=str(job.get("background") or "auto"),
                 output_format=str(job.get("output_format") or "png"),
             )
         elif provider == "gpt_image_2_kie":
