@@ -4941,7 +4941,7 @@ def _normalize_workspace_profile_preferences(payload: Dict[str, Any]) -> Dict[st
         "start_page": start_page,
         "density": density,
         "language": language,
-        "notify_generation": raw.get("notify_generation") is True,
+        "notify_generation": raw.get("notify_generation", True) is True,
         "product_updates": raw.get("product_updates") is True,
     }
 
