@@ -1,0 +1,18 @@
+name: NABEX analytics verification
+on:
+  push:
+    branches: [feature/nabex-analytics]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r analytics/requirements.txt
+      - run: python -m unittest discover -s analytics/tests -v
+      - run: python -m compileall -q analytics
+      - run: python -c "import psycopg; from mcp.server.fastmcp import FastMCP; import analytics.mcp_server"
