@@ -1245,10 +1245,8 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 aspect_ratio=aspect_ratio,
                 source_images=refs,
                 quality=str(job.get("quality") or "") or None,
-                complexity=str(job.get("complexity") or "") or None,
                 background=str(job.get("background") or "opaque"),
                 output_format=str(job.get("output_format") or "png"),
-                safety_identifier=str(job.get("safety_identifier") or "") or None,
             )
         elif provider == "gpt_image_2_kie":
             gpt_mode = str(job.get("mode") or "text_to_image").strip().lower()
