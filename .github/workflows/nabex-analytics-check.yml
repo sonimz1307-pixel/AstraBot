@@ -34,30 +34,35 @@ jobs:
       - run: python -m unittest discover -s analytics/tests -v
       - run: python -m compileall -q analytics
       - run: python -c "import psycopg; from mcp.server.fastmcp import FastMCP; import analytics.mcp_server; import analytics.remote_mcp; import analytics.financial_statement"
-      - name: Verify GPT Image 2.6 API access (read-only)
+      - name: Verify KIE API key (read-only credit check)
         env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          KIE_API_TOKEN: ${{ secrets.KIE_API_TOKEN }}
         run: |
-          if [ -z "$OPENAI_API_KEY" ]; then
-            echo "Skipped read-only model access check: OPENAI_API_KEY repository secret is not configured. Add it to repository Actions secrets."
-            exit 0
+          if [ -z "$KIE_API_TOKEN" ]; then
+            echo "KIE_API_TOKEN repository secret is missing or unavailable to this workflow."
+            exit 1
           fi
           python - <<'PY'
+          import json
           import os
           import urllib.error
           import urllib.request
 
-          key = os.environ["OPENAI_API_KEY"]
-          models = ("gpt-image-2.6-flare", "gpt-image-2.6-sunburst")
-          for model in models:
-              request = urllib.request.Request(
-                  f"https://api.openai.com/v1/models/{model}",
-                  headers={"Authorization": f"Bearer {key}"},
-              )
-              try:
-                  with urllib.request.urlopen(request, timeout=20) as response:
-                      print(f"{model}: HTTP {response.status} — accessible")
-              except urllib.error.HTTPError as error:
-                  print(f"{model}: HTTP {error.code} — not accessible with this key")
-                  raise
+          request = urllib.request.Request(
+              "https://api.kie.ai/api/v1/chat/credit",
+              headers={"Authorization": f"Bearer {os.environ['KIE_API_TOKEN']}"},
+              method="GET",
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  payload = json.loads(response.read().decode("utf-8"))
+                  if payload.get("code") != 200:
+                      raise SystemExit(
+                          f"KIE authentication failed: API code {payload.get('code')}"
+                      )
+                  print("KIE API authentication: successful (HTTP 200, API code 200).")
+                  print("Credit balance was intentionally not printed.")
+          except urllib.error.HTTPError as error:
+              print(f"KIE API authentication failed: HTTP {error.code}.")
+              raise
           PY
