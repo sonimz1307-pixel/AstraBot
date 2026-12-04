@@ -261,8 +261,6 @@ def _chunked(items: List[str], size: int) -> Iterable[List[str]]:
 
 
 def _delete_paths(*, sb_client, bucket: str, paths: List[str], chunk_size: int) -> int:
-    if __name__ == "__main__":
-        raise RuntimeError("Storage deletion is disabled in this read-only verification build.")
     deleted = 0
     for chunk in _chunked(paths, chunk_size):
         sb_client.storage.from_(bucket).remove(chunk)
@@ -375,5 +373,4 @@ def _run_cleanup(args: argparse.Namespace, supabase_url: str, service_key: str) 
 
 
 if __name__ == "__main__":
-    sys.argv.append("--dry-run")
     sys.exit(main())
