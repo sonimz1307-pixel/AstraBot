@@ -376,3 +376,33 @@ test('language selection updates the visible interface and remains saved through
   assert.match(app, /apiFetch\('\/api\/workspace\/profile\/preferences'/);
   assert.match(app, /method: 'PUT'/);
 });
+
+
+test('English translation dictionary covers profile, prompt library, history, billing and voice/music workspaces', () => {
+  const dictionaryStart = app.indexOf('const NABEX_EN_TEXT = {');
+  const dictionaryEnd = app.indexOf('};', dictionaryStart);
+  assert.ok(dictionaryStart >= 0 && dictionaryEnd > dictionaryStart);
+  const dictionary = app.slice(dictionaryStart, dictionaryEnd);
+  for (const label of [
+    'Категории', 'Подборки', 'Открыть', 'Копировать',
+    'Личный кабинет NABEX', 'Баланс токенов', 'Мои генерации',
+    'Вход и регистрация', 'Вход по почте', 'Регистрация',
+    'Как сейчас устроено', 'Подготовленная архитектура', 'Рекомендация',
+    'Текст для озвучки', 'Выбранный голос:', 'Скачать звук',
+    'Инструменты Suno', 'Текст песни', 'Создание песни',
+    'Новый проект сайта', 'Название проекта', 'Бриф сайта',
+  ]) {
+    assert.ok(dictionary.includes(JSON.stringify(label)), label);
+  }
+});
+
+test('language switching keeps billing and generation action handlers intact', () => {
+  assert.match(app, /function renderBillingWorkspace\(\)/);
+  assert.match(app, /function renderImageWorkspace\(\)/);
+  assert.match(app, /function renderVideoWorkspace\(\)/);
+  assert.match(app, /function renderVoiceWorkspace\(\)/);
+  assert.match(app, /function renderMusicWorkspace\(\)/);
+  for (const action of ['run-image', 'run-video', 'run-voice', 'run-music']) {
+    assert.ok(app.includes("case '" + action + "'"), action);
+  }
+});
