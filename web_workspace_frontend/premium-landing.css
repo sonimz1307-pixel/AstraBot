@@ -1116,3 +1116,43 @@ body.workspace-view .video-loader-copy div {
     transition: none !important;
   }
 }
+
+/* Generation history: readable cards and accessible existing actions. */
+body.workspace-view #inspectorBody .history-item.compact,
+body.workspace-view #inspectorBody .music-history-item {
+  min-width: 0; padding: 14px; border: 1px solid #39435d; border-radius: 18px;
+  background: #151c2e; color: #f4f6ff;
+}
+body.workspace-view #inspectorBody .history-item.compact.active,
+body.workspace-view #inspectorBody .music-history-item.active {
+  border-color: #a69aff; background: #252743; box-shadow: inset 0 0 0 1px #a69aff;
+}
+body.workspace-view #inspectorBody .history-item-row,
+body.workspace-view #inspectorBody .music-history-head { flex-wrap: wrap; gap: 8px; }
+body.workspace-view #inspectorBody .history-item-row strong,
+body.workspace-view #inspectorBody .music-history-head strong {
+  color: #f4f6ff; min-width: 0; overflow-wrap: anywhere; line-height: 1.45;
+}
+body.workspace-view #inspectorBody .history-item small,
+body.workspace-view #inspectorBody .music-history-item small {
+  color: #c4cde2; line-height: 1.55; overflow-wrap: anywhere;
+}
+body.workspace-view #inspectorBody .history-item .badge.ok,
+body.workspace-view #inspectorBody .music-history-item .badge.ok { color: #a8f2d3; background: #183b35; }
+body.workspace-view #inspectorBody .history-item .badge.warn,
+body.workspace-view #inspectorBody .music-history-item .badge.warn { color: #ffe0a8; background: #473621; }
+body.workspace-view #inspectorBody .history-item .badge.danger { color: #ffc2c2; background: #492c37; }
+body.workspace-view #inspectorBody .history-item .btn,
+body.workspace-view #inspectorBody .music-history-item .btn { min-height: 44px; white-space: normal; }
+body.workspace-view #inspectorBody .history-delete-btn { width: 32px; height: 32px; color: #ffc2c2; border-color: #705063; }
+body.workspace-view #inspectorBody .voice-history-list .history-item-row { padding-right: 0; }
+body.workspace-view #inspectorBody .voice-history-empty,
+body.workspace-view #inspectorBody .music-empty-card,
+body.workspace-view #inspectorBody .mini-list .empty-state { color: #c4cde2; line-height: 1.6; }
+@media (max-width: 600px) {
+  body.workspace-view #inspectorBody .history-item.compact,
+  body.workspace-view #inspectorBody .music-history-item { padding: 12px; }
+  body.workspace-view #inspectorBody .history-delete-btn { width: 44px; height: 44px; }
+  body.workspace-view #inspectorBody .history-item-row { padding-right: 48px; }
+  body.workspace-view #inspectorBody .voice-history-list .history-item-row { padding-right: 0; }
+}
