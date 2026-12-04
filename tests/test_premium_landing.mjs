@@ -225,3 +225,42 @@ test('mobile AI studios keep comfortable touch targets and safe-area navigation'
   assert.match(html, /data-action="mobile-show-create"/);
   assert.match(html, /data-action="mobile-show-result"/);
 });
+
+
+test('workspace uploads and generation states remain discoverable and accessible', () => {
+  assert.match(css, /Clearer file selection and upload affordances/);
+  assert.match(css, /\.upload-trigger[\s\S]*?min-height:\s*68px/);
+  assert.match(css, /\.upload-file-pill\.has-file[\s\S]*?color:\s*#edf0ff/);
+  assert.match(css, /\.upload-file-remove[\s\S]*?width:\s*32px/);
+  assert.match(css, /\.upload-input-native:focus-visible \+ \.upload-trigger/);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+
+  assert.match(app, /function sectionUpload\(/);
+  assert.match(app, /function mediaCard\(/);
+  assert.match(app, /function setFile\(/);
+  assert.match(app, /function removeUploadFile\(/);
+  assert.match(app, /const fileConfig = FILE_INPUT_MAP\[id\]/);
+  assert.match(app, /data-action="remove-upload-file"/);
+  assert.match(app, /function historyStatusLabel\(/);
+  assert.match(app, /function videoStatusLabel\(/);
+  assert.match(app, /function getVideoLoadingPhase\(/);
+  assert.match(app, /data-action="download-image-result"/);
+  assert.match(app, /download="\$\{escapeHtml\(voiceDownloadFilename\(\)\)\}"/);
+  assert.match(app, /Скачать видео/);
+});
+
+test('image and video workspaces provide explicit loading and final-result states', () => {
+  const imageStart = app.indexOf('function renderImageWorkspace()');
+  const imageEnd = app.indexOf('function ', imageStart + 20);
+  const imageRenderer = app.slice(imageStart, imageEnd);
+  assert.match(imageRenderer, /showImageLoading/);
+  assert.match(imageRenderer, /Собираю изображение/);
+  assert.match(imageRenderer, /download-image-result/);
+
+  const videoStart = app.indexOf('function renderVideoWorkspace()');
+  const videoEnd = app.indexOf('function ', videoStart + 20);
+  const videoRenderer = app.slice(videoStart, videoEnd);
+  assert.match(videoRenderer, /loadingHeadline/);
+  assert.match(videoRenderer, /loadingSubline/);
+  assert.match(videoRenderer, /Видео появится здесь/);
+});
