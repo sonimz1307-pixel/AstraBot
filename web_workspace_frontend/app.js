@@ -7575,9 +7575,24 @@ function renderProfileWorkspace() {
     `;
   }
 
+  const profileBalance = state.balance == null ? '—' : `${escapeHtml(state.balance)} ток.`;
+  const profileLedgerCount = Array.isArray(state.balanceHistory.items) ? state.balanceHistory.items.length : 0;
+
   return `
     <div class="workspace-grid single">
       <div class="workspace-main scroll">
+        <section class="profile-overview-card" aria-label="Обзор аккаунта">
+          <div class="profile-overview-copy">
+            <span class="profile-overview-kicker">ЛИЧНЫЙ КАБИНЕТ NABEX</span>
+            <h3>Рады видеть, ${escapeHtml(formatUserName(user))}</h3>
+            <p>Здесь собраны настройки аккаунта и состояние вашего баланса.</p>
+          </div>
+          <div class="profile-overview-balance">
+            <span>Баланс токенов</span>
+            <strong>${profileBalance}</strong>
+            <small>${state.balanceHistory.loaded ? `Операций в истории: ${profileLedgerCount}` : 'История обновится при загрузке'}</small>
+          </div>
+        </section>
         <div class="profile-card">
           <h4>Профиль</h4>
           <div class="tableish">
