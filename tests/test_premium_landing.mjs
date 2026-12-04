@@ -1,0 +1,53 @@
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const html = readFileSync(new URL('../web_workspace_frontend/index.html', import.meta.url), 'utf8');
+const css = readFileSync(new URL('../web_workspace_frontend/premium-landing.css', import.meta.url), 'utf8');
+const app = readFileSync(new URL('../web_workspace_frontend/app.js', import.meta.url), 'utf8');
+
+function luminance(hex) {
+  const rgb = hex.replace('#', '').match(/[a-f0-9]{2}/gi).map(v => parseInt(v, 16) / 255);
+  const linear = rgb.map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+}
+function contrast(foreground, background) {
+  const a = luminance(foreground), b = luminance(background);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+test('premium landing stylesheet is linked and scoped to showcase view', () => {
+  assert.match(html, /<link rel="stylesheet" href="\.\/premium-landing\.css"\s*\/>/);
+  assert.match(html, /<body[^>]*class="[^"]*showcase-view/);
+  assert.match(css, /body\.showcase-view\s*\{/);
+});
+
+test('main and secondary text colors meet WCAG AA for normal text', () => {
+  assert.ok(contrast('#F4F6FF', '#080B14') >= 4.5);
+  assert.ok(contrast('#C4CDE2', '#171D32') >= 4.5);
+  assert.ok(contrast('#C4CDE2', '#11172A') >= 4.5);
+  assert.match(css, /color:\s*#f4f6ff/i);
+  assert.match(css, /color:\s*#c4cde2/i);
+});
+
+test('task cards link to existing studios and preserve the workspace action', () => {
+  const sectionStart = html.indexOf('id="showcaseUseCases"');
+  const sectionEnd = html.indexOf('id="showcaseStudios"', sectionStart);
+  assert.ok(sectionStart >= 0 && sectionEnd > sectionStart);
+  const section = html.slice(sectionStart, sectionEnd);
+  for (const studio of ['image', 'video', 'music', 'voice']) {
+    assert.match(section, new RegExp('data-action="open-workspace"[^>]*data-studio="' + studio + '"'));
+    assert.match(app, new RegExp('^\\s*' + studio + ':', 'm'));
+  }
+  assert.match(app, /case 'open-workspace'/);
+});
+
+test('focus, mobile layout, and reduced-motion accessibility rules remain present', () => {
+  assert.match(css, /:focus-visible/);
+  assert.match(css, /@media\s*\(max-width:\s*600px\)/);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+});
+
+test('premium landing stylesheet has balanced CSS blocks', () => {
+  assert.equal((css.match(/\{/g) || []).length, (css.match(/\}/g) || []).length);
+});
