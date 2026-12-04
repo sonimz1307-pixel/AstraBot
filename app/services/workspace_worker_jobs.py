@@ -1235,8 +1235,10 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
             refs = []
             for index, source_url in enumerate(source_image_urls[:16], 1):
                 raw = await _download_bytes(source_url)
-                filename = f"reference_{index}.png"
-                refs.append((raw, filename, "image/png"))
+                ext = ww._workspace_detect_image_ext(raw, default="png")
+                mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}.get(ext, "image/png")
+                filename = f"reference_{index}.{ext}"
+                refs.append((raw, filename, mime))
             out_bytes, ext, usage = await generate_openai_gpt_image_26(
                 run_prompt,
                 model=model,
