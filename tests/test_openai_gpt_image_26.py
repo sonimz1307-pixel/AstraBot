@@ -22,7 +22,8 @@ class GPTImage26Tests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("/images/generations",str(seen[0].url))
         body=json.loads(seen[0].content)
         self.assertEqual(body["model"],"gpt-image-2.6-flare")
-        self.assertEqual(body["complexity"],"medium")
+        self.assertEqual(body["quality"],"auto")
+        self.assertNotIn("complexity", body)
         self.assertEqual(seen[0].headers["Authorization"],"Bearer test")
 
     async def test_sunburst_edit(self):
@@ -30,7 +31,7 @@ class GPTImage26Tests(unittest.IsolatedAsyncioTestCase):
         await generate_or_edit("edit",model="gpt-image-2.6-sunburst",source_images=[(b"ref","ref.png","image/png")],api_key="test",transport=self.transport(seen))
         self.assertIn("/images/edits",str(seen[0].url))
         self.assertIn(b"gpt-image-2.6-sunburst",seen[0].content)
-        self.assertEqual(defaults_for_model("gpt-image-2.6-sunburst")["quality"],"high")
+        self.assertEqual(defaults_for_model("gpt-image-2.6-sunburst")["quality"],"auto")
 
     async def test_missing_key(self):
         with self.assertRaises(OpenAIGPTImageError):
