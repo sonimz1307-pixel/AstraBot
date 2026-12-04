@@ -42,7 +42,6 @@ jobs:
           node-version: '22'
       - run: node --check web_workspace_frontend/app.js
       - run: node --test tests/test_premium_landing.mjs
-      - run: node --test tests/test_premium_landing.mjs
       - run: node --test tests/test_image26_frontend.mjs
       - uses: actions/setup-python@v5
         with:
