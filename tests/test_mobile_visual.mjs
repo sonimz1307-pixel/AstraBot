@@ -31,6 +31,22 @@ try {
         { timeout: 15000 },
       );
 
+      // Do not capture the branded startup overlay as if it were the actual page.
+      await page.waitForFunction(
+        () => {
+          const splash = document.getElementById('mobileSplashScreen');
+          if (!splash) return true;
+          const style = window.getComputedStyle(splash);
+          return document.documentElement.classList.contains('mobile-splash-seen')
+            || document.body.classList.contains('mobile-splash-gone')
+            || style.display === 'none'
+            || style.visibility === 'hidden';
+        },
+        { timeout: 10000 },
+      );
+      await page.waitForTimeout(120);
+      await page.locator(mobile ? '#workspaceSection' : '#showcaseView').waitFor({ state: 'visible' });
+
       const metrics = await page.evaluate((isMobile) => {
         const title = isMobile
           ? document.querySelector('#mobileStudioTitle')
