@@ -40,6 +40,9 @@ try {
           throw new Error('Prepared Billing renderer is unavailable');
         }
         workspace.innerHTML = renderBillingWorkspace();
+        if (typeof applyInterfaceTranslations === 'function') {
+          applyInterfaceTranslations(workspace);
+        }
       });
       await page.locator('#workspaceBody .billing-card').first().waitFor({ state: 'visible' });
       report.studios[studio] = { status: 'audited', untranslated: [], access: 'isolated-renderer' };
