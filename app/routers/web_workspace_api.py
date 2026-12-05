@@ -4932,16 +4932,20 @@ def _normalize_workspace_profile_preferences(payload: Dict[str, Any]) -> Dict[st
     start_page = str(raw.get("start_page") or "showcase").strip().lower()
     density = str(raw.get("density") or "comfortable").strip().lower()
     language = str(raw.get("language") or "ru").strip().lower()
+    theme = str(raw.get("theme") or "dark").strip().lower()
     if start_page not in {"showcase", "workspace"}:
         raise HTTPException(status_code=422, detail="start_page must be showcase or workspace")
     if density not in {"comfortable", "compact"}:
         raise HTTPException(status_code=422, detail="density must be comfortable or compact")
     if language not in {"ru", "en"}:
         raise HTTPException(status_code=422, detail="language must be ru or en")
+    if theme not in {"dark", "light"}:
+        raise HTTPException(status_code=422, detail="theme must be dark or light")
     return {
         "start_page": start_page,
         "density": density,
         "language": language,
+        "theme": theme,
         "notify_generation": raw.get("notify_generation", True) is True,
         "product_updates": raw.get("product_updates") is True,
     }
@@ -4957,6 +4961,7 @@ async def workspace_profile_preferences_get(
         "start_page": "showcase",
         "density": "comfortable",
         "language": "ru",
+        "theme": "dark",
         "notify_generation": True,
         "product_updates": False,
     }
