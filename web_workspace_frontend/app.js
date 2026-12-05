@@ -3783,7 +3783,7 @@ function renderNav() {
   nav.innerHTML = order.map((key) => {
     const meta = localizedStudioMeta(key);
     return `
-      <button class="nav-item ${state.studio === key ? 'active' : ''}" data-action="switch-studio" data-studio="${key}">
+      <button class="nav-item ${state.studio === key ? 'active' : ''}" data-action="switch-studio" data-studio="${key}" aria-current="${state.studio === key ? 'page' : 'false'}" aria-label="${escapeHtml(meta.title)}" title="${escapeHtml(meta.title)}">
         <span class="nav-icon">${renderStudioIcon(meta.icon)}</span>
         <span>
           <span class="nav-title">${escapeHtml(meta.title)}</span>
