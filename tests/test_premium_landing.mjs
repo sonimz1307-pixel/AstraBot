@@ -565,3 +565,11 @@ test('all creative studios guard against narrow viewport overflow', () => {
     assert.ok(css.includes(studio), `Missing mobile layout coverage for ${studio}`);
   }
 });
+
+
+test('dark studio secondary text and placeholders meet the contrast styling contract', () => {
+  assert.match(css, /Contrast pass: keep secondary labels readable/);
+  assert.match(css, /color:\s*#c7d1e6/);
+  assert.match(css, /color:\s*#aab6cf/);
+  assert.match(css, /profile-generation-total[\s\S]*?color:\s*#b8c4dc/);
+});
