@@ -26,7 +26,7 @@ class YooKassaRefundLedgerMigrationTests(unittest.TestCase):
             self.assertIn(fragment, self.sql)
 
     def test_upsert_is_idempotent_and_rejects_identity_conflicts(self):
-        self.assertIn("ON CONFLICT (shop_id, refund_id) DO NOTHING", self.sql)
+        self.assertIn("ON CONFLICT ON CONSTRAINT yookassa_refunds_shop_refund_unique DO NOTHING", self.sql)
         self.assertIn("conflicting YooKassa refund identity or amount", self.sql)
 
     def test_completed_refund_cannot_be_downgraded(self):
