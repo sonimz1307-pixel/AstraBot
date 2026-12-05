@@ -7756,16 +7756,22 @@ function renderProfileWorkspace() {
   return `
     <div class="workspace-grid single">
       <div class="workspace-main scroll">
-        <section class="profile-overview-card" aria-label="Обзор аккаунта">
+        <section class="profile-overview-card" aria-label="${isEnglishInterface() ? 'Account overview' : 'Обзор аккаунта'}">
           <div class="profile-overview-copy">
-            <span class="profile-overview-kicker">ЛИЧНЫЙ КАБИНЕТ NABEX</span>
-            <h3>Рады видеть, ${escapeHtml(formatUserName(user))}</h3>
-            <p>Здесь собраны настройки аккаунта и состояние вашего баланса.</p>
+            <div class="profile-identity">
+              <span class="profile-identity-avatar" aria-hidden="true">${escapeHtml(formatUserName(user).split(/\\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase() || 'N')}</span>
+              <div class="profile-identity-text">
+                <span class="profile-overview-kicker">${isEnglishInterface() ? 'NABEX ACCOUNT' : 'ЛИЧНЫЙ КАБИНЕТ NABEX'}</span>
+                <h3>${isEnglishInterface() ? 'Welcome back, ' : 'Рады видеть, '}${escapeHtml(formatUserName(user))}</h3>
+                <p>${escapeHtml(user.email || (isEnglishInterface() ? 'Your personal workspace' : 'Ваше личное рабочее пространство'))}</p>
+              </div>
+            </div>
+            <p class="profile-overview-description">${isEnglishInterface() ? 'Manage your profile preferences and keep track of your workspace.' : 'Управляйте настройками профиля и следите за состоянием рабочего пространства.'}</p>
           </div>
           <div class="profile-overview-balance">
-            <span>Баланс токенов</span>
+            <span>${isEnglishInterface() ? 'Token balance' : 'Баланс токенов'}</span>
             <strong>${profileBalance}</strong>
-            <small>${state.balanceHistory.loaded ? `Операций в истории: ${profileLedgerCount}` : 'История обновится при загрузке'}</small>
+            <small>${state.balanceHistory.loaded ? (isEnglishInterface() ? `Transactions in history: ${profileLedgerCount}` : `Операций в истории: ${profileLedgerCount}`) : (isEnglishInterface() ? 'History will update when loaded' : 'История обновится при загрузке')}</small>
           </div>
         </section>
         <section class="profile-generations-card" aria-label="Мои генерации">
