@@ -40,7 +40,18 @@ try {
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
-  console.log('Theme switching passed: default, light/dark toggle, visible surface update, and local persistence.');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const mobileToggle = page.locator('.site-topbar .theme-toggle').first();
+  await mobileToggle.waitFor({ state: 'visible' });
+  await mobileToggle.click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  assert.equal(await page.evaluate(() => localStorage.getItem('nabex:interfaceTheme')), 'light');
+  await mobileToggle.click();
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  assert.equal(await page.evaluate(() => localStorage.getItem('nabex:interfaceTheme')), 'dark');
+
+  console.log('Theme switching passed: desktop and mobile toggles, visible surface update, and local persistence.');
   await context.close();
 } finally {
   await browser.close();
