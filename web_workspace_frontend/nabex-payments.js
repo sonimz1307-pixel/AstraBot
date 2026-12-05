@@ -14,7 +14,9 @@
     }
     // Supports frontend-first rollout and the existing sign-in redirect.
     if ([401, 403, 404].includes(response.status)) return '';
-    const english = String(document.documentElement.lang || '').toLowerCase().startsWith('en');
+    const english = typeof document !== 'undefined'
+      && document.documentElement
+      && String(document.documentElement.lang || '').toLowerCase().startsWith('en');
     if (!response.ok) throw new Error(english ? 'Could not load payment methods. Please try again.' : 'Не удалось загрузить способы оплаты. Попробуйте ещё раз.');
     const data = await response.json();
     if (!data || !data.ok || !Array.isArray(data.methods)) {
