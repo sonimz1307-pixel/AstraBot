@@ -2,6 +2,21 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 
 const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
+function relativeLuminance(color) {
+  const channels = color.match(/[\\d.]+/g)?.slice(0, 3).map(Number);
+  assert.ok(channels?.length === 3, `Unable to parse RGB color: ${color}`);
+  const linear = channels.map((value) => {
+    const channel = value / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+}
+
+function contrastRatio(foreground, background) {
+  const values = [relativeLuminance(foreground), relativeLuminance(background)].sort((a, b) => b - a);
+  return (values[0] + 0.05) / (values[1] + 0.05);
+}
+
 const browser = await chromium.launch({ headless: true });
 
 try {
@@ -28,6 +43,12 @@ try {
   assert.match(await toggle.getAttribute('title'), /dark|тёмн/i);
   const lightThemeSurface = await page.locator('html').evaluate((element) => getComputedStyle(element).getPropertyValue('--bg').trim());
   assert.notEqual(lightThemeSurface, initialThemeSurface, 'Light theme must apply its own design token surface color.');
+  const placeholderColors = await page.locator('input, textarea').first().evaluate((element) => ({
+    foreground: getComputedStyle(element, '::placeholder').color,
+    background: getComputedStyle(element).backgroundColor,
+  }));
+  assert.ok(contrastRatio(placeholderColors.foreground, placeholderColors.background) >= 4.5,
+    'Light-theme input placeholder text must meet 4.5:1 contrast.');
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
