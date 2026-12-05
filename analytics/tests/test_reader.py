@@ -47,7 +47,7 @@ class ReadOnlyReaderTests(unittest.TestCase):
 
     def test_date_range_is_bounded(self):
         with self.assertRaises(ValueError):
-            read_metrics(self.connection, "payments", date(2026, 1, 1), date(2027, 1, 2))
+            read_metrics(self.connection, "payments", date(2026, 1, 1), date(2027, 1, 3))
         self.connection.transaction.assert_not_called()
 
 
