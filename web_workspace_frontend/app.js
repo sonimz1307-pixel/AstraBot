@@ -7426,7 +7426,7 @@ function renderBillingWorkspace() {
         </div>
         ${errorBlock}
         <div class="tableish billing-history-list">${historyRows}</div>
-        <div class="help-text" style="margin-top:10px;">Показаны последние ${allItems.length} операций из серверного журнала баланса.</div>
+        <div class="help-text" style="margin-top:10px;">${isEnglishInterface() ? `Showing ${allItems.length} recent balance ledger transactions.` : `Показаны последние ${allItems.length} операций из серверного журнала баланса.`}</div>
       </div>
     </div></div>
   `;
@@ -12388,6 +12388,11 @@ function restoreRenderSnapshot(snapshot) {
 }
 
 const NABEX_EN_TEXT = {
+  "Зачисления": "Credits",
+  "Списания": "Debits",
+  "Возвраты": "Refunds",
+  "Все": "All",
+
   "зачисления": "Credits",
   "списания": "Debits",
   "возвраты": "Refunds",
