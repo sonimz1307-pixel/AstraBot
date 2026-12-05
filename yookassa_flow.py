@@ -91,6 +91,17 @@ async def fetch_yookassa_refund(refund_id: str, *, account: str = "legacy") -> D
         validate_provider_shop(payment, shop)
         if payment.get("paid") is not True or str(payment.get("status") or "").strip().lower() != "succeeded":
             raise RuntimeError("YooKassa originating payment is not captured")
+        payment_amount_obj = payment.get("amount")
+        if not isinstance(payment_amount_obj, dict) or str(payment_amount_obj.get("currency") or "").strip().upper() != "RUB":
+            raise RuntimeError("YooKassa originating payment amount/currency is invalid")
+        try:
+            payment_amount = Decimal(str(payment_amount_obj.get("value") or "").strip())
+            payment_amount_quantized = payment_amount.quantize(Decimal("0.01"))
+        except (InvalidOperation, ValueError):
+            raise RuntimeError("YooKassa originating payment amount is invalid")
+        if not payment_amount.is_finite() or payment_amount <= 0 or payment_amount != payment_amount_quantized:
+            raise RuntimeError("YooKassa originating payment amount is invalid")
+        payload["_originating_payment_amount"] = format(payment_amount_quantized, ".2f")
         return payload
 
 
