@@ -31,7 +31,11 @@ class PostgresTests(unittest.TestCase):
             (1,'2026-01-01 12:00Z',5,'yookassa_topup','{"payment_id":"p1","amount_rub":60}',NULL),
             (2,'2026-01-01 12:01Z',5,'yookassa_topup','{"payment_id":"p1","amount_rub":60}',NULL),
             (3,'2026-01-01 12:02Z',-2,'seedance','{"provider_cost_usd":"0.2"}',NULL),
-            (4,'2026-01-01 12:03Z',2,'admin_generation_refund','{}',NULL);
+            (4,'2026-01-01 12:03Z',2,'admin_generation_refund','{}',NULL),
+            (5,'2026-01-01 12:04Z',5,'yookassa_topup','{"payment_id":"p2","amount_rub":100}',NULL),
+            (6,'2026-01-01 12:05Z',5,'yookassa_topup','{"payment_id":"p2","amount_rub":110}',NULL),
+            (7,'2026-01-01 12:06Z',5,'yookassa_topup','{"payment_id":"collision","amount_rub":15}',NULL),
+            (8,'2026-01-01 12:07Z',5,'yookassa_topup','{"ref_tag":"collision","amount_rub":25}',NULL);
             """)
         with cls.connect() as c:
             c.autocommit = True
@@ -62,9 +66,11 @@ class PostgresTests(unittest.TestCase):
     def test_revenue_deduplicates_duplicate_payment_ledger_rows(self):
         from decimal import Decimal
         row = self.metric("revenue")
-        self.assertEqual(row["ledger_entries"], 1)
-        self.assertEqual(row["recorded_rub"], Decimal("60"))
-        self.assertEqual(row["unknown_amount_entries"], 0)
+        # p1 is deduplicated; p2 has conflicting amounts and is excluded;
+        # payment_id and ref_tag with identical text remain separate identities.
+        self.assertEqual(row["ledger_entries"], 4)
+        self.assertEqual(row["recorded_rub"], Decimal("100"))
+        self.assertEqual(row["unknown_amount_entries"], 1)
     def test_refunds(self):
         self.assertEqual(self.metric("token_refunds")["refunded_tokens"],2)
     def test_cash_refunds(self):
