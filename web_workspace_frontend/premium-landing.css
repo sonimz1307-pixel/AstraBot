@@ -1433,3 +1433,58 @@ body.workspace-view .profile-overview-description {
     font-size: 16px;
   }
 }
+
+
+/* Clear status distribution for profile generation cards. */
+body.workspace-view .profile-generation-tile-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+body.workspace-view .profile-generation-total {
+  color: #8f9bb6;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: .1em;
+}
+body.workspace-view .profile-generation-progress {
+  display: flex;
+  gap: 3px;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255,255,255,.08);
+}
+body.workspace-view .profile-generation-progress > span {
+  min-width: 0;
+  border-radius: 999px;
+  transition: width .2s ease;
+}
+body.workspace-view .profile-generation-progress .is-completed { background: #43c99a; }
+body.workspace-view .profile-generation-progress .is-active { background: #8c9bff; }
+body.workspace-view .profile-generation-progress .is-failed { background: #f08b8b; }
+body.workspace-view .profile-generation-statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+body.workspace-view .profile-generation-statuses > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #bdc8df;
+  font-size: 10px;
+  line-height: 1.4;
+}
+body.workspace-view .profile-generation-statuses .status-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+body.workspace-view .profile-generation-statuses .status-dot.is-completed { color: #43c99a; }
+body.workspace-view .profile-generation-statuses .status-dot.is-active { color: #8c9bff; }
+body.workspace-view .profile-generation-statuses .status-dot.is-failed { color: #f08b8b; }
