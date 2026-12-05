@@ -5774,3 +5774,12 @@ body.workspace-view .workspace-main.placeholder-stage.chat {
     margin-bottom: calc(86px + env(safe-area-inset-bottom)) !important;
   }
 }
+
+
+/* Disabled mobile navigation remains visibly readable without implying availability. */
+@media (max-width: 900px) {
+  body.workspace-view .mobile-bottom-item:disabled {
+    opacity: 1;
+    color: rgba(255, 245, 235, 0.58);
+  }
+}
