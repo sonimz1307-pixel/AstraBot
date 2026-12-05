@@ -79,6 +79,9 @@ try {
         throw new Error(`Mobile workspace chrome is missing at ${width}px`);
       }
 
+      // The CI preview serves static frontend files without the live backend.
+      // Hide transport-error notifications in screenshots; notification behavior is covered separately.
+      await page.addStyleTag({ content: '#toastStack { display: none !important; }' });
       await page.screenshot({ path: `test-results/mobile/viewport-${width}.png`, fullPage: true });
       console.log(`Responsive visual smoke passed at ${width}px (${mobile ? 'workspace' : 'showcase'})`);
     } finally {
