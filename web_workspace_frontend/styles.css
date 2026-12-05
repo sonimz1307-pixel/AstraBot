@@ -5995,7 +5995,7 @@ html[data-theme="light"] textarea {
   border-color: rgba(34,48,78,.16);
 }
 html[data-theme="light"] input::placeholder,
-html[data-theme="light"] textarea::placeholder { color: #8792a8; }
+html[data-theme="light"] textarea::placeholder { color: #64718a; }
 html[data-theme="light"] .site-title,
 html[data-theme="light"] .brand-title,
 html[data-theme="light"] .nav-title,
