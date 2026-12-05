@@ -101,6 +101,24 @@ class PostgresTests(unittest.TestCase):
                     )
                 """)
 
+    def test_refund_rpc_rejects_conflicting_original_payment_amount(self):
+        import psycopg
+        with self.connect() as c:
+            c.execute("""
+                SELECT * FROM public.nabex_upsert_yookassa_refund(
+                    'refund-origin-1','payment-origin-1','new','1485446','succeeded',
+                    60.00,100.00,'RUB',NULL,NULL
+                )
+            """)
+        with self.connect() as c:
+            with self.assertRaises(psycopg.errors.RaiseException):
+                c.execute("""
+                    SELECT * FROM public.nabex_upsert_yookassa_refund(
+                        'refund-origin-2','payment-origin-1','new','1485446','succeeded',
+                        45.00,200.00,'RUB',NULL,NULL
+                    )
+                """)
+
     def test_refund_rpc_rejects_amount_conflict(self):
         import psycopg
         with self.connect() as c:
