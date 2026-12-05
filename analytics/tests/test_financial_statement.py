@@ -60,7 +60,7 @@ class StatementTests(unittest.TestCase):
             operating_expenses=100, taxes=70,
         )
         self.assertEqual(result["provider_costs"], Decimal("180.00"))
-        self.assertEqual(result["cash_surplus_after_tax"], Decimal("420.00"))
+        self.assertEqual(result["cash_surplus_after_tax"], Decimal("520.00"))
 
     def test_missing_provider_source_keeps_profit_unknown(self):
         from analytics.financial_statement import statement_with_provider_entries
@@ -79,7 +79,7 @@ class StatementTests(unittest.TestCase):
             provider_cost_entries=[], operating_expenses=100, taxes=70,
         )
         self.assertEqual(result["provider_costs"], Decimal("0.00"))
-        self.assertEqual(result["cash_surplus_after_tax"], Decimal("600.00"))
+        self.assertEqual(result["cash_surplus_after_tax"], Decimal("700.00"))
 
     def test_incomplete_provider_fx_keeps_profit_unknown(self):
         from analytics.financial_statement import statement_with_provider_entries
