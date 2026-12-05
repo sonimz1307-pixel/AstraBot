@@ -4,12 +4,15 @@ CREATE VIEW nabex_analytics.daily_revenue AS
 WITH rows AS (
  SELECT (created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
  reason, delta_tokens, meta::jsonb AS m,
- COALESCE(
-   NULLIF(trim(meta::jsonb->>'payment_id'), ''),
-   NULLIF(trim(meta::jsonb->>'ref_tag'), ''),
-   NULLIF(trim(ref_id::text), ''),
-   'ledger:' || id::text
- ) AS payment_key
+ CASE
+   WHEN NULLIF(trim(meta::jsonb->>'payment_id'), '') IS NOT NULL
+     THEN 'payment_id:' || trim(meta::jsonb->>'payment_id')
+   WHEN NULLIF(trim(meta::jsonb->>'ref_tag'), '') IS NOT NULL
+     THEN 'ref_tag:' || trim(meta::jsonb->>'ref_tag')
+   WHEN NULLIF(trim(ref_id::text), '') IS NOT NULL
+     THEN 'ref_id:' || trim(ref_id::text)
+   ELSE 'ledger:' || id::text
+ END AS payment_key
  FROM public.bot_balance_ledger
  WHERE delta_tokens > 0 AND reason IN ('yookassa_topup','yookassa_subscription')
 ), amounts AS (
