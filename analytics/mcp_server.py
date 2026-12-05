@@ -5,7 +5,7 @@ from analytics.reader import read_metrics
 from analytics.economics import read_financial_metrics
 
 METRICS = frozenset({"payments", "free_usage", "payment_reconciliation",
-                     "token_refunds", "provider_estimates", "paid_generations"})
+                     "token_refunds", "provider_estimates", "paid_generations", "cash_refunds"})
 
 def query(metric, start=None, end=None, *, connect=None):
     if metric == "clients":
