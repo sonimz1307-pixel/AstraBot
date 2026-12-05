@@ -46,6 +46,8 @@ try {
         trigger.click();
         trigger.remove();
       });
+      await page.locator('#workspaceBody .billing-card').first().waitFor({ state: 'visible' });
+      report.studios[studio] = { status: 'audited', untranslated: [], access: 'direct-studio-action' };
     } else if (await navItem.count() === 0) {
       report.studios[studio] = { status: 'not-present-in-primary-nav', untranslated: [] };
       continue;
