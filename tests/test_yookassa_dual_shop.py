@@ -176,40 +176,45 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fetch_refund_uses_originating_shop_and_validates_identity(self):
         for name in ['legacy', 'new']:
-            response = Mock(status_code=200)
-            response.json.return_value = {
+            shop = accounts.get_shop(name)
+            refund_response = Mock(status_code=200)
+            refund_response.json.return_value = {
                 'id': 'refund-1', 'payment_id': 'payment-1',
                 'status': 'succeeded', 'amount': {'value': '25.00', 'currency': 'RUB'},
-                'recipient': {'account_id': accounts.get_shop(name).shop_id},
             }
-            client = AsyncMock(); client.__aenter__.return_value = client; client.get.return_value = response
+            payment_response = Mock(status_code=200)
+            payment_response.json.return_value = {
+                'id': 'payment-1', 'test': False,
+                'recipient': {'account_id': shop.shop_id},
+                'metadata': shop.metadata(),
+            }
+            client = AsyncMock(); client.__aenter__.return_value = client
+            client.get.side_effect = [refund_response, payment_response]
             with patch.object(flow.httpx, 'AsyncClient', return_value=client):
                 result = await flow.fetch_yookassa_refund('refund-1', account=name)
             self.assertEqual(result['id'], 'refund-1')
-            self.assertIn('/refunds/refund-1', client.get.call_args.args[0])
+            self.assertIn('/refunds/refund-1', client.get.call_args_list[0].args[0])
+            self.assertIn('/payments/payment-1', client.get.call_args_list[1].args[0])
             auth = client.get.call_args.kwargs['headers']['Authorization']
-            self.assertTrue(base64.b64decode(auth.split()[1]).decode().startswith(accounts.get_shop(name).shop_id + ':'))
+            self.assertTrue(base64.b64decode(auth.split()[1]).decode().startswith(shop.shop_id + ':'))
 
     async def test_fetch_refund_rejects_provider_id_mismatch(self):
         response = Mock(status_code=200)
-        response.json.return_value = {
-            'id': 'another-refund', 'payment_id': 'payment-1',
-            'recipient': {'account_id': accounts.get_shop('new').shop_id},
-        }
+        response.json.return_value = {'id': 'another-refund', 'payment_id': 'payment-1'}
         client = AsyncMock(); client.__aenter__.return_value = client; client.get.return_value = response
         with patch.object(flow.httpx, 'AsyncClient', return_value=client):
             with self.assertRaisesRegex(RuntimeError, 'refund id mismatch'):
                 await flow.fetch_yookassa_refund('refund-1', account='new')
+        client.get.assert_awaited_once()
 
     async def test_fetch_refund_rejects_missing_origin_payment(self):
         response = Mock(status_code=200)
-        response.json.return_value = {
-            'id': 'refund-1', 'recipient': {'account_id': accounts.get_shop('new').shop_id},
-        }
+        response.json.return_value = {'id': 'refund-1'}
         client = AsyncMock(); client.__aenter__.return_value = client; client.get.return_value = response
         with patch.object(flow.httpx, 'AsyncClient', return_value=client):
             with self.assertRaisesRegex(RuntimeError, 'no payment_id'):
                 await flow.fetch_yookassa_refund('refund-1', account='new')
+        client.get.assert_awaited_once()
 
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):
