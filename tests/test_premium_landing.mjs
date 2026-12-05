@@ -491,6 +491,6 @@ test('profile overview presents an accessible account identity card in both lang
   assert.match(app, /class="profile-identity"/);
   assert.match(app, /class="profile-identity-avatar"/);
   assert.match(app, /isEnglishInterface\(\) \? 'NABEX ACCOUNT' : 'ЛИЧНЫЙ КАБИНЕТ NABEX'/);
-  assert.match(workspaceCss, /profile-identity-avatar/);
-  assert.match(workspaceCss, /overflow-wrap:\s*anywhere/);
+  assert.match(css, /profile-identity-avatar/);
+  assert.match(css, /overflow-wrap:\s*anywhere/);
 });
