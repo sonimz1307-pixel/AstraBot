@@ -5766,3 +5766,11 @@ body.workspace-view .workspace-main.placeholder-stage.chat {
     transition: none !important;
   }
 }
+
+
+/* Keep the chat composer fully above the fixed mobile navigation. */
+@media (max-width: 900px) {
+  body.workspace-view .chat-composer {
+    margin-bottom: calc(86px + env(safe-area-inset-bottom)) !important;
+  }
+}
