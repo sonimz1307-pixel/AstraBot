@@ -12,6 +12,15 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertNotIn("X-Admin-Token", html)
         self.assertNotIn("admin_token=", html)
 
+    def test_dashboard_route_requires_existing_admin_session(self):
+        main = Path("main.py").read_text(encoding="utf-8")
+        self.assertIn("from app.services.admin_auth import require_admin_request", main)
+        self.assertIn("async def admin_analytics_page(request: Request):", main)
+        route = main.split('async def admin_analytics_page(request: Request):', 1)[1].split(
+            '@app.get("/webapp/account"', 1
+        )[0]
+        self.assertIn("require_admin_request(request)", route)
+
     def test_theme_switch_and_responsive_layout_exist(self):
         html = Path("admin_analytics.html").read_text(encoding="utf-8")
         self.assertIn("data-theme=light", html)
