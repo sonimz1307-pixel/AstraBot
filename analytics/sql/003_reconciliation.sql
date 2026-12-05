@@ -22,10 +22,35 @@ FROM public.bot_balance_ledger WHERE delta_tokens>0 AND reason ~* '(refund|во�
 CREATE VIEW nabex_analytics.daily_provider_estimates AS
 WITH c AS (
  SELECT (created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
- CASE WHEN reason ~* 'seedance25' THEN 'Seedance 2.5' WHEN reason ~* 'seedance' THEN 'Seedance' ELSE 'Other' END AS model,
- CASE WHEN meta::jsonb->>'provider_cost_usd' ~ '^[0-9]{1,18}(\.[0-9]{1,12})?$' THEN (meta::jsonb->>'provider_cost_usd')::numeric END AS estimate
+ lower(trim(reason) || ' ' || coalesce(nullif(meta::jsonb->>'ai',''),nullif(meta::jsonb->>'model',''),meta::jsonb->>'provider','')) AS label,
+ CASE WHEN meta::jsonb->>'provider_cost_usd' ~ '^[0-9]{1,18}(\\.[0-9]{1,12})?$' THEN (meta::jsonb->>'provider_cost_usd')::numeric END AS estimate
  FROM public.bot_balance_ledger WHERE delta_tokens<0 AND reason !~* '(refund|возврат|topup|payment|yookassa|stars|partner|payout|admin_|balance_merge|merge)'
+), models AS (
+ SELECT day_msk,estimate,CASE
+ WHEN label ~ 'seedance25|seedance 2[._ ]?5' THEN 'Seedance 2.5'
+ WHEN label ~ 'seedance' THEN 'Seedance'
+ WHEN label ~ 'pixverse' THEN 'PixVerse'
+ WHEN label ~ 'grok' THEN 'Grok Video'
+ WHEN label ~ 'kling' THEN 'Kling'
+ WHEN label ~ 'sora' THEN 'Sora'
+ WHEN label ~ 'veo' THEN 'Veo'
+ WHEN label ~ 'midjourney|legnext' THEN 'Midjourney'
+ WHEN label ~ 'nano_banana_pro_new' THEN 'Nano Banana Pro NEW'
+ WHEN label ~ 'nano_banana_pro' THEN 'Nano Banana Pro'
+ WHEN label ~ 'nano_banana_2' THEN 'Nano Banana 2'
+ WHEN label ~ 'nano_banana' THEN 'Nano Banana'
+ WHEN label ~ 'gpt_image|gpt-image' THEN 'GPT Image'
+ WHEN label ~ 'seedream' THEN 'Seedream'
+ WHEN label ~ 'flux' THEN 'Flux'
+ WHEN label ~ 'topaz_video' THEN 'Topaz Video'
+ WHEN label ~ 'topaz_image' THEN 'Topaz Image'
+ WHEN label ~ 'suno' THEN 'Suno'
+ WHEN label ~ 'udio' THEN 'Udio'
+ WHEN label ~ 'eleven|tts|voice' THEN 'Voice / TTS'
+ WHEN label ~ 'site_builder|website' THEN 'Создание сайтов'
+ ELSE 'Unknown' END AS model
+ FROM c
 )
-SELECT day_msk,model,count(*) AS charge_entries,count(estimate) AS priced_entries,sum(estimate) AS estimated_provider_usd FROM c GROUP BY 1,2;
+SELECT day_msk,model,count(*) AS charge_entries,count(estimate) AS priced_entries,sum(estimate) AS estimated_provider_usd FROM models GROUP BY 1,2;
 REVOKE ALL ON nabex_analytics.daily_payment_reconciliation,nabex_analytics.daily_token_refunds,nabex_analytics.daily_provider_estimates FROM PUBLIC;
 COMMIT;
