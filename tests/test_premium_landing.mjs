@@ -494,3 +494,15 @@ test('profile overview presents an accessible account identity card in both lang
   assert.match(css, /profile-identity-avatar/);
   assert.match(css, /overflow-wrap:\s*anywhere/);
 });
+
+
+test('profile generation statistics are localized and clearly scoped to recent history', () => {
+  assert.match(app, /isEnglishInterface\(\) \? 'Images' : 'Изображения'/);
+  assert.match(app, /isEnglishInterface\(\) \? 'Video' : 'Видео'/);
+  assert.match(app, /isEnglishInterface\(\) \? 'Music' : 'Музыка'/);
+  assert.match(app, /isEnglishInterface\(\) \? 'Voice' : 'Озвучка'/);
+  assert.match(app, /isEnglishInterface\(\) \? 'My generations' : 'Мои генерации'/);
+  assert.match(app, /latest 24 records loaded for each history/);
+  assert.match(app, /последних загруженных 24 элементов каждой истории/);
+  assert.match(app, /profileGenerationStats\(\)\.stats/);
+});
