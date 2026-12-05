@@ -63,6 +63,7 @@ try {
           primaryAction: rect(primaryAction),
           workspace: isMobile ? rect(document.querySelector('#workspaceSection')) : null,
           mobileBar: isMobile ? rect(document.querySelector('.mobile-bottom-bar')) : null,
+          chatComposer: isMobile ? rect(document.querySelector('.chat-composer')) : null,
         };
       }, mobile);
 
@@ -77,6 +78,10 @@ try {
       }
       if (mobile && (!metrics.workspace || !metrics.mobileBar || metrics.mobileBar.width <= 0)) {
         throw new Error(`Mobile workspace chrome is missing at ${width}px`);
+      }
+      if (mobile && metrics.chatComposer && metrics.chatComposer.height > 0
+        && metrics.chatComposer.bottom > metrics.mobileBar.top + 1) {
+        throw new Error(`Chat composer overlaps fixed mobile navigation at ${width}px: composer bottom=${metrics.chatComposer.bottom}, navigation top=${metrics.mobileBar.top}`);
       }
 
       // The CI preview serves static frontend files without the live backend.
