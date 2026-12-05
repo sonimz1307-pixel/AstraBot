@@ -56,6 +56,8 @@ class ProfilePreferencePersistenceTests(unittest.IsolatedAsyncioTestCase):
             "Dict": Dict,
             "HTTPException": HTTPException,
             "json": json,
+            "Depends": lambda dependency: None,
+            "get_current_workspace_user": lambda: None,
             "get_redis": get_redis,
         }
         exec(compile(ast.Module(body=selected, type_ignores=[]), str(ROUTER), "exec"), scope)
