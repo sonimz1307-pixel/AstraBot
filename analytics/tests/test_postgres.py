@@ -65,6 +65,28 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(row["succeeded_refund_count"],1)
         self.assertEqual(row["cash_refunds_rub"],25)
         self.assertEqual(row["shop_account"],"new")
+    def test_refund_rpc_is_idempotent_and_preserves_succeeded(self):
+        with self.connect() as c:
+            row=c.execute("""
+                SELECT * FROM public.nabex_upsert_yookassa_refund(
+                    'refund-ci-1','payment-ci-1','new','1485446','pending',
+                    25.00,'RUB',NULL,NULL
+                )
+            """).fetchone()
+        self.assertEqual(row[0],"refund-ci-1")
+        self.assertFalse(row[1])
+        self.assertEqual(row[2],"succeeded")
+
+    def test_refund_rpc_rejects_amount_conflict(self):
+        import psycopg
+        with self.connect() as c:
+            with self.assertRaises(psycopg.errors.RaiseException):
+                c.execute("""
+                    SELECT * FROM public.nabex_upsert_yookassa_refund(
+                        'refund-ci-1','payment-ci-1','new','1485446','succeeded',
+                        26.00,'RUB',NULL,NULL
+                    )
+                """)
     def test_cost(self):
         from decimal import Decimal
         self.assertEqual(self.metric("provider_estimates")["estimated_provider_usd"],Decimal("0.2"))
