@@ -7408,11 +7408,11 @@ function renderBillingWorkspace() {
         <div class="upload-grid two" style="margin-top:16px;">
           <div class="billing-card">
             <h4>Как сейчас устроено</h4>
-            <small>Wallet уже читается через серверную сессию пользователя. Дальше сюда можно перенести пакеты, YooKassa / Stars, историю hold/refund и детализацию затрат по моделям.</small>
+            <small>Баланс и история операций уже доступны через авторизованные серверные API. В этом экране пока не подключены пакеты пополнения, платёжный сценарий и фильтры операций.</small>
           </div>
           <div class="billing-card">
             <h4>Подготовленная архитектура</h4>
-            <small>UI уже имеет отдельный billing-раздел. Когда будут web-роуты для платежей и истории транзакций, сюда просто подставится серверный data layer.</small>
+            <small>Серверные маршруты для баланса, истории операций и создания пополнения уже существуют. Следующий шаг — безопасно связать их с клиентским экраном.</small>
           </div>
         </div>
       </div>
@@ -8438,7 +8438,7 @@ function renderBillingInspector() {
   return `
     <div class="inspector-card">
       <div class="section-title">Billing controls</div>
-      <div class="help-text">Баланс уже можно читать. Для продакшена сюда добавятся пакеты токенов, история hold/refund, пополнение и тарифные планы.</div>
+      <div class="help-text">Баланс и история доступны через серверную сессию. Подключение пополнения и отображение платежных статусов пока не реализованы в этом экране.</div>
       <button class="btn secondary full" data-action="load-balance" style="margin-top:12px;">Обновить баланс</button>
     </div>
   `;
@@ -12376,6 +12376,9 @@ function restoreRenderSnapshot(snapshot) {
 }
 
 const NABEX_EN_TEXT = {
+  "Баланс и история операций уже доступны через авторизованные серверные API. В этом экране пока не подключены пакеты пополнения, платёжный сценарий и фильтры операций.": "The balance and transaction history are already available through authenticated server APIs. Top-up packages, the payment flow, and transaction filters are not yet connected to this screen.",
+  "Серверные маршруты для баланса, истории операций и создания пополнения уже существуют. Следующий шаг — безопасно связать их с клиентским экраном.": "Server routes for the balance, transaction history, and top-up creation already exist. The next step is to connect them safely to the client screen.",
+  "Баланс и история доступны через серверную сессию. Подключение пополнения и отображение платежных статусов пока не реализованы в этом экране.": "The balance and history are available through the server session. Top-up integration and payment-status display are not yet implemented in this screen.",
   "Как сейчас устроено": "How it works today",
   "Wallet уже читается через серверную сессию пользователя. Дальше сюда можно перенести пакеты, YooKassa / Stars, историю hold/refund и детализацию затрат по моделям.": "The wallet balance is currently read through the user's server session. Token packages, YooKassa / Stars top-ups, hold/refund history, and model-level cost details can be added here later.",
   "Подготовленная архитектура": "Prepared architecture",
