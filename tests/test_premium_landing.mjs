@@ -477,3 +477,11 @@ test('mobile viewport and primary touch controls meet minimum usability rules', 
   assert.match(workspaceCss, /@media\s*\(max-width:\s*420px\)/);
   assert.match(workspaceCss, /@media\s*\(max-width:\s*900px\)/);
 });
+
+
+test('profile preferences save action is localized in both interface languages', () => {
+  assert.match(app, /data-action="save-profile-preferences"[\s\S]*?state\.profilePreferences\.saving \? \(isEnglishInterface\(\) \? 'Saving…' : 'Сохраняю…'\) : \(isEnglishInterface\(\) \? 'Save preferences' : 'Сохранить настройки'\)/);
+  assert.match(app, /language: state\.profilePreferences\.language/);
+  assert.match(app, /notify_generation: state\.profilePreferences\.notify_generation/);
+  assert.match(app, /product_updates: state\.profilePreferences\.product_updates/);
+});
