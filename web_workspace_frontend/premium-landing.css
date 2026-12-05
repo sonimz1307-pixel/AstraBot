@@ -1552,3 +1552,47 @@ body.workspace-view #workspaceBody .voice-result-card :is(h3, h4) {
   color: #f5f7ff;
   letter-spacing: -.025em;
 }
+
+
+/* Small-screen safeguards for all four creative studios. */
+@media (max-width: 760px) {
+  body.workspace-view #workspaceBody :is(.image-workspace-grid,.video-workspace-grid,.music-workspace-grid,.voice-workspace-grid),
+  body.workspace-view #workspaceBody :is(.image-workspace-main,.video-workspace-main,.music-workspace-main,.voice-workspace-main) {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+  body.workspace-view #workspaceBody :is(.image-stage-card,.video-stage-card,.music-panel,.voice-editor-card,.voice-result-card) {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  body.workspace-view #workspaceBody :is(.image-stage-card,.video-stage-card,.music-panel,.voice-editor-card) :is(input:not([type="file"]),select,textarea) {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  body.workspace-view #workspaceBody :is(.image-stage-card,.video-stage-card,.music-panel,.voice-editor-card) :is(button,.btn) {
+    min-height: 42px;
+    max-width: 100%;
+  }
+  body.workspace-view #workspaceBody :is(.image-stage-card,.video-stage-card,.music-panel,.voice-editor-card,.voice-result-card) :is(img,video,audio,canvas) {
+    max-width: 100%;
+  }
+}
+@media (max-width: 420px) {
+  body.workspace-view #workspaceBody :is(.image-stage-card,.video-stage-card,.music-panel,.voice-editor-card,.voice-result-card) {
+    padding-left: 13px;
+    padding-right: 13px;
+    border-radius: 16px;
+  }
+  body.workspace-view #workspaceBody :is(.image-stage-card,.video-stage-card,.music-panel,.voice-editor-card) textarea {
+    font-size: 16px;
+    line-height: 1.5;
+  }
+  body.workspace-view #workspaceBody :is(.image-stage-card,.video-stage-card,.music-panel,.voice-editor-card) :is(.actions,.toolbar,.voice-toolbar) {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
