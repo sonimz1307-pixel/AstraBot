@@ -56,6 +56,25 @@ try {
   assert.ok(contrastRatio(toggleColors.foreground, toggleColors.background) >= 4.5,
     'Light-theme header toggle label must meet 4.5:1 contrast.');
 
+  const workspaceSurfaceStyles = await page.evaluate(() => {
+    const classes = ['voice-result-card', 'video-editor-subcard', 'history-library-panel', 'chat-file-card', 'toggle-panel'];
+    return classes.map((className) => {
+      const element = document.createElement('div');
+      element.className = className;
+      document.body.appendChild(element);
+      const style = getComputedStyle(element);
+      const result = { className, background: style.backgroundColor, border: style.borderTopColor };
+      element.remove();
+      return result;
+    });
+  });
+  for (const surface of workspaceSurfaceStyles) {
+    assert.notEqual(surface.background, 'rgba(0, 0, 0, 0)',
+      `Light-theme workspace surface ${surface.className} must not retain a transparent dark surface.`);
+    assert.notEqual(surface.border, 'rgba(0, 0, 0, 0)',
+      `Light-theme workspace surface ${surface.className} must have a visible border.`);
+  }
+
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   assert.equal(await page.evaluate(() => localStorage.getItem('nabex:interfaceTheme')), 'light',
