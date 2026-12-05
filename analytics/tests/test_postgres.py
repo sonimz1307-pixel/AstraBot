@@ -42,7 +42,7 @@ class PostgresTests(unittest.TestCase):
                     (refund_id, payment_id, shop_account, shop_id, status, amount, currency,
                      provider_created_at)
                 VALUES ('refund-ci-1', 'payment-ci-1', 'new', '1485446', 'succeeded',
-                        25.00, 'RUB', '2026-12-05T10:00:00Z')
+                        25.00, 'RUB', '2026-01-01T10:00:00Z')
             """)
             c.execute("CREATE ROLE analytics_test_reader NOLOGIN; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_test_reader; GRANT SELECT ON ALL TABLES IN SCHEMA nabex_analytics TO analytics_test_reader")
     def reader(self):
