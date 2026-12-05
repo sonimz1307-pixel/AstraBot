@@ -5033,6 +5033,7 @@ class WorkspaceTopupCreatePayload(BaseModel):
     tokens: int = Field(..., ge=1, le=100000)
     return_url: Optional[str] = None
     payment_account: Optional[str] = Field(default=None, max_length=16)
+    idempotence_key: Optional[str] = Field(default=None, min_length=36, max_length=36)
 
 
 class WorkspaceSubscriptionCreatePayload(BaseModel):
@@ -5068,6 +5069,13 @@ async def workspace_topup_create(payload: WorkspaceTopupCreatePayload, user: Dic
     if not email:
         raise HTTPException(status_code=400, detail="Для оплаты картой или СБП сначала добавь email в профиле аккаунта.")
 
+    idempotence_key = str(payload.idempotence_key or uuid4()).strip()
+    if payload.idempotence_key and not re.fullmatch(
+        r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}",
+        idempotence_key,
+    ):
+        raise HTTPException(status_code=400, detail="Некорректный ключ повторной отправки платежа.")
+
     try:
         payment_id, confirmation_url = await create_yookassa_payment(
             payment_account=payload.payment_account,
@@ -5077,6 +5085,7 @@ async def workspace_topup_create(payload: WorkspaceTopupCreatePayload, user: Dic
             user_id=uid,
             tokens=int(pack["tokens"]),
             customer_email=email,
+            idempotence_key=idempotence_key,
             return_url=(str(payload.return_url or "").strip() or None),
         )
     except ValueError as e:
