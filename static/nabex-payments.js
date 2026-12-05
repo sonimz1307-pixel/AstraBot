@@ -52,7 +52,7 @@
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = method.label;
-        button.style.cssText = 'display:block;width:100%;margin:10px 0;padding:14px 12px;border:1px solid #64748b;border-radius:12px;background:#1e293b;color:#fff;font:inherit;cursor:pointer;';
+        button.style.cssText = 'display:block;box-sizing:border-box;width:100%;margin:10px 0;padding:14px 12px;border:1px solid #64748b;border-radius:12px;background:#1e293b;color:#fff;font:inherit;cursor:pointer;';
         if (method.id === data.default) button.style.borderColor = '#818cf8';
         button.addEventListener('click', () => finish(method.id));
         dialog.append(button);
@@ -60,7 +60,7 @@
       const cancel = document.createElement('button');
       cancel.type = 'button';
       cancel.textContent = 'Отмена';
-      cancel.style.cssText = 'display:block;width:100%;padding:10px;margin-top:8px;border:0;background:transparent;color:#cbd5e1;font:inherit;cursor:pointer;';
+      cancel.style.cssText = 'display:block;box-sizing:border-box;width:100%;padding:10px;margin-top:8px;border:0;background:transparent;color:#cbd5e1;font:inherit;cursor:pointer;';
       cancel.addEventListener('click', () => finish(null));
       dialog.append(cancel);
       dialog.addEventListener('cancel', event => { event.preventDefault(); finish(null); });
