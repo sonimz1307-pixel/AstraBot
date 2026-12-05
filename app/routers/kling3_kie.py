@@ -148,7 +148,7 @@ async def kling3_kie_create(body: Kling3KieCreateBody, user: Dict[str, Any] = De
     except Exception as exc:
         if tokens_required > 0:
             try:
-                add_tokens(body.telegram_user_id, tokens_required, reason="kling3_kie_refund", ref_id=request_id, meta={"error": str(exc)})
+                add_tokens(billing_user_id, tokens_required, reason="kling3_kie_refund", ref_id=request_id, meta={"error": str(exc)})
             except Exception:
                 pass
         raise HTTPException(status_code=500, detail=f"Internal error: {exc}")
