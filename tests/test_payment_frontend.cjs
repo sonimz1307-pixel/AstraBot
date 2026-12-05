@@ -19,7 +19,7 @@ function setup(fetch) {
   const state = { storage: new Map([['pending_topup', '10']]), clears: 0, bootClears: 0, saved: [] };
   const location = { href: 'https://example.invalid/account?auth=login&topup=10&ref=keep#workspace' };
   const context = {
-    Headers, URL, fetch, window: { location }, BOOT_QUERY: new URL(location.href).searchParams,
+    Headers, URL, fetch, crypto: { randomUUID: () => '123e4567-e89b-42d3-a456-426614174000' }, window: { location }, BOOT_QUERY: new URL(location.href).searchParams,
     history: { replaceState(_state, _title, value) { location.href = new URL(value, location.href).href; state.bootClears++; } },
     getApiBaseUrl: () => 'https://api.example.invalid', shouldUseLegacyMigrationAuth: () => false,
     isLegalConsentRequiredError: () => false, requireAuth: () => true,
@@ -27,8 +27,8 @@ function setup(fetch) {
     localStorage: { getItem: key => state.storage.has(key) ? state.storage.get(key) : null, setItem: (key, value) => state.storage.set(key, String(value)), removeItem: key => { state.storage.delete(key); if (key === 'pending_topup') state.clears++; } },
     safeStorageGet: (key, fallback) => state.storage.has(key) ? state.storage.get(key) : fallback,
     safeStorageRemove: key => { state.storage.delete(key); if (key === 'pending_topup') state.clears++; },
-    safeStorageSet: (...args) => state.saved.push(args), PENDING_YOOKASSA_PAYMENT_KEY: 'pending_payment',
-    runtime: { pendingTopupInFlight: false }, state: { authToken: 'offline', me: { id: 42 } }, toast() {},
+    safeJsonParse: (value, fallback) => { try { return JSON.parse(value); } catch { return fallback; } },\n    safeStorageSet: (key, value) => { state.saved.push([key, value]); state.storage.set(key, String(value)); return true; }, PENDING_YOOKASSA_PAYMENT_KEY: 'pending_payment',
+    runtime: { pendingTopupInFlight: false, topupCreationInFlight: false }, state: { authToken: 'offline', me: { id: 42 } }, toast() {},
   };
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(root, 'static/nabex-payments.js'), 'utf8'), context);
@@ -104,6 +104,26 @@ function setup(fetch) {
   assert.equal(concurrent.context.runtime.topupCreationInFlight, false);
   checks++;
 
+  let attempts = 0;
+  const retryRequests = [];
+  const retry = setup(async (url, options) => {
+    if (options.method === 'POST') {
+      attempts++;
+      retryRequests.push({ url, options });
+      if (attempts === 1) return response(503, { detail: 'Temporary provider failure' });
+      return response(200, { ok: true, payment_id: 'retry-payment', confirmation_url: 'https://checkout.example.invalid/retry' });
+    }
+    return response(200, { ok: true, methods: [{ id: 'new' }], default: 'new' });
+  });
+  await assert.rejects(() => retry.context.startWorkspaceTopup(10, { redirect: false }), error => error.status === 503);
+  const savedAttempt = JSON.parse(retry.state.storage.get('astrabot:pendingTopupIdempotency'));
+  assert.equal(savedAttempt.key, JSON.parse(retryRequests[0].options.body).idempotence_key);
+  const retryResult = await retry.context.startWorkspaceTopup(10, { redirect: false });
+  assert.equal(retryResult.payment_id, 'retry-payment');
+  assert.equal(JSON.parse(retryRequests[1].options.body).idempotence_key, savedAttempt.key);
+  assert.equal(retry.state.storage.has('astrabot:pendingTopupIdempotency'), false);
+  checks++;
+
   const selectedRequests = [];
   const newBackend = setup(async (url, options) => {
     selectedRequests.push({ url, options });
@@ -112,7 +132,7 @@ function setup(fetch) {
   });
   assert.equal(await newBackend.context.resumePendingTopup(), true);
   assert.equal(JSON.parse(selectedRequests[1].options.body).payment_account, 'new');
-  assert.deepEqual(newBackend.state.saved, [['pending_payment', 'new-payment']]);
+  assert.equal(newBackend.state.saved.find(([key]) => key === 'pending_payment')[1], 'new-payment');\n  const selectedBody = JSON.parse(selectedRequests[1].options.body);\n  assert.match(selectedBody.idempotence_key, /^[0-9a-f-]{36}$/i);
   checks++;
   assert.equal(fs.readFileSync(path.join(root, 'static/nabex-payments.js'), 'utf8'),
     fs.readFileSync(path.join(root, 'web_workspace_frontend/nabex-payments.js'), 'utf8'));
