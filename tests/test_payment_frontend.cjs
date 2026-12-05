@@ -23,7 +23,7 @@ function setup(fetch) {
     history: { replaceState(_state, _title, value) { location.href = new URL(value, location.href).href; state.bootClears++; } },
     getApiBaseUrl: () => 'https://api.example.invalid', shouldUseLegacyMigrationAuth: () => false,
     isLegalConsentRequiredError: () => false, requireAuth: () => true,
-    PENDING_TOPUP_KEY: 'pending_topup', PENDING_TOPUP_RETURN_KEY: 'pending_return',
+    PENDING_TOPUP_KEY: 'pending_topup', PENDING_TOPUP_RETURN_KEY: 'pending_return', PENDING_TOPUP_IDEMPOTENCY_KEY: 'astrabot:pendingTopupIdempotency',
     localStorage: { getItem: key => state.storage.has(key) ? state.storage.get(key) : null, setItem: (key, value) => state.storage.set(key, String(value)), removeItem: key => { state.storage.delete(key); if (key === 'pending_topup') state.clears++; } },
     safeStorageGet: (key, fallback) => state.storage.has(key) ? state.storage.get(key) : fallback,
     safeStorageRemove: key => { state.storage.delete(key); if (key === 'pending_topup') state.clears++; },
