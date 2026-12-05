@@ -49,7 +49,7 @@ try {
         if (!parent || parent.closest(ignored) || parent.closest('[contenteditable="true"]')) continue;
         const style = getComputedStyle(parent);
         if (style.display === 'none' || style.visibility === 'hidden' || parent.getClientRects().length === 0) continue;
-        const value = String(node.nodeValue || '').replace(/\\s+/g, ' ').trim();
+        const value = String(node.nodeValue || '').replace(/\s+/g, ' ').trim();
         if (!value || !/[А-Яа-яЁё]/.test(value)) continue;
         matches.push({
           text: value.slice(0, 180),
@@ -57,6 +57,22 @@ try {
           id: parent.id || '',
           className: typeof parent.className === 'string' ? parent.className.slice(0, 100) : '',
         });
+      }
+      for (const element of document.body.querySelectorAll('[placeholder], [aria-label], [title]')) {
+        if (element.closest(ignored)) continue;
+        const style = getComputedStyle(element);
+        if (style.display === 'none' || style.visibility === 'hidden' || element.getClientRects().length === 0) continue;
+        for (const attribute of ['placeholder', 'aria-label', 'title']) {
+          const value = String(element.getAttribute(attribute) || '').replace(/\s+/g, ' ').trim();
+          if (!value || !/[А-Яа-яЁё]/.test(value)) continue;
+          matches.push({
+            text: value.slice(0, 180),
+            attribute,
+            tag: element.tagName.toLowerCase(),
+            id: element.id || '',
+            className: typeof element.className === 'string' ? element.className.slice(0, 100) : '',
+          });
+        }
       }
       return [...new Map(matches.map((item) => [JSON.stringify(item), item])).values()];
     });
