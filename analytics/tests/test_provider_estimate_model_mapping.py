@@ -24,6 +24,7 @@ class ProviderEstimateModelMappingTests(unittest.TestCase):
         view = sql.split("CREATE VIEW nabex_analytics.daily_provider_estimates AS", 1)[1]
         view = view.split("REVOKE ALL", 1)[0]
         self.assertIn("provider_cost_usd", view)
+        self.assertIn(r"(\\.[0-9]{1,12})?", view)
         self.assertIn("estimated_provider_usd", view)
         self.assertIn("count(estimate) AS priced_entries", view)
 
