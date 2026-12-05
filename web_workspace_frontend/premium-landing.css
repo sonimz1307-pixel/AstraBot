@@ -1488,3 +1488,28 @@ body.workspace-view .profile-generation-statuses .status-dot {
 body.workspace-view .profile-generation-statuses .status-dot.is-completed { color: #43c99a; }
 body.workspace-view .profile-generation-statuses .status-dot.is-active { color: #8c9bff; }
 body.workspace-view .profile-generation-statuses .status-dot.is-failed { color: #f08b8b; }
+
+
+/* Keyboard and pointer feedback for the premium studio navigation. */
+body.workspace-view .nav-item {
+  transition: background-color .18s ease, border-color .18s ease, color .18s ease, transform .18s ease;
+}
+body.workspace-view .nav-item:focus-visible {
+  outline: 2px solid #a99aff;
+  outline-offset: 3px;
+  border-color: rgba(169,154,255,.58);
+  box-shadow: 0 0 0 4px rgba(169,154,255,.14);
+}
+body.workspace-view .nav-item[aria-current="page"] {
+  border-color: rgba(169,154,255,.34);
+}
+@media (hover: hover) and (pointer: fine) {
+  body.workspace-view .nav-item:not(.active):hover {
+    background: rgba(255,255,255,.055);
+    border-color: rgba(255,255,255,.13);
+    transform: translateX(2px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.workspace-view .nav-item { transition: none; }
+}
