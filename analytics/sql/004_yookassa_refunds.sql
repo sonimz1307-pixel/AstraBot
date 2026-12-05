@@ -88,7 +88,7 @@ BEGIN
         p_refund_id, p_payment_id, p_shop_account, p_shop_id, p_status, p_amount,
         p_currency, p_provider_created_at, p_provider_updated_at
     )
-    ON CONFLICT (shop_id, refund_id) DO NOTHING
+    ON CONFLICT ON CONSTRAINT yookassa_refunds_shop_refund_unique DO NOTHING
     RETURNING true INTO inserted_row;
 
     IF coalesce(inserted_row, false) THEN
