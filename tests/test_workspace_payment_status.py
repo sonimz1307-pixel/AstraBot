@@ -1,11 +1,33 @@
 """Read-only workspace payment status and explicit reconciliation route checks."""
 import ast
 import asyncio
+import sys
+import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import workspace_payment_status as status_service
+# Keep this suite offline and independent of optional production integrations.
+billing_db_stub = types.ModuleType("billing_db")
+billing_db_stub.resolve_billing_user_id = lambda user_id: int(user_id or 0)
+accounts_stub = types.ModuleType("yookassa_accounts")
+accounts_stub.intent_account = lambda intent: str((intent.get("metadata") or {}).get("yookassa_account") or "legacy")
+flow_stub = types.ModuleType("yookassa_flow")
+
+async def _unused_provider_fetch(*args, **kwargs):
+    raise AssertionError("Provider network access must be mocked in this test")
+
+flow_stub.fetch_yookassa_payment = _unused_provider_fetch
+store_stub = types.ModuleType("yookassa_store")
+store_stub.get_yookassa_payment_intent = lambda payment_id: None
+
+with patch.dict(sys.modules, {
+    "billing_db": billing_db_stub,
+    "yookassa_accounts": accounts_stub,
+    "yookassa_flow": flow_stub,
+    "yookassa_store": store_stub,
+}):
+    import workspace_payment_status as status_service
 
 
 class WorkspacePaymentStatusTests(unittest.IsolatedAsyncioTestCase):
