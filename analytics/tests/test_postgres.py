@@ -70,7 +70,7 @@ class PostgresTests(unittest.TestCase):
             row=c.execute("""
                 SELECT * FROM public.nabex_upsert_yookassa_refund(
                     'refund-ci-1','payment-ci-1','new','1485446','pending',
-                    25.00,'RUB',NULL,NULL
+                    25.00,100.00,'RUB',NULL,NULL
                 )
             """).fetchone()
         self.assertEqual(row[0],"refund-ci-1")
@@ -84,7 +84,7 @@ class PostgresTests(unittest.TestCase):
                 c.execute("""
                     SELECT * FROM public.nabex_upsert_yookassa_refund(
                         'refund-ci-1','payment-ci-1','new','1485446','succeeded',
-                        26.00,'RUB',NULL,NULL
+                        26.00,100.00,'RUB',NULL,NULL
                     )
                 """)
     def test_cost(self):
