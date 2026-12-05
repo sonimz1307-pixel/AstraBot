@@ -395,6 +395,7 @@ async def reconcile_yookassa_refund(
         shop_id=shop.shop_id,
         status=status,
         amount=format(amount, ".2f"),
+        payment_amount=str(refund.get("_originating_payment_amount") or ""),
         currency=currency,
         provider_created_at=refund.get("created_at"),
         provider_updated_at=refund.get("updated_at"),
