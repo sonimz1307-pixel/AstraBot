@@ -12376,6 +12376,21 @@ function restoreRenderSnapshot(snapshot) {
 }
 
 const NABEX_EN_TEXT = {
+  "Как сейчас устроено": "How it works today",
+  "Wallet уже читается через серверную сессию пользователя. Дальше сюда можно перенести пакеты, YooKassa / Stars, историю hold/refund и детализацию затрат по моделям.": "The wallet balance is currently read through the user's server session. Token packages, YooKassa / Stars top-ups, hold/refund history, and model-level cost details can be added here later.",
+  "Подготовленная архитектура": "Prepared architecture",
+  "UI уже имеет отдельный billing-раздел. Когда будут web-роуты для платежей и истории транзакций, сюда просто подставится серверный data layer.": "The UI has a dedicated billing view prepared. Once payment and transaction-history web routes are available, a server-side data layer can be connected here.",
+  "Рекомендация": "Recommendation",
+  "Держи пополнение и биллинг как отдельный поток, но не разрывай его с генерациями: стоимость всегда должна считаться и показываться в правом inspector перед запуском.": "Keep top-ups and billing as a separate flow, but connect them to generation: show the calculated cost in the right-hand inspector before each run.",
+  "Billing controls": "Billing controls",
+  "Баланс уже можно читать. Для продакшена сюда добавятся пакеты токенов, история hold/refund, пополнение и тарифные планы.": "The balance can already be read. Token packages, hold/refund history, top-ups, and pricing plans will be added here for production.",
+  "Обновить баланс": "Refresh balance",
+  "текущий баланс": "Current balance",
+  "Операция с балансом": "Balance transaction",
+  "Пополнение через ЮKassa": "YooKassa top-up",
+  "Пополнение через Telegram Stars": "Telegram Stars top-up",
+  "Возврат": "Refund",
+  "Возврат • Генерация Kling": "Refund • Kling generation",
   "Партнёрская программа": "Partner program",
   "Войди в аккаунт, чтобы получить реферальную ссылку, видеть рефералов, начисления и заявки на вывод.": "Sign in to get your referral link and view referrals, commissions, and payout requests.",
   "Ссылки для сайта и Telegram-бота находятся в центральном блоке. Здесь только краткий баланс.": "Your website and Telegram bot links are in the main panel. This panel shows a balance summary.",
