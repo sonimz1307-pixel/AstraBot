@@ -35,6 +35,11 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertIn("recorded_rub", html)
         self.assertIn("estimated_provider_usd", html)
 
+    def test_provider_costs_are_displayed_in_usd(self):
+        html = Path("admin_analytics.html").read_text(encoding="utf-8")
+        self.assertIn("currency:'USD'", html)
+        self.assertIn("Оценка расходов провайдеров, USD", html)
+
     def test_page_uses_only_get_for_financial_api(self):
         html = Path("admin_analytics.html").read_text(encoding="utf-8")
         self.assertIn("method:'GET'", html)
