@@ -24,6 +24,8 @@ try {
   await page.locator('.language-switcher:visible').first().locator('.ab-select-option[data-value="en"]').click();
   await page.waitForFunction(() => document.documentElement.lang === 'en'
     && localStorage.getItem('nabex:interfaceLanguage') === 'en');
+  await page.locator('[data-action="open-workspace"]').first().click();
+  await page.locator('#studioNav').waitFor({ state: 'visible' });
 
   for (const studio of studios) {
     const navItem = page.locator(`#studioNav [data-action="switch-studio"][data-studio="${studio}"]`);
