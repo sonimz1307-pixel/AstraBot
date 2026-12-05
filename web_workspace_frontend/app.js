@@ -21,6 +21,7 @@ const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
 const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
 const PENDING_TOPUP_RETURN_KEY = 'astrabot:pendingTopupReturnUrl';
 const PENDING_YOOKASSA_PAYMENT_KEY = 'astrabot:pendingYookassaPaymentId';
+const PENDING_TOPUP_IDEMPOTENCY_KEY = 'astrabot:pendingTopupIdempotency';
 const SITE_BUILDER_BRIEF_SAMPLE_URL = 'https://storage.yandexcloud.net/astrabot-media-andre/brief.txt?response-content-disposition=attachment%3B%20filename%3Dbrief.txt&response-content-type=application%2Foctet-stream';
 
 const CHAT_WELCOME_TEXT = 'Новый диалог открыт. Выбери модель, задай вопрос или прикрепи файл.';
@@ -1958,6 +1959,18 @@ async function startWorkspaceTopup(tokens, options = {}) {
       );
       if (paymentAccount === null) return null;
     }
+    const previousAttempt = safeJsonParse(safeStorageGet(PENDING_TOPUP_IDEMPOTENCY_KEY, ''), null);
+    const sameAttempt = previousAttempt
+      && Number(previousAttempt.tokens) === numericTokens
+      && String(previousAttempt.payment_account || '') === String(paymentAccount || '')
+      && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(previousAttempt.key || ''));
+    const idempotenceKey = sameAttempt ? previousAttempt.key : crypto.randomUUID();
+    const savedAttempt = safeStorageSet(PENDING_TOPUP_IDEMPOTENCY_KEY, JSON.stringify({
+      key: idempotenceKey,
+      tokens: numericTokens,
+      payment_account: paymentAccount || null,
+    }));
+    if (!savedAttempt) throw new Error('Не удалось безопасно сохранить попытку оплаты. Разреши локальное хранилище и повтори попытку.');
     const res = await apiFetch('/api/workspace/topup/create', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1965,13 +1978,17 @@ async function startWorkspaceTopup(tokens, options = {}) {
         tokens: numericTokens,
         return_url: returnUrl,
         payment_account: paymentAccount || null,
+        idempotence_key: idempotenceKey,
       }),
     });
     const data = await res.json();
     if (!data || data.ok !== true || !data.payment_id || !data.confirmation_url) {
       throw new Error('Платёжный сервис вернул неполные данные. Попробуйте ещё раз.');
     }
-    safeStorageSet(PENDING_YOOKASSA_PAYMENT_KEY, String(data.payment_id));
+    if (!safeStorageSet(PENDING_YOOKASSA_PAYMENT_KEY, String(data.payment_id))) {
+      throw new Error('Платёж создан, но не удалось сохранить его номер. Не начинай новую оплату; обнови страницу и проверь статус.');
+    }
+    safeStorageRemove(PENDING_TOPUP_IDEMPOTENCY_KEY);
     clearPendingTopup();
     clearBootAuthParams();
     if (options.redirect !== false) window.location.href = data.confirmation_url;
