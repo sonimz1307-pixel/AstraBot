@@ -12943,6 +12943,7 @@ async function restorePendingVoiceRun() {
 }
 
 async function init() {
+  applyProfilePreferences();
   normalizeMobileStartupView();
   initMobileSplash();
   if (BOOT_QUERY.get('auth') === 'login' && !state.authToken) {
