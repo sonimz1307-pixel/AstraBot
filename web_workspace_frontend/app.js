@@ -2082,7 +2082,8 @@ async function resumePendingTopup() {
     }
     return true;
   } catch (e) {
-    clearPendingTopup();
+    // Keep the selected pack and persisted idempotency key so a retry after
+    // a transient network/provider failure reuses the same checkout attempt.
     clearBootAuthParams();
     toast('error', 'Не удалось создать оплату', String(e.message || e));
     return false;
