@@ -26,6 +26,7 @@ def read_financial_metrics(connection, metric, start, end):
     from datetime import date, timedelta
     queries = {
         "payment_reconciliation": "SELECT * FROM nabex_analytics.daily_payment_reconciliation WHERE day_msk >= %s AND day_msk < %s ORDER BY day_msk",
+        "cash_refunds": "SELECT * FROM nabex_analytics.daily_cash_refunds WHERE day_msk >= %s AND day_msk < %s ORDER BY day_msk, shop_account",
         "token_refunds": "SELECT * FROM nabex_analytics.daily_token_refunds WHERE day_msk >= %s AND day_msk < %s ORDER BY day_msk",
         "provider_estimates": "SELECT * FROM nabex_analytics.daily_provider_estimates WHERE day_msk >= %s AND day_msk < %s ORDER BY day_msk, model",
         "revenue": "SELECT * FROM nabex_analytics.daily_revenue WHERE day_msk >= %s AND day_msk < %s ORDER BY day_msk, reason",
