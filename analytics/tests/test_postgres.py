@@ -58,6 +58,13 @@ class PostgresTests(unittest.TestCase):
         row=self.metric("payment_reconciliation")
         self.assertEqual(row["duplicate_rows"],1)
         self.assertEqual(row["deduplicated_recorded_rub"],60)
+
+    def test_revenue_deduplicates_duplicate_payment_ledger_rows(self):
+        from decimal import Decimal
+        row = self.metric("revenue")
+        self.assertEqual(row["ledger_entries"], 1)
+        self.assertEqual(row["recorded_rub"], Decimal("60"))
+        self.assertEqual(row["unknown_amount_entries"], 0)
     def test_refunds(self):
         self.assertEqual(self.metric("token_refunds")["refunded_tokens"],2)
     def test_cash_refunds(self):
