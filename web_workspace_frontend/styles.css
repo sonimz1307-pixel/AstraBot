@@ -6028,3 +6028,35 @@ html[data-theme="light"] .theme-choice-button.is-active {
   .theme-toggle-label { display: none; }
   .profile-theme-setting { min-width: 0; width: 100%; }
 }
+
+
+/* Light theme: replace dark translucent surfaces in secondary workspace panels. */
+html[data-theme="light"] .voice-result-card,
+html[data-theme="light"] .video-editor-subcard,
+html[data-theme="light"] .history-library-panel,
+html[data-theme="light"] .chat-file-card,
+html[data-theme="light"] .chat-file-card-body {
+  color: var(--text);
+  background: rgba(255,255,255,.94);
+  border-color: rgba(34,48,78,.14);
+  box-shadow: 0 8px 24px rgba(35,48,80,.06);
+}
+
+html[data-theme="light"] .toggle-panel {
+  color: var(--text);
+  border-color: rgba(34,48,78,.14);
+  background: linear-gradient(135deg, rgba(255,255,255,.96), rgba(124,92,255,.055));
+}
+
+html[data-theme="light"] .toggle-panel-copy,
+html[data-theme="light"] .toggle-panel-title-row,
+html[data-theme="light"] .chat-file-card-name {
+  color: var(--text);
+}
+
+html[data-theme="light"] .chat-file-card-meta,
+html[data-theme="light"] .video-editor-status,
+html[data-theme="light"] .video-editor-footer,
+html[data-theme="light"] .workspace-prompt-help {
+  color: var(--muted);
+}
