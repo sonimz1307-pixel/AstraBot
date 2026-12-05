@@ -89,6 +89,8 @@ async def fetch_yookassa_refund(refund_id: str, *, account: str = "legacy") -> D
         if str(payment.get("id") or "").strip() != payment_id:
             raise RuntimeError("YooKassa originating payment id mismatch")
         validate_provider_shop(payment, shop)
+        if payment.get("paid") is not True or str(payment.get("status") or "").strip().lower() != "succeeded":
+            raise RuntimeError("YooKassa originating payment is not captured")
         return payload
 
 
