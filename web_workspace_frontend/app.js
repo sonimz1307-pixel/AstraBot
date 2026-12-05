@@ -4709,6 +4709,9 @@ function renderWorkspace() {
   }
   sanitizeLegacySidebarBalanceCard();
   sanitizeLegacySiteCreatorLayout();
+  if (state.studio === 'billing' && state.authToken && state.me && !state.balanceHistory.loaded && !state.balanceHistory.loading) {
+    loadBalanceHistory({ silent: true, renderNow: true }).catch(() => {});
+  }
   attachImageCompareInteractions();
   initShowcaseMedia();
   initSwitchxMaskEditor().catch(() => {});
@@ -7395,34 +7398,37 @@ function renderHistoryInspector() {
 }
 
 function renderBillingWorkspace() {
-  const runs = state.recentRuns.length;
-  const liveCount = state.bootstrap.liveIntegrations.length;
+  const allItems = Array.isArray(state.balanceHistory.items) ? state.balanceHistory.items : [];
+  const items = balanceHistoryFilteredItems();
+  const incomeCount = allItems.filter((item) => Number(item?.delta_tokens || 0) > 0).length;
+  const expenseCount = allItems.filter((item) => Number(item?.delta_tokens || 0) < 0).length;
+  const refundCount = allItems.filter((item) => /refund|rollback/i.test(String(item?.reason || ''))).length;
+  const historyRows = items.length ? items.map((item) => {
+    const delta = Number(item?.delta_tokens || 0);
+    const date = item?.created_at ? formatDate(item.created_at) : '—';
+    return `<div class="table-row billing-history-row"><span class="muted">${escapeHtml(date)}</span><span>${escapeHtml(balanceHistoryReasonLabel(item))}</span><strong class="${delta > 0 ? 'text-success' : delta < 0 ? 'text-danger' : ''}">${delta > 0 ? '+' : ''}${escapeHtml(String(delta))} ток.</strong></div>`;
+  }).join('') : `<div class="empty-state">${state.balanceHistory.loading ? 'Загружаю историю операций…' : 'Операций пока нет.'}</div>`;
+  const filterButton = (filter, label) => `<button class="btn ${state.balanceHistory.filter === filter ? 'primary' : 'ghost'} small" data-action="balance-history-filter" data-filter="${filter}">${label}</button>`;
+  const errorBlock = state.balanceHistory.lastError ? `<div class="help-text" role="alert">${escapeHtml(state.balanceHistory.lastError)}</div>` : '';
   return `
-    <div class="workspace-grid">
-      <div class="workspace-main scroll">
-        <div class="metrics">
-          <div class="metric"><strong>${state.balance == null ? '—' : state.balance}</strong><span>текущий баланс</span></div>
-          <div class="metric"><strong>${runs}</strong><span>локальных запусков</span></div>
-          <div class="metric"><strong>${liveCount}</strong><span>live интеграций</span></div>
-        </div>
-        <div class="upload-grid two" style="margin-top:16px;">
-          <div class="billing-card">
-            <h4>Как сейчас устроено</h4>
-            <small>Баланс и история операций уже доступны через авторизованные серверные API. В этом экране пока не подключены пакеты пополнения, платёжный сценарий и фильтры операций.</small>
-          </div>
-          <div class="billing-card">
-            <h4>Подготовленная архитектура</h4>
-            <small>Серверные маршруты для баланса, истории операций и создания пополнения уже существуют. Следующий шаг — безопасно связать их с клиентским экраном.</small>
-          </div>
-        </div>
+    <div class="workspace-grid single"><div class="workspace-main scroll">
+      <div class="metrics">
+        <div class="metric"><strong>${state.balance == null ? '—' : escapeHtml(String(state.balance))}</strong><span>текущий баланс</span></div>
+        <div class="metric"><strong>${incomeCount}</strong><span>зачисления</span></div>
+        <div class="metric"><strong>${expenseCount}</strong><span>списания</span></div>
+        <div class="metric"><strong>${refundCount}</strong><span>возвраты</span></div>
       </div>
-      <div class="workspace-side scroll">
-        <div class="result-card">
-          <h4>Рекомендация</h4>
-          <small>Держи пополнение и биллинг как отдельный поток, но не разрывай его с генерациями: стоимость всегда должна считаться и показываться в правом inspector перед запуском.</small>
+      <div class="profile-card" style="margin-top:16px;">
+        <div class="section-title">История операций</div>
+        <div class="actions compact-gap balance-history-filters" style="margin:12px 0;flex-wrap:wrap;">
+          ${filterButton('all', 'Все')}${filterButton('income', 'Зачисления')}${filterButton('expense', 'Списания')}${filterButton('refund', 'Возвраты')}
+          <button class="btn ghost small" data-action="refresh-billing-history">${state.balanceHistory.loading ? 'Обновление…' : 'Обновить'}</button>
         </div>
+        ${errorBlock}
+        <div class="tableish billing-history-list">${historyRows}</div>
+        <div class="help-text" style="margin-top:10px;">Показаны последние ${allItems.length} операций из серверного журнала баланса.</div>
       </div>
-    </div>
+    </div></div>
   `;
 }
 
@@ -8497,6 +8503,8 @@ function balanceHistoryFilteredItems() {
       return items.filter((item) => Number(item?.delta_tokens || 0) > 0);
     case 'expense':
       return items.filter((item) => Number(item?.delta_tokens || 0) < 0);
+    case 'refund':
+      return items.filter((item) => /refund|rollback/i.test(String(item?.reason || '')));
     default:
       return items;
   }
@@ -9038,6 +9046,7 @@ async function loadBalanceHistory(options = {}) {
     if (typeof data.balance_tokens !== 'undefined') state.balance = Number(data.balance_tokens || 0);
     refreshBalanceUi();
     if (state.studio === 'profile') renderInspector();
+    if (state.studio === 'billing') renderWorkspace();
     return true;
   } catch (e) {
     state.balanceHistory.items = [];
@@ -9045,10 +9054,12 @@ async function loadBalanceHistory(options = {}) {
     state.balanceHistory.lastError = String(e.message || e);
     if (!silent) toast('error', 'Не удалось получить историю баланса', state.balanceHistory.lastError);
     if (state.studio === 'profile') renderInspector();
+    if (state.studio === 'billing') renderWorkspace();
     return false;
   } finally {
     state.balanceHistory.loading = false;
     if (renderNow && state.studio === 'profile') renderInspector();
+    if (renderNow && state.studio === 'billing') renderWorkspace();
   }
 }
 
@@ -12232,6 +12243,7 @@ function handleAction(action, dataset = {}) {
       renderInspector();
       break;
     case 'refresh-balance-history':
+    case 'refresh-billing-history':
       loadBalanceHistory({ silent: false, force: true, renderNow: true }).catch(() => {});
       break;
     case 'refresh-profile-generations':
@@ -12376,6 +12388,17 @@ function restoreRenderSnapshot(snapshot) {
 }
 
 const NABEX_EN_TEXT = {
+  "зачисления": "Credits",
+  "списания": "Debits",
+  "возвраты": "Refunds",
+  "История операций": "Transaction history",
+  "Все": "All",
+  "Операций пока нет.": "No transactions yet.",
+  "Загружаю историю операций…": "Loading transaction history…",
+  "Обновление…": "Refreshing…",
+  "Обновить": "Refresh",
+  "Показаны последние": "Showing the latest",
+
   "Баланс и история операций уже доступны через авторизованные серверные API. В этом экране пока не подключены пакеты пополнения, платёжный сценарий и фильтры операций.": "The balance and transaction history are already available through authenticated server APIs. Top-up packages, the payment flow, and transaction filters are not yet connected to this screen.",
   "Серверные маршруты для баланса, истории операций и создания пополнения уже существуют. Следующий шаг — безопасно связать их с клиентским экраном.": "Server routes for the balance, transaction history, and top-up creation already exist. The next step is to connect them safely to the client screen.",
   "Баланс и история доступны через серверную сессию. Подключение пополнения и отображение платежных статусов пока не реализованы в этом экране.": "The balance and history are available through the server session. Top-up integration and payment-status display are not yet implemented in this screen.",
