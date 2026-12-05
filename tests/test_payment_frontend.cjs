@@ -27,7 +27,8 @@ function setup(fetch) {
     localStorage: { getItem: key => state.storage.has(key) ? state.storage.get(key) : null, setItem: (key, value) => state.storage.set(key, String(value)), removeItem: key => { state.storage.delete(key); if (key === 'pending_topup') state.clears++; } },
     safeStorageGet: (key, fallback) => state.storage.has(key) ? state.storage.get(key) : fallback,
     safeStorageRemove: key => { state.storage.delete(key); if (key === 'pending_topup') state.clears++; },
-    safeJsonParse: (value, fallback) => { try { return JSON.parse(value); } catch { return fallback; } },\n    safeStorageSet: (key, value) => { state.saved.push([key, value]); state.storage.set(key, String(value)); return true; }, PENDING_YOOKASSA_PAYMENT_KEY: 'pending_payment',
+    safeJsonParse: (value, fallback) => { try { return JSON.parse(value); } catch { return fallback; } },
+    safeStorageSet: (key, value) => { state.saved.push([key, value]); state.storage.set(key, String(value)); return true; }, PENDING_YOOKASSA_PAYMENT_KEY: 'pending_payment',
     runtime: { pendingTopupInFlight: false, topupCreationInFlight: false }, state: { authToken: 'offline', me: { id: 42 } }, toast() {},
   };
   vm.createContext(context);
