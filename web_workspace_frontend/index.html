@@ -45,6 +45,13 @@
     </div>
     <div class="site-topbar__actions">
       <a href="#showcaseStudios" class="btn ghost">Студии</a>
+      <label class="language-switcher" aria-label="Interface language">
+        <span aria-hidden="true">◎</span>
+        <select class="global-language-select" aria-label="Язык интерфейса">
+          <option value="ru">RU</option>
+          <option value="en">EN</option>
+        </select>
+      </label>
       <button class="btn primary" data-action="open-workspace" data-studio="video">Открыть workspace</button>
     </div>
   </header>
@@ -390,7 +397,15 @@
             <strong id="mobileStudioTitle">Nabex</strong>
             <span id="mobileStudioSubtitle">Workspace</span>
           </div>
-          <button id="mobileTopBalance" class="mobile-balance-pill" type="button" data-action="mobile-auth-entry" aria-label="Баланс">Войти</button>
+          <div class="mobile-appbar__tools">
+            <label class="language-switcher language-switcher--mobile" aria-label="Interface language">
+              <select class="global-language-select" aria-label="Язык интерфейса">
+                <option value="ru">RU</option>
+                <option value="en">EN</option>
+              </select>
+            </label>
+            <button id="mobileTopBalance" class="mobile-balance-pill" type="button" data-action="mobile-auth-entry" aria-label="Баланс">Войти</button>
+          </div>
         </header>
 
         <div id="mobileNavBackdrop" class="mobile-overlay-backdrop" data-action="mobile-close-overlays"></div>
@@ -434,6 +449,13 @@
           <p>Не нужно разбираться в десятках сервисов — в Nabex уже собраны инструменты для фото, видео, музыки и контента в одном месте. Реферальная система до 30% вывод на карты РФ</p>
         </div>
         <div class="workspace-portal-actions">
+          <label class="language-switcher" aria-label="Interface language">
+            <span aria-hidden="true">◎</span>
+            <select class="global-language-select" aria-label="Язык интерфейса">
+              <option value="ru">RU</option>
+              <option value="en">EN</option>
+            </select>
+          </label>
           <button class="btn ghost" data-action="show-showcase">Вернуться к витрине</button>
           <a class="btn outline" href="./tariffs.html">Тарифы</a>
           <button class="btn primary" type="button" data-action="login-placeholder">Войти</button>
