@@ -88,6 +88,19 @@ BEGIN
     -- aggregate cap safe even when different refund IDs arrive concurrently.
     PERFORM pg_advisory_xact_lock(hashtextextended(p_shop_id || ':' || p_payment_id, 0));
 
+    -- Every refund for one payment must agree on the original amount and
+    -- currency; otherwise a conflicting payload could raise the cap.
+    IF EXISTS (
+        SELECT 1
+          FROM public.yookassa_refunds r
+         WHERE r.shop_id = p_shop_id
+           AND r.payment_id = p_payment_id
+           AND (r.payment_amount <> p_payment_amount OR r.currency <> p_currency
+                OR r.shop_account <> p_shop_account)
+    ) THEN
+        RAISE EXCEPTION 'conflicting YooKassa originating payment details';
+    END IF;
+
     -- Only succeeded refunds consume the original payment amount. Exclude
     -- this refund ID so retries/upserts do not count the same refund twice.
     IF p_status = 'succeeded' AND (
