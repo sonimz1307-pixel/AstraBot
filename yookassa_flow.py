@@ -49,6 +49,33 @@ async def fetch_yookassa_payment(payment_id: str, *, account: str = "legacy") ->
         return j
 
 
+async def fetch_yookassa_refund(refund_id: str, *, account: str = "legacy") -> Dict[str, Any]:
+    """Fetch a refund directly from YooKassa using the originating shop credentials."""
+    shop = get_shop(account)
+    shop.require_credentials()
+    rid = str(refund_id or "").strip()
+    if not rid:
+        raise ValueError("refund_id is required")
+
+    headers = {"Authorization": _basic_auth_header(shop.shop_id, shop.secret_key)}
+    async with httpx.AsyncClient(timeout=20) as client:
+        response = await client.get(f"{YOOKASSA_API_BASE}/refunds/{rid}", headers=headers)
+        try:
+            payload = response.json()
+        except Exception:
+            payload = {}
+        if response.status_code >= 300:
+            raise RuntimeError(f"YooKassa fetch refund failed: {response.status_code} {str(payload)[:300]}")
+        if not isinstance(payload, dict):
+            raise RuntimeError("YooKassa fetch refund: bad JSON")
+        validate_provider_shop(payload, shop)
+        if str(payload.get("id") or "").strip() != rid:
+            raise RuntimeError("YooKassa refund id mismatch")
+        if not str(payload.get("payment_id") or "").strip():
+            raise RuntimeError("YooKassa refund has no payment_id")
+        return payload
+
+
 async def create_yookassa_payment(
     *,
     amount_rub: int,
