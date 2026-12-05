@@ -42,3 +42,31 @@ def statement(*, receipts, cash_refunds, payment_fees, provider_costs,
         "cash_margin_pct": profit / net * 100 if profit is not None and net > 0 else None,
         "missing": missing,
     }
+
+
+def statement_with_provider_entries(*, receipts, cash_refunds, payment_fees,
+                                    provider_cost_entries, operating_expenses, taxes):
+    """Build a RUB cash statement from individually evidenced provider costs.
+
+    None means the provider-cost source was not supplied; an empty list means
+    the source was checked and confirmed to contain no entries.
+    """
+    from analytics.fx import sum_provider_costs_rub
+
+    reconciliation = (
+        None if provider_cost_entries is None
+        else sum_provider_costs_rub(provider_cost_entries)
+    )
+    provider_costs = (
+        None if reconciliation is None else reconciliation["total_rub"]
+    )
+    result = statement(
+        receipts=receipts,
+        cash_refunds=cash_refunds,
+        payment_fees=payment_fees,
+        provider_costs=provider_costs,
+        operating_expenses=operating_expenses,
+        taxes=taxes,
+    )
+    result["provider_cost_reconciliation"] = reconciliation
+    return result
