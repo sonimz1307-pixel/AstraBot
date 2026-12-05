@@ -485,3 +485,12 @@ test('profile preferences save action is localized in both interface languages',
   assert.match(app, /notify_generation: state\.profilePreferences\.notify_generation/);
   assert.match(app, /product_updates: state\.profilePreferences\.product_updates/);
 });
+
+
+test('profile overview presents an accessible account identity card in both languages', () => {
+  assert.match(app, /class="profile-identity"/);
+  assert.match(app, /class="profile-identity-avatar"/);
+  assert.match(app, /isEnglishInterface\(\) \? 'NABEX ACCOUNT' : 'ЛИЧНЫЙ КАБИНЕТ NABEX'/);
+  assert.match(workspaceCss, /profile-identity-avatar/);
+  assert.match(workspaceCss, /overflow-wrap:\s*anywhere/);
+});
