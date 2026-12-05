@@ -1730,6 +1730,15 @@ async def webapp_prompts_admin():
         return f.read()
 
 
+@app.get("/admin/analytics.html", response_class=HTMLResponse)
+async def admin_analytics_page():
+    with open(os.path.join(BASE_DIR, "admin_analytics.html"), "r", encoding="utf-8") as f:
+        return HTMLResponse(
+            content=f.read(),
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+        )
+
+
 @app.get("/webapp/account", response_class=HTMLResponse)
 async def webapp_account():
     with open(os.path.join(BASE_DIR, "webapp_account.html"), "r", encoding="utf-8") as f:
