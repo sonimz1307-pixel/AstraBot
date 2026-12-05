@@ -490,6 +490,7 @@ from yookassa_flow import create_yookassa_payment
 from yookassa_accounts import payment_methods
 from fastapi.responses import JSONResponse
 from yookassa_recovery import reconcile_yookassa_payment
+from workspace_payment_status import read_workspace_payment_status
 from app.services.partner_program import apply_topup_event
 from app.services.legnext_midjourney import (
     MIDJOURNEY_ALLOWED_ASPECT_RATIOS,
@@ -5101,6 +5102,30 @@ async def workspace_yookassa_payment_status(
     payment_id: str,
     user: Dict[str, Any] = Depends(get_current_workspace_user),
 ) -> Dict[str, Any]:
+    """Read-only payment status. Never reconciles or writes financial state."""
+    account = ensure_workspace_account_from_claims(user)
+    uid = int(account.get("id") or user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
+    if uid <= 0:
+        raise HTTPException(status_code=400, detail="Не удалось определить пользователя.")
+    try:
+        result = await read_workspace_payment_status(payment_id, expected_user_id=uid)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Платёж принадлежит другому аккаунту.")
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Платёж не найден.")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Не удалось прочитать статус оплаты: {exc}")
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/payment/reconcile/{payment_id}")
+async def workspace_yookassa_payment_reconcile(
+    payment_id: str,
+    user: Dict[str, Any] = Depends(get_current_workspace_user),
+) -> Dict[str, Any]:
+    """Explicit authenticated recovery path; reconciliation may apply financial writes."""
     account = ensure_workspace_account_from_claims(user)
     uid = int(account.get("id") or user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
     if uid <= 0:
@@ -5109,14 +5134,11 @@ async def workspace_yookassa_payment_status(
     if not pid:
         raise HTTPException(status_code=400, detail="payment_id обязателен")
     try:
-        result = await reconcile_yookassa_payment(pid, expected_user_id=uid, source="workspace_client_status")
+        result = await reconcile_yookassa_payment(pid, expected_user_id=uid, source="workspace_explicit_reconcile")
     except PermissionError:
         raise HTTPException(status_code=403, detail="Платёж принадлежит другому аккаунту.")
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Не удалось проверить оплату: {exc}")
-    # The workspace client can be the first recovery path when the provider
-    # webhook was lost. Financial credit is already committed by reconcile();
-    # partner commission is a separate idempotent RPC, so complete it here too.
+        raise HTTPException(status_code=503, detail=f"Не удалось восстановить платёж: {exc}")
     if str(result.get("status") or "").strip().lower() == "applied":
         try:
             await asyncio.to_thread(
@@ -5127,7 +5149,7 @@ async def workspace_yookassa_payment_status(
                 purchased_tokens=int(result.get("tokens") or 0),
                 payment_provider="yookassa",
                 meta={
-                    "event": "workspace_client_status",
+                    "event": "workspace_explicit_reconcile",
                     "status": "succeeded",
                     "payment_type": str(result.get("payment_type") or "topup"),
                 },
@@ -5137,7 +5159,6 @@ async def workspace_yookassa_payment_status(
                 print(f"[yookassa] workspace partner reconcile failed payment_id={pid}: {exc}", flush=True)
             except Exception:
                 pass
-
     try:
         result["balance_tokens"] = int((await asyncio.to_thread(get_balance, uid)) or result.get("balance_tokens") or 0)
     except Exception:
