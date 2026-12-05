@@ -88,6 +88,19 @@ BEGIN
     -- aggregate cap safe even when different refund IDs arrive concurrently.
     PERFORM pg_advisory_xact_lock(hashtextextended(p_shop_id || ':' || p_payment_id, 0));
 
+    -- Only succeeded refunds consume the original payment amount. Exclude
+    -- this refund ID so retries/upserts do not count the same refund twice.
+    IF p_status = 'succeeded' AND (
+        SELECT coalesce(sum(r.amount), 0) + p_amount
+          FROM public.yookassa_refunds r
+         WHERE r.shop_id = p_shop_id
+           AND r.payment_id = p_payment_id
+           AND r.status = 'succeeded'
+           AND r.refund_id <> p_refund_id
+    ) > p_payment_amount THEN
+        RAISE EXCEPTION 'YooKassa refunds exceed original payment amount';
+    END IF;
+
     INSERT INTO public.yookassa_refunds (
         refund_id, payment_id, shop_account, shop_id, status, amount, payment_amount,
         currency, provider_created_at, provider_updated_at
@@ -114,19 +127,6 @@ BEGIN
        OR existing.payment_amount <> p_payment_amount
        OR existing.currency <> p_currency THEN
         RAISE EXCEPTION 'conflicting YooKassa refund identity or amount';
-    END IF;
-
-    -- Only succeeded refunds consume the original payment amount. Exclude
-    -- this refund ID so retries/upserts do not count the same refund twice.
-    IF p_status = 'succeeded' AND (
-        SELECT coalesce(sum(r.amount), 0) + p_amount
-          FROM public.yookassa_refunds r
-         WHERE r.shop_id = p_shop_id
-           AND r.payment_id = p_payment_id
-           AND r.status = 'succeeded'
-           AND r.refund_id <> p_refund_id
-    ) > p_payment_amount THEN
-        RAISE EXCEPTION 'YooKassa refunds exceed original payment amount';
     END IF;
 
     -- Do not downgrade a completed refund if an older webhook arrives later.
