@@ -47,6 +47,30 @@ try {
       await page.waitForTimeout(120);
       await page.locator(mobile ? '#workspaceSection' : '#showcaseView').waitFor({ state: 'visible' });
 
+      // Exercise the mobile studio drawer and verify that each creative workspace can be selected.
+      if (mobile) {
+        const studioMenu = page.locator('#mobileStudioMenu');
+        for (const studio of ['image', 'video', 'music', 'voice']) {
+          await page.locator('[data-action="mobile-open-menu"]').click();
+          await studioMenu.waitFor({ state: 'visible' });
+          const studioButton = studioMenu.locator(`[data-action="switch-studio"][data-studio="${studio}"]`);
+          await studioButton.waitFor({ state: 'visible' });
+          await studioButton.click();
+          await page.waitForFunction(() => {
+            const title = document.querySelector('#mobileStudioTitle');
+            return !!title && title.textContent.trim().length > 0;
+          });
+          const studioViewport = await page.evaluate(() => ({
+            width: window.innerWidth,
+            document: document.documentElement.scrollWidth,
+            body: document.body.scrollWidth,
+          }));
+          if (studioViewport.document > studioViewport.width + 1 || studioViewport.body > studioViewport.width + 1) {
+            throw new Error(`Horizontal overflow after switching to ${studio} at ${width}px`);
+          }
+        }
+      }
+
       const metrics = await page.evaluate((isMobile) => {
         const title = isMobile
           ? document.querySelector('#mobileStudioTitle')
