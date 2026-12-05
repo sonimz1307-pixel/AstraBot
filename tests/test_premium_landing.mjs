@@ -544,3 +544,11 @@ test('creative studios share consistent accessible control styling', () => {
   assert.match(css, /scroll-margin-top:\s*20px/);
   assert.match(css, /letter-spacing:\s*-\.025em/);
 });
+
+
+test('Music and Voice editors expose explicit accessible labels', () => {
+  assert.match(app, /id="music_ideaText" aria-label="Описание музыкального трека"/);
+  assert.match(app, /id="music_lyricsText" aria-label="Текст песни"/);
+  assert.match(app, /id="music_songwriterInput" aria-label="Задание для генератора текста песни"/);
+  assert.match(app, /id="voice_text" class="voice-textarea" aria-label="Текст для озвучки"/);
+});
