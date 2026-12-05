@@ -11055,6 +11055,15 @@ function isAllowedSeedanceVideoFile(file) {
 
 function handleInputChange(target, eventType = 'change') {
   const { id, value, type, checked, files } = target;
+  if (target.matches?.('.global-language-select')) {
+    state.profilePreferences.language = value === 'en' ? 'en' : 'ru';
+    applyProfilePreferences();
+    render();
+    if (state.authToken && state.me) {
+      saveProfilePreferences().catch(() => {});
+    }
+    return;
+  }
   if (!id) return;
 
   if (id === 'profile_preference_start_page') {
@@ -11070,15 +11079,6 @@ function handleInputChange(target, eventType = 'change') {
     state.profilePreferences.language = value === 'en' ? 'en' : 'ru';
     applyProfilePreferences();
     render();
-    return;
-  }
-  if (target.matches?.('.global-language-select')) {
-    state.profilePreferences.language = value === 'en' ? 'en' : 'ru';
-    applyProfilePreferences();
-    render();
-    if (state.authToken && state.me) {
-      saveProfilePreferences().catch(() => {});
-    }
     return;
   }
   if (id === 'profile_preference_notify_generation') {
