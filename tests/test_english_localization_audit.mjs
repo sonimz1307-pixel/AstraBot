@@ -44,7 +44,8 @@ try {
           applyInterfaceTranslations(workspace);
         }
       });
-      await page.locator('#workspaceBody .billing-card').first().waitFor({ state: 'visible' });
+      await page.locator('#workspaceBody .billing-history-list').waitFor({ state: 'visible' });
+      await page.locator('#workspaceBody .balance-history-filters [data-action="balance-history-filter"]').first().waitFor({ state: 'visible' });
       report.studios[studio] = { status: 'audited', untranslated: [], access: 'isolated-renderer' };
     } else if (await navItem.count() === 0) {
       report.studios[studio] = { status: 'not-present-in-primary-nav', untranslated: [] };
