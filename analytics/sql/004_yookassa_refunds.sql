@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS public.yookassa_refunds (
     shop_id text NOT NULL,
     status text NOT NULL CHECK (status IN ('pending', 'succeeded', 'canceled')),
     amount numeric(18, 2) NOT NULL CHECK (amount > 0),
+    payment_amount numeric(18, 2) NOT NULL CHECK (payment_amount > 0 AND payment_amount >= amount),
     currency text NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
     provider_created_at timestamptz,
     provider_updated_at timestamptz,
@@ -59,6 +60,7 @@ CREATE OR REPLACE FUNCTION public.nabex_upsert_yookassa_refund(
     p_shop_id text,
     p_status text,
     p_amount numeric,
+    p_payment_amount numeric,
     p_currency text,
     p_provider_created_at timestamptz DEFAULT NULL,
     p_provider_updated_at timestamptz DEFAULT NULL
@@ -77,15 +79,20 @@ BEGIN
        OR p_shop_account NOT IN ('legacy', 'new')
        OR p_status NOT IN ('pending', 'succeeded', 'canceled')
        OR p_amount IS NULL OR p_amount <= 0
+       OR p_payment_amount IS NULL OR p_payment_amount <= 0 OR p_payment_amount < p_amount
        OR p_currency !~ '^[A-Z]{3}$' THEN
         RAISE EXCEPTION 'invalid YooKassa refund payload';
     END IF;
 
+    -- Serialize all refunds for one originating payment. This makes the
+    -- aggregate cap safe even when different refund IDs arrive concurrently.
+    PERFORM pg_advisory_xact_lock(hashtextextended(p_shop_id || ':' || p_payment_id, 0));
+
     INSERT INTO public.yookassa_refunds (
-        refund_id, payment_id, shop_account, shop_id, status, amount,
+        refund_id, payment_id, shop_account, shop_id, status, amount, payment_amount,
         currency, provider_created_at, provider_updated_at
     ) VALUES (
-        p_refund_id, p_payment_id, p_shop_account, p_shop_id, p_status, p_amount,
+        p_refund_id, p_payment_id, p_shop_account, p_shop_id, p_status, p_amount, p_payment_amount,
         p_currency, p_provider_created_at, p_provider_updated_at
     )
     ON CONFLICT ON CONSTRAINT yookassa_refunds_shop_refund_unique DO NOTHING
@@ -104,8 +111,22 @@ BEGIN
     IF existing.payment_id <> p_payment_id
        OR existing.shop_account <> p_shop_account
        OR existing.amount <> p_amount
+       OR existing.payment_amount <> p_payment_amount
        OR existing.currency <> p_currency THEN
         RAISE EXCEPTION 'conflicting YooKassa refund identity or amount';
+    END IF;
+
+    -- Only succeeded refunds consume the original payment amount. Exclude
+    -- this refund ID so retries/upserts do not count the same refund twice.
+    IF p_status = 'succeeded' AND (
+        SELECT coalesce(sum(r.amount), 0) + p_amount
+          FROM public.yookassa_refunds r
+         WHERE r.shop_id = p_shop_id
+           AND r.payment_id = p_payment_id
+           AND r.status = 'succeeded'
+           AND r.refund_id <> p_refund_id
+    ) > p_payment_amount THEN
+        RAISE EXCEPTION 'YooKassa refunds exceed original payment amount';
     END IF;
 
     -- Do not downgrade a completed refund if an older webhook arrives later.
@@ -130,7 +151,7 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.nabex_upsert_yookassa_refund(
-    text, text, text, text, text, numeric, text, timestamptz, timestamptz
+    text, text, text, text, text, numeric, numeric, text, timestamptz, timestamptz
 ) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.nabex_upsert_yookassa_refund(
     text, text, text, text, text, numeric, text, timestamptz, timestamptz
