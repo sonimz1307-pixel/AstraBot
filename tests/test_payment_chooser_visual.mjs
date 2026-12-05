@@ -79,9 +79,45 @@ try {
     assert.equal(await page.evaluate(() => window.checkoutResult), null);
     assert.equal(await dialog.count(), 0);
     await page.close();
+
+    // English UI must localize the dialog title, hint, method labels and cancel action.
+    const englishPage = await browser.newPage({ viewport: { width, height: 760 } });
+    await englishPage.setContent(`
+      <!doctype html>
+      <html lang="en">
+        <head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+        <body><button id="open-checkout" type="button">Top up</button></body>
+      </html>
+    `);
+    await englishPage.addScriptTag({ path: path.join(root, 'static/nabex-payments.js') });
+    await englishPage.evaluate(() => {
+      window.checkoutResult = window.NabexPayments.choose(async () => ({
+        status: 200,
+        ok: true,
+        json: async () => ({
+          ok: true,
+          default: 'legacy',
+          methods: [
+            { id: 'legacy', label: 'Карта / СБП' },
+            { id: 'new', label: 'Карта / СБП — NABEX' },
+          ],
+        }),
+      }));
+    });
+    const englishDialog = englishPage.locator('dialog[aria-label="Payment method"]');
+    await englishDialog.waitFor({ state: 'visible' });
+    const englishText = await englishDialog.innerText();
+    assert.match(englishText, /Payment method/);
+    assert.match(englishText, /Choose how you want to continue to checkout/);
+    assert.match(englishText, /Card \/ SBP/);
+    assert.match(englishText, /Cancel/);
+    assert.doesNotMatch(englishText, /[А-Яа-яЁё]/);
+    await englishDialog.locator('button').filter({ hasText: 'Cancel' }).click();
+    assert.equal(await englishPage.evaluate(() => window.checkoutResult), null);
+    await englishPage.close();
   }
 
-  console.log(`Payment chooser Chromium visual checks: ${widths.length} viewport sizes passed`);
+  console.log(`Payment chooser Chromium visual checks: ${widths.length} RU + EN viewport pairs passed`);
 } finally {
   await browser.close();
 }
