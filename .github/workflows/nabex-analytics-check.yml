@@ -70,6 +70,7 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_legacy_tts_auth.py' -v
       - run: python -m unittest discover -s tests -p 'test_legacy_songwriter_auth.py' -v
       - run: python -m unittest discover -s tests -p 'test_yookassa_dual_shop.py' -v
+      - run: python -m unittest discover -s tests -p 'test_yookassa_refund_fetch.py' -v
       - run: node --test tests/test_image26_frontend.mjs
       - uses: actions/setup-python@v5
         with:
