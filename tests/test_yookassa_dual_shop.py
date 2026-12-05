@@ -186,6 +186,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
             payment_response.json.return_value = {
                 'id': 'payment-1', 'test': False, 'paid': True, 'status': 'succeeded',
                 'recipient': {'account_id': shop.shop_id},
+                'amount': {'value': '100.00', 'currency': 'RUB'},
                 'metadata': shop.metadata(),
             }
             client = AsyncMock(); client.__aenter__.return_value = client
