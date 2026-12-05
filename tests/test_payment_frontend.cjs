@@ -83,6 +83,27 @@ function setup(fetch) {
   assert.equal(canceled.state.clears, 1);
   checks++;
 
+  let releaseCheckout;
+  const concurrentRequests = [];
+  const concurrent = setup(async (url, options) => {
+    concurrentRequests.push({ url, options });
+    if (url.endsWith('/methods')) {
+      await new Promise(resolve => { releaseCheckout = resolve; });
+      return response(200, { ok: true, methods: [{ id: 'new' }], default: 'new' });
+    }
+    return response(200, { ok: true, payment_id: 'single-payment', confirmation_url: 'https://checkout.example.invalid/single' });
+  });
+  const firstCheckout = concurrent.context.startWorkspaceTopup(10, { redirect: false });
+  const secondCheckout = await concurrent.context.startWorkspaceTopup(10, { redirect: false });
+  assert.equal(secondCheckout, null);
+  assert.equal(concurrentRequests.length, 1);
+  releaseCheckout();
+  const firstResult = await firstCheckout;
+  assert.equal(firstResult.payment_id, 'single-payment');
+  assert.equal(concurrentRequests.filter(item => item.url.endsWith('/topup/create')).length, 1);
+  assert.equal(concurrent.context.runtime.topupCreationInFlight, false);
+  checks++;
+
   const selectedRequests = [];
   const newBackend = setup(async (url, options) => {
     selectedRequests.push({ url, options });
