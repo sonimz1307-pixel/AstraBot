@@ -16,7 +16,7 @@ const fixtures = {
 
 try {
   const desktop = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
-  await desktop.route("**/api/admin/analytics/metrics?**", async route => {
+  await desktop.route("**/api/admin/analytics/metrics**", async route => {
     const metric = new URL(route.request().url()).searchParams.get("metric");
     await route.fulfill({
       status: 200,
@@ -41,7 +41,7 @@ try {
   await desktop.screenshot({ path: resolve(out, "admin-analytics-light-desktop.png"), fullPage: true });
 
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
-  await mobile.route("**/api/admin/analytics/metrics?**", async route => {
+  await mobile.route("**/api/admin/analytics/metrics**", async route => {
     const metric = new URL(route.request().url()).searchParams.get("metric");
     await route.fulfill({
       status: 200,
