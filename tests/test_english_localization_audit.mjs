@@ -33,11 +33,25 @@ try {
 
   for (const studio of studios) {
     const navItem = page.locator(`#studioNav [data-action="switch-studio"][data-studio="${studio}"]`);
-    if (await navItem.count() === 0) {
+    if (await navItem.count() === 0 && studio === 'billing') {
+      await page.evaluate(() => {
+        const trigger = document.createElement('button');
+        trigger.type = 'button';
+        trigger.dataset.action = 'switch-studio';
+        trigger.dataset.studio = 'billing';
+        trigger.style.position = 'fixed';
+        trigger.style.left = '0';
+        trigger.style.top = '0';
+        document.body.append(trigger);
+        trigger.click();
+        trigger.remove();
+      });
+    } else if (await navItem.count() === 0) {
       report.studios[studio] = { status: 'not-present-in-primary-nav', untranslated: [] };
       continue;
+    } else {
+      await navItem.click();
     }
-    await navItem.click();
     await page.waitForTimeout(120);
     const untranslated = await page.evaluate(() => {
       const ignored = 'SCRIPT, STYLE, NOSCRIPT, TEXTAREA, INPUT, SELECT, OPTION';
