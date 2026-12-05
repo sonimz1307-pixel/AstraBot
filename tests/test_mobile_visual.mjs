@@ -65,7 +65,7 @@ try {
             throw new Error(`English mobile menu label mismatch for ${studio}`);
           }
         }
-        await page.locator('[data-action="mobile-close-overlays"]').click();
+        await page.locator('#mobileNavDrawer [data-action="mobile-close-overlays"]').click();
       }
       await languageTrigger.click();
       await languageSwitcher.locator('.ab-select-option[data-value="ru"]').click();
