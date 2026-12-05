@@ -573,3 +573,24 @@ test('dark studio secondary text and placeholders meet the contrast styling cont
   assert.match(css, /color:\s*#aab6cf/);
   assert.match(css, /profile-generation-total[\s\S]*?color:\s*#b8c4dc/);
 });
+
+
+test('client language selector is visible in desktop, workspace and mobile headers', () => {
+  const selectors = html.match(/class="global-language-select"/g) || [];
+  assert.equal(selectors.length, 3);
+  assert.match(html, /<option value="ru">RU<\/option>/);
+  assert.match(html, /<option value="en">EN<\/option>/);
+  assert.match(html, /mobile-appbar__tools/);
+  assert.match(html, /language-switcher--mobile/);
+  assert.match(workspaceCss, /\.language-switcher\s*\{/);
+  assert.match(workspaceCss, /\.mobile-appbar__tools\s*\{/);
+});
+
+test('language choice is applied immediately and persisted locally and to the signed-in profile', () => {
+  assert.match(app, /safeStorageGet\('nabex:interfaceLanguage', 'ru'\)/);
+  assert.match(app, /safeStorageSet\('nabex:interfaceLanguage', language\)/);
+  assert.match(app, /document\.documentElement\.lang = language/);
+  assert.match(app, /target\.matches\?\.\('\.global-language-select'\)/);
+  assert.match(app, /saveProfilePreferences\(\)\.catch/);
+  assert.match(app, /language: state\.profilePreferences\.language/);
+});
