@@ -1,0 +1,61 @@
+import { chromium } from "playwright";
+import { mkdir, readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+
+const browser = await chromium.launch({ headless: true });
+const out = resolve("test-results/admin-analytics");
+await mkdir(out, { recursive: true });
+const pageHtml = await readFile(resolve("admin_analytics.html"), "utf8");
+const fixtures = {
+  revenue: [{ day_msk: "2026-12-01", recorded_rub: 12500, estimated_rub: 800 }],
+  cash_refunds: [{ day_msk: "2026-12-01", cash_refunds_rub: 500 }],
+  provider_estimates: [{ day_msk: "2026-12-01", model: "Seedance", estimated_provider_usd: 12.5 }],
+  paid_generations: [{ day_msk: "2026-12-01", model: "Seedance", charge_events: 14 }],
+};
+
+try {
+  const desktop = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
+  await desktop.route("**/admin_analytics.html", route => route.fulfill({ status: 200, contentType: "text/html", body: pageHtml }));
+  await desktop.route("**/api/admin/analytics/metrics**", async route => {
+    const metric = new URL(route.request().url()).searchParams.get("metric");
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ metric, data: fixtures[metric] ?? [] }),
+    });
+  });
+  await desktop.goto("http://127.0.0.1:4173/admin_analytics.html");
+  await desktop.waitForFunction(() => document.querySelector("#status")?.textContent.includes("4 из 4"));
+  if ((await desktop.locator("#revenue").textContent()).replace(/[^0-9,₽]/g, "") !== "12500,00₽") {
+    throw new Error("Recorded revenue fixture did not render");
+  }
+  if (!(await desktop.locator("#costs").textContent()).includes("$")) {
+    throw new Error("Provider estimate is not formatted as USD");
+  }
+  await desktop.screenshot({ path: resolve(out, "admin-analytics-dark-desktop.png"), fullPage: true });
+
+  await desktop.locator("#theme").click();
+  if (await desktop.locator("html").getAttribute("data-theme") !== "light") {
+    throw new Error("Light theme switch failed");
+  }
+  await desktop.screenshot({ path: resolve(out, "admin-analytics-light-desktop.png"), fullPage: true });
+
+  const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+  await mobile.route("**/admin_analytics.html", route => route.fulfill({ status: 200, contentType: "text/html", body: pageHtml }));
+  await mobile.route("**/api/admin/analytics/metrics**", async route => {
+    const metric = new URL(route.request().url()).searchParams.get("metric");
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ metric, data: fixtures[metric] ?? [] }),
+    });
+  });
+  await mobile.goto("http://127.0.0.1:4173/admin_analytics.html");
+  await mobile.waitForFunction(() => document.querySelector("#status")?.textContent.includes("4 из 4"));
+  const overflow = await mobile.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  if (overflow) throw new Error("Mobile dashboard has horizontal page overflow");
+  await mobile.screenshot({ path: resolve(out, "admin-analytics-dark-mobile.png"), fullPage: true });
+  console.log("Admin analytics visual checks passed: desktop dark/light, mobile, currency and fixture data.");
+} finally {
+  await browser.close();
+}

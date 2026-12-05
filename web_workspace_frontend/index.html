@@ -9,6 +9,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./premium-landing.css" />
   <script>
     (function () {
       try {
@@ -44,6 +45,14 @@
     </div>
     <div class="site-topbar__actions">
       <a href="#showcaseStudios" class="btn ghost">Студии</a>
+      <button class="theme-toggle" type="button" data-action="toggle-theme" aria-label="Переключить тему" title="Переключить тему"><span class="theme-toggle-icon" aria-hidden="true">☾</span><span class="theme-toggle-label">Тёмная</span></button>
+      <label class="language-switcher" aria-label="Interface language">
+        <span aria-hidden="true">◎</span>
+        <select class="global-language-select" aria-label="Язык интерфейса">
+          <option value="ru">RU</option>
+          <option value="en">EN</option>
+        </select>
+      </label>
       <button class="btn primary" data-action="open-workspace" data-studio="video">Открыть workspace</button>
     </div>
   </header>
@@ -148,6 +157,94 @@
         <span>Image Edit</span>
         <span>Сайты</span>
         <span>Workspace</span>
+      </section>
+
+      <section id="showcaseUseCases" class="showcase-block showcase-use-cases">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">Начните с задачи</span>
+            <h2>Что вы хотите создать?</h2>
+          </div>
+          <p>Выберите направление — NABEX откроет подходящую рабочую студию.</p>
+        </div>
+        <div class="showcase-use-cases__grid">
+          <button class="use-case-card use-case-card--commerce" type="button" data-action="open-workspace" data-studio="image">
+            <span class="use-case-card__icon" aria-hidden="true">✳</span>
+            <span class="use-case-card__eyebrow">ТОВАРЫ И БРЕНДЫ</span>
+            <strong>Фото для бизнеса</strong>
+            <span class="use-case-card__description">Карточки товаров, рекламные изображения и визуальные концепции</span>
+            <span class="use-case-card__link">Открыть Image Studio <span aria-hidden="true">↗</span></span>
+          </button>
+          <button class="use-case-card use-case-card--video" type="button" data-action="open-workspace" data-studio="video">
+            <span class="use-case-card__icon" aria-hidden="true">▶</span>
+            <span class="use-case-card__eyebrow">РЕКЛАМА И СОЦСЕТИ</span>
+            <strong>Видео и ролики</strong>
+            <span class="use-case-card__description">Видео из текста, изображений и референсов для ваших идей</span>
+            <span class="use-case-card__link">Открыть Video Studio <span aria-hidden="true">↗</span></span>
+          </button>
+          <button class="use-case-card use-case-card--audio" type="button" data-action="open-workspace" data-studio="music">
+            <span class="use-case-card__icon" aria-hidden="true">♫</span>
+            <span class="use-case-card__eyebrow">МУЗЫКА И ЗВУК</span>
+            <strong>Музыка и озвучка</strong>
+            <span class="use-case-card__description">Создавайте музыкальные идеи и работайте со звуковым контентом</span>
+            <span class="use-case-card__link">Открыть Music Studio <span aria-hidden="true">↗</span></span>
+          </button>
+          <button class="use-case-card use-case-card--voice" type="button" data-action="open-workspace" data-studio="voice">
+            <span class="use-case-card__icon" aria-hidden="true">◉</span>
+            <span class="use-case-card__eyebrow">ГОЛОС И КОНТЕНТ</span>
+            <strong>Озвучка и голос</strong>
+            <span class="use-case-card__description">Добавляйте голос к видео, презентациям и другим материалам</span>
+            <span class="use-case-card__link">Открыть Voice Studio <span aria-hidden="true">↗</span></span>
+          </button>
+        </div>
+      </section>
+
+      <section id="showcaseModels" class="showcase-block showcase-models">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">Избранные AI-модели</span>
+            <h2>Мощные инструменты. Один кабинет.</h2>
+          </div>
+          <p>Выберите направление и перейдите в студию. Доступные режимы и параметры можно уточнить перед запуском генерации.</p>
+        </div>
+        <div class="showcase-model-grid">
+          <button class="model-feature-card model-feature-card--image" type="button" data-action="open-workspace" data-studio="image" data-provider="gpt_image_26" data-model="gpt-image-2.6-sunburst" data-mode="text_to_image" aria-label="Открыть GPT Image 2.6 Sunburst в Image Studio">
+            <span class="model-feature-card__visual model-feature-card__visual--image" aria-hidden="true"><span>IMAGE</span><b>✳</b></span>
+            <span class="model-feature-card__meta"><span>ИЗОБРАЖЕНИЯ</span><span class="model-feature-card__status">Доступна в студии</span></span>
+            <strong>GPT Image 2.6</strong>
+            <span class="model-feature-card__description">Создание изображений и редактирование по текстовому запросу или исходнику. Варианты Flare и Sunburst.</span>
+            <span class="model-feature-card__action">Перейти в Image Studio <span aria-hidden="true">↗</span></span>
+          </button>
+          <button class="model-feature-card model-feature-card--video" type="button" data-action="open-workspace" data-studio="video" data-provider="kling" data-model="kling-3.0" data-mode="text_to_video" aria-label="Открыть Kling 3.0 в Video Studio">
+            <span class="model-feature-card__visual model-feature-card__visual--video" aria-hidden="true"><span>VIDEO</span><b>▶</b></span>
+            <span class="model-feature-card__meta"><span>ВИДЕО</span><span class="model-feature-card__status">Доступна в студии</span></span>
+            <strong>Kling 3.0</strong>
+            <span class="model-feature-card__description">Генерация видео из текста и изображений, включая режим Multi-shot.</span>
+            <span class="model-feature-card__action">Перейти в Video Studio <span aria-hidden="true">↗</span></span>
+          </button>
+          <button class="model-feature-card model-feature-card--video-alt" type="button" data-action="open-workspace" data-studio="video" data-provider="veo" data-model="veo-3.1-pro" data-mode="text_to_video" aria-label="Открыть Veo 3.1 в Video Studio">
+            <span class="model-feature-card__visual model-feature-card__visual--veo" aria-hidden="true"><span>VIDEO</span><b>◈</b></span>
+            <span class="model-feature-card__meta"><span>ВИДЕО</span><span class="model-feature-card__status">Доступна в студии</span></span>
+            <strong>Veo 3.1</strong>
+            <span class="model-feature-card__description">Режимы text-to-video и image-to-video с настройками длительности и формата кадра.</span>
+            <span class="model-feature-card__action">Перейти в Video Studio <span aria-hidden="true">↗</span></span>
+          </button>
+          <button class="model-feature-card model-feature-card--seedance" type="button" data-action="open-workspace" data-studio="video" data-provider="seedance_kie" data-model="seedance-kie" data-mode="text_to_video" aria-label="Открыть Seedance 2.0 в Video Studio">
+            <span class="model-feature-card__visual model-feature-card__visual--seedance" aria-hidden="true"><span>VIDEO</span><b>✧</b></span>
+            <span class="model-feature-card__meta"><span>ВИДЕО</span><span class="model-feature-card__status">Доступна в студии</span></span>
+            <strong>Seedance 2.0</strong>
+            <span class="model-feature-card__description">Создание видео по тексту и референсам, включая режим Omni Reference.</span>
+            <span class="model-feature-card__action">Перейти в Video Studio <span aria-hidden="true">↗</span></span>
+          </button>
+          <button class="model-feature-card model-feature-card--music" type="button" data-action="open-workspace" data-studio="music" data-music-ai="suno" aria-label="Открыть Suno в Music Studio">
+            <span class="model-feature-card__visual model-feature-card__visual--music" aria-hidden="true"><span>AUDIO</span><b>♫</b></span>
+            <span class="model-feature-card__meta"><span>МУЗЫКА</span><span class="model-feature-card__status">Доступна в студии</span></span>
+            <strong>Suno</strong>
+            <span class="model-feature-card__description">Музыкальная студия для создания треков, работы с идеей, стилем и текстом.</span>
+            <span class="model-feature-card__action">Перейти в Music Studio <span aria-hidden="true">↗</span></span>
+          </button>
+        </div>
+        <p class="showcase-models__note">Список и доступность конкретных моделей могут зависеть от текущей конфигурации аккаунта и провайдера. Стоимость показывается в студии перед запуском.</p>
       </section>
 
       <section id="showcaseStudios" class="showcase-block">
@@ -301,7 +398,15 @@
             <strong id="mobileStudioTitle">Nabex</strong>
             <span id="mobileStudioSubtitle">Workspace</span>
           </div>
-          <button id="mobileTopBalance" class="mobile-balance-pill" type="button" data-action="mobile-auth-entry" aria-label="Баланс">Войти</button>
+          <div class="mobile-appbar__tools">
+            <label class="language-switcher language-switcher--mobile" aria-label="Interface language">
+              <select class="global-language-select" aria-label="Язык интерфейса">
+                <option value="ru">RU</option>
+                <option value="en">EN</option>
+              </select>
+            </label>
+            <button id="mobileTopBalance" class="mobile-balance-pill" type="button" data-action="mobile-auth-entry" aria-label="Баланс">Войти</button>
+          </div>
         </header>
 
         <div id="mobileNavBackdrop" class="mobile-overlay-backdrop" data-action="mobile-close-overlays"></div>
@@ -345,6 +450,14 @@
           <p>Не нужно разбираться в десятках сервисов — в Nabex уже собраны инструменты для фото, видео, музыки и контента в одном месте. Реферальная система до 30% вывод на карты РФ</p>
         </div>
         <div class="workspace-portal-actions">
+          <button class="theme-toggle" type="button" data-action="toggle-theme" aria-label="Переключить тему" title="Переключить тему"><span class="theme-toggle-icon" aria-hidden="true">☾</span><span class="theme-toggle-label">Тёмная</span></button>
+          <label class="language-switcher" aria-label="Interface language">
+            <span aria-hidden="true">◎</span>
+            <select class="global-language-select" aria-label="Язык интерфейса">
+              <option value="ru">RU</option>
+              <option value="en">EN</option>
+            </select>
+          </label>
           <button class="btn ghost" data-action="show-showcase">Вернуться к витрине</button>
           <a class="btn outline" href="./tariffs.html">Тарифы</a>
           <button class="btn primary" type="button" data-action="login-placeholder">Войти</button>
@@ -404,6 +517,7 @@
   </main>
 
   <div id="toastStack" class="toast-stack"></div>
+  <script src="./nabex-payments.js"></script>
   <script src="./app.js?v=chat-gpt62sol-20261130"></script>
 </body>
 </html>

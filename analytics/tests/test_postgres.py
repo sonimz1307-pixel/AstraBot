@@ -1,0 +1,142 @@
+import os
+import unittest
+from pathlib import Path
+from analytics.mcp_server import query
+
+@unittest.skipUnless(os.getenv("NABEX_TEST_DSN"), "Requires disposable CI database")
+class PostgresTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import psycopg
+        cls.connect = staticmethod(lambda: psycopg.connect(os.environ["NABEX_TEST_DSN"]))
+        with cls.connect() as c:
+            # Supabase role names used by SQL grants; create them only in the
+            # disposable CI database so local PostgreSQL integration matches
+            # the target role model without touching Supabase.
+            c.execute("""
+            DO $$ BEGIN
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
+            END $$;
+            """)
+            c.execute("""CREATE TABLE bot_users(telegram_user_id bigint);
+            CREATE TABLE workspace_accounts(id bigint, telegram_user_id bigint);
+            CREATE TABLE bot_balance_ledger(id bigint PRIMARY KEY, created_at timestamptz,
+                delta_tokens integer, reason text, meta jsonb, ref_id text);
+            CREATE TABLE free_usage_events(created_at timestamptz,status text);
+            INSERT INTO bot_users VALUES (1),(2);
+            INSERT INTO workspace_accounts VALUES (1,1),(2,NULL);
+            INSERT INTO bot_balance_ledger VALUES
+            (1,'2026-01-01 12:00Z',5,'yookassa_topup','{"payment_id":"p1","amount_rub":60}',NULL),
+            (2,'2026-01-01 12:01Z',5,'yookassa_topup','{"payment_id":"p1","amount_rub":60}',NULL),
+            (3,'2026-01-01 12:02Z',-2,'seedance','{"provider_cost_usd":"0.2"}',NULL),
+            (4,'2026-01-01 12:03Z',2,'admin_generation_refund','{}',NULL);
+            """)
+        with cls.connect() as c:
+            c.autocommit = True
+            for path in sorted((Path(__file__).resolve().parents[1]/"sql").glob("*.sql")):
+                c.execute(path.read_text())
+            c.execute("""
+                INSERT INTO public.yookassa_refunds
+                    (refund_id, payment_id, shop_account, shop_id, status, amount, payment_amount,
+                     currency, provider_created_at)
+                VALUES ('refund-ci-1', 'payment-ci-1', 'new', '1485446', 'succeeded',
+                        25.00, 100.00, 'RUB', '2026-01-01T10:00:00Z')
+            """)
+            c.execute("CREATE ROLE analytics_test_reader NOLOGIN; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_test_reader; GRANT SELECT ON ALL TABLES IN SCHEMA nabex_analytics TO analytics_test_reader")
+    def reader(self):
+        c = self.connect()
+        c.execute("SET ROLE analytics_test_reader")
+        c.commit()
+        return c
+    def metric(self, name):
+        return query(name,"2026-01-01","2026-01-02",connect=self.reader)[0]
+    def test_clients(self):
+        self.assertEqual(query("clients",connect=self.reader)[0]["unique_clients"],3)
+    def test_duplicates(self):
+        row=self.metric("payment_reconciliation")
+        self.assertEqual(row["duplicate_rows"],1)
+        self.assertEqual(row["deduplicated_recorded_rub"],60)
+    def test_refunds(self):
+        self.assertEqual(self.metric("token_refunds")["refunded_tokens"],2)
+    def test_cash_refunds(self):
+        row=self.metric("cash_refunds")
+        self.assertEqual(row["succeeded_refund_count"],1)
+        self.assertEqual(row["cash_refunds_rub"],25)
+        self.assertEqual(row["shop_account"],"new")
+    def test_refund_rpc_is_idempotent_and_preserves_succeeded(self):
+        with self.connect() as c:
+            row=c.execute("""
+                SELECT * FROM public.nabex_upsert_yookassa_refund(
+                    'refund-ci-1','payment-ci-1','new','1485446','pending',
+                    25.00,100.00,'RUB',NULL,NULL
+                )
+            """).fetchone()
+        self.assertEqual(row[0],"refund-ci-1")
+        self.assertFalse(row[1])
+        self.assertEqual(row[2],"succeeded")
+
+    def test_refund_rpc_caps_multiple_successful_refunds_at_payment_amount(self):
+        import psycopg
+        with self.connect() as c:
+            c.execute("""
+                SELECT * FROM public.nabex_upsert_yookassa_refund(
+                    'refund-cap-1','payment-cap-1','new','1485446','succeeded',
+                    60.00,100.00,'RUB',NULL,NULL
+                )
+            """)
+            c.execute("""
+                SELECT * FROM public.nabex_upsert_yookassa_refund(
+                    'refund-cap-2','payment-cap-1','new','1485446','succeeded',
+                    35.00,100.00,'RUB',NULL,NULL
+                )
+            """)
+        with self.connect() as c:
+            with self.assertRaises(psycopg.errors.RaiseException):
+                c.execute("""
+                    SELECT * FROM public.nabex_upsert_yookassa_refund(
+                        'refund-cap-3','payment-cap-1','new','1485446','succeeded',
+                        10.00,100.00,'RUB',NULL,NULL
+                    )
+                """)
+
+    def test_refund_rpc_rejects_conflicting_original_payment_amount(self):
+        import psycopg
+        with self.connect() as c:
+            c.execute("""
+                SELECT * FROM public.nabex_upsert_yookassa_refund(
+                    'refund-origin-1','payment-origin-1','new','1485446','succeeded',
+                    60.00,100.00,'RUB',NULL,NULL
+                )
+            """)
+        with self.connect() as c:
+            with self.assertRaises(psycopg.errors.RaiseException):
+                c.execute("""
+                    SELECT * FROM public.nabex_upsert_yookassa_refund(
+                        'refund-origin-2','payment-origin-1','new','1485446','succeeded',
+                        45.00,200.00,'RUB',NULL,NULL
+                    )
+                """)
+
+    def test_refund_rpc_rejects_amount_conflict(self):
+        import psycopg
+        with self.connect() as c:
+            with self.assertRaises(psycopg.errors.RaiseException):
+                c.execute("""
+                    SELECT * FROM public.nabex_upsert_yookassa_refund(
+                        'refund-ci-1','payment-ci-1','new','1485446','succeeded',
+                        26.00,100.00,'RUB',NULL,NULL
+                    )
+                """)
+    def test_cost(self):
+        from decimal import Decimal
+        self.assertEqual(self.metric("provider_estimates")["estimated_provider_usd"],Decimal("0.2"))
+    def test_raw_access_denied(self):
+        import psycopg
+        with self.reader() as c:
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                with c.transaction():
+                    c.execute("SELECT * FROM public.bot_balance_ledger")
+    def test_charge(self):
+        self.assertEqual(self.metric("paid_generations")["tokens_charged"],2)

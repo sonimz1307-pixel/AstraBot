@@ -1,0 +1,62 @@
+"""Explicit, auditable currency conversion for financial analytics.
+
+Rates are RUB per one unit of source currency and must come from a
+caller-supplied authoritative source. This module never fetches or guesses FX.
+"""
+import re
+from datetime import date
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
+
+def convert_to_rub(amount, currency, rate_to_rub, rate_date, rate_source):
+    if isinstance(amount, bool) or isinstance(rate_to_rub, bool):
+        raise ValueError("Invalid monetary amount or exchange rate")
+    if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
+        raise ValueError("Currency must be an uppercase ISO-style code")
+    if type(rate_date) is not date:
+        raise ValueError("An explicit exchange-rate date is required")
+    if not isinstance(rate_source, str) or not rate_source.strip():
+        raise ValueError("An exchange-rate source is required")
+    try:
+        original = Decimal(str(amount))
+        rate = Decimal(str(rate_to_rub))
+    except (InvalidOperation, ValueError, TypeError):
+        raise ValueError("Invalid monetary amount or exchange rate") from None
+    if not original.is_finite() or original < 0:
+        raise ValueError("Amount must be finite and nonnegative")
+    if not rate.is_finite() or rate <= 0:
+        raise ValueError("Exchange rate must be finite and positive")
+    converted = (original * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return {"amount": original, "currency": currency, "rate_to_rub": rate,
+            "rate_date": rate_date, "rate_source": rate_source.strip(),
+            "amount_rub": converted}
+
+
+def sum_provider_costs_rub(entries):
+    """Sum provider costs only when every entry has complete FX evidence."""
+    if not isinstance(entries, (list, tuple)):
+        raise ValueError("Cost entries must be a list or tuple")
+    seen, converted_entries, missing_ids = set(), [], []
+    total = Decimal("0.00")
+    required = ("amount", "currency", "rate_to_rub", "rate_date", "rate_source")
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError("Each cost entry must be a mapping")
+        entry_id = entry.get("entry_id")
+        if not isinstance(entry_id, str) or not entry_id.strip():
+            raise ValueError("Each cost entry needs a non-empty entry_id")
+        entry_id = entry_id.strip()
+        if entry_id in seen:
+            raise ValueError("Duplicate provider cost entry_id")
+        seen.add(entry_id)
+        if any(entry.get(field) is None for field in required):
+            missing_ids.append(entry_id)
+            continue
+        result = convert_to_rub(amount=entry["amount"], currency=entry["currency"],
+            rate_to_rub=entry["rate_to_rub"], rate_date=entry["rate_date"],
+            rate_source=entry["rate_source"])
+        converted_entries.append({"entry_id": entry_id, **result})
+        total += result["amount_rub"]
+    return {"total_rub": None if missing_ids else total,
+            "converted_entries": converted_entries, "missing_entry_ids": missing_ids,
+            "entry_count": len(entries), "converted_count": len(converted_entries)}

@@ -1,0 +1,46 @@
+# NABEX analytics — isolated feature-branch prototype
+
+This work is confined to `feature/nabex-analytics`. It is not deployed and is not enabled against production. No migration in this directory has been applied to Supabase or another production database.
+
+The analytics reader uses a dedicated PostgreSQL login and fixed, aggregate-only queries. It must not receive an admin token, Supabase service key, or unrestricted database role.
+
+## Available aggregate metrics
+
+- Current unique client counts with Telegram linkage.
+- Daily positive YooKassa token-credit ledger entries (not by themselves proof of cash receipts).
+- Daily completed free-usage events.
+- Daily paid-generation charge events grouped by recognized model; unknown classifications remain visible.
+- Daily payment reconciliation, including duplicate and conflicting/unresolved amount indicators.
+- Daily token refunds, kept separate from monetary refunds.
+- Daily confirmed cash refunds from the dedicated YooKassa refund ledger, in RUB and grouped by shop.
+- Daily provider-cost estimates only where an explicit provider-cost field was recorded; these are not provider invoices.
+- Revenue view separates recorded amounts, tariff-based estimates and unknown amounts. Estimated values must never be presented as booked receipts.
+
+Dates are Moscow calendar dates, with an exclusive end. The database views assume source `created_at` columns are `timestamptz`; verify actual source schema and semantics before staging use.
+
+## YooKassa refund handling
+
+The webhook recognizes `refund.succeeded` separately from payment notifications. Processing remains feature-gated by `YOOKASSA_REFUNDS_WEBHOOK_ENABLED` and is disabled by default. Until the refund migration has been applied and verified in a disposable/staging database, the endpoint returns a retryable non-2xx response rather than acknowledging and dropping the event.
+
+Refund reconciliation fetches the refund from the originating shop and also fetches its payment to validate live/test and shop metadata. It records the monetary refund idempotently and never changes token balances. A refund's identity, payment, shop, amount and currency are immutable. Stale events cannot downgrade succeeded or canceled status.
+
+## Read-only MCP
+
+- Local prototype: stdio transport.
+- Remote prototype: Streamable HTTP with JWT validation, HTTPS issuer/resource/JWKS configuration and required `analytics:read` scope.
+- Only aggregate `get_clients` and allowlisted `get_metrics` tools are exposed.
+- The remote server requires an external OAuth authorization server; credentials and JWKS configuration must be provisioned outside Git.
+- The reader role must be a dedicated, non-superuser, non-owner login with no inherited privileges, no RLS bypass, no raw-table access and SELECT only on individually approved views.
+
+## Staging checklist — approval required
+
+1. Verify every source table, column, type, timestamp convention and financial definition against the actual database.
+2. Apply SQL only to a disposable PostgreSQL database first; run all integration tests, including duplicate/refund idempotency and permission-denial tests.
+3. Provision a dedicated `NOINHERIT`, non-superuser, `NOBYPASSRLS` reader login outside this migration. Grant only schema usage and SELECT on approved aggregate views.
+4. Audit inherited, PUBLIC, base-table, schema and function privileges. Confirm raw customer rows and all writes are denied.
+5. Reconcile gross receipts, cash refunds, token refunds, payment fees, provider costs and operating expenses against authoritative source records. Keep unknown amounts explicit.
+6. Configure OAuth issuer, resource audience, JWKS endpoint and the read-only database DSN in the deployment platform without exposing secrets.
+7. Enable refund webhook processing only after the migration and staging verification are explicitly approved.
+8. Prepare deployment and rollback instructions. Do not deploy or change production configuration without separate approval.
+
+No production migration, Supabase change, Render change, deployment, real payment or live generation is authorized by this prototype.

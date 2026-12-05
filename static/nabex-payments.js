@@ -14,27 +14,30 @@
     }
     // Supports frontend-first rollout and the existing sign-in redirect.
     if ([401, 403, 404].includes(response.status)) return '';
-    if (!response.ok) throw new Error('Не удалось загрузить способы оплаты. Попробуйте ещё раз.');
+    const english = typeof document !== 'undefined'
+      && document.documentElement
+      && String(document.documentElement.lang || '').toLowerCase().startsWith('en');
+    if (!response.ok) throw new Error(english ? 'Could not load payment methods. Please try again.' : 'Не удалось загрузить способы оплаты. Попробуйте ещё раз.');
     const data = await response.json();
     if (!data || !data.ok || !Array.isArray(data.methods)) {
-      throw new Error('Не удалось загрузить способы оплаты.');
+      throw new Error(english ? 'Could not load payment methods.' : 'Не удалось загрузить способы оплаты.');
     }
     const methods = data.methods.filter(item => item && ['legacy', 'new'].includes(item.id));
     if (!methods.length) return ''; // Existing Telegram Stars fallback.
     if (methods.length === 1) return methods[0].id;
-    if (selectionOpen) throw new Error('Сначала завершите выбор способа оплаты.');
+    if (selectionOpen) throw new Error(english ? 'Finish the current payment method selection first.' : 'Сначала завершите выбор способа оплаты.');
     selectionOpen = true;
 
     return new Promise(resolve => {
       const previousFocus = document.activeElement;
       const dialog = document.createElement('dialog');
-      dialog.setAttribute('aria-label', 'Способ оплаты');
+      dialog.setAttribute('aria-label', english ? 'Payment method' : 'Способ оплаты');
       dialog.style.cssText = 'width:min(380px,calc(100vw - 40px));box-sizing:border-box;padding:24px;border:1px solid #475569;border-radius:20px;background:#111827;color:#f8fafc;box-shadow:0 20px 90px #0009;font:16px/1.5 system-ui,sans-serif;z-index:2147483647;';
       const title = document.createElement('h2');
-      title.textContent = 'Способ оплаты';
+      title.textContent = english ? 'Payment method' : 'Способ оплаты';
       title.style.cssText = 'margin:0 0 10px;font-size:22px;color:inherit;';
       const hint = document.createElement('p');
-      hint.textContent = 'Выберите, как перейти к оплате';
+      hint.textContent = english ? 'Choose how you want to continue to checkout' : 'Выберите, как перейти к оплате';
       hint.style.cssText = 'margin:0 0 18px;color:#cbd5e1;font-size:14px;';
       dialog.append(title, hint);
 
@@ -51,16 +54,18 @@
       for (const method of methods) {
         const button = document.createElement('button');
         button.type = 'button';
-        button.textContent = method.label;
-        button.style.cssText = 'display:block;width:100%;margin:10px 0;padding:14px 12px;border:1px solid #64748b;border-radius:12px;background:#1e293b;color:#fff;font:inherit;cursor:pointer;';
+        button.textContent = english
+          ? (method.id === 'new' ? 'Card / SBP — NABEX' : 'Card / SBP')
+          : method.label;
+        button.style.cssText = 'display:block;box-sizing:border-box;width:100%;margin:10px 0;padding:14px 12px;border:1px solid #64748b;border-radius:12px;background:#1e293b;color:#fff;font:inherit;cursor:pointer;';
         if (method.id === data.default) button.style.borderColor = '#818cf8';
         button.addEventListener('click', () => finish(method.id));
         dialog.append(button);
       }
       const cancel = document.createElement('button');
       cancel.type = 'button';
-      cancel.textContent = 'Отмена';
-      cancel.style.cssText = 'display:block;width:100%;padding:10px;margin-top:8px;border:0;background:transparent;color:#cbd5e1;font:inherit;cursor:pointer;';
+      cancel.textContent = english ? 'Cancel' : 'Отмена';
+      cancel.style.cssText = 'display:block;box-sizing:border-box;width:100%;padding:10px;margin-top:8px;border:0;background:transparent;color:#cbd5e1;font:inherit;cursor:pointer;';
       cancel.addEventListener('click', () => finish(null));
       dialog.append(cancel);
       dialog.addEventListener('cancel', event => { event.preventDefault(); finish(null); });

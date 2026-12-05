@@ -96,6 +96,7 @@ from app.services.legal_consent_service import (
     revoke_personal_data_consent,
 )
 from billing_db import add_tokens, ensure_user_row, get_balance, get_balance_history, ledger_ref_exists
+from queue_redis import get_redis
 from seedance25_billing import refund_seedance25_once
 from wan3_billing import (
     Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending, refund_wan3_once,
@@ -462,11 +463,13 @@ from kling3_turbo_kie import (
 )
 from songwriter_prompt import SONGWRITER_SYSTEM_PROMPT
 from queue_redis import enqueue_job, enqueue_job_delayed, enqueue_reliable_job
+from gpt_image_26_queue import enqueue_image26_job, Image26EnqueueUnknown
 from chat_job_store import create_chat_job_status, get_chat_job_status, set_chat_job_status
 from nano_banana import run_nano_banana
 from nano_banana_pro import handle_nano_banana_pro
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new, normalize_nano_banana_pro_new_aspect_ratio, normalize_nano_banana_pro_new_resolution
 from nano_banana_2_lite_kie import handle_nano_banana_2_lite, normalize_nano_banana_2_lite_aspect_ratio
+from app.services.openai_gpt_image_26 import normalize_model as normalize_gpt_image_26_model
 from gpt_image_2_kie import (
     KIE_GPT_IMAGE_2_MAX_INPUT_MB,
     gpt_image_2_kie_cost,
@@ -487,6 +490,7 @@ from yookassa_flow import create_yookassa_payment
 from yookassa_accounts import payment_methods
 from fastapi.responses import JSONResponse
 from yookassa_recovery import reconcile_yookassa_payment
+from workspace_payment_status import read_workspace_payment_status
 from app.services.partner_program import apply_topup_event
 from app.services.legnext_midjourney import (
     MIDJOURNEY_ALLOWED_ASPECT_RATIOS,
@@ -4389,6 +4393,8 @@ def _workspace_image_cost(provider: str, mode: str, preset_slug: str = "", resol
         return 0
     if provider_key == "text_to_image":
         return 0
+    if provider_key == "gpt_image_26":
+        return max(1, int(os.getenv("GPT_IMAGE_26_FLARE_TOKENS" if str(model).endswith("flare") else "GPT_IMAGE_26_SUNBURST_TOKENS", "2" if str(model).endswith("flare") else "4")))
     if provider_key == "gpt_image_2":
         return 1
     if provider_key == "gpt_image_2_kie":
@@ -4401,7 +4407,15 @@ def _workspace_image_cost(provider: str, mode: str, preset_slug: str = "", resol
     raise HTTPException(status_code=400, detail=f"Unsupported image provider: {provider_key} / {mode_key}")
 
 
-def _workspace_image_charge_reason(provider: str, mode: str, action_type: str = "generate") -> Optional[str]:
+@router.get("/image/gpt-image-26/tariffs")
+def workspace_image26_tariffs() -> Dict[str, Any]:
+    return {"tokens": {
+        model: _workspace_image_cost("gpt_image_26", "text_to_image", resolution="1K", model=model)
+        for model in ("gpt-image-2.6-flare", "gpt-image-2.6-sunburst")
+    }}
+
+
+def _workspace_image_charge_reason(provider: str, mode: str, action_type: str = "generate", model: Any = None) -> Optional[str]:
     provider_key = str(provider or "").strip().lower()
     mode_key = str(mode or "").strip().lower()
 
@@ -4429,6 +4443,8 @@ def _workspace_image_charge_reason(provider: str, mode: str, action_type: str = 
         return "two_photos"
     if provider_key == "topaz_photo":
         return "workspace_topaz_photo"
+    if provider_key == "gpt_image_26":
+        return "gpt_image_26_" + ("flare" if str(model or "").endswith("flare") else "sunburst")
     if provider_key == "gpt_image_2":
         return "gpt_image_2"
     if provider_key == "gpt_image_2_kie":
@@ -4900,6 +4916,89 @@ async def workspace_logout(response: Response) -> Dict[str, Any]:
     return {"ok": True}
 
 
+
+WORKSPACE_PROFILE_PREFERENCES_KEY_PREFIX = "nabex:profile-preferences:v1"
+
+
+def _workspace_profile_preferences_key(account_id: int) -> str:
+    uid = int(account_id or 0)
+    if uid <= 0:
+        raise HTTPException(status_code=401, detail="Auth required")
+    return f"{WORKSPACE_PROFILE_PREFERENCES_KEY_PREFIX}:{uid}"
+
+
+def _normalize_workspace_profile_preferences(payload: Dict[str, Any]) -> Dict[str, Any]:
+    raw = payload if isinstance(payload, dict) else {}
+    start_page = str(raw.get("start_page") or "showcase").strip().lower()
+    density = str(raw.get("density") or "comfortable").strip().lower()
+    language = str(raw.get("language") or "ru").strip().lower()
+    theme = str(raw.get("theme") or "dark").strip().lower()
+    if start_page not in {"showcase", "workspace"}:
+        raise HTTPException(status_code=422, detail="start_page must be showcase or workspace")
+    if density not in {"comfortable", "compact"}:
+        raise HTTPException(status_code=422, detail="density must be comfortable or compact")
+    if language not in {"ru", "en"}:
+        raise HTTPException(status_code=422, detail="language must be ru or en")
+    if theme not in {"dark", "light"}:
+        raise HTTPException(status_code=422, detail="theme must be dark or light")
+    return {
+        "start_page": start_page,
+        "density": density,
+        "language": language,
+        "theme": theme,
+        "notify_generation": raw.get("notify_generation", True) is True,
+        "product_updates": raw.get("product_updates") is True,
+    }
+
+
+@router.get("/profile/preferences")
+async def workspace_profile_preferences_get(
+    user: Dict[str, Any] = Depends(get_current_workspace_user),
+) -> Dict[str, Any]:
+    account_id = int(user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
+    key = _workspace_profile_preferences_key(account_id)
+    defaults = {
+        "start_page": "showcase",
+        "density": "comfortable",
+        "language": "ru",
+        "theme": "dark",
+        "notify_generation": True,
+        "product_updates": False,
+    }
+    try:
+        redis_client = await get_redis()
+        raw = await redis_client.get(key)
+        if not raw:
+            return {"ok": True, "preferences": defaults}
+        try:
+            stored = json.loads(raw)
+        except (TypeError, ValueError):
+            stored = {}
+        return {"ok": True, "preferences": _normalize_workspace_profile_preferences(stored)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Profile preferences storage is temporarily unavailable") from exc
+
+
+@router.put("/profile/preferences")
+async def workspace_profile_preferences_update(
+    payload: Dict[str, Any],
+    user: Dict[str, Any] = Depends(get_current_workspace_user),
+) -> Dict[str, Any]:
+    account_id = int(user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
+    key = _workspace_profile_preferences_key(account_id)
+    preferences = _normalize_workspace_profile_preferences(payload)
+    try:
+        redis_client = await get_redis()
+        await redis_client.set(key, json.dumps(preferences, ensure_ascii=False, separators=(",", ":")))
+        return {"ok": True, "preferences": preferences}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Profile preferences storage is temporarily unavailable") from exc
+
+
 @router.get("/me")
 async def workspace_me(response: Response, user: Dict[str, Any] = Depends(get_authenticated_workspace_user)) -> Dict[str, Any]:
     # /me — recovery endpoint. Он обязан вернуть личность даже когда текущая
@@ -4939,6 +5038,7 @@ class WorkspaceTopupCreatePayload(BaseModel):
     tokens: int = Field(..., ge=1, le=100000)
     return_url: Optional[str] = None
     payment_account: Optional[str] = Field(default=None, max_length=16)
+    idempotence_key: Optional[str] = Field(default=None, min_length=36, max_length=36)
 
 
 class WorkspaceSubscriptionCreatePayload(BaseModel):
@@ -4974,6 +5074,13 @@ async def workspace_topup_create(payload: WorkspaceTopupCreatePayload, user: Dic
     if not email:
         raise HTTPException(status_code=400, detail="Для оплаты картой или СБП сначала добавь email в профиле аккаунта.")
 
+    idempotence_key = str(payload.idempotence_key or uuid4()).strip()
+    if payload.idempotence_key and not re.fullmatch(
+        r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}",
+        idempotence_key,
+    ):
+        raise HTTPException(status_code=400, detail="Некорректный ключ повторной отправки платежа.")
+
     try:
         payment_id, confirmation_url = await create_yookassa_payment(
             payment_account=payload.payment_account,
@@ -4983,6 +5090,7 @@ async def workspace_topup_create(payload: WorkspaceTopupCreatePayload, user: Dic
             user_id=uid,
             tokens=int(pack["tokens"]),
             customer_email=email,
+            idempotence_key=idempotence_key,
             return_url=(str(payload.return_url or "").strip() or None),
         )
     except ValueError as e:
@@ -5008,6 +5116,30 @@ async def workspace_yookassa_payment_status(
     payment_id: str,
     user: Dict[str, Any] = Depends(get_current_workspace_user),
 ) -> Dict[str, Any]:
+    """Read-only payment status. Never reconciles or writes financial state."""
+    account = ensure_workspace_account_from_claims(user)
+    uid = int(account.get("id") or user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
+    if uid <= 0:
+        raise HTTPException(status_code=400, detail="Не удалось определить пользователя.")
+    try:
+        result = await read_workspace_payment_status(payment_id, expected_user_id=uid)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Платёж принадлежит другому аккаунту.")
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Платёж не найден.")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Не удалось прочитать статус оплаты: {exc}")
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/payment/reconcile/{payment_id}")
+async def workspace_yookassa_payment_reconcile(
+    payment_id: str,
+    user: Dict[str, Any] = Depends(get_current_workspace_user),
+) -> Dict[str, Any]:
+    """Explicit authenticated recovery path; reconciliation may apply financial writes."""
     account = ensure_workspace_account_from_claims(user)
     uid = int(account.get("id") or user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
     if uid <= 0:
@@ -5016,14 +5148,11 @@ async def workspace_yookassa_payment_status(
     if not pid:
         raise HTTPException(status_code=400, detail="payment_id обязателен")
     try:
-        result = await reconcile_yookassa_payment(pid, expected_user_id=uid, source="workspace_client_status")
+        result = await reconcile_yookassa_payment(pid, expected_user_id=uid, source="workspace_explicit_reconcile")
     except PermissionError:
         raise HTTPException(status_code=403, detail="Платёж принадлежит другому аккаунту.")
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Не удалось проверить оплату: {exc}")
-    # The workspace client can be the first recovery path when the provider
-    # webhook was lost. Financial credit is already committed by reconcile();
-    # partner commission is a separate idempotent RPC, so complete it here too.
+        raise HTTPException(status_code=503, detail=f"Не удалось восстановить платёж: {exc}")
     if str(result.get("status") or "").strip().lower() == "applied":
         try:
             await asyncio.to_thread(
@@ -5034,7 +5163,7 @@ async def workspace_yookassa_payment_status(
                 purchased_tokens=int(result.get("tokens") or 0),
                 payment_provider="yookassa",
                 meta={
-                    "event": "workspace_client_status",
+                    "event": "workspace_explicit_reconcile",
                     "status": "succeeded",
                     "payment_type": str(result.get("payment_type") or "topup"),
                 },
@@ -5044,7 +5173,6 @@ async def workspace_yookassa_payment_status(
                 print(f"[yookassa] workspace partner reconcile failed payment_id={pid}: {exc}", flush=True)
             except Exception:
                 pass
-
     try:
         result["balance_tokens"] = int((await asyncio.to_thread(get_balance, uid)) or result.get("balance_tokens") or 0)
     except Exception:
@@ -7085,6 +7213,10 @@ async def workspace_switchx_reference_run(
     form = await request.form()
     ref_prompt = str(form.get("ref_prompt") or form.get("prompt") or "").strip()
     safety_level = str(form.get("safety_level") or "high").strip().lower() or "high"
+    quality = str(form.get("quality") or "auto").strip().lower()
+    complexity = str(form.get("complexity") or "high").strip().lower()
+    background = str(form.get("background") or "opaque").strip().lower()
+    output_format = str(form.get("output_format") or "png").strip().lower()
     source_video_upload_id = str(form.get("source_video_upload_id") or "").strip()
     source_video_file = form.get("source_video")
     if not ref_prompt:
@@ -8786,7 +8918,7 @@ async def workspace_image_run(
     if provider != "topaz_photo" and not prompt:
         raise HTTPException(status_code=400, detail="Missing prompt")
 
-    supported = {"nano_banana", "nano_banana_2_lite", "nano_banana_2", "nano_banana_pro", "nano_banana_pro_new", "seedream", "posters", "photosession", "two_images", "text_to_image", "gpt_image_2", "gpt_image_2_kie", "seedream_5_pro", "topaz_photo", "midjourney"}
+    supported = {"nano_banana", "nano_banana_2_lite", "nano_banana_2", "nano_banana_pro", "nano_banana_pro_new", "seedream", "posters", "photosession", "two_images", "text_to_image", "gpt_image_2", "gpt_image_26", "gpt_image_2_kie", "seedream_5_pro", "topaz_photo", "midjourney"}
     if provider not in supported:
         raise HTTPException(status_code=400, detail=f"Provider {provider} is not supported in /image/run")
 
@@ -8796,9 +8928,9 @@ async def workspace_image_run(
     source_upload = source_uploads_raw[0] if source_uploads_raw else None
     source_image: Optional[bytes] = None
 
-    if provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_2_kie", "seedream_5_pro"}:
-        source_limit = 10 if provider in {"nano_banana_2_lite", "seedream_5_pro"} else (8 if provider == "nano_banana_pro_new" else (16 if provider == "gpt_image_2_kie" else 4))
-        if provider == "gpt_image_2_kie" and len(source_uploads_raw) > source_limit:
+    if provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_26", "gpt_image_2_kie", "seedream_5_pro"}:
+        source_limit = 10 if provider in {"nano_banana_2_lite", "seedream_5_pro"} else (8 if provider == "nano_banana_pro_new" else (16 if provider in {"gpt_image_2_kie", "gpt_image_26"} else 4))
+        if provider in {"gpt_image_2_kie", "gpt_image_26"} and len(source_uploads_raw) > source_limit:
             raise HTTPException(status_code=400, detail=f"Для Gpt Image 2 можно загрузить максимум {source_limit} reference images.")
         if provider == "seedream_5_pro" and len(source_uploads_raw) > source_limit:
             raise HTTPException(status_code=400, detail=f"Для Seedream 5.0 Pro можно загрузить максимум {source_limit} reference images.")
@@ -8807,7 +8939,7 @@ async def workspace_image_run(
             if not raw:
                 continue
             upload_name = getattr(upload, "filename", None)
-            if provider == "gpt_image_2_kie":
+            if provider in {"gpt_image_2_kie", "gpt_image_26"}:
                 try:
                     safe_ext, _safe_mime = validate_gpt_image_2_kie_reference_bytes(
                         raw,
@@ -8866,7 +8998,7 @@ async def workspace_image_run(
         raise HTTPException(status_code=400, detail="Для Photo Edit нужен source image.")
     if provider == "photosession" and not source_image:
         raise HTTPException(status_code=400, detail="Для нейро фотосессии нужен source image.")
-    if provider == "gpt_image_2" and mode == "image_to_image" and not source_image_uploads:
+    if provider in {"gpt_image_2", "gpt_image_26"} and mode == "image_to_image" and not source_image_uploads:
         raise HTTPException(status_code=400, detail="Для GPT Image 2.0 Image→Image нужен хотя бы 1 source/reference image.")
     if provider == "gpt_image_2_kie" and mode == "image_to_image" and not source_image_uploads:
         raise HTTPException(status_code=400, detail="Для Gpt Image 2 Image→Image нужен хотя бы 1 reference image.")
@@ -8899,6 +9031,20 @@ async def workspace_image_run(
         aspect_ratio = "auto"
     if provider == "gpt_image_2_kie":
         resolution, aspect_ratio = _workspace_gpt_image_2_kie_options(resolution, aspect_ratio)
+    if provider == "gpt_image_26":
+        quality = str(form.get("quality") or "medium").strip().lower()
+        background = str(form.get("background") or "auto").strip().lower()
+        output_format = str(form.get("output_format") or "png").strip().lower()
+        complexity = None
+        if quality not in {"low", "medium", "high"} or background not in {"auto", "opaque", "transparent"} or output_format not in {"png", "jpeg", "webp"} or (background == "transparent" and output_format == "jpeg"):
+            raise HTTPException(status_code=400, detail="Invalid GPT Image 2.6 options")
+        if mode not in {"text_to_image", "image_to_image"}:
+            raise HTTPException(status_code=400, detail="Invalid GPT Image 2.6 mode")
+        resolution = "1K"
+        try:
+            model = normalize_gpt_image_26_model(model)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     if provider == "seedream_5_pro":
         resolution, aspect_ratio = _workspace_seedream_5_pro_options(resolution, aspect_ratio)
 
@@ -8952,7 +9098,14 @@ async def workspace_image_run(
         bal = float(get_balance(uid) or 0)
     except Exception:
         bal = 0
-    cost = int(_workspace_image_cost(provider, mode, preset_slug, resolution, speed_mode=mj_speed_mode, action_type="generate", model=model if provider == "midjourney" else None))
+    cost = int(_workspace_image_cost(provider, mode, preset_slug, resolution, speed_mode=mj_speed_mode, action_type="generate", model=model))
+    if provider == "gpt_image_26":
+        try:
+            expected = int(str(form.get("expected_tokens") or ""))
+        except ValueError:
+            raise HTTPException(status_code=409, detail="Обновите тариф GPT Image 2.6 перед запуском")
+        if expected != cost:
+            raise HTTPException(status_code=409, detail="Тариф GPT Image 2.6 изменился. Проверьте новую стоимость.")
     if provider == "seedream" and mode in {"text_to_image", "t2i"} and _workspace_has_seedream_t2i_included(uid):
         cost = 0
     if _workspace_has_nano_banana_basic_included(uid, provider, resolution):
@@ -8965,7 +9118,7 @@ async def workspace_image_run(
         raise HTTPException(status_code=402, detail=f"Недостаточно токенов. Нужно: {cost} ток.")
 
     charged = False
-    reason = _workspace_image_charge_reason(provider, mode, action_type="generate")
+    reason = _workspace_image_charge_reason(provider, mode, action_type="generate", model=model)
     ref_id = uuid4().hex if cost > 0 and reason else ""
     generation_id = _insert_workspace_image_generation(
         {
@@ -9004,16 +9157,16 @@ async def workspace_image_run(
             charged = True
 
         source_image_urls = []
-        if provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_2_kie", "seedream_5_pro"}:
-            source_limit = 10 if provider in {"nano_banana_2_lite", "seedream_5_pro"} else (8 if provider == "nano_banana_pro_new" else (16 if provider == "gpt_image_2_kie" else 4))
+        if provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_26", "gpt_image_2_kie", "seedream_5_pro"}:
+            source_limit = 10 if provider in {"nano_banana_2_lite", "seedream_5_pro"} else (8 if provider == "nano_banana_pro_new" else (16 if provider in {"gpt_image_2_kie", "gpt_image_26"} else 4))
             for index, (_upload_obj, raw_bytes, upload_name) in enumerate(source_image_uploads[:source_limit], start=1):
                 source_image_urls.append(_upload_workspace_input_image(uid, raw_bytes, filename=upload_name, slot=f"workspace_image_source_{index}"))
         source_image_url = source_image_urls[0] if source_image_urls else (_upload_workspace_input_image(uid, source_image, filename=getattr(source_upload, "filename", None), slot="workspace_image_source") if source_image else None)
         base_image_url = _upload_workspace_input_image(uid, base_image, filename=getattr(base_upload, "filename", None), slot="workspace_image_base") if base_image else None
 
-        await enqueue_job(
+        await (enqueue_image26_job if provider == "gpt_image_26" else enqueue_job)(
             {
-                "job_id": uuid4().hex,
+                "job_id": generation_id if provider == "gpt_image_26" else uuid4().hex,
                 "kind": "workspace_image_run",
                 "generation_id": generation_id,
                 "user_id": uid,
@@ -9025,6 +9178,10 @@ async def workspace_image_run(
                 "resolution": resolution,
                 "aspect_ratio": aspect_ratio,
                 "safety_level": safety_level,
+                "quality": quality if provider == "gpt_image_26" else None,
+                "complexity": complexity if provider == "gpt_image_26" else None,
+                "background": background if provider == "gpt_image_26" else None,
+                "output_format": output_format if provider == "gpt_image_26" else None,
                 "poster_style": poster_style,
                 "style_preset": style_preset,
                 "mood_preset": mood_preset,
@@ -9071,6 +9228,9 @@ async def workspace_image_run(
             "status_text": "Изображение поставлено в очередь. Результат появится в рабочей зоне автоматически.",
             "balance_tokens": balance_tokens,
         }
+    except Image26EnqueueUnknown:
+        # Redis may have committed the job. Preserve the charge for reconciliation.
+        return {"ok": True, "generation_id": generation_id, "status": "processing", "status_text": "Проверяется постановка задачи в очередь", "tokens_required": cost}
     except HTTPException:
         if charged:
             try:
