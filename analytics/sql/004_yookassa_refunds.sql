@@ -154,7 +154,7 @@ REVOKE ALL ON FUNCTION public.nabex_upsert_yookassa_refund(
     text, text, text, text, text, numeric, numeric, text, timestamptz, timestamptz
 ) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.nabex_upsert_yookassa_refund(
-    text, text, text, text, text, numeric, text, timestamptz, timestamptz
+    text, text, text, text, text, numeric, numeric, text, timestamptz, timestamptz
 ) TO service_role;
 
 COMMIT;
