@@ -534,3 +534,13 @@ test('profile preferences are stored per authenticated account for cross-device 
   assert.match(workspaceApi, /await redis_client\.set\(key,/);
   assert.match(workspaceApi, /await redis_client\.get\(key\)/);
 });
+
+
+test('creative studios share consistent accessible control styling', () => {
+  for (const studio of ['image-stage-card', 'video-stage-card', 'music-panel', 'voice-editor-card']) {
+    assert.ok(css.includes(studio), `Missing shared studio styles for ${studio}`);
+  }
+  assert.match(css, /:focus-visible[\s\S]*?outline:\s*2px solid/);
+  assert.match(css, /scroll-margin-top:\s*20px/);
+  assert.match(css, /letter-spacing:\s*-\.025em/);
+});
