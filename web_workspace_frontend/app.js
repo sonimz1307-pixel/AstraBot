@@ -12549,6 +12549,7 @@ const NABEX_EN_TEXT = {
   "Загружаю пакеты…": "Loading packages…",
   "Пакеты временно недоступны.": "Packages are temporarily unavailable.",
   "Цены загружены из серверной конфигурации. Покупка из этого экрана пока не выполняется.": "Prices are loaded from server configuration. Purchases are not available from this screen yet.",
+  "Цены загружены из серверной конфигурации. После выбора пакета откроется выбор доступного способа оплаты и защищённая страница YooKassa. Для оплаты картой или СБП укажи email в профиле.": "Prices are loaded from server configuration. After you choose a package, you can select an available payment method and continue to the secure YooKassa checkout. To pay by card or SBP, add your email address to your profile.",
 
   "Зачисления": "Credits",
   "Списания": "Debits",
