@@ -449,7 +449,7 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
             return 'payment-1', 'https://checkout.example.invalid/pay'
         call = AsyncMock(side_effect=create)
         scope = extract_functions({'workspace_topup_create', 'workspace_subscription_create'}, dict(
-            WorkspaceTopupCreatePayload=object, WorkspaceSubscriptionCreatePayload=object, Dict=Dict, Any=Any,
+            WorkspaceTopupCreatePayload=object, WorkspaceSubscriptionCreatePayload=object, Dict=Dict, Any=Any, re=__import__('re'), uuid4=lambda: '123e4567-e89b-42d3-a456-426614174000',
             Depends=lambda f: None, get_current_workspace_user=lambda: None, HTTPException=HTTPException,
             ensure_workspace_account_from_claims=lambda user: {'id': 42, 'email': 'test@example.invalid'},
             _workspace_find_topup_pack=lambda tokens: {'tokens': 10, 'rub': 100},
