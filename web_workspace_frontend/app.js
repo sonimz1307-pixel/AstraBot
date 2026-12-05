@@ -248,6 +248,12 @@ const state = {
     filter: 'all',
     limit: 30,
   },
+  billingCatalog: {
+    packs: [],
+    loading: false,
+    loaded: false,
+    lastError: '',
+  },
   profileGenerations: {
     items: { image: [], video: [], music: [], voice: [] },
     loading: false,
@@ -4709,6 +4715,9 @@ function renderWorkspace() {
   }
   sanitizeLegacySidebarBalanceCard();
   sanitizeLegacySiteCreatorLayout();
+  if (state.studio === 'billing' && !state.billingCatalog.loaded && !state.billingCatalog.loading) {
+    loadBillingCatalog({ renderNow: true }).catch(() => {});
+  }
   if (state.studio === 'billing' && state.authToken && state.me && !state.balanceHistory.loaded && !state.balanceHistory.loading && !state.balanceHistory.lastError) {
     loadBalanceHistory({ silent: true, renderNow: true }).catch(() => {});
   }
@@ -7398,6 +7407,24 @@ function renderHistoryInspector() {
 }
 
 function renderBillingWorkspace() {
+  const packs = Array.isArray(state.billingCatalog.packs) ? state.billingCatalog.packs : [];
+  const packCards = packs.map((pack) => `
+    <div class="billing-card">
+      <h4>${escapeHtml(String(pack.badge || ''))} ${escapeHtml(String(pack.tokens || 0))} tokens</h4>
+      <strong>${escapeHtml(String(pack.rub || 0))} ₽</strong>
+      <small>${escapeHtml(String(pack.stars || 0))} Telegram Stars</small>
+    </div>
+  `).join('');
+  const catalogBlock = `
+    <div class="profile-card" style="margin-top:16px;">
+      <div class="section-title">Пакеты пополнения</div>
+      <div class="upload-grid two" style="margin-top:12px;">
+        ${state.billingCatalog.loading && !packs.length ? '<div class="empty-state">Загружаю пакеты…</div>' : ''}
+        ${packCards || (!state.billingCatalog.loading ? '<div class="empty-state">Пакеты временно недоступны.</div>' : '')}
+      </div>
+      ${state.billingCatalog.lastError ? `<div class="help-text" role="alert">${escapeHtml(state.billingCatalog.lastError)}</div>` : ''}
+      <div class="help-text" style="margin-top:10px;">Цены загружены из серверной конфигурации. Покупка из этого экрана пока не выполняется.</div>
+    </div>`;
   const allItems = Array.isArray(state.balanceHistory.items) ? state.balanceHistory.items : [];
   const items = balanceHistoryFilteredItems();
   const incomeCount = allItems.filter((item) => Number(item?.delta_tokens || 0) > 0).length;
@@ -7418,6 +7445,7 @@ function renderBillingWorkspace() {
         <div class="metric"><strong>${expenseCount}</strong><span>списания</span></div>
         <div class="metric"><strong>${refundCount}</strong><span>возвраты</span></div>
       </div>
+      ${catalogBlock}
       <div class="profile-card" style="margin-top:16px;">
         <div class="section-title">История операций</div>
         <div class="actions compact-gap balance-history-filters" style="margin:12px 0;flex-wrap:wrap;">
@@ -9021,6 +9049,25 @@ async function loadBalance(options = {}) {
     }
   } catch (e) {
     if (!silent) toast('error', 'Не удалось получить баланс', String(e.message || e));
+  }
+}
+
+async function loadBillingCatalog(options = {}) {
+  const { renderNow = false, force = false } = options;
+  if (state.billingCatalog.loading || (state.billingCatalog.loaded && !force)) return;
+  state.billingCatalog.loading = true;
+  state.billingCatalog.lastError = '';
+  try {
+    const response = await apiFetch('/api/workspace/topup/packs', { cache: 'no-store' });
+    const data = await response.json();
+    state.billingCatalog.packs = Array.isArray(data.packs) ? data.packs : [];
+    state.billingCatalog.loaded = true;
+  } catch (error) {
+    state.billingCatalog.lastError = String(error.message || error);
+    state.billingCatalog.loaded = false;
+  } finally {
+    state.billingCatalog.loading = false;
+    if (renderNow && state.studio === 'billing') renderWorkspace();
   }
 }
 
@@ -12388,6 +12435,11 @@ function restoreRenderSnapshot(snapshot) {
 }
 
 const NABEX_EN_TEXT = {
+  "Пакеты пополнения": "Top-up packages",
+  "Загружаю пакеты…": "Loading packages…",
+  "Пакеты временно недоступны.": "Packages are temporarily unavailable.",
+  "Цены загружены из серверной конфигурации. Покупка из этого экрана пока не выполняется.": "Prices are loaded from server configuration. Purchases are not available from this screen yet.",
+
   "Зачисления": "Credits",
   "Списания": "Debits",
   "Возвраты": "Refunds",
