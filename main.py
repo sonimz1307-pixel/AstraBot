@@ -118,7 +118,7 @@ from topaz_pricing import (
 from yookassa_flow import create_yookassa_payment
 from yookassa_accounts import any_shop_configured, checkout_shop, payment_methods
 from fastapi.responses import JSONResponse
-from yookassa_recovery import reconcile_yookassa_payment
+from yookassa_recovery import reconcile_yookassa_payment, reconcile_yookassa_refund
 from yookassa_store import list_recoverable_yookassa_payments
 from subscriptions_db import get_current_subscription, get_subscription_plan, set_user_subscription, extend_user_subscription
 from kling3_pricing import calculate_kling3_price
@@ -9699,6 +9699,26 @@ async def yookassa_webhook(request: Request):
     event = (payload.get("event") or payload.get("type") or "").strip() if isinstance(payload, dict) else ""
     obj = payload.get("object") if isinstance(payload, dict) else None
     if not isinstance(obj, dict):
+        return {"ok": True}
+
+    # Refund notifications carry the refund ID in object.id (not payment_id).
+    # Keep processing disabled until the prepared SQL migration is applied and
+    # verified in the target database; a 503 asks YooKassa to retry later.
+    if event == "refund.succeeded":
+        refund_id = str(obj.get("id") or "").strip()
+        if not refund_id:
+            return {"ok": True}
+        if os.getenv("YOOKASSA_REFUNDS_WEBHOOK_ENABLED", "").strip().lower() not in {"1", "true", "yes", "on"}:
+            return Response(status_code=503, content="refund processing not enabled")
+        try:
+            await reconcile_yookassa_refund(refund_id, expected_account=account)
+        except Exception as exc:
+            if ADMIN_IDS:
+                try:
+                    await tg_send_message(next(iter(ADMIN_IDS)), f"❌ YooKassa refund reconcile failed: {exc}\\nrefund_id={refund_id}")
+                except Exception:
+                    pass
+            return Response(status_code=500, content="refund processing error")
         return {"ok": True}
 
     payment_id = str(obj.get("id") or "").strip()
