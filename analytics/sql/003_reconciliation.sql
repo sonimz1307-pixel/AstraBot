@@ -23,7 +23,7 @@ CREATE VIEW nabex_analytics.daily_provider_estimates AS
 WITH c AS (
  SELECT (created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
  lower(trim(reason) || ' ' || coalesce(nullif(meta::jsonb->>'ai',''),nullif(meta::jsonb->>'model',''),meta::jsonb->>'provider','')) AS label,
- CASE WHEN meta::jsonb->>'provider_cost_usd' ~ '^[0-9]{1,18}(\\.[0-9]{1,12})?$' THEN (meta::jsonb->>'provider_cost_usd')::numeric END AS estimate
+ CASE WHEN meta::jsonb->>'provider_cost_usd' ~ '^[0-9]{1,18}(\.[0-9]{1,12})?$' THEN (meta::jsonb->>'provider_cost_usd')::numeric END AS estimate
  FROM public.bot_balance_ledger WHERE delta_tokens<0 AND reason !~* '(refund|возврат|topup|payment|yookassa|stars|partner|payout|admin_|balance_merge|merge)'
 ), models AS (
  SELECT day_msk,estimate,CASE
