@@ -97,6 +97,10 @@ try {
 
   await mkdir('test-results/localization', { recursive: true });
   await writeFile('test-results/localization/english-localization-audit.json', JSON.stringify(report, null, 2));
+  const untranslatedCount = Object.values(report.studios).reduce((total, studio) => total + (studio.untranslated || []).length, 0);
+  if (untranslatedCount > 0) {
+    throw new Error(`English localization audit found ${untranslatedCount} untranslated visible text node(s). See test-results/localization/english-localization-audit.json.`);
+  }
   await context.close();
 } finally {
   await browser.close();
