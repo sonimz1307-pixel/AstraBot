@@ -4709,7 +4709,7 @@ function renderWorkspace() {
   }
   sanitizeLegacySidebarBalanceCard();
   sanitizeLegacySiteCreatorLayout();
-  if (state.studio === 'billing' && state.authToken && state.me && !state.balanceHistory.loaded && !state.balanceHistory.loading) {
+  if (state.studio === 'billing' && state.authToken && state.me && !state.balanceHistory.loaded && !state.balanceHistory.loading && !state.balanceHistory.lastError) {
     loadBalanceHistory({ silent: true, renderNow: true }).catch(() => {});
   }
   attachImageCompareInteractions();
