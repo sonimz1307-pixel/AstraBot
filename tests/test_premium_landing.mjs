@@ -506,3 +506,17 @@ test('profile generation statistics are localized and clearly scoped to recent h
   assert.match(app, /последних загруженных 24 элементов каждой истории/);
   assert.match(app, /profileGenerationStats\(\)\.stats/);
 });
+
+
+test('profile generation cards render proportional status bars and accessible localized labels', () => {
+  assert.match(app, /profile-generation-progress/);
+  assert.match(app, /profile-generation-statuses/);
+  assert.match(app, /role="img" aria-label=/);
+  assert.match(app, /item\.completed \/ item\.total \* 100/);
+  assert.match(app, /item\.active \/ item\.total \* 100/);
+  assert.match(app, /item\.failed \/ item\.total \* 100/);
+  assert.match(app, /isEnglishInterface\(\) \? 'Refresh' : 'Обновить'/);
+  assert.match(css, /profile-generation-progress \.is-completed/);
+  assert.match(css, /profile-generation-progress \.is-active/);
+  assert.match(css, /profile-generation-progress \.is-failed/);
+});
