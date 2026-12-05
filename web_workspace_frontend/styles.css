@@ -5829,3 +5829,67 @@ body.workspace-view .workspace-main.placeholder-stage.chat {
     width: 100%;
   }
 }
+
+
+/* Persistent client-facing RU/EN language switcher */
+.language-switcher {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid rgba(255,255,255,.13);
+  border-radius: 13px;
+  background: rgba(255,255,255,.055);
+  color: var(--text);
+  flex: 0 0 auto;
+}
+.language-switcher > span {
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+}
+.language-switcher select,
+.global-language-select {
+  width: auto;
+  min-width: 43px;
+  padding: 7px 18px 7px 3px;
+  border: 0;
+  border-radius: 8px;
+  background-color: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: .04em;
+  cursor: pointer;
+  outline: none;
+}
+.language-switcher select option {
+  color: #111827;
+  background: #fff;
+}
+.language-switcher:focus-within {
+  border-color: rgba(124,92,255,.7);
+  box-shadow: 0 0 0 3px rgba(124,92,255,.14);
+}
+.mobile-appbar__tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.language-switcher--mobile {
+  min-height: 36px;
+  padding: 0 6px;
+  border-radius: 11px;
+}
+.language-switcher--mobile select {
+  min-width: 38px;
+  padding: 6px 14px 6px 2px;
+  font-size: 11px;
+}
+@media (max-width: 640px) {
+  .site-topbar__actions .language-switcher { min-height: 36px; }
+  .workspace-portal-actions .language-switcher { min-height: 36px; }
+}
