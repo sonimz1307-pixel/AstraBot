@@ -5809,3 +5809,23 @@ body.workspace-view .workspace-main.placeholder-stage.chat {
     min-width: 0;
   }
 }
+
+
+/* Mobile workspace shell uses border-box sizing so its side padding stays inside the viewport. */
+@media (max-width: 900px) {
+  body.workspace-view .site-main,
+  body.workspace-view #workspaceSection,
+  body.workspace-view .shell,
+  body.workspace-view .stage,
+  body.workspace-view .workspace-shell,
+  body.workspace-view .workspace-body,
+  body.workspace-view .workspace-grid,
+  body.workspace-view .workspace-main {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
+  body.workspace-view .shell {
+    width: 100%;
+  }
+}
