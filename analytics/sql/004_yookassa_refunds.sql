@@ -29,6 +29,26 @@ REVOKE ALL ON public.yookassa_refunds FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.yookassa_refunds TO service_role;
 GRANT USAGE, SELECT ON SEQUENCE public.yookassa_refunds_id_seq TO service_role;
 
+
+-- Aggregate-only view for financial analytics. It intentionally omits refund IDs,
+-- payment IDs and customer identifiers. Grant SELECT only to the audited analytics
+-- reader role after staging review.
+CREATE SCHEMA IF NOT EXISTS nabex_analytics;
+CREATE OR REPLACE VIEW nabex_analytics.daily_cash_refunds AS
+SELECT
+    (coalesce(provider_created_at, first_seen_at) AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
+    shop_account,
+    count(*) AS succeeded_refund_count,
+    sum(amount) AS cash_refunds_rub
+FROM public.yookassa_refunds
+WHERE status = 'succeeded' AND currency = 'RUB'
+GROUP BY 1, 2;
+REVOKE ALL ON nabex_analytics.daily_cash_refunds FROM PUBLIC, anon, authenticated;
+-- After creating the dedicated analytics reader role, grant only this aggregate view:
+-- GRANT USAGE ON SCHEMA nabex_analytics TO nabex_analytics_reader;
+-- GRANT SELECT ON nabex_analytics.daily_cash_refunds TO nabex_analytics_reader;
+
+
 -- Idempotent upsert. A refund's identity, payment link, shop and amount are
 -- immutable; a conflicting provider payload is rejected rather than silently
 -- changing the financial record.
