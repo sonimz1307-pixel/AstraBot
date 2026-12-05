@@ -68,6 +68,7 @@ class ProfilePreferencePersistenceTests(unittest.IsolatedAsyncioTestCase):
         user = {"workspace_user_id": 101}
         payload = {
             "language": "en",
+            "theme": "light",
             "density": "compact",
             "start_page": "workspace",
             "notify_generation": False,
@@ -101,6 +102,7 @@ class ProfilePreferencePersistenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_values_are_rejected(self):
         for payload in (
             {"language": "fr"},
+            {"theme": "sepia"},
             {"density": "spacious"},
             {"start_page": "billing"},
         ):
