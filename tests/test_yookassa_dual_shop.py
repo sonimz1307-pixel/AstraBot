@@ -368,6 +368,67 @@ class StoreTests(unittest.TestCase):
                         store.record_yookassa_payment_intent(**dict(values, **{key: bad}))
 
 
+    def test_refund_rpc_is_idempotent_and_does_not_touch_balance(self):
+        fake = Mock()
+        fake.rpc.return_value.execute.return_value = Mock(data={
+            "refund_id": "refund-1", "inserted": True, "status": "succeeded"
+        })
+        with patch.object(store, "supabase", fake):
+            result = store.record_yookassa_refund(
+                refund_id="refund-1", payment_id="payment-1",
+                shop_account="new", shop_id="1485446", status="succeeded",
+                amount="12.50", currency="RUB",
+            )
+        self.assertTrue(result["inserted"])
+        self.assertEqual(fake.rpc.call_args.args[0], "nabex_upsert_yookassa_refund")
+        self.assertEqual(fake.rpc.call_args.args[1]["p_amount"], "12.50")
+        self.assertEqual(fake.method_calls[0][0], "rpc")
+
+    def test_refund_rpc_rejects_invalid_amount_and_account(self):
+        with patch.object(store, "supabase", Mock()):
+            for changes in ({"amount": "-1.00"}, {"amount": "1.001"}, {"shop_account": "other"}):
+                values = dict(
+                    refund_id="refund-1", payment_id="payment-1", shop_account="legacy",
+                    shop_id="10001", status="succeeded", amount="12.50", currency="RUB",
+                )
+                values.update(changes)
+                with self.subTest(changes=changes), self.assertRaises(ValueError):
+                    store.record_yookassa_refund(**values)
+
+
+class RefundReconciliationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_verified_refund_is_recorded_without_token_balance_mutation(self):
+        refund = {
+            "id": "refund-1", "payment_id": "payment-1", "status": "succeeded",
+            "amount": {"value": "25.00", "currency": "RUB"},
+            "created_at": "2026-12-05T10:00:00Z",
+        }
+        with patch.dict(os.environ, ENV, clear=True), \
+             patch.object(recovery, "fetch_yookassa_refund", new=AsyncMock(return_value=refund)), \
+             patch.object(recovery, "record_yookassa_refund", return_value={
+                 "refund_id": "refund-1", "inserted": True, "status": "succeeded"
+             }) as record, \
+             patch.object(recovery, "credit_tokens_once") as credit:
+            result = await recovery.reconcile_yookassa_refund("refund-1", expected_account="new")
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["token_balance_changed"])
+        self.assertEqual(result["shop_account"], "new")
+        self.assertEqual(record.call_args.kwargs["shop_id"], "1485446")
+        credit.assert_not_called()
+
+    async def test_refund_reconciliation_rejects_non_rub_or_unknown_status(self):
+        base = {
+            "id": "refund-1", "payment_id": "payment-1", "status": "succeeded",
+            "amount": {"value": "25.00", "currency": "USD"},
+        }
+        with patch.dict(os.environ, ENV, clear=True), \
+             patch.object(recovery, "fetch_yookassa_refund", new=AsyncMock(return_value=base)), \
+             patch.object(recovery, "record_yookassa_refund") as record:
+            with self.assertRaisesRegex(RuntimeError, "currency mismatch"):
+                await recovery.reconcile_yookassa_refund("refund-1", expected_account="new")
+        record.assert_not_called()
+
+
 def extract_functions(names, scope, filename='main.py'):
     tree = ast.parse((ROOT / filename).read_text())
     selected = []
