@@ -60,13 +60,35 @@ try {
             const title = document.querySelector('#mobileStudioTitle');
             return !!title && title.textContent.trim().length > 0;
           });
-          const studioViewport = await page.evaluate(() => ({
-            width: window.innerWidth,
-            document: document.documentElement.scrollWidth,
-            body: document.body.scrollWidth,
-          }));
+          const studioViewport = await page.evaluate(() => {
+            const width = window.innerWidth;
+            const overflowing = Array.from(document.querySelectorAll('body *'))
+              .map((element) => {
+                const rect = element.getBoundingClientRect();
+                const style = window.getComputedStyle(element);
+                return {
+                  tag: element.tagName.toLowerCase(),
+                  id: element.id || '',
+                  className: typeof element.className === 'string' ? element.className : '',
+                  right: Math.round(rect.right),
+                  left: Math.round(rect.left),
+                  width: Math.round(rect.width),
+                  scrollWidth: element.scrollWidth,
+                  clientWidth: element.clientWidth,
+                  position: style.position,
+                };
+              })
+              .filter((item) => item.width > 0 && (item.right > width + 1 || item.left < -1 || item.scrollWidth > item.clientWidth + 2))
+              .slice(0, 12);
+            return {
+              width,
+              document: document.documentElement.scrollWidth,
+              body: document.body.scrollWidth,
+              overflowing,
+            };
+          });
           if (studioViewport.document > studioViewport.width + 1 || studioViewport.body > studioViewport.width + 1) {
-            throw new Error(`Horizontal overflow after switching to ${studio} at ${width}px`);
+            throw new Error(`Horizontal overflow after switching to ${studio} at ${width}px: ${JSON.stringify(studioViewport.overflowing)}`);
           }
         }
       }
