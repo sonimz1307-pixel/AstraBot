@@ -40,6 +40,17 @@ class YooKassaRefundLedgerMigrationTests(unittest.TestCase):
         self.assertIn("GRANT SELECT, INSERT, UPDATE ON public.yookassa_refunds TO service_role", self.sql)
         self.assertIn("TO service_role", self.sql)
 
+    def test_refund_amount_cannot_exceed_original_payment(self):
+        self.assertIn("payment_amount numeric(18, 2) NOT NULL", self.sql)
+        self.assertIn("p_payment_amount numeric", self.sql)
+        self.assertIn("p_amount < p_payment_amount", self.sql)
+        self.assertIn("YooKassa refunds exceed original payment amount", self.sql)
+
+    def test_concurrent_refunds_for_same_payment_are_serialized(self):
+        self.assertIn("pg_advisory_xact_lock", self.sql)
+        self.assertIn("hashtextextended(p_shop_id || ':' || p_payment_id, 0)", self.sql)
+        self.assertIn("r.status = 'succeeded'", self.sql)
+
     def test_migration_is_transactional_and_not_applied_by_tests(self):
         self.assertRegex(self.sql, r"(?m)^BEGIN;")
         self.assertTrue(self.sql.rstrip().endswith("COMMIT;"))
