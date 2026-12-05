@@ -77,6 +77,30 @@ class PostgresTests(unittest.TestCase):
         self.assertFalse(row[1])
         self.assertEqual(row[2],"succeeded")
 
+    def test_refund_rpc_caps_multiple_successful_refunds_at_payment_amount(self):
+        import psycopg
+        with self.connect() as c:
+            c.execute("""
+                SELECT * FROM public.nabex_upsert_yookassa_refund(
+                    'refund-cap-1','payment-cap-1','new','1485446','succeeded',
+                    60.00,100.00,'RUB',NULL,NULL
+                )
+            """)
+            c.execute("""
+                SELECT * FROM public.nabex_upsert_yookassa_refund(
+                    'refund-cap-2','payment-cap-1','new','1485446','succeeded',
+                    35.00,100.00,'RUB',NULL,NULL
+                )
+            """)
+        with self.connect() as c:
+            with self.assertRaises(psycopg.errors.RaiseException):
+                c.execute("""
+                    SELECT * FROM public.nabex_upsert_yookassa_refund(
+                        'refund-cap-3','payment-cap-1','new','1485446','succeeded',
+                        10.00,100.00,'RUB',NULL,NULL
+                    )
+                """)
+
     def test_refund_rpc_rejects_amount_conflict(self):
         import psycopg
         with self.connect() as c:
