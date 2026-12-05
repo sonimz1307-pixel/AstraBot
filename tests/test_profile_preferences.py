@@ -55,6 +55,7 @@ class ProfilePreferencePersistenceTests(unittest.IsolatedAsyncioTestCase):
             "Any": Any,
             "Dict": Dict,
             "HTTPException": HTTPException,
+            "WORKSPACE_PROFILE_PREFERENCES_KEY_PREFIX": "nabex:profile-preferences:v1",
             "json": json,
             "Depends": lambda dependency: None,
             "get_current_workspace_user": lambda: None,
