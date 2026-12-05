@@ -3,7 +3,13 @@ BEGIN;
 CREATE VIEW nabex_analytics.daily_revenue AS
 WITH rows AS (
  SELECT (created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
- reason, delta_tokens, meta::jsonb AS m
+ reason, delta_tokens, meta::jsonb AS m,
+ COALESCE(
+   NULLIF(trim(meta::jsonb->>'payment_id'), ''),
+   NULLIF(trim(meta::jsonb->>'ref_tag'), ''),
+   NULLIF(trim(ref_id::text), ''),
+   'ledger:' || id::text
+ ) AS payment_key
  FROM public.bot_balance_ledger
  WHERE delta_tokens > 0 AND reason IN ('yookassa_topup','yookassa_subscription')
 ), amounts AS (
@@ -19,13 +25,30 @@ WITH rows AS (
  WHEN '5' THEN 60 WHEN '20' THEN 200 WHEN '60' THEN 550
  WHEN '100' THEN 890 WHEN '200' THEN 1700 END AS fallback
  FROM amounts
+), deduplicated AS (
+ SELECT payment_key,
+        min(day_msk) AS day_msk,
+        min(reason) AS reason,
+        count(*) AS source_ledger_entries,
+        count(DISTINCT actual) AS distinct_recorded_amounts,
+        min(actual) AS recorded_amount,
+        count(DISTINCT fallback) AS distinct_estimates,
+        min(fallback) AS estimated_amount
+ FROM priced
+ GROUP BY payment_key
 )
-SELECT day_msk, reason, count(*) AS ledger_entries,
- sum(actual) AS recorded_rub,
- sum(fallback) FILTER (WHERE actual IS NULL) AS estimated_rub,
- count(*) FILTER (WHERE actual IS NULL AND fallback IS NULL) AS unknown_amount_entries
-FROM priced GROUP BY 1,2;
-
+SELECT day_msk, reason,
+ count(*) AS ledger_entries,
+ sum(recorded_amount) FILTER (WHERE distinct_recorded_amounts = 1) AS recorded_rub,
+ sum(estimated_amount) FILTER (
+   WHERE distinct_recorded_amounts = 0 AND distinct_estimates = 1
+ ) AS estimated_rub,
+ count(*) FILTER (
+   WHERE distinct_recorded_amounts > 1
+      OR (distinct_recorded_amounts = 0 AND distinct_estimates <> 1)
+ ) AS unknown_amount_entries
+FROM deduplicated
+GROUP BY 1,2;
 CREATE VIEW nabex_analytics.daily_paid_generations AS
 WITH charges AS (
  SELECT (created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
