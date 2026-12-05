@@ -1596,3 +1596,22 @@ body.workspace-view #workspaceBody .voice-result-card :is(h3, h4) {
     gap: 8px;
   }
 }
+
+
+/* Contrast pass: keep secondary labels readable on the dark workspace surface. */
+body.workspace-view #workspaceBody :is(.help-text,.voice-result-empty,.music-stage-subtitle,.field-head small,.field-hint,.form-hint) {
+  color: #c7d1e6;
+}
+body.workspace-view #workspaceBody :is(input,textarea)::placeholder {
+  color: #aab6cf;
+  opacity: 1;
+}
+body.workspace-view .profile-generation-total {
+  color: #b8c4dc;
+}
+body.workspace-view .profile-generation-statuses > span {
+  color: #d0d9eb;
+}
+body.workspace-view #workspaceBody :is(.muted,.subtle,.secondary-text) {
+  color: #b8c5dd;
+}
