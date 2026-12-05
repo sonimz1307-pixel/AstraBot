@@ -15,8 +15,8 @@ function extract(name, next) {
 function response(status, data) {
   return { status, ok: status < 300, text: async () => JSON.stringify(data), json: async () => data };
 }
-function setup(fetch) {
-  const state = { storage: new Map([['pending_topup', '10']]), clears: 0, bootClears: 0, saved: [] };
+function setup(fetch, initialStorage = new Map([['pending_topup', '10']])) {
+  const state = { storage: new Map(initialStorage), clears: 0, bootClears: 0, saved: [] };
   const location = { href: 'https://example.invalid/account?auth=login&topup=10&ref=keep#workspace' };
   const context = {
     Headers, URL, fetch, crypto: { randomUUID: () => '123e4567-e89b-42d3-a456-426614174000' }, window: { location }, BOOT_QUERY: new URL(location.href).searchParams,
@@ -123,6 +123,20 @@ function setup(fetch) {
   assert.equal(retryResult.payment_id, 'retry-payment');
   assert.equal(JSON.parse(retryRequests[1].options.body).idempotence_key, savedAttempt.key);
   assert.equal(retry.state.storage.has('astrabot:pendingTopupIdempotency'), false);
+  checks++;
+
+  // Simulate a full page reload: a fresh JS context reuses persisted localStorage.
+  const reloadStorage = new Map(retry.state.storage);
+  const reloadRequests = [];
+  const reloaded = setup(async (url, options) => {
+    reloadRequests.push({ url, options });
+    if (url.endsWith('/methods')) return response(200, { ok: true, methods: [{ id: 'new' }], default: 'new' });
+    return response(200, { ok: true, payment_id: 'reload-payment', confirmation_url: 'https://checkout.example.invalid/reload' });
+  }, reloadStorage);
+  const reloadResult = await reloaded.context.startWorkspaceTopup(10, { redirect: false });
+  assert.equal(reloadResult.payment_id, 'reload-payment');
+  assert.equal(JSON.parse(reloadRequests[1].options.body).idempotence_key, savedAttempt.key);
+  assert.equal(reloaded.state.storage.has('astrabot:pendingTopupIdempotency'), false);
   checks++;
 
   const selectedRequests = [];
