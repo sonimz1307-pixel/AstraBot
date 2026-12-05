@@ -1975,6 +1975,76 @@ async function startWorkspaceTopup(tokens, options = {}) {
   return data;
 }
 
+let pendingYookassaCheckInFlight = false;
+
+async function checkPendingYookassaPayment() {
+  if (!requireAuth()) return false;
+  if (pendingYookassaCheckInFlight) return false;
+  const paymentId = String(safeStorageGet(PENDING_YOOKASSA_PAYMENT_KEY, '') || '').trim();
+  if (!paymentId) {
+    toast('info', 'Нет ожидающей оплаты', 'Сначала выбери пакет пополнения.');
+    return false;
+  }
+
+  pendingYookassaCheckInFlight = true;
+  try {
+    const statusResponse = await apiFetch(
+      `/api/workspace/payment/status/${encodeURIComponent(paymentId)}`,
+      { cache: 'no-store' }
+    );
+    const status = await statusResponse.json();
+    if (!status || status.ok !== true) {
+      throw new Error('Не удалось подтвердить статус платежа.');
+    }
+
+    if (status.status === 'applied') {
+      safeStorageRemove(PENDING_YOOKASSA_PAYMENT_KEY);
+      await Promise.all([
+        loadBalance({ silent: true }),
+        loadBalanceHistory({ silent: true, force: true }),
+      ]);
+      toast('success', 'Оплата уже учтена', `Начисление ${Number(status.tokens || 0)} токенов подтверждено.`);
+      return true;
+    }
+
+    if (status.status === 'succeeded' && status.paid === true) {
+      const reconcileResponse = await apiFetch(
+        `/api/workspace/payment/reconcile/${encodeURIComponent(paymentId)}`,
+        { method: 'POST' }
+      );
+      const reconciled = await reconcileResponse.json();
+      if (!reconciled || reconciled.ok !== true) {
+        throw new Error('Платёж подтверждён, но начисление пока не удалось завершить.');
+      }
+      if (reconciled.status === 'applied') {
+        safeStorageRemove(PENDING_YOOKASSA_PAYMENT_KEY);
+        await Promise.all([
+          loadBalance({ silent: true }),
+          loadBalanceHistory({ silent: true, force: true }),
+        ]);
+        toast('success', 'Оплата подтверждена', `Начислено ${Number(reconciled.tokens || status.tokens || 0)} токенов.`);
+        return true;
+      }
+      toast('info', 'Оплата проверена', 'Платёж ещё обрабатывается. Баланс пока не изменён.');
+      return false;
+    }
+
+    const labels = {
+      pending: 'Платёж ожидает подтверждения YooKassa.',
+      waiting_for_capture: 'Платёж ожидает завершения обработки.',
+      canceled: 'Платёж отменён. Токены не начислены.',
+      succeeded: 'YooKassa ещё не подтвердила оплату окончательно.',
+    };
+    toast('info', 'Оплата пока не завершена', labels[String(status.status || '').toLowerCase()] || 'Платёж пока не подтверждён. Баланс не изменён.');
+    return false;
+  } catch (error) {
+    toast('error', 'Не удалось проверить оплату', String(error.message || error));
+    return false;
+  } finally {
+    pendingYookassaCheckInFlight = false;
+  }
+}
+
 async function resumePendingTopup() {
   if (runtime.pendingTopupInFlight) return false;
   const tokens = readPendingTopupTokens();
@@ -7440,6 +7510,14 @@ function renderBillingWorkspace() {
       <button class="btn primary full" type="button" data-action="start-topup" data-tokens="${escapeHtml(String(pack.tokens || 0))}" ${state.billingCatalog.loading ? 'disabled' : ''}>${english ? 'Top up' : 'Пополнить'}</button>
     </div>
   `).join('');
+  const pendingPaymentId = String(safeStorageGet(PENDING_YOOKASSA_PAYMENT_KEY, '') || '').trim();
+  const pendingPaymentBlock = pendingPaymentId ? `
+    <div class="profile-card pending-payment-card" style="margin-top:16px;">
+      <div class="section-title">${english ? 'Payment confirmation' : 'Подтверждение оплаты'}</div>
+      <p class="muted">${english ? 'If you have returned from the payment page, check the provider status and token credit. The balance changes only after verified confirmation.' : 'Если ты уже вернулся со страницы оплаты, проверь статус платежа и начисление токенов. Баланс изменится только после подтверждения YooKassa.'}</p>
+      <button class="btn primary" type="button" data-action="check-pending-payment">${english ? 'Check payment and credit' : 'Проверить оплату и начисление'}</button>
+    </div>
+  ` : '';
   const catalogBlock = `
     <div class="profile-card" style="margin-top:16px;">
       <div class="section-title">Пакеты пополнения</div>
@@ -7471,6 +7549,7 @@ function renderBillingWorkspace() {
         <div class="metric"><strong>${refundCount}</strong><span>возвраты</span></div>
       </div>
       ${catalogBlock}
+      ${pendingPaymentBlock}
       <div class="profile-card" style="margin-top:16px;">
         <div class="section-title">История операций</div>
         <div class="actions compact-gap balance-history-filters" style="margin:12px 0;flex-wrap:wrap;">
@@ -12310,6 +12389,9 @@ function handleAction(action, dataset = {}) {
     case 'load-balance': loadBalance(); break;
     case 'start-topup':
       startWorkspaceTopup(Number(dataset.tokens || 0)).catch((error) => toast('error', 'Не удалось начать оплату', String(error.message || error)));
+      break;
+    case 'check-pending-payment':
+      checkPendingYookassaPayment();
       break;
     case 'profile-tab-login': state.authUi.profileTab = 'login'; saveState(); render(); break;
     case 'profile-tab-register': state.authUi.profileTab = 'register'; saveState(); render(); break;
