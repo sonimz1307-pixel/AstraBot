@@ -61,6 +61,12 @@ try {
             return !!title && title.textContent.trim().length > 0
               && !document.body.classList.contains('mobile-nav-open');
           }, { timeout: 5000 });
+          // Wait for the drawer's CSS exit transition, not only the state class removal.
+          await page.waitForFunction(() => {
+            const drawer = document.querySelector('.mobile-nav-drawer');
+            if (!drawer) return true;
+            return drawer.getBoundingClientRect().right <= 1;
+          }, { timeout: 5000 });
           const studioViewport = await page.evaluate(() => {
             const width = window.innerWidth;
             const overflowing = Array.from(document.querySelectorAll('body *'))
