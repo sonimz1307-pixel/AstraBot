@@ -77,6 +77,7 @@ jobs:
         run: |
           node tests/test_payment_chooser.cjs
           node tests/test_payment_frontend.cjs
+          node tests/test_payment_chooser_visual.mjs
       - run: python -m unittest discover -s tests -p 'test_profile_preferences.py' -v
       - run: python -m unittest discover -s tests -p 'test_prompts_admin_auth.py' -v
       - run: python -m unittest discover -s tests -p 'test_kling3_kie_auth.py' -v
