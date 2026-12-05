@@ -53,7 +53,7 @@ class AdminAnalyticsApiTests(unittest.TestCase):
             headers={"X-Admin-Token": "analytics-test-token"},
         )
         self.assertEqual(response.status_code, 400)
-        query_mock.assert_called_once_with("drop_tables", "2026-01-01", "2026-01-02")
+        query_mock.assert_not_called()
 
     @patch("analytics.admin_api.query", return_value=[{"total": 1}])
     def test_authorized_date_range_metric(self, query_mock):
