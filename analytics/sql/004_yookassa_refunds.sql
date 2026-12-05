@@ -113,6 +113,7 @@ BEGIN
        SET status = CASE
              WHEN existing.status = 'succeeded' THEN 'succeeded'
              WHEN p_status = 'succeeded' THEN 'succeeded'
+             WHEN existing.status = 'canceled' THEN 'canceled'
              WHEN p_status = 'canceled' THEN 'canceled'
              ELSE 'pending'
            END,
