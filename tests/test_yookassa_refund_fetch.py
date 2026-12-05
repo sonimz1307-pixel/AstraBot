@@ -27,6 +27,8 @@ class YooKassaRefundFetchTests(unittest.IsolatedAsyncioTestCase):
         value = {
             "id": "payment-1",
             "test": False,
+            "paid": True,
+            "status": "succeeded",
             "recipient": {"account_id": "10001"},
             "metadata": {
                 "yookassa_account": "legacy",
