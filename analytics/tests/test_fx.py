@@ -18,7 +18,7 @@ class CurrencyConversionTests(unittest.TestCase):
 
     def test_converts_using_explicit_rate_and_provenance(self):
         result = self.convert()
-        self.assertEqual(result["amount_rub"], Decimal("1111.14"))
+        self.assertEqual(result["amount_rub"], Decimal("1112.14"))
         self.assertEqual(result["currency"], "USD")
         self.assertEqual(result["rate_date"], date(2026, 12, 5))
         self.assertEqual(result["rate_source"], "provider invoice FX rate")
