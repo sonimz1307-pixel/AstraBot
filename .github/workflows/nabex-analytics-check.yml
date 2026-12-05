@@ -54,6 +54,15 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:4173/ > /dev/null
           node tests/test_mobile_visual.mjs
+          node tests/test_english_localization_audit.mjs
+      - name: Upload English localization audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nabex-english-localization-audit-${{ github.run_number }}
+          path: test-results/localization/english-localization-audit.json
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Upload responsive screenshots
         if: always()
         uses: actions/upload-artifact@v4
