@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SQL = ROOT / "analytics/sql/004_yookassa_refunds.sql"
+SQL = ROOT / "sql/004_yookassa_refunds.sql"
 
 
 class YooKassaRefundLedgerMigrationTests(unittest.TestCase):
