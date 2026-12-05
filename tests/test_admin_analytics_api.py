@@ -65,6 +65,18 @@ class AdminAnalyticsApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         query_mock.assert_called_once_with("payments", "2026-01-01", "2026-01-02")
 
+    @patch("analytics.admin_api.query", return_value=[{"recorded_rub": 100, "estimated_rub": 20}])
+    def test_authorized_revenue_metric(self, query_mock):
+        response = self.client.get(
+            "/api/admin/analytics/metrics",
+            params={"metric": "revenue", "start": "2026-01-01", "end": "2026-01-02"},
+            headers={"X-Admin-Token": "analytics-test-token"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"][0]["recorded_rub"], 100)
+        self.assertEqual(response.json()["data"][0]["estimated_rub"], 20)
+        query_mock.assert_called_once_with("revenue", "2026-01-01", "2026-01-02")
+
     @patch("analytics.admin_api.query")
     def test_invalid_date_is_rejected_before_query(self, query_mock):
         response = self.client.get(
