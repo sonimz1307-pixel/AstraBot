@@ -40,6 +40,16 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertIn("pick(cost,['estimated_provider_usd'],'USD')", html)
         self.assertIn("Оценка расходов провайдеров, USD", html)
 
+    def test_model_usage_and_provider_costs_are_separate(self):
+        html = Path("admin_analytics.html").read_text(encoding="utf-8")
+        self.assertIn('id="model-usage"', html)
+        self.assertIn('id="model-costs"', html)
+        self.assertIn("charge_events", html)
+        self.assertIn("tokens_charged", html)
+        self.assertIn("priced_entries", html)
+        self.assertIn("estimated_provider_usd", html)
+        self.assertIn("без искусственного распределения выручки", html)
+
     def test_page_uses_only_get_for_financial_api(self):
         html = Path("admin_analytics.html").read_text(encoding="utf-8")
         self.assertIn("method:'GET'", html)
