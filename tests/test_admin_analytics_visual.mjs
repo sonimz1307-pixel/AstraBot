@@ -26,7 +26,7 @@ try {
   });
   await desktop.goto(pageFile);
   await desktop.waitForFunction(() => document.querySelector("#status")?.textContent.includes("4 из 4"));
-  if (!(await desktop.locator("#revenue").textContent()).includes("12 500")) {
+  if ((await desktop.locator("#revenue").textContent()).replace(/\\s/g, "").replace(/[\\u00a0\\u202f]/g, "") !== "12 500,00₽".replace(/\\s/g, "")) {
     throw new Error("Recorded revenue fixture did not render");
   }
   if (!(await desktop.locator("#costs").textContent()).includes("$")) {
