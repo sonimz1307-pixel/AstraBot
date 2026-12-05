@@ -12376,6 +12376,8 @@ function restoreRenderSnapshot(snapshot) {
 }
 
 const NABEX_EN_TEXT = {
+  "2 трека": "2 tracks",
+  "трека": "tracks",
   "Не нужно разбираться в десятках сервисов — в Nabex уже собраны инструменты для фото, видео, музыки и контента в одном месте. Реферальная система до 30% вывод на карты РФ": "No need to navigate dozens of services — Nabex brings image, video, music and content tools together. Earn up to 30% through referrals, with payouts to Russian bank cards.",
   "Вернуться к витрине": "Back to showcase",
   "Тарифы": "Pricing",
