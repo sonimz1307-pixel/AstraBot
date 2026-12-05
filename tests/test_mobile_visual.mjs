@@ -56,6 +56,17 @@ try {
       await page.waitForFunction(() => document.documentElement.lang === 'en'
         && localStorage.getItem('nabex:interfaceLanguage') === 'en'
         && Array.from(document.querySelectorAll('.global-language-select')).every((select) => select.value === 'en'));
+      if (mobile) {
+        await page.locator('[data-action="mobile-open-menu"]').click();
+        for (const [studio, expected] of [['image', 'Image'], ['video', 'Video'], ['voice', 'Voice'], ['music', 'Audio / Music']]) {
+          const label = page.locator(`#mobileStudioMenu [data-studio="${studio}"] strong`);
+          await label.waitFor({ state: 'visible' });
+          if ((await label.innerText()).trim() !== expected) {
+            throw new Error(`English mobile menu label mismatch for ${studio}`);
+          }
+        }
+        await page.locator('[data-action="mobile-close-overlays"]').click();
+      }
       await languageTrigger.click();
       await languageSwitcher.locator('.ab-select-option[data-value="ru"]').click();
       await page.waitForFunction(() => document.documentElement.lang === 'ru'
