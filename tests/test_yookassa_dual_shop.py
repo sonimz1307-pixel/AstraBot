@@ -384,7 +384,7 @@ class StoreTests(unittest.TestCase):
             result = store.record_yookassa_refund(
                 refund_id="refund-1", payment_id="payment-1",
                 shop_account="new", shop_id="1485446", status="succeeded",
-                amount="12.50", currency="RUB",
+                amount="12.50", payment_amount="100.00", currency="RUB",
             )
         self.assertTrue(result["inserted"])
         self.assertEqual(fake.rpc.call_args.args[0], "nabex_upsert_yookassa_refund")
