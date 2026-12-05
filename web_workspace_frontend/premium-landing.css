@@ -1513,3 +1513,42 @@ body.workspace-view .nav-item[aria-current="page"] {
 @media (prefers-reduced-motion: reduce) {
   body.workspace-view .nav-item { transition: none; }
 }
+
+
+/* Shared control rhythm across Image, Video, Music and Voice studios. */
+body.workspace-view #workspaceBody .image-workspace-grid,
+body.workspace-view #workspaceBody .video-workspace-grid,
+body.workspace-view #workspaceBody .music-workspace-grid,
+body.workspace-view #workspaceBody .voice-workspace-grid {
+  align-items: start;
+}
+body.workspace-view #workspaceBody .image-stage-card,
+body.workspace-view #workspaceBody .video-stage-card,
+body.workspace-view #workspaceBody .music-panel,
+body.workspace-view #workspaceBody .voice-editor-card,
+body.workspace-view #workspaceBody .voice-result-card {
+  scroll-margin-top: 20px;
+}
+body.workspace-view #workspaceBody .image-stage-card :is(input:not([type="file"]), select, textarea),
+body.workspace-view #workspaceBody .video-stage-card :is(input:not([type="file"]), select, textarea),
+body.workspace-view #workspaceBody .music-panel :is(input:not([type="file"]), select, textarea),
+body.workspace-view #workspaceBody .voice-editor-card :is(input:not([type="file"]), select, textarea) {
+  border-radius: 12px;
+}
+body.workspace-view #workspaceBody .image-stage-card :is(input:not([type="file"]), select, textarea):focus-visible,
+body.workspace-view #workspaceBody .video-stage-card :is(input:not([type="file"]), select, textarea):focus-visible,
+body.workspace-view #workspaceBody .music-panel :is(input:not([type="file"]), select, textarea):focus-visible,
+body.workspace-view #workspaceBody .voice-editor-card :is(input:not([type="file"]), select, textarea):focus-visible {
+  outline: 2px solid rgba(169,154,255,.9);
+  outline-offset: 2px;
+  border-color: rgba(169,154,255,.7);
+  box-shadow: 0 0 0 4px rgba(169,154,255,.12);
+}
+body.workspace-view #workspaceBody .image-stage-card :is(h3, h4),
+body.workspace-view #workspaceBody .video-stage-card :is(h3, h4),
+body.workspace-view #workspaceBody .music-panel :is(h3, h4),
+body.workspace-view #workspaceBody .voice-editor-card :is(h3, h4),
+body.workspace-view #workspaceBody .voice-result-card :is(h3, h4) {
+  color: #f5f7ff;
+  letter-spacing: -.025em;
+}
