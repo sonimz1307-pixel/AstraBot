@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
 function relativeLuminance(color) {
-  const channels = color.match(/[\\d.]+/g)?.slice(0, 3).map(Number);
+  const channels = color.match(/[\d.]+/g)?.slice(0, 3).map(Number);
   assert.ok(channels?.length === 3, `Unable to parse RGB color: ${color}`);
   const linear = channels.map((value) => {
     const channel = value / 255;
