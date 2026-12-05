@@ -6060,3 +6060,23 @@ html[data-theme="light"] .video-editor-footer,
 html[data-theme="light"] .workspace-prompt-help {
   color: var(--muted);
 }
+
+
+/* Keep responsive editor overrides aligned with the selected light theme. */
+html[data-theme="light"] .workspace-prompt-card {
+  background: rgba(255,255,255,.96) !important;
+  border-color: rgba(34,48,78,.14) !important;
+  box-shadow: 0 14px 34px rgba(35,48,80,.08) !important;
+}
+
+html[data-theme="light"] .video-stage-clean {
+  color: var(--text);
+  background: linear-gradient(180deg, #ffffff, #f4f6fb) !important;
+  border-color: rgba(34,48,78,.14) !important;
+}
+
+html[data-theme="light"] .workspace-prompt-textarea {
+  color: var(--text) !important;
+  background: #ffffff !important;
+  border-color: rgba(34,48,78,.18) !important;
+}
