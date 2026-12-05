@@ -54,6 +54,14 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:4173/ > /dev/null
           node tests/test_mobile_visual.mjs
+      - name: Upload responsive screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nabex-mobile-visual-${{ github.run_number }}
+          path: test-results/mobile/
+          if-no-files-found: ignore
+          retention-days: 7
       - run: node --check web_workspace_frontend/app.js
       - run: node --test tests/test_premium_landing.mjs
       - run: node --test tests/test_image26_frontend.mjs
