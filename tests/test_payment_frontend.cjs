@@ -133,7 +133,9 @@ function setup(fetch) {
   });
   assert.equal(await newBackend.context.resumePendingTopup(), true);
   assert.equal(JSON.parse(selectedRequests[1].options.body).payment_account, 'new');
-  assert.equal(newBackend.state.saved.find(([key]) => key === 'pending_payment')[1], 'new-payment');\n  const selectedBody = JSON.parse(selectedRequests[1].options.body);\n  assert.match(selectedBody.idempotence_key, /^[0-9a-f-]{36}$/i);
+  assert.equal(newBackend.state.saved.find(([key]) => key === 'pending_payment')[1], 'new-payment');
+  const selectedBody = JSON.parse(selectedRequests[1].options.body);
+  assert.match(selectedBody.idempotence_key, /^[0-9a-f-]{36}$/i);
   checks++;
   assert.equal(fs.readFileSync(path.join(root, 'static/nabex-payments.js'), 'utf8'),
     fs.readFileSync(path.join(root, 'web_workspace_frontend/nabex-payments.js'), 'utf8'));
