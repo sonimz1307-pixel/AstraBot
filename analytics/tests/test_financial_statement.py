@@ -45,3 +45,48 @@ class StatementTests(unittest.TestCase):
         result = statement(receipts="10.50", cash_refunds="0", payment_fees="0",
                            provider_costs="2.25", operating_expenses="1", taxes="0")
         self.assertEqual(result["cash_surplus_after_tax"], Decimal("7.25"))
+
+
+    def test_provider_entries_feed_statement(self):
+        from datetime import date
+        from analytics.financial_statement import statement_with_provider_entries
+        result = statement_with_provider_entries(
+            receipts=1000, cash_refunds=100, payment_fees=30,
+            provider_cost_entries=[{
+                "entry_id": "kie-invoice-1", "amount": "2", "currency": "USD",
+                "rate_to_rub": "90", "rate_date": date(2026, 12, 5),
+                "rate_source": "provider invoice",
+            }],
+            operating_expenses=100, taxes=70,
+        )
+        self.assertEqual(result["provider_costs"], Decimal("180.00"))
+        self.assertEqual(result["cash_surplus_after_tax"], Decimal("420.00"))
+
+    def test_missing_provider_source_keeps_profit_unknown(self):
+        from analytics.financial_statement import statement_with_provider_entries
+        result = statement_with_provider_entries(
+            receipts=1000, cash_refunds=100, payment_fees=30,
+            provider_cost_entries=None, operating_expenses=100, taxes=70,
+        )
+        self.assertIsNone(result["provider_costs"])
+        self.assertIsNone(result["cash_surplus_after_tax"])
+        self.assertIsNone(result["provider_cost_reconciliation"])
+
+    def test_verified_empty_provider_source_is_zero(self):
+        from analytics.financial_statement import statement_with_provider_entries
+        result = statement_with_provider_entries(
+            receipts=1000, cash_refunds=100, payment_fees=30,
+            provider_cost_entries=[], operating_expenses=100, taxes=70,
+        )
+        self.assertEqual(result["provider_costs"], Decimal("0.00"))
+        self.assertEqual(result["cash_surplus_after_tax"], Decimal("600.00"))
+
+    def test_incomplete_provider_fx_keeps_profit_unknown(self):
+        from analytics.financial_statement import statement_with_provider_entries
+        result = statement_with_provider_entries(
+            receipts=1000, cash_refunds=100, payment_fees=30,
+            provider_cost_entries=[{"entry_id": "kie-unknown", "amount": "2"}],
+            operating_expenses=100, taxes=70,
+        )
+        self.assertIsNone(result["provider_costs"])
+        self.assertIsNone(result["cash_surplus_after_tax"])
