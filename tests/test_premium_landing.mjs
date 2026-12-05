@@ -465,3 +465,15 @@ test('NABEX mobile layout protects safe areas, touch targets and reduced-motion 
   assert.match(workspaceCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
   assert.match(workspaceCss, /height:\s*calc\(100dvh - 70px - env\(safe-area-inset-top\)\)/);
 });
+
+
+test('mobile viewport and primary touch controls meet minimum usability rules', () => {
+  assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1\.0"/);
+  assert.match(workspaceCss, /\.mobile-icon-btn\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/s);
+  assert.match(workspaceCss, /\.mobile-bottom-item\s*\{[^}]*min-height:\s*50px;/s);
+  assert.match(workspaceCss, /\.mobile-sheet-close\s*\{[^}]*width:\s*42px;[^}]*height:\s*42px;/s);
+  assert.match(workspaceCss, /\.inspector\s*\{[^}]*height:\s*calc\(100dvh - 78px\)/s);
+  assert.match(workspaceCss, /\.shell\s*\{[^}]*grid-template-columns:\s*1fr/s);
+  assert.match(workspaceCss, /@media\s*\(max-width:\s*420px\)/);
+  assert.match(workspaceCss, /@media\s*\(max-width:\s*900px\)/);
+});
