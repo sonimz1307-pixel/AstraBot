@@ -43,7 +43,7 @@ class YooKassaRefundLedgerMigrationTests(unittest.TestCase):
     def test_refund_amount_cannot_exceed_original_payment(self):
         self.assertIn("payment_amount numeric(18, 2) NOT NULL", self.sql)
         self.assertIn("p_payment_amount numeric", self.sql)
-        self.assertIn("p_amount < p_payment_amount", self.sql)
+        self.assertIn("p_payment_amount < p_amount", self.sql)
         self.assertIn("YooKassa refunds exceed original payment amount", self.sql)
 
     def test_concurrent_refunds_for_same_payment_are_serialized(self):
