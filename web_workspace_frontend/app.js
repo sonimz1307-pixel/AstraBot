@@ -7840,7 +7840,7 @@ function renderProfileWorkspace() {
           ${state.profilePreferences.lastError ? `<div class="profile-preferences-error">${escapeHtml(state.profilePreferences.lastError)}</div>` : ''}
           <div class="profile-preferences-footer">
             <span>${isEnglishInterface() ? 'NABEX dark theme' : 'Тема NABEX остаётся тёмной'}</span>
-            <button class="btn primary" data-action="save-profile-preferences" ${state.profilePreferences.saving || state.profilePreferences.loading ? 'disabled' : ''}>${state.profilePreferences.saving ? 'Сохраняю…' : 'Сохранить настройки'}</button>
+            <button class="btn primary" data-action="save-profile-preferences" ${state.profilePreferences.saving || state.profilePreferences.loading ? 'disabled' : ''}>${state.profilePreferences.saving ? (isEnglishInterface() ? 'Saving…' : 'Сохраняю…') : (isEnglishInterface() ? 'Save preferences' : 'Сохранить настройки')}</button>
           </div>
         </section>
         <div class="profile-card">
