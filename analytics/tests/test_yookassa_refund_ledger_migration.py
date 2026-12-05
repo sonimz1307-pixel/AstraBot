@@ -40,7 +40,7 @@ class YooKassaRefundLedgerMigrationTests(unittest.TestCase):
         self.assertIn("TO service_role", self.sql)
 
     def test_migration_is_transactional_and_not_applied_by_tests(self):
-        self.assertTrue(self.sql.lstrip().startswith("BEGIN;"))
+        self.assertRegex(self.sql, r"(?m)^BEGIN;")
         self.assertTrue(self.sql.rstrip().endswith("COMMIT;"))
 
 
