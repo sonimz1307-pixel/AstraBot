@@ -7744,7 +7744,9 @@ function applyProfilePreferences() {
   safeStorageSet('nabex:interfaceTheme', theme);
   document.querySelectorAll('.theme-toggle').forEach((button) => {
     const light = theme === 'light';
-    button.setAttribute('aria-label', light ? (language === 'en' ? 'Switch to dark theme' : 'Включить тёмную тему') : (language === 'en' ? 'Switch to light theme' : 'Включить светлую тему'));
+    const themeActionLabel = light ? (language === 'en' ? 'Switch to dark theme' : 'Включить тёмную тему') : (language === 'en' ? 'Switch to light theme' : 'Включить светлую тему');
+    button.setAttribute('aria-label', themeActionLabel);
+    button.setAttribute('title', themeActionLabel);
     button.setAttribute('aria-pressed', String(light));
     const icon = button.querySelector('.theme-toggle-icon');
     const label = button.querySelector('.theme-toggle-label');
