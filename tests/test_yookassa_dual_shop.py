@@ -456,7 +456,7 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
             _workspace_public_subscription_plan=lambda code: {'price_rub': 100, 'tokens': 10, 'duration_days': 30},
             get_current_subscription=lambda uid: {}, create_yookassa_payment=call,
         ), 'app/routers/web_workspace_api.py')
-        payload = types.SimpleNamespace(tokens=10, plan_code='spark', return_url=None, payment_account='new')
+        payload = types.SimpleNamespace(tokens=10, plan_code='spark', return_url=None, payment_account='new', idempotence_key='123e4567-e89b-42d3-a456-426614174000')
         with patch.dict(os.environ, ENV, clear=True):
             for name in ['workspace_topup_create', 'workspace_subscription_create']:
                 result = await scope[name](payload, user={})
