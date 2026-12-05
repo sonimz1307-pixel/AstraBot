@@ -37,7 +37,7 @@ class AdminAnalyticsPageTests(unittest.TestCase):
 
     def test_provider_costs_are_displayed_in_usd(self):
         html = Path("admin_analytics.html").read_text(encoding="utf-8")
-        self.assertIn("currency:'USD'", html)
+        self.assertIn("pick(cost,['estimated_provider_usd'],'USD')", html)
         self.assertIn("Оценка расходов провайдеров, USD", html)
 
     def test_page_uses_only_get_for_financial_api(self):
