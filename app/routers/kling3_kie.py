@@ -3,12 +3,13 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from pydantic import BaseModel, Field
 
 from billing_db import add_tokens
 from kling3_kie_flow import Kling3KieError, create_kling3_kie_task, get_kling3_kie_task, normalize_kling3_kie_task, upload_kling3_kie_input_bytes
 from kling3_kie_pricing import calculate_kling3_kie_price, normalize_kling3_kie_duration, normalize_kling3_kie_mode
+from app.services.workspace_auth import get_current_workspace_user
 
 router = APIRouter()
 
@@ -39,7 +40,6 @@ class Kling3KieElement(BaseModel):
 
 
 class Kling3KieCreateBody(BaseModel):
-    telegram_user_id: int = Field(..., ge=1)
     prompt: str = Field(default="")
     duration: int = Field(default=5, ge=3, le=15)
     mode: str = Field(default="pro")
@@ -57,8 +57,8 @@ class Kling3KieCreateBody(BaseModel):
 @router.post("/upload-reference", summary="Upload Kling 3.0 - New reference/element file to Supabase")
 async def kling3_kie_upload_reference(
     file: UploadFile = File(...),
-    telegram_user_id: int = Form(0),
-    slot: str = Form("element"),
+    slot: str = "element",
+    user: Dict[str, Any] = Depends(get_current_workspace_user),
 ) -> Dict[str, Any]:
     """Upload a Telegram WebApp-selected file and return a public URL for KIE."""
     raw = await file.read()
@@ -77,8 +77,11 @@ async def kling3_kie_upload_reference(
     if is_video and len(raw) > 50 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="Video file is too large. Max 50MB")
 
+    billing_user_id = int(user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
+    if billing_user_id <= 0:
+        raise HTTPException(status_code=401, detail="Invalid workspace identity")
     safe_slot = str(slot or "element").strip().lower().replace("/", "_")[:40] or "element"
-    prefix = f"kling3-kie/webapp/{int(telegram_user_id or 0)}/{safe_slot}"
+    prefix = f"kling3-kie/webapp/{billing_user_id}/{safe_slot}"
     try:
         public_url = upload_kling3_kie_input_bytes(
             raw,
@@ -102,7 +105,10 @@ async def kling3_kie_upload_reference(
 
 
 @router.post("/create", summary="Create Kling 3.0 - New task with token charge")
-async def kling3_kie_create(body: Kling3KieCreateBody) -> Dict[str, Any]:
+async def kling3_kie_create(body: Kling3KieCreateBody, user: Dict[str, Any] = Depends(get_current_workspace_user)) -> Dict[str, Any]:
+    billing_user_id = int(user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
+    if billing_user_id <= 0:
+        raise HTTPException(status_code=401, detail="Invalid workspace identity")
     request_id = uuid4().hex
     shots = [_model_dump(item) for item in body.multi_shots]
     mode = normalize_kling3_kie_mode(body.mode)
@@ -111,7 +117,7 @@ async def kling3_kie_create(body: Kling3KieCreateBody) -> Dict[str, Any]:
     try:
         tokens_required = calculate_kling3_kie_price(mode, body.enable_audio, duration, multi_shots=shots)
         add_tokens(
-            body.telegram_user_id,
+            billing_user_id,
             -tokens_required,
             reason="kling3_kie_create",
             ref_id=request_id,
@@ -135,25 +141,24 @@ async def kling3_kie_create(body: Kling3KieCreateBody) -> Dict[str, Any]:
     except (ValueError, Kling3KieError) as exc:
         if tokens_required > 0:
             try:
-                add_tokens(body.telegram_user_id, tokens_required, reason="kling3_kie_refund", ref_id=request_id, meta={"error": str(exc)})
+                add_tokens(billing_user_id, tokens_required, reason="kling3_kie_refund", ref_id=request_id, meta={"error": str(exc)})
             except Exception:
                 pass
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         if tokens_required > 0:
             try:
-                add_tokens(body.telegram_user_id, tokens_required, reason="kling3_kie_refund", ref_id=request_id, meta={"error": str(exc)})
+                add_tokens(billing_user_id, tokens_required, reason="kling3_kie_refund", ref_id=request_id, meta={"error": str(exc)})
             except Exception:
                 pass
         raise HTTPException(status_code=500, detail=f"Internal error: {exc}")
 
 
-@router.get("/task/{task_id}", summary="Get Kling 3.0 - New task status/result")
-async def kling3_kie_task(task_id: str) -> Dict[str, Any]:
-    try:
-        task = await get_kling3_kie_task(task_id)
-        return {"ok": True, "task": task, "normalized": normalize_kling3_kie_task(task if isinstance(task, dict) else {"raw": task})}
-    except (ValueError, Kling3KieError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Internal error: {exc}")
+@router.get("/task/{task_id}", summary="Legacy public KIE task lookup disabled")
+async def kling3_kie_task(
+    task_id: str,
+    user: Dict[str, Any] = Depends(get_current_workspace_user),
+) -> Dict[str, Any]:
+    # KIE task IDs are provider credentials for retrieving outputs. This legacy
+    # route has no durable owner mapping, so it must not expose task data.
+    raise HTTPException(status_code=410, detail="Use the authenticated workspace generation history instead.")
