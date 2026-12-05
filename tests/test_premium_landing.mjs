@@ -365,7 +365,7 @@ test('English interface localization is account-driven and applies without chang
   }
   assert.match(app, /function applyInterfaceTranslations\(root = document\)/);
   assert.match(app, /applyInterfaceTranslations\(document\)/);
-  assert.match(app, /document\\.documentElement\\.lang = language/);
+  assert.match(app, /document\.documentElement\.lang = language/);
   assert.match(app, /case 'run-image'/);
   assert.match(app, /case 'run-video'/);
   assert.match(app, /case 'run-voice'/);
