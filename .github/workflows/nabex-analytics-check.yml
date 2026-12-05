@@ -65,6 +65,7 @@ jobs:
       - run: node --check web_workspace_frontend/app.js
       - run: node --test tests/test_premium_landing.mjs
       - run: python -m unittest discover -s tests -p 'test_profile_preferences.py' -v
+      - run: python -m unittest discover -s tests -p 'test_prompts_admin_auth.py' -v
       - run: node --test tests/test_image26_frontend.mjs
       - uses: actions/setup-python@v5
         with:
