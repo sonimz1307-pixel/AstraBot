@@ -397,7 +397,7 @@ class StoreTests(unittest.TestCase):
             for changes in ({"amount": "-1.00"}, {"amount": "1.001"}, {"shop_account": "other"}):
                 values = dict(
                     refund_id="refund-1", payment_id="payment-1", shop_account="legacy",
-                    shop_id="10001", status="succeeded", amount="12.50", currency="RUB",
+                    shop_id="10001", status="succeeded", amount="12.50", payment_amount="100.00", currency="RUB",
                 )
                 values.update(changes)
                 with self.subTest(changes=changes), self.assertRaises(ValueError):
