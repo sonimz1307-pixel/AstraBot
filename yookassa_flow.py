@@ -68,11 +68,27 @@ async def fetch_yookassa_refund(refund_id: str, *, account: str = "legacy") -> D
             raise RuntimeError(f"YooKassa fetch refund failed: {response.status_code} {str(payload)[:300]}")
         if not isinstance(payload, dict):
             raise RuntimeError("YooKassa fetch refund: bad JSON")
-        validate_provider_shop(payload, shop)
         if str(payload.get("id") or "").strip() != rid:
             raise RuntimeError("YooKassa refund id mismatch")
-        if not str(payload.get("payment_id") or "").strip():
+        payment_id = str(payload.get("payment_id") or "").strip()
+        if not payment_id:
             raise RuntimeError("YooKassa refund has no payment_id")
+
+        # Refund objects do not carry the payment's live/test and shop proof.
+        # Fetch the originating payment and validate that proof before trusting
+        # this refund for any financial ledger entry.
+        payment_response = await client.get(
+            f"{YOOKASSA_API_BASE}/payments/{payment_id}", headers=headers
+        )
+        try:
+            payment = payment_response.json()
+        except Exception:
+            payment = {}
+        if payment_response.status_code >= 300 or not isinstance(payment, dict):
+            raise RuntimeError("YooKassa originating payment verification failed")
+        if str(payment.get("id") or "").strip() != payment_id:
+            raise RuntimeError("YooKassa originating payment id mismatch")
+        validate_provider_shop(payment, shop)
         return payload
 
 
