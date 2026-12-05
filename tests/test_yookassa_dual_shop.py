@@ -184,7 +184,7 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
             }
             payment_response = Mock(status_code=200)
             payment_response.json.return_value = {
-                'id': 'payment-1', 'test': False,
+                'id': 'payment-1', 'test': False, 'paid': True, 'status': 'succeeded',
                 'recipient': {'account_id': shop.shop_id},
                 'metadata': shop.metadata(),
             }
