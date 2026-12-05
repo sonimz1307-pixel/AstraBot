@@ -1,0 +1,66 @@
+import { chromium } from 'playwright';
+import { mkdir, writeFile } from 'node:fs/promises';
+
+const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
+const studios = ['image', 'video', 'music', 'voice', 'profile', 'history'];
+const browser = await chromium.launch({ headless: true });
+const report = {
+  generatedAt: new Date().toISOString(),
+  baseUrl,
+  language: 'en',
+  studios: {},
+};
+
+try {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  const page = await context.newPage();
+  await page.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') return route.continue();
+    return route.abort();
+  });
+  await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+  await page.locator('.language-switcher:visible').first().locator('.ab-select-trigger').click();
+  await page.locator('.language-switcher:visible').first().locator('.ab-select-option[data-value="en"]').click();
+  await page.waitForFunction(() => document.documentElement.lang === 'en'
+    && localStorage.getItem('nabex:interfaceLanguage') === 'en');
+
+  for (const studio of studios) {
+    const navItem = page.locator(`#studioNav [data-action="switch-studio"][data-studio="${studio}"]`);
+    if (await navItem.count() === 0) {
+      report.studios[studio] = { status: 'not-present-in-primary-nav', untranslated: [] };
+      continue;
+    }
+    await navItem.click();
+    await page.waitForTimeout(120);
+    const untranslated = await page.evaluate(() => {
+      const ignored = 'SCRIPT, STYLE, NOSCRIPT, TEXTAREA, INPUT, SELECT, OPTION';
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const matches = [];
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        const parent = node.parentElement;
+        if (!parent || parent.closest(ignored) || parent.closest('[contenteditable="true"]')) continue;
+        const style = getComputedStyle(parent);
+        if (style.display === 'none' || style.visibility === 'hidden' || parent.getClientRects().length === 0) continue;
+        const value = String(node.nodeValue || '').replace(/\\s+/g, ' ').trim();
+        if (!value || !/[А-Яа-яЁё]/.test(value)) continue;
+        matches.push({
+          text: value.slice(0, 180),
+          tag: parent.tagName.toLowerCase(),
+          id: parent.id || '',
+          className: typeof parent.className === 'string' ? parent.className.slice(0, 100) : '',
+        });
+      }
+      return [...new Map(matches.map((item) => [JSON.stringify(item), item])).values()];
+    });
+    report.studios[studio] = { status: 'audited', untranslated };
+    console.log(`Localization audit ${studio}: ${untranslated.length} visible Russian text node(s)`);
+  }
+
+  await mkdir('test-results/localization', { recursive: true });
+  await writeFile('test-results/localization/english-localization-audit.json', JSON.stringify(report, null, 2));
+  await context.close();
+} finally {
+  await browser.close();
+}
