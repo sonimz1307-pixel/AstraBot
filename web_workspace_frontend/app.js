@@ -20,6 +20,7 @@ const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
 const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
 const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
 const PENDING_TOPUP_RETURN_KEY = 'astrabot:pendingTopupReturnUrl';
+const PENDING_YOOKASSA_PAYMENT_KEY = 'astrabot:pendingYookassaPaymentId';
 const SITE_BUILDER_BRIEF_SAMPLE_URL = 'https://storage.yandexcloud.net/astrabot-media-andre/brief.txt?response-content-disposition=attachment%3B%20filename%3Dbrief.txt&response-content-type=application%2Foctet-stream';
 
 const CHAT_WELCOME_TEXT = 'Новый диалог открыт. Выбери модель, задай вопрос или прикрепи файл.';
@@ -1900,7 +1901,9 @@ async function apiFetch(path, options = {}) {
       // keep default detail
     }
 
-    throw new Error(detail || `HTTP ${res.status}`);
+    const error = new Error(detail || `HTTP ${res.status}`);
+    error.status = res.status;
+    throw error;
   }
 
   return res;
@@ -1935,25 +1938,40 @@ function clearBootAuthParams() {
     url.searchParams.delete('topup');
     const next = `${url.pathname}${url.search}${url.hash}`;
     history.replaceState(null, '', next);
+    BOOT_QUERY.delete('auth');
+    BOOT_QUERY.delete('topup');
   } catch (_) {}
 }
 
 async function startWorkspaceTopup(tokens, options = {}) {
   const numericTokens = Number(tokens || 0);
-  if (!Number.isFinite(numericTokens) || numericTokens <= 0) throw new Error('Неизвестный пакет пополнения.');
+  if (!Number.isSafeInteger(numericTokens) || numericTokens <= 0) throw new Error('Неизвестный пакет пополнения.');
   if (!requireAuth()) return null;
   const returnUrl = String(options.returnUrl || readPendingTopupReturnUrl() || window.location.href);
+  let paymentAccount = null;
+  if (window.NabexPayments && typeof window.NabexPayments.choose === 'function') {
+    paymentAccount = await window.NabexPayments.choose(
+      () => apiFetch('/api/workspace/payment/methods', { cache: 'no-store' })
+    );
+    if (paymentAccount === null) return null;
+  }
   const res = await apiFetch('/api/workspace/topup/create', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tokens: numericTokens, return_url: returnUrl }),
+    body: JSON.stringify({
+      tokens: numericTokens,
+      return_url: returnUrl,
+      payment_account: paymentAccount || null,
+    }),
   });
   const data = await res.json();
+  if (!data || data.ok !== true || !data.payment_id || !data.confirmation_url) {
+    throw new Error('Платёжный сервис вернул неполные данные. Попробуйте ещё раз.');
+  }
+  safeStorageSet(PENDING_YOOKASSA_PAYMENT_KEY, String(data.payment_id));
   clearPendingTopup();
   clearBootAuthParams();
-  if (options.redirect !== false && data?.confirmation_url) {
-    window.location.href = data.confirmation_url;
-  }
+  if (options.redirect !== false) window.location.href = data.confirmation_url;
   return data;
 }
 
@@ -1963,7 +1981,12 @@ async function resumePendingTopup() {
   if (!tokens || !state.authToken || !state.me) return false;
   runtime.pendingTopupInFlight = true;
   try {
-    await startWorkspaceTopup(tokens, { redirect: true });
+    const payment = await startWorkspaceTopup(tokens, { redirect: true });
+    if (!payment) {
+      clearPendingTopup();
+      clearBootAuthParams();
+      return false;
+    }
     return true;
   } catch (e) {
     clearPendingTopup();
@@ -7408,11 +7431,13 @@ function renderHistoryInspector() {
 
 function renderBillingWorkspace() {
   const packs = Array.isArray(state.billingCatalog.packs) ? state.billingCatalog.packs : [];
+  const english = isEnglishInterface();
   const packCards = packs.map((pack) => `
     <div class="billing-card">
-      <h4>${escapeHtml(String(pack.badge || ''))} ${escapeHtml(String(pack.tokens || 0))} tokens</h4>
+      <h4>${escapeHtml(String(pack.badge || ''))} ${escapeHtml(String(pack.tokens || 0))} ${english ? 'tokens' : 'токенов'}</h4>
       <strong>${escapeHtml(String(pack.rub || 0))} ₽</strong>
       <small>${escapeHtml(String(pack.stars || 0))} Telegram Stars</small>
+      <button class="btn primary full" type="button" data-action="start-topup" data-tokens="${escapeHtml(String(pack.tokens || 0))}" ${state.billingCatalog.loading ? 'disabled' : ''}>${english ? 'Top up' : 'Пополнить'}</button>
     </div>
   `).join('');
   const catalogBlock = `
@@ -7423,7 +7448,7 @@ function renderBillingWorkspace() {
         ${packCards || (!state.billingCatalog.loading ? '<div class="empty-state">Пакеты временно недоступны.</div>' : '')}
       </div>
       ${state.billingCatalog.lastError ? `<div class="help-text" role="alert">${escapeHtml(state.billingCatalog.lastError)}</div>` : ''}
-      <div class="help-text" style="margin-top:10px;">Цены загружены из серверной конфигурации. Покупка из этого экрана пока не выполняется.</div>
+      <div class="help-text" style="margin-top:10px;">Цены загружены из серверной конфигурации. После выбора пакета откроется выбор доступного способа оплаты и защищённая страница YooKassa. Для оплаты картой или СБП укажи email в профиле.</div>
     </div>`;
   const allItems = Array.isArray(state.balanceHistory.items) ? state.balanceHistory.items : [];
   const items = balanceHistoryFilteredItems();
@@ -12283,6 +12308,9 @@ function handleAction(action, dataset = {}) {
       render();
       break;
     case 'load-balance': loadBalance(); break;
+    case 'start-topup':
+      startWorkspaceTopup(Number(dataset.tokens || 0)).catch((error) => toast('error', 'Не удалось начать оплату', String(error.message || error)));
+      break;
     case 'profile-tab-login': state.authUi.profileTab = 'login'; saveState(); render(); break;
     case 'profile-tab-register': state.authUi.profileTab = 'register'; saveState(); render(); break;
     case 'balance-history-filter':
