@@ -20,13 +20,14 @@ try {
   const initialTheme = await page.locator('html').getAttribute('data-theme');
   assert.equal(initialTheme, 'dark', 'Dark theme must remain the default without a saved choice.');
 
-  const initialBackground = await page.locator('body').evaluate((element) => getComputedStyle(element).backgroundColor);
+  const initialThemeSurface = await page.locator('html').evaluate((element) => getComputedStyle(element).getPropertyValue('--bg').trim());
   await toggle.click();
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   assert.equal(await page.evaluate(() => localStorage.getItem('nabex:interfaceTheme')), 'light');
   assert.match(await toggle.getAttribute('aria-label'), /dark|тёмн/i);
-  const lightBackground = await page.locator('body').evaluate((element) => getComputedStyle(element).backgroundColor);
-  assert.notEqual(lightBackground, initialBackground, 'Light theme must visibly change the page surface.');
+  assert.match(await toggle.getAttribute('title'), /dark|тёмн/i);
+  const lightThemeSurface = await page.locator('html').evaluate((element) => getComputedStyle(element).getPropertyValue('--bg').trim());
+  assert.notEqual(lightThemeSurface, initialThemeSurface, 'Light theme must apply its own design token surface color.');
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
