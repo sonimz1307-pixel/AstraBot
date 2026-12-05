@@ -7781,16 +7781,28 @@ function renderProfileWorkspace() {
               <h3>${isEnglishInterface() ? 'My generations' : 'Мои генерации'}</h3>
               <p>${isEnglishInterface() ? 'Recent records from your AI studios' : 'Записи из истории ваших AI-студий'}</p>
             </div>
-            <button class="btn ghost small" data-action="refresh-profile-generations" ${state.profileGenerations.loading ? 'disabled' : ''}>Обновить</button>
+            <button class="btn ghost small" data-action="refresh-profile-generations" ${state.profileGenerations.loading ? 'disabled' : ''}>${isEnglishInterface() ? 'Refresh' : 'Обновить'}</button>
           </div>
           ${state.profileGenerations.loading ? `<div class="help-text">${isEnglishInterface() ? 'Loading generation history…' : 'Загружаю историю генераций…'}</div>` : ''}
           ${state.profileGenerations.lastError ? `<div class="help-text profile-generations-note">${isEnglishInterface() ? 'Some histories could not be loaded:' : 'Не все истории удалось загрузить:'} ${escapeHtml(state.profileGenerations.lastError)}</div>` : ''}
           <div class="profile-generation-grid">
             ${profileGenerationStats().stats.map((item) => `
               <article class="profile-generation-tile">
-                <span>${escapeHtml(item.label)}</span>
+                <div class="profile-generation-tile-heading">
+                  <span>${escapeHtml(item.label)}</span>
+                  <span class="profile-generation-total">${isEnglishInterface() ? 'TOTAL' : 'ВСЕГО'}</span>
+                </div>
                 <strong>${item.total}</strong>
-                <small>${item.completed} ${isEnglishInterface() ? 'completed' : 'готово'} · ${item.active} ${isEnglishInterface() ? 'in progress' : 'в работе'} · ${item.failed} ${isEnglishInterface() ? 'failed' : 'с ошибкой'}</small>
+                <div class="profile-generation-progress" role="img" aria-label="${isEnglishInterface() ? `${item.completed} completed, ${item.active} in progress, ${item.failed} failed` : `${item.completed} готово, ${item.active} в работе, ${item.failed} с ошибкой`}">
+                  <span class="is-completed" style="width:${item.total ? Math.min(100, item.completed / item.total * 100) : 0}%"></span>
+                  <span class="is-active" style="width:${item.total ? Math.min(100, item.active / item.total * 100) : 0}%"></span>
+                  <span class="is-failed" style="width:${item.total ? Math.min(100, item.failed / item.total * 100) : 0}%"></span>
+                </div>
+                <div class="profile-generation-statuses">
+                  <span><i class="status-dot is-completed"></i>${item.completed} ${isEnglishInterface() ? 'done' : 'готово'}</span>
+                  <span><i class="status-dot is-active"></i>${item.active} ${isEnglishInterface() ? 'active' : 'в работе'}</span>
+                  <span><i class="status-dot is-failed"></i>${item.failed} ${isEnglishInterface() ? 'failed' : 'ошибки'}</span>
+                </div>
               </article>
             `).join('')}
           </div>
