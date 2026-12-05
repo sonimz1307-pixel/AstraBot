@@ -29,6 +29,7 @@ class YooKassaRefundFetchTests(unittest.IsolatedAsyncioTestCase):
             "test": False,
             "paid": True,
             "status": "succeeded",
+            "amount": {"value": "100.00", "currency": "RUB"},
             "recipient": {"account_id": "10001"},
             "metadata": {
                 "yookassa_account": "legacy",
@@ -56,6 +57,7 @@ class YooKassaRefundFetchTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(yookassa_flow.httpx, "AsyncClient", return_value=manager):
             result = await yookassa_flow.fetch_yookassa_refund("refund-1")
         self.assertEqual(result["id"], "refund-1")
+        self.assertEqual(result["_originating_payment_amount"], "100.00")
         self.assertEqual(client.get.await_count, 2)
         self.assertTrue(client.get.await_args_list[0].args[0].endswith("/refunds/refund-1"))
         self.assertTrue(client.get.await_args_list[1].args[0].endswith("/payments/payment-1"))
