@@ -49,7 +49,9 @@ class AdminAuthSessionTests(unittest.TestCase):
 
     def test_tampered_session_is_rejected(self):
         token = admin_auth.create_admin_session_token()
-        tampered = token[:-1] + ("A" if token[-1] != "A" else "B")
+        header, payload, signature = token.split(".")
+        changed_signature = ("A" if signature[0] != "A" else "B") + signature[1:]
+        tampered = f"{header}.{payload}.{changed_signature}"
         self.assertFalse(admin_auth.has_valid_admin_session(self.request(tampered)))
 
     def test_expired_session_is_rejected(self):
