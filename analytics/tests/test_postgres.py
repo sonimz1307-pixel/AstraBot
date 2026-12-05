@@ -37,6 +37,13 @@ class PostgresTests(unittest.TestCase):
             c.autocommit = True
             for path in sorted((Path(__file__).resolve().parents[1]/"sql").glob("*.sql")):
                 c.execute(path.read_text())
+            c.execute("""
+                INSERT INTO public.yookassa_refunds
+                    (refund_id, payment_id, shop_account, shop_id, status, amount, currency,
+                     provider_created_at)
+                VALUES ('refund-ci-1', 'payment-ci-1', 'new', '1485446', 'succeeded',
+                        25.00, 'RUB', '2026-12-05T10:00:00Z')
+            """)
             c.execute("CREATE ROLE analytics_test_reader NOLOGIN; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_test_reader; GRANT SELECT ON ALL TABLES IN SCHEMA nabex_analytics TO analytics_test_reader")
     def reader(self):
         c = self.connect()
@@ -53,6 +60,11 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(row["deduplicated_recorded_rub"],60)
     def test_refunds(self):
         self.assertEqual(self.metric("token_refunds")["refunded_tokens"],2)
+    def test_cash_refunds(self):
+        row=self.metric("cash_refunds")
+        self.assertEqual(row["succeeded_refund_count"],1)
+        self.assertEqual(row["cash_refunds_rub"],25)
+        self.assertEqual(row["shop_account"],"new")
     def test_cost(self):
         from decimal import Decimal
         self.assertEqual(self.metric("provider_estimates")["estimated_provider_usd"],Decimal("0.2"))
