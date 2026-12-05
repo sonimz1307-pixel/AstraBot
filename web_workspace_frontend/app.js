@@ -5542,7 +5542,7 @@ function renderVoiceWorkspace() {
             </div>
           </div>
 
-          <textarea id="voice_text" class="voice-textarea" placeholder="Вставь текст для озвучки. Например: приветствие, дикторский текст для рекламы, voice-over для видео, CTA, сценарий ролика...">${escapeHtml(state.voice.text || '')}</textarea>
+          <textarea id="voice_text" class="voice-textarea" aria-label="Текст для озвучки" placeholder="Вставь текст для озвучки. Например: приветствие, дикторский текст для рекламы, voice-over для видео, CTA, сценарий ролика...">${escapeHtml(state.voice.text || '')}</textarea>
 
           <div class="voice-toolbar">
             <div class="help-text">Выбранный голос: <strong>${escapeHtml(voiceName)}</strong> · ${escapeHtml(voiceModelLabel(state.voice.modelId))}</div>
@@ -6375,7 +6375,7 @@ function renderMusicWorkspace() {
                     <button class="btn ghost small" data-action="music-fill-template">Шаблон</button>
                   </div>
                 </div>
-                <textarea id="music_ideaText" rows="15" placeholder="Например: современный вдохновляющий трек для рекламы школы танцев, яркий коммерческий припев, уверенный рост энергии, премиальный urban vibe, чистый современный вокал">${escapeHtml(state.music.ideaText)}</textarea>
+                <textarea id="music_ideaText" aria-label="Описание музыкального трека" rows="15" placeholder="Например: современный вдохновляющий трек для рекламы школы танцев, яркий коммерческий припев, уверенный рост энергии, премиальный urban vibe, чистый современный вокал">${escapeHtml(state.music.ideaText)}</textarea>
               </div>
             ` : ''}
 
@@ -6391,7 +6391,7 @@ function renderMusicWorkspace() {
                   <button class="btn ghost small active" data-action="music-open-editor">Редактор</button>
                   <button class="btn ghost small" data-action="music-open-songwriter">Генератор текста</button>
                 </div>
-                <textarea id="music_lyricsText" rows="18" placeholder="[Verse]
+                <textarea id="music_lyricsText" aria-label="Текст песни" rows="18" placeholder="[Verse]
 ...
 
 [Chorus]
@@ -6418,7 +6418,7 @@ function renderMusicWorkspace() {
                 </div>
                 <div class="music-chat-thread">${songThread}</div>
                 <div class="music-chat-composer">
-                  <textarea id="music_songwriterInput" rows="3" placeholder="Напиши задачу, например: сделай цепкий русский припев для рекламы школы танцев, 2 куплета и припев">${escapeHtml(state.music.songwriter.input || '')}</textarea>
+                  <textarea id="music_songwriterInput" aria-label="Задание для генератора текста песни" rows="3" placeholder="Напиши задачу, например: сделай цепкий русский припев для рекламы школы танцев, 2 куплета и припев">${escapeHtml(state.music.songwriter.input || '')}</textarea>
                   <div class="actions compact-gap" style="flex-wrap:wrap;">
                     <button class="btn primary ${state.music.songwriter.loading ? 'loading' : ''}" data-action="songwriter-send" ${state.music.songwriter.loading ? 'disabled' : ''}>${state.music.songwriter.loading ? 'Генерация...' : 'Сгенерировать текст'}</button>
                   </div>
