@@ -75,6 +75,28 @@ try {
       `Light-theme workspace surface ${surface.className} must have a visible border.`);
   }
 
+  const editorSurfaceStyles = await page.evaluate(() => {
+    const classes = ['workspace-prompt-card', 'video-stage-clean', 'workspace-prompt-textarea'];
+    return classes.map((className) => {
+      const element = document.createElement(className === 'workspace-prompt-textarea' ? 'textarea' : 'div');
+      element.className = className;
+      document.body.appendChild(element);
+      const style = getComputedStyle(element);
+      const result = { className, background: style.backgroundColor, image: style.backgroundImage };
+      element.remove();
+      return result;
+    });
+  });
+  const promptSurface = editorSurfaceStyles.find((surface) => surface.className === 'workspace-prompt-card');
+  assert.ok(relativeLuminance(promptSurface.background) >= 0.85,
+    'Light-theme prompt card must use a bright surface.');
+  const videoSurface = editorSurfaceStyles.find((surface) => surface.className === 'video-stage-clean');
+  assert.match(videoSurface.image, /255, 255, 255/,
+    'Light-theme video stage must use a light gradient.');
+  const promptInput = editorSurfaceStyles.find((surface) => surface.className === 'workspace-prompt-textarea');
+  assert.ok(relativeLuminance(promptInput.background) >= 0.85,
+    'Light-theme prompt input must use a bright surface.');
+
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   assert.equal(await page.evaluate(() => localStorage.getItem('nabex:interfaceTheme')), 'light',
