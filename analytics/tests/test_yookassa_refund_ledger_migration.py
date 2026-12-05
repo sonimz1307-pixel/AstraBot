@@ -32,6 +32,7 @@ class YooKassaRefundLedgerMigrationTests(unittest.TestCase):
     def test_completed_refund_cannot_be_downgraded(self):
         self.assertIn("WHEN existing.status = 'succeeded' THEN 'succeeded'", self.sql)
         self.assertIn("WHEN p_status = 'succeeded' THEN 'succeeded'", self.sql)
+        self.assertIn("WHEN existing.status = 'canceled' THEN 'canceled'", self.sql)
 
     def test_public_and_user_roles_cannot_read_or_write_ledger(self):
         self.assertIn("ENABLE ROW LEVEL SECURITY", self.sql)
