@@ -375,7 +375,7 @@ YOOKASSA_REFUND_UPSERT_RPC = "nabex_upsert_yookassa_refund"
 
 def record_yookassa_refund(
     *, refund_id: str, payment_id: str, shop_account: str, shop_id: str,
-    status: str, amount: str, currency: str,
+    status: str, amount: str, payment_amount: str, currency: str,
     provider_created_at: Optional[str] = None,
     provider_updated_at: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -403,6 +403,13 @@ def record_yookassa_refund(
         raise ValueError("invalid YooKassa refund amount")
     if not value.is_finite() or value <= 0 or value.as_tuple().exponent < -2:
         raise ValueError("invalid YooKassa refund amount")
+    try:
+        original_value = Decimal(str(payment_amount or "").strip())
+    except (InvalidOperation, ValueError):
+        raise ValueError("invalid YooKassa original payment amount") from None
+    if (not original_value.is_finite() or original_value <= 0
+            or original_value.as_tuple().exponent < -2 or value > original_value):
+        raise ValueError("invalid YooKassa original payment amount")
     response = sb.rpc(YOOKASSA_REFUND_UPSERT_RPC, {
         "p_refund_id": rid,
         "p_payment_id": pid,
@@ -410,6 +417,7 @@ def record_yookassa_refund(
         "p_shop_id": sid,
         "p_status": state,
         "p_amount": format(value, ".2f"),
+        "p_payment_amount": format(original_value, ".2f"),
         "p_currency": curr,
         "p_provider_created_at": provider_created_at,
         "p_provider_updated_at": provider_updated_at,
