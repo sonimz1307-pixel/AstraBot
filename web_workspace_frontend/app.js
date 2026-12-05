@@ -1944,35 +1944,41 @@ function clearBootAuthParams() {
 }
 
 async function startWorkspaceTopup(tokens, options = {}) {
-  const numericTokens = Number(tokens || 0);
-  if (!Number.isSafeInteger(numericTokens) || numericTokens <= 0) throw new Error('Неизвестный пакет пополнения.');
-  if (!requireAuth()) return null;
-  const returnUrl = String(options.returnUrl || readPendingTopupReturnUrl() || window.location.href);
-  let paymentAccount = null;
-  if (window.NabexPayments && typeof window.NabexPayments.choose === 'function') {
-    paymentAccount = await window.NabexPayments.choose(
-      () => apiFetch('/api/workspace/payment/methods', { cache: 'no-store' })
-    );
-    if (paymentAccount === null) return null;
+  if (runtime.topupCreationInFlight) return null;
+  runtime.topupCreationInFlight = true;
+  try {
+    const numericTokens = Number(tokens || 0);
+    if (!Number.isSafeInteger(numericTokens) || numericTokens <= 0) throw new Error('Неизвестный пакет пополнения.');
+    if (!requireAuth()) return null;
+    const returnUrl = String(options.returnUrl || readPendingTopupReturnUrl() || window.location.href);
+    let paymentAccount = null;
+    if (window.NabexPayments && typeof window.NabexPayments.choose === 'function') {
+      paymentAccount = await window.NabexPayments.choose(
+        () => apiFetch('/api/workspace/payment/methods', { cache: 'no-store' })
+      );
+      if (paymentAccount === null) return null;
+    }
+    const res = await apiFetch('/api/workspace/topup/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tokens: numericTokens,
+        return_url: returnUrl,
+        payment_account: paymentAccount || null,
+      }),
+    });
+    const data = await res.json();
+    if (!data || data.ok !== true || !data.payment_id || !data.confirmation_url) {
+      throw new Error('Платёжный сервис вернул неполные данные. Попробуйте ещё раз.');
+    }
+    safeStorageSet(PENDING_YOOKASSA_PAYMENT_KEY, String(data.payment_id));
+    clearPendingTopup();
+    clearBootAuthParams();
+    if (options.redirect !== false) window.location.href = data.confirmation_url;
+    return data;
+  } finally {
+    runtime.topupCreationInFlight = false;
   }
-  const res = await apiFetch('/api/workspace/topup/create', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      tokens: numericTokens,
-      return_url: returnUrl,
-      payment_account: paymentAccount || null,
-    }),
-  });
-  const data = await res.json();
-  if (!data || data.ok !== true || !data.payment_id || !data.confirmation_url) {
-    throw new Error('Платёжный сервис вернул неполные данные. Попробуйте ещё раз.');
-  }
-  safeStorageSet(PENDING_YOOKASSA_PAYMENT_KEY, String(data.payment_id));
-  clearPendingTopup();
-  clearBootAuthParams();
-  if (options.redirect !== false) window.location.href = data.confirmation_url;
-  return data;
 }
 
 let pendingYookassaCheckInFlight = false;
