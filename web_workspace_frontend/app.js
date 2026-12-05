@@ -258,7 +258,7 @@ const state = {
   profilePreferences: {
     start_page: 'showcase',
     density: 'comfortable',
-    language: 'ru',
+    language: safeStorageGet('nabex:interfaceLanguage', 'ru') === 'en' ? 'en' : 'ru',
     notify_generation: true,
     product_updates: false,
     loading: false,
@@ -7573,8 +7573,13 @@ function renderPartnerInspector() {
 
 function applyProfilePreferences() {
   const preferences = state.profilePreferences || {};
+  const language = preferences.language === 'en' ? 'en' : 'ru';
   document.body.classList.toggle('profile-density-compact', preferences.density === 'compact');
-  document.documentElement.lang = preferences.language === 'en' ? 'en' : 'ru';
+  document.documentElement.lang = language;
+  safeStorageSet('nabex:interfaceLanguage', language);
+  document.querySelectorAll('.global-language-select').forEach((select) => {
+    select.value = language;
+  });
 }
 
 async function loadProfilePreferences(options = {}) {
@@ -11065,6 +11070,15 @@ function handleInputChange(target, eventType = 'change') {
     state.profilePreferences.language = value === 'en' ? 'en' : 'ru';
     applyProfilePreferences();
     render();
+    return;
+  }
+  if (target.matches?.('.global-language-select')) {
+    state.profilePreferences.language = value === 'en' ? 'en' : 'ru';
+    applyProfilePreferences();
+    render();
+    if (state.authToken && state.me) {
+      saveProfilePreferences().catch(() => {});
+    }
     return;
   }
   if (id === 'profile_preference_notify_generation') {
