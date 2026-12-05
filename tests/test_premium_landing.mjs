@@ -6,6 +6,7 @@ const html = readFileSync(new URL('../web_workspace_frontend/index.html', import
 const css = readFileSync(new URL('../web_workspace_frontend/premium-landing.css', import.meta.url), 'utf8');
 const workspaceCss = readFileSync(new URL('../web_workspace_frontend/styles.css', import.meta.url), 'utf8');
 const app = readFileSync(new URL('../web_workspace_frontend/app.js', import.meta.url), 'utf8');
+const workspaceApi = readFileSync(new URL('../app/routers/web_workspace_api.py', import.meta.url), 'utf8');
 const tariffs = readFileSync(new URL('../web_workspace_frontend/tariffs.html', import.meta.url), 'utf8');
 
 function luminance(hex) {
@@ -519,4 +520,17 @@ test('profile generation cards render proportional status bars and accessible lo
   assert.match(css, /profile-generation-progress \.is-completed/);
   assert.match(css, /profile-generation-progress \.is-active/);
   assert.match(css, /profile-generation-progress \.is-failed/);
+});
+
+
+test('profile preferences are stored per authenticated account for cross-device restore', () => {
+  assert.match(app, /apiFetch\('\/api\/workspace\/profile\/preferences'\)/);
+  assert.match(app, /method:\s*'PUT'[\s\S]*?start_page:[\s\S]*?product_updates:/);
+  assert.match(workspaceApi, /@router\.get\("\/profile\/preferences"\)/);
+  assert.match(workspaceApi, /@router\.put\("\/profile\/preferences"\)/);
+  assert.match(workspaceApi, /Depends\(get_current_workspace_user\)/);
+  assert.match(workspaceApi, /WORKSPACE_PROFILE_PREFERENCES_KEY_PREFIX\s*=\s*"nabex:profile-preferences:v1"/);
+  assert.match(workspaceApi, /_workspace_profile_preferences_key\(account_id\)/);
+  assert.match(workspaceApi, /await redis_client\.set\(key,/);
+  assert.match(workspaceApi, /await redis_client\.get\(key\)/);
 });
