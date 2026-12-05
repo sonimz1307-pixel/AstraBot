@@ -511,9 +511,11 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
         class Response:
             def __init__(self, status_code, content): self.status_code = status_code
         reconcile = AsyncMock(return_value={'status': 'pending'})
+        reconcile_refund = AsyncMock(return_value={'ok': True})
         scope = extract_functions({'yookassa_webhook'}, dict(Request=object, os=os, hmac=hmac, Response=Response,
             YOOKASSA_WEBHOOK_REQUIRE_SECRET=True, YOOKASSA_WEBHOOK_SECRET='old-token', ADMIN_IDS=set(),
-            reconcile_yookassa_payment=reconcile, _yookassa_post_apply_side_effects=AsyncMock()))
+            reconcile_yookassa_payment=reconcile, reconcile_yookassa_refund=reconcile_refund,
+            _yookassa_post_apply_side_effects=AsyncMock()))
         req = types.SimpleNamespace(url=types.SimpleNamespace(path='/api/yookassa/new/webhook'), headers={}, query_params={},
             json=AsyncMock(return_value={'event': 'payment.succeeded', 'object': {'id': 'payment-1'}}))
         with patch.dict(os.environ, ENV, clear=True):
@@ -522,7 +524,16 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
             req.json.return_value['event'] = 'payment.canceled'
             await scope['yookassa_webhook'](req); self.assertEqual(reconcile.await_count, 2)
             req.json.return_value['event'] = 'refund.succeeded'
-            await scope['yookassa_webhook'](req); self.assertEqual(reconcile.await_count, 2)
+            # Disabled by default: do not acknowledge and lose provider retries
+            # before the dedicated refund migration has been applied.
+            disabled = await scope['yookassa_webhook'](req)
+            self.assertEqual(disabled.status_code, 503)
+            reconcile_refund.assert_not_called()
+            os.environ['YOOKASSA_REFUNDS_WEBHOOK_ENABLED'] = 'true'
+            enabled = await scope['yookassa_webhook'](req)
+            self.assertTrue(enabled['ok'])
+            reconcile_refund.assert_awaited_once_with('payment-1', expected_account='new')
+            self.assertEqual(reconcile.await_count, 2)
             req.url.path = '/api/yookassa/webhook'
             self.assertEqual((await scope['yookassa_webhook'](req)).status_code, 401)
             req.query_params = {'token': 'old-token'}; req.json.return_value['event'] = 'payment.succeeded'
