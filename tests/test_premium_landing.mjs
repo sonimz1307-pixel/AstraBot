@@ -552,3 +552,16 @@ test('Music and Voice editors expose explicit accessible labels', () => {
   assert.match(app, /id="music_songwriterInput" aria-label="Задание для генератора текста песни"/);
   assert.match(app, /id="voice_text" class="voice-textarea" aria-label="Текст для озвучки"/);
 });
+
+
+test('all creative studios guard against narrow viewport overflow', () => {
+  assert.match(css, /Small-screen safeguards for all four creative studios/);
+  assert.match(css, /@media \(max-width:\s*760px\)[\s\S]*?min-width:\s*0/);
+  assert.match(css, /box-sizing:\s*border-box/);
+  assert.match(css, /max-width:\s*100%/);
+  assert.match(css, /@media \(max-width:\s*420px\)/);
+  assert.match(css, /font-size:\s*16px/);
+  for (const studio of ['image-stage-card', 'video-stage-card', 'music-panel', 'voice-editor-card']) {
+    assert.ok(css.includes(studio), `Missing mobile layout coverage for ${studio}`);
+  }
+});
