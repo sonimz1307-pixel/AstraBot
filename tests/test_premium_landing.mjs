@@ -594,3 +594,14 @@ test('language choice is applied immediately and persisted locally and to the si
   assert.match(app, /saveProfilePreferences\(\)\.catch/);
   assert.match(app, /language: state\.profilePreferences\.language/);
 });
+
+
+test('global language selector handles change events before the empty-id guard', () => {
+  const handlerStart = app.indexOf('function handleInputChange(target, eventType = \'change\')');
+  const handlerEnd = app.indexOf('\nfunction ', handlerStart + 10);
+  assert.ok(handlerStart >= 0 && handlerEnd > handlerStart);
+  const handler = app.slice(handlerStart, handlerEnd);
+  const selectorIndex = handler.indexOf("target.matches?.('.global-language-select')");
+  const guardIndex = handler.indexOf('if (!id) return;');
+  assert.ok(selectorIndex >= 0 && guardIndex > selectorIndex);
+});
