@@ -47,6 +47,19 @@ try {
       await page.waitForTimeout(120);
       await page.locator(mobile ? '#workspaceSection' : '#showcaseView').waitFor({ state: 'visible' });
 
+      // Verify that the visible RU/EN selector works on mobile and desktop, and synchronizes every header.
+      const languageSelector = page.locator('.global-language-select:visible').first();
+      await languageSelector.waitFor({ state: 'visible' });
+      await languageSelector.selectOption('en');
+      await page.waitForFunction(() => document.documentElement.lang === 'en'
+        && localStorage.getItem('nabex:interfaceLanguage') === 'en'
+        && Array.from(document.querySelectorAll('.global-language-select')).every((select) => select.value === 'en'));
+      await languageSelector.selectOption('ru');
+      await page.waitForFunction(() => document.documentElement.lang === 'ru'
+        && localStorage.getItem('nabex:interfaceLanguage') === 'ru'
+        && Array.from(document.querySelectorAll('.global-language-select')).every((select) => select.value === 'ru'));
+      console.log(`RU/EN selector persistence passed at ${width}px`);
+
       // Exercise the mobile studio drawer and verify that each creative workspace can be selected.
       if (mobile) {
         const studioMenu = page.locator('#mobileStudioMenu');
