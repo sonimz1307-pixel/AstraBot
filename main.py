@@ -1698,6 +1698,7 @@ async def favicon():
     return Response(status_code=204)
 
 from fastapi.responses import HTMLResponse
+from app.services.admin_auth import require_admin_request
 
 @app.get("/webapp/kling", response_class=HTMLResponse)
 async def webapp_kling():
@@ -1731,7 +1732,8 @@ async def webapp_prompts_admin():
 
 
 @app.get("/admin/analytics.html", response_class=HTMLResponse)
-async def admin_analytics_page():
+async def admin_analytics_page(request: Request):
+    require_admin_request(request)
     with open(os.path.join(BASE_DIR, "admin_analytics.html"), "r", encoding="utf-8") as f:
         return HTMLResponse(
             content=f.read(),
