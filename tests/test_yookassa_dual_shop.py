@@ -189,7 +189,9 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
                 'metadata': shop.metadata(),
             }
             client = AsyncMock(); client.__aenter__.return_value = client
-            client.get.side_effect = [refund_response, payment_response]
+            async def get_side_effect(url, **kwargs):
+                return payment_response if "/payments/" in url else refund_response
+            client.get.side_effect = get_side_effect
             with patch.object(flow.httpx, 'AsyncClient', return_value=client):
                 result = await flow.fetch_yookassa_refund('refund-1', account=name)
             self.assertEqual(result['id'], 'refund-1')
