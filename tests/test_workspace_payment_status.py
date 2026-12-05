@@ -85,7 +85,10 @@ class WorkspacePaymentStatusTests(unittest.IsolatedAsyncioTestCase):
         read = routes["workspace_yookassa_payment_status"]
         self.assertEqual(read[0], ["GET"])
         self.assertIn("/payment/status/{payment_id}", read[1])
-        self.assertFalse(any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "reconcile_yookassa_payment" for n in ast.walk(read[2])))
+        read_calls = {n.func.id for n in ast.walk(read[2]) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+        self.assertNotIn("reconcile_yookassa_payment", read_calls)
+        self.assertNotIn("apply_topup_event", read_calls)
+        self.assertNotIn("get_balance", read_calls)
 
         write = routes["workspace_yookassa_payment_reconcile"]
         self.assertEqual(write[0], ["POST"])
