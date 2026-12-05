@@ -24,7 +24,8 @@ function setup(fetch) {
     getApiBaseUrl: () => 'https://api.example.invalid', shouldUseLegacyMigrationAuth: () => false,
     isLegalConsentRequiredError: () => false, requireAuth: () => true,
     PENDING_TOPUP_KEY: 'pending_topup', PENDING_TOPUP_RETURN_KEY: 'pending_return',
-    safeStorageGet: (key, fallback) => state.storage.get(key) || fallback,
+    localStorage: { getItem: key => state.storage.has(key) ? state.storage.get(key) : null, setItem: (key, value) => state.storage.set(key, String(value)), removeItem: key => { state.storage.delete(key); if (key === 'pending_topup') state.clears++; } },
+    safeStorageGet: (key, fallback) => state.storage.has(key) ? state.storage.get(key) : fallback,
     safeStorageRemove: key => { state.storage.delete(key); if (key === 'pending_topup') state.clears++; },
     safeStorageSet: (...args) => state.saved.push(args), PENDING_YOOKASSA_PAYMENT_KEY: 'pending_payment',
     runtime: { pendingTopupInFlight: false }, state: { authToken: 'offline', me: { id: 42 } }, toast() {},
@@ -33,7 +34,7 @@ function setup(fetch) {
   vm.runInContext(fs.readFileSync(path.join(root, 'static/nabex-payments.js'), 'utf8'), context);
   vm.runInContext(extract('apiFetch', 'function isInvalidWorkspaceSessionError'), context);
   vm.runInContext(source.slice(source.indexOf('function readPendingTopupTokens('), source.indexOf('async function startWorkspaceTopup(')), context);
-  vm.runInContext(extract('startWorkspaceTopup', 'async function reconcilePendingYookassaPayment'), context);
+  vm.runInContext(extract('startWorkspaceTopup', 'async function resumePendingTopup'), context);
   vm.runInContext(extract('resumePendingTopup', 'function pushRun'), context);
   return { context, state };
 }
