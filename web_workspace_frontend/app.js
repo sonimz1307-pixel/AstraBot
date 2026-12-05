@@ -5698,7 +5698,7 @@ function renderVoiceInspector() {
         <h4 style="margin:0;">История озвучек</h4>
         <div class="actions compact-gap" style="margin-top:0; flex-wrap:wrap; justify-content:flex-end;">
           <span class="badge muted">${historyItems.length}</span>
-          <button class="btn ghost small" data-action="refresh-voice-history">Обновить</button>
+          <button class="btn ghost small" data-action="refresh-voice-history">${isEnglishInterface() ? 'Refresh' : 'Обновить'}</button>
         </div>
       </div>
       ${state.voiceHistory.loading ? `<div class="help-text">Загружаю историю...</div>` : historyItems.length ? `
@@ -7649,10 +7649,10 @@ function profileGenerationStatus(item) {
 function profileGenerationStats() {
   const groups = state.profileGenerations?.items || {};
   const definitions = [
-    { key: 'image', label: 'Изображения' },
-    { key: 'video', label: 'Видео' },
-    { key: 'music', label: 'Музыка' },
-    { key: 'voice', label: 'Озвучка' },
+    { key: 'image', label: isEnglishInterface() ? 'Images' : 'Изображения' },
+    { key: 'video', label: isEnglishInterface() ? 'Video' : 'Видео' },
+    { key: 'music', label: isEnglishInterface() ? 'Music' : 'Музыка' },
+    { key: 'voice', label: isEnglishInterface() ? 'Voice' : 'Озвучка' },
   ];
   const done = new Set(['completed', 'success', 'succeeded', 'finished', 'done']);
   const active = new Set(['queued', 'pending', 'processing', 'running', 'in_progress']);
@@ -7774,27 +7774,27 @@ function renderProfileWorkspace() {
             <small>${state.balanceHistory.loaded ? (isEnglishInterface() ? `Transactions in history: ${profileLedgerCount}` : `Операций в истории: ${profileLedgerCount}`) : (isEnglishInterface() ? 'History will update when loaded' : 'История обновится при загрузке')}</small>
           </div>
         </section>
-        <section class="profile-generations-card" aria-label="Мои генерации">
+        <section class="profile-generations-card" aria-label="${isEnglishInterface() ? 'My generations' : 'Мои генерации'}">
           <div class="profile-generations-heading">
             <div>
-              <span class="profile-overview-kicker">СТАТИСТИКА</span>
-              <h3>Мои генерации</h3>
-              <p>Записи из истории ваших AI-студий</p>
+              <span class="profile-overview-kicker">${isEnglishInterface() ? 'STATISTICS' : 'СТАТИСТИКА'}</span>
+              <h3>${isEnglishInterface() ? 'My generations' : 'Мои генерации'}</h3>
+              <p>${isEnglishInterface() ? 'Recent records from your AI studios' : 'Записи из истории ваших AI-студий'}</p>
             </div>
             <button class="btn ghost small" data-action="refresh-profile-generations" ${state.profileGenerations.loading ? 'disabled' : ''}>Обновить</button>
           </div>
-          ${state.profileGenerations.loading ? '<div class="help-text">Загружаю историю генераций…</div>' : ''}
-          ${state.profileGenerations.lastError ? `<div class="help-text profile-generations-note">Не все истории удалось загрузить: ${escapeHtml(state.profileGenerations.lastError)}</div>` : ''}
+          ${state.profileGenerations.loading ? `<div class="help-text">${isEnglishInterface() ? 'Loading generation history…' : 'Загружаю историю генераций…'}</div>` : ''}
+          ${state.profileGenerations.lastError ? `<div class="help-text profile-generations-note">${isEnglishInterface() ? 'Some histories could not be loaded:' : 'Не все истории удалось загрузить:'} ${escapeHtml(state.profileGenerations.lastError)}</div>` : ''}
           <div class="profile-generation-grid">
             ${profileGenerationStats().stats.map((item) => `
               <article class="profile-generation-tile">
                 <span>${escapeHtml(item.label)}</span>
                 <strong>${item.total}</strong>
-                <small>${item.completed} готово · ${item.active} в работе · ${item.failed} с ошибкой</small>
+                <small>${item.completed} ${isEnglishInterface() ? 'completed' : 'готово'} · ${item.active} ${isEnglishInterface() ? 'in progress' : 'в работе'} · ${item.failed} ${isEnglishInterface() ? 'failed' : 'с ошибкой'}</small>
               </article>
             `).join('')}
           </div>
-          <div class="profile-generations-footnote">Показаны записи из последних загруженных 24 элементов каждой истории. Это не общий счётчик за всё время.</div>
+          <div class="profile-generations-footnote">${isEnglishInterface() ? 'Showing the latest 24 records loaded for each history. This is not an all-time total.' : 'Показаны записи из последних загруженных 24 элементов каждой истории. Это не общий счётчик за всё время.'}</div>
         </section>
         <section class="profile-preferences-card" aria-label="Настройки профиля">
           <div class="profile-preferences-heading">
