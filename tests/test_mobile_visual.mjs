@@ -58,8 +58,9 @@ try {
           await studioButton.click();
           await page.waitForFunction(() => {
             const title = document.querySelector('#mobileStudioTitle');
-            return !!title && title.textContent.trim().length > 0;
-          });
+            return !!title && title.textContent.trim().length > 0
+              && !document.body.classList.contains('mobile-nav-open');
+          }, { timeout: 5000 });
           const studioViewport = await page.evaluate(() => {
             const width = window.innerWidth;
             const overflowing = Array.from(document.querySelectorAll('body *'))
@@ -90,6 +91,8 @@ try {
           if (studioViewport.document > studioViewport.width + 1 || studioViewport.body > studioViewport.width + 1) {
             throw new Error(`Horizontal overflow after switching to ${studio} at ${width}px: ${JSON.stringify(studioViewport.overflowing)}`);
           }
+          await page.screenshot({ path: `test-results/mobile/viewport-${width}-${studio}.png`, fullPage: true });
+          console.log(`Responsive studio screenshot passed: ${studio} at ${width}px`);
         }
       }
 
