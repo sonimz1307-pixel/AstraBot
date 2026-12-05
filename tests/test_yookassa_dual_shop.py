@@ -285,9 +285,16 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fetch.call_args.kwargs['account'], 'new')
 
     async def test_duplicate_and_concurrent_notifications_credit_once(self):
-        await asyncio.gather(*(self.run_payment() for _ in range(8)))
-        result = await self.run_payment()
+        # Simulate webhook, browser return, WebApp and periodic recovery racing
+        # for the same payment across independent entry points.
+        sources = ['webhook', 'browser_return', 'telegram_webapp', 'reconciler'] * 2
+        results = await asyncio.gather(*(
+            self.run_payment(source=source) for source in sources
+        ))
+        result = await self.run_payment(source='browser_return')
         self.assertEqual(sum(self.credits.values()), 10)
+        self.assertEqual(len(self.credits), 1)
+        self.assertEqual(sum(1 for item in results if item.get('newly_applied')), 1)
         self.assertFalse(result['newly_applied'])
 
     async def test_wrong_webhook_account_rejected_before_fetch(self):
