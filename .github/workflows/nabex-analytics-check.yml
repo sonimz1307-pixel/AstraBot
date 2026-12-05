@@ -40,6 +40,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Run responsive visual smoke tests
+        run: |
+          python -m http.server 4173 --directory web_workspace_frontend > /tmp/nabex-preview.log 2>&1 &
+          echo $! > /tmp/nabex-preview.pid
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:4173/ > /dev/null
+          node tests/test_mobile_visual.mjs
       - run: node --check web_workspace_frontend/app.js
       - run: node --test tests/test_premium_landing.mjs
       - run: node --test tests/test_image26_frontend.mjs
