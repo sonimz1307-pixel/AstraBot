@@ -49,6 +49,12 @@ try {
   }));
   assert.ok(contrastRatio(placeholderColors.foreground, placeholderColors.background) >= 4.5,
     'Light-theme input placeholder text must meet 4.5:1 contrast.');
+  const toggleColors = await toggle.evaluate((element) => ({
+    foreground: getComputedStyle(element).color,
+    background: getComputedStyle(element).backgroundColor,
+  }));
+  assert.ok(contrastRatio(toggleColors.foreground, toggleColors.background) >= 4.5,
+    'Light-theme header toggle label must meet 4.5:1 contrast.');
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
