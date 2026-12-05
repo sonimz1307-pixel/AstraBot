@@ -24,7 +24,7 @@ class AdminAnalyticsPageTests(unittest.TestCase):
     def test_theme_switch_and_responsive_layout_exist(self):
         html = Path("admin_analytics.html").read_text(encoding="utf-8")
         self.assertIn("data-theme=light", html)
-        self.assertIn("data-theme=dark", html)
+        self.assertIn('data-theme="dark"', html)
         self.assertIn("nabex-admin-theme", html)
         self.assertIn("@media(max-width:560px)", html)
 
