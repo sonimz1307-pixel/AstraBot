@@ -88,7 +88,9 @@ class ProfilePreferencePersistenceTests(unittest.IsolatedAsyncioTestCase):
         first_loaded = await self.scope["workspace_profile_preferences_get"](user=first)
         second_loaded = await self.scope["workspace_profile_preferences_get"](user=second)
         self.assertEqual(first_loaded["preferences"]["language"], "en")
+        self.assertEqual(first_loaded["preferences"]["theme"], "dark")
         self.assertEqual(second_loaded["preferences"]["language"], "ru")
+        self.assertEqual(second_loaded["preferences"]["theme"], "dark")
         self.assertNotEqual(
             self.scope["_workspace_profile_preferences_key"](101),
             self.scope["_workspace_profile_preferences_key"](202),
