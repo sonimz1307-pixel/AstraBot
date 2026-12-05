@@ -5,7 +5,7 @@ from analytics.reader import read_metrics
 from analytics.economics import read_financial_metrics
 
 METRICS = frozenset({"payments", "free_usage", "payment_reconciliation",
-                     "token_refunds", "provider_estimates", "paid_generations", "cash_refunds"})
+                     "token_refunds", "provider_estimates", "paid_generations", "cash_refunds", "revenue"})
 
 def query(metric, start=None, end=None, *, connect=None):
     if metric == "clients":
@@ -40,7 +40,7 @@ def main():
     def get_metrics(metric: str, start: str, end: str) -> list[dict]:
         """Aggregate Moscow dates, end exclusive. Metrics: payments (raw ledger),
         free_usage, payment_reconciliation (recorded gross receipts, not net revenue),
-        token_refunds, provider_estimates (not invoices), paid_generations (charge events)."""
+        token_refunds, provider_estimates (not invoices), paid_generations (charge events),\n        revenue (recorded and estimated amounts are separate)."""
         return query(metric, start, end)
     server.run(transport="stdio")
 
