@@ -267,6 +267,7 @@ const state = {
     start_page: 'showcase',
     density: 'comfortable',
     language: safeStorageGet('nabex:interfaceLanguage', 'ru') === 'en' ? 'en' : 'ru',
+    theme: safeStorageGet('nabex:interfaceTheme', 'dark') === 'light' ? 'light' : 'dark',
     notify_generation: true,
     product_updates: false,
     loading: false,
@@ -7736,12 +7737,33 @@ function renderPartnerInspector() {
 function applyProfilePreferences() {
   const preferences = state.profilePreferences || {};
   const language = preferences.language === 'en' ? 'en' : 'ru';
+  const theme = preferences.theme === 'light' ? 'light' : 'dark';
   document.body.classList.toggle('profile-density-compact', preferences.density === 'compact');
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.style.colorScheme = theme;
+  safeStorageSet('nabex:interfaceTheme', theme);
+  document.querySelectorAll('.theme-toggle').forEach((button) => {
+    const light = theme === 'light';
+    button.setAttribute('aria-label', light ? (language === 'en' ? 'Switch to dark theme' : 'Включить тёмную тему') : (language === 'en' ? 'Switch to light theme' : 'Включить светлую тему'));
+    button.setAttribute('aria-pressed', String(light));
+    const icon = button.querySelector('.theme-toggle-icon');
+    const label = button.querySelector('.theme-toggle-label');
+    if (icon) icon.textContent = light ? '☀' : '☾';
+    if (label) label.textContent = light ? (language === 'en' ? 'Light' : 'Светлая') : (language === 'en' ? 'Dark' : 'Тёмная');
+  });
   document.documentElement.lang = language;
   safeStorageSet('nabex:interfaceLanguage', language);
   document.querySelectorAll('.global-language-select').forEach((select) => {
     select.value = language;
   });
+}
+
+function setInterfaceTheme(theme, options = {}) {
+  state.profilePreferences.theme = theme === 'light' ? 'light' : 'dark';
+  applyProfilePreferences();
+  if (options.persist !== false && state.authToken && state.me) {
+    saveProfilePreferences().catch(() => {});
+  }
 }
 
 async function loadProfilePreferences(options = {}) {
@@ -7756,6 +7778,7 @@ async function loadProfilePreferences(options = {}) {
     state.profilePreferences.start_page = preferences.start_page === 'workspace' ? 'workspace' : 'showcase';
     state.profilePreferences.density = preferences.density === 'compact' ? 'compact' : 'comfortable';
     state.profilePreferences.language = preferences.language === 'en' ? 'en' : 'ru';
+    state.profilePreferences.theme = preferences.theme === 'light' ? 'light' : 'dark';
     state.profilePreferences.notify_generation = preferences.notify_generation !== false;
     state.profilePreferences.product_updates = preferences.product_updates === true;
     state.profilePreferences.loaded = true;
@@ -7784,6 +7807,7 @@ async function saveProfilePreferences() {
         start_page: state.profilePreferences.start_page,
         density: state.profilePreferences.density,
         language: state.profilePreferences.language,
+        theme: state.profilePreferences.theme === 'light' ? 'light' : 'dark',
         notify_generation: state.profilePreferences.notify_generation,
         product_updates: state.profilePreferences.product_updates,
       }),
@@ -7793,6 +7817,7 @@ async function saveProfilePreferences() {
     state.profilePreferences.start_page = preferences.start_page === 'workspace' ? 'workspace' : 'showcase';
     state.profilePreferences.density = preferences.density === 'compact' ? 'compact' : 'comfortable';
     state.profilePreferences.language = preferences.language === 'en' ? 'en' : 'ru';
+    state.profilePreferences.theme = preferences.theme === 'light' ? 'light' : 'dark';
     state.profilePreferences.notify_generation = preferences.notify_generation !== false;
     state.profilePreferences.product_updates = preferences.product_updates === true;
     state.profilePreferences.loaded = true;
@@ -8024,7 +8049,14 @@ function renderProfileWorkspace() {
           </div>
           ${state.profilePreferences.lastError ? `<div class="profile-preferences-error">${escapeHtml(state.profilePreferences.lastError)}</div>` : ''}
           <div class="profile-preferences-footer">
-            <span>${isEnglishInterface() ? 'NABEX dark theme' : 'Тема NABEX остаётся тёмной'}</span>
+            <div class="profile-theme-setting">
+              <span class="profile-theme-label">${isEnglishInterface() ? 'Interface theme' : 'Тема интерфейса'}</span>
+              <div class="theme-choice" role="group" aria-label="${isEnglishInterface() ? 'Interface theme' : 'Тема интерфейса'}">
+                <button type="button" class="theme-choice-button ${state.profilePreferences.theme !== 'light' ? 'is-active' : ''}" data-action="set-theme" data-theme="dark" aria-pressed="${state.profilePreferences.theme !== 'light'}">☾ ${isEnglishInterface() ? 'Dark' : 'Тёмная'}</button>
+                <button type="button" class="theme-choice-button ${state.profilePreferences.theme === 'light' ? 'is-active' : ''}" data-action="set-theme" data-theme="light" aria-pressed="${state.profilePreferences.theme === 'light'}">☀ ${isEnglishInterface() ? 'Light' : 'Светлая'}</button>
+              </div>
+              <small class="muted">${isEnglishInterface() ? 'Saved to your account and synced across devices.' : 'Выбор сохраняется в аккаунте и синхронизируется между устройствами.'}</small>
+            </div>
             <button class="btn primary" data-action="save-profile-preferences" ${state.profilePreferences.saving || state.profilePreferences.loading ? 'disabled' : ''}>${state.profilePreferences.saving ? (isEnglishInterface() ? 'Saving…' : 'Сохраняю…') : (isEnglishInterface() ? 'Save preferences' : 'Сохранить настройки')}</button>
           </div>
         </section>
@@ -12429,6 +12461,14 @@ function handleAction(action, dataset = {}) {
       break;
     case 'refresh-profile-generations':
       loadProfileGenerationStats({ silent: false }).catch((error) => toast('error', 'Не удалось обновить статистику', String(error?.message || error)));
+      break;
+    case 'toggle-theme':
+      setInterfaceTheme(state.profilePreferences.theme === 'light' ? 'dark' : 'light');
+      render();
+      break;
+    case 'set-theme':
+      setInterfaceTheme(dataset.theme === 'light' ? 'light' : 'dark');
+      render();
       break;
     case 'save-profile-preferences':
       saveProfilePreferences().catch(() => {});
