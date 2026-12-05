@@ -139,6 +139,19 @@ function setup(fetch, initialStorage = new Map([['pending_topup', '10']])) {
   assert.equal(reloaded.state.storage.has('astrabot:pendingTopupIdempotency'), false);
   checks++;
 
+  const resumeRetryRequests = [];
+  const resumeRetry = setup(async (url, options) => {
+    resumeRetryRequests.push({ url, options });
+    if (url.endsWith('/methods')) return response(200, { ok: true, methods: [{ id: 'new' }], default: 'new' });
+    return response(503, { detail: 'Temporary provider failure' });
+  });
+  assert.equal(await resumeRetry.context.resumePendingTopup(), false);
+  assert.equal(resumeRetry.state.storage.get('pending_topup'), '10');
+  const retainedAttempt = JSON.parse(resumeRetry.state.storage.get('astrabot:pendingTopupIdempotency'));
+  assert.equal(retainedAttempt.key, JSON.parse(resumeRetryRequests[1].options.body).idempotence_key);
+  assert.equal(resumeRetry.context.runtime.pendingTopupInFlight, false);
+  checks++;
+
   const selectedRequests = [];
   const newBackend = setup(async (url, options) => {
     selectedRequests.push({ url, options });
