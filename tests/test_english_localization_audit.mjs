@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
 
 const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
-const studios = ['image', 'video', 'music', 'voice', 'profile', 'history'];
+const studios = ['image', 'video', 'music', 'voice', 'profile', 'history', 'billing', 'partner'];
 const browser = await chromium.launch({ headless: true });
 const report = {
   generatedAt: new Date().toISOString(),
@@ -24,6 +24,10 @@ try {
   await page.locator('.language-switcher:visible').first().locator('.ab-select-option[data-value="en"]').click();
   await page.waitForFunction(() => document.documentElement.lang === 'en'
     && localStorage.getItem('nabex:interfaceLanguage') === 'en');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.documentElement.lang === 'en'
+    && localStorage.getItem('nabex:interfaceLanguage') === 'en');
+  report.languagePersistenceAfterReload = true;
   await page.locator('[data-action="open-workspace"]').first().click();
   await page.locator('#studioNav').waitFor({ state: 'visible' });
 
