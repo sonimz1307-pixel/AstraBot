@@ -29,9 +29,12 @@ def _verified_amount(payment: Dict[str, Any]) -> Decimal:
     if not isinstance(amount, dict) or str(amount.get("currency") or "").upper() != "RUB":
         raise RuntimeError("YooKassa payment amount or currency is invalid")
     try:
-        value = Decimal(str(amount.get("value") or "")).quantize(Decimal("0.01"))
+        raw_value = Decimal(str(amount.get("value") or ""))
+        value = raw_value.quantize(Decimal("0.01"))
     except (InvalidOperation, ValueError):
         raise RuntimeError("YooKassa payment amount is invalid")
+    if raw_value != value:
+        raise RuntimeError("YooKassa payment amount precision is invalid")
     if not value.is_finite() or value <= 0:
         raise RuntimeError("YooKassa payment amount must be positive")
     return value
