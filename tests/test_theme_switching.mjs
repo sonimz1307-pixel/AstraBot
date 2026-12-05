@@ -63,14 +63,14 @@ try {
       element.className = className;
       document.body.appendChild(element);
       const style = getComputedStyle(element);
-      const result = { className, background: style.backgroundColor, border: style.borderTopColor };
+      const result = { className, background: style.backgroundColor, image: style.backgroundImage, border: style.borderTopColor };
       element.remove();
       return result;
     });
   });
   for (const surface of workspaceSurfaceStyles) {
-    assert.notEqual(surface.background, 'rgba(0, 0, 0, 0)',
-      `Light-theme workspace surface ${surface.className} must not retain a transparent dark surface.`);
+    assert.ok(surface.background !== 'rgba(0, 0, 0, 0)' || surface.image !== 'none',
+      `Light-theme workspace surface ${surface.className} must have a visible background or gradient.`);
     assert.notEqual(surface.border, 'rgba(0, 0, 0, 0)',
       `Light-theme workspace surface ${surface.className} must have a visible border.`);
   }
