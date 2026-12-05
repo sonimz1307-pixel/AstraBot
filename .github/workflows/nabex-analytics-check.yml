@@ -81,7 +81,6 @@ jobs:
           node tests/test_payment_chooser_visual.mjs
       - run: python -m unittest discover -s tests -p 'test_profile_preferences.py' -v
       - run: python -m unittest discover -s tests -p 'test_prompts_admin_auth.py' -v
-      - run: python -m unittest discover -s tests -p 'test_admin_auth_sessions.py' -v
       - run: python -m unittest discover -s tests -p 'test_kling3_kie_auth.py' -v
       - run: python -m unittest discover -s tests -p 'test_legacy_tts_auth.py' -v
       - run: python -m unittest discover -s tests -p 'test_legacy_songwriter_auth.py' -v
@@ -93,6 +92,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_admin_auth_sessions.py' -v
       - run: python -m unittest discover -s tests -p 'test_yookassa_refund_fetch.py' -v
       - name: Create isolated analytics environment
         run: |
