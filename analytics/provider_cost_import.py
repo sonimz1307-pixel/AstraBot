@@ -169,14 +169,16 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
         model = job.get("model")
         status = job.get("status")
         charge_ref = job.get("charge_ref")
+        charge_reason = job.get("charge_reason")
         if not all(isinstance(value, str) and value.strip()
-                   for value in (provider, model, status, charge_ref)):
-            raise ValueError("Generation evidence requires provider, model, status and charge_ref")
+                   for value in (provider, model, status, charge_ref, charge_reason)):
+            raise ValueError("Generation evidence requires provider, model, status, charge_ref and charge_reason")
         generations[generation_ref] = {
             "provider": provider.strip().lower(),
             "model": model.strip().casefold(),
             "status": status.strip().lower(),
             "charge_ref": charge_ref.strip(),
+            "charge_reason": charge_reason.strip(),
         }
 
     charges = {}
@@ -241,6 +243,8 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
                 problem = "charge_not_found"
             elif charge["delta_tokens"] >= 0:
                 problem = "charge_is_not_a_debit"
+            elif charge["reason"] != job["charge_reason"]:
+                problem = "charge_reason_mismatch"
 
         if problem:
             unmatched.append(entry_id)
