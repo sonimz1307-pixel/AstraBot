@@ -59,7 +59,7 @@ class ProviderEvidenceStoreTests(unittest.TestCase):
         ]
         with self.assertRaises(EvidenceConflictError):
             persist_generation_evidence(
-                self.conn, self.task, self.submission,
+                self.conn, self.task, self.submission, ledger_row=self.ledger_row,
                 observed_at="2026-01-01T10:00:00Z", source="provider_callback",
             )
         self.assertEqual(self.conn.execute.call_count, 2)
@@ -72,7 +72,7 @@ class ProviderEvidenceStoreTests(unittest.TestCase):
         ]
         with self.assertRaises(EvidenceConflictError):
             persist_generation_evidence(
-                self.conn, self.task, self.submission,
+                self.conn, self.task, self.submission, ledger_row=self.ledger_row,
                 observed_at="2026-01-01T10:00:00Z", source="provider_callback",
             )
 
