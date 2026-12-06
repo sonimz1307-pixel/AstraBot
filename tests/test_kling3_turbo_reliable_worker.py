@@ -58,6 +58,16 @@ class Kling3TurboReliableWorkerTests(unittest.TestCase):
         self.assertIn("get_reliable_job_state", _calls(persist))
         self.assertIn("touch_reliable_job", _calls(_function(tree, "_kling3_turbo_lease_heartbeat")))
 
+    def test_legacy_dispatch_migrates_turbo_before_any_direct_processing(self):
+        tree = _tree("worker_workspace_media.py")
+        handler = _function(tree, "_handle")
+        source = ast.get_source_segment(
+            (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8"), handler
+        )
+        self.assertEqual(source.count('kind == "tg_kling3_turbo_video_run"'), 1)
+        self.assertIn("enqueue_reliable_job(job, queue_name=KLING3_TURBO_QUEUE_NAME)", source)
+        self.assertNotIn("process_tg_kling3_turbo_video_job(job)", source)
+
     def test_telegram_handler_uses_reliable_queue_and_uuid_charge_ref(self):
         source = (ROOT / "kling3_turbo_telegram_handler.py").read_text(encoding="utf-8")
         self.assertIn("enqueue_reliable_job(job, queue_name=queue_name)", source)
