@@ -3539,6 +3539,21 @@ async def _run_workspace_video_job(
             except Exception:
                 pass
         return False
+    except (GrokTaskPendingError, Veo31FastRelaxPendingError) as e:
+        # A KIE task may already exist. Keep the original charge and persist its
+        # recovery handle; never convert an uncertain provider outcome to a refund.
+        try:
+            patch = {
+                "status": "processing",
+                "error_code": "provider_pending",
+                "error_message": str(e)[:1000],
+            }
+            if seedance25_task_id:
+                patch["task_id"] = seedance25_task_id
+            _update_workspace_generation(generation_id, patch)
+        except Exception:
+            pass
+        raise
     except (Kling3Error, KlingFlowError, VeoFlowError, Veo31FastRelaxError, GrokVideoError, PixVerseC1Error, SwitchXError, ValueError, RuntimeError, TimeoutError) as e:
         if provider in {"seedance25", "wan3"} and (seedance25_task_id or str(provider_video_url or "").strip()):
             # Unknown/local error after createTask or after provider success. KIE may
