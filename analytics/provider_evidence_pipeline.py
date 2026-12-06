@@ -435,3 +435,87 @@ def ingest_sunoapi_workspace_music_provider_generation_evidence(
             observed_at=observed_at,
             source=source,
         )
+
+
+def ingest_piapi_workspace_music_provider_generation_evidence(
+    analytics_connection,
+    ledger_connection,
+    *,
+    charge_ref_id,
+    internal_job_id,
+    provider_task_id,
+    model,
+    observed_at,
+    provider_backend="piapi",
+    source="piapi_workspace_music_redis_reliable_state",
+):
+    """Join a recovered PiAPI music task to its original workspace_music debit.
+
+    The actual backend must come from the reliable Redis task state. The
+    original debit metadata may say either "auto" or "piapi", because "auto"
+    is charged before provider fallback is resolved. Model and internal job ID
+    remain caller-supplied evidence because the ledger does not store them.
+    """
+    required = {
+        "charge_ref_id": charge_ref_id,
+        "internal_job_id": internal_job_id,
+        "provider_task_id": provider_task_id,
+        "model": model,
+    }
+    for field, value in required.items():
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"PiAPI workspace music evidence requires {field}")
+    if analytics_connection is None or not callable(
+        getattr(analytics_connection, "transaction", None)
+    ):
+        raise ValueError("An analytics transaction connection is required")
+    if ledger_connection is None or not callable(
+        getattr(ledger_connection, "cursor", None)
+    ):
+        raise ValueError("A separate read-only ledger connection is required")
+    if analytics_connection is ledger_connection:
+        raise ValueError("Ledger and analytics connections must be separate")
+    if observed_at is None:
+        raise ValueError("observed_at is required")
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("source is required")
+    if str(provider_backend or "").strip().casefold() != "piapi":
+        raise ValueError("Redis task backend metadata does not match PiAPI")
+
+    charge_ref = charge_ref_id.strip()
+    normalized_model = model.strip()
+    ledger_row = fetch_persisted_ledger_evidence(
+        ledger_connection, charge_ref, "workspace_music"
+    )
+    meta = ledger_row.get("meta")
+    if not isinstance(meta, dict):
+        raise ValueError("Workspace music ledger metadata is invalid")
+    if str(meta.get("origin") or "").strip().casefold() != "workspace_music":
+        raise ValueError("Workspace music ledger origin metadata does not match")
+    if str(meta.get("ai") or "").strip().casefold() != "suno":
+        raise ValueError("Workspace music ledger AI metadata does not match Suno")
+    if str(meta.get("backend") or "").strip().casefold() not in {"auto", "piapi"}:
+        raise ValueError("Workspace music ledger backend selection does not match Suno/PiAPI")
+
+    provider_task = {
+        "provider": "piapi",
+        "model": normalized_model,
+        "status": "unknown",
+        "provider_task_id": provider_task_id.strip(),
+    }
+    submission = {
+        "provider": "piapi",
+        "model": normalized_model,
+        "job_id": internal_job_id.strip(),
+        "charge_ref_id": charge_ref,
+        "charge_reason": "workspace_music",
+    }
+    with analytics_connection.transaction():
+        return persist_generation_evidence(
+            analytics_connection,
+            provider_task,
+            submission,
+            ledger_row=ledger_row,
+            observed_at=observed_at,
+            source=source,
+        )
