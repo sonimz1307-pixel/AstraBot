@@ -48,3 +48,20 @@ def build_generation_evidence(provider_task, submission):
         "charge_ref": source["charge_ref_id"],
         "charge_reason": source["charge_reason"],
     }
+
+
+def build_generation_evidence_from_ledger(provider_task, submission, ledger_row):
+    """Build evidence only after resolving the source charge to a persisted row.
+
+    The ledger row must be obtained by a separately authorized read-only
+    reconciliation layer. This helper never queries billing storage itself.
+    """
+    from analytics.ledger_reference import resolve_persisted_ledger_reference
+
+    if not isinstance(submission, dict):
+        raise ValueError("Submission evidence must be a mapping")
+    persisted_ref = resolve_persisted_ledger_reference(
+        submission.get("charge_ref_id"), ledger_row
+    )
+    verified_submission = {**submission, "charge_ref_id": persisted_ref}
+    return build_generation_evidence(provider_task, verified_submission)
