@@ -68,3 +68,74 @@ class ProviderCostImportTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProviderCostReconciliationTests(unittest.TestCase):
+    def setUp(self):
+        from analytics.provider_cost_import import reconcile_provider_costs
+        self.reconcile = reconcile_provider_costs
+        self.costs = [{
+            "entry_id": "invoice-1", "provider": "kie", "model": "Seedance 2.5",
+            "generation_ref": "task-1", "amount_rub": Decimal("90.00"),
+        }]
+        self.generations = [{
+            "generation_ref": "task-1", "provider": "KIE", "model": "Seedance 2.5",
+            "status": "SUCCESS", "charge_ref": "charge-1",
+        }]
+        self.charges = [{
+            "ref_id": "charge-1", "reason": "seedance25_video", "delta_tokens": -20,
+        }]
+
+    def test_matches_invoice_to_successful_generation_and_token_debit(self):
+        result = self.reconcile(self.costs, self.generations, self.charges)
+        self.assertTrue(result["is_reconciled"])
+        self.assertEqual(result["matched_count"], 1)
+        self.assertEqual(result["total_rub"], Decimal("90.00"))
+        self.assertEqual(result["by_model"][0]["model"], "Seedance 2.5")
+
+    def test_missing_source_is_not_treated_as_empty(self):
+        result = self.reconcile(self.costs, None, self.charges)
+        self.assertFalse(result["is_reconciled"])
+        self.assertIn("generation_entries", result["missing_sources"])
+        self.assertIsNone(result["total_rub"])
+
+    def test_unknown_generation_is_not_matched(self):
+        result = self.reconcile(self.costs, [], self.charges)
+        self.assertEqual(result["issues"][0]["reason"], "generation_not_found")
+        self.assertIsNone(result["total_rub"])
+
+    def test_failed_generation_is_not_counted_as_completed_cost(self):
+        jobs = [{**self.generations[0], "status": "FAILED"}]
+        result = self.reconcile(self.costs, jobs, self.charges)
+        self.assertEqual(result["issues"][0]["reason"], "generation_not_successful")
+        self.assertIsNone(result["total_rub"])
+
+    def test_provider_and_model_must_match(self):
+        jobs = [{**self.generations[0], "provider": "suno"}]
+        result = self.reconcile(self.costs, jobs, self.charges)
+        self.assertEqual(result["issues"][0]["reason"], "provider_mismatch")
+        jobs = [{**self.generations[0], "model": "Kling"}]
+        result = self.reconcile(self.costs, jobs, self.charges)
+        self.assertEqual(result["issues"][0]["reason"], "model_mismatch")
+
+    def test_cost_requires_a_matching_negative_token_debit(self):
+        result = self.reconcile(self.costs, self.generations, [])
+        self.assertEqual(result["issues"][0]["reason"], "charge_not_found")
+        credits = [{**self.charges[0], "delta_tokens": 20}]
+        result = self.reconcile(self.costs, self.generations, credits)
+        self.assertEqual(result["issues"][0]["reason"], "charge_is_not_a_debit")
+
+    def test_missing_fx_keeps_total_unknown(self):
+        costs = [{key: value for key, value in self.costs[0].items() if key != "amount_rub"}]
+        result = self.reconcile(costs, self.generations, self.charges)
+        self.assertTrue(result["matched_count"], 1)
+        self.assertIsNone(result["total_rub"])
+        self.assertFalse(result["is_reconciled"])
+
+    def test_duplicate_source_ids_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            self.reconcile(self.costs * 2, self.generations, self.charges)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            self.reconcile(self.costs, self.generations * 2, self.charges)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            self.reconcile(self.costs, self.generations, self.charges * 2)
