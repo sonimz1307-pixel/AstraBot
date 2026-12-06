@@ -4,7 +4,7 @@ import os
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
-from billing_db import add_tokens, get_balance
+from billing_db import add_tokens, get_balance, ledger_ref_exists
 from queue_redis import enqueue_reliable_job
 from kling3_turbo_kie import (
     KLING3_TURBO_DISPLAY_NAME,
@@ -125,13 +125,23 @@ async def handle_kling3_turbo_wait_prompt(
     try:
         await enqueue_reliable_job(job, queue_name=queue_name)
     except Exception as exc:
+        refunded = False
         try:
-            add_tokens(user_id, tokens_required, reason="kling3_turbo_refund", ref_id=ref_id, meta={"stage": "enqueue_failed", "error": str(exc)[:300]})
-        except TypeError:
-            add_tokens(user_id, tokens_required, reason="kling3_turbo_refund")
-        except Exception:
-            pass
-        await tg_send_message(chat_id, f"❌ Не удалось поставить Kling 3.0 Turbo в очередь: {exc}\nТокены возвращены.", reply_markup=_main_menu_for(user_id))
+            original_exists = ledger_ref_exists(reason="kling3_turbo_create", ref_id=ref_id)
+            already_refunded = ledger_ref_exists(reason="kling3_turbo_refund", ref_id=ref_id)
+            if original_exists and not already_refunded:
+                add_tokens(
+                    user_id,
+                    tokens_required,
+                    reason="kling3_turbo_refund",
+                    ref_id=ref_id,
+                    meta={"stage": "enqueue_failed", "error": str(exc)[:300]},
+                )
+            refunded = original_exists
+        except Exception as refund_exc:
+            print(f"[kling3_turbo] enqueue refund pending ref={ref_id}: {refund_exc}", flush=True)
+        suffix = "Токены возвращены." if refunded else f"Возврат требует проверки. Код обращения: {ref_id[-8:]}."
+        await tg_send_message(chat_id, f"❌ Не удалось поставить Kling 3.0 Turbo в очередь: {exc}\n{suffix}", reply_markup=_main_menu_for(user_id))
         return True
 
     st.pop("kling3_turbo_settings", None)
