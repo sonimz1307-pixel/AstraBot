@@ -68,6 +68,7 @@ from kling3_turbo_kie import (
     run_kling3_turbo_task_and_wait,
 )
 from app.routers import web_workspace_api as ww
+WorkspaceMusicSubmissionUnknownError = ww.WorkspaceMusicSubmissionUnknownError
 from app.services.workspace_storage_urls import workspace_storage_download_url
 from app.services.legnext_midjourney import (
     LegnextMidjourneyError,
@@ -1238,17 +1239,26 @@ async def process_tg_tts_job(job: Dict[str, Any]) -> None:
             pass
 
 
-async def process_workspace_music_job(job: Dict[str, Any]) -> None:
+async def process_workspace_music_job(
+    job: Dict[str, Any],
+    *,
+    on_provider_task_id: Optional[Callable[[str, str], Any]] = None,
+    resume_task_id: str = "",
+    resume_backend: str = "",
+) -> bool:
     generation_id = str(job.get("generation_id") or "").strip()
     user_id = int(job.get("user_id") or 0)
     payload = ww.MusicGenerateIn(**dict(job.get("payload") or {}))
-    await ww._run_workspace_music_job(
+    return bool(await ww._run_workspace_music_job(
         generation_id=generation_id,
         user_id=user_id,
         payload=payload,
         charge_tokens=int(job.get("charge_tokens") or 0),
         charge_ref_id=str(job.get("charge_ref_id") or ""),
-    )
+        resume_task_id=str(resume_task_id or ""),
+        resume_backend=str(resume_backend or ""),
+        on_provider_task_id=on_provider_task_id,
+    ))
 
 
 async def process_workspace_tts_job(job: Dict[str, Any]) -> None:
