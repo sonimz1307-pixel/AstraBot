@@ -69,6 +69,31 @@ class CurrencyConversionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             sum_provider_costs_rub([self.entry("same"), self.entry("same")])
 
+    def test_groups_costs_by_provider_and_model(self):
+        from analytics.fx import group_provider_costs_rub
+        entries = [
+            {**self.entry("kie-1", amount="2"), "provider": "KIE", "model": "Seedance"},
+            {**self.entry("kie-2", amount="1"), "provider": "kie", "model": "Seedance"},
+            {**self.entry("suno-1", amount="3"), "provider": "Suno", "model": "Suno v5"},
+        ]
+        result = group_provider_costs_rub(entries)
+        self.assertEqual(result["total_rub"], Decimal("540.00"))
+        self.assertEqual(len(result["groups"]), 2)
+        kie = next(row for row in result["groups"] if row["provider"] == "kie")
+        self.assertEqual(kie["entry_count"], 2)
+        self.assertEqual(kie["total_rub"], Decimal("270.00"))
+
+    def test_model_group_total_is_unknown_when_one_entry_lacks_fx(self):
+        from analytics.fx import group_provider_costs_rub
+        entries = [
+            {**self.entry("kie-1"), "provider": "kie", "model": "Seedance"},
+            {**self.entry("kie-2", rate_to_rub=None), "provider": "kie", "model": "Seedance"},
+        ]
+        result = group_provider_costs_rub(entries)
+        self.assertIsNone(result["total_rub"])
+        self.assertIsNone(result["groups"][0]["total_rub"])
+        self.assertEqual(result["groups"][0]["missing_entry_ids"], ["kie-2"])
+
     def test_invalid_entry_is_rejected(self):
         for entries in ("not-list", [None], [{}], [self.entry(amount=True)]):
             with self.subTest(entries=entries), self.assertRaises(ValueError):
