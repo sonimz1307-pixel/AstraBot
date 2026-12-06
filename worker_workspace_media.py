@@ -16,6 +16,8 @@ from queue_redis import (
     set_reliable_job_state, touch_reliable_job,
 )
 from app.services.workspace_worker_jobs import (
+    Seedance25SubmissionUnknownError,
+    process_tg_seedance25_video_job,
     process_tg_grok_video_job,
     process_tg_kling3_turbo_video_job,
     process_tg_omni_flash_video_job,
@@ -48,6 +50,9 @@ WAN3_RELIABLE_TOUCH_SEC = max(15, int(os.getenv("WAN3_RELIABLE_TOUCH_SEC", "60")
 WAN3_REFUND_RECONCILE_SEC = max(15, int(os.getenv("WAN3_REFUND_RECONCILE_SEC", "60") or "60"))
 WAN3_ORPHAN_REFUND_GRACE_SEC = max(120, int(os.getenv("WAN3_ORPHAN_REFUND_GRACE_SEC", "900") or "900"))
 WAN3_REFUND_SCAN_BATCH_SIZE = max(25, min(1000, int(os.getenv("WAN3_REFUND_SCAN_BATCH_SIZE", "250") or "250")))
+SEEDANCE25_RELIABLE_STALE_SEC = max(120, int(os.getenv("SEEDANCE25_RELIABLE_STALE_SEC", "300") or "300"))
+SEEDANCE25_RELIABLE_TOUCH_SEC = max(15, int(os.getenv("SEEDANCE25_RELIABLE_TOUCH_SEC", "60") or "60"))
+SEEDANCE25_CONCURRENCY = max(1, int(os.getenv("SEEDANCE25_CONCURRENCY", "2") or "2"))
 DELAYED_PROMOTE_BATCH_SIZE = max(1, int(os.getenv("WORKSPACE_DELAYED_PROMOTE_BATCH_SIZE", "50") or "50"))
 
 video_sem = asyncio.Semaphore(VIDEO_CONCURRENCY)
@@ -55,6 +60,7 @@ omni_sem = asyncio.Semaphore(OMNI_CONCURRENCY)
 veo_relax_sem = asyncio.Semaphore(VEO_RELAX_CONCURRENCY)
 grok15_sem = asyncio.Semaphore(GROK15_CONCURRENCY)
 wan3_sem = asyncio.Semaphore(WAN3_CONCURRENCY)
+seedance25_sem = asyncio.Semaphore(SEEDANCE25_CONCURRENCY)
 music_sem = asyncio.Semaphore(MUSIC_CONCURRENCY)
 tts_sem = asyncio.Semaphore(TTS_CONCURRENCY)
 tg_tts_sem = asyncio.Semaphore(TG_TTS_CONCURRENCY)
@@ -540,6 +546,218 @@ async def _wan3_worker_slot(slot: int) -> None:
             await asyncio.sleep(2.0)
 
 
+
+def _seedance25_load_task_id_from_ledger(charge_ref_id: str) -> str:
+    ref = str(charge_ref_id or "").strip()
+    if not ref or billing_supabase is None:
+        return ""
+    try:
+        response = (
+            billing_supabase.table("bot_balance_ledger").select("id,meta")
+            .eq("reason", "seedance25_video").eq("ref_id", ref).limit(1).execute()
+        )
+        rows = list(getattr(response, "data", None) or [])
+        meta = (rows[0] or {}).get("meta") if rows else None
+        return str((meta or {}).get("provider_task_id") or "").strip() if isinstance(meta, dict) else ""
+    except Exception as exc:
+        print(f"[workspace_media/seedance25] ledger taskId read failed ref={ref}: {exc}", flush=True)
+        return ""
+
+
+def _seedance25_persist_task_id_to_ledger(charge_ref_id: str, task_id: str, job_id: str) -> bool:
+    ref, task = str(charge_ref_id or "").strip(), str(task_id or "").strip()
+    if not ref or not task or billing_supabase is None:
+        return False
+    try:
+        response = (
+            billing_supabase.table("bot_balance_ledger").select("id,meta")
+            .eq("reason", "seedance25_video").eq("ref_id", ref).limit(1).execute()
+        )
+        rows = list(getattr(response, "data", None) or [])
+        if not rows:
+            return False
+        row = rows[0] or {}
+        row_id = str(row.get("id") or "").strip()
+        if not row_id:
+            return False
+        meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+        merged = dict(meta)
+        merged.update({
+            "provider": "kie", "provider_task_id": task,
+            "seedance25_job_id": str(job_id or ""),
+            "provider_task_saved_at": int(time.time()),
+        })
+        billing_supabase.table("bot_balance_ledger").update({"meta": merged}).eq("id", row_id).execute()
+        return _seedance25_load_task_id_from_ledger(ref) == task
+    except Exception as exc:
+        print(f"[workspace_media/seedance25] ledger taskId persist failed ref={ref}: {exc}", flush=True)
+        return False
+
+
+async def _seedance25_persist_task_id_reliably(*, job: Dict[str, Any], task_id: str) -> None:
+    task = str(task_id or "").strip()
+    job_id = str(job.get("job_id") or "").strip()
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    if not task:
+        raise RuntimeError("Seedance 2.5 KIE returned an empty taskId")
+    job["resume_task_id"] = task
+    job["provider_task_id"] = task
+    attempt = 0
+    while True:
+        attempt += 1
+        db_ok = await asyncio.to_thread(_seedance25_persist_task_id_to_ledger, charge_ref_id, task, job_id)
+        redis_ok = False
+        if job_id:
+            try:
+                await set_reliable_job_state(
+                    queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
+                    updates={"task_id": task, "phase": "provider_running"},
+                )
+                redis_ok = True
+            except Exception as exc:
+                print(f"[workspace_media/seedance25] Redis taskId persist retry job={job_id} attempt={attempt}: {exc}", flush=True)
+        if db_ok and redis_ok:
+            return
+        if attempt == 1 or attempt % 12 == 0:
+            print(f"[workspace_media/seedance25] CRITICAL: taskId not durable; retrying job={job_id} "
+                  f"redis={redis_ok} ledger={db_ok} attempt={attempt}", flush=True)
+        await asyncio.sleep(min(5.0, 0.5 * attempt))
+
+
+async def _seedance25_lease_heartbeat(job: Dict[str, Any]) -> None:
+    while True:
+        await asyncio.sleep(float(SEEDANCE25_RELIABLE_TOUCH_SEC))
+        owned = await touch_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
+        if owned is False:
+            raise RuntimeError(f"Seedance 2.5 reliable lease lost for job={job.get('job_id')}")
+
+
+async def _seedance25_worker_slot(slot: int) -> None:
+    consumer = f"workspace_media:seedance25:{os.getpid()}:{slot}"
+    print(f"[workspace_media] seedance25 reliable slot={slot} queue={SEEDANCE25_QUEUE_NAME}", flush=True)
+    while True:
+        job: Optional[Dict[str, Any]] = None
+        heartbeat: Optional[asyncio.Task] = None
+        handler_task: Optional[asyncio.Task] = None
+        try:
+            job = await dequeue_reliable_job(
+                queue_name=SEEDANCE25_QUEUE_NAME, consumer_name=consumer,
+                timeout_sec=10, stale_after_sec=SEEDANCE25_RELIABLE_STALE_SEC,
+            )
+            if not job:
+                continue
+            job_id = str(job.get("job_id") or "").strip()
+            state = await get_reliable_job_state(queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id) if job_id else {}
+            terminal = str((state or {}).get("terminal") or "").strip().lower()
+            if terminal in {"completed", "failed", "review_required"}:
+                acked = await ack_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
+                if acked and job_id and terminal != "review_required":
+                    await delete_reliable_job_state(queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id)
+                job = None
+                continue
+
+            resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+            charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+            if not resume_task_id and charge_ref_id:
+                resume_task_id = await asyncio.to_thread(_seedance25_load_task_id_from_ledger, charge_ref_id)
+                if resume_task_id and job_id:
+                    await set_reliable_job_state(
+                        queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
+                        updates={"task_id": resume_task_id, "phase": "provider_running"},
+                    )
+            if resume_task_id:
+                job["resume_task_id"] = resume_task_id
+                job["provider_task_id"] = resume_task_id
+
+            async def _persist_task_id(task_id: str) -> None:
+                await _seedance25_persist_task_id_reliably(job=job, task_id=task_id)
+
+            async def _run_job() -> bool:
+                async with seedance25_sem:
+                    return bool(await process_tg_seedance25_video_job(job, on_provider_task_id=_persist_task_id))
+
+            heartbeat = asyncio.create_task(_seedance25_lease_heartbeat(job))
+            handler_task = asyncio.create_task(_run_job())
+            done, _pending = await asyncio.wait({handler_task, heartbeat}, return_when=asyncio.FIRST_COMPLETED)
+            if heartbeat in done:
+                lease_exc = heartbeat.exception()
+                if lease_exc is not None:
+                    if handler_task and not handler_task.done():
+                        handler_task.cancel()
+                        try:
+                            await handler_task
+                        except asyncio.CancelledError:
+                            pass
+                    print(f"[workspace_media] seedance25 lease lost; stop old handler job={job_id}", flush=True)
+                    job = None
+                    heartbeat = None
+                    handler_task = None
+                    continue
+
+            ok = bool(await handler_task)
+            handler_task = None
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+                heartbeat = None
+            if job_id:
+                await set_reliable_job_state(
+                    queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
+                    updates={"task_id": str(job.get("resume_task_id") or resume_task_id or ""),
+                             "terminal": "completed" if ok else "failed",
+                             "phase": "completed" if ok else "failed"},
+                )
+            acked = await ack_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
+            if acked and job_id:
+                await delete_reliable_job_state(queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id)
+            print(f"[workspace_media] seedance25 {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
+            job = None
+        except asyncio.CancelledError:
+            if heartbeat:
+                heartbeat.cancel()
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+            if job:
+                try:
+                    await asyncio.shield(requeue_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job))
+                    print(f"[workspace_media] seedance25 requeued active job on shutdown job={job.get('job_id')}", flush=True)
+                except Exception as requeue_exc:
+                    print(f"[workspace_media] seedance25 FAILED to requeue shutdown job: {requeue_exc}", flush=True)
+            raise
+        except Seedance25SubmissionUnknownError as exc:
+            job_id = str((job or {}).get("job_id") or "").strip()
+            if job_id:
+                try:
+                    await set_reliable_job_state(
+                        queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
+                        updates={"terminal": "review_required", "phase": "review_required",
+                                 "error_code": "provider_submission_unknown"},
+                    )
+                    await ack_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
+                except Exception as state_exc:
+                    print(f"[workspace_media/seedance25] review settlement deferred job={job_id}: {state_exc}", flush=True)
+                    await asyncio.sleep(2.0)
+                    continue
+            print(f"[workspace_media/seedance25] manual settlement required job={job_id}: {exc}", flush=True)
+            job = None
+        except Exception as exc:
+            if heartbeat:
+                heartbeat.cancel()
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+            print(f"[workspace_media/seedance25] retryable job={job.get('job_id') if job else None}: {exc}", flush=True)
+            await asyncio.sleep(2.0)
+
+
+
+
 async def main() -> None:
     assert_wan3_queue_isolated(WAN3_QUEUE_NAME)
     print(
@@ -585,6 +803,10 @@ async def main() -> None:
     # this existing worker process. It never consumes regular video/Seedance slots.
     for slot in range(1, WAN3_CONCURRENCY + 1):
         consumers.append(asyncio.create_task(_wan3_worker_slot(slot)))
+    if SEEDANCE25_QUEUE_NAME in {WORKSPACE_MEDIA_QUEUE_NAME, WORKSPACE_VEO_RELAX_QUEUE_NAME, WORKSPACE_GROK15_QUEUE_NAME, WAN3_QUEUE_NAME}:
+        raise RuntimeError("SEEDANCE25_QUEUE_NAME must be isolated from other media queues")
+    for slot in range(1, SEEDANCE25_CONCURRENCY + 1):
+        consumers.append(asyncio.create_task(_seedance25_worker_slot(slot)))
     # Reconcile the only cross-system uncertainty: charge committed in Supabase
     # while the Redis enqueue response was lost/unavailable. No extra worker is
     # created; this lightweight loop runs inside the existing media process.
