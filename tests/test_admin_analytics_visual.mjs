@@ -11,6 +11,8 @@ const fixtures = {
   cash_refunds: [{ day_msk: "2026-12-01", cash_refunds_rub: 500 }],
   provider_estimates: [{ day_msk: "2026-12-01", model: "Seedance", estimated_provider_usd: 12.5 }],
   paid_generations: [{ day_msk: "2026-12-01", model: "Seedance", charge_events: 14 }],
+  payment_reconciliation: [{ day_msk: "2026-12-01", unique_payment_keys: 3, duplicate_rows: 1, conflicting_amount_keys: 0, unresolved_amount_keys: 0, deduplicated_recorded_rub: 12500 }],
+  token_refunds: [{ day_msk: "2026-12-01", refund_entries: 2, refunded_tokens: 40 }],
 };
 
 try {
@@ -25,7 +27,7 @@ try {
     });
   });
   await desktop.goto("http://127.0.0.1:4173/admin_analytics.html");
-  await desktop.waitForFunction(() => document.querySelector("#status")?.textContent.includes("4 из 4"));
+  await desktop.waitForFunction(() => document.querySelector("#status")?.textContent.includes("6 из 6"));
   if ((await desktop.locator("#revenue").textContent()).replace(/[^0-9,₽]/g, "") !== "12500,00₽") {
     throw new Error("Recorded revenue fixture did not render");
   }
