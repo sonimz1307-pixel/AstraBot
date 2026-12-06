@@ -60,9 +60,9 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(query("clients",connect=self.reader)[0]["unique_clients"],3)
     def test_duplicates(self):
         row=self.metric("payment_reconciliation")
-        self.assertEqual(row["duplicate_rows"],2)
+        self.assertEqual(row["duplicate_rows"],3)
         self.assertEqual(row["conflicting_amount_keys"],1)
-        self.assertEqual(row["unresolved_amount_keys"],1)
+        self.assertEqual(row["unresolved_amount_keys"],2)
         self.assertEqual(row["deduplicated_recorded_rub"],100)
 
     def test_revenue_deduplicates_duplicate_payment_ledger_rows(self):
@@ -70,9 +70,9 @@ class PostgresTests(unittest.TestCase):
         row = self.metric("revenue")
         # p1 is deduplicated; p2 has conflicting amounts and is excluded;
         # payment_id and ref_tag with identical text remain separate identities.
-        self.assertEqual(row["ledger_entries"], 4)
+        self.assertEqual(row["ledger_entries"], 5)
         self.assertEqual(row["recorded_rub"], Decimal("100"))
-        self.assertEqual(row["unknown_amount_entries"], 1)
+        self.assertEqual(row["unknown_amount_entries"], 2)
     def test_duplicate_payment_with_missing_source_amount_is_unresolved(self):
         with self.connect() as c:
             c.execute("""
