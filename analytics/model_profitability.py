@@ -80,6 +80,8 @@ def calculate_model_profitability(*, revenue_entries, provider_cost_entries, pay
             missing.extend(f"provider_cost:{item}" for item in cost["missing_ids"])
         if payment_fee_entries is None:
             missing.append("model_payment_fee_attribution")
+        elif fee is None and payment_fee_entries:
+            missing.append("model_payment_fee_attribution")
         elif fee is not None and fee["missing_ids"]:
             missing.extend(f"payment_fee:{item}" for item in fee["missing_ids"])
 
