@@ -159,3 +159,83 @@ def summarize_payment_fees(entries):
         "missing_fee_ids": missing_fee_ids,
         "by_shop": sorted(by_shop.values(), key=lambda row: row["shop_account"]),
     }
+
+
+def reconcile_payment_fees(fee_entries, payment_entries):
+    """Match imported fee rows to an independently supplied payment export.
+
+    This validates references, shop and currency only. It never assumes a
+    fee rate, compares gross payment amounts to fee amounts, or writes records.
+    """
+    if not isinstance(fee_entries, (list, tuple)) or not isinstance(payment_entries, (list, tuple)):
+        raise ValueError("Fee and payment entries must be lists or tuples")
+
+    payments = {}
+    for payment in payment_entries:
+        if not isinstance(payment, dict):
+            raise ValueError("Each payment entry must be a mapping")
+        payment_id = payment.get("payment_id")
+        if not isinstance(payment_id, str) or not payment_id.strip():
+            raise ValueError("Each payment needs a non-empty payment_id")
+        payment_id = payment_id.strip()
+        if payment_id in payments:
+            raise ValueError("Duplicate payment_id in payment evidence")
+        shop = payment.get("shop_account")
+        currency = payment.get("currency")
+        if not isinstance(shop, str) or not shop.strip():
+            raise ValueError("Each payment needs a shop_account")
+        if not isinstance(currency, str) or not re.fullmatch(r"[A-Za-z]{3}", currency.strip()):
+            raise ValueError("Each payment needs a valid currency")
+        payments[payment_id] = {
+            "payment_id": payment_id,
+            "shop_account": shop.strip(),
+            "currency": currency.strip().upper(),
+        }
+
+    seen_fee_ids = set()
+    grouped = {}
+    orphan_fee_ids, mismatches = [], []
+    for fee in fee_entries:
+        if not isinstance(fee, dict):
+            raise ValueError("Each fee entry must be a mapping")
+        fee_id = fee.get("fee_id")
+        payment_id = fee.get("payment_id")
+        if not isinstance(fee_id, str) or not fee_id.strip():
+            raise ValueError("Each fee needs a non-empty fee_id")
+        fee_id = fee_id.strip()
+        if fee_id in seen_fee_ids:
+            raise ValueError("Duplicate payment fee fee_id")
+        seen_fee_ids.add(fee_id)
+        if not isinstance(payment_id, str) or not payment_id.strip():
+            raise ValueError("Each fee needs a non-empty payment_id")
+        payment_id = payment_id.strip()
+        payment = payments.get(payment_id)
+        if payment is None:
+            orphan_fee_ids.append(fee_id)
+            continue
+        reasons = []
+        if fee.get("shop_account") != payment["shop_account"]:
+            reasons.append("shop_account_mismatch")
+        currency = fee.get("currency")
+        if not isinstance(currency, str) or currency.strip().upper() != payment["currency"]:
+            reasons.append("currency_mismatch")
+        if reasons:
+            mismatches.append({"fee_id": fee_id, "payment_id": payment_id, "reasons": reasons})
+            continue
+        group = grouped.setdefault(payment_id, {
+            "payment_id": payment_id, "shop_account": payment["shop_account"],
+            "currency": payment["currency"], "fee_ids": [], "fee_count": 0,
+        })
+        group["fee_ids"].append(fee_id)
+        group["fee_count"] += 1
+
+    return {
+        "payment_count": len(payments),
+        "fee_count": len(fee_entries),
+        "matched_payment_count": len(grouped),
+        "matched_fee_count": sum(group["fee_count"] for group in grouped.values()),
+        "orphan_fee_ids": orphan_fee_ids,
+        "mismatches": mismatches,
+        "by_payment": sorted(grouped.values(), key=lambda row: row["payment_id"]),
+        "is_reconciled": not orphan_fee_ids and not mismatches,
+    }
