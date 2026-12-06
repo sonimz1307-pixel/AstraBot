@@ -25,6 +25,10 @@ def _calls(node):
 
 
 class _FakeClient:
+    def __init__(self, *args, **kwargs):
+        self.args = args
+        self.kwargs = kwargs
+
     async def __aenter__(self):
         return self
 
