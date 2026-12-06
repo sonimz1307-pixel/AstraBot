@@ -41,6 +41,13 @@ class Veo31FastRelaxReliableWorkerTests(unittest.TestCase):
                          "set_reliable_job_state", "process_tg_veo_relax_video_job"):
             self.assertIn(required, calls)
 
+    def test_ambiguous_submission_is_quarantined_before_retry(self):
+        source = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
+        self.assertIn('"phase": "provider_submission_started"', source)
+        self.assertIn('phase == "provider_submission_started"', source)
+        self.assertIn('"terminal": "review_required"', source)
+        self.assertIn('"error_code": "provider_submission_unknown"', source)
+
     def test_task_id_is_verified_and_lease_is_heartbeated(self):
         tree = _tree("worker_workspace_media.py")
         persist = _function(tree, "_veo31_fast_relax_persist_task_id")
