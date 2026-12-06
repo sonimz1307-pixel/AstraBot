@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from analytics.reader import read_metrics
+from analytics.economics import read_financial_metrics
 
 
 class ReadOnlyReaderTests(unittest.TestCase):
@@ -30,6 +31,20 @@ class ReadOnlyReaderTests(unittest.TestCase):
             self.connection, "payments", date(2026, 1, 1), date(2026, 1, 3)
         )
         self.assertEqual(rows, [{"metric_value": 7}])
+        self.assertEqual(
+            self.cursor.execute.call_args_list[2].args[1],
+            (date(2026, 1, 1), date(2026, 1, 3)),
+        )
+
+    def test_provider_evidence_metric_uses_aggregate_allowlisted_view(self):
+        rows = read_financial_metrics(
+            self.connection, "provider_evidence", date(2026, 1, 1), date(2026, 1, 3)
+        )
+        self.assertEqual(rows, [{"metric_value": 7}])
+        calls = [call.args[0] for call in self.cursor.execute.call_args_list]
+        self.assertEqual(calls[0], "SET TRANSACTION READ ONLY")
+        self.assertEqual(calls[1], "SET LOCAL statement_timeout = '5s'")
+        self.assertIn("SELECT * FROM nabex_analytics.daily_provider_evidence", calls[2])
         self.assertEqual(
             self.cursor.execute.call_args_list[2].args[1],
             (date(2026, 1, 1), date(2026, 1, 3)),
