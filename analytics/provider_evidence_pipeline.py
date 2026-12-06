@@ -214,3 +214,136 @@ def ingest_seedance25_provider_generation_evidence(
             observed_at=observed_at,
             source=source,
         )
+
+
+def _ingest_kie_redis_task_evidence(
+    analytics_connection,
+    ledger_connection,
+    *,
+    charge_ref_id,
+    internal_job_id,
+    provider_task_id,
+    model,
+    charge_reason,
+    provider_model_field,
+    provider_model_value,
+    observed_at,
+    source,
+):
+    """Join a Redis-recovered KIE task to one verified original token debit."""
+    required = {
+        "charge_ref_id": charge_ref_id,
+        "internal_job_id": internal_job_id,
+        "provider_task_id": provider_task_id,
+        "model": model,
+        "charge_reason": charge_reason,
+    }
+    for field, value in required.items():
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"KIE Redis evidence requires {field}")
+    if analytics_connection is None or not callable(
+        getattr(analytics_connection, "transaction", None)
+    ):
+        raise ValueError("An analytics transaction connection is required")
+    if ledger_connection is None or not callable(
+        getattr(ledger_connection, "cursor", None)
+    ):
+        raise ValueError("A separate read-only ledger connection is required")
+    if analytics_connection is ledger_connection:
+        raise ValueError("Ledger and analytics connections must be separate")
+    if observed_at is None:
+        raise ValueError("observed_at is required")
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("source is required")
+
+    charge_ref = charge_ref_id.strip()
+    normalized_model = model.strip()
+    ledger_row = fetch_persisted_ledger_evidence(
+        ledger_connection, charge_ref, charge_reason.strip()
+    )
+    meta = ledger_row.get("meta")
+    if not isinstance(meta, dict):
+        raise ValueError("KIE ledger metadata is invalid")
+    actual_provider_model = str(meta.get(provider_model_field) or "").strip()
+    if actual_provider_model.casefold() != provider_model_value.casefold():
+        raise ValueError("KIE ledger provider/model metadata does not match")
+    ledger_model = str(meta.get("model") or "").strip()
+    if ledger_model.casefold() != normalized_model.casefold():
+        raise ValueError("KIE ledger model does not match Redis task evidence")
+
+    provider_task = {
+        "provider": "kie",
+        "model": normalized_model,
+        "status": "unknown",
+        "provider_task_id": provider_task_id.strip(),
+    }
+    submission = {
+        "provider": "kie",
+        "model": normalized_model,
+        "job_id": internal_job_id.strip(),
+        "charge_ref_id": charge_ref,
+        "charge_reason": charge_reason.strip(),
+    }
+    with analytics_connection.transaction():
+        return persist_generation_evidence(
+            analytics_connection,
+            provider_task,
+            submission,
+            ledger_row=ledger_row,
+            observed_at=observed_at,
+            source=source,
+        )
+
+
+def ingest_kling3_kie_provider_generation_evidence(
+    analytics_connection,
+    ledger_connection,
+    *,
+    charge_ref_id,
+    internal_job_id,
+    provider_task_id,
+    model,
+    observed_at,
+    source="kling3_kie_redis_reliable_state",
+):
+    """Import a Kling 3.0 KIE task ID recovered from reliable Redis state."""
+    return _ingest_kie_redis_task_evidence(
+        analytics_connection,
+        ledger_connection,
+        charge_ref_id=charge_ref_id,
+        internal_job_id=internal_job_id,
+        provider_task_id=provider_task_id,
+        model=model,
+        charge_reason="kling3_kie_create",
+        provider_model_field="provider",
+        provider_model_value="kie",
+        observed_at=observed_at,
+        source=source,
+    )
+
+
+def ingest_kling3_turbo_provider_generation_evidence(
+    analytics_connection,
+    ledger_connection,
+    *,
+    charge_ref_id,
+    internal_job_id,
+    provider_task_id,
+    model,
+    observed_at,
+    source="kling3_turbo_redis_reliable_state",
+):
+    """Import a Kling 3.0 Turbo task ID recovered from reliable Redis state."""
+    return _ingest_kie_redis_task_evidence(
+        analytics_connection,
+        ledger_connection,
+        charge_ref_id=charge_ref_id,
+        internal_job_id=internal_job_id,
+        provider_task_id=provider_task_id,
+        model=model,
+        charge_reason="kling3_turbo_create",
+        provider_model_field="provider_model",
+        provider_model_value="kling-3.0-turbo",
+        observed_at=observed_at,
+        source=source,
+    )
