@@ -52,6 +52,8 @@ No production migration, Supabase change, Render change, deployment, real paymen
 
 For Redis-backed routes, import is rejected unless the reliable-state snapshot contains a provider task ID and the confirmed `provider_running` phase. The dispatcher also requires the original internal job and charge references. The route-specific adapters independently validate the exact debit reason and provider metadata through the separate read-only ledger connection before appending evidence to the isolated analytics store. Wan 3.0 is handled through its existing task mapping on the original ledger debit.
 
+The async `ingest_provider_snapshot_from_redis` entrypoint is the next read-only collection layer: the caller injects an already-authorized Redis client, an explicit queue name, and the original job snapshot. It uses the canonical reliable-state key builder and performs one exact Redis `GET` for that job (never `SCAN`, `SET`, `DELETE`, or queue acknowledgement), then delegates to the same allowlisted reconciliation path. Wan 3.0 continues to use its ledger mapping and does not require Redis. This provides a safe per-job collection primitive for a separately managed scheduler or controlled backfill; it is not itself a continuously running scheduler.
+
 This is a reconciliation boundary, not a production scheduler: it is not wired into production workers and does not guarantee historical recovery after Redis state has been deleted. Provider terminal status remains `unknown` until a separate authoritative status source is integrated. Missing or ambiguous source data must remain unresolved rather than being inferred as a successful generation or zero cost.
 
 ## Provider cost evidence import (read-only prototype)
