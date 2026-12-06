@@ -2,7 +2,10 @@ import json
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from analytics.provider_evidence_reconciliation import (\n    ingest_provider_snapshot,\n    ingest_provider_snapshot_from_redis,\n)
+from analytics.provider_evidence_reconciliation import (
+    ingest_provider_snapshot,
+    ingest_provider_snapshot_from_redis,
+)
 
 
 class ProviderEvidenceReconciliationTests(unittest.TestCase):
