@@ -66,10 +66,6 @@ class ProviderCostImportTests(unittest.TestCase):
             parse_provider_cost_csv(BASE + ",unexpected")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ProviderCostReconciliationTests(unittest.TestCase):
     def setUp(self):
         from analytics.provider_cost_import import reconcile_provider_costs
@@ -128,7 +124,7 @@ class ProviderCostReconciliationTests(unittest.TestCase):
     def test_missing_fx_keeps_total_unknown(self):
         costs = [{key: value for key, value in self.costs[0].items() if key != "amount_rub"}]
         result = self.reconcile(costs, self.generations, self.charges)
-        self.assertTrue(result["matched_count"], 1)
+        self.assertEqual(result["matched_count"], 1)
         self.assertIsNone(result["total_rub"])
         self.assertFalse(result["is_reconciled"])
 
@@ -151,3 +147,7 @@ class ProviderCostReconciliationTests(unittest.TestCase):
             self.reconcile(self.costs, self.generations * 2, self.charges)
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             self.reconcile(self.costs, self.generations, self.charges * 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
