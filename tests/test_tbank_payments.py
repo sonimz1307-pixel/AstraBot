@@ -1,5 +1,7 @@
 """Offline flow checks. The signed bank API and storage are substituted at their boundaries."""
+import hashlib
 import os
+import ssl
 import sys
 import unittest
 from pathlib import Path
@@ -52,6 +54,17 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bank.return_page("https://www.nabex.ru/?auth=private#token"), "https://www.nabex.ru/")
         self.assertEqual(bank.return_page("https://nabex.ru.bad.test/"), "https://nabex.ru/tariffs.html")
         self.assertFalse(bank.payment_page("https://pay.tbank.ru@other.test/pay"))
+
+    def test_bank_trusts_official_root_and_verifies_hostnames(self):
+        context = bank.bank_tls_context()
+        self.assertIs(context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+        fingerprints = {hashlib.sha256(cert).hexdigest() for cert in context.get_ca_certs(binary_form=True)}
+        self.assertIn("d26d2d0231b7c39f92cc738512ba54103519e4405d68b5bd703e9788ca8ecf31", fingerprints)
+        with patch.object(httpx, "AsyncClient") as client:
+            bank.bank_client()
+            self.assertIs(client.call_args.kwargs["verify"], context)
+            self.assertFalse(client.call_args.kwargs["follow_redirects"])
 
     async def test_init_actual_http_body_and_persist_before_return(self):
         sent = []

@@ -7,7 +7,10 @@ import hmac
 import logging
 import os
 import re
+import ssl
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -66,17 +69,42 @@ def return_page(raw_url):
     return "https://nabex.ru/tariffs.html"
 
 
+@lru_cache(maxsize=1)
+def bank_tls_context() -> ssl.SSLContext:
+    context = httpx.create_ssl_context()
+    # Published by Gosuslugi at https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt
+    context.load_verify_locations(cafile=Path(__file__).parent / "certs" / "russian_trusted_root_ca.pem")
+    return context
+
+
+def bank_client():
+    return httpx.AsyncClient(verify=bank_tls_context(), timeout=8, follow_redirects=False)
+
+
+def transport_failure(exc):
+    cause = exc
+    while cause is not None:
+        if isinstance(cause, ssl.SSLCertVerificationError):
+            return f"certificate_verify_failed({cause.verify_code})"
+        cause = cause.__cause__ or cause.__context__
+    return type(exc).__name__
+
+
 async def bank_call(method, fields):
     if not has_terminal():
         raise RuntimeError("Рабочий терминал Т-Банка не настроен.")
     body = {**fields, "TerminalKey": env("TBANK_TERMINAL_KEY")}
     body["Token"] = signature(body, env("TBANK_TERMINAL_PASSWORD"))
     try:
-        async with httpx.AsyncClient(timeout=8) as client:
+        async with bank_client() as client:
             response = await client.post(f"{BANK}/{method}", json=body)
             response.raise_for_status()
             data = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
+    except httpx.HTTPStatusError as exc:
+        log.warning("T-Bank %s returned HTTP %s", method, exc.response.status_code)
+        raise RuntimeError("Т-Банк временно недоступен.") from exc
+    except (httpx.RequestError, ValueError) as exc:
+        log.warning("T-Bank %s failed: %s", method, transport_failure(exc))
         raise RuntimeError("Т-Банк временно недоступен.") from exc
     if not isinstance(data, dict) or data.get("Success") is not True or str(data.get("ErrorCode")) != "0":
         code = str(data.get("ErrorCode", "")) if isinstance(data, dict) else ""
@@ -254,6 +282,13 @@ def due_orders():
 
 
 async def recovery_loop():
+    # A single unsigned HEAD checks the gateway certificate from this service without creating an order.
+    try:
+        async with bank_client() as client:
+            response = await client.head(f"{BANK}/Init")
+        log.info("T-Bank TLS check: HTTP %s", response.status_code)
+    except (httpx.RequestError, OSError, ValueError) as exc:
+        log.warning("T-Bank TLS check failed: %s", transport_failure(exc))
     while True:
         await asyncio.sleep(60)
         try:
