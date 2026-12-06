@@ -93,13 +93,8 @@ def build_yookassa_settlement_entries(registry, verified_postings):
     payments = registry["kind"] == "payments"
     expected = {}
     for row in registry["operations"]:
-        operation_id = row["operation_id"]
-        if payments:
-            expected[f"yookassa:{shop}:payment:{operation_id}"] = ("receipts", row["amount_rub"])
-            if row["withheld_rub"]:
-                expected[f"yookassa:{shop}:withheld:{operation_id}"] = ("payment_fees", row["withheld_rub"])
-        else:
-            expected[f"yookassa:{shop}:refund:{operation_id}"] = ("cash_refunds", row["amount_rub"])
+        for event_id, category, amount in _operation_events(shop, registry["kind"], row):
+            expected[event_id] = (category, amount)
 
     grouped = {"receipts": [], "payment_fees": []} if payments else {"cash_refunds": []}
     if not isinstance(verified_postings, dict) or verified_postings.keys() != expected.keys():
@@ -113,6 +108,16 @@ def build_yookassa_settlement_entries(registry, verified_postings):
         grouped[category].append(dict(event_id=event_id, amount_rub=amount,
                                       posted_date_msk=posted_day.isoformat(), source_ref=source))
     return grouped
+
+
+def _operation_events(shop, kind, row):
+    operation_id = row["operation_id"]
+    if kind == "payments":
+        yield f"yookassa:{shop}:payment:{operation_id}", "receipts", row["amount_rub"]
+        if row["withheld_rub"]:
+            yield f"yookassa:{shop}:withheld:{operation_id}", "payment_fees", row["withheld_rub"]
+    else:
+        yield f"yookassa:{shop}:refund:{operation_id}", "cash_refunds", row["amount_rub"]
 
 
 def _registry_money(value):
