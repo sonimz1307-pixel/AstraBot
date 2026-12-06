@@ -118,13 +118,16 @@ def bank_order_id(order):
 
 
 def payment_page(url):
-    if not isinstance(url, str):
+    if not isinstance(url, str) or "\\" in url or any(ord(char) < 32 for char in url):
         return False
     try:
         parts = urlsplit(url)
         host = parts.hostname or ""
-        return (parts.scheme == "https" and parts.port in {None, 443} and parts.username is None
-                and any(host == domain or host.endswith("." + domain) for domain in ("tbank.ru", "tinkoff.ru")))
+        if parts.scheme != "https" or parts.port not in {None, 443} or parts.username is not None:
+            return False
+        return host == "pay.tbank-online.com" or any(
+            host == domain or host.endswith("." + domain) for domain in ("tbank.ru", "tinkoff.ru")
+        )
     except ValueError:
         return False
 

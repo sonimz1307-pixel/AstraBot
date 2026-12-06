@@ -55,6 +55,14 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bank.return_page("https://nabex.ru.bad.test/"), "https://nabex.ru/tariffs.html")
         self.assertFalse(bank.payment_page("https://pay.tbank.ru@other.test/pay"))
 
+    def test_checkout_host_returned_by_production_terminal(self):
+        for host in ("pay.tbank-online.com", "pay.tbank.ru", "securepayments.tinkoff.ru"):
+            self.assertTrue(bank.payment_page(f"https://{host}/session"))
+        for url in ("http://pay.tbank-online.com/session", "https://pay.tbank-online.com:444/session",
+                    "https://pay.tbank-online.com.other.test/session", "https://other.tbank-online.com/session",
+                    "https://name@pay.tbank-online.com/session", "https://other.test\\.tbank.ru/session"):
+            self.assertFalse(bank.payment_page(url), url)
+
     def test_bank_trusts_official_root_and_verifies_hostnames(self):
         context = bank.bank_tls_context()
         self.assertIs(context.verify_mode, ssl.CERT_REQUIRED)
@@ -75,13 +83,14 @@ class Payments(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(req.url.path, "/v2/Init")
             self.assertEqual(body["Token"], bank.signature(body, ENV["TBANK_TERMINAL_PASSWORD"]))
             return httpx.Response(200, json=proof(Status="NEW", OrderId=body["OrderId"],
-                                                   PaymentURL="https://pay.tbank.ru/session"))
+                                                   PaymentURL="https://pay.tbank-online.com/session"))
         transport = httpx.MockTransport(handler)
         cls = httpx.AsyncClient
         kwargs = dict(amount_rub=100, description="10 токенов", user_id=42, tokens=10, customer_email="a@example.ru",
                       return_url="https://nabex.ru/tariffs.html?auth=private", authenticated_user=True, payment_account="tbank")
         with patch.object(httpx, "AsyncClient", side_effect=lambda **kw: cls(transport=transport, **kw)):
-            pid, _ = await bank.create_payment(**kwargs)
+            pid, url = await bank.create_payment(**kwargs)
+            self.assertEqual(url, "https://pay.tbank-online.com/session")
             self.assertTrue(pid.startswith("tb-"))
             row = self.db.table.return_value.insert.call_args.args[0]
             self.assertEqual(pid, "tb-" + row["id"])
