@@ -60,3 +60,45 @@ def sum_provider_costs_rub(entries):
     return {"total_rub": None if missing_ids else total,
             "converted_entries": converted_entries, "missing_entry_ids": missing_ids,
             "entry_count": len(entries), "converted_count": len(converted_entries)}
+
+def group_provider_costs_rub(entries):
+    """Return evidenced RUB totals by provider/model without hiding unknown FX."""
+    if not isinstance(entries, (list, tuple)):
+        raise ValueError("Cost entries must be a list or tuple")
+    totals = sum_provider_costs_rub(entries)
+    groups = {}
+    converted_by_id = {row["entry_id"]: row for row in totals["converted_entries"]}
+    missing_ids = set(totals["missing_entry_ids"])
+    for entry in entries:
+        entry_id = entry["entry_id"].strip()
+        provider = entry.get("provider")
+        model = entry.get("model")
+        if not isinstance(provider, str) or not provider.strip():
+            raise ValueError("Each cost entry needs a provider")
+        if not isinstance(model, str) or not model.strip():
+            raise ValueError("Each cost entry needs a model")
+        key = (provider.strip().lower(), model.strip())
+        group = groups.setdefault(key, {
+            "provider": key[0], "model": key[1], "entry_count": 0,
+            "converted_count": 0, "missing_entry_ids": [], "total_rub": Decimal("0.00"),
+        })
+        group["entry_count"] += 1
+        if entry_id in missing_ids:
+            group["missing_entry_ids"].append(entry_id)
+            continue
+        group["converted_count"] += 1
+        group["total_rub"] += converted_by_id[entry_id]["amount_rub"]
+
+    result_groups = []
+    for group in groups.values():
+        if group["missing_entry_ids"]:
+            group["total_rub"] = None
+        result_groups.append(group)
+    result_groups.sort(key=lambda item: (item["provider"], item["model"].casefold()))
+    return {
+        "total_rub": totals["total_rub"],
+        "groups": result_groups,
+        "missing_entry_ids": totals["missing_entry_ids"],
+        "entry_count": totals["entry_count"],
+        "converted_count": totals["converted_count"],
+    }
