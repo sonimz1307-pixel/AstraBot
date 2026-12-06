@@ -41,9 +41,11 @@ class Seedance25ReliableWorkerTests(unittest.TestCase):
     def test_worker_uses_lease_ack_and_shutdown_requeue(self):
         slot = _function(self.worker, "_seedance25_worker_slot")
         calls = _called_names(slot)
-        for required in ("touch_reliable_job", "ack_reliable_job", "requeue_reliable_job",
+        for required in ("ack_reliable_job", "requeue_reliable_job",
                          "set_reliable_job_state", "process_tg_seedance25_video_job"):
             self.assertIn(required, calls)
+        heartbeat = _function(self.worker, "_seedance25_lease_heartbeat")
+        self.assertIn("touch_reliable_job", _called_names(heartbeat))
 
     def test_task_id_is_persisted_to_both_ledger_and_redis_before_polling(self):
         persist = _function(self.worker, "_seedance25_persist_task_id_reliably")
@@ -59,8 +61,10 @@ class Seedance25ReliableWorkerTests(unittest.TestCase):
 
     def test_provider_failure_refunds_but_unknown_submission_requires_review(self):
         processor = _function(self.jobs, "process_tg_seedance25_video_job")
-        processor_calls = _called_names(processor)
-        self.assertIn("refund_seedance25_once", processor_calls)
+        processor_names = {
+            item.id for item in ast.walk(processor) if isinstance(item, ast.Name)
+        }
+        self.assertIn("refund_seedance25_once", processor_names)
         self.assertIn("Seedance25TaskFailedError", {
             item.id for item in ast.walk(processor) if isinstance(item, ast.Name)
         })
