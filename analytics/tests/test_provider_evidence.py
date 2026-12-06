@@ -84,5 +84,29 @@ class ProviderGenerationEvidenceTests(unittest.TestCase):
             "caller-supplied-tag-not-ledger-uuid",
         )
 
+
+    def test_builds_evidence_only_after_matching_persisted_ledger_row(self):
+        from analytics.provider_evidence import build_generation_evidence_from_ledger
+        ledger_row = {
+            "ref_id": "8a9d8b5e-3c72-4a2e-8c4a-9c2a6d8d1b11",
+            "meta": {"ref_tag": "ledger-charge-tag"},
+        }
+        submission = {**self.submission, "charge_ref_id": "ledger-charge-tag"}
+        result = build_generation_evidence_from_ledger(
+            self.provider_task, submission, ledger_row
+        )
+        self.assertEqual(result["charge_ref"], ledger_row["ref_id"])
+
+    def test_rejects_generation_join_when_ledger_row_does_not_match(self):
+        from analytics.provider_evidence import build_generation_evidence_from_ledger
+        ledger_row = {
+            "ref_id": "8a9d8b5e-3c72-4a2e-8c4a-9c2a6d8d1b11",
+            "meta": {"ref_tag": "different-charge"},
+        }
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            build_generation_evidence_from_ledger(
+                self.provider_task, self.submission, ledger_row
+            )
+
 if __name__ == "__main__":
     unittest.main()
