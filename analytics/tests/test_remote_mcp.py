@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from starlette.testclient import TestClient
 from analytics.remote_mcp import Verifier, build_server
 
-ISSUER = "https://auth.example.test"
+ISSUER = "https://auth.example.test/"
 RESOURCE = "https://analytics.example.test/mcp"
 
 class RemoteTests(unittest.TestCase):
@@ -16,7 +16,7 @@ class RemoteTests(unittest.TestCase):
         cls.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
     def setUp(self):
-        self.verifier = Verifier(ISSUER, RESOURCE, ISSUER + "/jwks")
+        self.verifier = Verifier(ISSUER, RESOURCE, ISSUER.rstrip("/") + "/jwks")
         self.verifier.keys = Mock()
         self.verifier.keys.get_signing_key_from_jwt.return_value = SimpleNamespace(key=self.key.public_key())
 
@@ -39,7 +39,7 @@ class RemoteTests(unittest.TestCase):
 
     def test_issuer(self):
         with self.assertRaises(jwt.InvalidIssuerError):
-            self.verifier.decode(self.token(iss="https://other.test"))
+            self.verifier.decode(self.token(iss="https://other.test/"))
 
     def test_scope(self):
         self.assertIsNone(self.verifier.decode(self.token(scope="other")))
