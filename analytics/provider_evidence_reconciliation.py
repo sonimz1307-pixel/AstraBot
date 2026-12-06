@@ -4,6 +4,9 @@ The caller supplies snapshots fetched with separately authorized read-only Redis
 and billing clients. This module performs no Redis reads, provider API calls,
 connection creation, or production-worker wiring.
 """
+import json
+import os
+
 from analytics.provider_evidence_pipeline import (
     ingest_kling3_kie_provider_generation_evidence,
     ingest_kling3_turbo_provider_generation_evidence,
@@ -179,9 +182,7 @@ async def ingest_provider_snapshot_from_redis(
         raw = raw.decode("utf-8")
     if not isinstance(raw, str):
         raise ValueError("Reliable Redis state must be JSON text")
-    import json
-import os
-    try:
+    try
         redis_state = json.loads(raw)
     except (TypeError, ValueError) as exc:
         raise ValueError("Reliable Redis state contains invalid JSON") from exc
