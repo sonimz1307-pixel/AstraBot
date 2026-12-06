@@ -98,6 +98,10 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertIn("duplicate_rows", html)
         self.assertIn("unresolved_amount_keys", html)
         self.assertIn("refunded_tokens", html)
+        self.assertIn("'provider_evidence'", html)
+        self.assertIn('id="provider-evidence"', html)
+        self.assertIn("из 7 источников доступны", html)
+        self.assertIn("Сохранённые доказательства заданий", html)
 
 
 if __name__ == "__main__":
