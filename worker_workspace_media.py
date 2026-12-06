@@ -11,7 +11,7 @@ from wan3_billing import (
 from wan3_queue_guard import assert_wan3_queue_isolated, wan3_reserved_queues
 from wan3_reliable import wan3_reliable_enqueue_known, wan3_release_enqueue_marker
 from queue_redis import (
-    ack_reliable_job, delete_reliable_job_state, dequeue_job, dequeue_reliable_job,
+    ack_reliable_job, delete_reliable_job_state, dequeue_job, dequeue_reliable_job, enqueue_reliable_job,
     get_reliable_job_state, promote_due_delayed_jobs, requeue_reliable_job,
     set_reliable_job_state, touch_reliable_job,
 )
@@ -130,8 +130,10 @@ async def _handle(job: Dict[str, Any]) -> None:
             print(f"[workspace_media] completed tg_veo_relax job={job.get('job_id')}", flush=True)
             return
         if kind == "workspace_music_run":
-            await process_workspace_music_job(job)
-            print(f"[workspace_media] completed music job={job.get('job_id')}", flush=True)
+            # Drain legacy list-queue entries into the reliable stream before
+            # processing so they receive the same taskId recovery guarantees.
+            await enqueue_reliable_job(job, queue_name=WORKSPACE_MUSIC_QUEUE_NAME)
+            print(f"[workspace_media] migrated legacy music job to reliable queue job={job.get('job_id')}", flush=True)
             return
         if kind == "tg_tts_run":
             await process_tg_tts_job(job)
