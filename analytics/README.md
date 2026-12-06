@@ -224,3 +224,19 @@ A follow-up repository-wide path audit found a more fundamental integration gap 
 Therefore, the repository code inspected on this branch does not establish an active consumer for Telegram Seedance 2.5 jobs. Do not mark Telegram Seedance 2.5 processing, task-ID persistence, cost reconciliation, or refund settlement as operationally complete until a dedicated reliable consumer is implemented and tested. This is a blocking integration gap, not a cosmetic analytics issue.
 
 Safe next implementation boundary: add a dedicated Seedance 2.5 reliable-queue slot to the existing media worker (without changing Render topology), with lease/heartbeat/ACK/requeue behavior, persisted KIE task ID before polling, resume by task ID after restart, and idempotent terminal refund using the original `charge_ref_id`. Add worker-level tests for dispatch, task-ID durability failure, retry/resume, success, explicit provider failure, and duplicate delivery. Keep production, Supabase schema, Render configuration, and deployment untouched.
+
+
+### Seedance 2.5 Telegram reliable worker — implementation status (2026-12-06)
+
+The Telegram queue-consumer gap identified above has now been addressed in the feature branch:
+
+- `worker_workspace_media.py` starts dedicated reliable-queue slots for `SEEDANCE25_QUEUE_NAME` inside the existing media Worker. It does not add a Render service or alter the deployment topology.
+- `app/services/workspace_worker_jobs.py` now has a Telegram Seedance 2.5 processor for text-to-video, image-to-video and Omni Reference jobs.
+- The worker persists KIE `taskId` to the Redis reliable-job state and reads it back before allowing provider polling. The state TTL is 30 days. On recovery, the processor polls the same task ID rather than issuing another createTask request.
+- Lease heartbeat, stale-job recovery, ACK and shutdown requeue are implemented. The Seedance queue is checked against the project's reserved queues to prevent accidental queue sharing.
+- Only an explicit KIE terminal `fail` triggers the existing idempotent Seedance refund path after the original debit amount is verified. Polling/timeouts after task creation remain retryable and are not refunded.
+- If createTask was attempted but no task ID could be confirmed, the worker does not blindly retry or refund. It writes a durable Redis `review_required` state with the charge reference and user/chat identifiers, ACKs the stream item only after the state write succeeds, and informs the user to contact support.
+
+**Supabase boundary:** the task-ID recovery state is Redis-only. This implementation does not write task IDs or review markers into `bot_balance_ledger`, add a Supabase migration, or change Supabase schema/data. The existing billing/refund integration is called only by the application processor for a verified terminal failure; no live billing operation was executed during development.
+
+**Verification:** added `tests/test_seedance25_reliable_worker.py` and wired it into the NABEX analytics CI workflow. The test checks dedicated queue registration, lease/ACK/requeue wiring, Redis task-ID persistence/readback, and the terminal-failure versus unknown-submission settlement branches. A successful CI run verifies the branch code only; the worker remains undeployed and no live KIE generation was run.
