@@ -498,6 +498,7 @@
 
   </style>
   <script src="/static/nabex-payments.js?v=tg-tbank-20261206"></script>
+  <script src="/static/nabex-tg-payment-status.js?v=1"></script>
   <script src="/static/nabex-telegram-auth.js?v=20261006-r3"></script>
 </head>
 <body>
@@ -694,11 +695,11 @@
       }
     }
 
-    function showToast(text) {
+    function showToast(text, duration = 1800) {
       toast.textContent = text || "Готово";
       toast.classList.add("show");
       clearTimeout(showToast.timer);
-      showToast.timer = setTimeout(() => toast.classList.remove("show"), 1800);
+      showToast.timer = setTimeout(() => toast.classList.remove("show"), duration);
     }
 
     function openUrl(url) {
@@ -831,6 +832,7 @@
             if (data.payment_id) localStorage.setItem(YOOKASSA_PENDING_PAYMENT_KEY, String(data.payment_id));
           } catch (e) {}
           openUrl(data.confirmation_url);
+          if (data.method === "tbank") setTimeout(checkPendingPayment, 3000);
           return;
         }
 
@@ -895,7 +897,13 @@
       }
     });
 
-    loadAccountMeta();
+    const checkPendingPayment = window.NabexTelegramPaymentStatus({
+      storageKey: YOOKASSA_PENDING_PAYMENT_KEY, tg,
+      uid: query.get("uid") || query.get("tg_user_id") || query.get("user_id") || "",
+      tbankOnly: true,
+      onApplied: data => showToast(data.credit_message, 6500)
+    });
+    loadAccountMeta().finally(checkPendingPayment);
   </script>
 </body>
 </html>

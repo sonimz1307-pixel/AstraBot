@@ -282,7 +282,10 @@ async def buyer_status(payment_id, user_id):
     order = await asyncio.to_thread(lookup, order_id)
     if not order or order["user_id"] != await asyncio.to_thread(resolve_billing_user_id, user_id):
         raise PermissionError("Неизвестный заказ.")
-    return await reconcile(order)
+    result = await reconcile(order)
+    if result["status"] == "applied":
+        result["tokens"] = order["tokens"]
+    return result
 
 
 async def handle_notice(body):

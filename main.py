@@ -2156,6 +2156,23 @@ async def _tg_create_payment(*, payment_account, **fields):
     return await create_yookassa_payment(payment_account=payment_account, **fields)
 
 
+async def _tg_create_cabinet_payment(*, payment_account, **fields):
+    if payment_account != "tbank":
+        return await _tg_create_payment(payment_account=payment_account, **fields)
+
+    payment_id, url = await _tg_create_payment(payment_account="tbank", return_to_chat=True, **fields)
+    # The T-Bank checkout has already verified the signed Telegram identity.
+    chat_id = fields["user_id"]
+    text = f"💳 Т-Банк · {fields['amount_rub']} ₽\n{fields['description']}\nОжидаем оплату."
+    try:
+        # The Mini App opens the bank link itself. This message becomes the receipt.
+        message_id = await asyncio.wait_for(tg_send_message(chat_id, text), timeout=5)
+        await asyncio.wait_for(tbank_chat.register_message(payment_id, chat_id, message_id), timeout=3)
+    except Exception as exc:
+        logging.warning("T-Bank cabinet receipt unavailable for order %s (%s)", payment_id, type(exc).__name__)
+    return payment_id, url
+
+
 async def _tg_send_pack_payment(chat_id, user_id, pack, email, account):
     tokens, amount = int(pack["tokens"]), int(pack["rub"])
     private_tbank = account == "tbank" and chat_id == user_id and chat_id > 0
@@ -2261,7 +2278,7 @@ async def tg_subscription_create(request: Request):
         return_url = WEBAPP_ACCOUNT_URL or "https://t.me"
 
     try:
-        payment_id, url = await _tg_create_payment(
+        payment_id, url = await _tg_create_cabinet_payment(
             payment_account=selected_account,
             authenticated_user=authenticated,
             amount_rub=price_rub,
@@ -2404,7 +2421,7 @@ async def tg_topup_create(request: Request):
             return_url = WEBAPP_ACCOUNT_URL or "https://t.me"
 
         try:
-            payment_id, url = await _tg_create_payment(
+            payment_id, url = await _tg_create_cabinet_payment(
                 payment_account=selected_account,
                 authenticated_user=authenticated,
                 amount_rub=amount_rub,
@@ -3738,7 +3755,11 @@ async def tg_yookassa_payment_status(request: Request):
         except Exception:
             pass
     try:
-        result["balance_tokens"] = int((await asyncio.to_thread(get_balance, user_id)) or result.get("balance_tokens") or 0)
+        balance = await asyncio.to_thread(get_balance, user_id)
+        if balance is not None:
+            result["balance_tokens"] = int(balance)
+            if is_tbank and result.get("status") == "applied":
+                result["credit_message"] = tbank_chat.credit_message(result["tokens"], int(balance))
     except Exception:
         pass
     return result

@@ -24,6 +24,10 @@ def _tokens(count):
     return f"{count} {word}"
 
 
+def credit_message(tokens, balance):
+    return f"✅ Зачислено {_tokens(tokens)}.\nТеперь на балансе {_tokens(balance)}."
+
+
 async def _edit(chat_id, message_id, text, buttons, *, allow_missing=False):
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
@@ -50,7 +54,7 @@ async def _edit(chat_id, message_id, text, buttons, *, allow_missing=False):
     raise RuntimeError(f"Telegram не принял изменение сообщения (HTTP {status}).")
 
 
-async def attach_button(payment_id, chat_id, message_id, text, buttons):
+async def register_message(payment_id, chat_id, message_id):
     if chat_id <= 0 or not message_id:
         raise RuntimeError("Не удалось подготовить сообщение для оплаты.")
     # Bind the private message before anyone can see its payment link. The
@@ -60,6 +64,10 @@ async def attach_button(payment_id, chat_id, message_id, text, buttons):
         await redis.set(_key(payment_id.removeprefix("tb-")), f"{chat_id}:{message_id}", ex=120 * 86400)
     except Exception:
         raise RuntimeError("Не удалось сохранить сообщение для оплаты. Попробуй ещё раз.") from None
+
+
+async def attach_button(payment_id, chat_id, message_id, text, buttons):
+    await register_message(payment_id, chat_id, message_id)
     await _edit(chat_id, message_id, text, buttons)
 
 
@@ -77,7 +85,7 @@ async def confirm_if_registered(order):
         return
     chat_id, message_id = map(int, destination.split(":"))
     balance = await asyncio.to_thread(_credited_balance, order["user_id"])
-    text = f"✅ Зачислено {_tokens(order['tokens'])}.\nТеперь на балансе {_tokens(balance)}."
+    text = credit_message(order["tokens"], balance)
     # Repeating this edit after a timeout cannot produce a second message.
     await _edit(chat_id, message_id, text, [], allow_missing=True)
     await redis.delete(key)

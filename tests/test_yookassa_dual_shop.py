@@ -335,13 +335,13 @@ def extract_functions(names, scope, filename='main.py'):
 
 def with_tg_payments(scope):
     scope.setdefault('payment_methods', accounts.payment_methods)
-    scope.setdefault('tbank_chat', types.SimpleNamespace(attach_button=AsyncMock()))
+    scope.setdefault('tbank_chat', types.SimpleNamespace(attach_button=AsyncMock(), register_message=AsyncMock()))
     scope.setdefault('tbank_payments', types.SimpleNamespace(
         checkout_available=lambda: False,
         create_payment=AsyncMock(side_effect=AssertionError('unexpected T-Bank payment')),
     ))
     extract_functions({'checkout_options', 'select_checkout_account'}, scope, 'app/services/checkout_options.py')
-    return extract_functions({'_tg_create_payment', '_tg_send_pack_payment'}, scope)
+    return extract_functions({'_tg_create_payment', '_tg_create_cabinet_payment', '_tg_send_pack_payment'}, scope)
 
 
 class EndpointTests(unittest.IsolatedAsyncioTestCase):

@@ -104,7 +104,7 @@ function makeContext(tg) {
   for (const provider of ['tbank', 'yookassa']) {
     const { context, events } = makeContext({ initData: 'signed-session', platform: 'android' });
     Object.assign(context, {
-      setLoading() {}, closeEmailModal() {}, openEmailModal() {}, showToast() {}, state: {},
+      setLoading() {}, setTimeout() {}, checkPendingPayment() {}, closeEmailModal() {}, openEmailModal() {}, showToast() {}, state: {},
       YOOKASSA_PENDING_PAYMENT_KEY: 'outstanding', localStorage: { setItem(key, id) { this[key] = id; } },
       openUrl: url => events.links.push(url),
       createTopup: async () => ({ ok: true, method: provider, confirmation_url: 'https://checkout.invalid/' + provider,
