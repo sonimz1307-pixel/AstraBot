@@ -51,7 +51,10 @@ class ModelProfitabilityTests(unittest.TestCase):
         args["payment_fee_entries"] = [
             {"fee_id": "f-other", "model": "Kling", "amount_rub": "12"}
         ]
-        result = calculate_model_profitability(**args)["models"][0]
+        result = next(
+            row for row in calculate_model_profitability(**args)["models"]
+            if row["model"] == "Seedance 2.5"
+        )
         self.assertIsNone(result["payment_fees_rub"])
         self.assertIsNone(result["contribution_rub"])
         self.assertIn("model_payment_fee_attribution", result["missing_evidence"])
