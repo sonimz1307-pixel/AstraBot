@@ -413,6 +413,8 @@ async def run_grok15_image_to_video(
     aspect_ratio: Any = "16:9",
     image_url: Optional[str] = None,
     filename_hint: Optional[str] = None,
+    on_task_id: Optional[Any] = None,
+    resume_task_id: str = "",
 ) -> str:
     clean_prompt = str(prompt or "").strip()
     if not clean_prompt:
