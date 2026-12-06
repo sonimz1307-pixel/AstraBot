@@ -76,3 +76,12 @@ This is an import boundary, not a live vendor integration or persisted cost ledg
 `summarize_payment_fees` deduplicates fee IDs and reports totals by shop account. If any fee lacks complete FX evidence, the overall total and affected shop total remain unavailable rather than treating an incomplete subtotal as final.
 
 This is an in-memory import boundary only. It does not call YooKassa, infer fees from published tariffs, read credentials, persist records, or modify payment/token balances. The actual provider report format and meaning of each fee field must be confirmed against an official statement before mapping a real export.
+
+
+## Model-level profitability (evidence-gated prototype)
+
+`analytics.model_profitability.calculate_model_profitability` accepts independently sourced revenue, provider-cost and payment-fee rows only when each row is explicitly attributed to a model and has a stable source ID. Amounts must already be evidenced RUB values. Duplicate IDs and malformed or negative amounts are rejected.
+
+The calculation returns contribution and margin only when all three sources are supplied and the model has attributable revenue and provider cost, with no missing amounts. A verified empty fee export contributes zero; an unavailable fee source keeps the result incomplete. Shared payment fees must not be allocated to models without source evidence.
+
+This is a tested calculation module, not yet a production admin API or dashboard integration. Existing aggregate payment and generation views do not prove a payment-to-generation/model relationship, so current aggregate revenue must not be presented as actual model revenue. Until that linkage exists, per-model profitability remains unavailable rather than estimated as fact.
