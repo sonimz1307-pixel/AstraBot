@@ -8,7 +8,7 @@ Create a separate Python web service from branch `feature/nabex-analytics`.
 - Root directory: repository root
 - Build: `pip install -r analytics/requirements.txt`
 - Start: `python -m analytics.remote_mcp`
-- Health check: configure only after a dedicated unauthenticated health endpoint is added.
+- Health check: `/healthz` (HTTP 200, process liveness only). This public endpoint returns only a fixed status and does not check database, JWKS, or provider availability. It does not replace authenticated readiness verification.
 - Do not reuse AstraBot's ADMIN_TOKEN, Supabase service-role key, or bot secrets.
 
 ## Required environment

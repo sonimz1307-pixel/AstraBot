@@ -7,6 +7,8 @@ from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 from analytics.mcp_server import query
 
 SCOPE = "analytics:read"
@@ -56,6 +58,11 @@ def build_server(issuer, resource, verifier, *, reader=query):
                      auth=AuthSettings(issuer_url=https_url(issuer),
                                        resource_server_url=https_url(resource),
                                        required_scopes=[SCOPE], validate_token_resource=False))
+    @server.custom_route("/healthz", methods=["GET"], include_in_schema=False)
+    async def healthz(request: Request) -> JSONResponse:
+        """Process liveness only; never query dependencies or expose secrets."""
+        return JSONResponse({"status": "ok"}, headers={"Cache-Control": "no-store"})
+
     @server.tool()
     def get_clients() -> list[dict]:
         """Aggregate client counts; no personal identifiers."""

@@ -65,3 +65,17 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual(called.status_code,200)
             self.assertFalse(called.json()["result"].get("isError",False))
             reader.assert_called_once_with("clients")
+
+    def test_public_liveness_is_independent_of_reader_and_verifier(self):
+        reader = Mock(side_effect=RuntimeError("database unavailable"))
+        self.verifier.keys.get_signing_key_from_jwt.side_effect = RuntimeError("JWKS unavailable")
+        server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader)
+        with TestClient(server.streamable_http_app(), base_url="https://analytics.example.test") as client:
+            response = client.get("/healthz")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), {"status": "ok"})
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            self.assertEqual(client.post("/healthz").status_code, 405)
+            self.assertEqual(client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={"Accept": "application/json, text/event-stream"}).status_code, 401)
+        reader.assert_not_called()
+        self.verifier.keys.get_signing_key_from_jwt.assert_not_called()
