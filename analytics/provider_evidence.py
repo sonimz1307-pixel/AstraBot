@@ -1,45 +1,50 @@
 """Strict normalization contract for persisted provider-generation evidence.
 
-This module deliberately performs no provider API calls and no persistence.
-Adapters may call it only after reading an authoritative provider task record
-and the original queued job/billing metadata from a durable source.
+No provider API calls or persistence occur here. Provider task evidence and
+AstraBot's original submission/billing evidence are supplied independently.
 """
 
-_REQUIRED_FIELDS = (
-    "provider", "model", "status", "provider_task_id",
-    "job_id", "charge_ref_id", "charge_reason",
-)
+_PROVIDER_FIELDS = ("provider", "model", "status", "provider_task_id")
+_SUBMISSION_FIELDS = ("provider", "model", "job_id", "charge_ref_id", "charge_reason")
 
 
-def build_generation_evidence(record):
-    """Return the exact reconciliation shape without conflating identifiers.
-
-    provider_task_id becomes generation_ref (the provider invoice join key).
-    job_id remains the platform's internal queue/job identifier.
-    charge_ref_id and charge_reason must come from the original billing event.
-    """
+def _required(record, field, source):
     if not isinstance(record, dict):
-        raise ValueError("Provider generation evidence must be a mapping")
+        raise ValueError(f"{source} evidence must be a mapping")
+    value = record.get(field)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{source} evidence requires {field}")
+    return value.strip()
 
-    values = {}
-    for field in _REQUIRED_FIELDS:
-        value = record.get(field)
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"Provider generation evidence requires {field}")
-        values[field] = value.strip()
 
-    provider = values["provider"].lower()
-    status = values["status"].lower()
-    if not provider or not status:
-        raise ValueError("Provider and status must be non-empty")
+def build_generation_evidence(provider_task, submission):
+    """Join independently persisted task and charge metadata without guessing.
+
+    The provider's task ID becomes generation_ref. AstraBot's job_id and
+    token-ledger charge_ref_id remain separate. Provider/model disagreement
+    between the task record and the original submission is rejected.
+    """
+    task = {field: _required(provider_task, field, "Provider task")
+            for field in _PROVIDER_FIELDS}
+    source = {field: _required(submission, field, "Submission")
+              for field in _SUBMISSION_FIELDS}
+
+    provider = task["provider"].lower()
+    submission_provider = source["provider"].lower()
+    model = task["model"]
+    submission_model = source["model"]
+    if provider != submission_provider:
+        raise ValueError("Provider task and submission provider mismatch")
+    if model.casefold() != submission_model.casefold():
+        raise ValueError("Provider task and submission model mismatch")
 
     return {
-        "generation_ref": values["provider_task_id"],
-        "provider_task_id": values["provider_task_id"],
-        "internal_job_id": values["job_id"],
+        "generation_ref": task["provider_task_id"],
+        "provider_task_id": task["provider_task_id"],
+        "internal_job_id": source["job_id"],
         "provider": provider,
-        "model": values["model"],
-        "status": status,
-        "charge_ref": values["charge_ref_id"],
-        "charge_reason": values["charge_reason"],
+        "model": model,
+        "status": task["status"].lower(),
+        "charge_ref": source["charge_ref_id"],
+        "charge_reason": source["charge_reason"],
     }
