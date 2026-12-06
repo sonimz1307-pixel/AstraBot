@@ -59,5 +59,30 @@ class ProviderGenerationEvidenceTests(unittest.TestCase):
                     build_generation_evidence(task, self.submission)
 
 
+
+    def test_preserves_uuid_ledger_reference_verbatim(self):
+        submission = {
+            **self.submission,
+            "charge_ref_id": "8a9d8b5e-3c72-4a2e-8c4a-9c2a6d8d1b11",
+        }
+        result = build_generation_evidence(self.provider_task, submission)
+        self.assertEqual(
+            result["charge_ref"],
+            "8a9d8b5e-3c72-4a2e-8c4a-9c2a6d8d1b11",
+        )
+
+    def test_preserves_non_uuid_source_tag_without_claiming_ledger_match(self):
+        submission = {
+            **self.submission,
+            "charge_ref_id": "caller-supplied-tag-not-ledger-uuid",
+        }
+        result = build_generation_evidence(self.provider_task, submission)
+        # Reconciliation must match this tag against a persisted ledger row's
+        # meta.ref_tag; normalization alone cannot establish that relationship.
+        self.assertEqual(
+            result["charge_ref"],
+            "caller-supplied-tag-not-ledger-uuid",
+        )
+
 if __name__ == "__main__":
     unittest.main()
