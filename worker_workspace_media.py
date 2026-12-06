@@ -538,6 +538,10 @@ async def _wan3_worker_slot(slot: int) -> None:
         except Exception as exc:
             if heartbeat:
                 heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
             if handler_task and not handler_task.done():
                 handler_task.cancel()
             # Leave an ordinary retryable failure unacked. A stale reclaim resumes
@@ -732,6 +736,12 @@ async def _seedance25_worker_slot(slot: int) -> None:
                     print(f"[workspace_media] seedance25 FAILED to requeue shutdown job: {requeue_exc}", flush=True)
             raise
         except Seedance25SubmissionUnknownError as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
             job_id = str((job or {}).get("job_id") or "").strip()
             if job_id:
                 try:
@@ -803,7 +813,11 @@ async def main() -> None:
     # this existing worker process. It never consumes regular video/Seedance slots.
     for slot in range(1, WAN3_CONCURRENCY + 1):
         consumers.append(asyncio.create_task(_wan3_worker_slot(slot)))
-    if SEEDANCE25_QUEUE_NAME in {WORKSPACE_MEDIA_QUEUE_NAME, WORKSPACE_VEO_RELAX_QUEUE_NAME, WORKSPACE_GROK15_QUEUE_NAME, WAN3_QUEUE_NAME}:
+    if SEEDANCE25_QUEUE_NAME in {
+        WORKSPACE_MEDIA_QUEUE_NAME, WORKSPACE_VEO_RELAX_QUEUE_NAME,
+        WORKSPACE_GROK15_QUEUE_NAME, TG_TTS_QUEUE_NAME, WAN3_QUEUE_NAME,
+        KLING3_KIE_QUEUE_NAME,
+    }:
         raise RuntimeError("SEEDANCE25_QUEUE_NAME must be isolated from other media queues")
     for slot in range(1, SEEDANCE25_CONCURRENCY + 1):
         consumers.append(asyncio.create_task(_seedance25_worker_slot(slot)))
