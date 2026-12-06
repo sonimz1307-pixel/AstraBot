@@ -26,7 +26,28 @@ Before selecting/configuring a provider, confirm it supports all of the followin
 
 Do not place a client secret in ChatGPT or any public client. Confirm that the provider and ChatGPT client support the required authorization flow and any required client registration before configuring production.
 
-## 3. Environment variable mapping
+## 3. ChatGPT-specific OAuth interoperability requirements
+
+The resource-server JWT checks alone do not complete the ChatGPT OAuth flow. Before calling the integration ready, the external authorization server must expose valid OAuth authorization-server metadata and support the exact client registration mode selected for ChatGPT.
+
+Verify all of the following against current OpenAI/MCP requirements:
+
+- Authorization Code grant with PKCE and `code_challenge_methods_supported` including `S256`.
+- Authorization and token endpoints advertised in issuer metadata.
+- The OAuth `resource` parameter is accepted and preserved through authorization and token exchange; the issued access token's `aud` must identify the exact MCP resource.
+- A supported ChatGPT client identification/registration path: Client ID Metadata Documents (CIMD), Dynamic Client Registration (DCR), or a predefined client with the correct redirect URI. Do not assume a static client secret can be embedded in ChatGPT.
+- Token endpoint authentication methods in metadata must match the selected registration mode. For public-client CIMD, confirm support for `none`; if using `private_key_jwt`, validate the client's signed assertion against the published CIMD JWKS.
+- Refresh-token issuance and rotation must be tested. For OpenID Connect providers, advertise and issue `offline_access` (or the provider's documented equivalent) when required for persistent connections. Confirm refresh tokens are stored and rotated securely by the provider.
+- The protected-resource metadata's `authorization_servers` value must exactly match the canonical issuer. The issuer metadata must be discoverable at the appropriate well-known endpoint and must match the token `iss`.
+- Complete a real end-to-end authorization and tool-discovery test using ChatGPT's actual callback/registration details before production approval.
+
+The MCP prototype currently publishes protected-resource metadata and validates incoming JWTs. It does not itself implement the authorization server, authorization UI, token endpoint, refresh-token lifecycle, CIMD, or DCR. These capabilities must come from the selected external provider and be verified end to end; do not treat the current CI suite as proof that OAuth login from ChatGPT works.
+
+OpenAI references:
+- Custom MCP server authentication: https://developers.openai.com/plugins/build/auth
+- ChatGPT custom MCP connection guide: https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt
+
+## 4. Environment variable mapping
 
 Configure these only in the dedicated service's secret/environment settings, never in source control:
 
@@ -41,7 +62,7 @@ Example placeholders are in `analytics/render.env.example`. Do not copy placehol
 
 Never reuse `ADMIN_TOKEN`, Supabase service-role credentials, bot credentials, or an unrestricted PostgreSQL account.
 
-## 4. PostgreSQL reader provisioning — DBA action, not performed
+## 5. PostgreSQL reader provisioning — DBA action, not performed
 
 Provision a dedicated login outside the application migration:
 
@@ -55,7 +76,7 @@ Provision a dedicated login outside the application migration:
 
 Do not apply the SQL migrations to Supabase or production under the current project restrictions. The repository's test role and CI results do not prove that a production role exists or has these grants.
 
-## 5. Separate service hosting — not performed
+## 6. Separate service hosting — not performed
 
 The deployment preparation in `analytics/DEPLOYMENT.md` describes a separate Python web service on `feature/nabex-analytics`:
 
@@ -65,7 +86,7 @@ The deployment preparation in `analytics/DEPLOYMENT.md` describes a separate Pyt
 
 `/healthz` proves process liveness only; it does not prove database or OAuth readiness. Do not create or deploy the service until separately approved. Use HTTPS and a dedicated service identity. Do not attach unrelated AstraBot secrets.
 
-## 6. Pre-connection verification
+## 7. Pre-connection verification
 
 Before entering the MCP URL in ChatGPT, verify in staging:
 
@@ -79,13 +100,13 @@ Before entering the MCP URL in ChatGPT, verify in staging:
 8. No customer-level identifiers or raw payment/provider references leak through tool results.
 9. Logs do not contain bearer tokens, DSNs, or secret values.
 
-## 7. Financial data limitations
+## 8. Financial data limitations
 
 The current prototype is not a booked financial statement. Payment intents, ledger entries, tariff-based provider-cost estimates, token refunds, cash refunds, provider invoices, YooKassa fees, taxes, and operating expenses are distinct evidence classes. Missing evidence must remain unknown, not be treated as zero.
 
 Real YooKassa and bank statement import/reconciliation remains postponed until the source files are supplied. Do not mark financial reconciliation complete before matching real source records.
 
-## 8. Approval gates
+## 9. Approval gates
 
 The following require explicit approval before execution:
 
