@@ -438,6 +438,29 @@ async def _wan3_refund_reconciler_loop() -> None:
         await asyncio.sleep(WAN3_REFUND_RECONCILE_SEC)
 
 
+async def _wan3_quarantine_unknown_submission(job: Dict[str, Any]) -> None:
+    """Stop replaying a paid submission whose KIE response/taskId was lost.
+
+    Keep the durable state and enqueue marker for manual reconciliation. The
+    charge remains open; this path must never refund or submit another task.
+    """
+    job_id = str(job.get("job_id") or "").strip()
+    if not job_id:
+        raise RuntimeError("Wan 3.0 manual-review quarantine requires job_id")
+    await set_reliable_job_state(
+        queue_name=WAN3_QUEUE_NAME,
+        job_id=job_id,
+        updates={
+            "terminal": "manual_review",
+            "phase": "manual_review",
+            "manual_review_reason": "provider_submission_outcome_unknown_without_task_id",
+        },
+        ttl_sec=30 * 24 * 3600,
+    )
+    print(f"[workspace_media] wan3 submission outcome unknown; quarantined job={job_id}", flush=True)
+    await ack_reliable_job(queue_name=WAN3_QUEUE_NAME, job=job)
+
+
 async def _wan3_worker_slot(slot: int) -> None:
     consumer = f"workspace_media:wan3:{os.getpid()}:{slot}"
     print(f"[workspace_media] wan3 reliable slot={slot} queue={WAN3_QUEUE_NAME}", flush=True)
@@ -483,18 +506,7 @@ async def _wan3_worker_slot(slot: int) -> None:
             if not resume_task_id and phase == "provider_submission_started":
                 # The prior worker may have lost the KIE createTask response.
                 # Without taskId it is unsafe to retry or refund automatically.
-                await set_reliable_job_state(
-                    queue_name=WAN3_QUEUE_NAME,
-                    job_id=job_id,
-                    updates={
-                        "terminal": "manual_review",
-                        "phase": "manual_review",
-                        "manual_review_reason": "provider_submission_outcome_unknown_without_task_id",
-                    },
-                    ttl_sec=30 * 24 * 3600,
-                )
-                print(f"[workspace_media] wan3 submission outcome unknown; quarantined job={job_id}", flush=True)
-                await ack_reliable_job(queue_name=WAN3_QUEUE_NAME, job=job)
+                await _wan3_quarantine_unknown_submission(job)
                 job = None
                 continue
             charge_ref_id = str(job.get("charge_ref_id") or "").strip()
