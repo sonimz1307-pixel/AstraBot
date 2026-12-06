@@ -1334,7 +1334,7 @@ async def _grok_persist_task_id(*, job: Dict[str, Any], task_id: str) -> None:
     task = str(task_id or "").strip()
     job_id = str(job.get("job_id") or "").strip()
     if not task or not job_id:
-        raise RuntimeError("Kling 3.0 Turbo taskId persistence requires task_id and job_id")
+        raise RuntimeError("Veo 3.1 Fast Relax taskId persistence requires task_id and job_id")
     job["resume_task_id"] = task
     job["provider_task_id"] = task
     attempt = 0
@@ -1361,11 +1361,11 @@ async def _grok_lease_heartbeat(job: Dict[str, Any]) -> None:
         await asyncio.sleep(float(GROK_RELIABLE_TOUCH_SEC))
         owned = await touch_reliable_job(queue_name=GROK_RELIABLE_QUEUE_NAME, job=job)
         if owned is False:
-            raise RuntimeError(f"Kling 3.0 Turbo reliable lease lost for job={job.get('job_id')}")
+            raise RuntimeError(f"Veo 3.1 Fast Relax reliable lease lost for job={job.get('job_id')}")
 
 
 async def _grok_worker_slot(slot: int) -> None:
-    consumer = f"workspace_media:grok:{os.getpid()}:{slot}"
+    consumer = f"workspace_media:veo31_fast_relax:{os.getpid()}:{slot}"
     print(f"[workspace_media] grok reliable slot={slot} queue={GROK_RELIABLE_QUEUE_NAME}", flush=True)
     while True:
         job: Optional[Dict[str, Any]] = None
@@ -1444,7 +1444,7 @@ async def _grok_worker_slot(slot: int) -> None:
             acked = await ack_reliable_job(queue_name=GROK_RELIABLE_QUEUE_NAME, job=job)
             if acked and job_id:
                 await delete_reliable_job_state(queue_name=GROK_RELIABLE_QUEUE_NAME, job_id=job_id)
-            print(f"[workspace_media] grok {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
+            print(f"[workspace_media] veo31_fast_relax {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
             job = None
         except asyncio.CancelledError:
             if heartbeat:
