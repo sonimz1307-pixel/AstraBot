@@ -182,3 +182,10 @@ Safe adapter contract:
 5. Keep missing callback/task evidence as unknown; never infer a successful generation from user ID, callback timestamp, or model name.
 
 This remains an audit and integration contract only. No Suno callback handler, billing helper, production ledger, provider credential, Supabase object, or deployed service was modified.
+
+
+### Persisted ledger-reference resolver
+
+Added a pure analytics helper, `analytics/ledger_reference.py`, which resolves a caller-supplied charge reference against one actual persisted ledger row. It accepts an exact persisted `ref_id`, or an exact original `meta.ref_tag`, and returns only the persisted `ref_id`. Missing rows, missing UUIDs, and mismatches are rejected rather than guessed.
+
+Unit tests cover both accepted match forms and invalid/missing evidence. This helper is not wired into production billing, provider callbacks, or an active Worker. A future reconciliation reader must fetch the authoritative ledger row first and call this resolver before joining generation evidence.
