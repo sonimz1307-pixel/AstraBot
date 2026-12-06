@@ -132,6 +132,18 @@ class ProviderCostReconciliationTests(unittest.TestCase):
         self.assertIsNone(result["total_rub"])
         self.assertFalse(result["is_reconciled"])
 
+    def test_rejects_boolean_and_fractional_charge_deltas(self):
+        for delta in (True, "1.5"):
+            with self.subTest(delta=delta), self.assertRaisesRegex(ValueError, "integer delta_tokens"):
+                self.reconcile(self.costs, self.generations, [
+                    {"ref_id": "charge-1", "reason": "generation", "delta_tokens": delta}
+                ])
+
+    def test_rejects_invalid_converted_rub_amount(self):
+        costs = [{**self.costs[0], "amount_rub": "NaN"}]
+        with self.assertRaisesRegex(ValueError, "Invalid provider cost amount"):
+            self.reconcile(costs, self.generations, self.charges)
+
     def test_duplicate_source_ids_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             self.reconcile(self.costs * 2, self.generations, self.charges)
