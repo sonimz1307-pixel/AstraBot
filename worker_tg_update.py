@@ -5,6 +5,7 @@ import traceback
 from typing import Any, Dict
 
 from app.services.checkout_options import log_checkout_configuration
+from app.services.supabase_fallback import supabase_connection_fallback
 from main import process_telegram_update
 from tg_update_queue import (
     ack_tg_update_job,
@@ -132,4 +133,9 @@ async def main_loop() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main_loop())
+    with supabase_connection_fallback(
+        os.getenv("SUPABASE_URL", ""),
+        os.getenv("TG_UPDATE_SUPABASE_FALLBACK_URL", ""),
+        worker="tg_update",
+    ):
+        asyncio.run(main_loop())
