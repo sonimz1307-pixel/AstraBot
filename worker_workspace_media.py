@@ -1262,6 +1262,21 @@ async def _kling3_turbo_worker_slot(slot: int) -> None:
                 continue
 
             resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+            phase = str((state or {}).get("phase") or "").strip().lower()
+            if not resume_task_id and phase == "provider_submission_started":
+                await set_reliable_job_state(
+                    queue_name=GROK_RELIABLE_QUEUE_NAME, job_id=job_id,
+                    updates={"terminal": "review_required", "phase": "review_required",
+                             "error_code": "provider_submission_unknown",
+                             "charge_ref_id": str(job.get("charge_ref_id") or ""),
+                             "user_id": int(job.get("user_id") or 0),
+                             "chat_id": int(job.get("chat_id") or 0)},
+                    ttl_sec=30 * 24 * 3600,
+                )
+                await ack_reliable_job(queue_name=GROK_RELIABLE_QUEUE_NAME, job=job)
+                print(f"[workspace_media/grok] quarantined ambiguous submission job={job_id}", flush=True)
+                job = None
+                continue
 
             async def _persist(task_id: str) -> None:
                 await _kling3_turbo_persist_task_id(job=job, task_id=task_id)
@@ -1443,6 +1458,21 @@ async def _grok_worker_slot(slot: int) -> None:
                 continue
 
             resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+            phase = str((state or {}).get("phase") or "").strip().lower()
+            if not resume_task_id and phase == "provider_submission_started":
+                await set_reliable_job_state(
+                    queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id,
+                    updates={"terminal": "review_required", "phase": "review_required",
+                             "error_code": "provider_submission_unknown",
+                             "charge_ref_id": str(job.get("charge_ref_id") or ""),
+                             "user_id": int(job.get("user_id") or 0),
+                             "chat_id": int(job.get("chat_id") or 0)},
+                    ttl_sec=30 * 24 * 3600,
+                )
+                await ack_reliable_job(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job=job)
+                print(f"[workspace_media/veo31_fast_relax] quarantined ambiguous submission job={job_id}", flush=True)
+                job = None
+                continue
 
             async def _persist(task_id: str) -> None:
                 await _grok_persist_task_id(job=job, task_id=task_id)
@@ -1454,6 +1484,13 @@ async def _grok_worker_slot(slot: int) -> None:
             if resume_task_id:
                 job["resume_task_id"] = resume_task_id
                 job["provider_task_id"] = resume_task_id
+            else:
+                await set_reliable_job_state(
+                    queue_name=GROK_RELIABLE_QUEUE_NAME, job_id=job_id,
+                    updates={"phase": "provider_submission_started",
+                             "charge_ref_id": str(job.get("charge_ref_id") or "")},
+                    ttl_sec=30 * 24 * 3600,
+                )
             heartbeat = asyncio.create_task(_grok_lease_heartbeat(job))
             handler_task = asyncio.create_task(_run_job())
             done, _pending = await asyncio.wait(
@@ -1636,6 +1673,13 @@ async def _veo31_fast_relax_worker_slot(slot: int) -> None:
             if resume_task_id:
                 job["resume_task_id"] = resume_task_id
                 job["provider_task_id"] = resume_task_id
+            else:
+                await set_reliable_job_state(
+                    queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id,
+                    updates={"phase": "provider_submission_started",
+                             "charge_ref_id": str(job.get("charge_ref_id") or "")},
+                    ttl_sec=30 * 24 * 3600,
+                )
             heartbeat = asyncio.create_task(_veo31_fast_relax_lease_heartbeat(job))
             handler_task = asyncio.create_task(_run_job())
             done, _pending = await asyncio.wait(
