@@ -1,0 +1,61 @@
+"""Explicit bridge from provider callbacks to durable analytics evidence.
+
+The caller must supply two distinct connections:
+- a read-only ledger connection limited to the required billing columns;
+- an analytics-ingestion connection with INSERT-only access to the evidence tables.
+
+This module is deliberately not imported by production workers and does not
+create connections, read environment secrets, or enable any live ingestion.
+"""
+from analytics.ledger_lookup import fetch_persisted_ledger_evidence
+from analytics.provider_evidence_store import persist_generation_evidence
+
+
+def ingest_provider_generation_evidence(
+    analytics_connection,
+    ledger_connection,
+    provider_task,
+    submission,
+    *,
+    observed_at,
+    source,
+):
+    """Resolve the original token debit, then atomically persist evidence.
+
+    The ledger lookup runs in its own read-only transaction before the
+    analytics transaction begins. The evidence row and status event are then
+    written together; any persistence error is left to the transaction manager
+    to roll back. Replays are idempotent through the store's unique keys.
+    """
+    if analytics_connection is None or not callable(
+        getattr(analytics_connection, "transaction", None)
+    ):
+        raise ValueError("An analytics transaction connection is required")
+    if ledger_connection is None or not callable(
+        getattr(ledger_connection, "cursor", None)
+    ):
+        raise ValueError("A separate read-only ledger connection is required")
+    if analytics_connection is ledger_connection:
+        raise ValueError("Ledger and analytics connections must be separate")
+    if not isinstance(submission, dict):
+        raise ValueError("Submission evidence must be a mapping")
+    if observed_at is None:
+        raise ValueError("observed_at is required")
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("source is required")
+
+    source_ref = submission.get("charge_ref_id")
+    expected_reason = submission.get("charge_reason")
+    ledger_row = fetch_persisted_ledger_evidence(
+        ledger_connection, source_ref, expected_reason
+    )
+
+    with analytics_connection.transaction():
+        return persist_generation_evidence(
+            analytics_connection,
+            provider_task,
+            submission,
+            ledger_row=ledger_row,
+            observed_at=observed_at,
+            source=source,
+        )

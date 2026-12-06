@@ -1,0 +1,101 @@
+import unittest
+from unittest.mock import MagicMock
+
+from analytics.provider_evidence_pipeline import ingest_provider_generation_evidence
+
+
+class ProviderEvidencePipelineTests(unittest.TestCase):
+    def setUp(self):
+        self.provider_task = {
+            "provider": "KIE", "model": "Seedance 2.5",
+            "status": "SUCCESS", "provider_task_id": "task-1",
+        }
+        self.submission = {
+            "provider": "kie", "model": "Seedance 2.5",
+            "job_id": "job-1", "charge_ref_id": "charge-tag-1",
+            "charge_reason": "seedance25_video",
+        }
+        self.ledger = MagicMock()
+        self.ledger_cursor = self.ledger.cursor.return_value.__enter__.return_value
+        self.ledger_cursor.fetchall.return_value = [(
+            "persisted-uuid-1", "seedance25_video", -20,
+            {"ref_tag": "charge-tag-1"},
+        )]
+        self.analytics = MagicMock()
+        self.analytics.execute.return_value.fetchone.return_value = (1,)
+
+    def ingest(self, **overrides):
+        args = {
+            "analytics_connection": self.analytics,
+            "ledger_connection": self.ledger,
+            "provider_task": self.provider_task,
+            "submission": self.submission,
+            "observed_at": "2026-12-06T10:00:00Z",
+            "source": "provider_callback",
+        }
+        args.update(overrides)
+        return ingest_provider_generation_evidence(**args)
+
+    def test_resolves_real_ledger_debit_then_commits_evidence_atomically(self):
+        result = self.ingest()
+        self.assertTrue(result["inserted"])
+        self.assertEqual(result["evidence"]["charge_ref"], "persisted-uuid-1")
+        self.assertEqual(result["evidence"]["provider_task_id"], "task-1")
+        self.analytics.transaction.assert_called_once_with()
+        self.assertEqual(self.analytics.execute.call_count, 2)
+        statements = [
+            call.args[0] for call in self.ledger_cursor.execute.call_args_list
+        ]
+        self.assertEqual(statements[0], "SET TRANSACTION READ ONLY")
+        self.assertIn("SELECT ref_id, reason, delta_tokens, meta", statements[2])
+        self.assertFalse(any(
+            token in " ".join(statements).upper()
+            for token in ("INSERT ", "UPDATE ", "DELETE ")
+        ))
+
+    def test_rejects_missing_or_ambiguous_ledger_reference_before_write(self):
+        for rows in ([], [
+            ("uuid-1", "seedance25_video", -20, {"ref_tag": "charge-tag-1"}),
+            ("uuid-2", "seedance25_video", -20, {"ref_tag": "charge-tag-1"}),
+        ]):
+            with self.subTest(row_count=len(rows)):
+                self.ledger_cursor.fetchall.return_value = rows
+                with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+                    self.ingest()
+                self.analytics.execute.assert_not_called()
+
+    def test_rejects_non_debit_or_wrong_reason_before_write(self):
+        for reason, delta in (("other_reason", -20), ("seedance25_video", 20)):
+            with self.subTest(reason=reason, delta=delta):
+                self.ledger_cursor.fetchall.return_value = [(
+                    "persisted-uuid-1", reason, delta, {"ref_tag": "charge-tag-1"}
+                )]
+                with self.assertRaises(ValueError):
+                    self.ingest()
+                self.analytics.execute.assert_not_called()
+
+    def test_rejects_shared_connection_to_prevent_privilege_mixing(self):
+        with self.assertRaisesRegex(ValueError, "must be separate"):
+            self.ingest(ledger_connection=self.analytics)
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_missing_analytics_transaction(self):
+        with self.assertRaisesRegex(ValueError, "transaction connection"):
+            self.ingest(analytics_connection=object())
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_invalid_submission_before_ledger_query(self):
+        with self.assertRaisesRegex(ValueError, "mapping"):
+            self.ingest(submission=None)
+        self.ledger_cursor.execute.assert_not_called()
+        self.analytics.execute.assert_not_called()
+
+    def test_invalid_provider_status_does_not_write_analytics_rows(self):
+        task = {**self.provider_task, "status": "not-a-status"}
+        with self.assertRaisesRegex(ValueError, "Unsupported provider task status"):
+            self.ingest(provider_task=task)
+        self.analytics.execute.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
