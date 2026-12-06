@@ -59,11 +59,11 @@ def persist_generation_evidence(
                    charge_ref, charge_reason
               FROM nabex_analytics.provider_generation_evidence
              WHERE (provider = %s AND provider_task_id = %s)
-                OR (charge_ref = %s AND charge_reason = %s)
+                OR charge_ref = %s
             """,
             (
                 evidence["provider"], evidence["provider_task_id"],
-                evidence["charge_ref"], evidence["charge_reason"],
+                evidence["charge_ref"],
             ),
         ).fetchall()
         expected = values[:6]
