@@ -634,7 +634,9 @@ class PostgresTests(unittest.TestCase):
         with self.connect() as c:
             c.execute("SET ROLE analytics_financial_ingest")
             c.commit()
-            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
-                c.execute("SELECT * FROM nabex_analytics.financial_import_entries")
-            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
-                c.execute("DELETE FROM nabex_analytics.financial_import_entries")
+            with c.transaction():
+                with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                    c.execute("SELECT * FROM nabex_analytics.financial_import_entries")
+            with c.transaction():
+                with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                    c.execute("DELETE FROM nabex_analytics.financial_import_entries")
