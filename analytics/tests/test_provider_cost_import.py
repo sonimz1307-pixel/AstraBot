@@ -162,5 +162,40 @@ class ProviderCostReconciliationTests(unittest.TestCase):
             self.reconcile(self.costs, self.generations, self.charges * 2)
 
 
+    def test_partial_fx_evidence_never_produces_a_partial_model_total(self):
+        costs = [
+            self.costs[0],
+            {
+                "entry_id": "invoice-2", "provider": "kie", "model": "Seedance 2.5",
+                "generation_ref": "task-2", "amount_rub": None,
+            },
+        ]
+        jobs = self.generations + [{
+            "generation_ref": "task-2", "provider": "kie", "model": "Seedance 2.5",
+            "status": "completed", "charge_ref": "charge-2",
+            "charge_reason": "seedance25_video",
+        }]
+        charges = self.charges + [{
+            "ref_id": "charge-2", "reason": "seedance25_video", "delta_tokens": -20,
+        }]
+        result = self.reconcile(costs, jobs, charges)
+        self.assertEqual(result["matched_count"], 2)
+        self.assertFalse(result["is_reconciled"])
+        self.assertIsNone(result["total_rub"])
+        self.assertEqual(result["by_model"][0]["unknown_fx_count"], 1)
+        self.assertIsNone(result["by_model"][0]["total_rub"])
+
+    def test_unmatched_generation_prevents_total_from_appearing_complete(self):
+        costs = self.costs + [{
+            "entry_id": "invoice-2", "provider": "kie", "model": "Seedance 2.5",
+            "generation_ref": "missing-task", "amount_rub": Decimal("10.00"),
+        }]
+        result = self.reconcile(costs, self.generations, self.charges)
+        self.assertFalse(result["is_reconciled"])
+        self.assertEqual(result["matched_count"], 1)
+        self.assertEqual(result["unmatched_entry_ids"], ["invoice-2"])
+        self.assertIsNone(result["total_rub"])
+
+
 if __name__ == "__main__":
     unittest.main()
