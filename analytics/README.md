@@ -210,3 +210,17 @@ This helper is not registered as an MCP tool and is not connected to the public 
 The focused `tests/test_seedance25_task_id_persistence.py` test imports the helper in `seedance_25_kie.py` and verifies retry/cancellation behavior in isolation. It stubs provider/worker dependencies so the test does not require the HTTP client or Supabase packages. Passing this unit test does **not** prove that the active `seedance_video` worker path persists task IDs.
 
 The currently inspected active worker imports `run_seedance_kie_*` from `seedance_kie.py`. Its `_remember_seedance_kie_task_id` callback only assigns a worker-local variable; it does not write a durable task-to-job-to-charge mapping. The `seedance_kie.py` helper currently logs and suppresses callback exceptions. Therefore the active path remains unauthoritative for provider-cost reconciliation until a durable persistence adapter is wired into that exact path and covered by worker-level tests. Do not mark Seedance task/charge reconciliation complete based on CI 506's isolated helper test.
+
+
+### Seedance 2.5 Telegram queue-consumer audit (2026-12-06)
+
+A follow-up repository-wide path audit found a more fundamental integration gap than task-ID persistence:
+
+- The Telegram submission path in `main.py` creates jobs with `type="seedance25_video"` and sends them to the reliable queue named by `SEEDANCE25_QUEUE_NAME` (default `seedance25`) using `enqueue_reliable_submission_job`.
+- `worker_workspace_media.py` declares the same `SEEDANCE25_QUEUE_NAME`, but its `main()` starts ordinary list consumers, the dedicated Wan 3.0 reliable slots, and trend/Kling workers. It does not start a reliable consumer for the Seedance 2.5 queue. Its ordinary `_handle()` also has no `seedance25_video` job-kind handler.
+- `worker_gen.py` consumes the ordinary generation queue and handles `type="seedance_video"`; the inspected active branch has no `seedance25_video` handler there either.
+- The separate trend SQL model consumer supports the `seedance25` model key, but it claims SQL marketplace runs; it is not evidence that it consumes the Telegram Redis reliable queue.
+
+Therefore, the repository code inspected on this branch does not establish an active consumer for Telegram Seedance 2.5 jobs. Do not mark Telegram Seedance 2.5 processing, task-ID persistence, cost reconciliation, or refund settlement as operationally complete until a dedicated reliable consumer is implemented and tested. This is a blocking integration gap, not a cosmetic analytics issue.
+
+Safe next implementation boundary: add a dedicated Seedance 2.5 reliable-queue slot to the existing media worker (without changing Render topology), with lease/heartbeat/ACK/requeue behavior, persisted KIE task ID before polling, resume by task ID after restart, and idempotent terminal refund using the original `charge_ref_id`. Add worker-level tests for dispatch, task-ID durability failure, retry/resume, success, explicit provider failure, and duplicate delivery. Keep production, Supabase schema, Render configuration, and deployment untouched.
