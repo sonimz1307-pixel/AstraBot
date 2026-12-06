@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
+from analytics.financial_reconciliation import reconcile_selected_cash_statement
 from analytics.mcp_server import query
 from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
 from analytics.token_revenue_reconciliation import reconcile_yookassa_token_revenue
@@ -482,6 +483,76 @@ class PostgresTests(unittest.TestCase):
             conflict = reconcile_imported_provider_costs(c, c, **confirmed)
             self.assertIsNone(conflict["total_rub"])
             self.assertEqual(conflict["issues"][0]["reason"], "generation_not_successful")
+
+    def test_cash_statement_finalizes_only_when_scope_and_all_outflows_are_verified(self):
+        from analytics.financial_import_pipeline import (
+            import_payment_fee_csv_to_staging, import_provider_cost_csv_to_staging,
+        )
+
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.yookassa_payment_intents VALUES
+                    ('statement-payment', 801, 10, 100, 'applied', 'succeeded', 'topup',
+                     '{"yookassa_account":"legacy","yookassa_shop_id":"statement-shop"}');
+                INSERT INTO public.yookassa_refunds
+                    (refund_id, payment_id, shop_account, shop_id, status, amount, payment_amount, currency)
+                VALUES ('statement-refund', 'statement-payment', 'legacy', 'statement-shop', 'succeeded', 10, 100, 'RUB');
+                INSERT INTO nabex_analytics.provider_generation_evidence
+                    (provider, model, provider_task_id, internal_job_id,
+                     charge_ref, charge_reason, source_recorded_at)
+                VALUES ('kie', 'Seedance 2.5', 'statement-task', 'statement-job',
+                        'statement-charge', 'seedance25_video', '2026-10-01 12:00Z');
+                INSERT INTO nabex_analytics.provider_generation_status_events
+                    (provider, provider_task_id, status, observed_at, source)
+                VALUES ('kie', 'statement-task', 'success', '2026-10-01 12:01Z', 'fixture');
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id)
+                VALUES (9601, '2026-10-01 12:00Z', -10, 'seedance25_video', '{}', 'statement-charge');
+                """)
+            import_payment_fee_csv_to_staging(c, source_document="statement-fees", content=(
+                "fee_id,payment_id,shop_account,amount,currency,charged_at,source_document,"
+                "rate_to_rub,rate_date,rate_source\n"
+                "statement-fee,statement-payment,legacy,3,RUB,2026-10-01,statement-fees,1,2026-10-01,fixture\n"
+            ))
+            import_provider_cost_csv_to_staging(c, source_document="statement-costs", content=(
+                "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document,"
+                "rate_to_rub,rate_date,rate_source\n"
+                "statement-cost,kie,Seedance 2.5,statement-task,18,RUB,2026-10-01,"
+                "statement-costs,1,2026-10-01,fixture\n"
+            ))
+            c.commit()
+            inputs = dict(
+                payment_ids=["statement-payment"], expected_refunds=[("statement-shop", "statement-refund")],
+                expected_fee_ids=["statement-fee"], provider_invoices={
+                    "kie": dict(source_documents=["statement-costs"], expected_entry_ids=["statement-cost"]),
+                },
+                operating_expense_entries=[dict(source_document="fixtures-bank", entry_id="expense", amount_rub="2")],
+                tax_entries=[dict(source_document="fixtures-bank", entry_id="tax", amount_rub="7")],
+                verified_scope_ref="verified-test-scope",
+            )
+            result = reconcile_selected_cash_statement(c, c, **inputs)
+            self.assertEqual(result["net_receipts"], Decimal("90.00"))
+            self.assertEqual(result["payment_fees"], Decimal("3.00"))
+            self.assertEqual(result["provider_costs_by_provider"], {"kie": Decimal("18.00")})
+            self.assertEqual(result["cash_surplus_after_tax"], Decimal("60.00"))
+            self.assertEqual(result["cash_margin_pct"].quantize(Decimal("0.01")), Decimal("66.67"))
+
+            for override, missing in (
+                ({"tax_entries": None}, "taxes"),
+                ({"operating_expense_entries": None}, "operating_expenses"),
+                ({"expected_fee_ids": None}, "payment_fees"),
+                ({"provider_invoices": None}, "provider_costs"),
+            ):
+                with self.subTest(missing=missing):
+                    incomplete = reconcile_selected_cash_statement(c, c, **{**inputs, **override})
+                    self.assertIn(missing, incomplete["missing"])
+                    self.assertIsNone(incomplete["cash_surplus_after_tax"])
+            unverified = reconcile_selected_cash_statement(c, c, **{**inputs, "verified_scope_ref": None})
+            self.assertEqual(unverified["net_receipts"], Decimal("90.00"))
+            self.assertIsNone(unverified["cash_surplus_after_tax"])
+            self.assertIsNone(unverified["cash_margin_pct"])
+            with self.assertRaisesRegex(ValueError, "Duplicate verified expense or tax entry"):
+                reconcile_selected_cash_statement(c, c, **{**inputs, "tax_entries": inputs["operating_expense_entries"]})
 
     def test_duplicate_payment_with_missing_source_amount_is_unresolved(self):
         with self.connect() as c:

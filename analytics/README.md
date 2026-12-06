@@ -113,6 +113,12 @@ This is an import boundary, not a live vendor integration or persisted cost ledg
 This is an in-memory import boundary only. It does not call YooKassa, infer fees from published tariffs, read credentials, persist records, or modify payment/token balances. The actual provider report format and meaning of each fee field must be confirmed against an official statement before mapping a real export.
 
 
+## Selected-source cash statement (staging)
+
+`analytics.financial_reconciliation.reconcile_selected_cash_statement` combines the verified YooKassa receipts, cash refunds and payment fees with reconciled provider invoices, and caller-supplied evidence of settled operating expenses and taxes. Operating expense and tax entries require a `source_document`, an `entry_id` and an `amount_rub`. A document entry cannot count in both categories. An explicitly verified empty collection means zero outflow; a missing collection remains unavailable.
+
+Cash surplus after tax and its share of net receipts require complete components and a `verified_scope_ref` from the external reconciliation. The reference attests that the supplied selections cover the same cash reporting scope, including settlement of provider invoices. The reader accesses selected sources in separate read-only transactions; it does not derive a calendar reporting period or verify the external scope by itself. Use a consistent frozen export or reconciled snapshot for staging comparisons.
+
 ## Model-level profitability (evidence-gated prototype)
 
 `analytics.model_profitability.calculate_model_profitability` accepts independently sourced revenue, provider-cost and payment-fee rows only when each row is explicitly attributed to a model and has a stable source ID. Amounts must already be evidenced RUB values. Duplicate IDs and malformed or negative amounts are rejected.
