@@ -3,25 +3,28 @@
   'use strict';
   let selectionOpen = false;
 
-  async function choose(loadMethods) {
+  async function choose(loadMethods, { requireChoice = false } = {}) {
     let response;
     try {
       response = await loadMethods();
     } catch (error) {
       // apiFetch throws on non-2xx; direct fetch returns the same HTTP status.
-      if ([401, 403, 404].includes(Number(error && error.status))) return '';
+      if (!requireChoice && [401, 403, 404].includes(Number(error && error.status))) return '';
       throw error;
     }
     // Supports frontend-first rollout and the existing sign-in redirect.
-    if ([401, 403, 404].includes(response.status)) return '';
+    if (!requireChoice && [401, 403, 404].includes(response.status)) return '';
     if (!response.ok) throw new Error('Не удалось загрузить способы оплаты. Попробуйте ещё раз.');
     const data = await response.json();
     if (!data || !data.ok || !Array.isArray(data.methods)) {
       throw new Error('Не удалось загрузить способы оплаты.');
     }
     const methods = data.methods.filter(item => item && ['legacy', 'new', 'tbank'].includes(item.id));
-    if (!methods.length) return ''; // Existing Telegram Stars fallback.
-    if (methods.length === 1) return methods[0].id;
+    if (!methods.length) {
+      if (requireChoice) throw new Error('Сейчас нет доступных способов оплаты.');
+      return ''; // Existing Telegram Stars fallback.
+    }
+    if (!requireChoice && methods.length === 1) return methods[0].id;
     if (selectionOpen) throw new Error('Сначала завершите выбор способа оплаты.');
     selectionOpen = true;
 
