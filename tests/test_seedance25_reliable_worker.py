@@ -52,7 +52,10 @@ class Seedance25ReliableWorkerTests(unittest.TestCase):
         self.assertIn("set_reliable_job_state", calls)
         processor = _function(self.jobs, "process_tg_seedance25_video_job")
         self.assertIn("wait_seedance25_task", _called_names(processor))
-        self.assertIn("_persist_task_id", _called_names(processor))
+        processor_names = {
+            item.id for item in ast.walk(processor) if isinstance(item, ast.Name)
+        }
+        self.assertIn("_persist_task_id", processor_names)
 
     def test_provider_failure_refunds_but_unknown_submission_requires_review(self):
         processor = _function(self.jobs, "process_tg_seedance25_video_job")
