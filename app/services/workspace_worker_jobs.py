@@ -16,6 +16,11 @@ from app.services.openai_gpt_image_26 import generate_or_edit as generate_openai
 from seedream_5_pro_kie import handle_seedream_5_pro_kie
 from billing_db import add_tokens
 from wan3_billing import refund_wan3_once
+
+
+class Seedance25SubmissionUnknownError(RuntimeError):
+    """KIE createTask outcome is unknown and must be reconciled, never replayed."""
+
 from wan3_kie import (
     Wan3KieError,
     Wan3TaskFailedError,
@@ -592,6 +597,170 @@ async def process_tg_wan3_video_job(
         except Exception:
             pass
         return False
+
+
+
+async def process_tg_seedance25_video_job(
+    job: Dict[str, Any],
+    *,
+    on_provider_task_id: Optional[Callable[[str], Any]] = None,
+) -> bool:
+    """Process a Telegram Seedance 2.5 reliable-queue job.
+
+    A persisted KIE taskId is the recovery boundary. Explicit KIE terminal
+    failure is refunded exactly once; uncertain createTask outcomes are raised
+    for manual settlement rather than risking a second paid provider task.
+    """
+    from seedance_25_kie import (
+        Seedance25KieError,
+        Seedance25TaskFailedError,
+        Seedance25TaskPendingError,
+        normalize_seedance25_model,
+        run_seedance25_omni_reference_urls,
+        run_seedance25_text_to_video,
+        upload_seedance25_reference_bytes,
+        wait_seedance25_task,
+    )
+    from seedance25_billing import get_seedance25_charge_amount, refund_seedance25_once
+
+    chat_id = int(job.get("chat_id") or 0)
+    user_id = int(job.get("user_id") or 0)
+    if not chat_id or not user_id:
+        raise RuntimeError("seedance25_video job missing chat_id/user_id")
+
+    mode = str(job.get("mode") or "text_to_video").strip().lower()
+    prompt = str(job.get("prompt") or "").strip()
+    model = normalize_seedance25_model(job.get("seedance_model") or job.get("resolution") or "720p")
+    duration = int(job.get("duration") or 5)
+    aspect_ratio = str(job.get("aspect_ratio") or "adaptive").strip() or "adaptive"
+    charge_tokens = int(job.get("charge_tokens") or 0)
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    refund_reason = str(job.get("refund_reason") or "seedance25_video_refund").strip()
+    known_task_id = str(job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+    provider_submission_started = False
+
+    async def _persist_task_id(task_id: str) -> None:
+        nonlocal known_task_id
+        task = str(task_id or "").strip()
+        if not task:
+            raise RuntimeError("KIE Seedance 2.5 returned an empty taskId")
+        known_task_id = task
+        if on_provider_task_id is None:
+            raise RuntimeError("Seedance 2.5 reliable worker has no taskId persistence callback")
+        result = on_provider_task_id(task)
+        if hasattr(result, "__await__"):
+            await result
+
+    async def _refund_once(stage: str, error: BaseException) -> None:
+        if charge_tokens <= 0 or not charge_ref_id:
+            raise RuntimeError("Seedance 2.5 refund requires the original charge amount and ref_id")
+        recorded = await asyncio.to_thread(get_seedance25_charge_amount, user_id, ref_id=charge_ref_id)
+        if recorded is None or int(recorded) != charge_tokens:
+            raise RuntimeError("Seedance 2.5 original charge could not be verified for refund")
+        await asyncio.to_thread(
+            refund_seedance25_once, user_id, charge_tokens, reason=refund_reason,
+            ref_id=charge_ref_id,
+            meta={"origin": "telegram_seedance25", "job_id": str(job.get("job_id") or ""),
+                  "stage": stage, "error": str(error)[:300]},
+        )
+
+    def _validate_reference(raw: bytes, file_path: str, kind: str) -> None:
+        name = str(file_path or "").lower()
+        size = len(raw or b"")
+        allowed = {
+            "image": ((".jpg", ".jpeg", ".png", ".webp"), 20 * 1024 * 1024),
+            "video": ((".mp4",), 100 * 1024 * 1024),
+            "audio": ((".mp3", ".wav"), 15 * 1024 * 1024),
+        }
+        suffixes, max_size = allowed[kind]
+        if not raw or size > max_size or not name.endswith(suffixes):
+            raise Seedance25KieError(f"Invalid Seedance 2.5 {kind} reference file")
+
+    try:
+        if known_task_id:
+            video_url = await wait_seedance25_task(known_task_id)
+        else:
+            if not prompt:
+                raise Seedance25KieError("Seedance 2.5 prompt is required")
+            image_urls: List[str] = []
+            video_urls: List[str] = []
+            audio_urls: List[str] = []
+            if mode == "image_to_video":
+                image_ids = [str(x or "").strip() for x in (job.get("image_file_ids") or []) if str(x or "").strip()][:1]
+                if not image_ids:
+                    raise Seedance25KieError("Seedance 2.5 Image to Video requires an image reference")
+                raw, file_path = await _tg_download_file_id(image_ids[0])
+                _validate_reference(raw, file_path, "image")
+                image_urls.append(await asyncio.to_thread(upload_seedance25_reference_bytes, user_id, "image", 1, raw))
+                del raw
+            elif mode == "omni_reference":
+                refs = (
+                    ("image", job.get("image_file_ids") or [], image_urls, 30),
+                    ("video", job.get("video_file_ids") or [], video_urls, 10),
+                    ("audio", job.get("audio_file_ids") or [], audio_urls, 10),
+                )
+                for kind, raw_ids, target_urls, limit in refs:
+                    selected_ids = [str(x or "").strip() for x in raw_ids if str(x or "").strip()][:limit]
+                    for idx, file_id in enumerate(selected_ids, start=1):
+                        raw, file_path = await _tg_download_file_id(file_id, timeout=900.0 if kind == "video" else 600.0)
+                        _validate_reference(raw, file_path, kind)
+                        target_urls.append(await asyncio.to_thread(
+                            upload_seedance25_reference_bytes, user_id, kind, idx, raw
+                        ))
+                        del raw
+                if not (image_urls or video_urls or audio_urls):
+                    raise Seedance25KieError("Seedance 2.5 Omni Reference requires at least one reference")
+            elif mode != "text_to_video":
+                raise Seedance25KieError(f"Unsupported Seedance 2.5 mode: {mode}")
+
+            provider_submission_started = True
+            if mode == "text_to_video":
+                video_url = await run_seedance25_text_to_video(
+                    model=model, prompt=prompt, duration=duration, aspect_ratio=aspect_ratio,
+                    on_task_id=_persist_task_id,
+                )
+            else:
+                video_url = await run_seedance25_omni_reference_urls(
+                    user_id=user_id, model=model, prompt=prompt, duration=duration,
+                    aspect_ratio=aspect_ratio, reference_image_urls=image_urls,
+                    reference_video_urls=video_urls, reference_audio_urls=audio_urls,
+                    on_task_id=_persist_task_id,
+                )
+
+        if not video_url:
+            raise Seedance25TaskPendingError(
+                f"Seedance 2.5 returned no result URL for taskId={known_task_id or 'unknown'}"
+            )
+        await _tg_send_video_url(chat_id, video_url, caption="✅ Seedance 2.5 готов")
+        return True
+
+    except asyncio.CancelledError:
+        raise
+    except Seedance25TaskPendingError:
+        raise
+    except Seedance25TaskFailedError as exc:
+        await _refund_once("provider_terminal_fail", exc)
+        try:
+            await _tg_send_message(chat_id, f"❌ Seedance 2.5 не смог создать видео. Токены возвращены.\\n{str(exc)[:700]}")
+        except Exception:
+            pass
+        return False
+    except Exception as exc:
+        if known_task_id:
+            raise Seedance25TaskPendingError(
+                f"Seedance 2.5 result delivery/poll needs retry for taskId={known_task_id}: {exc}"
+            ) from exc
+        if provider_submission_started:
+            raise Seedance25SubmissionUnknownError(
+                f"Seedance 2.5 createTask outcome unknown for job={job.get('job_id')}: {exc}"
+            ) from exc
+        await _refund_once("before_provider_submit", exc)
+        try:
+            await _tg_send_message(chat_id, f"❌ Ошибка Seedance 2.5: {str(exc)[:700]}\\nТокены возвращены.")
+        except Exception:
+            pass
+        return False
+
 
 
 async def process_tg_veo_relax_video_job(job: Dict[str, Any]) -> None:
