@@ -17,10 +17,6 @@ from seedream_5_pro_kie import handle_seedream_5_pro_kie
 from billing_db import add_tokens
 from wan3_billing import refund_wan3_once
 
-
-class Seedance25SubmissionUnknownError(RuntimeError):
-    """KIE createTask outcome is unknown and must be reconciled, never replayed."""
-
 from wan3_kie import (
     Wan3KieError,
     Wan3TaskFailedError,
@@ -84,6 +80,11 @@ from app.services.video_editor_service import (
     build_workspace_video_access_urls,
     get_workspace_upload_row,
 )
+
+
+class Seedance25SubmissionUnknownError(RuntimeError):
+    """KIE createTask outcome is unknown and must be reconciled, never replayed."""
+
 
 TELEGRAM_BOT_TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
 _TELEGRAM_API_BASE_RAW = (os.getenv("TELEGRAM_API_BASE") or "").strip()
