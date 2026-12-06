@@ -58,6 +58,15 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertNotIn("method:'PATCH'", html)
         self.assertNotIn("method:'DELETE'", html)
 
+    def test_dashboard_exposes_reconciliation_and_token_refund_sources(self):
+        html = Path("admin_analytics.html").read_text(encoding="utf-8")
+        self.assertIn("'payment_reconciliation'", html)
+        self.assertIn("'token_refunds'", html)
+        self.assertIn("Сверка платежей", html)
+        self.assertIn("Возвраты токенов", html)
+        self.assertIn("из 6 источников доступны", html)
+        self.assertIn("Реестр токенов не является подтверждением денежных поступлений", html)
+
 
 if __name__ == "__main__":
     unittest.main()
