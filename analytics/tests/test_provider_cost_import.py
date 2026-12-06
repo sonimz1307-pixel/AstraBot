@@ -21,14 +21,14 @@ class ProviderCostImportTests(unittest.TestCase):
         self.assertIsNone(rows[0]["amount_rub"])
 
     def test_converts_only_with_complete_fx_evidence(self):
-        csv_text = BASE + ",rate_to_rub,rate_date,rate_source\n" + "kie-001,kie,Seedance 2.5,task-123,1.25,USD,2026-12-05T12:00:00Z,invoice-2026-12.csv,90,2026-12-05,invoice FX"
+        csv_text = HEADER + ",rate_to_rub,rate_date,rate_source\n" + "kie-001,kie,Seedance 2.5,task-123,1.25,USD,2026-12-05T12:00:00Z,invoice-2026-12.csv,90,2026-12-05,invoice FX"
         row = parse_provider_cost_csv(csv_text)[0]
         self.assertEqual(row["fx_status"], "converted")
         self.assertEqual(row["amount_rub"], Decimal("112.50"))
         self.assertEqual(row["rate_date"], date(2026, 12, 5))
 
     def test_rejects_partial_fx_evidence(self):
-        csv_text = BASE + ",rate_to_rub,rate_date,rate_source\n" + "kie-001,kie,Seedance 2.5,task-123,1.25,USD,2026-12-05,invoice.csv,90,,"
+        csv_text = HEADER + ",rate_to_rub,rate_date,rate_source\n" + "kie-001,kie,Seedance 2.5,task-123,1.25,USD,2026-12-05,invoice.csv,90,,"
         with self.assertRaisesRegex(ValueError, "Incomplete FX evidence"):
             parse_provider_cost_csv(csv_text)
 
