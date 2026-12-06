@@ -20,6 +20,7 @@ class PostgresTests(unittest.TestCase):
                 IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
                 IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
                 IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'analytics_evidence_ingest') THEN CREATE ROLE analytics_evidence_ingest NOLOGIN; END IF;
             END $$;
             """)
             c.execute("""CREATE TABLE bot_users(telegram_user_id bigint);
@@ -51,7 +52,7 @@ class PostgresTests(unittest.TestCase):
                         25.00, 100.00, 'RUB', '2026-01-01T10:00:00Z')
             """)
             c.execute("CREATE ROLE analytics_test_reader NOLOGIN; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_test_reader; GRANT SELECT ON ALL TABLES IN SCHEMA nabex_analytics TO analytics_test_reader; REVOKE ALL ON nabex_analytics.provider_generation_evidence, nabex_analytics.provider_generation_status_events FROM analytics_test_reader")
-            c.execute("CREATE ROLE analytics_ledger_reader NOLOGIN; GRANT SELECT (ref_id, reason, delta_tokens, meta, created_at) ON public.bot_balance_ledger TO analytics_ledger_reader")
+            c.execute("CREATE ROLE analytics_ledger_reader NOLOGIN; GRANT SELECT (ref_id, reason, delta_tokens, meta, created_at) ON public.bot_balance_ledger TO analytics_ledger_reader; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_evidence_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_provider_generation_evidence(text, text, text, text, text, text, timestamptz, text, timestamptz, text) TO analytics_evidence_ingest")
     def reader(self):
         c = self.connect()
         c.execute("SET ROLE analytics_test_reader")
@@ -293,6 +294,75 @@ class PostgresTests(unittest.TestCase):
         self.assertTrue(first["inserted"])
         self.assertFalse(replay["inserted"])
         self.assertEqual(counts, (1, 1))
+
+    def test_provider_evidence_pipeline_works_with_execute_only_role(self):
+        import json
+        from analytics.provider_evidence_pipeline import ingest_provider_generation_evidence
+
+        suffix = self._testMethodName
+        task_id = f"pipeline-task-{suffix}"
+        charge_tag = f"pipeline-charge-{suffix}"
+        charge_uuid = str(uuid5(NAMESPACE_URL, suffix))
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id)
+                VALUES (9001, '2026-01-01T10:00:00Z', -12, 'seedance25_video', %s, %s)
+            """, (json.dumps({"ref_tag": charge_tag}), charge_uuid))
+
+        ledger_conn = self.connect()
+        ledger_conn.execute("SET ROLE analytics_ledger_reader")
+        ledger_conn.commit()
+        analytics_conn = self.connect()
+        analytics_conn.execute("SET ROLE analytics_evidence_ingest")
+        analytics_conn.commit()
+        task = {
+            "provider": "KIE", "model": "Seedance 2.5",
+            "status": "SUCCESS", "provider_task_id": task_id,
+        }
+        submission = {
+            "provider": "kie", "model": "Seedance 2.5",
+            "job_id": f"job-{suffix}", "charge_ref_id": charge_tag,
+            "charge_reason": "seedance25_video",
+        }
+        try:
+            first = ingest_provider_generation_evidence(
+                analytics_conn, ledger_conn, task, submission,
+                observed_at="2026-01-01T10:01:00Z", source="provider_callback",
+            )
+            replay = ingest_provider_generation_evidence(
+                analytics_conn, ledger_conn, task, submission,
+                observed_at="2026-01-01T10:01:00Z", source="provider_callback",
+            )
+        finally:
+            ledger_conn.close()
+            analytics_conn.close()
+
+        with self.connect() as c:
+            counts = c.execute("""
+                SELECT
+                    (SELECT count(*) FROM nabex_analytics.provider_generation_evidence
+                      WHERE provider_task_id = %s),
+                    (SELECT count(*) FROM nabex_analytics.provider_generation_status_events
+                      WHERE provider_task_id = %s)
+            """, (task_id, task_id)).fetchone()
+            privileges = c.execute("""
+                SELECT
+                    has_function_privilege(
+                        'analytics_evidence_ingest',
+                        'nabex_analytics.persist_provider_generation_evidence(text,text,text,text,text,text,timestamp with time zone,text,timestamp with time zone,text)',
+                        'EXECUTE'
+                    ),
+                    has_table_privilege('analytics_evidence_ingest',
+                        'nabex_analytics.provider_generation_evidence', 'SELECT'),
+                    has_table_privilege('analytics_evidence_ingest',
+                        'nabex_analytics.provider_generation_evidence', 'INSERT')
+            """).fetchone()
+        self.assertTrue(first["inserted"])
+        self.assertEqual(first["evidence"]["charge_ref"], charge_uuid)
+        self.assertFalse(replay["inserted"])
+        self.assertEqual(counts, (1, 1))
+        self.assertEqual(privileges, (True, False, False))
 
     def test_provider_evidence_store_rejects_unmatched_ledger_row(self):
         from analytics.provider_evidence_store import persist_generation_evidence

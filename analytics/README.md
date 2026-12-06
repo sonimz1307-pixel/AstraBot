@@ -275,3 +275,28 @@ The Telegram Kling 3.0 Turbo path had refunded tokens for any exception, includi
 - Treats known-task polling timeouts/errors as retryable; only an explicit terminal provider failure enters the refund path.
 
 Coverage is in `tests/test_kling3_turbo_reliable_worker.py`, including task-ID recovery, Redis persistence, unknown submission, pending task, and verified terminal refund. This remains feature-branch code only; no deployment or live generation was performed.
+
+## Provider evidence ingestion boundary
+
+`analytics.provider_evidence_pipeline.ingest_provider_generation_evidence`
+is an explicit staging ingestion entry point. It resolves the submitted charge
+reference through a separate read-only ledger connection, then persists the
+provider-task mapping and append-only status observation in one analytics
+transaction. It is not imported by or wired into AstraBot workers.
+
+The persistence operation is delegated to
+`nabex_analytics.persist_provider_generation_evidence`, a
+`SECURITY DEFINER` function with a fixed search path. The function owns the
+idempotency/conflict check and both inserts. An application ingestion role
+should receive only schema USAGE and EXECUTE on this exact function; it must
+receive no direct SELECT, INSERT, UPDATE, DELETE, TRUNCATE, or ownership
+privileges on either evidence table. The function owner must be a trusted
+migration/DBA role, not the application role.
+
+The ledger connection uses a separate role with SELECT only on the minimum
+ledger columns. The analytics reader remains denied access to the evidence
+tables. CI exercises this split using disposable PostgreSQL roles, checks the
+privilege boundary, and runs an end-to-end ingestion/replay through the
+pipeline. Production/staging connection provisioning and worker integration
+remain separate approval-gated steps; no credentials, production schema, or
+worker behavior are changed by this prototype.
