@@ -7769,7 +7769,10 @@ async def _workspace_piapi_create_task(payload: Dict[str, Any]) -> Dict[str, Any
         raise WorkspaceMusicSubmissionUnknownError(
             f"PiAPI createTask returned HTTP {response.status_code}; acceptance is unknown"
         )
-    response.raise_for_status()
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError:
+        raise
     try:
         result = response.json()
     except Exception as exc:
@@ -8066,6 +8069,8 @@ async def _workspace_sunoapi_create_task(path: str, payload: Dict[str, Any]) -> 
         js = await _workspace_sunoapi_post(path, payload)
     except httpx.TransportError as exc:
         raise WorkspaceMusicSubmissionUnknownError("SunoAPI createTask transport outcome is unknown") from exc
+    except ValueError as exc:
+        raise WorkspaceMusicSubmissionUnknownError("SunoAPI createTask response could not be decoded") from exc
     except httpx.HTTPStatusError as exc:
         if int(getattr(exc.response, "status_code", 0) or 0) >= 500:
             raise WorkspaceMusicSubmissionUnknownError(
