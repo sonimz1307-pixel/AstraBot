@@ -338,7 +338,7 @@ class SunoApiWorkspaceMusicAdapterTests(unittest.TestCase):
         self.analytics = MagicMock()
         self.analytics.execute.return_value.fetchone.return_value = (True,)
 
-    def call_adapter(self, *, meta=None, **overrides):
+    def call_adapter(self, *, meta=None, reason="workspace_music", **overrides):
         ledger_meta = {
             "ref_tag": "music-charge-tag",
             "origin": "workspace_music",
@@ -348,7 +348,7 @@ class SunoApiWorkspaceMusicAdapterTests(unittest.TestCase):
         if meta is not None:
             ledger_meta.update(meta)
         self.ledger_cursor.fetchall.return_value = [(
-            "persisted-music-uuid", "workspace_music", -2,
+            "persisted-music-uuid", reason, -2,
             ledger_meta, "2026-12-06T09:00:00Z",
         )]
         args = {
@@ -384,14 +384,8 @@ class SunoApiWorkspaceMusicAdapterTests(unittest.TestCase):
         self.analytics.execute.assert_not_called()
 
     def test_rejects_wrong_charge_reason_before_analytics_write(self):
-        self.ledger_cursor.fetchall.return_value = [(
-            "persisted-music-uuid", "workspace_music_refund", -2,
-            {"ref_tag": "music-charge-tag", "origin": "workspace_music",
-             "ai": "suno", "backend": "sunoapi"},
-            "2026-12-06T09:00:00Z",
-        )]
         with self.assertRaisesRegex(ValueError, "reason does not match"):
-            self.call_adapter()
+            self.call_adapter(reason="workspace_music_refund")
         self.analytics.execute.assert_not_called()
 
     def test_rejects_missing_task_id_before_ledger_lookup(self):
