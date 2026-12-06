@@ -37,6 +37,32 @@ class _FakeClient:
 
 
 class Wan3ReliableWorkerStructureTests(unittest.TestCase):
+    def test_worker_persists_submission_boundary_before_provider_call(self):
+        source = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
+        self.assertIn('"phase": "provider_submission_started"', source)
+        self.assertIn('phase == "provider_submission_started"', source)
+        self.assertIn('"terminal": "manual_review"', source)
+        self.assertIn('terminal == "manual_review"', source)
+
+    def test_unknown_submission_quarantine_acks_but_preserves_state_and_marker(self):
+        job = {"job_id": "wan3-unknown-job"}
+        with (
+            patch.object(worker, "set_reliable_job_state", new=AsyncMock()) as save_state,
+            patch.object(worker, "ack_reliable_job", new=AsyncMock(return_value=True)) as ack,
+            patch.object(worker, "delete_reliable_job_state", new=AsyncMock()) as delete_state,
+            patch.object(worker, "wan3_release_enqueue_marker", new=AsyncMock()) as release_marker,
+        ):
+            import asyncio
+            asyncio.run(worker._wan3_quarantine_unknown_submission(job))
+        save_state.assert_awaited_once()
+        saved = save_state.await_args.kwargs
+        self.assertEqual(saved["updates"]["terminal"], "manual_review")
+        self.assertEqual(saved["updates"]["phase"], "manual_review")
+        ack.assert_awaited_once()
+        delete_state.assert_not_awaited()
+        release_marker.assert_not_awaited()
+
+
     def test_worker_starts_dedicated_consumer_and_uses_lease_ack_requeue(self):
         tree = _tree("worker_workspace_media.py")
         main = _function(tree, "main")
