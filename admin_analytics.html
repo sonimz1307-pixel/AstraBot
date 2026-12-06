@@ -18,13 +18,13 @@
 <section class="intro"><div><h2>Финансовая сводка</h2><p>Только чтение · подтверждённые данные отделены от оценок. Чистая прибыль пока не рассчитывается: комиссии и фактические расходы требуют сверки с первичными документами.</p></div><div class="filters"><label>С <input id="start" type="date"></label><label>По <input id="end" type="date"></label><button class="btn primary" id="apply" type="button">Применить</button></div></section>
 <div id="status" class="status" role="status">Проверяем административную сессию…</div>
 <section class="grid" aria-label="Ключевые показатели">
-<article class="card"><div class="metric-label">Сумма по платёжному реестру</div><div class="metric-value" id="revenue">—</div><div class="metric-note">Начисления токенов; не подтверждение поступления денег</div></article>
+<article class="card"><div class="metric-label">Сумма в реестре начислений токенов</div><div class="metric-value" id="revenue">—</div><div class="metric-note">Сумма из метаданных начислений; не подтверждает зачисление денег</div></article>
 <article class="card"><div class="metric-label">Денежные возвраты</div><div class="metric-value" id="refunds">—</div><div class="metric-note">Фактически зарегистрированные</div></article>
 <article class="card"><div class="metric-label">Оценка расходов провайдеров, USD</div><div class="metric-value" id="costs">—</div><div class="metric-note">Не является подтверждённым счётом провайдера</div></article>
 <article class="card"><div class="metric-label">События списания токенов</div><div class="metric-value" id="generations">—</div><div class="metric-note">Списания по ledger; не подтверждение успешного завершения генерации</div></article>
 </section>
 <div class="section"><h3>Динамика операций</h3><span>Графики появятся при наличии числовых рядов</span></div>
-<section class="charts"><article class="card chart"><div class="metric-label">Выручка по периодам</div><div id="revenue-chart" class="empty">Загрузка данных…</div></article><article class="card chart"><div class="metric-label">Расходы по провайдерам</div><div id="cost-chart" class="empty">Загрузка данных…</div></article></section>
+<section class="charts"><article class="card chart"><div class="metric-label">Суммы начислений по периодам</div><div id="revenue-chart" class="empty">Загрузка данных…</div></article><article class="card chart"><div class="metric-label">Расходы по провайдерам</div><div id="cost-chart" class="empty">Загрузка данных…</div></article></section>
 <div class="section"><h3>Модели: использование и расходы</h3><span>Раздельные источники · без искусственного распределения выручки</span></div>
 <section class="charts">
 <article class="card table-wrap"><div class="metric-label">События списания по моделям</div><table><thead><tr><th>Модель</th><th>События</th><th>Списано токенов</th></tr></thead><tbody id="model-usage"><tr><td colspan="3">Нет данных</td></tr></tbody></table></article>
