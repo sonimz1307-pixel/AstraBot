@@ -551,118 +551,45 @@ async def _wan3_worker_slot(slot: int) -> None:
 
 
 
-def _seedance25_load_task_id_from_ledger(charge_ref_id: str) -> str:
-    ref = str(charge_ref_id or "").strip()
-    if not ref or billing_supabase is None:
-        return ""
-    try:
-        response = (
-            billing_supabase.table("bot_balance_ledger").select("id,meta")
-            .eq("reason", "seedance25_video").eq("ref_id", ref).limit(1).execute()
-        )
-        rows = list(getattr(response, "data", None) or [])
-        meta = (rows[0] or {}).get("meta") if rows else None
-        return str((meta or {}).get("provider_task_id") or "").strip() if isinstance(meta, dict) else ""
-    except Exception as exc:
-        print(f"[workspace_media/seedance25] ledger taskId read failed ref={ref}: {exc}", flush=True)
-        return ""
-
-
-def _seedance25_persist_task_id_to_ledger(charge_ref_id: str, task_id: str, job_id: str) -> bool:
-    ref, task = str(charge_ref_id or "").strip(), str(task_id or "").strip()
-    if not ref or not task or billing_supabase is None:
-        return False
-    try:
-        response = (
-            billing_supabase.table("bot_balance_ledger").select("id,meta")
-            .eq("reason", "seedance25_video").eq("ref_id", ref).limit(1).execute()
-        )
-        rows = list(getattr(response, "data", None) or [])
-        if not rows:
-            return False
-        row = rows[0] or {}
-        row_id = str(row.get("id") or "").strip()
-        if not row_id:
-            return False
-        meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
-        merged = dict(meta)
-        merged.update({
-            "provider": "kie", "provider_task_id": task,
-            "seedance25_job_id": str(job_id or ""),
-            "provider_task_saved_at": int(time.time()),
-        })
-        billing_supabase.table("bot_balance_ledger").update({"meta": merged}).eq("id", row_id).execute()
-        return _seedance25_load_task_id_from_ledger(ref) == task
-    except Exception as exc:
-        print(f"[workspace_media/seedance25] ledger taskId persist failed ref={ref}: {exc}", flush=True)
-        return False
-
-
 async def _seedance25_persist_task_id_reliably(*, job: Dict[str, Any], task_id: str) -> None:
+    """Persist the KIE taskId in Redis before any provider polling begins.
+
+    The Redis reliable stream and state store are the recovery boundary for this
+    worker. This deliberately does not write to Supabase or alter the billing ledger.
+    """
     task = str(task_id or "").strip()
     job_id = str(job.get("job_id") or "").strip()
-    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
-    if not task:
-        raise RuntimeError("Seedance 2.5 KIE returned an empty taskId")
+    if not task or not job_id:
+        raise RuntimeError("Seedance 2.5 taskId persistence requires task_id and job_id")
     job["resume_task_id"] = task
     job["provider_task_id"] = task
     attempt = 0
     while True:
         attempt += 1
-        db_ok = await asyncio.to_thread(_seedance25_persist_task_id_to_ledger, charge_ref_id, task, job_id)
-        redis_ok = False
-        if job_id:
-            try:
-                await set_reliable_job_state(
-                    queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
-                    updates={"task_id": task, "phase": "provider_running"},
+        try:
+            await set_reliable_job_state(
+                queue_name=SEEDANCE25_QUEUE_NAME,
+                job_id=job_id,
+                updates={"task_id": task, "phase": "provider_running"},
+                ttl_sec=30 * 24 * 3600,
+            )
+            stored = await get_reliable_job_state(queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id)
+            if str((stored or {}).get("task_id") or "").strip() == task:
+                return
+        except Exception as exc:
+            if attempt == 1 or attempt % 12 == 0:
+                print(
+                    f"[workspace_media/seedance25] CRITICAL: Redis taskId persistence pending "
+                    f"job={job_id} attempt={attempt}: {exc}",
+                    flush=True,
                 )
-                redis_ok = True
-            except Exception as exc:
-                print(f"[workspace_media/seedance25] Redis taskId persist retry job={job_id} attempt={attempt}: {exc}", flush=True)
-        if db_ok and redis_ok:
-            return
         if attempt == 1 or attempt % 12 == 0:
-            print(f"[workspace_media/seedance25] CRITICAL: taskId not durable; retrying job={job_id} "
-                  f"redis={redis_ok} ledger={db_ok} attempt={attempt}", flush=True)
+            print(
+                f"[workspace_media/seedance25] CRITICAL: taskId not durable yet; retrying "
+                f"job={job_id} attempt={attempt}",
+                flush=True,
+            )
         await asyncio.sleep(min(5.0, 0.5 * attempt))
-
-
-def _seedance25_mark_submission_review(charge_ref_id: str, job_id: str, error: str) -> bool:
-    ref = str(charge_ref_id or "").strip()
-    if not ref or billing_supabase is None:
-        return False
-    try:
-        response = (
-            billing_supabase.table("bot_balance_ledger").select("id,meta")
-            .eq("reason", "seedance25_video").eq("ref_id", ref).limit(1).execute()
-        )
-        rows = list(getattr(response, "data", None) or [])
-        if not rows:
-            return False
-        row = rows[0] or {}
-        row_id = str(row.get("id") or "").strip()
-        if not row_id:
-            return False
-        meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
-        merged = dict(meta)
-        merged.update({
-            "seedance25_submission_status": "review_required",
-            "seedance25_job_id": str(job_id or ""),
-            "seedance25_review_error": str(error or "")[:300],
-            "seedance25_review_required_at": datetime.now(timezone.utc).isoformat(),
-        })
-        billing_supabase.table("bot_balance_ledger").update({"meta": merged}).eq("id", row_id).execute()
-        verify = (
-            billing_supabase.table("bot_balance_ledger").select("meta")
-            .eq("id", row_id).limit(1).execute()
-        )
-        saved = list(getattr(verify, "data", None) or [])
-        saved_meta = (saved[0] or {}).get("meta") if saved else None
-        return isinstance(saved_meta, dict) and saved_meta.get("seedance25_submission_status") == "review_required"
-    except Exception as exc:
-        print(f"[workspace_media/seedance25] review ledger marker failed ref={ref}: {exc}", flush=True)
-        return False
 
 
 async def _seedance25_lease_heartbeat(job: Dict[str, Any]) -> None:
@@ -698,14 +625,6 @@ async def _seedance25_worker_slot(slot: int) -> None:
                 continue
 
             resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
-            charge_ref_id = str(job.get("charge_ref_id") or "").strip()
-            if not resume_task_id and charge_ref_id:
-                resume_task_id = await asyncio.to_thread(_seedance25_load_task_id_from_ledger, charge_ref_id)
-                if resume_task_id and job_id:
-                    await set_reliable_job_state(
-                        queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
-                        updates={"task_id": resume_task_id, "phase": "provider_running"},
-                    )
             if resume_task_id:
                 job["resume_task_id"] = resume_task_id
                 job["provider_task_id"] = resume_task_id
@@ -782,16 +701,11 @@ async def _seedance25_worker_slot(slot: int) -> None:
             job_id = str((job or {}).get("job_id") or "").strip()
             if job_id:
                 try:
-                    await asyncio.to_thread(
-                        _seedance25_mark_submission_review,
-                        str((job or {}).get("charge_ref_id") or ""),
-                        job_id,
-                        str(exc),
-                    )
                     await set_reliable_job_state(
                         queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
                         updates={"terminal": "review_required", "phase": "review_required",
                                  "error_code": "provider_submission_unknown"},
+                        ttl_sec=30 * 24 * 3600,
                     )
                     await ack_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
                 except Exception as state_exc:
