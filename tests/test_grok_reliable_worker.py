@@ -94,10 +94,12 @@ class GrokReliableProcessorTests(unittest.IsolatedAsyncioTestCase):
         refund.assert_not_called()
 
     async def test_terminal_failure_refunds_only_after_charge_verification(self):
-        with patch.object(jobs, "run_grok_text_to_video", new=AsyncMock(
-            side_effect=GrokTaskFailedError("provider terminal failure"))),
-             patch.object(jobs, "ledger_ref_exists", side_effect=[True, False]),
-             patch.object(jobs, "add_tokens") as refund:
+        with (
+            patch.object(jobs, "run_grok_text_to_video", new=AsyncMock(
+                side_effect=GrokTaskFailedError("provider terminal failure"))),
+            patch.object(jobs, "ledger_ref_exists", side_effect=[True, False]),
+            patch.object(jobs, "add_tokens") as refund,
+        ):
             ok = await jobs.process_tg_grok_video_job(self.job)
         self.assertFalse(ok)
         refund.assert_called_once()
