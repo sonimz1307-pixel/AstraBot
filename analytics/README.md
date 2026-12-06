@@ -205,11 +205,9 @@ The store still does not query billing tables itself, open connections, or run i
 This helper is not registered as an MCP tool and is not connected to the public analytics reader. A future ingestion worker must use a separate, narrowly scoped database identity; do not reuse the MCP reader login or grant the MCP role access to `public.bot_balance_ledger`. The current helper is a boundary and testable lookup primitive, not a live provider adapter or production integration.
 
 
-### Scope of the Seedance task-ID callback test
+### Historical Seedance 2.5 task-ID callback audit (superseded)
 
-The focused `tests/test_seedance25_task_id_persistence.py` test imports the helper in `seedance_25_kie.py` and verifies retry/cancellation behavior in isolation. It stubs provider/worker dependencies so the test does not require the HTTP client or Supabase packages. Passing this unit test does **not** prove that the active `seedance_video` worker path persists task IDs.
-
-The currently inspected active worker imports `run_seedance_kie_*` from `seedance_kie.py`. Its `_remember_seedance_kie_task_id` callback only assigns a worker-local variable; it does not write a durable task-to-job-to-charge mapping. The `seedance_kie.py` helper currently logs and suppresses callback exceptions. Therefore the active path remains unauthoritative for provider-cost reconciliation until a durable persistence adapter is wired into that exact path and covered by worker-level tests. Do not mark Seedance task/charge reconciliation complete based on CI 506's isolated helper test.
+The focused `tests/test_seedance25_task_id_persistence.py` test imports the helper in `seedance_25_kie.py` and verifies retry/cancellation behavior in isolation. At the time of the original audit, this test did not prove that the active Telegram worker consumed the reliable queue or resumed KIE tasks after a restart. That gap prompted the dedicated Telegram reliable worker and processor implementation described in the current status section below. The original helper test remains useful, but it is no longer the only Seedance worker coverage.
 
 
 ### Seedance 2.5 Telegram queue-consumer audit (2026-12-06)
