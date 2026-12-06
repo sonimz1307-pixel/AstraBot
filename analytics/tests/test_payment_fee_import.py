@@ -65,7 +65,7 @@ class PaymentFeeImportTests(unittest.TestCase):
 
     def test_reconciles_fee_to_payment_reference(self):
         from analytics.payment_fee_import import reconcile_payment_fees
-        fees = parse_payment_fee_csv(HEADER + "\\n" + ROW)
+        fees = parse_payment_fee_csv(HEADER + "\n" + ROW)
         payments = [{"payment_id": "pay-001", "shop_account": "main", "currency": "RUB"}]
         result = reconcile_payment_fees(fees, payments)
         self.assertTrue(result["is_reconciled"])
@@ -74,7 +74,7 @@ class PaymentFeeImportTests(unittest.TestCase):
 
     def test_reports_orphan_fee_without_inventing_a_match(self):
         from analytics.payment_fee_import import reconcile_payment_fees
-        fees = parse_payment_fee_csv(HEADER + "\\n" + ROW)
+        fees = parse_payment_fee_csv(HEADER + "\n" + ROW)
         result = reconcile_payment_fees(fees, [])
         self.assertFalse(result["is_reconciled"])
         self.assertEqual(result["orphan_fee_ids"], ["fee-001"])
@@ -82,7 +82,7 @@ class PaymentFeeImportTests(unittest.TestCase):
 
     def test_reports_shop_and_currency_mismatches(self):
         from analytics.payment_fee_import import reconcile_payment_fees
-        fees = parse_payment_fee_csv(HEADER + "\\n" + ROW)
+        fees = parse_payment_fee_csv(HEADER + "\n" + ROW)
         payments = [{"payment_id": "pay-001", "shop_account": "other", "currency": "USD"}]
         result = reconcile_payment_fees(fees, payments)
         self.assertFalse(result["is_reconciled"])
@@ -93,7 +93,7 @@ class PaymentFeeImportTests(unittest.TestCase):
 
     def test_rejects_duplicate_payment_evidence(self):
         from analytics.payment_fee_import import reconcile_payment_fees
-        fees = parse_payment_fee_csv(HEADER + "\\n" + ROW)
+        fees = parse_payment_fee_csv(HEADER + "\n" + ROW)
         payment = {"payment_id": "pay-001", "shop_account": "main", "currency": "RUB"}
         with self.assertRaisesRegex(ValueError, "Duplicate payment_id"):
             reconcile_payment_fees(fees, [payment, payment])
