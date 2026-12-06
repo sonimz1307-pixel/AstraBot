@@ -175,7 +175,8 @@ class PostgresTests(unittest.TestCase):
         by_model = {row[0]: (row[1], row[2]) for row in rows}
         self.assertEqual(by_model["Suno"], (1, 3))
         self.assertEqual(by_model["Kling"], (1, 4))
-        self.assertEqual(by_model["Seedance"], (2, 7))  # includes the pre-existing Seedance ledger fixture
+        self.assertEqual(by_model["Seedance"], (1, 2))
+        self.assertEqual(by_model["Seedance 2.5"], (1, 5))
         self.assertEqual(by_model["GPT Image"], (1, 6))
 
     def test_charge(self):
