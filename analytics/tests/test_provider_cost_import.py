@@ -61,5 +61,10 @@ class ProviderCostImportTests(unittest.TestCase):
             parse_provider_cost_csv(HEADER + ",amount\n" + BASE.split("\n", 1)[1] + ",1")
 
 
+    def test_rejects_rows_with_extra_columns(self):
+        with self.assertRaisesRegex(ValueError, "Too many CSV fields"):
+            parse_provider_cost_csv(BASE + ",unexpected")
+
+
 if __name__ == "__main__":
     unittest.main()
