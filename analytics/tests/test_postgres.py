@@ -179,7 +179,7 @@ class PostgresTests(unittest.TestCase):
                     (provider, model, provider_task_id, internal_job_id,
                      charge_ref, charge_reason, source_recorded_at)
                 VALUES (%s, %s, %s, %s, %s, %s, %s)
-            """, (provider, "Seedance 2.5", task_id, "job-ci-1",
+            """, (provider, "Seedance 2.5", task_id, f"job-{suffix}",
                   charge_ref, reason, "2026-01-01T10:00:00Z"))
 
     def test_provider_evidence_is_inserted_and_status_events_are_append_only(self):
@@ -197,21 +197,29 @@ class PostgresTests(unittest.TestCase):
                   JOIN nabex_analytics.provider_generation_status_events s
                     USING (provider, provider_task_id)
             """).fetchone()
-        self.assertEqual(row, ("kie", "task-ci-1", "job-ci-1",
-                               "charge-ci-1", "seedance25_video", "success"))
+        self.assertEqual(row, (
+            "kie", f"task-{self._testMethodName}",
+            f"job-{self._testMethodName}", f"charge-{self._testMethodName}",
+            "seedance25_video", "success",
+        ))
 
     def test_provider_evidence_rejects_duplicate_provider_task(self):
         import psycopg
         self._insert_provider_evidence()
         with self.assertRaises(psycopg.errors.UniqueViolation):
-            self._insert_provider_evidence(task_id="task-ci-1", charge_ref="charge-ci-2",
-                                            reason="kling3_kie_create")
+            self._insert_provider_evidence(
+                task_id=f"task-{self._testMethodName}", charge_ref="charge-other",
+                reason="kling3_kie_create"
+            )
 
     def test_provider_evidence_rejects_reused_charge_identity(self):
         import psycopg
         self._insert_provider_evidence()
         with self.assertRaises(psycopg.errors.UniqueViolation):
-            self._insert_provider_evidence(task_id="task-ci-2", charge_ref="charge-ci-1")
+            self._insert_provider_evidence(
+                task_id="task-other",
+                charge_ref=f"charge-{self._testMethodName}"
+            )
 
     def test_provider_evidence_mapping_cannot_be_updated_or_deleted(self):
         import psycopg
