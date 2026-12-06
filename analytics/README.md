@@ -46,6 +46,14 @@ Refund reconciliation fetches the refund from the originating shop and also fetc
 No production migration, Supabase change, Render change, deployment, real payment or live generation is authorized by this prototype.
 
 
+## Unified provider evidence reconciliation (read-only prototype)
+
+`analytics.provider_evidence_reconciliation.ingest_provider_snapshot` is an allowlisted dispatcher for explicit durable snapshots from Seedance 2.5, Kling 3.0 KIE, Kling Turbo, workspace music (SunoAPI/PiAPI), and Wan 3.0. The caller must obtain Redis job/state snapshots through a separately authorized read-only Redis client and pass them in; the dispatcher itself does not scan Redis, open connections, call provider APIs, or write to billing/Supabase.
+
+For Redis-backed routes, import is rejected unless the reliable-state snapshot contains a provider task ID and the confirmed `provider_running` phase. The dispatcher also requires the original internal job and charge references. The route-specific adapters independently validate the exact debit reason and provider metadata through the separate read-only ledger connection before appending evidence to the isolated analytics store. Wan 3.0 is handled through its existing task mapping on the original ledger debit.
+
+This is a reconciliation boundary, not a production scheduler: it is not wired into production workers and does not guarantee historical recovery after Redis state has been deleted. Provider terminal status remains `unknown` until a separate authoritative status source is integrated. Missing or ambiguous source data must remain unresolved rather than being inferred as a successful generation or zero cost.
+
 ## Provider cost evidence import (read-only prototype)
 
 `analytics.provider_cost_import.parse_provider_cost_csv` parses a normalized CSV export into validated in-memory records. It does not call KIE/Suno, access provider credentials, write to PostgreSQL/Supabase, or alter billing.
