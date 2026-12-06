@@ -346,3 +346,22 @@ caller-supplied evidence rather than ledger-verified fields. A recovered task
 ID does not prove a terminal provider result; status remains `unknown`.
 The adapter writes only to the isolated analytics store and is not connected
 to production workers. It performs no Redis, Supabase, or billing writes.
+
+
+### PiAPI workspace music Redis-to-ledger adapter and backend routing
+
+`ingest_piapi_workspace_music_provider_generation_evidence` imports a
+caller-supplied PiAPI task ID and reliable-queue job ID, verifies the original
+`workspace_music` debit, and checks `origin=workspace_music`, `ai=suno`,
+and the original backend selection (`auto` or `piapi`). The actual provider
+must independently be `piapi` in the Redis task state. This distinction is
+required because the initial debit is recorded before an `auto` provider
+fallback resolves. The SunoAPI adapter applies the corresponding checks for
+an actual Redis backend of `sunoapi`, and accepts an original ledger backend
+selection of `auto` or `sunoapi`.
+
+Neither adapter claims the ledger stores the selected model or internal queue
+job ID; those are caller-supplied task evidence. Both preserve status as
+`unknown` until a separately verified provider terminal result exists.
+Both are explicit analytics-ingestion functions and are not wired into
+production workers. No Redis, Supabase, or billing writes are performed.
