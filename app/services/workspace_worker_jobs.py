@@ -31,6 +31,8 @@ from free_plan_limits import FEATURE_TTS, release_free_usage
 from grok_video_replicate import (
     GROK_LEGACY_MODEL,
     GrokVideoError,
+    GrokTaskPendingError,
+    GrokTaskFailedError,
     is_grok15_model,
     normalize_grok15_aspect_ratio,
     normalize_grok15_duration,
@@ -1076,9 +1078,11 @@ async def process_tg_kling3_turbo_video_job(
 
 
 
-async def process_tg_grok_video_job(job: Dict[str, Any]) -> None:
+async def process_tg_grok_video_job(job: Dict[str, Any], on_provider_task_id: Optional[Callable[[str], Any]] = None) -> bool:
+    """Process Telegram Grok with durable taskId recovery and refund safety."""
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
+    job_id = str(job.get("job_id") or "").strip()
     model = normalize_grok_model(job.get("model") or GROK_LEGACY_MODEL)
     mode = str(job.get("mode") or "text_to_video").strip().lower()
     prompt = str(job.get("prompt") or "")
@@ -1086,8 +1090,7 @@ async def process_tg_grok_video_job(job: Dict[str, Any]) -> None:
         duration = normalize_grok15_duration(job.get("duration") or 5)
         resolution = normalize_grok15_resolution(job.get("resolution") or "480p")
         aspect_ratio = normalize_grok15_aspect_ratio(job.get("aspect_ratio") or "16:9")
-        provider_mode = ""
-        display_name = "Grok 1.5 Preview"
+        provider_mode, display_name = "", "Grok 1.5 Preview"
     else:
         duration = normalize_grok_duration(job.get("duration") or 6)
         resolution = normalize_grok_resolution(job.get("resolution") or "480p")
@@ -1095,67 +1098,77 @@ async def process_tg_grok_video_job(job: Dict[str, Any]) -> None:
         provider_mode = normalize_grok_provider_mode(job.get("provider_mode") or "normal")
         display_name = "Grok"
     charge_tokens = int(job.get("charge_tokens") or 0)
-    charge_ref_id = str(job.get("charge_ref_id") or "")
-    refund_reason = str(job.get("refund_reason") or "grok_video_refund")
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    refund_reason = str(job.get("refund_reason") or "grok_video_refund").strip()
+    known_task_id = str(job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+    if not chat_id or not user_id or not job_id:
+        raise RuntimeError("tg_grok_video_run job missing chat_id/user_id/job_id")
+    if refund_reason != "grok_video_refund" or charge_tokens <= 0 or not charge_ref_id:
+        raise RuntimeError("Grok job has invalid refund or original charge details")
 
-    if not chat_id or not user_id:
-        raise RuntimeError("tg_grok_video_run job missing chat_id/user_id")
+    async def _persist_task_id(task_id: str) -> None:
+        nonlocal known_task_id
+        task = str(task_id or "").strip()
+        if not task or on_provider_task_id is None:
+            raise RuntimeError("Grok reliable worker requires a valid taskId persistence callback")
+        result = on_provider_task_id(task)
+        if hasattr(result, "__await__"):
+            await result
+        known_task_id = task
 
+    async def _refund_once(stage: str, error: BaseException) -> None:
+        original_exists = await asyncio.to_thread(ledger_ref_exists, reason="grok_video", ref_id=charge_ref_id)
+        if not original_exists:
+            raise RuntimeError("Grok refund cannot verify original charge")
+        if await asyncio.to_thread(ledger_ref_exists, reason=refund_reason, ref_id=charge_ref_id):
+            return
+        await asyncio.to_thread(
+            add_tokens, user_id, charge_tokens, reason=refund_reason, ref_id=charge_ref_id,
+            meta={"origin": "tg_grok_video", "model": model, "stage": stage, "error": str(error)[:300]},
+        )
+
+    start_frame_url = str(job.get("start_frame_url") or "").strip()
     try:
-        video_url: Optional[str] = None
-        start_frame_url = str(job.get("start_frame_url") or "").strip()
         if mode == "image_to_video" and not start_frame_url:
             raise GrokVideoError(f"Для {display_name} Image → Video нужен start frame")
+        common = {"on_task_id": _persist_task_id, "resume_task_id": known_task_id}
         if is_grok15_model(model):
             if mode != "image_to_video":
                 raise GrokVideoError("Grok 1.5 Preview поддерживает только Image → Video")
             video_url = await run_grok15_image_to_video(
-                user_id=user_id,
-                image_url=start_frame_url,
-                prompt=prompt,
-                duration=duration,
-                resolution=resolution,
-                aspect_ratio=aspect_ratio,
+                user_id=user_id, image_url=start_frame_url, prompt=prompt, duration=duration,
+                resolution=resolution, aspect_ratio=aspect_ratio, **common,
             )
         elif mode == "image_to_video":
             video_url = await run_grok_image_to_video(
-                user_id=user_id,
-                image_url=start_frame_url,
-                prompt=prompt,
-                duration=duration,
-                resolution=resolution,
-                aspect_ratio=aspect_ratio,
-                provider_mode=provider_mode,
+                user_id=user_id, image_url=start_frame_url, prompt=prompt, duration=duration,
+                resolution=resolution, aspect_ratio=aspect_ratio, provider_mode=provider_mode, **common,
             )
         else:
             video_url = await run_grok_text_to_video(
-                prompt=prompt,
-                duration=duration,
-                resolution=resolution,
-                aspect_ratio=aspect_ratio,
-                provider_mode=provider_mode,
+                prompt=prompt, duration=duration, resolution=resolution,
+                aspect_ratio=aspect_ratio, provider_mode=provider_mode, **common,
             )
         if not video_url:
-            raise GrokVideoError("Grok did not return video url")
+            raise GrokTaskPendingError("Grok task has no video URL yet")
         await _tg_send_video_url(chat_id, video_url, caption=f"✅ {display_name} готов")
-    except Exception as e:
-        if charge_tokens > 0:
-            try:
-                add_tokens(
-                    int(user_id),
-                    int(charge_tokens),
-                    reason=refund_reason,
-                    ref_id=charge_ref_id or None,
-                    meta={"origin": "tg_grok_video", "model": model, "error": str(e)[:300]},
-                )
-            except TypeError:
-                add_tokens(int(user_id), int(charge_tokens), reason=refund_reason)
-            except Exception:
-                pass
-        try:
-            await _tg_send_message(chat_id, f"❌ Ошибка {display_name}: {e}")
-        except Exception:
-            pass
+        return True
+    except GrokTaskPendingError:
+        raise
+    except GrokTaskFailedError as exc:
+        await _refund_once("provider_terminal_fail", exc)
+        await _tg_send_message(chat_id, f"❌ Ошибка {display_name}: {exc}")
+        return False
+    except GrokVideoError as exc:
+        if known_task_id:
+            raise GrokTaskPendingError(f"Grok task requires retry without refund: {exc}") from exc
+        await _refund_once("provider_rejected_or_invalid", exc)
+        await _tg_send_message(chat_id, f"❌ Ошибка {display_name}: {exc}")
+        return False
+    except Exception as exc:
+        if known_task_id:
+            raise GrokTaskPendingError(f"Grok task requires retry without refund: {exc}") from exc
+        raise
 
 
 async def process_tg_omni_flash_video_job(job: Dict[str, Any]) -> None:
