@@ -938,7 +938,16 @@ async def process_tg_kling3_kie_video_job(
                 await _tg_send_video_url(chat_id, video_url, caption="✅ Kling 3.0 - New готов")
                 return True
             await asyncio.sleep(5.0)
-    except Kling3KieSubmissionUnknownError:
+    except Kling3KieSubmissionUnknownError as exc:
+        try:
+            await _tg_send_message(
+                chat_id,
+                "⚠️ Kling 3.0 - New: KIE не подтвердил результат запуска. "
+                "Не запускай генерацию повторно: списание сохранено для проверки. "
+                f"Код обращения: {charge_ref_id[-8:]}",
+            )
+        except Exception:
+            pass
         raise
     except Exception as exc:
         if known_task_id:
