@@ -92,3 +92,16 @@ This is a tested calculation module, not yet a production admin API or dashboard
 The `daily_paid_generations` view is a ledger charge-event report, not a count of provider jobs confirmed as completed. Negative token-ledger rows are classified by reason/model/provider metadata; positive refunds are excluded from charge-event counts. In particular, Kling uses a `kling_hold` debit when a job is created and a `kling_rollback` credit if the provider job fails. The hold is therefore one charge event; its rollback is not a second generation and does not erase the historical debit event.
 
 The dashboard labels this metric as token charge events to avoid presenting it as successful completed generations. A true completed-generation metric requires joining the provider job/generation status source to its stable charge reference. Until that relation is verified end-to-end for each provider, do not relabel charge events as completed jobs or infer model revenue from them.
+
+
+### Payment-fee attribution boundary
+
+A processor fee is natively tied to a payment ID and shop account, not to an AI model or generation. A payment-to-model link must be established from source records before any model-level fee can be reported. The current fee CSV importer validates fee-to-payment references, shop and currency; it does not establish a payment-to-generation/model link.
+
+Do not allocate a shared payment fee pro rata by token usage, generation count, revenue share, or tariff unless the business explicitly approves an allocation policy and the required source evidence is available. Until then:
+- show processor fees at the payment/shop aggregate level only;
+- keep per-model payment fees and contribution unknown when attribution is incomplete;
+- treat an explicitly verified complete empty fee export differently from a missing export;
+- do not infer zero fees for a model merely because no row for that model appears in a partial export.
+
+The provider-cost importer requires a `generation_ref`, but that alone does not prove a successful generation. Reconcile it against the provider job status and the platform's stable charge reference before calling it a completed-generation cost.
