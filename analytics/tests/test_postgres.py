@@ -153,5 +153,30 @@ class PostgresTests(unittest.TestCase):
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 with c.transaction():
                     c.execute("SELECT * FROM public.bot_balance_ledger")
+    def test_paid_generation_view_classifies_known_model_charge_reasons(self):
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id)
+                VALUES
+                    (9, '2026-01-01 13:00Z', -3, 'suno_generation', '{"provider":"suno","model":"V6"}', 'suno-ref'),
+                    (10, '2026-01-01 13:01Z', -4, 'kling3_kie_create', '{"provider":"kie","model":"Kling 3.0 - New"}', 'kling-ref'),
+                    (11, '2026-01-01 13:02Z', -5, 'seedance25_video', '{"provider_kind":"seedance25"}', 'seedance-ref'),
+                    (12, '2026-01-01 13:03Z', -6, 'gpt_image_26', '{"provider":"openai","model":"GPT Image 2.6"}', 'image-ref'),
+                    (13, '2026-01-01 13:04Z', 5, 'suno_refund', '{"provider":"suno","model":"V6"}', 'suno-refund')
+            """)
+        with self.connect() as c:
+            rows = c.execute("""
+                SELECT model, charge_events, tokens_charged
+                  FROM nabex_analytics.daily_paid_generations
+                 WHERE day_msk = DATE '2026-01-01'
+                 ORDER BY model
+            """).fetchall()
+        by_model = {row[0]: (row[1], row[2]) for row in rows}
+        self.assertEqual(by_model["Suno"], (1, 3))
+        self.assertEqual(by_model["Kling"], (1, 4))
+        self.assertEqual(by_model["Seedance"], (1, 5))
+        self.assertEqual(by_model["GPT Image"], (1, 6))
+
     def test_charge(self):
         self.assertEqual(self.metric("paid_generations")["tokens_charged"],2)
