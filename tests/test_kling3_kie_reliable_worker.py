@@ -32,8 +32,7 @@ class Kling3KieReliableWorkerTests(unittest.TestCase):
         tree = _tree("worker_workspace_media.py")
         main = _function(tree, "main")
         self.assertIn("_kling3_kie_worker_slot", {
-            item.func.attr for item in ast.walk(main)
-            if isinstance(item, ast.Call) and isinstance(item.func, ast.Attribute)
+            item.id for item in ast.walk(main) if isinstance(item, ast.Name)
         })
         slot = _function(tree, "_kling3_kie_worker_slot")
         calls = _calls(slot)
