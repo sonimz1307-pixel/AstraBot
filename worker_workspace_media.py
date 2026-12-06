@@ -700,24 +700,31 @@ async def _seedance25_worker_slot(slot: int) -> None:
                     pass
             job_id = str((job or {}).get("job_id") or "").strip()
             if job_id:
-                try:
-                    await set_reliable_job_state(
-                        queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
-                        updates={
-                            "terminal": "review_required",
-                            "phase": "review_required",
-                            "error_code": "provider_submission_unknown",
-                            "charge_ref_id": str((job or {}).get("charge_ref_id") or ""),
-                            "user_id": int((job or {}).get("user_id") or 0),
-                            "chat_id": int((job or {}).get("chat_id") or 0),
-                        },
-                        ttl_sec=30 * 24 * 3600,
-                    )
-                    await ack_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
-                except Exception as state_exc:
-                    print(f"[workspace_media/seedance25] review settlement deferred job={job_id}: {state_exc}", flush=True)
-                    await asyncio.sleep(2.0)
-                    continue
+                # Do not let this slot process another job until the manual-review
+                # marker is durable in Redis. Replaying createTask after an unknown
+                # provider response could create a second paid generation.
+                while True:
+                    try:
+                        await set_reliable_job_state(
+                            queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
+                            updates={
+                                "terminal": "review_required",
+                                "phase": "review_required",
+                                "error_code": "provider_submission_unknown",
+                                "charge_ref_id": str((job or {}).get("charge_ref_id") or ""),
+                                "user_id": int((job or {}).get("user_id") or 0),
+                                "chat_id": int((job or {}).get("chat_id") or 0),
+                            },
+                            ttl_sec=30 * 24 * 3600,
+                        )
+                        await ack_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
+                        break
+                    except Exception as state_exc:
+                        print(
+                            f"[workspace_media/seedance25] review settlement retry job={job_id}: {state_exc}",
+                            flush=True,
+                        )
+                        await asyncio.sleep(5.0)
             print(f"[workspace_media/seedance25] manual settlement required job={job_id}: {exc}", flush=True)
             job = None
         except Exception as exc:
