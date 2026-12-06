@@ -352,6 +352,31 @@ class PostgresTests(unittest.TestCase):
                     source="provider_callback",
                 )
 
+    def test_read_only_ledger_lookup_resolves_original_charge_reference(self):
+        from analytics.ledger_lookup import fetch_persisted_ledger_evidence
+        from uuid import uuid5, NAMESPACE_URL
+        suffix = self._testMethodName
+        persisted_ref = str(uuid5(NAMESPACE_URL, suffix))
+        source_ref = f"charge-{suffix}"
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id)
+                VALUES (%s, '2026-01-03T10:00:00Z', -7, 'seedance25_video',
+                        %s::jsonb, %s)
+            """, (
+                1000 + abs(hash(suffix)) % 100000,
+                __import__("json").dumps({"ref_tag": source_ref}),
+                persisted_ref,
+            ))
+        with self.connect() as c:
+            evidence = fetch_persisted_ledger_evidence(
+                c, source_ref, "seedance25_video"
+            )
+        self.assertEqual(evidence["ref_id"], persisted_ref)
+        self.assertEqual(evidence["reason"], "seedance25_video")
+        self.assertEqual(evidence["delta_tokens"], -7)
+
     def test_raw_access_denied(self):
         import psycopg
         with self.reader() as c:
