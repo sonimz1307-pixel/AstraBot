@@ -9,6 +9,7 @@ statement and are not subtracted here.
 from collections import deque
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from operator import itemgetter
 
 
 def _positive_money(value, field):
@@ -77,14 +78,15 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits):
                        "charge_id": charge_id, "model": model.strip(),
                        "tokens": _positive_int(item.get("tokens"), "debit tokens")})
 
-    events = [(x["at"], 0, x) for x in lots] + [(x["at"], 1, x) for x in debits]
-    events.sort(key=lambda x: (x[0], x[1], x[2].get("payment_id", x.get("charge_id", ""))))
+    events = [(lot["at"], 0, lot["payment_id"], lot) for lot in lots]
+    events.extend((debit["at"], 1, debit["charge_id"], debit) for debit in debits)
+    events.sort(key=itemgetter(0, 1, 2))
     available = deque()
     by_model = {}
     allocations = []
     unattributed_tokens = 0
 
-    for _, kind, item in events:
+    for _, kind, _, item in events:
         if kind == 0:
             available.append(item)
             continue
