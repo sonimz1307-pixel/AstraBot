@@ -30,6 +30,9 @@ class Verifier(TokenVerifier):
         claims = jwt.decode(token, key.key, algorithms=["RS256"],
                             issuer=self.issuer, audience=self.resource,
                             options={"require": ["exp", "iss", "aud", "sub"]})
+        subject = claims.get("sub")
+        if not isinstance(subject, str) or not subject.strip():
+            return None
         scopes = claims.get("scope", "")
         if not isinstance(scopes, str) or SCOPE not in scopes.split():
             return None
