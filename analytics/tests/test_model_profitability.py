@@ -62,6 +62,14 @@ class ModelProfitabilityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             calculate_model_profitability(**args)
 
+    def test_verified_empty_fee_export_counts_as_zero_for_model(self):
+        args = self.entries()
+        args["payment_fee_entries"] = []
+        result = calculate_model_profitability(**args)["models"][0]
+        self.assertEqual(result["payment_fees_rub"], Decimal("0.00"))
+        self.assertEqual(result["contribution_rub"], Decimal("750.00"))
+        self.assertTrue(result["is_complete"])
+
     def test_loss_is_reported_without_clamping(self):
         args = self.entries()
         args["provider_cost_entries"][0]["amount_rub"] = "1200"
