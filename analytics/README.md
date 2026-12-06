@@ -365,3 +365,20 @@ job ID; those are caller-supplied task evidence. Both preserve status as
 `unknown` until a separately verified provider terminal result exists.
 Both are explicit analytics-ingestion functions and are not wired into
 production workers. No Redis, Supabase, or billing writes are performed.
+
+
+### Explicit workspace music Redis reconciliation entry point
+
+`ingest_workspace_music_redis_state` accepts a job payload and a reliable
+Redis state snapshot supplied by an authorized caller. It validates the
+internal job ID, generation ID, original charge reference, selected Suno AI,
+provider task ID, actual backend, and `provider_running` phase before
+dispatching to the SunoAPI or PiAPI evidence adapter. This handles the
+important distinction between the original `auto` billing selection and the
+actual backend recorded in Redis.
+
+The entry point does not connect to Redis or open database connections. The
+caller must supply a read-only ledger connection and a separate analytics
+ingestion connection. It is not imported by or wired into production workers;
+it is an explicit reconciliation boundary, with tests for both provider
+routes and rejected/incomplete Redis states.
