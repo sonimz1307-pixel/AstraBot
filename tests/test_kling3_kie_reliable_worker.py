@@ -32,7 +32,7 @@ class Kling3KieReliableWorkerTests(unittest.TestCase):
         tree = _tree("worker_workspace_media.py")
         main = _function(tree, "main")
         self.assertIn("_kling3_kie_worker_slot", {
-            item.func.id for item in ast.walk(main)
+            item.func.attr for item in ast.walk(main)
             if isinstance(item, ast.Call) and isinstance(item.func, ast.Attribute)
         })
         slot = _function(tree, "_kling3_kie_worker_slot")
@@ -99,7 +99,7 @@ class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
              patch.object(jobs, "normalize_kling3_kie_task", return_value={
                  "status": "failed", "error_message": "provider failed"
              }), \
-             patch.object(jobs, "ledger_ref_exists", return_value=False), \
+             patch.object(jobs, "ledger_ref_exists", side_effect=[True, False]), \
              patch.object(jobs, "add_tokens") as refund:
             create.return_value = {"data": {"taskId": "kie-task-fail"}}
             ok = await jobs.process_tg_kling3_kie_video_job(
