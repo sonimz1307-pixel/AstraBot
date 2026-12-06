@@ -124,3 +124,15 @@ The function is pure in-memory validation: it does not query KIE/Suno, read cred
 ### Exact token-debit reason matching
 
 Provider-cost reconciliation requires each generation evidence record to name both its stable `charge_ref` and the exact expected `charge_reason`. The matched ledger row must have that same reason and a negative token delta. A refund row, an unrelated debit sharing a reference, or a row with a different billing reason is not accepted as the generation charge. Provider-specific source adapters must derive the expected reason from the actual billing path, not infer it from the display model name.
+
+
+## Existing AstraBot provider-source audit (2026-12-06)
+
+The current source code was inspected before attempting any live adapter wiring:
+
+- Seedance 2.5 creates a stable internal `job_id` and separate `charge_ref_id`; its billing reason is `seedance25_video`. KIE returns a provider `taskId`. These identifiers must remain distinct. The importer needs a persisted mapping between provider task ID, internal job ID and charge reference before matching an invoice line.
+- The Seedance worker captures KIE task IDs in a worker-local callback. That callback alone is not a durable analytics source. Do not treat a worker-local variable or internal queue `job_id` as the provider invoice generation reference.
+- Kling variants use distinct billing reasons, including `kling3_kie_create`, `kling3_create`, and `kling3_turbo_create`; job payloads carry a `charge_ref_id`. Generic Kling hold/rollback paths are separate and must not be conflated with successful provider jobs.
+- SunoAPI callbacks contain `task_id` and signed user/chat context. The billing helpers `charge_suno_generation` / `refund_suno_generation` exist, but the inspected callback handler does not itself persist a task-to-charge mapping. Do not infer one from user ID, callback time, or model label.
+
+Live KIE/Kling/Suno adapters are therefore not yet connected to an authoritative persisted generation-to-ledger evidence source. The pure reconciliation function is a validation boundary only. The next safe implementation must add or identify a durable, read-only evidence source for each provider, preserving the original billing reference and exact charge reason. Any change to production billing, database schema, Supabase, provider credentials or deployment remains out of scope and requires separate approval.
