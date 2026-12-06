@@ -14,14 +14,20 @@ WITH p AS (
  (SELECT val::numeric FROM unnest(ARRAY[meta::jsonb->>'amount_rub',meta::jsonb->>'rub',meta::jsonb->>'amount',meta::jsonb->'metadata'->>'amount_rub',meta::jsonb->'metadata'->>'rub',meta::jsonb->'metadata'->>'amount']) WITH ORDINALITY AS a(val,n) WHERE CASE WHEN val ~ '^[0-9]{1,18}(\.[0-9]{1,8})?$' THEN val::numeric > 0 ELSE false END ORDER BY n LIMIT 1) AS amount
  FROM public.bot_balance_ledger WHERE delta_tokens > 0 AND reason IN ('yookassa_topup','yookassa_subscription')
 ), ranked AS (
- SELECT *, row_number() OVER (PARTITION BY payment_key ORDER BY created_at,id) AS rn, min(amount) OVER (PARTITION BY payment_key) AS lo, max(amount) OVER (PARTITION BY payment_key) AS hi FROM p
+ SELECT *,
+        row_number() OVER (PARTITION BY payment_key ORDER BY created_at,id) AS rn,
+        count(*) OVER (PARTITION BY payment_key) AS key_rows,
+        count(amount) OVER (PARTITION BY payment_key) AS amount_rows,
+        min(amount) OVER (PARTITION BY payment_key) AS lo,
+        max(amount) OVER (PARTITION BY payment_key) AS hi
+ FROM p
 )
 SELECT (created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
  count(*) FILTER (WHERE rn=1) AS unique_payment_keys,
  count(*) FILTER (WHERE rn>1) AS duplicate_rows,
  count(*) FILTER (WHERE rn=1 AND lo<>hi) AS conflicting_amount_keys,
- count(*) FILTER (WHERE rn=1 AND (lo IS NULL OR lo<>hi)) AS unresolved_amount_keys,
- sum(lo) FILTER (WHERE rn=1 AND lo=hi) AS deduplicated_recorded_rub
+ count(*) FILTER (WHERE rn=1 AND (amount_rows < key_rows OR lo IS NULL OR lo<>hi)) AS unresolved_amount_keys,
+ sum(lo) FILTER (WHERE rn=1 AND amount_rows = key_rows AND lo=hi) AS deduplicated_recorded_rub
 FROM ranked GROUP BY 1;
 CREATE VIEW nabex_analytics.daily_token_refunds AS
 SELECT (created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
