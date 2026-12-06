@@ -98,10 +98,6 @@ class ProviderEvidencePipelineTests(unittest.TestCase):
         self.analytics.execute.assert_not_called()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Wan3LedgerAdapterTests(unittest.TestCase):
     def setUp(self):
         from analytics.provider_evidence_pipeline import ingest_wan3_provider_generation_evidence
