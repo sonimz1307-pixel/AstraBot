@@ -347,3 +347,87 @@ def ingest_kling3_turbo_provider_generation_evidence(
         observed_at=observed_at,
         source=source,
     )
+
+
+def ingest_sunoapi_workspace_music_provider_generation_evidence(
+    analytics_connection,
+    ledger_connection,
+    *,
+    charge_ref_id,
+    internal_job_id,
+    provider_task_id,
+    model,
+    observed_at,
+    source="sunoapi_workspace_music_redis_reliable_state",
+):
+    """Join a recovered SunoAPI task ID to its original workspace_music debit.
+
+    The Redis reliable-state caller supplies the task/job mapping. The adapter
+    verifies the original charge reference, exact charge reason, and ledger
+    metadata identifying the SunoAPI/Suno workspace route. The ledger does not
+    store the selected Suno model, so model is retained as caller-supplied
+    submission evidence and is not falsely described as ledger-verified.
+    A task ID alone cannot establish a terminal provider result; status remains
+    unknown. No billing, Redis, or Supabase writes are performed.
+    """
+    required = {
+        "charge_ref_id": charge_ref_id,
+        "internal_job_id": internal_job_id,
+        "provider_task_id": provider_task_id,
+        "model": model,
+    }
+    for field, value in required.items():
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"SunoAPI workspace music evidence requires {field}")
+    if analytics_connection is None or not callable(
+        getattr(analytics_connection, "transaction", None)
+    ):
+        raise ValueError("An analytics transaction connection is required")
+    if ledger_connection is None or not callable(
+        getattr(ledger_connection, "cursor", None)
+    ):
+        raise ValueError("A separate read-only ledger connection is required")
+    if analytics_connection is ledger_connection:
+        raise ValueError("Ledger and analytics connections must be separate")
+    if observed_at is None:
+        raise ValueError("observed_at is required")
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("source is required")
+
+    charge_ref = charge_ref_id.strip()
+    normalized_model = model.strip()
+    ledger_row = fetch_persisted_ledger_evidence(
+        ledger_connection, charge_ref, "workspace_music"
+    )
+    meta = ledger_row.get("meta")
+    if not isinstance(meta, dict):
+        raise ValueError("Workspace music ledger metadata is invalid")
+    if str(meta.get("origin") or "").strip().casefold() != "workspace_music":
+        raise ValueError("Workspace music ledger origin metadata does not match")
+    if str(meta.get("ai") or "").strip().casefold() != "suno":
+        raise ValueError("Workspace music ledger AI metadata does not match Suno")
+    if str(meta.get("backend") or "").strip().casefold() != "sunoapi":
+        raise ValueError("Workspace music ledger backend metadata does not match SunoAPI")
+
+    provider_task = {
+        "provider": "sunoapi",
+        "model": normalized_model,
+        "status": "unknown",
+        "provider_task_id": provider_task_id.strip(),
+    }
+    submission = {
+        "provider": "sunoapi",
+        "model": normalized_model,
+        "job_id": internal_job_id.strip(),
+        "charge_ref_id": charge_ref,
+        "charge_reason": "workspace_music",
+    }
+    with analytics_connection.transaction():
+        return persist_generation_evidence(
+            analytics_connection,
+            provider_task,
+            submission,
+            ledger_row=ledger_row,
+            observed_at=observed_at,
+            source=source,
+        )
