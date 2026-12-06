@@ -85,7 +85,7 @@ def calculate_model_profitability(*, revenue_entries, provider_cost_entries, pay
 
         revenue_total = None if rev is None or rev["missing_ids"] else rev["amount"]
         cost_total = None if cost is None or cost["missing_ids"] else cost["amount"]
-        fee_total = None if fee is None or fee["missing_ids"] else fee["amount"]
+        fee_total = None if payment_fee_entries is None else (Decimal("0.00") if fee is None else (None if fee["missing_ids"] else fee["amount"]))
         contribution = None
         margin = None
         if not missing:
