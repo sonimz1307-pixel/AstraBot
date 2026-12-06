@@ -751,6 +751,15 @@ async def process_tg_seedance25_video_job(
                 f"Seedance 2.5 result delivery/poll needs retry for taskId={known_task_id}: {exc}"
             ) from exc
         if provider_submission_started:
+            try:
+                await _tg_send_message(
+                    chat_id,
+                    "⚠️ Seedance 2.5: не удалось подтвердить ответ KIE при запуске. "
+                    "Повторно не запускай генерацию: списание сохранено для проверки. "
+                    f"Код обращения: {charge_ref_id[-8:] or str(job.get('job_id') or '')[-8:]}",
+                )
+            except Exception:
+                pass
             raise Seedance25SubmissionUnknownError(
                 f"Seedance 2.5 createTask outcome unknown for job={job.get('job_id')}: {exc}"
             ) from exc
