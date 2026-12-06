@@ -24,7 +24,7 @@ class Seedance25TaskIdPersistenceTests(unittest.IsolatedAsyncioTestCase):
             if len(attempts) < 3:
                 raise OSError("temporary persistence outage")
 
-        with patch("seedance_25_kie.asyncio.sleep", new=AsyncMock()) as sleep:
+        with patch.object(asyncio, "sleep", new=AsyncMock()) as sleep:
             await _notify_task_id(persist, "kie-task-123")
 
         self.assertEqual(attempts, ["kie-task-123"] * 3)
