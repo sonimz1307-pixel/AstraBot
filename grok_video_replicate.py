@@ -58,6 +58,14 @@ class GrokVideoError(RuntimeError):
     pass
 
 
+class GrokTaskPendingError(GrokVideoError):
+    """KIE submission or task outcome is uncertain; preserve charge and resume."""
+
+
+class GrokTaskFailedError(GrokVideoError):
+    """KIE explicitly reported terminal failure; a refund is safe."""
+
+
 def normalize_grok_model(value: Any) -> str:
     raw = str(value or "").strip().lower()
     if raw in {GROK15_MODEL, "grok15", "grok-1.5", "grok-imagine-1.5", "grok-imagine-video-15", "grok-imagine-video-1-5", "grok-imagine-video-1-5-preview"}:
@@ -291,29 +299,54 @@ async def _poll_kie_task(session: aiohttp.ClientSession, task_id: str) -> str:
             fail_msg = str(data.get("failMsg") or data.get("message") or payload.get("msg") or "KIE task failed").strip()
             fail_code = str(data.get("failCode") or "").strip()
             detail = f"{fail_msg} ({fail_code})" if fail_code else fail_msg
-            raise GrokVideoError(detail or "KIE task failed")
+            raise GrokTaskFailedError(detail or "KIE task failed")
         if state not in GROK_POLLING_STATES:
             last_detail = str(payload.get("msg") or data or payload).strip()
         if (time.monotonic() - start_ts) >= KIE_GROK_MAX_WAIT_SECONDS:
-            raise GrokVideoError(f"KIE Grok timeout. Last state: {last_state or 'unknown'} {last_detail}".strip())
+            raise GrokTaskPendingError(f"KIE Grok timeout. Last state: {last_state or 'unknown'} {last_detail}".strip())
         sleep_for = wait_schedule[min(attempt, len(wait_schedule) - 1)]
         attempt += 1
         await asyncio.sleep(sleep_for)
 
 
-async def _run_grok_kie(*, task_model: str, input_payload: Dict[str, Any]) -> str:
+async def _run_grok_kie(
+    *,
+    task_model: str,
+    input_payload: Dict[str, Any],
+    on_task_id: Optional[Any] = None,
+    resume_task_id: str = "",
+) -> str:
     timeout = aiohttp.ClientTimeout(total=KIE_GROK_CREATE_TIMEOUT_SECONDS)
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        payload: Dict[str, Any] = {"model": task_model, "input": input_payload}
-        if KIE_GROK_CALLBACK_URL:
-            payload["callBackUrl"] = KIE_GROK_CALLBACK_URL
-        print(f"[grok] createTask model={task_model}", flush=True)
-        created = await _kie_request_json(session, "POST", "/api/v1/jobs/createTask", payload=payload)
-        task_id = _extract_kie_task_id(created)
+        task_id = str(resume_task_id or "").strip()
         if not task_id:
-            raise GrokVideoError(f"KIE did not return taskId: {created}")
-        print(f"[grok] accepted model={task_model} task_id={task_id}", flush=True)
-        return await _poll_kie_task(session, task_id)
+            payload: Dict[str, Any] = {"model": task_model, "input": input_payload}
+            if KIE_GROK_CALLBACK_URL:
+                payload["callBackUrl"] = KIE_GROK_CALLBACK_URL
+            print(f"[grok] createTask model={task_model}", flush=True)
+            try:
+                created = await _kie_request_json(session, "POST", "/api/v1/jobs/createTask", payload=payload)
+            except Exception as exc:
+                raise GrokTaskPendingError(f"Grok createTask outcome is unknown: {exc}") from exc
+            task_id = _extract_kie_task_id(created)
+            if not task_id:
+                raise GrokTaskPendingError(f"KIE did not confirm Grok taskId: {created}")
+            print(f"[grok] accepted model={task_model} task_id={task_id}", flush=True)
+            if on_task_id is not None:
+                try:
+                    result = on_task_id(task_id)
+                    if hasattr(result, "__await__"):
+                        await result
+                except Exception as exc:
+                    raise GrokTaskPendingError(f"Grok taskId persistence failed for {task_id}: {exc}") from exc
+        try:
+            return await _poll_kie_task(session, task_id)
+        except GrokTaskFailedError:
+            raise
+        except GrokTaskPendingError:
+            raise
+        except Exception as exc:
+            raise GrokTaskPendingError(f"Grok task {task_id} needs status recovery: {exc}") from exc
 
 
 async def run_grok_text_to_video(
@@ -323,6 +356,8 @@ async def run_grok_text_to_video(
     resolution: Any = "480p",
     aspect_ratio: Any = "16:9",
     provider_mode: Any = "normal",
+    on_task_id: Optional[Any] = None,
+    resume_task_id: str = "",
 ) -> str:
     clean_prompt = str(prompt or "").strip()
     if not clean_prompt:
@@ -334,7 +369,7 @@ async def run_grok_text_to_video(
         "duration": str(normalize_grok_duration(duration)),
         "resolution": normalize_grok_resolution(resolution),
     }
-    return await _run_grok_kie(task_model=KIE_GROK_TEXT_MODEL, input_payload=input_payload)
+    return await _run_grok_kie(task_model=KIE_GROK_TEXT_MODEL, input_payload=input_payload, on_task_id=on_task_id, resume_task_id=resume_task_id)
 
 
 async def run_grok_image_to_video(
@@ -348,6 +383,8 @@ async def run_grok_image_to_video(
     provider_mode: Any = "normal",
     image_url: Optional[str] = None,
     filename_hint: Optional[str] = None,
+    on_task_id: Optional[Any] = None,
+    resume_task_id: str = "",
 ) -> str:
     clean_prompt = str(prompt or "").strip()
     if not clean_prompt:
@@ -363,7 +400,7 @@ async def run_grok_image_to_video(
         "resolution": normalize_grok_resolution(resolution),
         "aspect_ratio": normalize_grok_aspect_ratio(aspect_ratio),
     }
-    return await _run_grok_kie(task_model=KIE_GROK_IMAGE_MODEL, input_payload=input_payload)
+    return await _run_grok_kie(task_model=KIE_GROK_IMAGE_MODEL, input_payload=input_payload, on_task_id=on_task_id, resume_task_id=resume_task_id)
 
 
 async def run_grok15_image_to_video(
@@ -393,4 +430,4 @@ async def run_grok15_image_to_video(
         "resolution": normalize_grok15_resolution(resolution),
         "duration": int(normalize_grok15_duration(duration)),
     }
-    return await _run_grok_kie(task_model=KIE_GROK15_MODEL, input_payload=input_payload)
+    return await _run_grok_kie(task_model=KIE_GROK15_MODEL, input_payload=input_payload, on_task_id=on_task_id, resume_task_id=resume_task_id)
