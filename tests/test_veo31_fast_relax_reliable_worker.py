@@ -38,7 +38,7 @@ class Veo31FastRelaxReliableWorkerTests(unittest.TestCase):
         slot = _function(tree, "_veo31_fast_relax_worker_slot")
         calls = _calls(slot)
         for required in ("dequeue_reliable_job", "ack_reliable_job",
-                         "set_reliable_job_state", "process_tg_veo31_fast_relax_video_job"):
+                         "set_reliable_job_state", "process_tg_veo_relax_video_job"):
             self.assertIn(required, calls)
 
     def test_task_id_is_verified_and_lease_is_heartbeated(self):
@@ -52,13 +52,13 @@ class Veo31FastRelaxReliableWorkerTests(unittest.TestCase):
         tree = _tree("worker_workspace_media.py")
         handler = _function(tree, "_handle")
         source = ast.get_source_segment((ROOT / "worker_workspace_media.py").read_text(encoding="utf-8"), handler)
-        self.assertIn('kind == "tg_veo31_fast_relax_video_run"', source)
-        self.assertIn("enqueue_reliable_job(job, queue_name=VEO31_FAST_RELAX_RELIABLE_QUEUE_NAME)", source)
-        self.assertNotIn("process_tg_veo31_fast_relax_video_job(job)", source)
+        self.assertIn('kind == "tg_veo_relax_video_run"', source)
+        self.assertIn("enqueue_reliable_job(job, queue_name=VEO31_FAST_RELAX_QUEUE_NAME)", source)
+        self.assertNotIn("process_tg_veo_relax_video_job(job)", source)
 
     def test_veo31_fast_relax_queue_is_reserved_against_collisions(self):
         source = (ROOT / "wan3_queue_guard.py").read_text(encoding="utf-8")
-        self.assertIn('(\"VEO31_FAST_RELAX_RELIABLE_QUEUE_NAME\", \"veo31_fast_relax_reliable\")', source)
+        self.assertIn('(\"VEO31_FAST_RELAX_QUEUE_NAME\", \"veo31_fast_relax\")', source)
 
 
 class Veo31FastRelaxProcessorTests(unittest.IsolatedAsyncioTestCase):
@@ -76,7 +76,7 @@ class Veo31FastRelaxProcessorTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_known_task_resumes_without_new_submission(self):
         with patch.object(jobs, "run_veo31_fast_relax", new=AsyncMock(return_value="https://cdn.example/video.mp4")) as runner:
-            ok = await jobs.process_tg_veo31_fast_relax_video_job(
+            ok = await jobs.process_tg_veo_relax_video_job(
                 {**self.job, "resume_task_id": "veo-task-existing"},
                 on_provider_task_id=AsyncMock(),
             )
@@ -87,7 +87,7 @@ class Veo31FastRelaxProcessorTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(jobs, "run_veo31_fast_relax", new=AsyncMock(
             side_effect=Veo31FastRelaxPendingError("poll timeout"))), patch.object(jobs, "add_tokens") as refund:
             with self.assertRaises(Veo31FastRelaxPendingError):
-                await jobs.process_tg_veo31_fast_relax_video_job(
+                await jobs.process_tg_veo_relax_video_job(
                     {**self.job, "resume_task_id": "veo-task-pending"},
                     on_provider_task_id=AsyncMock(),
                 )
@@ -100,7 +100,7 @@ class Veo31FastRelaxProcessorTests(unittest.IsolatedAsyncioTestCase):
             patch.object(jobs, "ledger_ref_exists", side_effect=[True, False]),
             patch.object(jobs, "add_tokens") as refund,
         ):
-            ok = await jobs.process_tg_veo31_fast_relax_video_job(self.job)
+            ok = await jobs.process_tg_veo_relax_video_job(self.job)
         self.assertFalse(ok)
         refund.assert_called_once()
 
@@ -110,7 +110,7 @@ class Veo31FastRelaxProcessorTests(unittest.IsolatedAsyncioTestCase):
         task_id = "kie_" + uuid4().hex
         job = {"job_id": job_id}
         try:
-            with patch.object(worker, "VEO31_FAST_RELAX_RELIABLE_QUEUE_NAME", queue_name):
+            with patch.object(worker, "VEO31_FAST_RELAX_QUEUE_NAME", queue_name):
                 await worker._veo31_fast_relax_persist_task_id(job=job, task_id=task_id)
                 state = await get_reliable_job_state(queue_name=queue_name, job_id=job_id)
             self.assertEqual(state.get("task_id"), task_id)
