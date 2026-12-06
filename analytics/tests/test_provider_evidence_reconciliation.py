@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 from analytics.provider_evidence_reconciliation import (
     ingest_provider_snapshot,
     ingest_provider_snapshot_from_redis,
+    ingest_provider_snapshots_batch_from_redis,
 )
 
 
@@ -156,4 +157,66 @@ class ProviderEvidenceReconciliationTests(unittest.TestCase):
                 job=self.job, redis_state=self.state, observed_at=" ",
             )
 
+
+
+
+class ProviderEvidenceBatchCollectorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_batch_collector_dispatches_explicit_snapshots(self):
+        redis = object()
+        snapshots = [
+            {
+                "route": "seedance25",
+                "queue_name": "seedance_queue",
+                "job": {"job_id": "job-a", "charge_ref_id": "charge-a"},
+                "observed_at": "2026-12-06T12:00:00Z",
+            },
+            {
+                "route": "kling3_kie",
+                "queue_name": "kling_queue",
+                "job": {"job_id": "job-b", "charge_ref_id": "charge-b"},
+                "model": "kling-3",
+                "observed_at": "2026-12-06T12:01:00Z",
+            },
+        ]
+        with patch(
+            "analytics.provider_evidence_reconciliation.ingest_provider_snapshot_from_redis",
+            new=AsyncMock(side_effect=[{"inserted": True}, {"inserted": False}]),
+        ) as collector:
+            result = await ingest_provider_snapshots_batch_from_redis(
+                object(), object(), redis, snapshots, max_items=2
+            )
+        self.assertEqual(result["processed"], 2)
+        self.assertEqual(result["imported"], 2)
+        self.assertEqual(collector.await_count, 2)
+        self.assertEqual(collector.await_args_list[0].kwargs["route"], "seedance25")
+        self.assertEqual(collector.await_args_list[1].kwargs["route"], "kling3_kie")
+
+    async def test_batch_collector_retries_only_transient_transport_error(self):
+        snapshot = {
+            "route": "seedance25",
+            "queue_name": "seedance_queue",
+            "job": {"job_id": "job-a", "charge_ref_id": "charge-a"},
+            "observed_at": "2026-12-06T12:00:00Z",
+        }
+        with patch(
+            "analytics.provider_evidence_reconciliation.ingest_provider_snapshot_from_redis",
+            new=AsyncMock(side_effect=[TimeoutError(), {"inserted": True}]),
+        ) as collector:
+            result = await ingest_provider_snapshots_batch_from_redis(
+                object(), object(), object(), [snapshot], max_attempts=2
+            )
+        self.assertEqual(result["imported"], 1)
+        self.assertEqual(result["results"][0]["attempts"], 2)
+        self.assertEqual(collector.await_count, 2)
+
+    async def test_batch_collector_reports_invalid_snapshot_without_retry(self):
+        with patch(
+            "analytics.provider_evidence_reconciliation.ingest_provider_snapshot_from_redis",
+            new=AsyncMock(),
+        ) as collector:
+            result = await ingest_provider_snapshots_batch_from_redis(
+                object(), object(), object(), [{"route": "seedance25"}]
+            )
+        self.assertEqual(result["rejected"], 1)
+        collector.assert_not_awaited()
 
