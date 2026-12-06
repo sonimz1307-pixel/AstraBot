@@ -1,0 +1,117 @@
+"""Allowlisted, read-only reconciliation dispatcher for durable provider snapshots.
+
+The caller supplies snapshots fetched with separately authorized read-only Redis
+and billing clients. This module performs no Redis reads, provider API calls,
+connection creation, or production-worker wiring.
+"""
+from analytics.provider_evidence_pipeline import (
+    ingest_kling3_kie_provider_generation_evidence,
+    ingest_kling3_turbo_provider_generation_evidence,
+    ingest_seedance25_provider_generation_evidence,
+    ingest_wan3_provider_generation_evidence,
+    ingest_workspace_music_redis_state,
+)
+
+_SUPPORTED_ROUTES = {
+    "seedance25",
+    "kling3_kie",
+    "kling3_turbo",
+    "workspace_music",
+    "wan3",
+}
+
+
+def ingest_provider_snapshot(
+    analytics_connection,
+    ledger_connection,
+    *,
+    route,
+    job,
+    redis_state=None,
+    model=None,
+    observed_at,
+):
+    """Import one explicitly supplied durable snapshot into isolated analytics.
+
+    A snapshot is evidence only when its job and Redis state agree on the
+    identifiers required by the route. Provider status remains unknown unless
+    independently verified by a provider-status source. The adapters perform
+    the exact original-debit lookup and idempotent append-only persistence.
+    """
+    normalized_route = str(route or "").strip().lower()
+    if normalized_route not in _SUPPORTED_ROUTES:
+        raise ValueError("Unsupported provider evidence route")
+    if not isinstance(job, dict):
+        raise ValueError("Provider job snapshot must be a mapping")
+    if not isinstance(observed_at, str) or not observed_at.strip():
+        raise ValueError("observed_at is required")
+
+    job_id = str(job.get("job_id") or "").strip()
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    if not job_id or not charge_ref_id:
+        raise ValueError("Provider job snapshot requires job_id and charge_ref_id")
+
+    if normalized_route == "wan3":
+        # Wan 3.0 stores its task mapping on the original ledger debit.
+        return ingest_wan3_provider_generation_evidence(
+            analytics_connection,
+            ledger_connection,
+            charge_ref_id,
+            observed_at=observed_at,
+            source="wan3_ledger_task_mapping",
+        )
+
+    if not isinstance(redis_state, dict):
+        raise ValueError("A Redis reliable-state snapshot is required")
+    task_id = str(redis_state.get("task_id") or "").strip()
+    phase = str(redis_state.get("phase") or "").strip().lower()
+    if not task_id or phase != "provider_running":
+        raise ValueError("Redis snapshot does not prove a durable provider task submission")
+
+    resolved_model = str(model or redis_state.get("model") or "").strip()
+    if not resolved_model:
+        raise ValueError("Provider model evidence is required")
+
+    if normalized_route == "seedance25":
+        return ingest_seedance25_provider_generation_evidence(
+            analytics_connection,
+            ledger_connection,
+            charge_ref_id=charge_ref_id,
+            internal_job_id=job_id,
+            provider_task_id=task_id,
+            model=resolved_model,
+            observed_at=observed_at,
+        )
+
+    if normalized_route == "kling3_kie":
+        return ingest_kling3_kie_provider_generation_evidence(
+            analytics_connection,
+            ledger_connection,
+            charge_ref_id=charge_ref_id,
+            internal_job_id=job_id,
+            provider_task_id=task_id,
+            model=resolved_model,
+            observed_at=observed_at,
+        )
+
+    if normalized_route == "kling3_turbo":
+        return ingest_kling3_turbo_provider_generation_evidence(
+            analytics_connection,
+            ledger_connection,
+            charge_ref_id=charge_ref_id,
+            internal_job_id=job_id,
+            provider_task_id=task_id,
+            model=resolved_model,
+            observed_at=observed_at,
+        )
+
+    # Workspace music's backend is authoritative only when read from the
+    # reliable Redis state; the job payload independently confirms AI= S uno.
+    return ingest_workspace_music_redis_state(
+        analytics_connection,
+        ledger_connection,
+        job=job,
+        redis_state=redis_state,
+        model=resolved_model,
+        observed_at=observed_at,
+    )
