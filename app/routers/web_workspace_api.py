@@ -3555,7 +3555,7 @@ async def _run_workspace_video_job(
             pass
         raise
     except (Kling3Error, KlingFlowError, VeoFlowError, Veo31FastRelaxError, GrokVideoError, PixVerseC1Error, SwitchXError, ValueError, RuntimeError, TimeoutError) as e:
-        if provider in {"seedance25", "wan3"} and (seedance25_task_id or str(provider_video_url or "").strip()):
+        if provider in {"seedance25", "wan3", "grok", "veo"} and (seedance25_task_id or str(provider_video_url or "").strip()):
             # Unknown/local error after createTask or after provider success. KIE may
             # already have charged us; preserve processing state and retry/resume.
             try:
@@ -3567,8 +3567,13 @@ async def _run_workspace_video_job(
                 _update_workspace_generation(generation_id, patch)
             except Exception:
                 pass
-            pending_cls = Wan3TaskPendingError if provider == "wan3" else Seedance25TaskPendingError
-            raise pending_cls(f"{'Wan 3.0' if provider == 'wan3' else 'Seedance 2.5'} task/result needs retry without refund: {e}") from e
+            pending_cls = (
+                Wan3TaskPendingError if provider == "wan3" else
+                GrokTaskPendingError if provider == "grok" else
+                Veo31FastRelaxPendingError if provider == "veo" else
+                Seedance25TaskPendingError
+            )
+            raise pending_cls(f"{provider} task/result needs retry without refund: {e}") from e
         _mark_workspace_generation_failed(generation_id, str(e), error_code="provider_error")
         if int(charge_tokens or 0) > 0:
             if provider == "wan3":
@@ -3596,7 +3601,7 @@ async def _run_workspace_video_job(
                     pass
         return False
     except Exception as e:
-        if provider in {"seedance25", "wan3"} and (seedance25_task_id or str(provider_video_url or "").strip()):
+        if provider in {"seedance25", "wan3", "grok", "veo"} and (seedance25_task_id or str(provider_video_url or "").strip()):
             try:
                 patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
                 if seedance25_task_id:
@@ -3606,8 +3611,13 @@ async def _run_workspace_video_job(
                 _update_workspace_generation(generation_id, patch)
             except Exception:
                 pass
-            pending_cls = Wan3TaskPendingError if provider == "wan3" else Seedance25TaskPendingError
-            raise pending_cls(f"{'Wan 3.0' if provider == 'wan3' else 'Seedance 2.5'} internal post-task error needs retry without refund: {e}") from e
+            pending_cls = (
+                Wan3TaskPendingError if provider == "wan3" else
+                GrokTaskPendingError if provider == "grok" else
+                Veo31FastRelaxPendingError if provider == "veo" else
+                Seedance25TaskPendingError
+            )
+            raise pending_cls(f"{provider} internal post-task error needs retry without refund: {e}") from e
         _mark_workspace_generation_failed(generation_id, f"Internal run error: {e}", error_code="internal_error")
         if int(charge_tokens or 0) > 0:
             if provider == "wan3":
