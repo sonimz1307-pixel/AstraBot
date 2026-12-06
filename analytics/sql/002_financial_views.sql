@@ -34,21 +34,35 @@ WITH rows AS (
         min(reason) AS reason,
         count(*) AS source_ledger_entries,
         count(DISTINCT actual) AS distinct_recorded_amounts,
+        count(actual) AS recorded_amount_rows,
         min(actual) AS recorded_amount,
         count(DISTINCT fallback) AS distinct_estimates,
+        count(fallback) AS estimated_amount_rows,
         min(fallback) AS estimated_amount
  FROM priced
  GROUP BY payment_key
 )
 SELECT day_msk, reason,
  count(*) AS ledger_entries,
- sum(recorded_amount) FILTER (WHERE distinct_recorded_amounts = 1) AS recorded_rub,
+ sum(recorded_amount) FILTER (
+   WHERE recorded_amount_rows = source_ledger_entries
+     AND distinct_recorded_amounts = 1
+ ) AS recorded_rub,
  sum(estimated_amount) FILTER (
-   WHERE distinct_recorded_amounts = 0 AND distinct_estimates = 1
+   WHERE recorded_amount_rows = 0
+     AND estimated_amount_rows = source_ledger_entries
+     AND distinct_estimates = 1
  ) AS estimated_rub,
  count(*) FILTER (
-   WHERE distinct_recorded_amounts > 1
-      OR (distinct_recorded_amounts = 0 AND distinct_estimates <> 1)
+   WHERE NOT (
+     recorded_amount_rows = source_ledger_entries
+     AND distinct_recorded_amounts = 1
+   )
+   AND NOT (
+     recorded_amount_rows = 0
+     AND estimated_amount_rows = source_ledger_entries
+     AND distinct_estimates = 1
+   )
  ) AS unknown_amount_entries
 FROM deduplicated
 GROUP BY 1,2;
