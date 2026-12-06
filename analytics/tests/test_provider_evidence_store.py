@@ -60,6 +60,18 @@ class ProviderEvidenceStoreTests(unittest.TestCase):
             )
         self.assertEqual(self.conn.execute.call_count, 2)
 
+    def test_charge_reference_reuse_with_different_reason_is_rejected(self):
+        self.conn.execute.return_value.fetchone.return_value = None
+        self.conn.execute.return_value.fetchall.return_value = [
+            ("kie", "Seedance 2.5", "task-old", "job-old",
+             "charge-1", "kling3_kie_create")
+        ]
+        with self.assertRaises(EvidenceConflictError):
+            persist_generation_evidence(
+                self.conn, self.task, self.submission,
+                observed_at="2026-01-01T10:00:00Z", source="provider_callback",
+            )
+
     def test_unknown_status_is_rejected_before_database_write(self):
         task = {**self.task, "status": "mystery"}
         with self.assertRaisesRegex(ValueError, "status"):
