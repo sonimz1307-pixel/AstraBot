@@ -46,6 +46,16 @@ class ModelProfitabilityTests(unittest.TestCase):
         self.assertIsNone(result["contribution_rub"])
         self.assertIn("model_revenue", result["missing_evidence"])
 
+    def test_fee_export_for_another_model_does_not_imply_zero_fee(self):
+        args = self.entries()
+        args["payment_fee_entries"] = [
+            {"fee_id": "f-other", "model": "Kling", "amount_rub": "12"}
+        ]
+        result = calculate_model_profitability(**args)["models"][0]
+        self.assertIsNone(result["payment_fees_rub"])
+        self.assertIsNone(result["contribution_rub"])
+        self.assertIn("model_payment_fee_attribution", result["missing_evidence"])
+
     def test_empty_verified_sources_return_no_models(self):
         result = calculate_model_profitability(
             revenue_entries=[], provider_cost_entries=[], payment_fee_entries=[]
