@@ -1147,7 +1147,7 @@ async def _kling3_turbo_persist_task_id(*, job: Dict[str, Any], task_id: str) ->
     task = str(task_id or "").strip()
     job_id = str(job.get("job_id") or "").strip()
     if not task or not job_id:
-        raise RuntimeError("Kling 3.0 Turbo taskId persistence requires task_id and job_id")
+        raise RuntimeError("Grok taskId persistence requires task_id and job_id")
     job["resume_task_id"] = task
     job["provider_task_id"] = task
     attempt = 0
@@ -1174,7 +1174,7 @@ async def _kling3_turbo_lease_heartbeat(job: Dict[str, Any]) -> None:
         await asyncio.sleep(float(KLING3_TURBO_RELIABLE_TOUCH_SEC))
         owned = await touch_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job)
         if owned is False:
-            raise RuntimeError(f"Kling 3.0 Turbo reliable lease lost for job={job.get('job_id')}")
+            raise RuntimeError(f"Grok reliable lease lost for job={job.get('job_id')}")
 
 
 async def _kling3_turbo_worker_slot(slot: int) -> None:
@@ -1513,7 +1513,7 @@ async def main() -> None:
         f"media_queue={WORKSPACE_MEDIA_QUEUE_NAME} "
         f"music_queue={WORKSPACE_MUSIC_QUEUE_NAME} "
         f"veo_relax_queue={WORKSPACE_VEO_RELAX_QUEUE_NAME} "
-        f"grok15_queue={WORKSPACE_GROK15_QUEUE_NAME} "
+        f"grok15_queue={WORKSPACE_GROK15_QUEUE_NAME} " f"grok_reliable_queue={GROK_RELIABLE_QUEUE_NAME} "
         f"tg_tts_queue={TG_TTS_QUEUE_NAME} seedance25_queue={SEEDANCE25_QUEUE_NAME} wan3_queue={WAN3_QUEUE_NAME} "
         f"video={VIDEO_CONCURRENCY} omni={OMNI_CONCURRENCY} "
         f"veo_relax={VEO_RELAX_CONCURRENCY} grok15={GROK15_CONCURRENCY} "
