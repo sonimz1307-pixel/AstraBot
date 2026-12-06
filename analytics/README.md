@@ -105,3 +105,10 @@ Do not allocate a shared payment fee pro rata by token usage, generation count, 
 - do not infer zero fees for a model merely because no row for that model appears in a partial export.
 
 The provider-cost importer requires a `generation_ref`, but that alone does not prove a successful generation. Reconcile it against the provider job status and the platform's stable charge reference before calling it a completed-generation cost.
+
+
+### YooKassa receipts are token-sale revenue, not model revenue
+
+The existing payment-intent flow records a YooKassa `payment_id`, user, token quantity, RUB amount, payment type and optional plan metadata before returning the checkout URL. The ledger records positive token-credit events keyed by payment metadata/reference. These records establish a token purchase and its cash receipt; they do not, by themselves, identify which later AI generation consumed those tokens.
+
+Do not attribute the entire top-up or subscription receipt to the model that happens to be used next, and do not infer model revenue from a negative token charge alone. Model-level revenue requires an explicit, approved revenue-recognition/allocation rule (for example, a defined token value basis) plus a traceable consumption ledger linking the token debit to a provider generation. Until that rule and link are verified, report YooKassa receipts at the payment/shop aggregate level and keep per-model revenue/profitability unavailable.
