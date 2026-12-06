@@ -179,5 +179,24 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(by_model["Seedance 2.5"], (1, 5))
         self.assertEqual(by_model["GPT Image"], (1, 6))
 
+    def test_kling_hold_is_counted_once_and_rollback_is_not_a_generation(self):
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id)
+                VALUES
+                    (14, '2026-01-02 13:00Z', -4, 'kling_hold',
+                     '{"seconds":5,"mode":"pro"}', 'kling-job-14'),
+                    (15, '2026-01-02 13:01Z', 4, 'kling_rollback',
+                     '{"error":"provider failed"}', 'kling-job-14')
+            """)
+        with self.connect() as c:
+            rows = c.execute("""
+                SELECT charge_events, tokens_charged
+                  FROM nabex_analytics.daily_paid_generations
+                 WHERE day_msk = DATE '2026-01-02' AND model = 'Kling'
+            """).fetchone()
+        self.assertEqual(rows, (1, 4))
+
     def test_charge(self):
         self.assertEqual(self.metric("paid_generations")["tokens_charged"],2)
