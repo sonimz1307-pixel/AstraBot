@@ -1154,7 +1154,17 @@ async def process_tg_grok_video_job(job: Dict[str, Any], on_provider_task_id: Op
             raise GrokTaskPendingError("Grok task has no video URL yet")
         await _tg_send_video_url(chat_id, video_url, caption=f"✅ {display_name} готов")
         return True
-    except GrokTaskPendingError:
+    except GrokTaskPendingError as exc:
+        if on_provider_task_id is None:
+            try:
+                await _tg_send_message(
+                    chat_id,
+                    "⚠️ Grok: результат KIE пока не подтверждён. Автоматический возврат не выполнен, "
+                    "повторный запуск не выполняй. Нужна проверка задания. Код: " + charge_ref_id[-8:],
+                )
+            except Exception:
+                pass
+            return False
         raise
     except GrokTaskFailedError as exc:
         await _refund_once("provider_terminal_fail", exc)
