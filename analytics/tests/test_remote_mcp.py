@@ -61,6 +61,25 @@ class RemoteTests(unittest.TestCase):
         with self.assertRaises(jwt.InvalidAlgorithmError):
             self.verifier.decode(token)
 
+    def test_missing_oauth_client_identifier_is_rejected(self):
+        token = self.token()
+        claims = jwt.decode(token, options={"verify_signature": False})
+        claims.pop("sub", None)
+        claims.pop("client_id", None)
+        claims.pop("azp", None)
+        claims.update(sub="user-without-client-id", exp=int(time.time()) + 300)
+        token = jwt.encode(claims, self.key, algorithm="RS256")
+        self.assertIsNone(self.verifier.decode(token))
+
+    def test_azp_is_used_when_client_id_is_absent(self):
+        token = self.token()
+        claims = jwt.decode(token, options={"verify_signature": False})
+        claims.pop("client_id", None)
+        claims["azp"] = "nabex-chatgpt-client"
+        token = jwt.encode(claims, self.key, algorithm="RS256")
+        access = self.verifier.decode(token)
+        self.assertEqual(access.client_id, "nabex-chatgpt-client")
+
     def test_empty_subject_is_rejected(self):
         token = self.token(sub="")
         self.assertIsNone(self.verifier.decode(token))

@@ -13,7 +13,7 @@ Create a separate Python web service from branch `feature/nabex-analytics`.
 
 ## Required environment
 
-- `NABEX_OAUTH_ISSUER`: canonical HTTPS issuer URL of an independently operated OAuth authorization server, including its trailing slash (for example, `https://auth.example.com/`). The JWT `iss` claim and authorization-server metadata must match this value exactly.
+- `NABEX_OAUTH_ISSUER`: canonical HTTPS issuer URL of an independently operated OAuth authorization server, including its trailing slash (for example, `https://auth.example.com/`). The JWT `iss` claim and authorization-server metadata must match this value exactly. Access tokens must also include a non-empty OAuth client identifier in `client_id` or `azp`; `sub` is not used as a substitute for the client identity.
 - `NABEX_OAUTH_RESOURCE`: exact HTTPS MCP resource URL, e.g. `https://<service-host>/mcp`.
 - `NABEX_OAUTH_JWKS`: HTTPS JWKS endpoint belonging to that issuer.
 - `NABEX_ANALYTICS_DSN`: dedicated PostgreSQL login for analytics only; never a service-role credential.
