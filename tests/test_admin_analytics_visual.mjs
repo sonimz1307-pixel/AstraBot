@@ -72,7 +72,7 @@ try {
     });
   });
   await mobile.goto("http://127.0.0.1:4173/admin_analytics.html");
-  await mobile.waitForFunction(() => document.querySelector("#status")?.textContent.includes("7 из 7"));
+  await mobile.waitForFunction(() => document.querySelector("#details")?.textContent.includes("task_count"));
   const mobileDetails = await mobile.locator("#details").innerText();
   if (!mobileDetails.includes("Сверка платежей") || !mobileDetails.includes("Возвраты токенов") || !mobileDetails.includes("Сохранённые доказательства заданий")) {
     throw new Error("Mobile payment reconciliation or token refund details did not render");
