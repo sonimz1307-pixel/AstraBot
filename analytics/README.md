@@ -319,3 +319,16 @@ The ingestion role has schema USAGE and EXECUTE only on the guarded `SECURITY DE
 ### Seedance 2.5 Redis-to-ledger adapter
 
 The current Seedance 2.5 reliable worker intentionally persists the KIE `taskId` in Redis reliable-job state and does not patch the Supabase billing ledger. The explicit `ingest_seedance25_provider_generation_evidence` adapter therefore requires the caller to supply the recovered Redis `task_id`, internal `job_id`, model, and original `charge_ref_id`. It independently resolves the original `seedance25_video` debit through the read-only ledger connection and requires `meta.provider_kind=seedance25`. It writes only to the isolated analytics store. Since a Redis task ID alone does not establish a terminal KIE result, the imported status remains `unknown` until a separately verified provider status is ingested. This adapter is not imported by production workers and does not enable live ingestion.
+
+
+### Kling 3.0 Redis-to-ledger adapters
+
+`ingest_kling3_kie_provider_generation_evidence` and
+`ingest_kling3_turbo_provider_generation_evidence` join caller-supplied task
+IDs recovered from the respective reliable Redis queues to their original
+KIE token debits. Each adapter enforces its exact ledger charge reason and
+provider/model metadata before writing to the isolated analytics staging
+database. The adapters never write to Redis, Supabase, or the billing ledger.
+A Redis task ID alone does not prove a terminal provider result, so imported
+status remains `unknown`. These are explicit ingestion functions and are not
+wired into production workers.
