@@ -47,12 +47,12 @@ class ProviderCostStatementIntegrationTests(unittest.TestCase):
         from analytics.payment_fee_import import parse_payment_fee_csv
         fee_csv = (
             "fee_id,payment_id,shop_account,amount,currency,charged_at,source_document,"
-            "rate_to_rub,rate_date,rate_source\\n"
+            "rate_to_rub,rate_date,rate_source\n"
             "fee-1,payment-1,main,0.35,RUB,2026-12-05,fees.csv,1,2026-12-05,fee statement"
         )
         fees = parse_payment_fee_csv(fee_csv)
         costs = parse_provider_cost_csv(
-            HEADER + ",rate_to_rub,rate_date,rate_source\\n"
+            HEADER + ",rate_to_rub,rate_date,rate_source\n"
             + BASE_ROW + ",90,2026-12-05,provider invoice FX"
         )
         result = statement_with_evidence_entries(
@@ -67,7 +67,7 @@ class ProviderCostStatementIntegrationTests(unittest.TestCase):
         from analytics.financial_statement import statement_with_evidence_entries
         from analytics.payment_fee_import import parse_payment_fee_csv
         fee_csv = (
-            "fee_id,payment_id,shop_account,amount,currency,charged_at,source_document\\n"
+            "fee_id,payment_id,shop_account,amount,currency,charged_at,source_document\n"
             "fee-1,payment-1,main,0.35,RUB,2026-12-05,fees.csv"
         )
         fees = parse_payment_fee_csv(fee_csv)
