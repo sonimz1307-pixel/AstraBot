@@ -1016,6 +1016,20 @@ class PostgresTests(unittest.TestCase):
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 with c.transaction():
                     c.execute("SELECT * FROM nabex_analytics.provider_generation_status_events")
+    def test_analytics_reader_has_select_only_on_approved_views(self):
+        with self.connect() as c:
+            privileges = c.execute("""
+                SELECT
+                    has_table_privilege('analytics_test_reader', 'nabex_analytics.client_totals', 'SELECT'),
+                    has_table_privilege('analytics_test_reader', 'nabex_analytics.daily_payment_ledger', 'SELECT'),
+                    has_table_privilege('analytics_test_reader', 'nabex_analytics.daily_revenue', 'INSERT'),
+                    has_table_privilege('analytics_test_reader', 'nabex_analytics.daily_revenue', 'UPDATE'),
+                    has_table_privilege('analytics_test_reader', 'nabex_analytics.daily_revenue', 'DELETE'),
+                    has_table_privilege('analytics_test_reader', 'public.bot_balance_ledger', 'SELECT'),
+                    has_table_privilege('analytics_test_reader', 'nabex_analytics.provider_generation_evidence', 'SELECT')
+            """).fetchone()
+        self.assertEqual(privileges, (True, True, False, False, False, False, False))
+
     def test_paid_generation_view_classifies_known_model_charge_reasons(self):
         with self.connect() as c:
             c.execute("""
