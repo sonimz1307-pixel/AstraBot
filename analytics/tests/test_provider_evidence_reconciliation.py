@@ -10,6 +10,7 @@ class ProviderEvidenceReconciliationTests(unittest.TestCase):
         self.ledger = object()
         self.job = {
             "job_id": "job-123",
+            "generation_id": "generation-123",
             "charge_ref_id": "charge-456",
             "payload": {"ai": "suno"},
         }
@@ -66,6 +67,14 @@ class ProviderEvidenceReconciliationTests(unittest.TestCase):
             model="model-x",
             observed_at="2026-12-06T12:00:00Z",
         )
+
+    @patch("analytics.provider_evidence_reconciliation.ingest_workspace_music_redis_state")
+    def test_music_rejects_missing_generation_identity_before_adapter(self, adapter):
+        incomplete = {**self.job}
+        incomplete.pop("generation_id")
+        with self.assertRaisesRegex(ValueError, "generation_id"):
+            self.call_route("workspace_music", job=incomplete)
+        adapter.assert_not_called()
 
     @patch("analytics.provider_evidence_reconciliation.ingest_wan3_provider_generation_evidence")
     def test_wan3_uses_ledger_mapping_without_inventing_redis_task_state(self, adapter):
