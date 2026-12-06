@@ -159,3 +159,26 @@ A direct import/call-path check on `feature/nabex-analytics` found an important 
 - The active worker's failure refund path uses `add_tokens(..., reason="seedance_video_refund", meta={...})` without passing the original charge `ref_id`. That makes a deterministic generation-to-original-charge join unavailable from that refund call alone.
 
 This means a KIE task ID observed in the worker is not currently a durable, authoritative analytics source. Do not mark Seedance KIE generations as reconciled or use them in actual per-generation provider-cost/profit calculations until the active path stores a stable task-to-job-to-original-charge mapping and the refund path retains the original charge reference. Implementing that write in the live worker or changing token billing/refunds would cross into the protected production billing path and remains out of scope without separate approval.
+
+
+### Follow-up audit: Suno integration and billing-reference semantics (2026-12-06)
+
+A source-level review found multiple Suno-related clients in this repository. They must not be treated as one interchangeable provider path:
+
+- `sunoapi_client.py` calls the direct SunoAPI service, requires a callback URL, returns `data.taskId`, and exposes a `record_info(task_id)` polling fallback.
+- `app/services/sunoapi_client.py` is a separate service client for the same API family. It returns the raw create response and exposes `get_music_details(task_id)`.
+- `piapi_suno.py` calls PiAPI's task API and returns a PiAPI task object with its own task identifier. A PiAPI task ID is not a SunoAPI task ID.
+- `billing_db.py` defines `charge_suno_generation` with ledger reason `suno_generation` and `refund_suno_generation` with reason `suno_refund`. Both accept the same caller-supplied `ref_id`.
+
+Important billing detail: `billing_db.add_tokens` normalizes a non-UUID `ref_id` into a generated UUID and preserves the original value as `meta.ref_tag`. Analytics joins must therefore use the actual persisted ledger reference semantics (UUID `ref_id` plus `meta.ref_tag` when present), not assume an arbitrary string passed by the caller is stored verbatim in `ref_id`.
+
+The source review did not establish a durable mapping from any of these Suno provider task IDs to the original `suno_generation` ledger debit. A client returning a task ID is not proof that the mapping was persisted. Nor does the presence of a refund helper prove that every callback/error path invokes it exactly once.
+
+Safe adapter contract:
+1. Generate one stable UUID charge reference before charging.
+2. Persist the provider family (`sunoapi` versus `piapi`), provider task ID, internal job ID, exact ledger reason, and exact ledger reference separately.
+3. Reconcile against the persisted debit with reason `suno_generation`; treat `suno_refund` as a separate positive ledger event linked to the same stable reference.
+4. Reject duplicate callbacks and conflicting task/reference mappings idempotently.
+5. Keep missing callback/task evidence as unknown; never infer a successful generation from user ID, callback timestamp, or model name.
+
+This remains an audit and integration contract only. No Suno callback handler, billing helper, production ledger, provider credential, Supabase object, or deployed service was modified.
