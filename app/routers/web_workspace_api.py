@@ -7267,7 +7267,7 @@ async def workspace_switchx_reference_run(
     if cost > 0 and balance < cost:
         raise HTTPException(status_code=402, detail=f"Недостаточно токенов. Нужно: {cost} ток.")
 
-    ref_id = uuid4().hex if cost > 0 else ""
+    ref_id = str(uuid4()) if cost > 0 else ""
     if cost > 0:
         try:
             add_tokens(uid, -cost, reason="nano_banana_pro", ref_id=ref_id, meta={"origin": "workspace_switchx_ref", "source_video_upload_id": source_video_upload_id})
@@ -9735,7 +9735,7 @@ async def workspace_music_run(payload: MusicGenerateIn, user: Dict[str, Any] = D
     })
 
     try:
-        await enqueue_job(
+        await enqueue_reliable_job(
             {
                 "job_id": uuid4().hex,
                 "kind": "workspace_music_run",
@@ -9746,12 +9746,15 @@ async def workspace_music_run(payload: MusicGenerateIn, user: Dict[str, Any] = D
                 "charge_ref_id": ref_id,
                 "origin": "workspace",
             },
-            queue_name=WORKSPACE_MEDIA_QUEUE_NAME,
+            queue_name=WORKSPACE_MUSIC_QUEUE_NAME,
         )
     except Exception as e:
         if charged:
             try:
-                add_tokens(uid, int(cost), reason="workspace_music_refund", ref_id=ref_id or uuid4().hex, meta={"origin": "workspace_music", "error": str(e)[:300], "stage": "enqueue"})
+                original_exists = ledger_ref_exists(reason=_workspace_music_charge_reason(ai, backend), ref_id=ref_id)
+                already_refunded = ledger_ref_exists(reason="workspace_music_refund", ref_id=ref_id)
+                if original_exists and not already_refunded:
+                    add_tokens(uid, int(cost), reason="workspace_music_refund", ref_id=ref_id, meta={"origin": "workspace_music", "error": str(e)[:300], "stage": "enqueue"})
             except Exception:
                 pass
         _mark_workspace_music_failed(generation_id, str(e), error_code="queue_error")
