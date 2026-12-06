@@ -473,6 +473,11 @@ class PiApiWorkspaceMusicAdapterTests(unittest.TestCase):
             self.call_adapter(meta={"ai": "udio"})
         self.analytics.execute.assert_not_called()
 
+    def test_rejects_wrong_charge_reason_before_analytics_write(self):
+        with self.assertRaisesRegex(ValueError, "reason does not match"):
+            self.call_adapter(reason="workspace_music_refund")
+        self.analytics.execute.assert_not_called()
+
     def test_rejects_missing_task_id_before_ledger_lookup(self):
         with self.assertRaisesRegex(ValueError, "provider_task_id"):
             self.call_adapter(provider_task_id=" ")
