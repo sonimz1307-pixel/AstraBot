@@ -74,7 +74,7 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(row["recorded_rub"], Decimal("100"))
         self.assertEqual(row["unknown_amount_entries"], 1)
     def test_refunds(self):
-        self.assertEqual(self.metric("token_refunds")["refunded_tokens"],2)
+        self.assertEqual(self.metric("token_refunds")["refunded_tokens"],7)  # baseline 2 + explicit 5-token refund fixture
     def test_cash_refunds(self):
         row=self.metric("cash_refunds")
         self.assertEqual(row["succeeded_refund_count"],1)
@@ -175,7 +175,7 @@ class PostgresTests(unittest.TestCase):
         by_model = {row[0]: (row[1], row[2]) for row in rows}
         self.assertEqual(by_model["Suno"], (1, 3))
         self.assertEqual(by_model["Kling"], (1, 4))
-        self.assertEqual(by_model["Seedance"], (1, 5))
+        self.assertEqual(by_model["Seedance"], (2, 7))  # includes the pre-existing Seedance ledger fixture
         self.assertEqual(by_model["GPT Image"], (1, 6))
 
     def test_charge(self):
