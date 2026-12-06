@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from pydantic import BaseModel, Field
 
 from billing_db import add_tokens
-from kling3_kie_flow import Kling3KieError, create_kling3_kie_task, get_kling3_kie_task, normalize_kling3_kie_task, upload_kling3_kie_input_bytes
+from kling3_kie_flow import Kling3KieError, Kling3KieSubmissionUnknownError, create_kling3_kie_task, get_kling3_kie_task, normalize_kling3_kie_task, upload_kling3_kie_input_bytes
 from kling3_kie_pricing import calculate_kling3_kie_price, normalize_kling3_kie_duration, normalize_kling3_kie_mode
 from app.services.workspace_auth import get_current_workspace_user
 
@@ -138,6 +138,13 @@ async def kling3_kie_create(body: Kling3KieCreateBody, user: Dict[str, Any] = De
         )
         normalized = normalize_kling3_kie_task(task if isinstance(task, dict) else {"raw": task})
         return {"ok": True, "request_id": request_id, "tokens_required": tokens_required, "task": task, "normalized": normalized}
+    except Kling3KieSubmissionUnknownError as exc:
+        # The provider may have accepted the task. Do not refund or encourage a
+        # blind retry; preserve the charge for reconciliation using request_id.
+        raise HTTPException(
+            status_code=503,
+            detail=f"KIE submission outcome is unknown. Do not retry this generation; support reference: {request_id}",
+        ) from exc
     except (ValueError, Kling3KieError) as exc:
         if tokens_required > 0:
             try:
