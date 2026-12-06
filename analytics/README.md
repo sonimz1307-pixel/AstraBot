@@ -133,6 +133,18 @@ python -m analytics.calendar_cash_import --manifest manifest.json --start 2026-0
 
 `analytics.yookassa_payout_reconciliation.reconcile_yookassa_payouts` matches a selection of parsed registries to verified payout detail and bank postings. Each payout detail supplies `shop_id`, `payout_id`, `source_ref`, and the member `payment_ids` and `refund_ids`. Each bank posting supplies the same shop and payout keys, a globally namespaced `bank_entry_id`, a `source_ref`, signed `amount_rub`, and `posted_at` or `posted_date_msk`. The bank amount must equal gross payments less withholdings and refunds, and each bank row and registry operation is used once. A separately posted refund may be matched to a bank debit. Entries are dated from the matched bank posting and retain both source references. This stage accepts only explicitly linked nonzero bank postings. The caller still verifies overall source coverage before using the entries in a calendar report.
 
+The calendar command also accepts `--yookassa-payouts payouts.json`. The payout manifest names the raw Russian operation CSVs in `registries` (each with `file`, `kind` of `payments` or `refunds`, and `shop_id`), and points to two normalized local files:
+
+- `allocations_file` has `shop_id,payout_id,source_ref,kind,operation_id`, one row per movement. Its `kind` is `payment` or `refund`.
+- `bank_postings_file` has `shop_id,payout_id,source_ref,bank_entry_id,amount_rub` and the posting date columns used by the regular calendar importer.
+
+Paths are relative to the payout manifest or absolute. Its `coverage` declares `coverage_start`, exclusive `coverage_end` and `source_ref` for each included category. The command combines the reconciled YooKassa categories with other verified sources supplied by `--manifest`. Each category in a report must come from one manifest. Omit `--manifest` to report only the YooKassa categories, with other components unavailable.
+
+```bash
+python -m analytics.calendar_cash_import --manifest other-sources.json --yookassa-payouts payouts.json \
+  --start 2026-04-01 --end 2026-05-01
+```
+
 ## Model-level profitability (evidence-gated prototype)
 
 `analytics.model_profitability.calculate_model_profitability` accepts independently sourced revenue, provider-cost and payment-fee rows only when each row is explicitly attributed to a model and has a stable source ID. Amounts must already be evidenced RUB values. Duplicate IDs and malformed or negative amounts are rejected.
