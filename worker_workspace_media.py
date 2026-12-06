@@ -492,8 +492,7 @@ async def _wan3_worker_slot(slot: int) -> None:
             if terminal in {"completed", "failed"}:
                 print(f"[workspace_media] wan3 skip terminal replay job={job_id} terminal={terminal}", flush=True)
                 acked = await ack_reliable_job(queue_name=WAN3_QUEUE_NAME, job=job)
-                if acked and job_id:
-                    await delete_reliable_job_state(queue_name=WAN3_QUEUE_NAME, job_id=job_id)
+                # Preserve terminal state for the analytics reconciliation window.
                     try:
                         await wan3_release_enqueue_marker(queue_name=WAN3_QUEUE_NAME, job_id=job_id)
                     except Exception:
@@ -597,6 +596,7 @@ async def _wan3_worker_slot(slot: int) -> None:
                 )
             acked = await ack_reliable_job(queue_name=WAN3_QUEUE_NAME, job=job)
             # Keep terminal reliable state for analytics reconciliation (30-day TTL).
+            if acked and job_id:
                 try:
                     await wan3_release_enqueue_marker(queue_name=WAN3_QUEUE_NAME, job_id=job_id)
                 except Exception:
