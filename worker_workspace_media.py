@@ -289,7 +289,11 @@ async def _wan3_persist_task_id_reliably(*, job: Dict[str, Any], task_id: str) -
                     job_id=job_id,
                     updates={"task_id": task, "phase": "provider_running"},
                 )
-                redis_ok = True
+                redis_state = await get_reliable_job_state(
+                    queue_name=WAN3_QUEUE_NAME,
+                    job_id=job_id,
+                )
+                redis_ok = str((redis_state or {}).get("task_id") or "").strip() == task
             except Exception as exc:
                 print(
                     f"[workspace_media/wan3] Redis taskId persist retry job={job_id} attempt={attempt}: {exc}",
