@@ -329,6 +329,10 @@ class PostgresTests(unittest.TestCase):
             "job_id": f"job-{suffix}", "charge_ref_id": f"charge-{suffix}",
             "charge_reason": "seedance25_video",
         }
+        ledger_row = {
+            "ref_id": "8a9d8b5e-3c72-4a2e-8c4a-9c2a6d8d1b11",
+            "meta": {"ref_tag": f"charge-{suffix}"},
+        }
         with self.connect() as c:
             persist_generation_evidence(
                 c, task, submission, ledger_row=ledger_row, observed_at="2026-01-01T10:00:00Z",
