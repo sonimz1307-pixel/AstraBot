@@ -133,6 +133,45 @@ class PostgresTests(unittest.TestCase):
             c.commit()
             with self.assertRaisesRegex(ValueError, "credit is ambiguous"):
                 reconcile_yookassa_token_revenue(c, payment_ids=[payment_id], generation_entries=generations)
+
+    def test_yookassa_attribution_detects_generation_refunds_by_ref_and_original_tag(self):
+        kling = {
+            "status": "success", "charge_ref": "rollback-kling",
+            "charge_reason": "kling_hold", "model": "Kling",
+        }
+        suno = {
+            "status": "success", "charge_ref": "rollback-suno-debit",
+            "charge_reason": "suno_generation", "model": "Suno",
+        }
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                VALUES
+                    (9201, '2026-03-01 12:00Z', -3, 'kling_hold', '{}', 'rollback-kling', 303),
+                    (9202, '2026-03-01 12:01Z', 3, 'kling_rollback', '{}', 'rollback-kling', 303),
+                    (9203, '2026-03-01 12:02Z', -2, 'suno_generation',
+                     '{"ref_tag":"original-suno-job"}', 'rollback-suno-debit', 303),
+                    (9204, '2026-03-01 12:03Z', 2, 'suno_refund',
+                     '{"ref_tag":"unrelated-suno-job"}', 'unrelated-suno-refund', 303)
+                """)
+            c.commit()
+            result = reconcile_yookassa_token_revenue(c, payment_ids=[], generation_entries=[suno])
+            self.assertEqual(result["unattributed_tokens"], 2)
+
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                VALUES (9205, '2026-03-01 12:04Z', 2, 'suno_refund',
+                        '{"ref_tag":"original-suno-job"}', 'rollback-suno-credit', 303)
+                """)
+            c.commit()
+
+            for generation in (kling, suno):
+                with self.subTest(model=generation["model"]):
+                    with self.assertRaisesRegex(ValueError, "linked token refund evidence"):
+                        reconcile_yookassa_token_revenue(c, payment_ids=[], generation_entries=[generation])
+
     def test_duplicate_payment_with_missing_source_amount_is_unresolved(self):
         with self.connect() as c:
             c.execute("""

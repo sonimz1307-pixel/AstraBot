@@ -5,11 +5,26 @@ from uuid import NAMESPACE_URL, uuid5
 from analytics.token_revenue_attribution import attribute_paid_token_revenue
 
 
+# These billing paths preserve the charge reference when they return tokens.
+_GENERATION_REFUND_REASONS = {
+    "grok_video": "grok_video_refund",
+    "kling_hold": "kling_rollback",
+    "kling3_kie_create": "kling3_kie_refund",
+    "kling3_turbo_create": "kling3_turbo_refund",
+    "seedance25_video": "seedance25_video_refund",
+    "suno_generation": "suno_refund",
+    "veo31_fast_relax_video": "veo31_fast_relax_video_refund",
+    "wan3_video": "wan3_video_refund",
+    "workspace_music": "workspace_music_refund",
+}
+
+
 def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entries):
     """Apply FIFO to an explicitly selected set of confirmed source records.
 
     The caller supplies payment IDs and independently verified successful
     generation evidence with persisted charge_ref, charge_reason and model.
+    A linked refund blocks attribution until the balance history is reconciled.
     The selection alone cannot establish complete balance history. This entry
     point is for staging comparisons and requires an idle source connection.
     """
@@ -60,11 +75,19 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
             payment_rows = cursor.fetchall()
             cursor.execute(
                 """
-                SELECT ref_id::text, telegram_user_id, delta_tokens, reason, created_at
-                  FROM public.bot_balance_ledger
-                 WHERE ref_id::text = ANY(%s::text[])
+                SELECT ledger.ref_id::text, ledger.telegram_user_id, ledger.delta_tokens,
+                       ledger.reason, ledger.created_at,
+                       EXISTS (
+                           SELECT 1 FROM public.bot_balance_ledger refund
+                            WHERE refund.reason = requested.refund_reason
+                              AND (refund.ref_id = ledger.ref_id OR
+                                   NULLIF(ledger.meta->>'ref_tag', '') = refund.meta->>'ref_tag')
+                       ) AS has_refund_evidence
+                  FROM unnest(%s::text[], %s::text[]) AS requested(charge_ref, refund_reason)
+                  JOIN public.bot_balance_ledger ledger ON ledger.ref_id::text = requested.charge_ref
                 """,
-                (list(generations),),
+                (list(generations), [_GENERATION_REFUND_REASONS.get(reason)
+                                     for reason, _ in generations.values()]),
             )
             charge_rows = cursor.fetchall()
 
@@ -84,8 +107,11 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
     if paid_topups.keys() != payment_refs.keys():
         raise ValueError("Payment or token credit evidence is missing")
 
+    if any(row[-1] for row in charge_rows):
+        raise ValueError("Generation has linked token refund evidence; attribution is unresolved")
+
     token_debits = {}
-    for ref_id, user_id, delta_tokens, reason, charged_at in charge_rows:
+    for ref_id, user_id, delta_tokens, reason, charged_at, _ in charge_rows:
         if ref_id in token_debits:
             raise ValueError("Generation charge is ambiguous")
         expected_reason, model = generations[ref_id]
