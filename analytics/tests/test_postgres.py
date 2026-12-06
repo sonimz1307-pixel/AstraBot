@@ -183,8 +183,8 @@ class PostgresTests(unittest.TestCase):
                     (provider, model, provider_task_id, internal_job_id,
                      charge_ref, charge_reason, source_recorded_at)
                 VALUES
-                    ('kie', 'Seedance 2.5', %s, %s, %s, 'seedance25_video', '2026-01-01T10:00:00Z'),
-                    ('sunoapi', 'Suno v5', %s, %s, %s, 'workspace_music', '2026-01-01T11:00:00Z')
+                    ('kie', 'Seedance 2.5', %s, %s, %s, 'seedance25_video', '2026-01-02T10:00:00Z'),
+                    ('sunoapi', 'Suno v5', %s, %s, %s, 'workspace_music', '2026-01-02T11:00:00Z')
             """, (
                 task_success, f"job-{suffix}-success", f"charge-{suffix}-success",
                 task_unknown, f"job-{suffix}-unknown", f"charge-{suffix}-unknown",
@@ -193,10 +193,10 @@ class PostgresTests(unittest.TestCase):
                 INSERT INTO nabex_analytics.provider_generation_status_events
                     (provider, provider_task_id, status, observed_at, source)
                 VALUES
-                    ('kie', %s, 'running', '2026-01-01T10:01:00Z', 'worker'),
-                    ('kie', %s, 'success', '2026-01-01T10:02:00Z', 'provider_poll')
+                    ('kie', %s, 'running', '2026-01-02T10:01:00Z', 'worker'),
+                    ('kie', %s, 'success', '2026-01-02T10:02:00Z', 'provider_poll')
             """, (task_success, task_success))
-        rows = query("provider_evidence", "2026-01-01", "2026-01-02", connect=self.reader)
+        rows = query("provider_evidence", "2026-01-02", "2026-01-03", connect=self.reader)
         by_status = {row["status"]: row["task_count"] for row in rows}
         self.assertEqual(by_status, {"success": 1, "unknown": 1})
         self.assertTrue(all("provider_task_id" not in row for row in rows))
