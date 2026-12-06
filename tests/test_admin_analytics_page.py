@@ -60,6 +60,13 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertIn("Комиссии", html)
         self.assertIn("Требует атрибуции", html)
 
+    def test_token_ledger_amounts_are_not_mislabeled_as_cash_revenue(self):
+        html = Path("admin_analytics.html").read_text(encoding="utf-8")
+        self.assertIn("Сумма в реестре начислений токенов", html)
+        self.assertIn("Сумма из метаданных начислений; не подтверждает зачисление денег", html)
+        self.assertIn("Суммы начислений по периодам", html)
+        self.assertNotIn("Выручка по периодам", html)
+
     def test_page_uses_only_get_for_financial_api(self):
         html = Path("admin_analytics.html").read_text(encoding="utf-8")
         self.assertIn("method:'GET'", html)
