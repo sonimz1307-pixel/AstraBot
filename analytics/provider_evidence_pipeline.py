@@ -59,3 +59,77 @@ def ingest_provider_generation_evidence(
             observed_at=observed_at,
             source=source,
         )
+
+def ingest_wan3_provider_generation_evidence(
+    analytics_connection,
+    ledger_connection,
+    charge_ref_id,
+    *,
+    observed_at,
+    source="wan3_ledger_task_id",
+):
+    """Import a Wan 3.0 task mapping already persisted on its original debit.
+
+    This adapter is read-only against the billing ledger. It accepts only the
+    exact Wan charge reason and metadata written by the existing worker. Since
+    the ledger stores the task ID but not the provider's terminal status, the
+    imported status is explicitly "unknown" rather than guessed.
+    """
+    if not isinstance(charge_ref_id, str) or not charge_ref_id.strip():
+        raise ValueError("Wan 3.0 charge_ref_id is required")
+    if analytics_connection is None or not callable(
+        getattr(analytics_connection, "transaction", None)
+    ):
+        raise ValueError("An analytics transaction connection is required")
+    if ledger_connection is None or not callable(
+        getattr(ledger_connection, "cursor", None)
+    ):
+        raise ValueError("A separate read-only ledger connection is required")
+    if analytics_connection is ledger_connection:
+        raise ValueError("Ledger and analytics connections must be separate")
+    if observed_at is None:
+        raise ValueError("observed_at is required")
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("source is required")
+
+    ledger_row = fetch_persisted_ledger_evidence(
+        ledger_connection, charge_ref_id.strip(), "wan3_video"
+    )
+    meta = ledger_row.get("meta")
+    if not isinstance(meta, dict):
+        raise ValueError("Wan 3.0 ledger metadata is invalid")
+    if str(meta.get("provider") or "").strip().lower() != "kie":
+        raise ValueError("Wan 3.0 ledger provider metadata does not match KIE")
+    provider_task_id = meta.get("provider_task_id")
+    internal_job_id = meta.get("wan3_job_id")
+    model = meta.get("model")
+    for value, field in (
+        (provider_task_id, "provider_task_id"),
+        (internal_job_id, "wan3_job_id"),
+        (model, "model"),
+    ):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Wan 3.0 ledger metadata requires {field}")
+
+    provider_task = {
+        "provider": "kie",
+        "model": model.strip(),
+        "status": "unknown",
+        "provider_task_id": provider_task_id.strip(),
+    }
+    submission = {
+        "provider": "kie",
+        "model": model.strip(),
+        "job_id": internal_job_id.strip(),
+        "charge_ref_id": charge_ref_id.strip(),
+        "charge_reason": "wan3_video",
+    }
+    with analytics_connection.transaction():
+        return persist_generation_evidence(
+            analytics_connection,
+            provider_task,
+            submission,
+            ledger_row=ledger_row,
+            observed_at=observed_at,
+            source=source,
+        )

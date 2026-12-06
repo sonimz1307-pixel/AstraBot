@@ -309,3 +309,8 @@ The provider-evidence pipeline preserves two different times and must not confla
 - `observed_at` is the time the provider callback or poll result was observed and is stored in the append-only status-event history.
 
 The ingestion role has schema USAGE and EXECUTE only on the guarded `SECURITY DEFINER` persistence function. It does not receive direct table SELECT or INSERT. The ledger lookup role is separately limited to the required ledger columns, including `created_at`.
+
+
+### Wan 3.0 read-only ledger adapter
+
+`ingest_wan3_provider_generation_evidence` imports a KIE task mapping only when the original `wan3_video` debit contains all three durable metadata values: `provider_task_id`, `wan3_job_id`, and `model`, and `provider` is exactly `kie`. It never calls KIE, changes Supabase, updates the billing ledger, or reads provider credentials. Because the existing ledger mapping does not prove a terminal provider result, the adapter records status as `unknown`; it does not infer success or failure. It writes only to the isolated analytics staging database through the existing guarded persistence function.

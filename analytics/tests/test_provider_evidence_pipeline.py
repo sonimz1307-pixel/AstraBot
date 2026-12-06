@@ -100,3 +100,69 @@ class ProviderEvidencePipelineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Wan3LedgerAdapterTests(unittest.TestCase):
+    def setUp(self):
+        from analytics.provider_evidence_pipeline import ingest_wan3_provider_generation_evidence
+        self.ingest_wan3 = ingest_wan3_provider_generation_evidence
+        self.ledger = MagicMock()
+        self.ledger_cursor = self.ledger.cursor.return_value.__enter__.return_value
+        self.ledger_cursor.fetchall.return_value = [(
+            "persisted-wan3-uuid", "wan3_video", -35,
+            {
+                "ref_tag": "wan3-charge-tag",
+                "provider": "kie",
+                "model": "wan3.0-video",
+                "provider_task_id": "kie-task-123",
+                "wan3_job_id": "internal-job-456",
+            },
+            "2026-12-06T09:00:00Z",
+        )]
+        self.analytics = MagicMock()
+        self.analytics.execute.return_value.fetchone.return_value = (True,)
+
+    def call_adapter(self, **overrides):
+        args = {
+            "analytics_connection": self.analytics,
+            "ledger_connection": self.ledger,
+            "charge_ref_id": "wan3-charge-tag",
+            "observed_at": "2026-12-06T09:05:00Z",
+        }
+        args.update(overrides)
+        return self.ingest_wan3(**args)
+
+    def test_imports_only_durable_wan3_mapping_and_marks_status_unknown(self):
+        result = self.call_adapter()
+        self.assertTrue(result["inserted"])
+        self.assertEqual(result["evidence"]["provider_task_id"], "kie-task-123")
+        self.assertEqual(result["evidence"]["internal_job_id"], "internal-job-456")
+        self.assertEqual(result["evidence"]["model"], "wan3.0-video")
+        self.assertEqual(result["status"], "unknown")
+        self.analytics.transaction.assert_called_once_with()
+
+    def test_rejects_missing_provider_task_mapping_before_analytics_write(self):
+        self.ledger_cursor.fetchall.return_value = [(
+            "persisted-wan3-uuid", "wan3_video", -35,
+            {"ref_tag": "wan3-charge-tag", "provider": "kie", "model": "wan3.0-video",
+             "wan3_job_id": "internal-job-456"},
+            "2026-12-06T09:00:00Z",
+        )]
+        with self.assertRaisesRegex(ValueError, "provider_task_id"):
+            self.call_adapter()
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_wrong_provider_or_charge_reason(self):
+        self.ledger_cursor.fetchall.return_value = [(
+            "persisted-wan3-uuid", "wan3_video", -35,
+            {"ref_tag": "wan3-charge-tag", "provider": "other", "model": "wan3.0-video",
+             "provider_task_id": "kie-task-123", "wan3_job_id": "internal-job-456"},
+            "2026-12-06T09:00:00Z",
+        )]
+        with self.assertRaisesRegex(ValueError, "provider metadata"):
+            self.call_adapter()
+        self.analytics.execute.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
