@@ -16,6 +16,7 @@ const fixtures = {
   ],
   payment_reconciliation: [{ day_msk: "2026-12-01", unique_payment_keys: 3, duplicate_rows: 1, conflicting_amount_keys: 0, unresolved_amount_keys: 0, deduplicated_recorded_rub: 12500 }],
   token_refunds: [{ day_msk: "2026-12-01", refund_entries: 2, refunded_tokens: 40 }],
+  provider_evidence: [{ day_msk: "2026-12-01", provider: "kie", model: "Seedance 2.5", status: "success", task_count: 7 }],
 };
 
 try {
@@ -30,9 +31,9 @@ try {
     });
   });
   await desktop.goto("http://127.0.0.1:4173/admin_analytics.html");
-  await desktop.waitForFunction(() => document.querySelector("#status")?.textContent.includes("6 из 6"));
+  await desktop.waitForFunction(() => document.querySelector("#status")?.textContent.includes("7 из 7"));
   const desktopDetails = await desktop.locator("#details").innerText();
-  if (!desktopDetails.includes("Сверка платежей") || !desktopDetails.includes("Возвраты токенов")) {
+  if (!desktopDetails.includes("Сверка платежей") || !desktopDetails.includes("Возвраты токенов") || !desktopDetails.includes("Сохранённые доказательства заданий")) {
     throw new Error("Payment reconciliation or token refund details did not render");
   }
   if ((await desktop.locator("#revenue").textContent()).replace(/[^0-9,₽]/g, "") !== "12500,00₽") {
@@ -73,7 +74,7 @@ try {
   await mobile.goto("http://127.0.0.1:4173/admin_analytics.html");
   await mobile.waitForFunction(() => document.querySelector("#status")?.textContent.includes("6 из 6"));
   const mobileDetails = await mobile.locator("#details").innerText();
-  if (!mobileDetails.includes("Сверка платежей") || !mobileDetails.includes("Возвраты токенов")) {
+  if (!mobileDetails.includes("Сверка платежей") || !mobileDetails.includes("Возвраты токенов") || !mobileDetails.includes("Сохранённые доказательства заданий")) {
     throw new Error("Mobile payment reconciliation or token refund details did not render");
   }
   const overflow = await mobile.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
