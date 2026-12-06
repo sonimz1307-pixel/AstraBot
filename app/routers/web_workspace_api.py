@@ -3565,7 +3565,8 @@ async def _run_workspace_video_job(
             try:
                 if not str(charge_ref_id or "").strip():
                     raise RuntimeError("Terminal provider refund requires the original charge_ref_id")
-                add_tokens(
+                await asyncio.to_thread(
+                    refund_seedance25_once,
                     int(user_id),
                     int(charge_tokens),
                     reason=str(refund_reason or "workspace_video_refund"),
