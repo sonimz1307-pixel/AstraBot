@@ -210,7 +210,7 @@ This helper is not registered as an MCP tool and is not connected to the public 
 The focused `tests/test_seedance25_task_id_persistence.py` test imports the helper in `seedance_25_kie.py` and verifies retry/cancellation behavior in isolation. At the time of the original audit, this test did not prove that the active Telegram worker consumed the reliable queue or resumed KIE tasks after a restart. That gap prompted the dedicated Telegram reliable worker and processor implementation described in the current status section below. The original helper test remains useful, but it is no longer the only Seedance worker coverage.
 
 
-### Seedance 2.5 Telegram queue-consumer audit (2026-12-06)
+### Historical Seedance 2.5 Telegram queue-consumer audit (superseded, 2026-12-06)
 
 A follow-up repository-wide path audit found a more fundamental integration gap than task-ID persistence:
 
@@ -219,9 +219,7 @@ A follow-up repository-wide path audit found a more fundamental integration gap 
 - `worker_gen.py` consumes the ordinary generation queue and handles `type="seedance_video"`; the inspected active branch has no `seedance25_video` handler there either.
 - The separate trend SQL model consumer supports the `seedance25` model key, but it claims SQL marketplace runs; it is not evidence that it consumes the Telegram Redis reliable queue.
 
-Therefore, the repository code inspected on this branch does not establish an active consumer for Telegram Seedance 2.5 jobs. Do not mark Telegram Seedance 2.5 processing, task-ID persistence, cost reconciliation, or refund settlement as operationally complete until a dedicated reliable consumer is implemented and tested. This is a blocking integration gap, not a cosmetic analytics issue.
-
-Safe next implementation boundary: add a dedicated Seedance 2.5 reliable-queue slot to the existing media worker (without changing Render topology), with lease/heartbeat/ACK/requeue behavior, persisted KIE task ID before polling, resume by task ID after restart, and idempotent terminal refund using the original `charge_ref_id`. Add worker-level tests for dispatch, task-ID durability failure, retry/resume, success, explicit provider failure, and duplicate delivery. Keep production, Supabase schema, Render configuration, and deployment untouched.
+This was the historical finding that triggered the implementation below. The missing Telegram consumer has since been added to the existing media Worker and covered by worker-level tests. The original findings remain here as an audit trail; they are not the current implementation status.
 
 
 ### Seedance 2.5 Telegram reliable worker — implementation status (2026-12-06)
@@ -238,3 +236,29 @@ The Telegram queue-consumer gap identified above has now been addressed in the f
 **Supabase boundary:** the task-ID recovery state is Redis-only. This implementation does not write task IDs or review markers into `bot_balance_ledger`, add a Supabase migration, or change Supabase schema/data. The existing billing/refund integration is called only by the application processor for a verified terminal failure; no live billing operation was executed during development.
 
 **Verification:** added `tests/test_seedance25_reliable_worker.py` and wired it into the NABEX analytics CI workflow. The test checks dedicated queue registration, lease/ACK/requeue wiring, Redis task-ID persistence/readback, and the terminal-failure versus unknown-submission settlement branches. A successful CI run verifies the branch code only; the worker remains undeployed and no live KIE generation was run.
+
+
+### Kling 3.0 - New Telegram reliable worker — implementation status (2026-12-06)
+
+A repository audit found that Telegram jobs were sent to `KLING3_KIE_QUEUE_NAME` (default `kling3_kie`) without a matching consumer in the existing media Worker. This has been corrected on the feature branch:
+
+- Telegram submissions now use the Redis reliable stream and a stable UUID charge reference.
+- The existing `worker_workspace_media.py` starts dedicated Kling 3.0 - New reliable slots; no additional Render service is required.
+- The worker persists and verifies the KIE `taskId` in Redis before polling, heartbeats the lease, resumes known tasks after recovery, and ACKs only after terminal settlement.
+- Confirmed provider rejection or terminal failure can refund only after verifying the original charge; the refund ledger reference is checked before crediting.
+- Transport failures, HTTP 5xx and unreadable successful createTask responses are treated as unknown submission outcomes. They are not blindly retried or refunded; the job is retained in Redis as `review_required`.
+- The authenticated web create route also avoids refunding an uncertain createTask outcome and returns a support reference.
+
+### SunoAPI / workspace music reliable worker — implementation status (2026-12-06)
+
+Workspace music generation now has a dedicated reliable queue, `WORKSPACE_MUSIC_QUEUE_NAME` (default `workspace_music`), consumed inside the same existing media Worker:
+
+- The workspace music route enqueues jobs into a Redis reliable stream using a stable UUID charge reference. Legacy list-queue music jobs are forwarded into that stream before processing.
+- When SunoAPI or PiAPI returns a task ID, the worker stores both `task_id` and provider backend in Redis and verifies the state before polling. The existing music-generation row is also updated with the already-supported provider task field; no table or schema change is introduced.
+- After worker recovery, polling resumes the same provider task ID. A known task timeout, polling error, or delayed track metadata does not trigger a replacement generation, provider fallback, or refund.
+- Provider fallback is allowed only after an explicit terminal failure or a definite pre-submission rejection. An ambiguous createTask response is recorded as `review_required` and is not automatically retried or refunded.
+- A terminal failure after all configured providers have been exhausted uses the original charge reference and checks for an existing refund before crediting.
+
+**Infrastructure and data boundary:** all three reliable queues (Seedance 2.5, Kling 3.0 - New, workspace music) run inside the existing `worker_workspace_media.py` process. No Render service, deployment, Supabase migration, new Supabase object, or live provider generation was created during this work. The code updates existing workspace generation records only when the application is running; no production data was changed by these development steps.
+
+**Verification:** `tests/test_kling3_kie_reliable_worker.py` covers the Telegram queue consumer, Redis task-ID recovery, terminal refund checks and unknown submission behavior. `tests/test_workspace_music_reliable.py` covers SunoAPI task resume, pending-task retry, unknown submission handling, and Redis persistence of task ID plus backend. The full CI run is the final authority for the latest branch head; passing focused tests alone does not mean the worker has been deployed.
