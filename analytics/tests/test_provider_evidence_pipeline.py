@@ -42,7 +42,7 @@ class ProviderEvidencePipelineTests(unittest.TestCase):
         self.assertEqual(result["evidence"]["charge_ref"], "persisted-uuid-1")
         self.assertEqual(result["evidence"]["provider_task_id"], "task-1")
         self.analytics.transaction.assert_called_once_with()
-        self.assertEqual(self.analytics.execute.call_count, 2)
+        self.assertEqual(self.analytics.execute.call_count, 1)
         statements = [
             call.args[0] for call in self.ledger_cursor.execute.call_args_list
         ]
