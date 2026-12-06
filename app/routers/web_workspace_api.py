@@ -19,7 +19,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlparse
-from uuid import NAMESPACE_URL, uuid4, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import httpx
 
@@ -8607,19 +8607,73 @@ def _workspace_normalize_suno_task_status(task_json: Dict[str, Any]) -> Dict[str
         "tracks": tracks,
         "raw": data,
     }
-async def _run_workspace_music_job(*, generation_id: str, user_id: int, payload: MusicGenerateIn, charge_tokens: int = 0, charge_ref_id: str = "") -> None:
+async def _run_workspace_music_job(
+    *,
+    generation_id: str,
+    user_id: int,
+    payload: MusicGenerateIn,
+    charge_tokens: int = 0,
+    charge_ref_id: str = "",
+    resume_task_id: str = "",
+    resume_backend: str = "",
+    on_provider_task_id: Optional[Any] = None,
+) -> bool:
     ai = _normalize_music_ai_value(payload.ai)
     backend = _normalize_music_backend_value(ai, payload.backend)
     mode = _normalize_music_mode_value(ai, payload.mode)
     provider_order = [backend] if backend != "auto" else ["piapi", "sunoapi"]
     if ai == "udio":
         provider_order = ["piapi"]
+    resume_task_id = str(resume_task_id or "").strip()
+    resume_backend = str(resume_backend or "").strip().lower()
+    if resume_task_id and resume_backend in {"piapi", "sunoapi"}:
+        provider_order = [resume_backend] + [item for item in provider_order if item != resume_backend]
 
+    active_task_id = resume_task_id
+    active_backend = resume_backend if resume_backend in {"piapi", "sunoapi"} else ""
     last_error: Optional[Exception] = None
+
+    async def _persist_task_id(task_id: str, provider: str) -> None:
+        nonlocal active_task_id, active_backend
+        active_task_id = str(task_id or "").strip()
+        active_backend = str(provider or "").strip().lower()
+        if not active_task_id:
+            raise RuntimeError("Music provider returned an empty task ID")
+        if on_provider_task_id is not None:
+            maybe = on_provider_task_id(active_task_id, active_backend)
+            if hasattr(maybe, "__await__"):
+                await maybe
+        # The table already has these columns; this is an update to the existing
+        # generation row, not a schema change. Redis remains the worker recovery source.
+        try:
+            _update_workspace_music_generation(generation_id, {
+                "status": "processing",
+                "backend": active_backend,
+                "provider_task_id": active_task_id,
+                "error_code": None,
+                "error_message": None,
+            })
+        except Exception as exc:
+            print(f"[workspace_music] provider task row update deferred generation={generation_id}: {exc}", flush=True)
+
     for provider in provider_order:
         try:
-            _update_workspace_music_generation(generation_id, {"status": "processing", "backend": provider, "mode": mode})
-            result = await _run_workspace_music_provider(payload, ai, provider)
+            _update_workspace_music_generation(
+                generation_id,
+                {
+                    "status": "processing",
+                    "backend": provider,
+                    "mode": mode,
+                    "provider_task_id": active_task_id or None,
+                },
+            )
+            result = await _run_workspace_music_provider(
+                payload,
+                ai,
+                provider,
+                resume_task_id=active_task_id if provider == active_backend else "",
+                on_provider_task_id=_persist_task_id,
+            )
             tracks = result.get("tracks") or []
             _replace_workspace_music_tracks(generation_id, tracks)
             _update_workspace_music_generation(generation_id, {
@@ -8632,22 +8686,79 @@ async def _run_workspace_music_job(*, generation_id: str, user_id: int, payload:
                 "error_message": None,
                 "error_code": None,
             })
-            return
-        except Exception as e:
-            last_error = e
+            return True
+        except WorkspaceMusicSubmissionUnknownError as exc:
             _update_workspace_music_generation(generation_id, {
-                "provider_task_id": None,
-                "error_message": str(e)[:4000],
+                "status": "processing",
+                "backend": provider,
+                "error_code": "provider_submission_unknown",
+                "error_message": str(exc)[:4000],
             })
+            raise
+        except WorkspaceMusicTaskPendingError as exc:
+            active_task_id = exc.task_id
+            active_backend = exc.backend
+            _update_workspace_music_generation(generation_id, {
+                "status": "processing",
+                "backend": active_backend,
+                "provider_task_id": active_task_id,
+                "error_code": "provider_task_pending",
+                "error_message": str(exc)[:4000],
+            })
+            raise
+        except WorkspaceMusicTerminalFailureError as exc:
+            last_error = exc
+            active_task_id = ""
+            active_backend = ""
+            if provider != provider_order[-1]:
+                continue
+        except Exception as exc:
+            if active_task_id and active_backend == provider:
+                pending = WorkspaceMusicTaskPendingError(
+                    f"Known {provider} music task requires retry without creating a replacement: {exc}",
+                    task_id=active_task_id,
+                    backend=provider,
+                )
+                _update_workspace_music_generation(generation_id, {
+                    "status": "processing",
+                    "backend": provider,
+                    "provider_task_id": active_task_id,
+                    "error_code": "provider_task_pending",
+                    "error_message": str(pending)[:4000],
+                })
+                raise pending from exc
+            last_error = exc
             if provider != provider_order[-1]:
                 continue
 
-    if charge_tokens > 0:
+    if charge_tokens > 0 and charge_ref_id:
         try:
-            add_tokens(int(user_id), int(charge_tokens), reason="workspace_music_refund", ref_id=charge_ref_id or uuid4().hex, meta={"error": str(last_error)[:300], "origin": "workspace_music"})
-        except TypeError:
-            add_tokens(int(user_id), int(charge_tokens), reason="workspace_music_refund")
+            normalized_ref = str(UUID(str(charge_ref_id)))
+            charge_reason = _workspace_music_charge_reason(ai, backend)
+            original_exists = await asyncio.to_thread(
+                ledger_ref_exists, reason=charge_reason, ref_id=normalized_ref
+            )
+            already_refunded = await asyncio.to_thread(
+                ledger_ref_exists, reason="workspace_music_refund", ref_id=normalized_ref
+            )
+            if original_exists and not already_refunded:
+                await asyncio.to_thread(
+                    add_tokens,
+                    int(user_id),
+                    int(charge_tokens),
+                    reason="workspace_music_refund",
+                    ref_id=normalized_ref,
+                    meta={"error": str(last_error or "Provider terminal failure")[:300], "origin": "workspace_music"},
+                )
+        except Exception as refund_error:
+            _update_workspace_music_generation(generation_id, {
+                "status": "failed",
+                "error_code": "refund_reconciliation_required",
+                "error_message": f"{str(last_error or 'Provider terminal failure')[:2500]}; refund: {str(refund_error)[:1000]}",
+            })
+            return False
     _mark_workspace_music_failed(generation_id, str(last_error or "Unknown music error"), error_code="provider_error")
+    return False
 
 
 @router.get("/tts/voices")
