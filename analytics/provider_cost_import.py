@@ -58,7 +58,11 @@ def parse_provider_cost_csv(content):
 
     rows, seen = [], set()
     for line_number, row in enumerate(reader, start=2):
-        if not row or all(not (value or "").strip() for value in row.values()):
+        if not row:
+            continue
+        if None in row:
+            raise ValueError(f"Too many CSV fields at line {line_number}")
+        if all(not (value or "").strip() for value in row.values()):
             continue
         entry_id = _required(row, "entry_id")
         if entry_id in seen:
