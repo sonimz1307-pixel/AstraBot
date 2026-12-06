@@ -196,3 +196,10 @@ Unit tests cover both accepted match forms and invalid/missing evidence. This he
 The staging persistence function `persist_generation_evidence` now requires a caller-supplied `ledger_row`. It resolves the submitted charge reference against that exact persisted row before writing provider-generation evidence. A caller cannot persist a provider-task/charge mapping merely by supplying a plausible string identifier.
 
 The store still does not query billing tables itself, open connections, or run inside active workers. A future authorized reconciliation reader must fetch a row from the authoritative ledger and pass that row to the staging writer. A mismatch fails closed before any evidence insert. PostgreSQL integration coverage includes this rejection case.
+
+
+### Narrow read-only lookup of authoritative token charges
+
+`analytics.ledger_lookup.fetch_persisted_ledger_evidence` is a separate reconciliation helper for the future ingestion boundary. It accepts a caller-supplied database connection and never opens credentials or connections itself. Its query is parameterized and projects only `ref_id`, `reason`, `delta_tokens` and `meta`; it matches either the exact persisted UUID or the original `meta.ref_tag`, rejects missing/ambiguous matches, verifies the exact expected charge reason and requires a negative token delta. The transaction is explicitly read-only with a short statement timeout.
+
+This helper is not registered as an MCP tool and is not connected to the public analytics reader. A future ingestion worker must use a separate, narrowly scoped database identity; do not reuse the MCP reader login or grant the MCP role access to `public.bot_balance_ledger`. The current helper is a boundary and testable lookup primitive, not a live provider adapter or production integration.
