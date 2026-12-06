@@ -485,7 +485,7 @@ from topaz_image_replicate import TopazImageParams, run_topaz_image_upscale
 from topaz_pricing import get_photo_preset_settings, get_photo_preset_tokens
 from app.services import tbank_payments
 from yookassa_flow import create_yookassa_payment
-from yookassa_accounts import payment_methods
+from app.services.checkout_options import checkout_options, log_checkout_configuration
 from fastapi.responses import JSONResponse
 from yookassa_recovery import reconcile_yookassa_payment
 from app.services.partner_program import apply_topup_event
@@ -4948,20 +4948,11 @@ class WorkspaceSubscriptionCreatePayload(BaseModel):
     payment_account: Optional[str] = Field(default=None, max_length=16)
 
 
-def _workspace_payment_options(uid):
-    options = payment_methods(uid, authenticated=uid > 0)
-    if uid > 0 and tbank_payments.checkout_available():
-        options["methods"].append({"id": "tbank", "label": "Т-Банк — карта / СБП"})
-        if not options["default"]:
-            options["default"] = "tbank"
-    return options
-
-
 @router.get("/payment/methods")
 async def workspace_payment_methods(user: Dict[str, Any] = Depends(get_current_workspace_user)):
     account = ensure_workspace_account_from_claims(user)
     uid = int(account.get("id") or user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
-    return JSONResponse(_workspace_payment_options(uid), headers={"Cache-Control": "no-store"})
+    return JSONResponse(checkout_options(uid, authenticated=uid > 0), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/payment/tbank/notify")
@@ -4986,6 +4977,7 @@ _tbank_recovery_task = None
 @router.on_event("startup")
 async def start_tbank_recovery():
     global _tbank_recovery_task
+    log_checkout_configuration()
     if tbank_payments.has_terminal() and (_tbank_recovery_task is None or _tbank_recovery_task.done()):
         _tbank_recovery_task = asyncio.create_task(tbank_payments.recovery_loop())
 
@@ -5020,7 +5012,7 @@ async def workspace_topup_create(payload: WorkspaceTopupCreatePayload, user: Dic
         raise HTTPException(status_code=400, detail="Для оплаты картой или СБП сначала добавь email в профиле аккаунта.")
 
     try:
-        selected = payload.payment_account or _workspace_payment_options(uid)["default"]
+        selected = payload.payment_account or checkout_options(uid, authenticated=uid > 0)["default"]
         create = tbank_payments.create_payment if selected == "tbank" else create_yookassa_payment
         payment_id, confirmation_url = await create(
             payment_account=selected,
@@ -5137,7 +5129,7 @@ async def workspace_subscription_create(payload: WorkspaceSubscriptionCreatePayl
         raise HTTPException(status_code=400, detail="Тариф настроен некорректно.")
 
     try:
-        selected = payload.payment_account or _workspace_payment_options(uid)["default"]
+        selected = payload.payment_account or checkout_options(uid, authenticated=uid > 0)["default"]
         create = tbank_payments.create_payment if selected == "tbank" else create_yookassa_payment
         payment_id, confirmation_url = await create(
             payment_account=selected,

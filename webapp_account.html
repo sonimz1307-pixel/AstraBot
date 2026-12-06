@@ -2237,7 +2237,7 @@
     }
 
   </style>
-  <script src="/static/nabex-payments.js?v=20261006-r2"></script>
+  <script src="/static/nabex-payments.js?v=tg-tbank-20261206"></script>
   <script src="/static/nabex-telegram-auth.js?v=20261006-r3"></script>
 </head>
 <body>
@@ -2760,6 +2760,7 @@
 
     function closeSheet(sheet) {
       if (!sheet) return;
+      if (sheet === topupOverlay) state.emailPayment = null;
       sheet.classList.remove("show");
       sheet.setAttribute("aria-hidden", "true");
       if (
@@ -3085,9 +3086,10 @@
 
       setTopupLoading(button, true);
       try {
-        const paymentAccount = await window.NabexPayments.choose(() => fetch("/api/tg/payment/methods", {
+        const paymentAccount = (state.emailPayment?.tokens === Number(tokens) ? state.emailPayment.account : null) ?? await window.NabexPayments.choose(() => fetch("/api/tg/payment/methods", {
           headers: { "X-Telegram-Init-Data": tg && tg.initData ? tg.initData : "" }
         }));
+        state.emailPayment = null;
         if (paymentAccount === null) return;
         payload.payment_account = paymentAccount || null;
         const response = await fetch("/api/tg/topup/create", {
@@ -3101,6 +3103,7 @@
         const data = await response.json().catch(() => ({}));
 
         if (data.need_email) {
+          state.emailPayment = { tokens: Number(tokens), account: paymentAccount };
           if (topupEmailBox) topupEmailBox.classList.add("show");
           if (topupEmailInput) {
             topupEmailInput.focus();
@@ -3150,7 +3153,7 @@
       }
     }
 
-    async function createSubscriptionPayment(planCode, button, emailOverride) {
+    async function createSubscriptionPayment(planCode, button, emailOverride, selectedAccount) {
       if (!window.NabexTelegramAuth.ensureSession(tg)) return;
       const emailValue = String(emailOverride || (topupEmailInput ? topupEmailInput.value || "" : "")).trim().toLowerCase();
       const uid = query.get("uid") || query.get("tg_user_id") || query.get("user_id") || "";
@@ -3163,7 +3166,7 @@
 
       setTopupLoading(button, true);
       try {
-        const paymentAccount = await window.NabexPayments.choose(() => fetch("/api/tg/payment/methods", {
+        const paymentAccount = selectedAccount ?? await window.NabexPayments.choose(() => fetch("/api/tg/payment/methods", {
           headers: { "X-Telegram-Init-Data": tg && tg.initData ? tg.initData : "" }
         }));
         if (paymentAccount === null) return;
@@ -3182,7 +3185,7 @@
           const entered = window.prompt(data.message || "Введите email для чека", emailValue || state.contactEmail || "");
           if (entered && looksLikeEmail(entered)) {
             if (topupEmailInput) topupEmailInput.value = String(entered).trim().toLowerCase();
-            await createSubscriptionPayment(planCode, button, String(entered).trim().toLowerCase());
+            await createSubscriptionPayment(planCode, button, String(entered).trim().toLowerCase(), paymentAccount);
             return;
           }
           showToast(data.message || "Введите email для чека");
@@ -3248,7 +3251,7 @@
         if (status === "applied") {
           showToast("Оплата зачислена");
           await loadAccount();
-          loadBalanceHistory().catch(() => {});
+          await loadHistory(true);
         }
       } catch (e) {
         // Webhook/periodic reconciliation remain active even if this client check fails.

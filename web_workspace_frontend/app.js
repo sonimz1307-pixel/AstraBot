@@ -20,6 +20,8 @@ const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
 const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
 const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
 const PENDING_TOPUP_RETURN_KEY = 'astrabot:pendingTopupReturnUrl';
+const PENDING_YOOKASSA_PAYMENT_KEY = 'astrabot:yookassaPendingPaymentId';
+let yookassaReconcileInFlight = false;
 const SITE_BUILDER_BRIEF_SAMPLE_URL = 'https://storage.yandexcloud.net/astrabot-media-andre/brief.txt?response-content-disposition=attachment%3B%20filename%3Dbrief.txt&response-content-type=application%2Foctet-stream';
 
 const CHAT_WELCOME_TEXT = 'Новый диалог открыт. Выбери модель, задай вопрос или прикрепи файл.';
@@ -1847,7 +1849,9 @@ async function apiFetch(path, options = {}) {
       // keep default detail
     }
 
-    throw new Error(detail || `HTTP ${res.status}`);
+    const error = new Error(detail || `HTTP ${res.status}`);
+    error.status = res.status;
+    throw error;
   }
 
   return res;
@@ -1856,13 +1860,13 @@ async function apiFetch(path, options = {}) {
 function readPendingTopupTokens() {
   const fromQuery = Number(BOOT_QUERY.get('topup') || '0');
   if (Number.isFinite(fromQuery) && fromQuery > 0) return fromQuery;
-  const fromStorage = Number(localStorage.getItem(PENDING_TOPUP_KEY) || '0');
+  const fromStorage = Number(safeStorageGet(PENDING_TOPUP_KEY, '0') || '0');
   return Number.isFinite(fromStorage) && fromStorage > 0 ? fromStorage : 0;
 }
 
 function readPendingTopupReturnUrl() {
   try {
-    return localStorage.getItem(PENDING_TOPUP_RETURN_KEY) || '';
+    return safeStorageGet(PENDING_TOPUP_RETURN_KEY, '') || '';
   } catch (_) {
     return '';
   }
@@ -1870,12 +1874,14 @@ function readPendingTopupReturnUrl() {
 
 function clearPendingTopup() {
   try {
-    localStorage.removeItem(PENDING_TOPUP_KEY);
-    localStorage.removeItem(PENDING_TOPUP_RETURN_KEY);
+    safeStorageRemove(PENDING_TOPUP_KEY);
+    safeStorageRemove(PENDING_TOPUP_RETURN_KEY);
   } catch (_) {}
 }
 
 function clearBootAuthParams() {
+  BOOT_QUERY.delete('auth');
+  BOOT_QUERY.delete('topup');
   try {
     const url = new URL(window.location.href);
     url.searchParams.delete('auth');
@@ -1890,18 +1896,52 @@ async function startWorkspaceTopup(tokens, options = {}) {
   if (!Number.isFinite(numericTokens) || numericTokens <= 0) throw new Error('Неизвестный пакет пополнения.');
   if (!requireAuth()) return null;
   const returnUrl = String(options.returnUrl || readPendingTopupReturnUrl() || window.location.href);
+  const paymentAccount = await window.NabexPayments.choose(() => apiFetch('/api/workspace/payment/methods'));
+  if (paymentAccount === null) {
+    clearPendingTopup();
+    clearBootAuthParams();
+    return null;
+  }
   const res = await apiFetch('/api/workspace/topup/create', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tokens: numericTokens, return_url: returnUrl }),
+    body: JSON.stringify({ tokens: numericTokens, return_url: returnUrl, payment_account: paymentAccount || null }),
   });
   const data = await res.json();
   clearPendingTopup();
   clearBootAuthParams();
+  if (data?.payment_id) safeStorageSet(PENDING_YOOKASSA_PAYMENT_KEY, String(data.payment_id));
   if (options.redirect !== false && data?.confirmation_url) {
     window.location.href = data.confirmation_url;
   }
   return data;
+}
+
+async function reconcilePendingYookassaPayment() {
+  if (yookassaReconcileInFlight || !state.authToken || !state.me) return false;
+  const paymentId = String(safeStorageGet(PENDING_YOOKASSA_PAYMENT_KEY, '') || '').trim();
+  if (!paymentId) return false;
+
+  yookassaReconcileInFlight = true;
+  try {
+    const res = await apiFetch(`/api/workspace/payment/status/${encodeURIComponent(paymentId)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.ok) return false;
+    const status = String(data.status || '').toLowerCase();
+    if (status === 'applied' || status === 'canceled') safeStorageRemove(PENDING_YOOKASSA_PAYMENT_KEY);
+    if (status === 'applied') {
+      await loadBalance({ silent: true, renderNow: true }).catch(() => {});
+      await loadMe().catch(() => {});
+      toast('success', 'Оплата зачислена', `Баланс: ${Number(data.balance_tokens || state.balance || 0)} токенов`);
+      render();
+      return true;
+    }
+    return false;
+  } catch (_) {
+    return false;
+  } finally {
+    yookassaReconcileInFlight = false;
+  }
 }
 
 async function resumePendingTopup() {
@@ -1910,8 +1950,8 @@ async function resumePendingTopup() {
   if (!tokens || !state.authToken || !state.me) return false;
   runtime.pendingTopupInFlight = true;
   try {
-    await startWorkspaceTopup(tokens, { redirect: true });
-    return true;
+    const payment = await startWorkspaceTopup(tokens, { redirect: true });
+    return Boolean(payment);
   } catch (e) {
     clearPendingTopup();
     clearBootAuthParams();
@@ -12152,6 +12192,7 @@ async function init() {
       loadBalanceHistory({ silent: true, force: state.studio === 'profile', renderNow: state.studio === 'profile' }).catch(() => {});
       if (state.studio === 'partner') loadPartnerDashboard({ silent: true, force: true, renderNow: true }).catch(() => {});
     }
+    await reconcilePendingYookassaPayment();
     await resumePendingTopup();
     loadVideoHistory({ silent: true }).catch(() => {});
     loadVoiceHistory({ silent: true, keepSelection: true }).catch(() => {});

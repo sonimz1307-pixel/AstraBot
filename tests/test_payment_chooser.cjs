@@ -43,5 +43,11 @@ const load = (methods, status = 200) => async () => ({ status, ok: status === 20
   await new Promise(resolve => setImmediate(resolve));
   dialog.events.cancel({ preventDefault() {} });
   assert.equal(await pending, null);
-  console.log('Payment chooser: 9 offline checks passed');
+  pending = choose(load([{ id: 'legacy', label: 'ЮKassa' }, { id: 'tbank', label: 'Т-Банк' }]));
+  await new Promise(resolve => setImmediate(resolve));
+  const buttons = dialog.children.filter(c => c.tag === 'button');
+  assert.deepEqual(buttons.map(b => b.textContent), ['ЮKassa', 'Т-Банк', 'Отмена']);
+  buttons[1].events.click();
+  assert.equal(await pending, 'tbank');
+  console.log('Payment chooser: 10 offline checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

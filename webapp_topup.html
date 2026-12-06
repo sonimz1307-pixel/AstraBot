@@ -497,7 +497,7 @@
     }
 
   </style>
-  <script src="/static/nabex-payments.js?v=20261006-r2"></script>
+  <script src="/static/nabex-payments.js?v=tg-tbank-20261206"></script>
   <script src="/static/nabex-telegram-auth.js?v=20261006-r3"></script>
 </head>
 <body>
@@ -770,7 +770,7 @@
       } catch (e) {}
     }
 
-    async function createTopup(tokens, emailOverride) {
+    async function createTopup(tokens, emailOverride, selectedAccount) {
       if (!window.NabexTelegramAuth.ensureSession(tg)) return { ok: false, canceled: true };
       const uid = query.get("uid") || query.get("tg_user_id") || query.get("user_id") || "";
       const payload = {
@@ -783,7 +783,7 @@
       const email = String(emailOverride || state.customerEmail || "").trim();
       if (email) payload.email = email;
 
-      const paymentAccount = await window.NabexPayments.choose(() => fetch("/api/tg/payment/methods", {
+      const paymentAccount = selectedAccount ?? await window.NabexPayments.choose(() => fetch("/api/tg/payment/methods", {
         headers: { "X-Telegram-Init-Data": tg && tg.initData ? tg.initData : "" }
       }));
       if (paymentAccount === null) return { ok: false, canceled: true };
@@ -796,17 +796,20 @@
         },
         body: JSON.stringify(payload)
       });
-      return await response.json();
+      const data = await response.json();
+      if (data.need_email) data.paymentAccount = paymentAccount;
+      return data;
     }
 
-    async function handleBuy(tokens, emailOverride) {
+    async function handleBuy(tokens, emailOverride, selectedAccount) {
       try {
         setLoading(Number(tokens));
-        const data = await createTopup(tokens, emailOverride);
+        const data = await createTopup(tokens, emailOverride, selectedAccount);
         if (data && data.canceled) return;
         if (!data || !data.ok) {
           if (data && data.need_email) {
             closeEmailModal();
+            state.emailPaymentAccount = data.paymentAccount;
             openEmailModal(tokens);
             showToast("Нужен email для чека");
             return;
@@ -823,7 +826,7 @@
         closeEmailModal();
         if (emailOverride) state.customerEmail = String(emailOverride).trim();
 
-        if (data.method === "yookassa" && data.confirmation_url) {
+        if (["yookassa", "tbank"].includes(data.method) && data.confirmation_url) {
           try {
             if (data.payment_id) localStorage.setItem(YOOKASSA_PENDING_PAYMENT_KEY, String(data.payment_id));
           } catch (e) {}
@@ -883,7 +886,7 @@
 
       if (event.target.closest("[data-email-submit]")) {
         const email = emailInput.value.trim();
-        await handleBuy(state.pendingTokens, email);
+        await handleBuy(state.pendingTokens, email, state.emailPaymentAccount);
         return;
       }
 

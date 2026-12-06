@@ -4,6 +4,7 @@ import time
 import traceback
 from typing import Any, Dict
 
+from app.services.checkout_options import log_checkout_configuration
 from main import process_telegram_update
 from tg_update_queue import (
     ack_tg_update_job,
@@ -76,6 +77,7 @@ async def _recover_if_needed(last_recovery_ts: float) -> float:
 
 
 async def main_loop() -> None:
+    log_checkout_configuration()
     print(
         f"[tg_update_worker] started queue={TG_UPDATE_QUEUE_NAME} "
         f"max_attempts={TG_UPDATE_MAX_ATTEMPTS} processing_timeout={TG_UPDATE_PROCESSING_TIMEOUT_SEC}s",

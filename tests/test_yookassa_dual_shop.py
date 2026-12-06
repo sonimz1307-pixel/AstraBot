@@ -333,6 +333,16 @@ def extract_functions(names, scope, filename='main.py'):
     return scope
 
 
+def with_tg_payments(scope):
+    scope.setdefault('payment_methods', accounts.payment_methods)
+    scope.setdefault('tbank_payments', types.SimpleNamespace(
+        checkout_available=lambda: False,
+        create_payment=AsyncMock(side_effect=AssertionError('unexpected T-Bank payment')),
+    ))
+    extract_functions({'checkout_options', 'select_checkout_account'}, scope, 'app/services/checkout_options.py')
+    return extract_functions({'_tg_create_payment', '_tg_send_pack_payment'}, scope)
+
+
 class EndpointTests(unittest.IsolatedAsyncioTestCase):
     async def test_workspace_checkout_routes_forward_authenticated_choice(self):
         from typing import Any, Dict
@@ -377,6 +387,7 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
             sb_set_user_email=save_email, checkout_shop=accounts.checkout_shop,
             WEBAPP_ACCOUNT_URL='https://example.invalid/account', create_yookassa_payment=call,
         ))
+        with_tg_payments(scope)
         payload = {'uid': 42, 'tokens': 10, 'plan_code': 'spark', 'payment_account': 'new', 'email': 'other@example.invalid'}
         request = types.SimpleNamespace(headers={}, query_params={}, json=AsyncMock(return_value=payload))
         with patch.dict(os.environ, ENV, clear=True):
@@ -479,6 +490,7 @@ class NativeTelegramTests(unittest.IsolatedAsyncioTestCase):
             sb_clear_user_state=Mock(), sb_set_user_email=Mock(return_value=True),
             sb_state='yk_wait_email', sb_payload={}, incoming_text='test@example.invalid',
         )
+        with_tg_payments(self.scope)
         for code in self.branch_code: exec(code, self.scope)
 
     async def test_native_tester_chooses_and_creates_new_payment(self):
@@ -508,6 +520,52 @@ class NativeTelegramTests(unittest.IsolatedAsyncioTestCase):
         await self.scope['email_resume']()
         self.assertEqual(self.create.call_args.kwargs['payment_account'], 'new')
         self.assertTrue(self.create.call_args.kwargs['authenticated_user'])
+
+    async def test_tbank_and_legacy_chat_buttons_show_provider_and_route_to_selected_bank(self):
+        os.environ['YOOKASSA_NEW_MODE'] = 'off'
+        bank = self.scope['tbank_payments']
+        bank.checkout_available = lambda: True
+        bank.create_payment = AsyncMock(return_value=('tb-order', 'https://pay.tbank.ru/unit'))
+        await self.scope['callback']()
+        buttons = [row[0] for row in self.send.call_args.kwargs['reply_markup']['inline_keyboard']]
+        self.assertEqual([b['callback_data'] for b in buttons], ['topup:pack:10:legacy', 'topup:pack:10:tbank'])
+        self.assertIn('ЮKassa', buttons[0]['text'])
+        self.assertIn('Т-Банк', buttons[1]['text'])
+        self.create.assert_not_awaited()
+        bank.create_payment.assert_not_awaited()
+        self.scope['data'] = buttons[0]['callback_data']
+        await self.scope['callback']()
+        self.assertIn('ЮKassa', self.send.call_args.args[1])
+        self.assertEqual(self.create.await_count, 1)
+        self.scope['data'] = buttons[1]['callback_data']
+        await self.scope['callback']()
+        self.assertIn('Т-Банк', self.send.call_args.args[1])
+        self.assertEqual(self.send.call_args.kwargs['reply_markup']['inline_keyboard'][0][0]['url'],
+                         'https://pay.tbank.ru/unit')
+        self.assertEqual(bank.create_payment.call_args.kwargs['amount_rub'], 100)
+        self.assertEqual(self.create.await_count, 1)
+
+    async def test_tbank_chat_email_resume_and_disabled_stale_button(self):
+        bank = self.scope['tbank_payments']
+        bank.checkout_available = lambda: True
+        bank.create_payment = AsyncMock(return_value=('tb-order', 'https://pay.tbank.ru/unit'))
+        self.scope.update(data='topup:pack:10:tbank')
+        self.scope['sb_get_user_email'].return_value = ''
+        await self.scope['callback']()
+        state = self.save_state.call_args.args[2]
+        self.assertEqual(state['payment_account'], 'tbank')
+        bank.create_payment.assert_not_awaited()
+        self.scope['sb_payload'] = {**state, 'amount_rub': 1}
+        await self.scope['email_resume']()
+        fields = bank.create_payment.await_args.kwargs
+        self.assertEqual((fields['user_id'], fields['amount_rub'], fields['customer_email']),
+                         (42, 100, 'test@example.invalid'))
+        bank.checkout_available = lambda: False
+        os.environ.clear()
+        await self.scope['callback']()
+        self.assertEqual(bank.create_payment.await_count, 1)
+        self.assertIn('недоступна', self.send.call_args.args[1])
+        self.create.assert_not_awaited()
 
     async def test_native_old_callback_follows_switch_and_rollback(self):
         for settings, expected in [

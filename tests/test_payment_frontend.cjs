@@ -31,7 +31,7 @@ function setup(fetch) {
   };
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(root, 'static/nabex-payments.js'), 'utf8'), context);
-  vm.runInContext(extract('apiFetch', 'function isInvalidWorkspaceSessionError'), context);
+  vm.runInContext(extract('apiFetch', 'function readPendingTopupTokens'), context);
   vm.runInContext(source.slice(source.indexOf('function readPendingTopupTokens('), source.indexOf('async function startWorkspaceTopup(')), context);
   vm.runInContext(extract('startWorkspaceTopup', 'async function reconcilePendingYookassaPayment'), context);
   vm.runInContext(extract('resumePendingTopup', 'function pushRun'), context);

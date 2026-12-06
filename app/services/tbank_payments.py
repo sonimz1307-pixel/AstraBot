@@ -1,4 +1,4 @@
-"""One-stage ruble payments on the Nabex website (T-Bank EACQ v2)."""
+"""One-stage ruble payments for Nabex (T-Bank EACQ v2)."""
 from __future__ import annotations
 
 import asyncio
@@ -46,6 +46,13 @@ def signature(body, password):
     fields["Password"] = password
     parts = [str(v).lower() if isinstance(v, bool) else str(v) for _, v in sorted(fields.items())]
     return hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()
+
+
+def telegram_return_page():
+    username = (env("TELEGRAM_BOT_USERNAME") or env("BOT_USERNAME") or "NeiroAstraBot").lstrip("@")
+    if not re.fullmatch(r"[a-zA-Z0-9_]{5,32}", username):
+        raise ValueError("Проверьте имя Telegram-бота.")
+    return f"https://t.me/{username}?start=cabinet"
 
 
 def return_page(raw_url):
@@ -110,7 +117,8 @@ def matches_order(data, order):
 
 
 async def create_payment(*, amount_rub, description, user_id, tokens, customer_email, return_url,
-                         payment_account, authenticated_user, payment_metadata=None, receipt_item_description=None):
+                         payment_account, authenticated_user, payment_metadata=None, receipt_item_description=None,
+                         telegram_checkout=False):
     if payment_account != "tbank" or not authenticated_user or not checkout_available():
         raise ValueError("Оплата через Т-Банк сейчас недоступна.")
     email = customer_email.strip()
@@ -126,7 +134,7 @@ async def create_payment(*, amount_rub, description, user_id, tokens, customer_e
     item = {"Name": (receipt_item_description or description)[:128], "Price": order["amount_kopecks"],
             "Amount": order["amount_kopecks"], "Quantity": 1, "Tax": env("TBANK_VAT"),
             "PaymentMethod": "full_payment", "PaymentObject": "service", "MeasurementUnit": "шт"}
-    page = return_page(return_url)
+    page = telegram_return_page() if telegram_checkout else return_page(return_url)
     data = await bank_call("Init", {
         "OrderId": bank_order_id(order), "Amount": order["amount_kopecks"], "Description": description[:140],
         "PayType": "O", "NotificationURL": NOTIFY, "SuccessURL": page, "FailURL": page,

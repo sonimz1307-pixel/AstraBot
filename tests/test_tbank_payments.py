@@ -84,6 +84,18 @@ class Payments(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RuntimeError):
                 await bank.create_payment(**kwargs)
 
+    async def test_telegram_return_uses_configured_bot_and_never_uses_client_url(self):
+        with patch.dict(os.environ, {'TELEGRAM_BOT_USERNAME': '@NabexDemoBot'}):
+            call = AsyncMock(side_effect=RuntimeError('stop before network'))
+            with patch.object(bank, 'bank_call', call), self.assertRaises(RuntimeError):
+                await bank.create_payment(amount_rub=65, description='5 токенов', user_id=42, tokens=5,
+                                          customer_email='buyer@example.ru', return_url='https://invalid.example/',
+                                          payment_account='tbank', authenticated_user=True, telegram_checkout=True)
+            data = call.await_args.args[1]
+            self.assertEqual(data['SuccessURL'], 'https://t.me/NabexDemoBot?start=cabinet')
+            self.assertEqual(data['SuccessURL'], data['FailURL'])
+            self.assertEqual(data['NotificationURL'], bank.NOTIFY)
+
     async def test_bank_error_fails_before_link(self):
         with patch.object(bank, "bank_call", new=AsyncMock(side_effect=RuntimeError("unavailable"))):
             with self.assertRaises(RuntimeError):

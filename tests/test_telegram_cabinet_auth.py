@@ -15,7 +15,7 @@ import urllib.parse
 from typing import Any, Dict, Optional
 from unittest.mock import AsyncMock, Mock, patch
 
-from test_yookassa_dual_shop import ROOT, ENV, accounts, extract_functions
+from test_yookassa_dual_shop import ROOT, ENV, accounts, extract_functions, with_tg_payments
 
 
 TOKEN = 'offline-cabinet-bot-token'
@@ -60,6 +60,7 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
             get_current_subscription=lambda uid: {'is_active': False},
             _subscription_public_payload_for_tg=lambda uid: {},
         ))
+        with_tg_payments(self.scope)
 
     @staticmethod
     def message(text='', data=None, *, private=True):
@@ -139,6 +140,48 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result['ok'])
         self.assertEqual(result['error'], 'payment_create_failed')
         self.create.assert_not_awaited()
+
+    async def test_tbank_requires_signed_session_and_uses_server_catalog(self):
+        bank = self.scope['tbank_payments']
+        bank.checkout_available = lambda: True
+        bank.create_payment = AsyncMock(return_value=('tb-id', 'https://pay.tbank.ru/unit'))
+        for route in ['tg_topup_create', 'tg_subscription_create']:
+            for raw in ['', signed_data(age=90000), signed_data(token='wrong-token')]:
+                result = await self.scope[route](self.request(raw, selected='tbank'))
+                self.assertEqual(result['error'], 'telegram_auth_required')
+        self.save_email.assert_not_called()
+        bank.create_payment.assert_not_awaited()
+        for route, expected in [('tg_topup_create', (65, 5)), ('tg_subscription_create', (210, 20))]:
+            result = await self.scope[route](self.request(signed_data(), selected='tbank'))
+            self.assertEqual((result['method'], result['payment_id']), ('tbank', 'tb-id'))
+            fields = bank.create_payment.await_args.kwargs
+            self.assertEqual((fields['amount_rub'], fields['tokens']), expected)
+            self.assertEqual(fields['user_id'], 42)
+            self.assertTrue(fields['telegram_checkout'])
+        self.assertEqual(fields['payment_metadata']['plan_code'], 'pulse')
+        self.create.assert_not_awaited()
+
+    async def test_tbank_status_owner_and_no_yookassa_side_effects(self):
+        import asyncio
+        from types import SimpleNamespace
+        scope = extract_functions({'tg_yookassa_payment_status'}, self.scope)
+        bank = scope['tbank_payments']
+        bank.buyer_status = AsyncMock(return_value={'status': 'applied', 'ok': True})
+        scope.update(asyncio=asyncio, Response=lambda **kw: SimpleNamespace(**kw),
+                     get_balance=lambda uid: 15, _yookassa_post_apply_side_effects=AsyncMock(),
+                     reconcile_yookassa_payment=AsyncMock())
+        for raw in ['', signed_data()]:
+            request = self.request(raw)
+            request.json = AsyncMock(return_value={'uid': 777, 'payment_id': 'tb-id'})
+            result = await scope['tg_yookassa_payment_status'](request)
+            if raw:
+                self.assertEqual(result['balance_tokens'], 15)
+                bank.buyer_status.assert_awaited_once_with('tb-id', 42)
+            else:
+                self.assertEqual(result.status_code, 403)
+                bank.buyer_status.assert_not_awaited()
+        scope['_yookassa_post_apply_side_effects'].assert_not_awaited()
+        scope['reconcile_yookassa_payment'].assert_not_awaited()
 
     def test_entry_dispatch_precedes_existing_webapp_and_state_handlers(self):
         source = (ROOT / 'main.py').read_text()
