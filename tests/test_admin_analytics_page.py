@@ -67,6 +67,12 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertIn("Суммы начислений по периодам", html)
         self.assertNotIn("Выручка по периодам", html)
 
+    def test_financial_charts_use_source_period_labels(self):
+        html = Path("admin_analytics.html").read_text(encoding="utf-8")
+        self.assertIn("row.day_msk", html)
+        self.assertIn("b.title=item.label", html)
+        self.assertNotIn("l.textContent=String(i+1)", html)
+
     def test_page_uses_only_get_for_financial_api(self):
         html = Path("admin_analytics.html").read_text(encoding="utf-8")
         self.assertIn("method:'GET'", html)
