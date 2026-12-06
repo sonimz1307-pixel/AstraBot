@@ -49,5 +49,23 @@ const load = (methods, status = 200) => async () => ({ status, ok: status === 20
   assert.deepEqual(buttons.map(b => b.textContent), ['ЮKassa', 'Т-Банк', 'Отмена']);
   buttons[1].events.click();
   assert.equal(await pending, 'tbank');
-  console.log('Payment chooser: 10 offline checks passed');
+  const requireChoice = { requireChoice: true };
+  for (const status of [401, 403, 404, 503]) {
+    await assert.rejects(() => choose(load([], status), requireChoice));
+  }
+  await assert.rejects(() => choose(load([]), requireChoice));
+  const twoProviders = [{ id: 'new', label: 'ЮKassa' }, { id: 'tbank', label: 'Т-Банк' }];
+  pending = choose(load(twoProviders), requireChoice);
+  await new Promise(resolve => setImmediate(resolve));
+  const available = dialog.children.filter(child => child.tag === 'button');
+  assert.deepEqual(available.map(button => button.textContent), ['ЮKassa', 'Т-Банк', 'Отмена']);
+  available[1].events.click();
+  assert.equal(await pending, 'tbank');
+
+  pending = choose(load(twoProviders.slice(0, 1)), requireChoice);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(dialog.open, true);
+  dialog.events.cancel({ preventDefault() {} });
+  assert.equal(await pending, null);
+  console.log('Payment chooser checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

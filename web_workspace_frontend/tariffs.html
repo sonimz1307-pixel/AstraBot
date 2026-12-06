@@ -421,7 +421,7 @@
     }
 
   </style>
-  <script src="./nabex-payments.js?v=tbank-20261206"></script>
+  <script src="./nabex-payments.js?v=250a76c9812d" integrity="sha256-JQp2yYEtDb0M+IKrbrD+Gilh3zP+LmzglSU1nOtrFiQ="></script>
 </head>
 <body>
   <div class="page">
@@ -696,17 +696,28 @@
         }
       }
 
+      async function choosePaymentMethod(tokens) {
+        const response = await fetchWithCookieThenLegacy(
+          `${API_BASE}/api/workspace/payment/methods`, { cache: 'no-store' }
+        );
+        if (response.status === 401 || response.status === 403) {
+          redirectToWorkspaceAuth(tokens);
+          return null;
+        }
+        if (!window.NabexPayments) throw new Error('Не удалось загрузить окно выбора способа оплаты.');
+        return window.NabexPayments.choose(() => response, { requireChoice: true });
+      }
+
       async function createTopup(tokens, button) {
         setButtonBusy(button, true);
         try {
-          const paymentAccount = await window.NabexPayments.choose(() =>
-            fetchWithCookieThenLegacy(`${API_BASE}/api/workspace/payment/methods`, {}));
+          const paymentAccount = await choosePaymentMethod(tokens);
           if (paymentAccount === null) return;
           const response = await fetchWithCookieThenLegacy(`${API_BASE}/api/workspace/topup/create`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              payment_account: paymentAccount || null,
+              payment_account: paymentAccount,
               tokens: Number(tokens),
               return_url: window.location.href
             })
@@ -853,14 +864,13 @@
 
         setButtonBusy(button, true);
         try {
-          const paymentAccount = await window.NabexPayments.choose(() =>
-            fetchWithCookieThenLegacy(`${API_BASE}/api/workspace/payment/methods`, {}));
+          const paymentAccount = await choosePaymentMethod();
           if (paymentAccount === null) return;
           const response = await fetchWithCookieThenLegacy(`${API_BASE}/api/workspace/subscription/create`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              payment_account: paymentAccount || null,
+              payment_account: paymentAccount,
               plan_code: String(planCode || '').toLowerCase(),
               return_url: window.location.href
             })
