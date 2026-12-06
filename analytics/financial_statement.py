@@ -70,3 +70,34 @@ def statement_with_provider_entries(*, receipts, cash_refunds, payment_fees,
     )
     result["provider_cost_reconciliation"] = reconciliation
     return result
+
+
+def statement_with_evidence_entries(*, receipts, cash_refunds, payment_fee_entries,
+                                    provider_cost_entries, operating_expenses, taxes):
+    """Build a statement only from complete, individually evidenced fee/cost rows.
+
+    None means a source was not supplied; [] means it was checked and verified
+    empty. Incomplete FX evidence makes that entire component unavailable.
+    """
+    from analytics.payment_fee_import import summarize_payment_fees
+    from analytics.fx import sum_provider_costs_rub
+
+    fee_reconciliation = (
+        None if payment_fee_entries is None
+        else summarize_payment_fees(payment_fee_entries)
+    )
+    provider_reconciliation = (
+        None if provider_cost_entries is None
+        else sum_provider_costs_rub(provider_cost_entries)
+    )
+    result = statement(
+        receipts=receipts,
+        cash_refunds=cash_refunds,
+        payment_fees=None if fee_reconciliation is None else fee_reconciliation["total_rub"],
+        provider_costs=None if provider_reconciliation is None else provider_reconciliation["total_rub"],
+        operating_expenses=operating_expenses,
+        taxes=taxes,
+    )
+    result["payment_fee_reconciliation"] = fee_reconciliation
+    result["provider_cost_reconciliation"] = provider_reconciliation
+    return result
