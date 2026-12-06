@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from analytics.financial_statement import statement
 
 _MOSCOW = ZoneInfo("Europe/Moscow")
-_CATEGORIES = ("receipts", "cash_refunds", "payment_fees", "provider_costs", "operating_expenses", "taxes")
+CASH_CATEGORIES = ("receipts", "cash_refunds", "payment_fees", "provider_costs", "operating_expenses", "taxes")
 
 
 def calendar_cash_statement(*, start, end, sources):
@@ -20,13 +20,13 @@ def calendar_cash_statement(*, start, end, sources):
     covered category stays unavailable.
     """
     start_date, end_date = _period(start, end)
-    if not isinstance(sources, dict) or set(sources).difference(_CATEGORIES):
+    if not isinstance(sources, dict) or set(sources).difference(CASH_CATEGORIES):
         raise ValueError("Settlement sources must be keyed by cash statement category")
 
-    amounts = dict.fromkeys(_CATEGORIES)
+    amounts = dict.fromkeys(CASH_CATEGORIES)
     coverage = {}
     seen = set()
-    for category in _CATEGORIES:
+    for category in CASH_CATEGORIES:
         source = sources.get(category)
         if source is None:
             continue

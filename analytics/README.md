@@ -121,6 +121,12 @@ Cash surplus after tax and its share of net receipts require complete components
 
 `analytics.calendar_cash_statement.calendar_cash_statement` builds a separate calendar report from complete, independently verified settlement exports for each cash category. Each export declares `coverage_start`, exclusive `coverage_end`, a `source_ref` and its `entries`. Settlement entries carry a stable, namespaced `event_id`, `amount_rub` and either timezone-aware `posted_at` or independently verified `posted_date_msk`. The report uses Moscow calendar dates and an exclusive end. Posting dates determine the periods for both the payment and its refund, even when those periods differ. Do not substitute intent application time, refund creation time, or an invoice's incurred date for a settlement date. A fully covered source with no postings contributes zero; a missing or partially covered source keeps that component and the final surplus unavailable.
 
+The local CSV entry point builds the same report from a JSON manifest and normalized, independently verified exports. Use one manifest object per category, with `coverage_start`, exclusive `coverage_end`, `source_ref`, and `files` (one or more local CSV paths, relative to the manifest or absolute). The CSV headers are `event_id`, `amount_rub`, and `posted_at` or `posted_date_msk`. Both date columns are allowed if each row fills exactly one. A header-only CSV represents a verified export with zero entries. Omit a category when its evidence is unavailable. The command prints JSON with monetary amounts represented as decimal strings and leaves the source files untouched.
+
+```bash
+python -m analytics.calendar_cash_import --manifest manifest.json --start 2026-04-01 --end 2026-05-01
+```
+
 ## Model-level profitability (evidence-gated prototype)
 
 `analytics.model_profitability.calculate_model_profitability` accepts independently sourced revenue, provider-cost and payment-fee rows only when each row is explicitly attributed to a model and has a stable source ID. Amounts must already be evidenced RUB values. Duplicate IDs and malformed or negative amounts are rejected.
