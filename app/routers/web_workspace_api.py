@@ -8334,30 +8334,58 @@ def _workspace_build_piapi_music_payload(payload: MusicGenerateIn, ai: str, mode
     }
 
 
-async def _run_workspace_music_provider(payload: MusicGenerateIn, ai: str, backend: str) -> Dict[str, Any]:
+async def _run_workspace_music_provider(
+    payload: MusicGenerateIn,
+    ai: str,
+    backend: str,
+    *,
+    resume_task_id: str = "",
+    on_provider_task_id: Optional[Any] = None,
+) -> Dict[str, Any]:
     mode_value = _normalize_music_mode_value(ai, payload.mode)
+    task_id = str(resume_task_id or "").strip()
+
+    async def _persist(task: str) -> None:
+        if on_provider_task_id is None:
+            return
+        maybe = on_provider_task_id(str(task), backend)
+        if hasattr(maybe, "__await__"):
+            await maybe
+
     if backend == "sunoapi":
-        prompt_text = _workspace_music_prompt_text(payload, ai, mode_value) or "A modern catchy song with clear structure and strong hook"
-        task_id = await _workspace_sunoapi_generate_task(
-            prompt=prompt_text,
-            custom_mode=bool(mode_value == "lyrics"),
-            instrumental=bool(payload.instrumental),
-            model=_normalize_suno_model(getattr(payload, "model", "V4_5")),
-            title=str(payload.title or "").strip(),
-            style=str(payload.tags or "").strip(),
-            negative_tags=str(getattr(payload, "negative_tags", "") or "").strip(),
-            vocal_gender=_normalize_vocal_gender(getattr(payload, "vocal_gender", None)),
-            style_weight=getattr(payload, "style_weight", 0.65),
-            weirdness_constraint=getattr(payload, "weirdness_constraint", 0.65),
-            audio_weight=getattr(payload, "audio_weight", 0.65),
-            persona_id=str(getattr(payload, "persona_id", "") or "").strip(),
-            persona_model=str(getattr(payload, "persona_model", "style_persona") or "style_persona").strip(),
-        )
-        done = await _workspace_sunoapi_poll_task(task_id, timeout_sec=SUNOAPI_POLL_TIMEOUT_SEC, sleep_sec=2.0)
+        if not task_id:
+            prompt_text = _workspace_music_prompt_text(payload, ai, mode_value) or "A modern catchy song with clear structure and strong hook"
+            task_id = await _workspace_sunoapi_generate_task(
+                prompt=prompt_text,
+                custom_mode=bool(mode_value == "lyrics"),
+                instrumental=bool(payload.instrumental),
+                model=_normalize_suno_model(getattr(payload, "model", "V4_5")),
+                title=str(payload.title or "").strip(),
+                style=str(payload.tags or "").strip(),
+                negative_tags=str(getattr(payload, "negative_tags", "") or "").strip(),
+                vocal_gender=_normalize_vocal_gender(getattr(payload, "vocal_gender", None)),
+                style_weight=getattr(payload, "style_weight", 0.65),
+                weirdness_constraint=getattr(payload, "weirdness_constraint", 0.65),
+                audio_weight=getattr(payload, "audio_weight", 0.65),
+                persona_id=str(getattr(payload, "persona_id", "") or "").strip(),
+                persona_model=str(getattr(payload, "persona_model", "style_persona") or "style_persona").strip(),
+            )
+            await _persist(task_id)
+        try:
+            done = await _workspace_sunoapi_poll_task(task_id, timeout_sec=SUNOAPI_POLL_TIMEOUT_SEC, sleep_sec=2.0)
+        except Exception as exc:
+            raise WorkspaceMusicTaskPendingError(
+                f"SunoAPI task remains recoverable: {exc}", task_id=task_id, backend=backend
+            ) from exc
         data = done.get("data") or {}
         status = str(data.get("status") or "").upper().strip()
         if status != "SUCCESS":
-            raise RuntimeError(f"SunoAPI status: {status}")
+            if status in {"FAILED", "ERROR", "CREATE_TASK_FAILED", "GENERATE_LYRICS_FAILED",
+                          "CALLBACK_EXCEPTION", "SENSITIVE_WORD_ERROR"}:
+                raise WorkspaceMusicTerminalFailureError(f"SunoAPI terminal status: {status}")
+            raise WorkspaceMusicTaskPendingError(
+                f"SunoAPI task is not terminal: {status or 'unknown'}", task_id=task_id, backend=backend
+            )
         tracks_raw = _workspace_sunoapi_extract_tracks(done)
         tracks = []
         for idx, item in enumerate(tracks_raw[:2], start=1):
@@ -8371,20 +8399,34 @@ async def _run_workspace_music_provider(payload: MusicGenerateIn, ai: str, backe
                 "payload_json": item,
             })
         if not tracks:
-            raise RuntimeError("SunoAPI completed but returned no tracks")
+            raise WorkspaceMusicTaskPendingError(
+                "SunoAPI completed but track metadata is not available yet", task_id=task_id, backend=backend
+            )
         return {"provider_task_id": task_id, "tracks": tracks}
 
-    task_payload = _workspace_build_piapi_music_payload(payload, ai, mode_value)
-    created = await _workspace_piapi_create_task(task_payload)
-    task_id = str(((created.get("data") or {}).get("task_id")) or "").strip()
+    task_id = task_id or ""
     if not task_id:
-        raise RuntimeError(f"PiAPI did not return task_id: {created}")
-    done = await _workspace_piapi_poll_task(task_id, timeout_sec=PIAPI_POLL_TIMEOUT_SEC, sleep_sec=2.0)
+        task_payload = _workspace_build_piapi_music_payload(payload, ai, mode_value)
+        created = await _workspace_piapi_create_task(task_payload)
+        task_id = str(((created.get("data") or {}).get("task_id")) or "").strip()
+        if not task_id:
+            raise WorkspaceMusicSubmissionUnknownError("PiAPI createTask response did not contain task_id")
+        await _persist(task_id)
+    try:
+        done = await _workspace_piapi_poll_task(task_id, timeout_sec=PIAPI_POLL_TIMEOUT_SEC, sleep_sec=2.0)
+    except Exception as exc:
+        raise WorkspaceMusicTaskPendingError(
+            f"PiAPI task remains recoverable: {exc}", task_id=task_id, backend=backend
+        ) from exc
     data = done.get("data") or {}
     status = str(data.get("status") or "").lower()
     if status != "completed":
-        err = ((data.get("error") or {}).get("message")) or "unknown error"
-        raise RuntimeError(f"PiAPI status: {status}. {err}")
+        if status == "failed":
+            err = ((data.get("error") or {}).get("message")) or "unknown error"
+            raise WorkspaceMusicTerminalFailureError(f"PiAPI terminal status: {status}. {err}")
+        raise WorkspaceMusicTaskPendingError(
+            f"PiAPI task is not terminal: {status or 'unknown'}", task_id=task_id, backend=backend
+        )
     tracks_raw = _workspace_sunoapi_extract_tracks(done)
     tracks = []
     for idx, item in enumerate(tracks_raw[:2], start=1):
@@ -8400,7 +8442,9 @@ async def _run_workspace_music_provider(payload: MusicGenerateIn, ai: str, backe
             "payload_json": item,
         })
     if not tracks:
-        raise RuntimeError("PiAPI completed but returned no tracks")
+        raise WorkspaceMusicTaskPendingError(
+            "PiAPI completed but track metadata is not available yet", task_id=task_id, backend=backend
+        )
     return {"provider_task_id": task_id, "tracks": tracks}
 
 
