@@ -137,7 +137,7 @@ class ProviderCostReconciliationTests(unittest.TestCase):
 
     def test_rejects_invalid_converted_rub_amount(self):
         costs = [{**self.costs[0], "amount_rub": "NaN"}]
-        with self.assertRaisesRegex(ValueError, "Invalid provider cost amount"):
+        with self.assertRaisesRegex(ValueError, "finite and nonnegative"):
             self.reconcile(costs, self.generations, self.charges)
 
     def test_duplicate_source_ids_are_rejected(self):
