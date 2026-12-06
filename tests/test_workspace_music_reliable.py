@@ -47,6 +47,13 @@ class WorkspaceMusicReliableWorkerTests(unittest.TestCase):
                          "set_reliable_job_state", "process_workspace_music_job"):
             self.assertIn(required, calls)
 
+    def test_ambiguous_music_submission_is_quarantined_before_retry(self):
+        source = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
+        self.assertIn('"phase": "provider_submission_started"', source)
+        self.assertIn('phase == "provider_submission_started"', source)
+        self.assertIn('"terminal": "review_required"', source)
+        self.assertIn('"error_code": "provider_submission_unknown"', source)
+
     def test_music_task_id_state_contains_backend_and_is_verified(self):
         tree = _tree("worker_workspace_media.py")
         persist = _function(tree, "_workspace_music_persist_task_id")
