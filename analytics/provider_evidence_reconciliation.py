@@ -164,10 +164,15 @@ async def ingest_provider_snapshot_from_redis(
     if not job_id:
         raise ValueError("Provider job snapshot requires job_id")
 
-    # Reuse the canonical queue-state key builder; issue one exact GET only.
-    from queue_redis import _reliable_state_key
-
-    raw = await redis_connection.get(_reliable_state_key(queue_name, job_id))
+    # Keep this key format aligned with queue_redis._reliable_state_key.
+    # Build it locally so the analytics package does not import the worker's
+    # Redis client dependency; issue one exact GET only.
+    state_prefix = (
+        os.getenv("REDIS_RELIABLE_STATE_PREFIX", "astrabot:jobstate")
+        or "astrabot:jobstate"
+    ).strip().rstrip(":") or "astrabot:jobstate"
+    state_key = f"{state_prefix}:{queue_name.strip()}:{job_id}"
+    raw = await redis_connection.get(state_key)
     if raw is None:
         raise ValueError("No reliable Redis state exists for this provider job")
     if isinstance(raw, bytes):
@@ -175,6 +180,7 @@ async def ingest_provider_snapshot_from_redis(
     if not isinstance(raw, str):
         raise ValueError("Reliable Redis state must be JSON text")
     import json
+import os
     try:
         redis_state = json.loads(raw)
     except (TypeError, ValueError) as exc:
