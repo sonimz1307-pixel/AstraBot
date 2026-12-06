@@ -78,7 +78,7 @@ class ProviderEvidenceReconciliationTests(unittest.TestCase):
 
     @patch("analytics.provider_evidence_reconciliation.ingest_wan3_provider_generation_evidence")
     def test_wan3_uses_ledger_mapping_without_inventing_redis_task_state(self, adapter):
-        self.call_route("wan3", redis_state=None)
+        self.call_route("wan3", job={"charge_ref_id": "charge-456"}, redis_state=None)
         adapter.assert_called_once_with(
             self.analytics, self.ledger, "charge-456",
             observed_at="2026-12-06T12:00:00Z",
