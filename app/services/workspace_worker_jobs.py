@@ -61,6 +61,10 @@ from veo31_fast_relax_kie import (
     run_veo31_fast_relax,
 )
 from kling3_turbo_kie import (
+    Kling3TurboKieError,
+    Kling3TurboSubmissionUnknownError,
+    Kling3TurboTaskFailedError,
+    Kling3TurboTaskPendingError,
     normalize_kling3_turbo_aspect_ratio,
     normalize_kling3_turbo_duration,
     normalize_kling3_turbo_mode,
@@ -958,7 +962,10 @@ async def process_tg_kling3_kie_video_job(
         raise
 
 
-async def process_tg_kling3_turbo_video_job(job: Dict[str, Any]) -> None:
+async def process_tg_kling3_turbo_video_job(
+    job: Dict[str, Any],
+    on_provider_task_id: Optional[Callable[[str], Any]] = None,
+) -> bool:
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
     mode = normalize_kling3_turbo_mode(job.get("mode") or "text_to_video")
@@ -968,16 +975,53 @@ async def process_tg_kling3_turbo_video_job(job: Dict[str, Any]) -> None:
     aspect_ratio = normalize_kling3_turbo_aspect_ratio(job.get("aspect_ratio") or "16:9")
     start_frame_url = str(job.get("start_frame_url") or "").strip()
     charge_tokens = int(job.get("charge_tokens") or 0)
-    charge_ref_id = str(job.get("charge_ref_id") or "")
-    refund_reason = str(job.get("refund_reason") or "kling3_turbo_refund")
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    refund_reason = str(job.get("refund_reason") or "kling3_turbo_refund").strip()
+    job_id = str(job.get("job_id") or "").strip()
+    known_task_id = str(job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
 
-    if not chat_id or not user_id:
-        raise RuntimeError("tg_kling3_turbo_video_run job missing chat_id/user_id")
+    if not chat_id or not user_id or not job_id:
+        raise RuntimeError("tg_kling3_turbo_video_run job missing chat_id/user_id/job_id")
+    if refund_reason != "kling3_turbo_refund":
+        raise RuntimeError("Kling 3.0 Turbo job has an invalid refund reason")
+    if charge_tokens <= 0 or not charge_ref_id:
+        raise RuntimeError("Kling 3.0 Turbo job missing original charge details")
+
+    async def _persist_task_id(task_id: str) -> None:
+        nonlocal known_task_id
+        task = str(task_id or "").strip()
+        if not task:
+            raise RuntimeError("Kling 3.0 Turbo returned an empty taskId")
+        if on_provider_task_id is None:
+            raise RuntimeError("Kling 3.0 Turbo reliable worker has no taskId persistence callback")
+        maybe = on_provider_task_id(task)
+        if hasattr(maybe, "__await__"):
+            await maybe
+        known_task_id = task
+
+    async def _refund_once(stage: str, error: BaseException) -> None:
+        original_exists = await asyncio.to_thread(
+            ledger_ref_exists, reason="kling3_turbo_create", ref_id=charge_ref_id
+        )
+        if not original_exists:
+            raise RuntimeError("Kling 3.0 Turbo refund cannot verify original charge")
+        already_refunded = await asyncio.to_thread(
+            ledger_ref_exists, reason=refund_reason, ref_id=charge_ref_id
+        )
+        if already_refunded:
+            return
+        await asyncio.to_thread(
+            add_tokens,
+            user_id,
+            charge_tokens,
+            reason=refund_reason,
+            ref_id=charge_ref_id,
+            meta={"origin": "tg_kling3_turbo_video", "stage": stage, "error": str(error)[:300]},
+        )
 
     try:
         if mode == "image_to_video" and not start_frame_url:
-            raise RuntimeError("Для Kling 3.0 Turbo Image → Video нужен start frame")
-
+            raise Kling3TurboKieError("Для Kling 3.0 Turbo Image → Video нужен start frame")
         _task_id, _raw_task, video_url = await run_kling3_turbo_task_and_wait(
             prompt=prompt,
             duration=duration,
@@ -985,29 +1029,51 @@ async def process_tg_kling3_turbo_video_job(job: Dict[str, Any]) -> None:
             aspect_ratio=aspect_ratio,
             mode=mode,
             image_url=start_frame_url if mode == "image_to_video" else None,
-            request_id=str(job.get("job_id") or charge_ref_id or ""),
+            request_id=job_id,
+            resume_task_id=known_task_id,
+            on_task_id=_persist_task_id,
         )
         if not video_url:
-            raise RuntimeError("Kling 3.0 Turbo did not return video url")
+            raise Kling3TurboTaskPendingError(
+                "Kling 3.0 Turbo task has no video URL yet", task_id=known_task_id
+            )
         await _tg_send_video_url(chat_id, video_url, caption="✅ Kling 3.0 Turbo готов")
-    except Exception as e:
-        if charge_tokens > 0:
-            try:
-                add_tokens(
-                    int(user_id),
-                    int(charge_tokens),
-                    reason=refund_reason,
-                    ref_id=charge_ref_id or None,
-                    meta={"origin": "tg_kling3_turbo_video", "error": str(e)[:300]},
-                )
-            except TypeError:
-                add_tokens(int(user_id), int(charge_tokens), reason=refund_reason)
-            except Exception:
-                pass
+        return True
+    except Kling3TurboSubmissionUnknownError as exc:
         try:
-            await _tg_send_message(chat_id, f"❌ Ошибка Kling 3.0 Turbo: {e}")
+            await _tg_send_message(
+                chat_id,
+                "⚠️ Kling 3.0 Turbo: KIE не подтвердил результат запуска. "
+                "Не запускай генерацию повторно: списание сохранено для проверки. "
+                f"Код обращения: {charge_ref_id[-8:]}",
+            )
         except Exception:
             pass
+        raise
+    except Kling3TurboTaskPendingError:
+        raise
+    except Kling3TurboTaskFailedError as exc:
+        await _refund_once("provider_terminal_fail", exc)
+        await _tg_send_message(chat_id, f"❌ Ошибка Kling 3.0 Turbo: {exc}")
+        return False
+    except Kling3TurboKieError as exc:
+        if known_task_id:
+            raise Kling3TurboTaskPendingError(
+                f"Kling 3.0 Turbo task requires retry without refund: {exc}",
+                task_id=known_task_id,
+            ) from exc
+        await _refund_once("provider_rejected_create", exc)
+        await _tg_send_message(chat_id, f"❌ Ошибка Kling 3.0 Turbo: {exc}")
+        return False
+    except Exception as exc:
+        if known_task_id:
+            raise Kling3TurboTaskPendingError(
+                f"Kling 3.0 Turbo task requires retry without refund: {exc}",
+                task_id=known_task_id,
+            ) from exc
+        raise
+
+
 
 
 async def process_tg_grok_video_job(job: Dict[str, Any]) -> None:
