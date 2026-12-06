@@ -123,10 +123,6 @@ async def _handle(job: Dict[str, Any]) -> None:
             await process_tg_grok_video_job(job)
             print(f"[workspace_media] completed tg_grok job={job.get('job_id')}", flush=True)
             return
-        if kind == "tg_kling3_turbo_video_run":
-            await process_tg_kling3_turbo_video_job(job)
-            print(f"[workspace_media] completed tg_kling3_turbo job={job.get('job_id')}", flush=True)
-            return
         if kind == "tg_omni_flash_video_run":
             await process_tg_omni_flash_video_job(job)
             print(f"[workspace_media] completed tg_omni_flash job={job.get('job_id')}", flush=True)
