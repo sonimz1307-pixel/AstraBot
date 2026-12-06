@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from analytics.token_revenue_attribution import attribute_paid_token_revenue
@@ -91,6 +91,68 @@ class TokenRevenueAttributionTests(unittest.TestCase):
                            "charged_at": self.t1}],
         )
         self.assertEqual(result["models"][0]["attributed_revenue_rub"], Decimal("25"))
+
+    def test_returned_lots_hold_their_value_and_original_fifo_position(self):
+        refund_time = self.t2 + timedelta(hours=1)
+        result = attribute_paid_token_revenue(
+            paid_topups=[
+                {"user_id": 1, "payment_id": "old", "tokens": 6,
+                 "amount_rub": "12", "credited_at": self.t0},
+                {"user_id": 1, "payment_id": "new", "tokens": 10,
+                 "amount_rub": "50", "credited_at": self.t1},
+            ],
+            token_debits=[
+                {"user_id": 1, "charge_id": "held", "tokens": 8,
+                 "model": "Seedance", "charged_at": self.t1},
+                {"user_id": 1, "charge_id": "during", "tokens": 3,
+                 "model": "Suno", "charged_at": self.t2},
+                {"user_id": 1, "charge_id": "after", "tokens": 7,
+                 "model": "Kling", "charged_at": refund_time + timedelta(hours=1)},
+            ],
+            token_refunds=[{"user_id": 1, "charge_id": "held", "tokens": 8,
+                            "refunded_at": refund_time}],
+        )
+        self.assertEqual(
+            [(row["charge_id"], row["payment_id"], row["tokens"]) for row in result["allocations"]],
+            [("during", "new", 3), ("after", "old", 6), ("after", "new", 1)],
+        )
+        amounts = {row["model"]: row["attributed_revenue_rub"] for row in result["models"]}
+        self.assertEqual(amounts, {"Suno": Decimal("15"), "Kling": Decimal("17")})
+        self.assertEqual(result["unconsumed_paid_tokens"], 6)
+        self.assertEqual(result["unattributed_tokens"], 0)
+
+    def test_full_refund_only_restores_the_known_paid_portion(self):
+        result = attribute_paid_token_revenue(
+            paid_topups=[{"user_id": 1, "payment_id": "p1", "tokens": 2,
+                          "amount_rub": "12", "credited_at": self.t0}],
+            token_debits=[{"user_id": 1, "charge_id": "mixed", "tokens": 5,
+                           "model": "Kling", "charged_at": self.t1}],
+            token_refunds=[{"user_id": 1, "charge_id": "mixed", "tokens": 5,
+                            "refunded_at": self.t2}],
+        )
+        self.assertEqual(result["unconsumed_paid_tokens"], 2)
+        self.assertEqual(result["unattributed_tokens"], 0)
+        self.assertEqual(result["allocations"], [])
+        self.assertEqual(result["models"], [])
+
+    def test_partial_duplicate_unordered_and_wrong_owner_refunds_are_rejected(self):
+        debit = {"user_id": 1, "charge_id": "c1", "tokens": 4, "model": "Kling",
+                 "charged_at": self.t1}
+        following_debit = {**debit, "charge_id": "c2", "charged_at": self.t2 + timedelta(hours=1)}
+        refund = {"user_id": 1, "charge_id": "c1", "tokens": 4, "refunded_at": self.t2}
+        cases = [
+            ([{**refund, "tokens": 2}], "owner and quantity"),
+            ([{**refund, "user_id": 2}], "owner and quantity"),
+            ([{**refund, "charge_id": "unknown"}], "known charge_id"),
+            ([refund, refund], "Duplicate token refund"),
+            ([{**refund, "refunded_at": self.t0}], "order is ambiguous or precedes"),
+            ([{**refund, "refunded_at": following_debit["charged_at"]}], "order is ambiguous"),
+        ]
+        for refunds, error in cases:
+            with self.subTest(refunds=refunds):
+                with self.assertRaisesRegex(ValueError, error):
+                    attribute_paid_token_revenue(paid_topups=[], token_debits=[debit, following_debit],
+                                                 token_refunds=refunds)
 
 
 if __name__ == "__main__":
