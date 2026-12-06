@@ -37,7 +37,7 @@ class Verifier(TokenVerifier):
         if not isinstance(scopes, str) or SCOPE not in scopes.split():
             return None
         client = claims.get("client_id") or claims.get("azp")
-        if not isinstance(client, str) or not client:
+        if not isinstance(client, str) or not client.strip():
             return None
         return AccessToken(token=token, client_id=client,
                            scopes=scopes.split(), expires_at=int(claims["exp"]))

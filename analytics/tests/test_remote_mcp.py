@@ -80,6 +80,14 @@ class RemoteTests(unittest.TestCase):
         access = self.verifier.decode(token)
         self.assertEqual(access.client_id, "nabex-chatgpt-client")
 
+    def test_whitespace_only_subject_is_rejected(self):
+        token = self.token(sub="   ")
+        self.assertIsNone(self.verifier.decode(token))
+
+    def test_whitespace_only_client_identifier_is_rejected(self):
+        token = self.token(client_id="   ")
+        self.assertIsNone(self.verifier.decode(token))
+
     def test_empty_subject_is_rejected(self):
         token = self.token(sub="")
         self.assertIsNone(self.verifier.decode(token))
