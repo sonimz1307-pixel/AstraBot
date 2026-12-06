@@ -1075,6 +1075,21 @@ async def _workspace_music_worker_slot(slot: int) -> None:
 
             resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or "").strip()
             resume_backend = str((state or {}).get("backend") or job.get("resume_backend") or "").strip().lower()
+            phase = str((state or {}).get("phase") or "").strip().lower()
+            if not resume_task_id and phase == "provider_submission_started":
+                await set_reliable_job_state(
+                    queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job_id=job_id,
+                    updates={"terminal": "review_required", "phase": "review_required",
+                             "error_code": "provider_submission_unknown",
+                             "generation_id": str(job.get("generation_id") or ""),
+                             "charge_ref_id": str(job.get("charge_ref_id") or ""),
+                             "user_id": int(job.get("user_id") or 0)},
+                    ttl_sec=30 * 24 * 3600,
+                )
+                await ack_reliable_job(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job=job)
+                print(f"[workspace_media/music] quarantined ambiguous submission job={job_id}", flush=True)
+                job = None
+                continue
 
             async def _persist(task_id: str, backend: str) -> None:
                 await _workspace_music_persist_task_id(job=job, task_id=task_id, backend=backend)
@@ -1088,6 +1103,14 @@ async def _workspace_music_worker_slot(slot: int) -> None:
                         resume_backend=resume_backend,
                     ))
 
+            if not resume_task_id:
+                await set_reliable_job_state(
+                    queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job_id=job_id,
+                    updates={"phase": "provider_submission_started",
+                             "generation_id": str(job.get("generation_id") or ""),
+                             "charge_ref_id": str(job.get("charge_ref_id") or "")},
+                    ttl_sec=30 * 24 * 3600,
+                )
             heartbeat = asyncio.create_task(_workspace_music_lease_heartbeat(job))
             handler_task = asyncio.create_task(_run_job())
             done, _pending = await asyncio.wait(
