@@ -1,0 +1,124 @@
+import ast
+import pathlib
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from app.services import workspace_worker_jobs as jobs
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def _tree(path):
+    return ast.parse((ROOT / path).read_text(encoding="utf-8"))
+
+
+def _function(tree, name):
+    return next(
+        node for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name
+    )
+
+
+def _calls(node):
+    return {
+        item.func.id for item in ast.walk(node)
+        if isinstance(item, ast.Call) and isinstance(item.func, ast.Name)
+    }
+
+
+class Kling3KieReliableWorkerTests(unittest.TestCase):
+    def test_existing_media_worker_starts_dedicated_kling_consumer(self):
+        tree = _tree("worker_workspace_media.py")
+        main = _function(tree, "main")
+        self.assertIn("_kling3_kie_worker_slot", {
+            item.func.id for item in ast.walk(main)
+            if isinstance(item, ast.Call) and isinstance(item.func, ast.Attribute)
+        })
+        slot = _function(tree, "_kling3_kie_worker_slot")
+        calls = _calls(slot)
+        for required in ("dequeue_reliable_job", "ack_reliable_job",
+                         "set_reliable_job_state", "process_tg_kling3_kie_video_job"):
+            self.assertIn(required, calls)
+        self.assertIn("review_required", ast.get_source_segment(
+            (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8"), slot
+        ))
+
+    def test_task_id_is_persisted_and_verified_in_redis_before_polling(self):
+        tree = _tree("worker_workspace_media.py")
+        persist = _function(tree, "_kling3_kie_persist_task_id")
+        calls = _calls(persist)
+        self.assertIn("set_reliable_job_state", calls)
+        self.assertIn("get_reliable_job_state", calls)
+        self.assertIn("touch_reliable_job", _calls(_function(tree, "_kling3_kie_lease_heartbeat")))
+
+    def test_telegram_handler_uses_reliable_queue_and_uuid_charge_reference(self):
+        source = (ROOT / "kling3_kie_telegram_handler.py").read_text(encoding="utf-8")
+        self.assertIn("enqueue_reliable_job(job, queue_name=queue_name)", source)
+        self.assertIn("ref_id = str(uuid4())", source)
+        self.assertNotIn("enqueue_job(job, queue_name=queue_name)", source)
+
+
+class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.job = {
+            "job_id": "kling-job-1",
+            "chat_id": 1001,
+            "user_id": 2002,
+            "prompt": "Cinematic ocean",
+            "duration": 5,
+            "mode": "text_to_video",
+            "kie_mode": "pro",
+            "aspect_ratio": "16:9",
+            "enable_audio": False,
+            "charge_tokens": 40,
+            "charge_ref_id": "12345678-1234-4234-8234-123456789abc",
+            "refund_reason": "kling3_kie_refund",
+        }
+        self.send_video = patch.object(jobs, "_tg_send_video_url", new=AsyncMock()).start()
+        self.send_message = patch.object(jobs, "_tg_send_message", new=AsyncMock()).start()
+        self.addCleanup(patch.stopall)
+
+    async def test_recovery_uses_existing_task_without_create(self):
+        normalized = {"status": "succeeded", "finished": True, "video_url": "https://cdn.example/video.mp4"}
+        with patch.object(jobs, "create_kling3_kie_task", new=AsyncMock()) as create, \
+             patch.object(jobs, "get_kling3_kie_task", new=AsyncMock(return_value={"state": "success"})), \
+             patch.object(jobs, "normalize_kling3_kie_task", return_value=normalized):
+            ok = await jobs.process_tg_kling3_kie_video_job(
+                {**self.job, "resume_task_id": "kie-task-123"}
+            )
+        self.assertTrue(ok)
+        create.assert_not_awaited()
+        self.send_video.assert_awaited_once_with(
+            1001, "https://cdn.example/video.mp4", caption="✅ Kling 3.0 - New готов"
+        )
+
+    async def test_explicit_terminal_failure_refunds_only_when_charge_exists(self):
+        with patch.object(jobs, "create_kling3_kie_task", new=AsyncMock()) as create, \
+             patch.object(jobs, "get_kling3_kie_task", new=AsyncMock(return_value={"state": "fail"})), \
+             patch.object(jobs, "normalize_kling3_kie_task", return_value={
+                 "status": "failed", "error_message": "provider failed"
+             }), \
+             patch.object(jobs, "ledger_ref_exists", return_value=False), \
+             patch.object(jobs, "add_tokens") as refund:
+            create.return_value = {"data": {"taskId": "kie-task-fail"}}
+            ok = await jobs.process_tg_kling3_kie_video_job(
+                self.job, on_provider_task_id=AsyncMock()
+            )
+        self.assertFalse(ok)
+        refund.assert_called_once()
+        self.send_message.assert_awaited_once()
+
+    async def test_unknown_create_outcome_is_not_refunded(self):
+        with patch.object(
+            jobs, "create_kling3_kie_task",
+            new=AsyncMock(side_effect=jobs.Kling3KieSubmissionUnknownError("network timeout")),
+        ), patch.object(jobs, "add_tokens") as refund:
+            with self.assertRaises(jobs.Kling3KieSubmissionUnknownError):
+                await jobs.process_tg_kling3_kie_video_job(self.job)
+        refund.assert_not_called()
+        self.send_message.assert_awaited_once()
+
+
+if __name__ == "__main__":
+    unittest.main()
