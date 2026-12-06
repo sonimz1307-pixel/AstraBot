@@ -367,6 +367,7 @@ from veo_billing import calc_veo_charge
 from veo31_fast_relax_kie import (
     Veo31FastRelaxError,
     Veo31FastRelaxPendingError,
+    Veo31FastRelaxTaskFailedError,
     normalize_veo31_fast_relax_aspect_ratio,
     normalize_veo31_fast_relax_duration,
     normalize_veo31_fast_relax_resolution,
@@ -378,6 +379,7 @@ from grok_video_replicate import (
     GROK_LEGACY_MODEL,
     GrokVideoError,
     GrokTaskPendingError,
+    GrokTaskFailedError,
     grok15_tokens_for_duration,
     grok_tokens_for_duration,
     is_grok15_model,
@@ -3554,6 +3556,43 @@ async def _run_workspace_video_job(
         except Exception:
             pass
         raise
+    except (GrokTaskFailedError, Veo31FastRelaxTaskFailedError) as e:
+        # Provider explicitly confirmed a terminal failure. Refund once against
+        # the original charge reference; if refund persistence fails, keep the
+        # reliable job retryable rather than silently losing the refund.
+        _mark_workspace_generation_failed(generation_id, str(e), error_code="provider_error")
+        if int(charge_tokens or 0) > 0:
+            try:
+                if not str(charge_ref_id or "").strip():
+                    raise RuntimeError("Terminal provider refund requires the original charge_ref_id")
+                add_tokens(
+                    int(user_id),
+                    int(charge_tokens),
+                    reason=str(refund_reason or "workspace_video_refund"),
+                    ref_id=str(charge_ref_id),
+                    meta={
+                        "origin": "workspace_video",
+                        "generation_id": generation_id,
+                        "stage": "provider_terminal_fail",
+                        "provider": provider,
+                        "error": str(e)[:300],
+                    },
+                )
+            except Exception as refund_exc:
+                try:
+                    _update_workspace_generation(
+                        generation_id,
+                        {
+                            "status": "failed",
+                            "error_code": "refund_pending",
+                            "error_message": f"{str(e)[:650]} | token refund pending: {str(refund_exc)[:250]}",
+                        },
+                    )
+                except Exception:
+                    pass
+                pending_cls = GrokTaskPendingError if provider == "grok" else Veo31FastRelaxPendingError
+                raise pending_cls(f"{provider} terminal failure refund is pending: {refund_exc}") from refund_exc
+        return False
     except (Kling3Error, KlingFlowError, VeoFlowError, Veo31FastRelaxError, GrokVideoError, PixVerseC1Error, SwitchXError, ValueError, RuntimeError, TimeoutError) as e:
         if provider in {"seedance25", "wan3", "grok", "veo"} and (seedance25_task_id or str(provider_video_url or "").strip()):
             # Unknown/local error after createTask or after provider success. KIE may
