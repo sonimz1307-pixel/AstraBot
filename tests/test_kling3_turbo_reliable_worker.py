@@ -9,6 +9,7 @@ os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:6379/15")
 
 from app.services import workspace_worker_jobs as jobs
 import worker_workspace_media as worker
+import kling3_turbo_kie as turbo
 from kling3_turbo_kie import (
     Kling3TurboSubmissionUnknownError,
     Kling3TurboTaskFailedError,
@@ -62,6 +63,21 @@ class Kling3TurboReliableWorkerTests(unittest.TestCase):
         self.assertIn("enqueue_reliable_job(job, queue_name=queue_name)", source)
         self.assertIn("ref_id = str(uuid4())", source)
         self.assertNotIn("enqueue_job(job, queue_name=queue_name)", source)
+
+
+class Kling3TurboProviderFlowTests(unittest.IsolatedAsyncioTestCase):
+    async def test_run_wait_resumes_existing_task_without_create(self):
+        with patch.object(turbo, "create_kling3_turbo_task", new=AsyncMock()) as create, \
+             patch.object(turbo, "get_kling3_turbo_task", new=AsyncMock(return_value={
+                 "data": {"state": "success", "resultJson": {"video_url": "https://cdn.example/resumed.mp4"}}
+             })), patch.object(turbo, "asyncio_sleep", new=AsyncMock()):
+            task_id, _raw, video_url = await turbo.run_kling3_turbo_task_and_wait(
+                prompt="ignored after resume",
+                resume_task_id="kie-task-existing",
+            )
+        self.assertEqual(task_id, "kie-task-existing")
+        self.assertEqual(video_url, "https://cdn.example/resumed.mp4")
+        create.assert_not_awaited()
 
 
 class Kling3TurboProcessorTests(unittest.IsolatedAsyncioTestCase):
