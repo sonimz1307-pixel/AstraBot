@@ -530,6 +530,7 @@ TOPAZ_IMAGE_CREATE_RETRIES = max(1, int(os.getenv("TOPAZ_IMAGE_CREATE_RETRIES", 
 TOPAZ_IMAGE_RETRY_DELAY_SEC = max(0.25, float(os.getenv("TOPAZ_IMAGE_RETRY_DELAY_SEC", "1.5") or "1.5"))
 
 WORKSPACE_MEDIA_QUEUE_NAME = (os.getenv("WORKSPACE_MEDIA_QUEUE_NAME", "workspace_media") or "workspace_media").strip() or "workspace_media"
+WORKSPACE_MUSIC_QUEUE_NAME = (os.getenv("WORKSPACE_MUSIC_QUEUE_NAME", "workspace_music") or "workspace_music").strip() or "workspace_music"
 WORKSPACE_GROK15_QUEUE_NAME = (os.getenv("WORKSPACE_GROK15_QUEUE_NAME", "workspace_grok15") or "workspace_grok15").strip() or "workspace_grok15"
 KLING3_KIE_QUEUE_NAME = (os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
 WORKSPACE_VEO_RELAX_QUEUE_NAME = (os.getenv("WORKSPACE_VEO_RELAX_QUEUE_NAME", "workspace_veo_relax") or "workspace_veo_relax").strip() or "workspace_veo_relax"
@@ -1605,6 +1606,23 @@ PIAPI_POLL_TIMEOUT_SEC = int(os.getenv("PIAPI_POLL_TIMEOUT_SEC", "300"))
 WORKSPACE_MUSIC_COST_TOKENS = max(0, int(os.getenv("WORKSPACE_MUSIC_COST_TOKENS", "2") or "2"))
 WORKSPACE_UDIO_COST_TOKENS = max(0, int(os.getenv("WORKSPACE_UDIO_COST_TOKENS", "0") or "0"))
 WORKSPACE_MUSIC_UPLOAD_SIGNED_TTL_SEC = max(3600, int(os.getenv("WORKSPACE_MUSIC_UPLOAD_SIGNED_TTL_SEC", "86400") or "86400"))
+class WorkspaceMusicSubmissionUnknownError(RuntimeError):
+    """Provider may have accepted createTask but did not return a usable taskId."""
+
+
+class WorkspaceMusicTaskPendingError(RuntimeError):
+    """A known provider task is still recoverable; never create a replacement task."""
+
+    def __init__(self, message: str, *, task_id: str, backend: str):
+        super().__init__(message)
+        self.task_id = str(task_id or "")
+        self.backend = str(backend or "")
+
+
+class WorkspaceMusicTerminalFailureError(RuntimeError):
+    """Provider explicitly reported a terminal failure for a known task."""
+
+
 _MUSIC_ALLOWED_SUNO_MODELS = {"V4", "V4_5", "V4_5PLUS", "V4_5ALL", "V5"}
 _MUSIC_ALLOWED_PERSONA_MODELS = {"style_persona", "voice_persona"}
 
