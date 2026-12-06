@@ -291,6 +291,30 @@ class PostgresTests(unittest.TestCase):
         self.assertFalse(replay["inserted"])
         self.assertEqual(counts, (1, 1))
 
+    def test_provider_evidence_store_rejects_unmatched_ledger_row(self):
+        from analytics.provider_evidence_store import persist_generation_evidence
+        suffix = self._testMethodName
+        task = {
+            "provider": "KIE", "model": "Seedance 2.5",
+            "status": "SUCCESS", "provider_task_id": f"provider-{suffix}",
+        }
+        submission = {
+            "provider": "kie", "model": "Seedance 2.5",
+            "job_id": f"job-{suffix}", "charge_ref_id": f"charge-{suffix}",
+            "charge_reason": "seedance25_video",
+        }
+        wrong_ledger_row = {
+            "ref_id": "8a9d8b5e-3c72-4a2e-8c4a-9c2a6d8d1b11",
+            "meta": {"ref_tag": "not-the-submitted-charge"},
+        }
+        with self.connect() as c:
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                persist_generation_evidence(
+                    c, task, submission, ledger_row=wrong_ledger_row,
+                    observed_at="2026-01-01T10:00:00Z",
+                    source="provider_callback",
+                )
+
     def test_provider_evidence_store_rejects_charge_ref_collision(self):
         from analytics.provider_evidence_store import (
             EvidenceConflictError, persist_generation_evidence,
