@@ -85,3 +85,10 @@ This is an in-memory import boundary only. It does not call YooKassa, infer fees
 The calculation returns contribution and margin only when all three sources are supplied and the model has attributable revenue and provider cost, with no missing amounts. A verified empty fee export contributes zero; an unavailable fee source keeps the result incomplete. Shared payment fees must not be allocated to models without source evidence.
 
 This is a tested calculation module, not yet a production admin API or dashboard integration. Existing aggregate payment and generation views do not prove a payment-to-generation/model relationship, so current aggregate revenue must not be presented as actual model revenue. Until that linkage exists, per-model profitability remains unavailable rather than estimated as fact.
+
+
+## Token-ledger usage semantics
+
+The `daily_paid_generations` view is a ledger charge-event report, not a count of provider jobs confirmed as completed. Negative token-ledger rows are classified by reason/model/provider metadata; positive refunds are excluded from charge-event counts. In particular, Kling uses a `kling_hold` debit when a job is created and a `kling_rollback` credit if the provider job fails. The hold is therefore one charge event; its rollback is not a second generation and does not erase the historical debit event.
+
+The dashboard labels this metric as token charge events to avoid presenting it as successful completed generations. A true completed-generation metric requires joining the provider job/generation status source to its stable charge reference. Until that relation is verified end-to-end for each provider, do not relabel charge events as completed jobs or infer model revenue from them.
