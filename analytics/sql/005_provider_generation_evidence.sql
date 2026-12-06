@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS nabex_analytics.provider_generation_evidence (
     source_recorded_at timestamptz NOT NULL,
     ingested_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (provider, provider_task_id),
-    UNIQUE (charge_ref, charge_reason)
+    UNIQUE (charge_ref)
 );
 
 CREATE TABLE IF NOT EXISTS nabex_analytics.provider_generation_status_events (
