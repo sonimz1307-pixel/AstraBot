@@ -6,8 +6,8 @@ promotional, opening-balance and unknown token lots are deliberately excluded
 from attributed cash revenue. Cash refunds are handled separately by the cash
 statement and are not subtracted here.
 """
-from collections import deque
-from datetime import datetime
+from collections import defaultdict, deque
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from operator import itemgetter
 
@@ -31,14 +31,15 @@ def _positive_int(value, field):
 def _timestamp(value, field):
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError(f"{field} must be timezone-aware")
-    return value
+    return value.astimezone(timezone.utc)
 
 
 def attribute_paid_token_revenue(*, paid_topups, token_debits):
     """Allocate paid top-up RUB to models as paid tokens are consumed, FIFO.
 
-    Each top-up requires payment_id, tokens, amount_rub and credited_at.
-    Each debit requires charge_id, tokens, model and charged_at.
+    Both event types require the canonical positive integer billing user_id.
+    Top-ups also require payment_id, tokens, amount_rub and credited_at.
+    Debits also require charge_id, tokens, model and charged_at.
     Events are ordered by timestamp; a debit at the exact same instant as a
     top-up is processed after the top-up. Debits that exceed known paid lots
     are reported as unattributed (e.g. free/promotional/opening balance).
@@ -60,7 +61,8 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits):
         tokens = _positive_int(item.get("tokens"), "top-up tokens")
         amount = _positive_money(item.get("amount_rub"), "top-up amount_rub")
         at = _timestamp(item.get("credited_at"), "credited_at")
-        lots.append({"at": at, "payment_id": payment_id, "tokens": tokens,
+        lots.append({"at": at, "payment_id": payment_id,
+                     "user_id": _positive_int(item.get("user_id"), "top-up user_id"),
                      "remaining": tokens, "unit_price": amount / Decimal(tokens)})
 
     debits = []
@@ -76,17 +78,19 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits):
         seen_charges.add(charge_id)
         debits.append({"at": _timestamp(item.get("charged_at"), "charged_at"),
                        "charge_id": charge_id, "model": model.strip(),
+                       "user_id": _positive_int(item.get("user_id"), "debit user_id"),
                        "tokens": _positive_int(item.get("tokens"), "debit tokens")})
 
     events = [(lot["at"], 0, lot["payment_id"], lot) for lot in lots]
     events.extend((debit["at"], 1, debit["charge_id"], debit) for debit in debits)
     events.sort(key=itemgetter(0, 1, 2))
-    available = deque()
+    available_by_user = defaultdict(deque)
     by_model = {}
     allocations = []
     unattributed_tokens = 0
 
     for _, kind, _, item in events:
+        available = available_by_user[item["user_id"]]
         if kind == 0:
             available.append(item)
             continue
@@ -118,7 +122,9 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits):
         "models": sorted(by_model.values(), key=lambda row: row["model"].casefold()),
         "allocations": allocations,
         "unattributed_tokens": unattributed_tokens,
-        "unconsumed_paid_tokens": sum(lot["remaining"] for lot in available),
+        "unconsumed_paid_tokens": sum(
+            lot["remaining"] for lots in available_by_user.values() for lot in lots
+        ),
         "policy": "fifo_paid_token_consumption",
         "cash_refunds_included": False,
     }

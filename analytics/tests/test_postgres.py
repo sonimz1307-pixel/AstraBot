@@ -1,9 +1,11 @@
 import json
 import os
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 from analytics.mcp_server import query
+from analytics.token_revenue_reconciliation import reconcile_yookassa_token_revenue
 
 @unittest.skipUnless(os.getenv("NABEX_TEST_DSN"), "Requires disposable CI database")
 class PostgresTests(unittest.TestCase):
@@ -40,6 +42,11 @@ class PostgresTests(unittest.TestCase):
             (6,'2026-01-01 12:05Z',5,'yookassa_topup','{"payment_id":"p2","amount_rub":110}',NULL),
             (7,'2026-01-01 12:06Z',5,'yookassa_topup','{"payment_id":"collision","amount_rub":15}',NULL),
             (8,'2026-01-01 12:07Z',5,'yookassa_topup','{"ref_tag":"collision","amount_rub":25}',NULL);
+            ALTER TABLE bot_balance_ledger ADD COLUMN telegram_user_id bigint;
+            CREATE TABLE yookassa_payment_intents (
+                payment_id text PRIMARY KEY, user_id bigint, tokens integer, amount_rub numeric,
+                state text, provider_status text, payment_type text
+            );
             """)
         with cls.connect() as c:
             c.autocommit = True
@@ -72,13 +79,60 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(row["deduplicated_recorded_rub"],100)
 
     def test_revenue_deduplicates_duplicate_payment_ledger_rows(self):
-        from decimal import Decimal
         row = self.metric("revenue")
         # p1 is deduplicated; p2 has conflicting amounts and is excluded;
         # payment_id and ref_tag with identical text remain separate identities.
         self.assertEqual(row["ledger_entries"], 5)
         self.assertEqual(row["recorded_rub"], Decimal("100"))
         self.assertEqual(row["unknown_amount_entries"], 2)
+
+    def test_yookassa_attribution_isolated_by_billing_user(self):
+        payment_id = "fifo-payment"
+        ref_id = str(uuid5(NAMESPACE_URL, f"nabex:yookassa:{payment_id}"))
+        generations = [
+            {"status": "success", "charge_ref": "fifo-other", "charge_reason": "kling_hold", "model": "Kling"},
+            {"status": "success", "charge_ref": "fifo-owner", "charge_reason": "seedance25_video", "model": "Seedance"},
+        ]
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.yookassa_payment_intents VALUES
+                    (%s, 101, 10, 50.00, 'applied', 'succeeded', 'topup')
+                """, (payment_id,))
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                VALUES
+                    (9101, '2026-02-01 12:00Z', 10, 'yookassa_topup',
+                     jsonb_build_object('payment_id', %s::text), %s, 101),
+                    (9102, '2026-02-01 12:01Z', -7, 'kling_hold', '{}', 'fifo-other', 202),
+                    (9103, '2026-02-01 12:02Z', -6, 'seedance25_video', '{}', 'fifo-owner', 101)
+                """, (payment_id, ref_id))
+            c.commit()
+
+            result = reconcile_yookassa_token_revenue(
+                c, payment_ids=[payment_id], generation_entries=generations,
+            )
+            self.assertEqual(result["allocations"], [{
+                "charge_id": "fifo-owner", "payment_id": payment_id, "model": "Seedance",
+                "tokens": 6, "attributed_revenue_rub": Decimal("30.00"),
+            }])
+            self.assertEqual(result["unattributed_tokens"], 7)
+            self.assertEqual(result["unconsumed_paid_tokens"], 4)
+
+            c.execute("UPDATE public.bot_balance_ledger SET telegram_user_id = 202 WHERE id = 9101")
+            c.commit()
+            with self.assertRaisesRegex(ValueError, "credit evidence disagree"):
+                reconcile_yookassa_token_revenue(c, payment_ids=[payment_id], generation_entries=generations)
+            c.execute("UPDATE public.bot_balance_ledger SET telegram_user_id = 101 WHERE id = 9101")
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                SELECT 9104, created_at, delta_tokens, reason, meta, NULL, telegram_user_id
+                  FROM public.bot_balance_ledger WHERE id = 9101
+                """)
+            c.commit()
+            with self.assertRaisesRegex(ValueError, "credit is ambiguous"):
+                reconcile_yookassa_token_revenue(c, payment_ids=[payment_id], generation_entries=generations)
     def test_duplicate_payment_with_missing_source_amount_is_unresolved(self):
         with self.connect() as c:
             c.execute("""

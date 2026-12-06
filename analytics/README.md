@@ -20,7 +20,11 @@ Dates are Moscow calendar dates, with an exclusive end. The database views assum
 
 ## Paid-token revenue attribution (staging calculation helper)
 
-`analytics.token_revenue_attribution.attribute_paid_token_revenue` allocates paid top-up receipts to model debits using a deterministic FIFO token-lot policy. It requires caller-supplied authoritative paid top-up records and model-attributed debit records with timezone-aware timestamps. Promotional/free/opening-balance tokens and debits exceeding known paid lots remain unattributed; unused paid token balances remain visible. Cash refunds are deliberately excluded and must be reconciled separately through the monetary-refund ledger. This is a pure calculation helper, not a database reader or production revenue posting path. It must not be used for booked reporting until source completeness, token expiry, chargeback, refunds, and billing-ledger semantics are reconciled against staging data.
+`analytics.token_revenue_attribution.attribute_paid_token_revenue` allocates paid top-up receipts to model debits using a separate FIFO queue per canonical billing `user_id`. Top-ups and model debit records require timezone-aware timestamps and a positive integer billing user ID. Debits exceeding the customer's known paid lots remain unattributed; unused paid token balances remain visible.
+
+`analytics.token_revenue_reconciliation.reconcile_yookassa_token_revenue` accepts explicit payment IDs and independently verified successful generation records. It reads the applied YooKassa top-up intent and the original token credit, checks the payment reference, billing owner and token quantity, then resolves each generation to an exact negative ledger entry. The staging caller supplies an idle, separately authorized source connection with the necessary read privileges. The queries run in a read-only transaction and the result is for internal reconciliation.
+
+Before using the output for booked reporting, verify complete balance history including opening balances, free and promotional credits, token expiry, reversals, chargebacks and cash refunds. Account merges require historical ownership evidence. Reconcile cash refunds separately through the monetary-refund ledger.
 
 ## YooKassa refund handling
 
