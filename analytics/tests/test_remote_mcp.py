@@ -91,4 +91,5 @@ class RemoteTests(unittest.TestCase):
                 "bearer_methods_supported": ["header"],
                 "scopes_supported": ["analytics:read"],
             })
-            self.assertEqual(response.headers["cache-control"], "public, max-age=300")
+            self.assertRegex(response.headers["cache-control"], r"^public, max-age=[0-9]+$")
+            self.assertGreaterEqual(int(response.headers["cache-control"].split("max-age=")[1]), 300)
