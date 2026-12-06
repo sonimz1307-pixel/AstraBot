@@ -43,6 +43,7 @@ class PostgresTests(unittest.TestCase):
             (7,'2026-01-01 12:06Z',5,'yookassa_topup','{"payment_id":"collision","amount_rub":15}',NULL),
             (8,'2026-01-01 12:07Z',5,'yookassa_topup','{"ref_tag":"collision","amount_rub":25}',NULL);
             ALTER TABLE bot_balance_ledger ADD COLUMN telegram_user_id bigint;
+            CREATE TABLE bot_user_balance (telegram_user_id bigint PRIMARY KEY, balance_tokens integer);
             CREATE TABLE yookassa_payment_intents (
                 payment_id text PRIMARY KEY, user_id bigint, tokens integer, amount_rub numeric,
                 state text, provider_status text, payment_type text
@@ -171,6 +172,52 @@ class PostgresTests(unittest.TestCase):
                 with self.subTest(model=generation["model"]):
                     with self.assertRaisesRegex(ValueError, "linked token refund evidence"):
                         reconcile_yookassa_token_revenue(c, payment_ids=[], generation_entries=[generation])
+
+    def test_yookassa_replays_refunds_only_with_complete_balance_history(self):
+        payments = ["history-old", "history-new"]
+        references = [str(uuid5(NAMESPACE_URL, f"nabex:yookassa:{payment}")) for payment in payments]
+        generations = [
+            dict(status="failed", charge_ref="history-hold", charge_reason="kling_hold", model="Kling"),
+            dict(status="success", charge_ref="history-during", charge_reason="workspace_music", model="Suno"),
+            dict(status="success", charge_ref="history-after", charge_reason="seedance25_video", model="Seedance"),
+        ]
+        with self.connect() as c:
+            c.execute("INSERT INTO public.bot_user_balance VALUES (404, 6)")
+            c.execute("""
+                INSERT INTO public.yookassa_payment_intents VALUES
+                    (%s, 404, 6, 12.00, 'applied', 'succeeded', 'topup'),
+                    (%s, 404, 10, 50.00, 'applied', 'succeeded', 'topup')
+                """, payments)
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                VALUES
+                    (9301, '2026-04-01 12:00Z', 6, 'yookassa_topup',
+                     jsonb_build_object('payment_id', %s::text), %s, 404),
+                    (9302, '2026-04-01 12:01Z', 10, 'yookassa_topup',
+                     jsonb_build_object('payment_id', %s::text), %s, 404),
+                    (9303, '2026-04-01 12:02Z', -8, 'kling_hold', '{}', 'history-hold', 404),
+                    (9304, '2026-04-01 12:03Z', -3, 'workspace_music', '{}', 'history-during', 404),
+                    (9305, '2026-04-01 12:04Z', 8, 'kling_rollback', '{}', 'history-hold', 404),
+                    (9306, '2026-04-01 12:05Z', -7, 'seedance25_video', '{}', 'history-after', 404)
+                """, (payments[0], references[0], payments[1], references[1]))
+            c.commit()
+
+            result = reconcile_yookassa_token_revenue(c, payment_ids=payments,
+                                                      generation_entries=generations, replay_full_history=True)
+            amounts = {row["model"]: row["attributed_revenue_rub"] for row in result["models"]}
+            self.assertEqual(amounts, {"Suno": Decimal("15"), "Seedance": Decimal("17")})
+            self.assertEqual(result["unconsumed_paid_tokens"], 6)
+
+            with self.assertRaisesRegex(ValueError, "missing or unclassified ledger entries"):
+                reconcile_yookassa_token_revenue(c, payment_ids=payments,
+                                                 generation_entries=generations[:2], replay_full_history=True)
+
+            c.execute("UPDATE public.bot_user_balance SET balance_tokens = 7 WHERE telegram_user_id = 404")
+            c.commit()
+            with self.assertRaisesRegex(ValueError, "does not match the recorded balance"):
+                reconcile_yookassa_token_revenue(c, payment_ids=payments,
+                                                 generation_entries=generations, replay_full_history=True)
 
     def test_duplicate_payment_with_missing_source_amount_is_unresolved(self):
         with self.connect() as c:
