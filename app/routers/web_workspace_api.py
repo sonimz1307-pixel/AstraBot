@@ -7760,10 +7760,21 @@ async def _workspace_piapi_create_task(payload: Dict[str, Any]) -> Dict[str, Any
         raise RuntimeError("PIAPI_API_KEY is empty")
     url = f"{PIAPI_BASE_URL}/api/v1/task"
     headers = {"X-API-Key": PIAPI_API_KEY, "Content-Type": "application/json"}
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        response = await client.post(url, headers=headers, json=payload)
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(url, headers=headers, json=payload)
+    except httpx.TransportError as exc:
+        raise WorkspaceMusicSubmissionUnknownError("PiAPI createTask transport outcome is unknown") from exc
+    if response.status_code >= 500:
+        raise WorkspaceMusicSubmissionUnknownError(
+            f"PiAPI createTask returned HTTP {response.status_code}; acceptance is unknown"
+        )
     response.raise_for_status()
-    return response.json()
+    try:
+        result = response.json()
+    except Exception as exc:
+        raise WorkspaceMusicSubmissionUnknownError("PiAPI createTask response could not be decoded") from exc
+    return result
 
 
 async def _workspace_piapi_get_task(task_id: str) -> Dict[str, Any]:
@@ -8051,10 +8062,19 @@ async def _workspace_sunoapi_get(path: str, params: Optional[Dict[str, Any]] = N
 async def _workspace_sunoapi_create_task(path: str, payload: Dict[str, Any]) -> str:
     payload = dict(payload or {})
     payload["callBackUrl"] = _workspace_suno_callback_url()
-    js = await _workspace_sunoapi_post(path, payload)
+    try:
+        js = await _workspace_sunoapi_post(path, payload)
+    except httpx.TransportError as exc:
+        raise WorkspaceMusicSubmissionUnknownError("SunoAPI createTask transport outcome is unknown") from exc
+    except httpx.HTTPStatusError as exc:
+        if int(getattr(exc.response, "status_code", 0) or 0) >= 500:
+            raise WorkspaceMusicSubmissionUnknownError(
+                f"SunoAPI createTask returned HTTP {exc.response.status_code}; acceptance is unknown"
+            ) from exc
+        raise
     task_id = str(((js.get("data") or {}).get("taskId")) or "").strip()
     if not task_id:
-        raise RuntimeError(f"SunoAPI did not return taskId: {js}")
+        raise WorkspaceMusicSubmissionUnknownError("SunoAPI createTask response did not contain taskId")
     return task_id
 
 
