@@ -44,6 +44,10 @@ class Kling3KieError(Exception):
         super().__init__(redact_secrets(message))
 
 
+class Kling3KieSubmissionUnknownError(Kling3KieError):
+    """KIE may have accepted createTask but the client did not receive a taskId."""
+
+
 def _headers() -> Dict[str, str]:
     if not KIE_API_TOKEN:
         raise Kling3KieError("KIE_API_TOKEN is not set")
@@ -374,20 +378,25 @@ async def create_kling3_kie_task(
         try:
             response = await client.post(f"{KIE_API_BASE}{CREATE_PATH}", headers=headers, json=payload)
         except Exception as exc:
-            raise Kling3KieError(f"KIE request failed: {exc}")
+            raise Kling3KieSubmissionUnknownError(f"KIE createTask outcome unknown: {exc}") from exc
     if not (200 <= response.status_code < 300):
-        raise Kling3KieError(f"KIE error {response.status_code}: {redact_secrets(response.text)[:2000]}")
+        error_text = redact_secrets(response.text)[:2000]
+        if response.status_code >= 500:
+            raise Kling3KieSubmissionUnknownError(
+                f"KIE createTask returned HTTP {response.status_code}; acceptance is unknown: {error_text}"
+            )
+        raise Kling3KieError(f"KIE error {response.status_code}: {error_text}")
     try:
         data = response.json()
-    except Exception:
-        data = {"raw": response.text}
+    except Exception as exc:
+        raise Kling3KieSubmissionUnknownError("KIE createTask returned an unreadable success response") from exc
     if isinstance(data, dict):
         code = data.get("code")
         if code not in (None, 0, 200, "0", "200"):
             raise Kling3KieError(f"KIE create failed: {data}")
     task_id = _extract_task_id(data if isinstance(data, dict) else {})
     if not task_id:
-        raise Kling3KieError(f"KIE did not return taskId: {data}")
+        raise Kling3KieSubmissionUnknownError("KIE createTask response did not contain taskId")
     return data
 
 
