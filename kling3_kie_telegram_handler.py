@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
@@ -201,7 +202,7 @@ async def handle_kling3_kie_wait_prompt(
         "refund_reason": "kling3_kie_refund",
         "origin": "telegram",
     }
-    queue_name = str(deps.get("queue_name") or "kling3_kie")
+    queue_name = str(deps.get("queue_name") or os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
     try:
         await enqueue_reliable_job(job, queue_name=queue_name)
     except Exception as exc:
