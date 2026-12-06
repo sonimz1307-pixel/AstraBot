@@ -8,7 +8,7 @@ from billing_db import supabase as billing_supabase
 from wan3_billing import (
     list_wan3_recovery_charges, mark_wan3_refund_reconciled, refund_wan3_once, wan3_refund_exists,
 )
-from wan3_queue_guard import assert_wan3_queue_isolated
+from wan3_queue_guard import assert_wan3_queue_isolated, wan3_reserved_queues
 from wan3_reliable import wan3_reliable_enqueue_known, wan3_release_enqueue_marker
 from queue_redis import (
     ack_reliable_job, delete_reliable_job_state, dequeue_job, dequeue_reliable_job,
@@ -860,12 +860,16 @@ async def main() -> None:
     # this existing worker process. It never consumes regular video/Seedance slots.
     for slot in range(1, WAN3_CONCURRENCY + 1):
         consumers.append(asyncio.create_task(_wan3_worker_slot(slot)))
-    if SEEDANCE25_QUEUE_NAME in {
-        WORKSPACE_MEDIA_QUEUE_NAME, WORKSPACE_VEO_RELAX_QUEUE_NAME,
-        WORKSPACE_GROK15_QUEUE_NAME, TG_TTS_QUEUE_NAME, WAN3_QUEUE_NAME,
-        KLING3_KIE_QUEUE_NAME,
-    }:
-        raise RuntimeError("SEEDANCE25_QUEUE_NAME must be isolated from other media queues")
+    reserved_seedance_queues = wan3_reserved_queues()
+    seedance_conflicts = [
+        label for label, value in reserved_seedance_queues.items()
+        if label != "SEEDANCE25_QUEUE_NAME" and value == SEEDANCE25_QUEUE_NAME
+    ]
+    if SEEDANCE25_QUEUE_NAME == WAN3_QUEUE_NAME or seedance_conflicts:
+        raise RuntimeError(
+            "SEEDANCE25_QUEUE_NAME must be isolated from other queues: "
+            + ", ".join(seedance_conflicts or ["WAN3_QUEUE_NAME"])
+        )
     for slot in range(1, SEEDANCE25_CONCURRENCY + 1):
         consumers.append(asyncio.create_task(_seedance25_worker_slot(slot)))
     # Reconcile the only cross-system uncertainty: charge committed in Supabase
