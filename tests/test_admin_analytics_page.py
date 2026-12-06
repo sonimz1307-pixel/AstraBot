@@ -90,6 +90,15 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertIn("из 6 источников доступны", html)
         self.assertIn("Реестр токенов не является подтверждением денежных поступлений", html)
 
+    def test_dashboard_surfaces_duplicate_and_unresolved_payment_kpis(self):
+        html = Path("admin_analytics.html").read_text(encoding="utf-8")
+        self.assertIn('id="duplicate-payments"', html)
+        self.assertIn('id="unresolved-payments"', html)
+        self.assertIn('id="token-refunds"', html)
+        self.assertIn("duplicate_rows", html)
+        self.assertIn("unresolved_amount_keys", html)
+        self.assertIn("refunded_tokens", html)
+
 
 if __name__ == "__main__":
     unittest.main()
