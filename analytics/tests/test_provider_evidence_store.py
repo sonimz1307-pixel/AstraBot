@@ -18,12 +18,16 @@ class ProviderEvidenceStoreTests(unittest.TestCase):
             "job_id": "job-1", "charge_ref_id": "charge-1",
             "charge_reason": "seedance25_video",
         }
+        self.ledger_row = {
+            "ref_id": "8a9d8b5e-3c72-4a2e-8c4a-9c2a6d8d1b11",
+            "meta": {"ref_tag": "charge-1"},
+        }
         self.conn = Mock()
         self.conn.execute.return_value.fetchone.return_value = (1,)
 
     def test_inserts_mapping_and_status_event(self):
         result = persist_generation_evidence(
-            self.conn, self.task, self.submission,
+            self.conn, self.task, self.submission, ledger_row=self.ledger_row,
             observed_at="2026-01-01T10:00:00Z", source="provider_callback",
         )
         self.assertTrue(result["inserted"])
@@ -41,7 +45,7 @@ class ProviderEvidenceStoreTests(unittest.TestCase):
              "charge-1", "seedance25_video")
         ]
         result = persist_generation_evidence(
-            self.conn, self.task, self.submission,
+            self.conn, self.task, self.submission, ledger_row=self.ledger_row,
             observed_at="2026-01-01T10:00:00Z", source="provider_callback",
         )
         self.assertFalse(result["inserted"])
@@ -76,7 +80,7 @@ class ProviderEvidenceStoreTests(unittest.TestCase):
         task = {**self.task, "status": "mystery"}
         with self.assertRaisesRegex(ValueError, "status"):
             persist_generation_evidence(
-                self.conn, task, self.submission,
+                self.conn, task, self.submission, ledger_row=self.ledger_row,
                 observed_at="2026-01-01T10:00:00Z", source="provider_callback",
             )
         self.conn.execute.assert_not_called()
@@ -84,14 +88,14 @@ class ProviderEvidenceStoreTests(unittest.TestCase):
     def test_missing_database_connection_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "connection"):
             persist_generation_evidence(
-                None, self.task, self.submission,
+                None, self.task, self.submission, ledger_row=self.ledger_row,
                 observed_at="2026-01-01T10:00:00Z", source="provider_callback",
             )
 
     def test_missing_observation_metadata_is_rejected(self):
         for kwargs in (
-            {"observed_at": None, "source": "callback"},
-            {"observed_at": "2026-01-01T10:00:00Z", "source": " "},
+            {"ledger_row": self.ledger_row, "observed_at": None, "source": "callback"},
+            {"ledger_row": self.ledger_row, "observed_at": "2026-01-01T10:00:00Z", "source": " "},
         ):
             with self.subTest(kwargs=kwargs):
                 with self.assertRaises(ValueError):
