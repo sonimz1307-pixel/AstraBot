@@ -492,7 +492,8 @@ async def _wan3_worker_slot(slot: int) -> None:
             if terminal in {"completed", "failed"}:
                 print(f"[workspace_media] wan3 skip terminal replay job={job_id} terminal={terminal}", flush=True)
                 acked = await ack_reliable_job(queue_name=WAN3_QUEUE_NAME, job=job)
-                # Preserve terminal state for the analytics reconciliation window.
+                # Preserve terminal state; release only the enqueue dedupe marker.
+                if acked and job_id:
                     try:
                         await wan3_release_enqueue_marker(queue_name=WAN3_QUEUE_NAME, job_id=job_id)
                     except Exception:
@@ -702,9 +703,8 @@ async def _seedance25_worker_slot(slot: int) -> None:
             state = await get_reliable_job_state(queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id) if job_id else {}
             terminal = str((state or {}).get("terminal") or "").strip().lower()
             if terminal in {"completed", "failed", "review_required"}:
-                acked = await ack_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
-                if acked and job_id and terminal != "review_required":
-                    await delete_reliable_job_state(queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id)
+                await ack_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
+                # Keep the terminal reliable state for analytics reconciliation.
                 job = None
                 continue
 
@@ -881,9 +881,8 @@ async def _kling3_kie_worker_slot(slot: int) -> None:
             state = await get_reliable_job_state(queue_name=KLING3_KIE_QUEUE_NAME, job_id=job_id) if job_id else {}
             terminal = str((state or {}).get("terminal") or "").strip().lower()
             if terminal in {"completed", "failed", "review_required"}:
-                acked = await ack_reliable_job(queue_name=KLING3_KIE_QUEUE_NAME, job=job)
-                if acked and job_id and terminal != "review_required":
-                    await delete_reliable_job_state(queue_name=KLING3_KIE_QUEUE_NAME, job_id=job_id)
+                await ack_reliable_job(queue_name=KLING3_KIE_QUEUE_NAME, job=job)
+                # Keep the terminal reliable state for analytics reconciliation.
                 job = None
                 continue
 
@@ -1067,9 +1066,8 @@ async def _workspace_music_worker_slot(slot: int) -> None:
             state = await get_reliable_job_state(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job_id=job_id) if job_id else {}
             terminal = str((state or {}).get("terminal") or "").strip().lower()
             if terminal in {"completed", "failed", "review_required"}:
-                acked = await ack_reliable_job(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job=job)
-                if acked and job_id and terminal != "review_required":
-                    await delete_reliable_job_state(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job_id=job_id)
+                await ack_reliable_job(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job=job)
+                # Keep the terminal reliable state for analytics reconciliation.
                 job = None
                 continue
 
@@ -1278,9 +1276,8 @@ async def _kling3_turbo_worker_slot(slot: int) -> None:
             state = await get_reliable_job_state(queue_name=KLING3_TURBO_QUEUE_NAME, job_id=job_id) if job_id else {}
             terminal = str((state or {}).get("terminal") or "").strip().lower()
             if terminal in {"completed", "failed", "review_required"}:
-                acked = await ack_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job)
-                if acked and job_id and terminal != "review_required":
-                    await delete_reliable_job_state(queue_name=KLING3_TURBO_QUEUE_NAME, job_id=job_id)
+                await ack_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job)
+                # Keep the terminal reliable state for analytics reconciliation.
                 job = None
                 continue
 
