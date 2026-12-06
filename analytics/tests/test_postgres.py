@@ -273,6 +273,7 @@ class PostgresTests(unittest.TestCase):
         ledger_row = {
             "ref_id": str(uuid5(NAMESPACE_URL, suffix)),
             "meta": {"ref_tag": f"charge-{suffix}"},
+            "created_at": "2026-01-01T09:59:00Z",
         }
         with self.connect() as c:
             first = persist_generation_evidence(
@@ -362,6 +363,12 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(first["evidence"]["charge_ref"], charge_uuid)
         self.assertFalse(replay["inserted"])
         self.assertEqual(counts, (1, 1))
+        with self.connect() as c:
+            source_time = c.execute(
+                "SELECT source_recorded_at FROM nabex_analytics.provider_generation_evidence WHERE provider_task_id = %s",
+                (task_id,),
+            ).fetchone()[0]
+        self.assertEqual(str(source_time), "2026-01-01 10:00:00+00:00")
         self.assertEqual(privileges, (True, False, False))
 
     def test_provider_evidence_store_rejects_unmatched_ledger_row(self):
@@ -379,6 +386,7 @@ class PostgresTests(unittest.TestCase):
         wrong_ledger_row = {
             "ref_id": "8a9d8b5e-3c72-4a2e-8c4a-9c2a6d8d1b11",
             "meta": {"ref_tag": "not-the-submitted-charge"},
+            "created_at": "2026-01-01T09:59:00Z",
         }
         with self.connect() as c:
             with self.assertRaisesRegex(ValueError, "does not match"):
@@ -405,6 +413,7 @@ class PostgresTests(unittest.TestCase):
         ledger_row = {
             "ref_id": "8a9d8b5e-3c72-4a2e-8c4a-9c2a6d8d1b11",
             "meta": {"ref_tag": f"charge-{suffix}"},
+            "created_at": "2026-01-01T09:59:00Z",
         }
         with self.connect() as c:
             persist_generation_evidence(
@@ -448,6 +457,7 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(evidence["ref_id"], persisted_ref)
         self.assertEqual(evidence["reason"], "seedance25_video")
         self.assertEqual(evidence["delta_tokens"], -7)
+        self.assertEqual(str(evidence["created_at"]), "2026-01-03 10:00:00+00:00")
 
     def test_ledger_lookup_uses_column_scoped_read_only_role(self):
         import psycopg

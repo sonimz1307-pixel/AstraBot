@@ -33,6 +33,9 @@ def persist_generation_evidence(
     if not isinstance(source, str) or not source.strip():
         raise ValueError("source is required")
 
+    if not isinstance(ledger_row, dict) or ledger_row.get("created_at") is None:
+        raise ValueError("Verified ledger evidence requires its original created_at timestamp")
+
     evidence = build_generation_evidence_from_ledger(provider_task, submission, ledger_row)
     status = evidence["status"]
     allowed_statuses = {
@@ -51,7 +54,7 @@ def persist_generation_evidence(
             (
                 evidence["provider"], evidence["model"],
                 evidence["provider_task_id"], evidence["internal_job_id"],
-                evidence["charge_ref"], evidence["charge_reason"], observed_at,
+                evidence["charge_ref"], evidence["charge_reason"], ledger_row["created_at"],
                 status, observed_at, source.strip(),
             ),
         ).fetchone()

@@ -20,6 +20,7 @@ class ProviderEvidencePipelineTests(unittest.TestCase):
         self.ledger_cursor.fetchall.return_value = [(
             "persisted-uuid-1", "seedance25_video", -20,
             {"ref_tag": "charge-tag-1"},
+            "2026-01-03T10:00:00Z",
         )]
         self.analytics = MagicMock()
         self.analytics.execute.return_value.fetchone.return_value = (True,)
@@ -47,7 +48,7 @@ class ProviderEvidencePipelineTests(unittest.TestCase):
             call.args[0] for call in self.ledger_cursor.execute.call_args_list
         ]
         self.assertEqual(statements[0], "SET TRANSACTION READ ONLY")
-        self.assertIn("SELECT ref_id, reason, delta_tokens, meta", statements[2])
+        self.assertIn("SELECT ref_id, reason, delta_tokens, meta, created_at", statements[2])
         self.assertFalse(any(
             token in " ".join(statements).upper()
             for token in ("INSERT ", "UPDATE ", "DELETE ")
@@ -55,8 +56,8 @@ class ProviderEvidencePipelineTests(unittest.TestCase):
 
     def test_rejects_missing_or_ambiguous_ledger_reference_before_write(self):
         for rows in ([], [
-            ("uuid-1", "seedance25_video", -20, {"ref_tag": "charge-tag-1"}),
-            ("uuid-2", "seedance25_video", -20, {"ref_tag": "charge-tag-1"}),
+            ("uuid-1", "seedance25_video", -20, {"ref_tag": "charge-tag-1"}, "2026-01-03T10:00:00Z"),
+            ("uuid-2", "seedance25_video", -20, {"ref_tag": "charge-tag-1"}, "2026-01-03T10:00:00Z"),
         ]):
             with self.subTest(row_count=len(rows)):
                 self.ledger_cursor.fetchall.return_value = rows
@@ -68,7 +69,7 @@ class ProviderEvidencePipelineTests(unittest.TestCase):
         for reason, delta in (("other_reason", -20), ("seedance25_video", 20)):
             with self.subTest(reason=reason, delta=delta):
                 self.ledger_cursor.fetchall.return_value = [(
-                    "persisted-uuid-1", reason, delta, {"ref_tag": "charge-tag-1"}
+                    "persisted-uuid-1", reason, delta, {"ref_tag": "charge-tag-1"}, "2026-01-03T10:00:00Z"
                 )]
                 with self.assertRaises(ValueError):
                     self.ingest()

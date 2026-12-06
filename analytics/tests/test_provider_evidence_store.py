@@ -21,6 +21,7 @@ class ProviderEvidenceStoreTests(unittest.TestCase):
         self.ledger_row = {
             "ref_id": "8a9d8b5e-3c72-4a2e-8c4a-9c2a6d8d1b11",
             "meta": {"ref_tag": "charge-1"},
+            "created_at": "2026-01-03T10:00:00Z",
         }
         self.conn = Mock()
         self.conn.execute.return_value.fetchone.return_value = (True,)
@@ -44,6 +45,8 @@ class ProviderEvidenceStoreTests(unittest.TestCase):
             "kie", "Seedance 2.5", "task-1", "job-1",
             "8a9d8b5e-3c72-4a2e-8c4a-9c2a6d8d1b11", "seedance25_video",
         ))
+        self.assertEqual(params[6], "2026-01-03T10:00:00Z")
+        self.assertEqual(params[8], "2026-01-01T10:00:00Z")
 
     def test_identical_replay_is_idempotent(self):
         self.conn.execute.return_value.fetchone.return_value = (False,)

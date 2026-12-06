@@ -10,7 +10,7 @@ from analytics.ledger_reference import resolve_persisted_ledger_reference
 def fetch_persisted_ledger_evidence(connection, source_ref, expected_reason):
     """Fetch one debit row by persisted UUID or original meta.ref_tag.
 
-    The query projects only the four fields needed to reconcile a generation.
+    The query projects only the required ledger identity, debit and timestamp fields.
     Ambiguous, missing, non-debit, or reason-mismatched records are rejected.
     """
     if connection is None or not callable(getattr(connection, "cursor", None)):
@@ -26,7 +26,7 @@ def fetch_persisted_ledger_evidence(connection, source_ref, expected_reason):
             cursor.execute("SET LOCAL statement_timeout = '3s'")
             cursor.execute(
                 """
-                SELECT ref_id, reason, delta_tokens, meta
+                SELECT ref_id, reason, delta_tokens, meta, created_at
                   FROM public.bot_balance_ledger
                  WHERE ref_id::text = %s
                     OR meta->>'ref_tag' = %s
@@ -40,7 +40,7 @@ def fetch_persisted_ledger_evidence(connection, source_ref, expected_reason):
     if len(rows) != 1:
         raise ValueError("Ledger reference is missing or ambiguous")
 
-    ref_id, reason, delta_tokens, meta = rows[0]
+    ref_id, reason, delta_tokens, meta, created_at = rows[0]
     if not isinstance(reason, str) or reason.strip() != expected_reason.strip():
         raise ValueError("Ledger charge reason does not match submission")
     if isinstance(delta_tokens, bool) or not isinstance(delta_tokens, (int, float)):
@@ -49,6 +49,8 @@ def fetch_persisted_ledger_evidence(connection, source_ref, expected_reason):
         raise ValueError("Ledger row is not a token debit")
     if not isinstance(meta, dict):
         raise ValueError("Ledger metadata is invalid")
+    if created_at is None:
+        raise ValueError("Ledger charge timestamp is missing")
 
     row = {"ref_id": str(ref_id), "reason": reason, "delta_tokens": delta_tokens, "meta": meta}
     persisted_ref = resolve_persisted_ledger_reference(source_ref, row)
@@ -57,4 +59,5 @@ def fetch_persisted_ledger_evidence(connection, source_ref, expected_reason):
         "reason": reason,
         "delta_tokens": delta_tokens,
         "meta": meta,
+        "created_at": created_at,
     }

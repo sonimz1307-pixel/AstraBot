@@ -53,6 +53,7 @@ REVOKE ALL ON nabex_analytics.provider_generation_evidence,
 REVOKE ALL ON FUNCTION nabex_analytics.reject_evidence_mutation() FROM PUBLIC;
 
 -- No application writer or reader grants are issued here. A DBA must provision
--- a dedicated ingestion role for INSERT only and keep the analytics reader away
--- from both evidence tables. Do not grant UPDATE, DELETE, TRUNCATE, or ownership.
+-- a dedicated ingestion role with EXECUTE only on the narrowly scoped
+-- SECURITY DEFINER function in migration 006. Do not grant direct table
+-- SELECT, INSERT, UPDATE, DELETE, TRUNCATE, or ownership.
 COMMIT;

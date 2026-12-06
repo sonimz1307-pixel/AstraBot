@@ -11,6 +11,7 @@ class ReadOnlyLedgerLookupTests(unittest.TestCase):
             "seedance25_video",
             -12,
             {"ref_tag": "charge-123"},
+            "2026-01-03T10:00:00Z",
         )
         self.connection = MagicMock()
         self.cursor = self.connection.cursor.return_value.__enter__.return_value
@@ -23,10 +24,11 @@ class ReadOnlyLedgerLookupTests(unittest.TestCase):
         self.assertEqual(result["ref_id"], self.row[0])
         self.assertEqual(result["delta_tokens"], -12)
         self.assertEqual(result["reason"], "seedance25_video")
+        self.assertEqual(result["created_at"], self.row[4])
         statements = [call.args[0] for call in self.cursor.execute.call_args_list]
         self.assertEqual(statements[0], "SET TRANSACTION READ ONLY")
         self.assertIn("SET LOCAL statement_timeout", statements[1])
-        self.assertIn("SELECT ref_id, reason, delta_tokens, meta", statements[2])
+        self.assertIn("SELECT ref_id, reason, delta_tokens, meta, created_at", statements[2])
         self.assertIn("meta->>'ref_tag' = %s", statements[2])
         self.assertNotIn("SELECT *", statements[2])
         self.assertEqual(
@@ -51,7 +53,7 @@ class ReadOnlyLedgerLookupTests(unittest.TestCase):
 
     def test_rejects_reason_mismatch(self):
         self.cursor.fetchall.return_value = [(
-            self.row[0], "other_reason", -12, self.row[3]
+            self.row[0], "other_reason", -12, self.row[3], self.row[4]
         )]
         with self.assertRaisesRegex(ValueError, "reason does not match"):
             fetch_persisted_ledger_evidence(
@@ -62,7 +64,7 @@ class ReadOnlyLedgerLookupTests(unittest.TestCase):
         for delta in (0, 12):
             with self.subTest(delta=delta):
                 self.cursor.fetchall.return_value = [(
-                    self.row[0], self.row[1], delta, self.row[3]
+                    self.row[0], self.row[1], delta, self.row[3], self.row[4]
                 )]
                 with self.assertRaisesRegex(ValueError, "not a token debit"):
                     fetch_persisted_ledger_evidence(
@@ -71,7 +73,7 @@ class ReadOnlyLedgerLookupTests(unittest.TestCase):
 
     def test_rejects_invalid_metadata(self):
         self.cursor.fetchall.return_value = [(
-            self.row[0], self.row[1], -12, "not-json-object"
+            self.row[0], self.row[1], -12, "not-json-object", self.row[4]
         )]
         with self.assertRaisesRegex(ValueError, "metadata is invalid"):
             fetch_persisted_ledger_evidence(

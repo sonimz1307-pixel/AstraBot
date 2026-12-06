@@ -300,3 +300,12 @@ privilege boundary, and runs an end-to-end ingestion/replay through the
 pipeline. Production/staging connection provisioning and worker integration
 remain separate approval-gated steps; no credentials, production schema, or
 worker behavior are changed by this prototype.
+
+
+### Provider evidence timestamp semantics
+
+The provider-evidence pipeline preserves two different times and must not conflate them:
+- `source_recorded_at` is read from the original token-debit row's `created_at` value using the read-only ledger connection.
+- `observed_at` is the time the provider callback or poll result was observed and is stored in the append-only status-event history.
+
+The ingestion role has schema USAGE and EXECUTE only on the guarded `SECURITY DEFINER` persistence function. It does not receive direct table SELECT or INSERT. The ledger lookup role is separately limited to the required ledger columns, including `created_at`.
