@@ -314,3 +314,8 @@ The ingestion role has schema USAGE and EXECUTE only on the guarded `SECURITY DE
 ### Wan 3.0 read-only ledger adapter
 
 `ingest_wan3_provider_generation_evidence` imports a KIE task mapping only when the original `wan3_video` debit contains all three durable metadata values: `provider_task_id`, `wan3_job_id`, and `model`, and `provider` is exactly `kie`. It never calls KIE, changes Supabase, updates the billing ledger, or reads provider credentials. Because the existing ledger mapping does not prove a terminal provider result, the adapter records status as `unknown`; it does not infer success or failure. It writes only to the isolated analytics staging database through the existing guarded persistence function.
+
+
+### Seedance 2.5 Redis-to-ledger adapter
+
+The current Seedance 2.5 reliable worker intentionally persists the KIE `taskId` in Redis reliable-job state and does not patch the Supabase billing ledger. The explicit `ingest_seedance25_provider_generation_evidence` adapter therefore requires the caller to supply the recovered Redis `task_id`, internal `job_id`, model, and original `charge_ref_id`. It independently resolves the original `seedance25_video` debit through the read-only ledger connection and requires `meta.provider_kind=seedance25`. It writes only to the isolated analytics store. Since a Redis task ID alone does not establish a terminal KIE result, the imported status remains `unknown` until a separately verified provider status is ingested. This adapter is not imported by production workers and does not enable live ingestion.

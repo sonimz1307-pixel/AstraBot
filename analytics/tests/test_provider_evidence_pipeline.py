@@ -1,7 +1,10 @@
 import unittest
 from unittest.mock import MagicMock
 
-from analytics.provider_evidence_pipeline import ingest_provider_generation_evidence
+from analytics.provider_evidence_pipeline import (
+    ingest_provider_generation_evidence,
+    ingest_seedance25_provider_generation_evidence,
+)
 
 
 class ProviderEvidencePipelineTests(unittest.TestCase):
@@ -162,3 +165,59 @@ class Wan3LedgerAdapterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Seedance25RedisAdapterTests(unittest.TestCase):
+    def setUp(self):
+        self.ledger = MagicMock()
+        self.ledger_cursor = self.ledger.cursor.return_value.__enter__.return_value
+        self.ledger_cursor.fetchall.return_value = [(
+            "persisted-seedance-uuid", "seedance25_video", -42,
+            {"ref_tag": "seedance-charge-tag", "provider_kind": "seedance25"},
+            "2026-12-06T09:00:00Z",
+        )]
+        self.analytics = MagicMock()
+        self.analytics.execute.return_value.fetchone.return_value = (True,)
+
+    def ingest(self, **overrides):
+        args = {
+            "analytics_connection": self.analytics,
+            "ledger_connection": self.ledger,
+            "charge_ref_id": "seedance-charge-tag",
+            "internal_job_id": "redis-job-123",
+            "provider_task_id": "kie-task-456",
+            "model": "seedance25-720p",
+            "observed_at": "2026-12-06T09:05:00Z",
+        }
+        args.update(overrides)
+        return ingest_seedance25_provider_generation_evidence(**args)
+
+    def test_joins_redis_task_id_to_original_seedance_debit(self):
+        result = self.ingest()
+        self.assertTrue(result["inserted"])
+        self.assertEqual(result["evidence"]["provider_task_id"], "kie-task-456")
+        self.assertEqual(result["evidence"]["internal_job_id"], "redis-job-123")
+        self.assertEqual(result["evidence"]["charge_ref"], "persisted-seedance-uuid")
+        self.assertEqual(result["status"], "unknown")
+        self.analytics.transaction.assert_called_once_with()
+
+    def test_rejects_missing_redis_task_id_before_ledger_lookup(self):
+        with self.assertRaisesRegex(ValueError, "provider_task_id"):
+            self.ingest(provider_task_id="")
+        self.ledger.cursor.assert_not_called()
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_non_seedance_ledger_metadata_before_analytics_write(self):
+        self.ledger_cursor.fetchall.return_value = [(
+            "persisted-seedance-uuid", "seedance25_video", -42,
+            {"ref_tag": "seedance-charge-tag", "provider_kind": "other"},
+            "2026-12-06T09:00:00Z",
+        )]
+        with self.assertRaisesRegex(ValueError, "provider metadata"):
+            self.ingest()
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_shared_database_connection(self):
+        with self.assertRaisesRegex(ValueError, "must be separate"):
+            self.ingest(ledger_connection=self.analytics)
+        self.analytics.execute.assert_not_called()

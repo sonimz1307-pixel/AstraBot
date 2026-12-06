@@ -133,3 +133,84 @@ def ingest_wan3_provider_generation_evidence(
             observed_at=observed_at,
             source=source,
         )
+
+
+def ingest_seedance25_provider_generation_evidence(
+    analytics_connection,
+    ledger_connection,
+    *,
+    charge_ref_id,
+    internal_job_id,
+    provider_task_id,
+    model,
+    observed_at,
+    source="seedance25_redis_reliable_state",
+):
+    """Join a Redis-recovered Seedance 2.5 task ID to its original debit.
+
+    The current worker deliberately stores taskId in Redis, not the billing
+    ledger. The caller must supply that durable Redis state explicitly. This
+    adapter independently verifies the original Seedance debit through the
+    read-only ledger connection and never writes to Redis, Supabase, or billing.
+    The provider result is marked unknown until a separately verified KIE
+    terminal status is supplied.
+    """
+    required = {
+        "charge_ref_id": charge_ref_id,
+        "internal_job_id": internal_job_id,
+        "provider_task_id": provider_task_id,
+        "model": model,
+    }
+    for field, value in required.items():
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Seedance 2.5 evidence requires {field}")
+    if analytics_connection is None or not callable(
+        getattr(analytics_connection, "transaction", None)
+    ):
+        raise ValueError("An analytics transaction connection is required")
+    if ledger_connection is None or not callable(
+        getattr(ledger_connection, "cursor", None)
+    ):
+        raise ValueError("A separate read-only ledger connection is required")
+    if analytics_connection is ledger_connection:
+        raise ValueError("Ledger and analytics connections must be separate")
+    if observed_at is None:
+        raise ValueError("observed_at is required")
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("source is required")
+
+    charge_ref = charge_ref_id.strip()
+    task_id = provider_task_id.strip()
+    job_id = internal_job_id.strip()
+    normalized_model = model.strip()
+    ledger_row = fetch_persisted_ledger_evidence(
+        ledger_connection, charge_ref, "seedance25_video"
+    )
+    meta = ledger_row.get("meta")
+    if not isinstance(meta, dict):
+        raise ValueError("Seedance 2.5 ledger metadata is invalid")
+    if str(meta.get("provider_kind") or "").strip().lower() != "seedance25":
+        raise ValueError("Seedance 2.5 ledger provider metadata does not match")
+
+    provider_task = {
+        "provider": "kie",
+        "model": normalized_model,
+        "status": "unknown",
+        "provider_task_id": task_id,
+    }
+    submission = {
+        "provider": "kie",
+        "model": normalized_model,
+        "job_id": job_id,
+        "charge_ref_id": charge_ref,
+        "charge_reason": "seedance25_video",
+    }
+    with analytics_connection.transaction():
+        return persist_generation_evidence(
+            analytics_connection,
+            provider_task,
+            submission,
+            ledger_row=ledger_row,
+            observed_at=observed_at,
+            source=source,
+        )
