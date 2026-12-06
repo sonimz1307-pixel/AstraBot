@@ -21,6 +21,7 @@ class PostgresTests(unittest.TestCase):
                 IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
                 IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
                 IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'analytics_evidence_ingest') THEN CREATE ROLE analytics_evidence_ingest NOLOGIN; END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'analytics_financial_ingest') THEN CREATE ROLE analytics_financial_ingest NOLOGIN; END IF;
             END $$;
             """)
             c.execute("""CREATE TABLE bot_users(telegram_user_id bigint);
@@ -51,6 +52,7 @@ class PostgresTests(unittest.TestCase):
                 VALUES ('refund-ci-1', 'payment-ci-1', 'new', '1485446', 'succeeded',
                         25.00, 100.00, 'RUB', '2026-01-01T10:00:00Z')
             """)
+            c.execute("GRANT USAGE ON SCHEMA nabex_analytics TO analytics_financial_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_financial_import_entry(text, text, text, text, jsonb) TO analytics_financial_ingest")
             c.execute("CREATE ROLE analytics_test_reader NOLOGIN; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_test_reader; GRANT SELECT ON ALL TABLES IN SCHEMA nabex_analytics TO analytics_test_reader; REVOKE ALL ON nabex_analytics.provider_generation_evidence, nabex_analytics.provider_generation_status_events FROM analytics_test_reader")
             c.execute("CREATE ROLE analytics_ledger_reader NOLOGIN; GRANT SELECT (ref_id, reason, delta_tokens, meta, created_at) ON public.bot_balance_ledger TO analytics_ledger_reader; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_evidence_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_provider_generation_evidence(text, text, text, text, text, text, timestamptz, text, timestamptz, text) TO analytics_evidence_ingest")
     def reader(self):
@@ -584,3 +586,55 @@ class PostgresTests(unittest.TestCase):
 
     def test_charge(self):
         self.assertEqual(self.metric("paid_generations")["tokens_charged"],2)
+
+
+    def test_financial_import_store_is_idempotent_and_append_only(self):
+        import hashlib
+        import psycopg
+        from analytics.financial_import_store import (
+            FinancialImportConflictError, persist_financial_import,
+        )
+        suffix = self._testMethodName
+        document = f"provider-cost-{suffix}.csv"
+        raw = f"document:{suffix}"
+        digest = hashlib.sha256(raw.encode()).hexdigest()
+        entry = {
+            "entry_id": f"entry-{suffix}", "provider": "kie",
+            "model": "Seedance 2.5", "generation_ref": f"task-{suffix}",
+            "amount": "1.25", "currency": "USD",
+            "source_document": document,
+        }
+        with self.connect() as c:
+            first = persist_financial_import(
+                c, source_kind="provider_cost", source_document=document,
+                raw_content=raw, entries=[entry],
+            )
+        with self.connect() as c:
+            replay = persist_financial_import(
+                c, source_kind="provider_cost", source_document=document,
+                raw_content=raw, entries=[entry],
+            )
+        self.assertEqual(first["inserted_count"], 1)
+        self.assertEqual(replay["replayed_count"], 1)
+        with self.connect() as c:
+            counts = c.execute("""
+                SELECT (SELECT count(*) FROM nabex_analytics.financial_import_documents
+                         WHERE source_kind='provider_cost' AND source_document=%s),
+                       (SELECT count(*) FROM nabex_analytics.financial_import_entries e
+                         JOIN nabex_analytics.financial_import_documents d USING(document_id)
+                         WHERE d.source_kind='provider_cost' AND d.source_document=%s)
+            """, (document, document)).fetchone()
+        self.assertEqual(counts, (1, 1))
+        with self.connect() as c:
+            with self.assertRaises(FinancialImportConflictError):
+                persist_financial_import(
+                    c, source_kind="provider_cost", source_document=document,
+                    raw_content=raw + "-changed", entries=[entry],
+                )
+        with self.connect() as c:
+            c.execute("SET ROLE analytics_financial_ingest")
+            c.commit()
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                c.execute("SELECT * FROM nabex_analytics.financial_import_entries")
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                c.execute("DELETE FROM nabex_analytics.financial_import_entries")
