@@ -254,6 +254,71 @@ class PostgresTests(unittest.TestCase):
                      WHERE provider = 'kie' AND provider_task_id = %s
                 """, (f"task-{self._testMethodName}",))
 
+    def test_provider_evidence_store_replay_is_idempotent_in_postgres(self):
+        from analytics.provider_evidence_store import persist_generation_evidence
+        suffix = self._testMethodName
+        task = {
+            "provider": "KIE", "model": "Seedance 2.5",
+            "status": "SUCCESS", "provider_task_id": f"provider-{suffix}",
+        }
+        submission = {
+            "provider": "kie", "model": "Seedance 2.5",
+            "job_id": f"job-{suffix}", "charge_ref_id": f"charge-{suffix}",
+            "charge_reason": "seedance25_video",
+        }
+        with self.connect() as c:
+            first = persist_generation_evidence(
+                c, task, submission, observed_at="2026-01-01T10:00:00Z",
+                source="provider_callback",
+            )
+        with self.connect() as c:
+            replay = persist_generation_evidence(
+                c, task, submission, observed_at="2026-01-01T10:00:00Z",
+                source="provider_callback",
+            )
+            counts = c.execute("""
+                SELECT
+                    (SELECT count(*) FROM nabex_analytics.provider_generation_evidence
+                      WHERE provider_task_id = %s),
+                    (SELECT count(*) FROM nabex_analytics.provider_generation_status_events
+                      WHERE provider_task_id = %s)
+            """, (f"provider-{suffix}", f"provider-{suffix}")).fetchone()
+        self.assertTrue(first["inserted"])
+        self.assertFalse(replay["inserted"])
+        self.assertEqual(counts, (1, 1))
+
+    def test_provider_evidence_store_rejects_charge_ref_collision(self):
+        from analytics.provider_evidence_store import (
+            EvidenceConflictError, persist_generation_evidence,
+        )
+        suffix = self._testMethodName
+        task = {
+            "provider": "KIE", "model": "Seedance 2.5",
+            "status": "SUCCESS", "provider_task_id": f"provider-{suffix}",
+        }
+        submission = {
+            "provider": "kie", "model": "Seedance 2.5",
+            "job_id": f"job-{suffix}", "charge_ref_id": f"charge-{suffix}",
+            "charge_reason": "seedance25_video",
+        }
+        with self.connect() as c:
+            persist_generation_evidence(
+                c, task, submission, observed_at="2026-01-01T10:00:00Z",
+                source="provider_callback",
+            )
+        conflicting_task = {**task, "provider_task_id": f"provider-other-{suffix}"}
+        conflicting_submission = {
+            **submission, "job_id": f"job-other-{suffix}",
+            "charge_reason": "kling3_kie_create",
+        }
+        with self.connect() as c:
+            with self.assertRaises(EvidenceConflictError):
+                persist_generation_evidence(
+                    c, conflicting_task, conflicting_submission,
+                    observed_at="2026-01-01T10:01:00Z",
+                    source="provider_callback",
+                )
+
     def test_raw_access_denied(self):
         import psycopg
         with self.reader() as c:
