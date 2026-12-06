@@ -366,6 +366,7 @@ from veo_flow import VeoFlowError, run_veo_image_to_video, run_veo_text_to_video
 from veo_billing import calc_veo_charge
 from veo31_fast_relax_kie import (
     Veo31FastRelaxError,
+    Veo31FastRelaxPendingError,
     normalize_veo31_fast_relax_aspect_ratio,
     normalize_veo31_fast_relax_duration,
     normalize_veo31_fast_relax_resolution,
@@ -376,6 +377,7 @@ from grok_video_replicate import (
     GROK15_MODEL,
     GROK_LEGACY_MODEL,
     GrokVideoError,
+    GrokTaskPendingError,
     grok15_tokens_for_duration,
     grok_tokens_for_duration,
     is_grok15_model,
@@ -2857,7 +2859,7 @@ async def _run_workspace_video_job(
     resume_task_id: str = "",
     provider_task_id_callback: Optional[Any] = None,
 ) -> bool:
-    if provider in {"seedance25", "wan3"} and supabase is not None:
+    if provider in {"seedance25", "wan3", "grok", "veo"} and supabase is not None:
         row = {}
         try:
             existing = (
@@ -2882,7 +2884,7 @@ async def _run_workspace_video_job(
             return True
         if not str(resume_task_id or "").strip():
             resume_task_id = str(row.get("task_id") or "").strip()
-    seedance25_task_id = str(resume_task_id or "").strip() if provider in {"seedance25", "wan3"} else ""
+    seedance25_task_id = str(resume_task_id or "").strip() if provider in {"seedance25", "wan3", "grok", "veo"} else ""
     try:
         provider_mode = normalize_grok_provider_mode(provider_mode or "normal")
         provider_video_url: Optional[str] = None
@@ -3033,6 +3035,8 @@ async def _run_workspace_video_job(
                     aspect_ratio=aspect_ratio,
                     image_bytes=start_frame if mode == "image_to_video" else None,
                     last_frame_bytes=last_frame if mode == "image_to_video" else None,
+                    on_task_id=_persist_seedance_kie_task_id,
+                    resume_task_id=resume_task_id,
                 )
             elif mode == "text_to_video":
                 provider_video_url = await run_veo_text_to_video(
@@ -3077,6 +3081,8 @@ async def _run_workspace_video_job(
                     duration=duration,
                     resolution=resolution,
                     aspect_ratio=aspect_ratio,
+                    on_task_id=_persist_seedance_kie_task_id,
+                    resume_task_id=resume_task_id,
                 )
             elif mode == "image_to_video":
                 if not (start_frame_url or start_frame):
@@ -3090,6 +3096,8 @@ async def _run_workspace_video_job(
                     resolution=resolution,
                     aspect_ratio=aspect_ratio,
                     provider_mode=provider_mode,
+                    on_task_id=_persist_seedance_kie_task_id,
+                    resume_task_id=resume_task_id,
                 )
             else:
                 provider_video_url = await run_grok_text_to_video(
@@ -3098,6 +3106,8 @@ async def _run_workspace_video_job(
                     resolution=resolution,
                     aspect_ratio=aspect_ratio,
                     provider_mode=provider_mode,
+                    on_task_id=_persist_seedance_kie_task_id,
+                    resume_task_id=resume_task_id,
                 )
 
         elif provider == "google":
