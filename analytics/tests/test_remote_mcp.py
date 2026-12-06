@@ -61,6 +61,15 @@ class RemoteTests(unittest.TestCase):
         with self.assertRaises(jwt.InvalidAlgorithmError):
             self.verifier.decode(token)
 
+    def test_empty_subject_is_rejected(self):
+        token = self.token(sub="")
+        self.assertIsNone(self.verifier.decode(token))
+
+    def test_oversized_token_is_rejected_before_jwks_lookup(self):
+        self.verifier.keys.get_signing_key_from_jwt.reset_mock()
+        self.assertIsNone(__import__("asyncio").run(self.verifier.verify_token("x" * 16385)))
+        self.verifier.keys.get_signing_key_from_jwt.assert_not_called()
+
     def test_scope(self):
         self.assertIsNone(self.verifier.decode(self.token(scope="other")))
 
