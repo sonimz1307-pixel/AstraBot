@@ -4,8 +4,24 @@ from unittest.mock import AsyncMock, patch
 import grok_video_replicate as grok
 
 
+class _FakeSession:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
+
 class GrokVideoTests(unittest.IsolatedAsyncioTestCase):
     photo_url = "https://storage.example/frame.jpg"
+
+    async def test_lost_create_response_is_pending_not_a_safe_failure(self):
+        with (
+            patch.object(grok.aiohttp, "ClientSession", return_value=_FakeSession()),
+            patch.object(grok, "_kie_request_json", new=AsyncMock(side_effect=TimeoutError("response lost"))),
+        ):
+            with self.assertRaises(grok.GrokTaskPendingError):
+                await grok.run_grok_text_to_video(prompt="Do not duplicate", duration=6)
 
     async def test_uploaded_frame_uses_only_url_for_both_models(self):
         cases = (
