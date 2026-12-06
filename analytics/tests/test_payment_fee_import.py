@@ -1,0 +1,78 @@
+import unittest
+from datetime import date
+from decimal import Decimal
+
+from analytics.payment_fee_import import parse_payment_fee_csv, summarize_payment_fees
+
+HEADER = "fee_id,payment_id,shop_account,amount,currency,charged_at,source_document"
+ROW = "fee-001,pay-001,main,0.35,RUB,2026-12-05T12:00:00Z,monthly-fees.csv"
+
+
+class PaymentFeeImportTests(unittest.TestCase):
+    def test_imports_fee_and_keeps_fx_pending_when_missing(self):
+        rows = parse_payment_fee_csv(HEADER + "\n" + ROW)
+        self.assertEqual(rows[0]["amount"], Decimal("0.35"))
+        self.assertEqual(rows[0]["payment_id"], "pay-001")
+        self.assertEqual(rows[0]["fx_status"], "pending")
+        self.assertIsNone(rows[0]["amount_rub"])
+
+    def test_converts_with_complete_rate_evidence(self):
+        csv_text = HEADER + ",rate_to_rub,rate_date,rate_source\n" + ROW + ",1,2026-12-05,processor fee statement"
+        row = parse_payment_fee_csv(csv_text)[0]
+        self.assertEqual(row["amount_rub"], Decimal("0.35"))
+        self.assertEqual(row["fx_status"], "converted")
+
+    def test_rejects_duplicate_fee_ids(self):
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            parse_payment_fee_csv(HEADER + "\n" + ROW + "\n" + ROW)
+
+    def test_rejects_partial_fx_evidence(self):
+        csv_text = HEADER + ",rate_to_rub,rate_date,rate_source\n" + ROW + ",1,,"
+        with self.assertRaisesRegex(ValueError, "Incomplete FX"):
+            parse_payment_fee_csv(csv_text)
+
+    def test_rejects_invalid_amount_currency_and_date(self):
+        for row in (
+            "fee-1,pay-1,main,-1,RUB,2026-12-05,statement.csv",
+            "fee-1,pay-1,main,NaN,RUB,2026-12-05,statement.csv",
+            "fee-1,pay-1,main,1,US,2026-12-05,statement.csv",
+            "fee-1,pay-1,main,1,RUB,not-a-date,statement.csv",
+        ):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                parse_payment_fee_csv(HEADER + "\n" + row)
+
+    def test_rejects_missing_payment_and_document_references(self):
+        for row in (
+            "fee-1,,main,1,RUB,2026-12-05,statement.csv",
+            "fee-1,pay-1,main,1,RUB,2026-12-05,",
+        ):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                parse_payment_fee_csv(HEADER + "\n" + row)
+
+    def test_summarizes_fees_by_shop(self):
+        csv_text = HEADER + ",rate_to_rub,rate_date,rate_source\n" + ROW + ",1,2026-12-05,statement\n" + "fee-002,pay-002,secondary,2.00,USD,2026-12-05,monthly.csv,90,2026-12-05,statement"
+        rows = parse_payment_fee_csv(csv_text)
+        summary = summarize_payment_fees(rows)
+        self.assertEqual(summary["total_rub"], Decimal("180.35"))
+        self.assertEqual(summary["fee_count"], 2)
+        self.assertEqual(len(summary["by_shop"]), 2)
+
+    def test_missing_fx_keeps_total_unknown(self):
+        rows = parse_payment_fee_csv(HEADER + "\n" + ROW)
+        summary = summarize_payment_fees(rows)
+        self.assertIsNone(summary["total_rub"])
+        self.assertEqual(summary["missing_fee_ids"], ["fee-001"])
+
+    def test_verified_empty_export_is_zero(self):
+        summary = summarize_payment_fees([])
+        self.assertEqual(summary["total_rub"], Decimal("0.00"))
+        self.assertEqual(summary["fee_count"], 0)
+
+    def test_rejects_duplicate_ids_in_summary(self):
+        rows = parse_payment_fee_csv(HEADER + "\n" + ROW)
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            summarize_payment_fees(rows + rows)
+
+
+if __name__ == "__main__":
+    unittest.main()
