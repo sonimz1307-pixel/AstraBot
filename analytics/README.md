@@ -119,3 +119,8 @@ Do not attribute the entire top-up or subscription receipt to the model that hap
 `analytics.provider_cost_import.reconcile_provider_costs` joins normalized provider invoice lines to independently supplied generation records and token-debit ledger records. A line is accepted only when the generation reference exists, provider and model agree, the generation status is successful, and the generation's stable charge reference resolves to a negative token-ledger debit. Duplicate source references, missing joins, failed/pending jobs, mismatched provider/model and non-debit ledger rows are reported or rejected rather than silently counted.
 
 The function is pure in-memory validation: it does not query KIE/Suno, read credentials, write to PostgreSQL/Supabase, or populate the admin dashboard. Each source must be supplied independently; a missing source remains unavailable, not an empty export. RUB totals remain unavailable if any accepted line lacks complete FX evidence or any cost line cannot be reconciled. The provider's actual task/job export and the platform's charge-reference export must be mapped and verified before using this boundary with real data.
+
+
+### Exact token-debit reason matching
+
+Provider-cost reconciliation requires each generation evidence record to name both its stable `charge_ref` and the exact expected `charge_reason`. The matched ledger row must have that same reason and a negative token delta. A refund row, an unrelated debit sharing a reference, or a row with a different billing reason is not accepted as the generation charge. Provider-specific source adapters must derive the expected reason from the actual billing path, not infer it from the display model name.
