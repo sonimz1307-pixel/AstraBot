@@ -404,3 +404,83 @@ class SunoApiWorkspaceMusicAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be separate"):
             self.call_adapter(ledger_connection=self.analytics)
         self.analytics.execute.assert_not_called()
+
+
+    def test_accepts_auto_charge_when_redis_confirms_sunoapi_backend(self):
+        result = self.call_adapter(meta={"backend": "auto"})
+        self.assertTrue(result["inserted"])
+        self.assertEqual(result["evidence"]["provider"], "sunoapi")
+
+    def test_rejects_mismatched_redis_backend_before_ledger_lookup(self):
+        with self.assertRaisesRegex(ValueError, "Redis task backend"):
+            self.call_adapter(provider_backend="piapi")
+        self.ledger.cursor.assert_not_called()
+        self.analytics.execute.assert_not_called()
+
+
+class PiApiWorkspaceMusicAdapterTests(unittest.TestCase):
+    def setUp(self):
+        from analytics.provider_evidence_pipeline import (
+            ingest_piapi_workspace_music_provider_generation_evidence,
+        )
+        self.ingest_piapi = ingest_piapi_workspace_music_provider_generation_evidence
+        self.ledger = MagicMock()
+        self.ledger_cursor = self.ledger.cursor.return_value.__enter__.return_value
+        self.analytics = MagicMock()
+        self.analytics.execute.return_value.fetchone.return_value = (True,)
+
+    def call_adapter(self, *, meta=None, **overrides):
+        ledger_meta = {
+            "ref_tag": "piapi-music-charge-tag",
+            "origin": "workspace_music",
+            "ai": "suno",
+            "backend": "auto",
+        }
+        if meta is not None:
+            ledger_meta.update(meta)
+        self.ledger_cursor.fetchall.return_value = [(
+            "persisted-piapi-music-uuid", "workspace_music", -2,
+            ledger_meta, "2026-12-06T09:00:00Z",
+        )]
+        args = {
+            "analytics_connection": self.analytics,
+            "ledger_connection": self.ledger,
+            "charge_ref_id": "piapi-music-charge-tag",
+            "internal_job_id": "music-job-piapi-123",
+            "provider_task_id": "piapi-task-456",
+            "model": "V5",
+            "observed_at": "2026-12-06T09:05:00Z",
+        }
+        args.update(overrides)
+        return self.ingest_piapi(**args)
+
+    def test_imports_piapi_task_from_auto_charge(self):
+        result = self.call_adapter()
+        self.assertTrue(result["inserted"])
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["evidence"]["provider"], "piapi")
+        self.assertEqual(result["evidence"]["provider_task_id"], "piapi-task-456")
+        self.assertEqual(result["evidence"]["internal_job_id"], "music-job-piapi-123")
+        self.assertEqual(result["evidence"]["charge_ref"], "persisted-piapi-music-uuid")
+
+    def test_rejects_wrong_redis_backend(self):
+        with self.assertRaisesRegex(ValueError, "Redis task backend"):
+            self.call_adapter(provider_backend="sunoapi")
+        self.ledger.cursor.assert_not_called()
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_wrong_ledger_backend_selection(self):
+        with self.assertRaisesRegex(ValueError, "backend selection"):
+            self.call_adapter(meta={"backend": "sunoapi"})
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_wrong_ai(self):
+        with self.assertRaisesRegex(ValueError, "AI metadata"):
+            self.call_adapter(meta={"ai": "udio"})
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_missing_task_id_before_ledger_lookup(self):
+        with self.assertRaisesRegex(ValueError, "provider_task_id"):
+            self.call_adapter(provider_task_id=" ")
+        self.ledger.cursor.assert_not_called()
+        self.analytics.execute.assert_not_called()
