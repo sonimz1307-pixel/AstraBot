@@ -703,8 +703,14 @@ async def _seedance25_worker_slot(slot: int) -> None:
                 try:
                     await set_reliable_job_state(
                         queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
-                        updates={"terminal": "review_required", "phase": "review_required",
-                                 "error_code": "provider_submission_unknown"},
+                        updates={
+                            "terminal": "review_required",
+                            "phase": "review_required",
+                            "error_code": "provider_submission_unknown",
+                            "charge_ref_id": str((job or {}).get("charge_ref_id") or ""),
+                            "user_id": int((job or {}).get("user_id") or 0),
+                            "chat_id": int((job or {}).get("chat_id") or 0),
+                        },
                         ttl_sec=30 * 24 * 3600,
                     )
                     await ack_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
