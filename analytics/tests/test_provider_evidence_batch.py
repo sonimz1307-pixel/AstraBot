@@ -1,7 +1,11 @@
 import unittest
+from unittest.mock import AsyncMock
 from unittest.mock import Mock
 
-from analytics.provider_evidence_batch import reconcile_provider_evidence_batch
+from analytics.provider_evidence_batch import (
+    async_reconcile_provider_evidence_batch,
+    reconcile_provider_evidence_batch,
+)
 
 
 class ProviderEvidenceBatchTests(unittest.TestCase):
@@ -67,3 +71,48 @@ class ProviderEvidenceBatchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AsyncProviderEvidenceBatchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_awaits_async_importer(self):
+        importer = AsyncMock(return_value={"persisted": True})
+        result = await async_reconcile_provider_evidence_batch(
+            [{"id": "async-1"}], importer
+        )
+        self.assertEqual(result["imported"], 1)
+        importer.assert_awaited_once()
+
+    async def test_retries_async_importer_only_for_transient_errors(self):
+        importer = AsyncMock(side_effect=[TimeoutError(), {"persisted": True}])
+        retry_callback = AsyncMock()
+        result = await async_reconcile_provider_evidence_batch(
+            [{"id": "async-2"}], importer, on_retry=retry_callback
+        )
+        self.assertEqual(result["results"][0]["attempts"], 2)
+        self.assertEqual(result["imported"], 1)
+        retry_callback.assert_awaited_once()
+
+    async def test_reports_async_retry_exhaustion(self):
+        importer = AsyncMock(side_effect=ConnectionError())
+        result = await async_reconcile_provider_evidence_batch(
+            [{"id": "async-3"}], importer, max_attempts=2
+        )
+        self.assertEqual(result["retry_exhausted"], 1)
+        self.assertEqual(result["results"][0]["attempts"], 2)
+
+    async def test_does_not_retry_permanent_async_error(self):
+        importer = AsyncMock(side_effect=ValueError("invalid"))
+        result = await async_reconcile_provider_evidence_batch(
+            [{"id": "async-4"}], importer
+        )
+        self.assertEqual(result["rejected"], 1)
+        importer.assert_awaited_once()
+
+    async def test_async_batch_remains_bounded(self):
+        importer = AsyncMock(return_value={"persisted": True})
+        result = await async_reconcile_provider_evidence_batch(
+            ({"id": str(i)} for i in range(8)), importer, max_items=2
+        )
+        self.assertEqual(result["processed"], 2)
+        self.assertTrue(result["truncated"])
+        self.assertEqual(importer.await_count, 2)
