@@ -136,3 +136,8 @@ The current source code was inspected before attempting any live adapter wiring:
 - SunoAPI callbacks contain `task_id` and signed user/chat context. The billing helpers `charge_suno_generation` / `refund_suno_generation` exist, but the inspected callback handler does not itself persist a task-to-charge mapping. Do not infer one from user ID, callback time, or model label.
 
 Live KIE/Kling/Suno adapters are therefore not yet connected to an authoritative persisted generation-to-ledger evidence source. The pure reconciliation function is a validation boundary only. The next safe implementation must add or identify a durable, read-only evidence source for each provider, preserving the original billing reference and exact charge reason. Any change to production billing, database schema, Supabase, provider credentials or deployment remains out of scope and requires separate approval.
+
+
+### Provider evidence normalization contract
+
+`analytics.provider_evidence.build_generation_evidence` defines the strict shape expected from a future provider adapter. It keeps three identifiers separate: provider `taskId/task_id` as `generation_ref`, AstraBot's internal `job_id`, and the original token-ledger `charge_ref_id` plus exact `charge_reason`. Missing or blank identity fields are rejected. The helper is pure normalization only: it does not fetch provider status, persist Redis/PostgreSQL records, or make an incomplete source authoritative. An adapter may call it only after reading the provider task result and original job/billing metadata from a durable source.
