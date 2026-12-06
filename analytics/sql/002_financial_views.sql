@@ -62,6 +62,7 @@ WITH charges AS (
  AND reason !~* '(refund|возврат|topup|payment|yookassa|stars|partner|payout|admin_|balance_merge|merge)'
 ), models AS (
  SELECT *, CASE
+ WHEN label ~ 'seedance25|seedance 2[._ ]?5' THEN 'Seedance 2.5'
  WHEN label ~ 'seedance' THEN 'Seedance'
  WHEN label ~ 'pixverse' THEN 'PixVerse'
  WHEN label ~ 'grok' THEN 'Grok Video'
