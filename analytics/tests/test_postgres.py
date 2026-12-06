@@ -623,22 +623,24 @@ class PostgresTests(unittest.TestCase):
                   charge_ref, reason, "2026-01-01T10:00:00Z"))
 
     def test_provider_evidence_is_inserted_and_status_events_are_append_only(self):
-        self._insert_provider_evidence()
+        task_id = f"task-{self._testMethodName}"
+        self._insert_provider_evidence(task_id=task_id)
         with self.connect() as c:
             c.execute("""
                 INSERT INTO nabex_analytics.provider_generation_status_events
                     (provider, provider_task_id, status, observed_at, source)
                 VALUES ('kie', %s, 'success', '2026-01-01T10:01:00Z', 'provider_callback')
-            """, (f"task-{self._testMethodName}",))
+            """, (task_id,))
             row = c.execute("""
                 SELECT e.provider, e.provider_task_id, e.internal_job_id,
                        e.charge_ref, e.charge_reason, s.status
                   FROM nabex_analytics.provider_generation_evidence e
                   JOIN nabex_analytics.provider_generation_status_events s
                     USING (provider, provider_task_id)
-            """).fetchone()
+                 WHERE e.provider = 'kie' AND e.provider_task_id = %s
+            """, (task_id,)).fetchone()
         self.assertEqual(row, (
-            "kie", f"task-{self._testMethodName}",
+            "kie", task_id,
             f"job-{self._testMethodName}", f"charge-{self._testMethodName}",
             "seedance25_video", "success",
         ))
