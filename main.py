@@ -13746,7 +13746,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 "_set_mode": _set_mode,
                 "_now": _now,
                 "sb_clear_user_state": sb_clear_user_state,
-                "queue_name": WORKSPACE_MEDIA_QUEUE_NAME,
+                "queue_name": os.getenv("KLING3_TURBO_QUEUE_NAME", "kling3_turbo"),
             },
         )
         if handled:
