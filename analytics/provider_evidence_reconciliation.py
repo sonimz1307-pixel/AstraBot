@@ -7,6 +7,7 @@ connection creation, or production-worker wiring.
 import json
 import os
 
+from analytics.provider_evidence_batch import async_reconcile_provider_evidence_batch
 from analytics.provider_evidence_pipeline import (
     ingest_kling3_kie_provider_generation_evidence,
     ingest_kling3_turbo_provider_generation_evidence,
@@ -197,4 +198,47 @@ async def ingest_provider_snapshot_from_redis(
         redis_state=redis_state,
         model=model,
         observed_at=observed_at,
+    )
+
+
+async def ingest_provider_snapshots_batch_from_redis(
+    analytics_connection,
+    ledger_connection,
+    redis_connection,
+    snapshots,
+    *,
+    max_items=100,
+    max_attempts=3,
+):
+    """Run bounded read-only Redis collection and evidence ingestion.
+
+    Each snapshot must explicitly contain route, queue_name, job, observed_at,
+    and optionally model. All clients/connections are injected by the caller.
+    This function does not discover jobs, scan queues, schedule itself, or
+    create/close connections. Only transient transport errors are retried.
+    """
+    async def ingest_one(snapshot):
+        if not isinstance(snapshot, dict):
+            raise ValueError("Provider batch snapshot must be an object")
+        required = ("route", "queue_name", "job", "observed_at")
+        missing = [key for key in required if key not in snapshot]
+        if missing:
+            raise ValueError("Provider batch snapshot is missing required fields")
+        return await ingest_provider_snapshot_from_redis(
+            analytics_connection,
+            ledger_connection,
+            redis_connection,
+            route=snapshot["route"],
+            queue_name=snapshot["queue_name"],
+            job=snapshot["job"],
+            model=snapshot.get("model"),
+            observed_at=snapshot["observed_at"],
+        )
+
+    return await async_reconcile_provider_evidence_batch(
+        snapshots,
+        ingest_one,
+        max_items=max_items,
+        max_attempts=max_attempts,
+        retryable_exceptions=(TimeoutError, ConnectionError),
     )
