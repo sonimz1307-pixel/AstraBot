@@ -32,6 +32,9 @@ try {
   });
   await desktop.goto("http://127.0.0.1:4173/admin_analytics.html");
   await desktop.waitForFunction(() => document.querySelector("#status")?.textContent.includes("7 из 7"));
+  if (await desktop.locator("#net-profit").textContent() !== "Нет данных") throw new Error("Unverified net profit must remain unavailable");
+  if (await desktop.locator("#profit-margin").textContent() !== "Нет данных") throw new Error("Unverified profit margin must remain unavailable");
+  if ((await desktop.locator("[data-status=\"evidence-required\"]").count()) < 3) throw new Error("Financial evidence-required states are not visible");
   const desktopDetails = await desktop.locator("#details").innerText();
   if (!desktopDetails.includes("Сверка платежей") || !desktopDetails.includes("Возвраты токенов") || !desktopDetails.includes("Сохранённые доказательства заданий")) {
     throw new Error("Payment reconciliation or token refund details did not render");
@@ -73,6 +76,7 @@ try {
   });
   await mobile.goto("http://127.0.0.1:4173/admin_analytics.html");
   await mobile.waitForFunction(() => document.querySelector("#details")?.textContent.includes("task_count"));
+  if (await mobile.locator("#net-profit").textContent() !== "Нет данных" || await mobile.locator("#profit-margin").textContent() !== "Нет данных") throw new Error("Mobile view must not imply unverified profitability");
   const mobileDetails = await mobile.locator("#details").innerText();
   if (!mobileDetails.includes("Сверка платежей") || !mobileDetails.includes("Возвраты токенов") || !mobileDetails.includes("Сохранённые доказательства заданий")) {
     throw new Error("Mobile payment reconciliation or token refund details did not render");
