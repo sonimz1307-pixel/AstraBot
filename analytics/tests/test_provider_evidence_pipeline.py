@@ -221,3 +221,107 @@ class Seedance25RedisAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be separate"):
             self.ingest(ledger_connection=self.analytics)
         self.analytics.execute.assert_not_called()
+
+
+class KlingRedisAdapterTests(unittest.TestCase):
+    def setUp(self):
+        from analytics.provider_evidence_pipeline import (
+            ingest_kling3_kie_provider_generation_evidence,
+            ingest_kling3_turbo_provider_generation_evidence,
+        )
+        self.ingest_kling3 = ingest_kling3_kie_provider_generation_evidence
+        self.ingest_turbo = ingest_kling3_turbo_provider_generation_evidence
+        self.ledger = MagicMock()
+        self.ledger_cursor = self.ledger.cursor.return_value.__enter__.return_value
+        self.analytics = MagicMock()
+        self.analytics.execute.return_value.fetchone.return_value = (True,)
+
+    def call(self, adapter, reason, meta, model):
+        self.ledger_cursor.fetchall.return_value = [(
+            "persisted-kling-uuid", reason, -50,
+            {"ref_tag": "kling-charge-tag", **meta},
+            "2026-12-06T09:00:00Z",
+        )]
+        return adapter(
+            self.analytics,
+            self.ledger,
+            charge_ref_id="kling-charge-tag",
+            internal_job_id="redis-job-123",
+            provider_task_id="kie-task-456",
+            model=model,
+            observed_at="2026-12-06T09:05:00Z",
+        )
+
+    def test_imports_kling3_kie_redis_mapping_as_unknown(self):
+        result = self.call(
+            self.ingest_kling3,
+            "kling3_kie_create",
+            {"provider": "kie", "model": "Kling 3.0 - New"},
+            "Kling 3.0 - New",
+        )
+        self.assertTrue(result["inserted"])
+        self.assertEqual(result["evidence"]["provider_task_id"], "kie-task-456")
+        self.assertEqual(result["evidence"]["internal_job_id"], "redis-job-123")
+        self.assertEqual(result["evidence"]["charge_ref"], "persisted-kling-uuid")
+        self.assertEqual(result["status"], "unknown")
+
+    def test_imports_kling3_turbo_redis_mapping_as_unknown(self):
+        result = self.call(
+            self.ingest_turbo,
+            "kling3_turbo_create",
+            {"provider_model": "kling-3.0-turbo", "model": "Kling 3.0 Turbo"},
+            "Kling 3.0 Turbo",
+        )
+        self.assertTrue(result["inserted"])
+        self.assertEqual(result["evidence"]["provider_task_id"], "kie-task-456")
+        self.assertEqual(result["status"], "unknown")
+
+    def test_rejects_wrong_charge_reason_before_analytics_write(self):
+        self.ledger_cursor.fetchall.return_value = [(
+            "persisted-kling-uuid", "other_reason", -50,
+            {"ref_tag": "kling-charge-tag", "provider": "kie", "model": "Kling 3.0 - New"},
+            "2026-12-06T09:00:00Z",
+        )]
+        with self.assertRaisesRegex(ValueError, "reason does not match"):
+            self.ingest_kling3(
+                self.analytics, self.ledger,
+                charge_ref_id="kling-charge-tag",
+                internal_job_id="redis-job-123",
+                provider_task_id="kie-task-456",
+                model="Kling 3.0 - New",
+                observed_at="2026-12-06T09:05:00Z",
+            )
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_model_mismatch_before_analytics_write(self):
+        with self.assertRaisesRegex(ValueError, "model does not match"):
+            self.call(
+                self.ingest_turbo,
+                "kling3_turbo_create",
+                {"provider_model": "kling-3.0-turbo", "model": "Kling 3.0 Turbo"},
+                "Kling 3.0",
+            )
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_wrong_kie_provider_identity(self):
+        with self.assertRaisesRegex(ValueError, "provider/model metadata"):
+            self.call(
+                self.ingest_kling3,
+                "kling3_kie_create",
+                {"provider": "another-provider", "model": "Kling 3.0 - New"},
+                "Kling 3.0 - New",
+            )
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_missing_redis_task_id_before_ledger_lookup(self):
+        with self.assertRaisesRegex(ValueError, "provider_task_id"):
+            self.ingest_turbo(
+                self.analytics, self.ledger,
+                charge_ref_id="kling-charge-tag",
+                internal_job_id="redis-job-123",
+                provider_task_id=" ",
+                model="Kling 3.0 Turbo",
+                observed_at="2026-12-06T09:05:00Z",
+            )
+        self.ledger.cursor.assert_not_called()
+        self.analytics.execute.assert_not_called()
