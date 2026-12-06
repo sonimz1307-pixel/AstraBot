@@ -382,3 +382,10 @@ caller must supply a read-only ledger connection and a separate analytics
 ingestion connection. It is not imported by or wired into production workers;
 it is an explicit reconciliation boundary, with tests for both provider
 routes and rejected/incomplete Redis states.
+
+
+### Aggregate provider evidence dashboard metric
+
+Migration `sql/007_provider_evidence_aggregate.sql` exposes the append-only provider task journal through a separate aggregate-only view. It reports counts by Moscow day, provider, model and latest observed status. Task IDs, internal job IDs and charge references are not selected or exposed. A missing status observation is shown as `unknown`, never as success.
+
+The metric is available to the read-only analytics API as `provider_evidence`. The dedicated analytics reader must receive SELECT on `nabex_analytics.daily_provider_evidence` only after the staging migration and privilege audit. It must not receive SELECT on either underlying evidence table. This is an evidence-coverage metric, not a provider-cost invoice or a profitability calculation.
