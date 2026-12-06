@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import grok_video_replicate as grok
 
@@ -47,3 +47,13 @@ class GrokVideoTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(grok.GrokVideoError):
                 await grok.run_grok15_image_to_video(user_id=1, prompt="Pan", image_bytes=b"GIF89a")
             create.assert_not_awaited()
+
+    async def test_callback_and_resume_task_id_are_forwarded(self):
+        callback = AsyncMock()
+        with patch.object(grok, "_run_grok_kie") as create:
+            await grok.run_grok15_image_to_video(
+                user_id=1, prompt="Move", image_url=self.photo_url,
+                on_task_id=callback, resume_task_id="existing-task",
+            )
+        self.assertIs(create.await_args.kwargs["on_task_id"], callback)
+        self.assertEqual(create.await_args.kwargs["resume_task_id"], "existing-task")
