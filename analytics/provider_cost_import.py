@@ -190,10 +190,14 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
             raise ValueError("Each charge entry needs a ref_id")
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("Each charge entry needs a reason")
+        if isinstance(delta, bool):
+            raise ValueError("Each charge entry needs an integer delta_tokens")
         try:
             delta = int(delta)
         except (ValueError, TypeError):
             raise ValueError("Each charge entry needs an integer delta_tokens") from None
+        if str(delta) != str(charge.get("delta_tokens")).strip():
+            raise ValueError("Each charge entry needs an integer delta_tokens")
         ref_id = ref_id.strip()
         if ref_id in charges:
             raise ValueError("Duplicate charge ref_id in charge evidence")
