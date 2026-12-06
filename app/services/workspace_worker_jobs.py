@@ -1109,11 +1109,12 @@ async def process_tg_grok_video_job(job: Dict[str, Any], on_provider_task_id: Op
     async def _persist_task_id(task_id: str) -> None:
         nonlocal known_task_id
         task = str(task_id or "").strip()
-        if not task or on_provider_task_id is None:
-            raise RuntimeError("Grok reliable worker requires a valid taskId persistence callback")
-        result = on_provider_task_id(task)
-        if hasattr(result, "__await__"):
-            await result
+        if not task:
+            raise RuntimeError("KIE Grok returned an empty taskId")
+        if on_provider_task_id is not None:
+            result = on_provider_task_id(task)
+            if hasattr(result, "__await__"):
+                await result
         known_task_id = task
 
     async def _refund_once(stage: str, error: BaseException) -> None:
