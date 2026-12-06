@@ -146,3 +146,16 @@ Live KIE/Kling/Suno adapters are therefore not yet connected to an authoritative
 ### Append-only provider evidence persistence boundary
 
 `analytics.provider_evidence_store.persist_generation_evidence` writes to the staging tables only through a caller-supplied database connection; it never opens a connection or selects credentials itself. The caller must use a dedicated ingestion role on an isolated analytics staging database and own the transaction. Exact replays are idempotent, while reuse of a provider task ID or token charge reference with different metadata raises `EvidenceConflictError`. Status observations are appended with an idempotency key. The module is not wired into AstraBot workers, the production billing path, or the read-only MCP service. PostgreSQL integration tests exercise replay and conflicting charge-reference rejection.
+
+
+### Follow-up audit: active Seedance KIE callback is not durable evidence
+
+A direct import/call-path check on `feature/nabex-analytics` found an important distinction that must be preserved before building a live adapter:
+
+- `worker_gen.py` imports the active `run_seedance_kie_* ` functions from `seedance_kie.py`, not the separate `seedance_25_kie.py` module.
+- In the active worker path, `_remember_seedance_kie_task_id` only assigns a worker-local variable. It does not write the task ID to Redis, PostgreSQL, or a durable analytics table.
+- The active `seedance_kie.py` helper `_notify_task_id` catches callback exceptions, logs them, and continues. It therefore does not guarantee durable task-ID persistence.
+- The separate `seedance_25_kie.py` helper retries its callback until it succeeds, but the inspected active `worker_gen.py` does not import that module. Its stronger callback contract must not be assumed to apply to the active worker.
+- The active worker's failure refund path uses `add_tokens(..., reason="seedance_video_refund", meta={...})` without passing the original charge `ref_id`. That makes a deterministic generation-to-original-charge join unavailable from that refund call alone.
+
+This means a KIE task ID observed in the worker is not currently a durable, authoritative analytics source. Do not mark Seedance KIE generations as reconciled or use them in actual per-generation provider-cost/profit calculations until the active path stores a stable task-to-job-to-original-charge mapping and the refund path retains the original charge reference. Implementing that write in the live worker or changing token billing/refunds would cross into the protected production billing path and remains out of scope without separate approval.
