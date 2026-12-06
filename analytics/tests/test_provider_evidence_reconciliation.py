@@ -1,0 +1,104 @@
+import unittest
+from unittest.mock import patch
+
+from analytics.provider_evidence_reconciliation import ingest_provider_snapshot
+
+
+class ProviderEvidenceReconciliationTests(unittest.TestCase):
+    def setUp(self):
+        self.analytics = object()
+        self.ledger = object()
+        self.job = {
+            "job_id": "job-123",
+            "charge_ref_id": "charge-456",
+            "payload": {"ai": "suno"},
+        }
+        self.state = {
+            "task_id": "task-789",
+            "phase": "provider_running",
+            "backend": "sunoapi",
+            "model": "suno-v5",
+        }
+
+    def call_route(self, route, **kwargs):
+        return ingest_provider_snapshot(
+            self.analytics,
+            self.ledger,
+            route=route,
+            job=kwargs.pop("job", self.job),
+            redis_state=kwargs.pop("redis_state", self.state),
+            model=kwargs.pop("model", "model-x"),
+            observed_at="2026-12-06T12:00:00Z",
+            **kwargs,
+        )
+
+    @patch("analytics.provider_evidence_reconciliation.ingest_seedance25_provider_generation_evidence")
+    def test_seedance_dispatches_only_explicit_durable_identifiers(self, adapter):
+        adapter.return_value = {"inserted": True}
+        result = self.call_route("seedance25")
+        self.assertTrue(result["inserted"])
+        adapter.assert_called_once_with(
+            self.analytics, self.ledger,
+            charge_ref_id="charge-456",
+            internal_job_id="job-123",
+            provider_task_id="task-789",
+            model="model-x",
+            observed_at="2026-12-06T12:00:00Z",
+        )
+
+    @patch("analytics.provider_evidence_reconciliation.ingest_kling3_kie_provider_generation_evidence")
+    def test_kling_kie_route_is_allowlisted(self, adapter):
+        self.call_route("kling3_kie")
+        adapter.assert_called_once()
+
+    @patch("analytics.provider_evidence_reconciliation.ingest_kling3_turbo_provider_generation_evidence")
+    def test_kling_turbo_route_is_allowlisted(self, adapter):
+        self.call_route("kling3_turbo")
+        adapter.assert_called_once()
+
+    @patch("analytics.provider_evidence_reconciliation.ingest_workspace_music_redis_state")
+    def test_music_dispatch_preserves_backend_from_redis_snapshot(self, adapter):
+        self.call_route("workspace_music")
+        adapter.assert_called_once_with(
+            self.analytics, self.ledger,
+            job=self.job,
+            redis_state=self.state,
+            model="model-x",
+            observed_at="2026-12-06T12:00:00Z",
+        )
+
+    @patch("analytics.provider_evidence_reconciliation.ingest_wan3_provider_generation_evidence")
+    def test_wan3_uses_ledger_mapping_without_inventing_redis_task_state(self, adapter):
+        self.call_route("wan3", redis_state=None)
+        adapter.assert_called_once_with(
+            self.analytics, self.ledger, "charge-456",
+            observed_at="2026-12-06T12:00:00Z",
+            source="wan3_ledger_task_mapping",
+        )
+
+    def test_unknown_route_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Unsupported"):
+            self.call_route("arbitrary-provider")
+
+    def test_missing_job_identifiers_are_rejected_before_adapter(self):
+        with self.assertRaisesRegex(ValueError, "job_id and charge_ref_id"):
+            self.call_route("seedance25", job={"job_id": "job-only"})
+
+    def test_missing_or_unconfirmed_redis_task_is_rejected(self):
+        for state in (None, {}, {"task_id": "task-789", "phase": "provider_submission_started"}):
+            with self.subTest(state=state):
+                with self.assertRaises(ValueError):
+                    self.call_route("seedance25", redis_state=state)
+
+    def test_missing_model_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "model evidence"):
+            self.call_route("seedance25", model="", redis_state={"task_id": "t", "phase": "provider_running"})
+
+    def test_missing_observation_timestamp_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "observed_at"):
+            ingest_provider_snapshot(
+                self.analytics, self.ledger, route="seedance25",
+                job=self.job, redis_state=self.state, observed_at=" ",
+            )
+
+
