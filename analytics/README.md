@@ -141,3 +141,8 @@ Live KIE/Kling/Suno adapters are therefore not yet connected to an authoritative
 ### Provider evidence normalization contract
 
 `analytics.provider_evidence.build_generation_evidence(provider_task, submission)` accepts two independent records: the provider's persisted task result and AstraBot's original submission/billing metadata. It keeps three identifiers separate: the provider task ID as `generation_ref`, AstraBot's internal `job_id`, and the original token-ledger `charge_ref_id` plus exact `charge_reason`. It rejects missing fields and provider/model disagreement between the records. The helper is pure normalization only: it does not fetch provider status, persist Redis/PostgreSQL records, or make an incomplete source authoritative. An adapter may call it only after reading both records from a durable source.
+
+
+### Append-only provider evidence persistence boundary
+
+`analytics.provider_evidence_store.persist_generation_evidence` writes to the staging tables only through a caller-supplied database connection; it never opens a connection or selects credentials itself. The caller must use a dedicated ingestion role on an isolated analytics staging database and own the transaction. Exact replays are idempotent, while reuse of a provider task ID or token charge reference with different metadata raises `EvidenceConflictError`. Status observations are appended with an idempotency key. The module is not wired into AstraBot workers, the production billing path, or the read-only MCP service. PostgreSQL integration tests exercise replay and conflicting charge-reference rejection.
