@@ -1,7 +1,8 @@
+import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
-from analytics.provider_evidence_reconciliation import ingest_provider_snapshot
+from analytics.provider_evidence_reconciliation import (\n    ingest_provider_snapshot,\n    ingest_provider_snapshot_from_redis,\n)
 
 
 class ProviderEvidenceReconciliationTests(unittest.TestCase):
@@ -84,6 +85,46 @@ class ProviderEvidenceReconciliationTests(unittest.TestCase):
             observed_at="2026-12-06T12:00:00Z",
             source="wan3_ledger_task_mapping",
         )
+
+    def test_async_redis_collector_uses_one_exact_get_and_dispatches(self):
+        redis = AsyncMock()
+        redis.get.return_value = json.dumps(self.state).encode("utf-8")
+        with patch(
+            "analytics.provider_evidence_reconciliation.ingest_provider_snapshot",
+            return_value={"inserted": True},
+        ) as dispatcher:
+            result = __import__("asyncio").run(
+                ingest_provider_snapshot_from_redis(
+                    self.analytics, self.ledger, redis,
+                    route="seedance25", queue_name="seedance25",
+                    job=self.job, model="model-x",
+                    observed_at="2026-12-06T12:00:00Z",
+                )
+            )
+        self.assertTrue(result["inserted"])
+        redis.get.assert_awaited_once()
+        redis.set.assert_not_called()
+        redis.delete.assert_not_called()
+        dispatcher.assert_called_once()
+
+    def test_async_redis_collector_rejects_missing_state_without_dispatch(self):
+        redis = AsyncMock()
+        redis.get.return_value = None
+        with patch(
+            "analytics.provider_evidence_reconciliation.ingest_provider_snapshot"
+        ) as dispatcher:
+            with self.assertRaisesRegex(ValueError, "No reliable Redis state"):
+                __import__("asyncio").run(
+                    ingest_provider_snapshot_from_redis(
+                        self.analytics, self.ledger, redis,
+                        route="seedance25", queue_name="seedance25",
+                        job=self.job, model="model-x",
+                        observed_at="2026-12-06T12:00:00Z",
+                    )
+                )
+        dispatcher.assert_not_called()
+        redis.set.assert_not_called()
+        redis.delete.assert_not_called()
 
     def test_unknown_route_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unsupported"):
