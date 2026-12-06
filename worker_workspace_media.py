@@ -458,6 +458,14 @@ async def _wan3_worker_slot(slot: int) -> None:
             job_id = str(job.get("job_id") or "").strip()
             state = await get_reliable_job_state(queue_name=WAN3_QUEUE_NAME, job_id=job_id) if job_id else {}
             terminal = str((state or {}).get("terminal") or "").strip().lower()
+            if terminal == "manual_review":
+                # Keep the durable state and enqueue marker: this job had an
+                # ambiguous provider submission with no recoverable taskId.
+                # ACK only the stream entry so no worker can submit it again.
+                print(f"[workspace_media] wan3 quarantined for manual review job={job_id}", flush=True)
+                await ack_reliable_job(queue_name=WAN3_QUEUE_NAME, job=job)
+                job = None
+                continue
             if terminal in {"completed", "failed"}:
                 print(f"[workspace_media] wan3 skip terminal replay job={job_id} terminal={terminal}", flush=True)
                 acked = await ack_reliable_job(queue_name=WAN3_QUEUE_NAME, job=job)
@@ -471,6 +479,24 @@ async def _wan3_worker_slot(slot: int) -> None:
                 continue
 
             resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+            phase = str((state or {}).get("phase") or "").strip().lower()
+            if not resume_task_id and phase == "provider_submission_started":
+                # The prior worker may have lost the KIE createTask response.
+                # Without taskId it is unsafe to retry or refund automatically.
+                await set_reliable_job_state(
+                    queue_name=WAN3_QUEUE_NAME,
+                    job_id=job_id,
+                    updates={
+                        "terminal": "manual_review",
+                        "phase": "manual_review",
+                        "manual_review_reason": "provider_submission_outcome_unknown_without_task_id",
+                    },
+                    ttl_sec=30 * 24 * 3600,
+                )
+                print(f"[workspace_media] wan3 submission outcome unknown; quarantined job={job_id}", flush=True)
+                await ack_reliable_job(queue_name=WAN3_QUEUE_NAME, job=job)
+                job = None
+                continue
             charge_ref_id = str(job.get("charge_ref_id") or "").strip()
             if not resume_task_id and charge_ref_id:
                 resume_task_id = await asyncio.to_thread(_wan3_load_task_id_from_ledger, charge_ref_id)
@@ -492,6 +518,20 @@ async def _wan3_worker_slot(slot: int) -> None:
 
             async def _persist_task_id(task_id: str) -> None:
                 await _wan3_persist_task_id_reliably(job=job, task_id=task_id)
+
+            if not resume_task_id and job_id:
+                # Persist the submission boundary BEFORE calling KIE. If this
+                # worker dies or loses the createTask response, the next lease
+                # holder quarantines the job instead of issuing another charge.
+                await set_reliable_job_state(
+                    queue_name=WAN3_QUEUE_NAME,
+                    job_id=job_id,
+                    updates={
+                        "phase": "provider_submission_started",
+                        "charge_ref_id": charge_ref_id,
+                    },
+                    ttl_sec=30 * 24 * 3600,
+                )
 
             async def _run_job() -> bool:
                 async with wan3_sem:
