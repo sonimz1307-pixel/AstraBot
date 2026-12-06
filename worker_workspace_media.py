@@ -593,10 +593,10 @@ async def _wan3_worker_slot(slot: int) -> None:
                         "terminal": "completed" if ok else "failed",
                         "phase": "completed" if ok else "failed",
                     },
+                    ttl_sec=30 * 24 * 3600,
                 )
             acked = await ack_reliable_job(queue_name=WAN3_QUEUE_NAME, job=job)
-            if acked and job_id:
-                await delete_reliable_job_state(queue_name=WAN3_QUEUE_NAME, job_id=job_id)
+            # Keep terminal reliable state for analytics reconciliation (30-day TTL).
                 try:
                     await wan3_release_enqueue_marker(queue_name=WAN3_QUEUE_NAME, job_id=job_id)
                 except Exception:
@@ -753,10 +753,10 @@ async def _seedance25_worker_slot(slot: int) -> None:
                     updates={"task_id": str(job.get("resume_task_id") or resume_task_id or ""),
                              "terminal": "completed" if ok else "failed",
                              "phase": "completed" if ok else "failed"},
+                    ttl_sec=30 * 24 * 3600,
                 )
             acked = await ack_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
-            if acked and job_id:
-                await delete_reliable_job_state(queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id)
+            # Keep terminal reliable state for analytics reconciliation (30-day TTL).
             print(f"[workspace_media] seedance25 {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
             job = None
         except asyncio.CancelledError:
@@ -939,10 +939,10 @@ async def _kling3_kie_worker_slot(slot: int) -> None:
                         "terminal": "completed" if ok else "failed",
                         "phase": "completed" if ok else "failed",
                     },
+                    ttl_sec=30 * 24 * 3600,
                 )
             acked = await ack_reliable_job(queue_name=KLING3_KIE_QUEUE_NAME, job=job)
-            if acked and job_id:
-                await delete_reliable_job_state(queue_name=KLING3_KIE_QUEUE_NAME, job_id=job_id)
+            # Keep terminal reliable state for analytics reconciliation (30-day TTL).
             print(f"[workspace_media] kling3_kie {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
             job = None
         except asyncio.CancelledError:
@@ -1150,10 +1150,10 @@ async def _workspace_music_worker_slot(slot: int) -> None:
                         "terminal": "completed" if ok else "failed",
                         "phase": "completed" if ok else "failed",
                     },
+                    ttl_sec=30 * 24 * 3600,
                 )
             acked = await ack_reliable_job(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job=job)
-            if acked and job_id:
-                await delete_reliable_job_state(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job_id=job_id)
+            # Keep terminal reliable state for analytics reconciliation (30-day TTL).
             print(f"[workspace_media] music {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
             job = None
         except asyncio.CancelledError:
@@ -1349,10 +1349,10 @@ async def _kling3_turbo_worker_slot(slot: int) -> None:
                         "terminal": "completed" if ok else "failed",
                         "phase": "completed" if ok else "failed",
                     },
+                    ttl_sec=30 * 24 * 3600,
                 )
             acked = await ack_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job)
-            if acked and job_id:
-                await delete_reliable_job_state(queue_name=KLING3_TURBO_QUEUE_NAME, job_id=job_id)
+            # Keep terminal reliable state for analytics reconciliation (30-day TTL).
             print(f"[workspace_media] kling3_turbo {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
             job = None
         except asyncio.CancelledError:
