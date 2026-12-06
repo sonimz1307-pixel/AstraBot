@@ -626,6 +626,26 @@ class PostgresTests(unittest.TestCase):
             """, (document, document)).fetchone()
         self.assertEqual(counts, (1, 1))
         with self.connect() as c:
+            changed_entry = {**entry, "amount": "1.26"}
+            with self.assertRaises(FinancialImportConflictError):
+                persist_financial_import(
+                    c, source_kind="provider_cost", source_document=document,
+                    raw_content=raw, entries=[changed_entry],
+                )
+        with self.connect() as c:
+            fee_document = f"payment-fee-{suffix}.csv"
+            fee_raw = f"fee-document:{suffix}"
+            fee_entry = {
+                "fee_id": f"fee-{suffix}", "payment_id": f"payment-{suffix}",
+                "shop_account": "main", "amount": "0.35", "currency": "RUB",
+                "source_document": fee_document,
+            }
+            fee_result = persist_financial_import(
+                c, source_kind="payment_fee", source_document=fee_document,
+                raw_content=fee_raw, entries=[fee_entry],
+            )
+        self.assertEqual(fee_result["inserted_count"], 1)
+        with self.connect() as c:
             with self.assertRaises(FinancialImportConflictError):
                 persist_financial_import(
                     c, source_kind="provider_cost", source_document=document,
@@ -634,9 +654,10 @@ class PostgresTests(unittest.TestCase):
         with self.connect() as c:
             c.execute("SET ROLE analytics_financial_ingest")
             c.commit()
-            with c.transaction():
-                with self.assertRaises(psycopg.errors.InsufficientPrivilege):
-                    c.execute("SELECT * FROM nabex_analytics.financial_import_entries")
-            with c.transaction():
-                with self.assertRaises(psycopg.errors.InsufficientPrivilege):
-                    c.execute("DELETE FROM nabex_analytics.financial_import_entries")
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                c.execute("SELECT * FROM nabex_analytics.financial_import_entries")
+        with self.connect() as c:
+            c.execute("SET ROLE analytics_financial_ingest")
+            c.commit()
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                c.execute("DELETE FROM nabex_analytics.financial_import_entries")
