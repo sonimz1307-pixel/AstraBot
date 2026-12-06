@@ -31,6 +31,7 @@ _RESERVED_QUEUE_ENVS: Tuple[Tuple[str, str], ...] = (
     ("KLING3_KIE_QUEUE_NAME", "kling3_kie"),
     ("KLING3_TURBO_QUEUE_NAME", "kling3_turbo"),
     ("GROK_RELIABLE_QUEUE_NAME", "grok_reliable"),
+    ("VEO31_FAST_RELAX_QUEUE_NAME", "veo31_fast_relax"),
     ("WORKSPACE_MEDIA_QUEUE_NAME", "workspace_media"),
     ("WORKSPACE_MUSIC_QUEUE_NAME", "workspace_music"),
     ("WORKSPACE_GROK15_QUEUE_NAME", "workspace_grok15"),
