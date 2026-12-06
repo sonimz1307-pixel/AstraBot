@@ -67,3 +67,12 @@ Rules:
 - The parser keeps provider/model/generation linkage so a later reconciliation can detect unallocated or unmatched costs.
 
 This is an import boundary, not a live vendor integration or persisted cost ledger. Actual KIE/Suno exports must be mapped to this normalized format only after their official report fields and billing semantics are verified. Persistent storage, vendor API polling, and any Supabase schema changes remain separate work requiring explicit approval.
+
+
+## Payment processor fee evidence import (read-only prototype)
+
+`analytics.payment_fee_import.parse_payment_fee_csv` accepts normalized fee exports with stable fee ID, payment ID, shop account, amount, currency, charge date and source-document reference. Optional FX evidence is accepted only as a complete rate/date/source triple.
+
+`summarize_payment_fees` deduplicates fee IDs and reports totals by shop account. If any fee lacks complete FX evidence, the overall total and affected shop total remain unavailable rather than treating an incomplete subtotal as final.
+
+This is an in-memory import boundary only. It does not call YooKassa, infer fees from published tariffs, read credentials, persist records, or modify payment/token balances. The actual provider report format and meaning of each fee field must be confirmed against an official statement before mapping a real export.
