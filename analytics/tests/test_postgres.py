@@ -51,6 +51,7 @@ class PostgresTests(unittest.TestCase):
                         25.00, 100.00, 'RUB', '2026-01-01T10:00:00Z')
             """)
             c.execute("CREATE ROLE analytics_test_reader NOLOGIN; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_test_reader; GRANT SELECT ON ALL TABLES IN SCHEMA nabex_analytics TO analytics_test_reader; REVOKE ALL ON nabex_analytics.provider_generation_evidence, nabex_analytics.provider_generation_status_events FROM analytics_test_reader")
+            c.execute("CREATE ROLE analytics_ledger_reader NOLOGIN; GRANT SELECT (ref_id, reason, delta_tokens, meta, created_at) ON public.bot_balance_ledger TO analytics_ledger_reader")
     def reader(self):
         c = self.connect()
         c.execute("SET ROLE analytics_test_reader")
@@ -377,6 +378,42 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(evidence["ref_id"], persisted_ref)
         self.assertEqual(evidence["reason"], "seedance25_video")
         self.assertEqual(evidence["delta_tokens"], -7)
+
+    def test_ledger_lookup_uses_column_scoped_read_only_role(self):
+        import psycopg
+        from analytics.ledger_lookup import fetch_persisted_ledger_evidence
+        from uuid import uuid5, NAMESPACE_URL
+        suffix = self._testMethodName
+        persisted_ref = str(uuid5(NAMESPACE_URL, suffix))
+        source_ref = f"charge-{suffix}"
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id)
+                VALUES (%s, '2026-01-03T10:00:00Z', -7, 'seedance25_video',
+                        %s::jsonb, %s)
+            """, (
+                1000 + abs(hash(suffix)) % 100000,
+                json.dumps({"ref_tag": source_ref}),
+                persisted_ref,
+            ))
+        with self.connect() as c:
+            c.execute("SET ROLE analytics_ledger_reader")
+            c.commit()
+            evidence = fetch_persisted_ledger_evidence(
+                c, source_ref, "seedance25_video"
+            )
+        self.assertEqual(evidence["ref_id"], persisted_ref)
+        self.assertEqual(evidence["delta_tokens"], -7)
+
+        with self.connect() as c:
+            c.execute("SET ROLE analytics_ledger_reader")
+            c.commit()
+            with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                c.execute(
+                    "UPDATE public.bot_balance_ledger SET reason = 'tampered' WHERE ref_id = %s",
+                    (persisted_ref,),
+                )
 
     def test_raw_access_denied(self):
         import psycopg
