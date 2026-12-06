@@ -117,6 +117,16 @@ class Payments(unittest.IsolatedAsyncioTestCase):
                                           authenticated_user=True, payment_account="tbank")
             self.db.table.assert_not_called()
 
+    def test_invalid_init_reports_field_and_host_without_private_data(self):
+        response = proof(TerminalKey="private-terminal", PaymentURL="https://checkout.example/private-link?token=private")
+        with self.assertLogs(bank.log, level="WARNING") as messages:
+            bank.log_invalid_init(response, ORDER, response["PaymentURL"])
+        message = messages.output[0]
+        self.assertIn("'TerminalKey': 'mismatch'", message)
+        self.assertIn("host=checkout.example", message)
+        for value in ("private", ORDER["terminal_key"], ORDER["bank_payment_id"], ORDER["id"]):
+            self.assertNotIn(value, message)
+
     async def test_confirmed_requires_matching_live_state(self):
         body = proof()
         body["Token"] = bank.signature(body, "fake-secret")

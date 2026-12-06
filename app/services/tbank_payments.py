@@ -129,6 +129,24 @@ def payment_page(url):
         return False
 
 
+def log_invalid_init(data, order, url):
+    # Log field comparisons and the hostname only. The checkout path is a private payment link.
+    try:
+        host = urlsplit(url).hostname if isinstance(url, str) else None
+    except ValueError:
+        host = None
+    safe_host = host if host and re.fullmatch(r"[a-z0-9.-]{1,253}", host) else "unavailable"
+    expected = {"OrderId": bank_order_id(order), "TerminalKey": order["terminal_key"],
+                "Amount": order["amount_kopecks"]}
+    checks = {name: ("missing" if name not in data else "match" if str(data[name]) == str(value) else "mismatch")
+              for name, value in expected.items()}
+    log.warning("T-Bank Init response validation: checks=%s terminal_type=%s payment_id_valid=%s "
+                "currency_valid=%s payment_url_valid=%s host=%s",
+                checks, type(data.get("TerminalKey")).__name__,
+                bool(re.fullmatch(r"[0-9]{1,20}", order["bank_payment_id"])),
+                str(data.get("Currency", 643)) in {"643", "RUB"}, payment_page(url), safe_host)
+
+
 def matches_order(data, order):
     amount = str(data.get("Amount", ""))
     if not re.fullmatch(r"[0-9]{1,20}", amount):
@@ -173,6 +191,7 @@ async def create_payment(*, amount_rub, description, user_id, tokens, customer_e
     url = data.get("PaymentURL") or ""
     if (not re.fullmatch(r"[0-9]{1,20}", order["bank_payment_id"]) or not matches_order(data, order)
             or not payment_page(url)):
+        log_invalid_init(data, order, url)
         raise RuntimeError("Некорректный ответ Т-Банка при создании платежа.")
     # No payable URL is exposed before the exact sale is durable.
     await asyncio.to_thread(lambda: supabase.table(TABLE).insert(order).execute())
