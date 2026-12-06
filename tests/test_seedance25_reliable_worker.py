@@ -47,14 +47,15 @@ class Seedance25ReliableWorkerTests(unittest.TestCase):
         heartbeat = _function(self.worker, "_seedance25_lease_heartbeat")
         self.assertIn("touch_reliable_job", _called_names(heartbeat))
 
-    def test_task_id_is_persisted_to_both_ledger_and_redis_before_polling(self):
+    def test_task_id_is_persisted_to_redis_before_polling(self):
         persist = _function(self.worker, "_seedance25_persist_task_id_reliably")
         calls = _called_names(persist)
         persist_names = {
             item.id for item in ast.walk(persist) if isinstance(item, ast.Name)
         }
-        self.assertIn("_seedance25_persist_task_id_to_ledger", persist_names)
+        self.assertNotIn("_seedance25_persist_task_id_to_ledger", persist_names)
         self.assertIn("set_reliable_job_state", calls)
+        self.assertIn("get_reliable_job_state", calls)
         processor = _function(self.jobs, "process_tg_seedance25_video_job")
         self.assertIn("wait_seedance25_task", _called_names(processor))
         processor_names = {
