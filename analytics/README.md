@@ -332,3 +332,17 @@ database. The adapters never write to Redis, Supabase, or the billing ledger.
 A Redis task ID alone does not prove a terminal provider result, so imported
 status remains `unknown`. These are explicit ingestion functions and are not
 wired into production workers.
+
+
+### SunoAPI workspace music Redis-to-ledger adapter
+
+`ingest_sunoapi_workspace_music_provider_generation_evidence` joins a
+caller-supplied SunoAPI task ID and reliable-queue job ID to the original
+`workspace_music` debit. It requires the exact charge reason and verifies
+the existing ledger metadata identifies `origin=workspace_music`,
+`ai=suno`, and `backend=sunoapi`. The current billing metadata does not
+contain the selected Suno model or queue job ID, so those remain explicitly
+caller-supplied evidence rather than ledger-verified fields. A recovered task
+ID does not prove a terminal provider result; status remains `unknown`.
+The adapter writes only to the isolated analytics store and is not connected
+to production workers. It performs no Redis, Supabase, or billing writes.
