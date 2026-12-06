@@ -52,7 +52,7 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertIn("Оценочные расходы провайдеров по моделям", html)
         self.assertIn("Оценка расходов провайдеров, USD</div>", html)
         self.assertNotIn("Расходы по провайдерам</div>", html)
-        self.assertIn("без искусственного распределения выручки", html)
+        self.assertIn("Списания токенов и оценочные расходы показаны раздельно", html)
 
     def test_model_profitability_is_not_presented_without_complete_evidence(self):
         html = Path("admin_analytics.html").read_text(encoding="utf-8")
