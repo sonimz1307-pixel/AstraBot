@@ -57,6 +57,8 @@ from gemini_omni_video import (
 )
 from veo31_fast_relax_kie import (
     Veo31FastRelaxError,
+    Veo31FastRelaxPendingError,
+    Veo31FastRelaxTaskFailedError,
     normalize_veo31_fast_relax_aspect_ratio,
     normalize_veo31_fast_relax_duration,
     normalize_veo31_fast_relax_resolution,
@@ -790,9 +792,14 @@ async def process_tg_seedance25_video_job(
 
 
 
-async def process_tg_veo_relax_video_job(job: Dict[str, Any]) -> None:
+async def process_tg_veo_relax_video_job(
+    job: Dict[str, Any],
+    on_provider_task_id: Optional[Callable[[str], Any]] = None,
+) -> bool:
+    """Process Telegram Veo with taskId recovery and charge-verified refunds."""
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
+    job_id = str(job.get("job_id") or "").strip()
     mode_raw = str(job.get("mode") or "text_to_video").strip().lower()
     mode = "image_to_video" if mode_raw in {"image", "image_to_video", "i2v", "image2video"} else "text_to_video"
     prompt = str(job.get("prompt") or "")
@@ -800,16 +807,48 @@ async def process_tg_veo_relax_video_job(job: Dict[str, Any]) -> None:
     resolution = normalize_veo31_fast_relax_resolution(job.get("resolution") or "1080p")
     aspect_ratio = normalize_veo31_fast_relax_aspect_ratio(job.get("aspect_ratio") or "16:9")
     charge_tokens = int(job.get("charge_tokens") or 0)
-    charge_ref_id = str(job.get("charge_ref_id") or "")
-    refund_reason = str(job.get("refund_reason") or "veo31_fast_relax_video_refund")
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    refund_reason = str(job.get("refund_reason") or "veo31_fast_relax_video_refund").strip()
+    known_task_id = str(job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+    if not chat_id or not user_id or not job_id:
+        raise RuntimeError("tg_veo_relax_video_run job missing chat_id/user_id/job_id")
+    if refund_reason != "veo31_fast_relax_video_refund":
+        raise RuntimeError("Veo job has an invalid refund reason")
+    if charge_tokens <= 0 or not charge_ref_id:
+        raise RuntimeError("Veo job missing original charge details")
 
-    if not chat_id or not user_id:
-        raise RuntimeError("tg_veo_relax_video_run job missing chat_id/user_id")
+    async def _persist_task_id(task_id: str) -> None:
+        nonlocal known_task_id
+        task = str(task_id or "").strip()
+        if not task:
+            raise RuntimeError("KIE Veo returned an empty taskId")
+        if on_provider_task_id is None:
+            raise RuntimeError("Veo reliable worker has no taskId persistence callback")
+        result = on_provider_task_id(task)
+        if hasattr(result, "__await__"):
+            await result
+        known_task_id = task
 
+    async def _refund_once(stage: str, error: BaseException) -> None:
+        original_exists = await asyncio.to_thread(
+            ledger_ref_exists, reason="veo31_fast_relax_video", ref_id=charge_ref_id
+        )
+        if not original_exists:
+            raise RuntimeError("Veo refund cannot verify original charge")
+        already_refunded = await asyncio.to_thread(
+            ledger_ref_exists, reason=refund_reason, ref_id=charge_ref_id
+        )
+        if already_refunded:
+            return
+        await asyncio.to_thread(
+            add_tokens, user_id, charge_tokens, reason=refund_reason, ref_id=charge_ref_id,
+            meta={"origin": "tg_veo31_fast_relax_video", "stage": stage, "error": str(error)[:300]},
+        )
+
+    frame_urls = []
+    start_url = str(job.get("start_frame_url") or "").strip()
+    last_url = str(job.get("last_frame_url") or "").strip()
     try:
-        frame_urls = []
-        start_url = str(job.get("start_frame_url") or "").strip()
-        last_url = str(job.get("last_frame_url") or "").strip()
         if mode == "image_to_video":
             if not start_url:
                 raise Veo31FastRelaxError("Для Veo 3.1 Fast Relax Image → Video нужен первый кадр")
@@ -817,36 +856,30 @@ async def process_tg_veo_relax_video_job(job: Dict[str, Any]) -> None:
             if last_url:
                 frame_urls.append(last_url)
         video_url = await run_veo31_fast_relax(
-            user_id=user_id,
-            prompt=prompt,
-            mode=mode,
-            duration=duration,
-            resolution=resolution,
-            aspect_ratio=aspect_ratio,
-            image_urls=frame_urls,
+            user_id=user_id, prompt=prompt, mode=mode, duration=duration,
+            resolution=resolution, aspect_ratio=aspect_ratio, image_urls=frame_urls,
+            on_task_id=_persist_task_id, resume_task_id=known_task_id,
         )
         if not video_url:
-            raise Veo31FastRelaxError("Veo 3.1 Fast Relax did not return video url")
+            raise Veo31FastRelaxPendingError("Veo task has no video URL yet")
         await _tg_send_video_url(chat_id, video_url, caption="✅ Veo 3.1 Fast Relax готов")
-    except Exception as e:
-        if charge_tokens > 0:
-            try:
-                add_tokens(
-                    int(user_id),
-                    int(charge_tokens),
-                    reason=refund_reason,
-                    ref_id=charge_ref_id or None,
-                    meta={"origin": "tg_veo31_fast_relax_video", "error": str(e)[:300]},
-                )
-            except TypeError:
-                add_tokens(int(user_id), int(charge_tokens), reason=refund_reason)
-            except Exception:
-                pass
-        try:
-            await _tg_send_message(chat_id, f"❌ Ошибка Veo 3.1 Fast Relax: {e}")
-        except Exception:
-            pass
-
+        return True
+    except Veo31FastRelaxPendingError:
+        raise
+    except Veo31FastRelaxTaskFailedError as exc:
+        await _refund_once("provider_terminal_fail", exc)
+        await _tg_send_message(chat_id, f"❌ Ошибка Veo 3.1 Fast Relax: {exc}")
+        return False
+    except Veo31FastRelaxError as exc:
+        if known_task_id:
+            raise Veo31FastRelaxPendingError(f"Veo task requires recovery without refund: {exc}") from exc
+        await _refund_once("provider_rejected_or_invalid", exc)
+        await _tg_send_message(chat_id, f"❌ Ошибка Veo 3.1 Fast Relax: {exc}")
+        return False
+    except Exception as exc:
+        if known_task_id:
+            raise Veo31FastRelaxPendingError(f"Veo task requires retry without refund: {exc}") from exc
+        raise
 
 async def process_tg_kling3_kie_video_job(
     job: Dict[str, Any],
