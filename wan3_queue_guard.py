@@ -30,6 +30,7 @@ _RESERVED_QUEUE_ENVS: Tuple[Tuple[str, str], ...] = (
     ("SEEDANCE25_QUEUE_NAME", "seedance25"),
     ("KLING3_KIE_QUEUE_NAME", "kling3_kie"),
     ("WORKSPACE_MEDIA_QUEUE_NAME", "workspace_media"),
+    ("WORKSPACE_MUSIC_QUEUE_NAME", "workspace_music"),
     ("WORKSPACE_GROK15_QUEUE_NAME", "workspace_grok15"),
     ("WORKSPACE_VEO_RELAX_QUEUE_NAME", "workspace_veo_relax"),
     ("WORKSPACE_IMAGE_QUEUE_NAME", "workspace_image"),
