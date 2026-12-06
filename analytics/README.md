@@ -262,3 +262,16 @@ Workspace music generation now has a dedicated reliable queue, `WORKSPACE_MUSIC_
 **Infrastructure and data boundary:** all three reliable queues (Seedance 2.5, Kling 3.0 - New, workspace music) run inside the existing `worker_workspace_media.py` process. No Render service, deployment, Supabase migration, new Supabase object, or live provider generation was created during this work. The code updates existing workspace generation records only when the application is running; no production data was changed by these development steps.
 
 **Verification:** `tests/test_kling3_kie_reliable_worker.py` covers the Telegram queue consumer, Redis task-ID recovery, terminal refund checks and unknown submission behavior. `tests/test_workspace_music_reliable.py` covers SunoAPI task resume, pending-task retry, unknown submission handling, and Redis persistence of task ID plus backend. The full CI run is the final authority for the latest branch head; passing focused tests alone does not mean the worker has been deployed.
+
+
+### Kling 3.0 Turbo Telegram reliable worker — implementation status (2026-12-06)
+
+The Telegram Kling 3.0 Turbo path had refunded tokens for any exception, including failures after a KIE task may already have been accepted. It also used the ordinary media list queue without task-ID recovery. The feature branch now:
+
+- Enqueues Telegram Turbo jobs into a dedicated Redis reliable stream, `KLING3_TURBO_QUEUE_NAME` (default `kling3_turbo`), consumed inside the existing media Worker. Legacy list-queue entries are forwarded into the reliable stream.
+- Uses a stable UUID charge reference and checks the original charge plus any prior refund before issuing a credit.
+- Persists and verifies the KIE `taskId` in Redis before polling, resumes that same task after recovery, and uses lease heartbeat, stale-job recovery, ACK and shutdown requeue.
+- Treats ambiguous createTask transport/HTTP 5xx/unreadable-response outcomes as `review_required`, without blind replay or automatic refund.
+- Treats known-task polling timeouts/errors as retryable; only an explicit terminal provider failure enters the refund path.
+
+Coverage is in `tests/test_kling3_turbo_reliable_worker.py`, including task-ID recovery, Redis persistence, unknown submission, pending task, and verified terminal refund. This remains feature-branch code only; no deployment or live generation was performed.
