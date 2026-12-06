@@ -277,7 +277,7 @@ class PostgresTests(unittest.TestCase):
             )
         with self.connect() as c:
             replay = persist_generation_evidence(
-                c, task, submission, observed_at="2026-01-01T10:00:00Z",
+                c, task, submission, ledger_row=ledger_row, observed_at="2026-01-01T10:00:00Z",
                 source="provider_callback",
             )
             counts = c.execute("""
@@ -307,7 +307,7 @@ class PostgresTests(unittest.TestCase):
         }
         with self.connect() as c:
             persist_generation_evidence(
-                c, task, submission, observed_at="2026-01-01T10:00:00Z",
+                c, task, submission, ledger_row=ledger_row, observed_at="2026-01-01T10:00:00Z",
                 source="provider_callback",
             )
         conflicting_task = {**task, "provider_task_id": f"provider-other-{suffix}"}
