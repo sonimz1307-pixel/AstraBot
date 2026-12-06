@@ -760,6 +760,10 @@ async def _seedance25_worker_slot(slot: int) -> None:
         except Exception as exc:
             if heartbeat:
                 heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
             if handler_task and not handler_task.done():
                 handler_task.cancel()
             print(f"[workspace_media/seedance25] retryable job={job.get('job_id') if job else None}: {exc}", flush=True)
