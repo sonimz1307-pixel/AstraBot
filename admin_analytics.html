@@ -30,6 +30,17 @@
 <article class="card table-wrap"><div class="metric-label">События списания по моделям</div><table><thead><tr><th>Модель</th><th>События</th><th>Списано токенов</th></tr></thead><tbody id="model-usage"><tr><td colspan="3">Нет данных</td></tr></tbody></table></article>
 <article class="card table-wrap"><div class="metric-label">Расходы провайдеров по моделям</div><table><thead><tr><th>Модель / группа</th><th>Записей с оценкой</th><th>Оценка, USD</th></tr></thead><tbody id="model-costs"><tr><td colspan="3">Нет данных</td></tr></tbody></table></article>
 </section>
+<div class="section"><h3>Рентабельность моделей</h3><span>Только при полной связи финансовых источников</span></div>
+<section class="card" id="model-profitability" data-status="evidence-required" aria-live="polite">
+  <div class="metric-label">Статус расчёта</div>
+  <div class="metric-value">Пока нет подтверждённых данных</div>
+  <p class="metric-note">Расчётная логика готова, но её нельзя считать фактической рентабельностью до подключения подтверждённой выручки по модели, фактической себестоимости и атрибутированных комиссий.</p>
+  <div class="table-wrap"><table><thead><tr><th>Необходимый источник</th><th>Требование</th><th>Статус</th></tr></thead><tbody>
+    <tr><td>Выручка модели</td><td>Связь платежа, начисления и генерации</td><td><span class="tag">Требует интеграции</span></td></tr>
+    <tr><td>Себестоимость</td><td>Подтверждённая запись провайдера с generation_ref</td><td><span class="tag">Импорт подготовлен</span></td></tr>
+    <tr><td>Комиссии</td><td>Подтверждённая комиссия, привязанная к модели</td><td><span class="tag">Требует атрибуции</span></td></tr>
+  </tbody></table></div>
+</section>
 <div class="section"><h3>Детализация</h3><span>Исходные агрегаты API</span></div>
 <section class="card table-wrap"><table><thead><tr><th>Показатель</th><th>Значение</th><th>Источник / статус</th></tr></thead><tbody id="details"><tr><td colspan="3">Ожидание данных…</td></tr></tbody></table></section>
 <p class="foot">Суммы не подменяются оценками. Если источник недоступен или значение не подтверждено, интерфейс показывает «Нет данных». Доступ осуществляется через защищённую административную сессию.</p>
