@@ -1,11 +1,16 @@
 import ast
+import os
 import pathlib
 import unittest
+from uuid import uuid4
 from unittest.mock import AsyncMock, patch
+
+os.environ.setdefault("REDIS_URL", os.environ.get("NABEX_TEST_REDIS_URL", "redis://127.0.0.1:6379/15"))
 
 import wan3_kie as kie
 from app.services import workspace_worker_jobs as jobs
 import worker_workspace_media as worker
+from queue_redis import delete_reliable_job_state, get_reliable_job_state
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -90,6 +95,32 @@ class Wan3ReliableWorkerStructureTests(unittest.TestCase):
         worker_source = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
         self.assertIn('WAN3_QUEUE_NAME = (os.getenv("WAN3_QUEUE_NAME", "wan3")', worker_source)
         self.assertIn("assert_wan3_queue_isolated(WAN3_QUEUE_NAME)", worker_source)
+
+
+class Wan3RedisPersistenceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_task_id_is_read_back_from_redis_before_provider_polling(self):
+        queue_name = f"wan3_test_{uuid4().hex}"
+        job_id = f"wan3_job_{uuid4().hex}"
+        task_id = f"wan3_task_{uuid4().hex}"
+        job = {
+            "job_id": job_id,
+            "charge_ref_id": f"charge_{uuid4().hex}",
+        }
+        try:
+            with (
+                patch.object(worker, "WAN3_QUEUE_NAME", queue_name),
+                patch.object(worker, "_wan3_persist_task_id_to_ledger", return_value=True),
+                patch.object(worker, "wan3_release_enqueue_marker", new=AsyncMock()) as release_marker,
+            ):
+                await worker._wan3_persist_task_id_reliably(job=job, task_id=task_id)
+                state = await get_reliable_job_state(queue_name=queue_name, job_id=job_id)
+            self.assertEqual(state.get("task_id"), task_id)
+            self.assertEqual(state.get("phase"), "provider_running")
+            self.assertEqual(job.get("resume_task_id"), task_id)
+            self.assertEqual(job.get("provider_task_id"), task_id)
+            release_marker.assert_awaited_once_with(queue_name=queue_name, job_id=job_id)
+        finally:
+            await delete_reliable_job_state(queue_name=queue_name, job_id=job_id)
 
 
 class Wan3CreateTaskSafetyTests(unittest.IsolatedAsyncioTestCase):
