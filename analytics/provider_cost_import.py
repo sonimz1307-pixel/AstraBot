@@ -122,3 +122,156 @@ def parse_provider_cost_csv(content):
                 raise ValueError(f"Incomplete FX evidence at CSV line {line_number}")
         rows.append(record)
     return rows
+
+
+def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
+    """Match provider invoice lines to successful jobs and token charge refs.
+
+    All inputs are normalized, independently sourced records. No API calls or
+    database writes occur here. A cost line is matched only when its generation
+    exists, provider/model agree, the job is successful, and its stable charge
+    reference points to a negative token-ledger entry. Missing source sets are
+    reported as unavailable; they are never treated as empty/zero.
+    """
+    sources = {
+        "cost_entries": cost_entries,
+        "generation_entries": generation_entries,
+        "charge_entries": charge_entries,
+    }
+    missing_sources = [name for name, value in sources.items() if value is None]
+    for name, value in sources.items():
+        if value is not None and not isinstance(value, (list, tuple)):
+            raise ValueError(f"{name} must be a list or tuple")
+
+    if missing_sources:
+        return {
+            "is_reconciled": False,
+            "missing_sources": missing_sources,
+            "cost_count": 0 if cost_entries is None else len(cost_entries),
+            "matched_count": 0,
+            "unmatched_entry_ids": [],
+            "issues": [],
+            "total_rub": None,
+            "by_model": [],
+        }
+
+    generations = {}
+    for job in generation_entries:
+        if not isinstance(job, dict):
+            raise ValueError("Each generation entry must be a mapping")
+        generation_ref = job.get("generation_ref")
+        if not isinstance(generation_ref, str) or not generation_ref.strip():
+            raise ValueError("Each generation needs a generation_ref")
+        generation_ref = generation_ref.strip()
+        if generation_ref in generations:
+            raise ValueError("Duplicate generation_ref in generation evidence")
+        provider = job.get("provider")
+        model = job.get("model")
+        status = job.get("status")
+        charge_ref = job.get("charge_ref")
+        if not all(isinstance(value, str) and value.strip()
+                   for value in (provider, model, status, charge_ref)):
+            raise ValueError("Generation evidence requires provider, model, status and charge_ref")
+        generations[generation_ref] = {
+            "provider": provider.strip().lower(),
+            "model": model.strip().casefold(),
+            "status": status.strip().lower(),
+            "charge_ref": charge_ref.strip(),
+        }
+
+    charges = {}
+    for charge in charge_entries:
+        if not isinstance(charge, dict):
+            raise ValueError("Each charge entry must be a mapping")
+        ref_id = charge.get("ref_id")
+        reason = charge.get("reason")
+        delta = charge.get("delta_tokens")
+        if not isinstance(ref_id, str) or not ref_id.strip():
+            raise ValueError("Each charge entry needs a ref_id")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("Each charge entry needs a reason")
+        try:
+            delta = int(delta)
+        except (ValueError, TypeError):
+            raise ValueError("Each charge entry needs an integer delta_tokens") from None
+        ref_id = ref_id.strip()
+        if ref_id in charges:
+            raise ValueError("Duplicate charge ref_id in charge evidence")
+        charges[ref_id] = {"reason": reason.strip(), "delta_tokens": delta}
+
+    seen_cost_ids = set()
+    unmatched, issues, matched = [], [], []
+    by_model = {}
+    total_rub = Decimal("0.00")
+    has_unknown_fx = False
+
+    for cost in cost_entries:
+        if not isinstance(cost, dict):
+            raise ValueError("Each provider cost entry must be a mapping")
+        entry_id = cost.get("entry_id")
+        generation_ref = cost.get("generation_ref")
+        provider = cost.get("provider")
+        model = cost.get("model")
+        if not all(isinstance(value, str) and value.strip()
+                   for value in (entry_id, generation_ref, provider, model)):
+            raise ValueError("Provider cost entry requires ID, generation_ref, provider and model")
+        entry_id = entry_id.strip()
+        generation_ref = generation_ref.strip()
+        if entry_id in seen_cost_ids:
+            raise ValueError("Duplicate provider cost entry_id")
+        seen_cost_ids.add(entry_id)
+
+        job = generations.get(generation_ref)
+        problem = None
+        if job is None:
+            problem = "generation_not_found"
+        elif job["status"] not in {"success", "succeeded", "completed", "done"}:
+            problem = "generation_not_successful"
+        elif job["provider"] != provider.strip().lower():
+            problem = "provider_mismatch"
+        elif job["model"] != model.strip().casefold():
+            problem = "model_mismatch"
+        else:
+            charge = charges.get(job["charge_ref"])
+            if charge is None:
+                problem = "charge_not_found"
+            elif charge["delta_tokens"] >= 0:
+                problem = "charge_is_not_a_debit"
+
+        if problem:
+            unmatched.append(entry_id)
+            issues.append({"entry_id": entry_id, "generation_ref": generation_ref,
+                           "reason": problem})
+            continue
+
+        amount_rub = cost.get("amount_rub")
+        if amount_rub is None:
+            has_unknown_fx = True
+        else:
+            amount_rub = _amount(str(amount_rub))
+            total_rub += amount_rub
+        group = by_model.setdefault(model.strip(), {
+            "model": model.strip(), "matched_count": 0,
+            "unknown_fx_count": 0, "total_rub": Decimal("0.00"),
+        })
+        group["matched_count"] += 1
+        if amount_rub is None:
+            group["unknown_fx_count"] += 1
+        else:
+            group["total_rub"] += amount_rub
+        matched.append(entry_id)
+
+    return {
+        "is_reconciled": not unmatched and not has_unknown_fx,
+        "missing_sources": [],
+        "cost_count": len(cost_entries),
+        "matched_count": len(matched),
+        "matched_entry_ids": matched,
+        "unmatched_entry_ids": unmatched,
+        "issues": issues,
+        "total_rub": None if unmatched or has_unknown_fx else total_rub,
+        "by_model": [
+            {**row, "total_rub": None if row["unknown_fx_count"] else row["total_rub"]}
+            for row in sorted(by_model.values(), key=lambda item: item["model"].casefold())
+        ],
+    }
