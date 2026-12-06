@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import MagicMock
 
 from analytics.ledger_lookup import fetch_persisted_ledger_evidence
 
@@ -12,7 +12,7 @@ class ReadOnlyLedgerLookupTests(unittest.TestCase):
             -12,
             {"ref_tag": "charge-123"},
         )
-        self.connection = Mock()
+        self.connection = MagicMock()
         self.cursor = self.connection.cursor.return_value.__enter__.return_value
         self.cursor.fetchall.return_value = [self.row]
 
