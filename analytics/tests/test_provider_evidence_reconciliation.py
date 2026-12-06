@@ -105,7 +105,9 @@ class ProviderEvidenceReconciliationTests(unittest.TestCase):
                 )
             )
         self.assertTrue(result["inserted"])
-        redis.get.assert_awaited_once()
+        redis.get.assert_awaited_once_with(
+            "astrabot:jobstate:seedance25:job-123"
+        )
         redis.set.assert_not_called()
         redis.delete.assert_not_called()
         dispatcher.assert_called_once()
