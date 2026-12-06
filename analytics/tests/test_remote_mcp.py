@@ -21,7 +21,7 @@ class RemoteTests(unittest.TestCase):
         self.verifier.keys.get_signing_key_from_jwt.return_value = SimpleNamespace(key=self.key.public_key())
 
     def token(self, **changes):
-        claims = dict(iss=ISSUER, aud=RESOURCE, sub="test-user",
+        claims = dict(iss=ISSUER, aud=RESOURCE, sub="test-user", client_id="nabex-test-client",
                       exp=int(time.time())+300, scope="analytics:read")
         claims.update(changes)
         return jwt.encode(claims, self.key, algorithm="RS256")
