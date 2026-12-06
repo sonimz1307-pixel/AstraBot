@@ -73,6 +73,27 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(row["ledger_entries"], 4)
         self.assertEqual(row["recorded_rub"], Decimal("100"))
         self.assertEqual(row["unknown_amount_entries"], 1)
+    def test_duplicate_payment_with_missing_source_amount_is_unresolved(self):
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id)
+                VALUES
+                    (20, '2026-01-01 12:08Z', 5, 'yookassa_topup',
+                     '{"payment_id":"p3","amount_rub":40}', NULL),
+                    (21, '2026-01-01 12:09Z', 5, 'yookassa_topup',
+                     '{"payment_id":"p3"}', NULL)
+            """)
+        reconciliation = self.metric("payment_reconciliation")
+        self.assertEqual(reconciliation["duplicate_rows"], 3)
+        self.assertEqual(reconciliation["conflicting_amount_keys"], 1)
+        self.assertEqual(reconciliation["unresolved_amount_keys"], 2)
+        self.assertEqual(reconciliation["deduplicated_recorded_rub"], 100)
+        revenue = self.metric("revenue")
+        self.assertEqual(revenue["ledger_entries"], 5)
+        self.assertEqual(revenue["recorded_rub"], 100)
+        self.assertEqual(revenue["unknown_amount_entries"], 2)
+
     def test_refunds(self):
         self.assertEqual(self.metric("token_refunds")["refunded_tokens"],7)  # baseline 2 + explicit 5-token refund fixture
     def test_cash_refunds(self):
