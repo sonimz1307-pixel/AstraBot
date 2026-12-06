@@ -32,6 +32,14 @@ class Veo31FastRelaxError(RuntimeError):
     pass
 
 
+class Veo31FastRelaxPendingError(Veo31FastRelaxError):
+    """KIE accepted or may have accepted a task; preserve charge and resume."""
+
+
+class Veo31FastRelaxTaskFailedError(Veo31FastRelaxError):
+    """KIE explicitly reported terminal failure; a refund is safe."""
+
+
 def normalize_veo31_fast_relax_duration(value: Any = None) -> int:
     return VEO31_FAST_RELAX_DURATION
 
@@ -184,9 +192,9 @@ async def _poll_task(session: aiohttp.ClientSession, task_id: str) -> str:
                 raise Veo31FastRelaxError(f"Veo 3.1 Fast Relax task succeeded but result URL missing: {data}")
             return video_url
         if success_flag in {"2", "3"} or state in {"fail", "failed", "error", "canceled", "cancelled"}:
-            raise Veo31FastRelaxError(f"Veo 3.1 Fast Relax task failed: {_task_detail(data)}")
+            raise Veo31FastRelaxTaskFailedError(f"Veo 3.1 Fast Relax task failed: {_task_detail(data)}")
         if time.monotonic() - start_ts > KIE_VEO31_RELAX_MAX_WAIT_SECONDS:
-            raise Veo31FastRelaxError(f"Veo 3.1 Fast Relax timed out. Last state: {last_state or 'unknown'}")
+            raise Veo31FastRelaxPendingError(f"Veo 3.1 Fast Relax timed out. Last state: {last_state or 'unknown'}")
         await asyncio.sleep(KIE_VEO31_RELAX_POLL_SECONDS)
 
 
@@ -223,6 +231,8 @@ async def run_veo31_fast_relax(
     image_bytes: Optional[bytes] = None,
     last_frame_bytes: Optional[bytes] = None,
     image_urls: Optional[Sequence[str]] = None,
+    on_task_id: Optional[Any] = None,
+    resume_task_id: str = "",
 ) -> str:
     prompt_text = str(prompt or "").strip()
     if not prompt_text:
@@ -271,11 +281,30 @@ async def run_veo31_fast_relax(
 
     timeout = aiohttp.ClientTimeout(total=None, sock_connect=60, sock_read=180)
     async with aiohttp.ClientSession(timeout=timeout) as session:
-        created = await _kie_request_json(session, "POST", "/api/v1/veo/generate", payload=body)
-        task_id = _extract_task_id(created)
+        task_id = str(resume_task_id or "").strip()
         if not task_id:
-            raise Veo31FastRelaxError(f"Veo 3.1 Fast Relax create response missing taskId: {created}")
-        video_url = await _poll_task(session, task_id)
+            try:
+                created = await _kie_request_json(session, "POST", "/api/v1/veo/generate", payload=body)
+            except Exception as exc:
+                raise Veo31FastRelaxPendingError(f"Veo create outcome is unknown: {exc}") from exc
+            task_id = _extract_task_id(created)
+            if not task_id:
+                raise Veo31FastRelaxPendingError(f"Veo create response did not confirm taskId: {created}")
+            if on_task_id is not None:
+                try:
+                    result = on_task_id(task_id)
+                    if hasattr(result, "__await__"):
+                        await result
+                except Exception as exc:
+                    raise Veo31FastRelaxPendingError(f"Veo taskId persistence failed for {task_id}: {exc}") from exc
+        try:
+            video_url = await _poll_task(session, task_id)
+        except Veo31FastRelaxTaskFailedError:
+            raise
+        except Veo31FastRelaxPendingError:
+            raise
+        except Exception as exc:
+            raise Veo31FastRelaxPendingError(f"Veo task {task_id} needs status recovery: {exc}") from exc
         if normalized_resolution == "1080p":
             video_url = await _get_1080p_video(session, task_id, video_url)
         return video_url
