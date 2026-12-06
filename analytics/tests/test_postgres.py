@@ -1,6 +1,7 @@
 import os
 import unittest
 from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
 from analytics.mcp_server import query
 
 @unittest.skipUnless(os.getenv("NABEX_TEST_DSN"), "Requires disposable CI database")
@@ -267,7 +268,7 @@ class PostgresTests(unittest.TestCase):
             "charge_reason": "seedance25_video",
         }
         ledger_row = {
-            "ref_id": "8a9d8b5e-3c72-4a2e-8c4a-9c2a6d8d1b11",
+            "ref_id": str(uuid5(NAMESPACE_URL, suffix)),
             "meta": {"ref_tag": f"charge-{suffix}"},
         }
         with self.connect() as c:
