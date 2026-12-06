@@ -87,7 +87,7 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertIn("'token_refunds'", html)
         self.assertIn("Сверка платежей", html)
         self.assertIn("Возвраты токенов", html)
-        self.assertIn("из 6 источников доступны", html)
+        self.assertIn("из 7 источников доступны", html)
         self.assertIn("Реестр токенов не является подтверждением денежных поступлений", html)
 
     def test_dashboard_surfaces_duplicate_and_unresolved_payment_kpis(self):
