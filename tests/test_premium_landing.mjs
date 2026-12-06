@@ -605,3 +605,27 @@ test('global language selector handles change events before the empty-id guard',
   const guardIndex = handler.indexOf('if (!id) return;');
   assert.ok(selectorIndex >= 0 && guardIndex > selectorIndex);
 });
+
+
+test('approved premium homepage navigation and copy remain present', () => {
+  const navStart = html.indexOf('class="site-primary-nav"');
+  const navEnd = html.indexOf('</nav>', navStart);
+  assert.ok(navStart >= 0 && navEnd > navStart);
+  const nav = html.slice(navStart, navEnd);
+  for (const label of ['Главная', 'Студии', 'Мои проекты', 'Тарифы', 'Поддержка']) {
+    assert.ok(nav.includes(label), label);
+  }
+  assert.match(nav, /data-action="open-workspace"[^>]*data-studio="history"/);
+  assert.match(html, /Создавайте Image, Video, Music и Voice в одном месте/);
+  assert.match(css, /site-primary-nav/);
+  assert.match(css, /#7657f6/i);
+  assert.match(css, /#080d20/i);
+  assert.match(css, /@media\s*\(max-width:\s*740px\)/);
+});
+
+test('premium homepage navigation preserves accessible keyboard focus and compact mobile layout', () => {
+  assert.match(css, /site-primary-nav[\s\S]*?transition:/);
+  assert.match(css, /:focus-visible/);
+  assert.match(css, /@media\s*\(max-width:\s*390px\)/);
+  assert.match(html, /aria-label="Основная навигация"/);
+});
