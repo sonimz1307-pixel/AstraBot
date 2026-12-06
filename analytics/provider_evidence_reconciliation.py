@@ -182,7 +182,7 @@ async def ingest_provider_snapshot_from_redis(
         raw = raw.decode("utf-8")
     if not isinstance(raw, str):
         raise ValueError("Reliable Redis state must be JSON text")
-    try
+    try:
         redis_state = json.loads(raw)
     except (TypeError, ValueError) as exc:
         raise ValueError("Reliable Redis state contains invalid JSON") from exc
