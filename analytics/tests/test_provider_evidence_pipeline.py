@@ -22,7 +22,7 @@ class ProviderEvidencePipelineTests(unittest.TestCase):
             {"ref_tag": "charge-tag-1"},
         )]
         self.analytics = MagicMock()
-        self.analytics.execute.return_value.fetchone.return_value = (1,)
+        self.analytics.execute.return_value.fetchone.return_value = (True,)
 
     def ingest(self, **overrides):
         args = {
