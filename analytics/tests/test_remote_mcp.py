@@ -66,6 +66,23 @@ class RemoteTests(unittest.TestCase):
             self.assertFalse(called.json()["result"].get("isError",False))
             reader.assert_called_once_with("clients")
 
+    def test_wrong_scope_is_rejected_before_reader_access(self):
+        reader = Mock(return_value=[{"unique_clients": 3}])
+        server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader)
+        headers = {
+            "Accept": "application/json, text/event-stream",
+            "Authorization": "Bearer " + self.token(scope="profile"),
+            "MCP-Protocol-Version": "2025-03-26",
+        }
+        with TestClient(server.streamable_http_app(), base_url="https://analytics.example.test") as client:
+            response = client.post(
+                "/mcp",
+                json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                headers=headers,
+            )
+            self.assertEqual(response.status_code, 401)
+        reader.assert_not_called()
+
     def test_public_liveness_is_independent_of_reader_and_verifier(self):
         reader = Mock(side_effect=RuntimeError("database unavailable"))
         self.verifier.keys.get_signing_key_from_jwt.side_effect = RuntimeError("JWKS unavailable")
