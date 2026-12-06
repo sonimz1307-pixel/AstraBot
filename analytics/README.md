@@ -18,6 +18,10 @@ The analytics reader uses a dedicated PostgreSQL login and fixed, aggregate-only
 
 Dates are Moscow calendar dates, with an exclusive end. The database views assume source `created_at` columns are `timestamptz`; verify actual source schema and semantics before staging use.
 
+## Paid-token revenue attribution (staging calculation helper)
+
+`analytics.token_revenue_attribution.attribute_paid_token_revenue` allocates paid top-up receipts to model debits using a deterministic FIFO token-lot policy. It requires caller-supplied authoritative paid top-up records and model-attributed debit records with timezone-aware timestamps. Promotional/free/opening-balance tokens and debits exceeding known paid lots remain unattributed; unused paid token balances remain visible. Cash refunds are deliberately excluded and must be reconciled separately through the monetary-refund ledger. This is a pure calculation helper, not a database reader or production revenue posting path. It must not be used for booked reporting until source completeness, token expiry, chargeback, refunds, and billing-ledger semantics are reconciled against staging data.
+
 ## YooKassa refund handling
 
 The webhook recognizes `refund.succeeded` separately from payment notifications. Processing remains feature-gated by `YOOKASSA_REFUNDS_WEBHOOK_ENABLED` and is disabled by default. Until the refund migration has been applied and verified in a disposable/staging database, the endpoint returns a retryable non-2xx response rather than acknowledging and dropping the event.
