@@ -42,7 +42,7 @@ class Seedance25TaskIdPersistenceTests(unittest.IsolatedAsyncioTestCase):
             attempts.append(task_id)
             raise asyncio.CancelledError()
 
-        with patch("seedance_25_kie.asyncio.sleep", new=AsyncMock()) as sleep:
+        with patch.object(asyncio, "sleep", new=AsyncMock()) as sleep:
             with self.assertRaises(asyncio.CancelledError):
                 await _notify_task_id(persist, "kie-task-cancel")
 
