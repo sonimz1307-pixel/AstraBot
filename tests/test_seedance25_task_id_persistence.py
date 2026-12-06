@@ -1,8 +1,18 @@
 import asyncio
+import importlib
+import sys
+import types
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from seedance_25_kie import _notify_task_id
+# The callback helper is pure async logic. Stub provider/worker dependencies so
+# this focused unit test does not require network-client or Supabase packages.
+_httpx_stub = types.ModuleType("httpx")
+_kling_flow_stub = types.ModuleType("kling_flow")
+_kling_flow_stub.KlingFlowError = type("KlingFlowError", (Exception,), {})
+_kling_flow_stub.upload_bytes_to_supabase = lambda *args, **kwargs: None
+with patch.dict(sys.modules, {"httpx": _httpx_stub, "kling_flow": _kling_flow_stub}):
+    _notify_task_id = importlib.import_module("seedance_25_kie")._notify_task_id
 
 
 class Seedance25TaskIdPersistenceTests(unittest.IsolatedAsyncioTestCase):
