@@ -28,6 +28,10 @@ try {
   });
   await desktop.goto("http://127.0.0.1:4173/admin_analytics.html");
   await desktop.waitForFunction(() => document.querySelector("#status")?.textContent.includes("6 из 6"));
+  const desktopDetails = await desktop.locator("#details").innerText();
+  if (!desktopDetails.includes("Сверка платежей") || !desktopDetails.includes("Возвраты токенов")) {
+    throw new Error("Payment reconciliation or token refund details did not render");
+  }
   if ((await desktop.locator("#revenue").textContent()).replace(/[^0-9,₽]/g, "") !== "12500,00₽") {
     throw new Error("Recorded revenue fixture did not render");
   }
@@ -53,7 +57,11 @@ try {
     });
   });
   await mobile.goto("http://127.0.0.1:4173/admin_analytics.html");
-  await mobile.waitForFunction(() => document.querySelector("#status")?.textContent.includes("4 из 4"));
+  await mobile.waitForFunction(() => document.querySelector("#status")?.textContent.includes("6 из 6"));
+  const mobileDetails = await mobile.locator("#details").innerText();
+  if (!mobileDetails.includes("Сверка платежей") || !mobileDetails.includes("Возвраты токенов")) {
+    throw new Error("Mobile payment reconciliation or token refund details did not render");
+  }
   const overflow = await mobile.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   if (overflow) throw new Error("Mobile dashboard has horizontal page overflow");
   await mobile.screenshot({ path: resolve(out, "admin-analytics-dark-mobile.png"), fullPage: true });
