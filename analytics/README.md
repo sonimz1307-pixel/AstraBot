@@ -189,3 +189,10 @@ This remains an audit and integration contract only. No Suno callback handler, b
 Added a pure analytics helper, `analytics/ledger_reference.py`, which resolves a caller-supplied charge reference against one actual persisted ledger row. It accepts an exact persisted `ref_id`, or an exact original `meta.ref_tag`, and returns only the persisted `ref_id`. Missing rows, missing UUIDs, and mismatches are rejected rather than guessed.
 
 Unit tests cover both accepted match forms and invalid/missing evidence. This helper is not wired into production billing, provider callbacks, or an active Worker. A future reconciliation reader must fetch the authoritative ledger row first and call this resolver before joining generation evidence.
+
+
+### Mandatory ledger proof at the evidence-store boundary
+
+The staging persistence function `persist_generation_evidence` now requires a caller-supplied `ledger_row`. It resolves the submitted charge reference against that exact persisted row before writing provider-generation evidence. A caller cannot persist a provider-task/charge mapping merely by supplying a plausible string identifier.
+
+The store still does not query billing tables itself, open connections, or run inside active workers. A future authorized reconciliation reader must fetch a row from the authoritative ledger and pass that row to the staging writer. A mismatch fails closed before any evidence insert. PostgreSQL integration coverage includes this rejection case.
