@@ -154,6 +154,13 @@ class TokenRevenueAttributionTests(unittest.TestCase):
                     attribute_paid_token_revenue(paid_topups=[], token_debits=[debit, following_debit],
                                                  token_refunds=refunds)
 
+    def test_paid_and_bonus_credits_with_same_owner_and_time_need_source_order(self):
+        payment = {"user_id": 1, "payment_id": "p1", "tokens": 2, "amount_rub": "12",
+                   "credited_at": self.t0}
+        bonus = {"user_id": 1, "bonus_id": "b1", "tokens": 3, "credited_at": self.t0}
+        with self.assertRaisesRegex(ValueError, "Paid and bonus credit order is ambiguous"):
+            attribute_paid_token_revenue(paid_topups=[payment], token_debits=[], bonus_credits=[bonus])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -19,23 +19,31 @@ _GENERATION_REFUND_REASONS = {
 }
 _SUCCESSFUL = {"success", "succeeded", "completed", "done"}
 _ABORTED = {"failed", "cancelled", "canceled"}
+_NON_BONUS_REASON_MARKERS = (
+    "topup", "top_up", "payment", "purchase", "subscription", "stars", "refund", "rollback",
+    "transfer", "merge", "payout",
+)
 
 
 def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entries,
-                                    replay_full_history=False):
+                                    replay_full_history=False, verified_bonus_credits=()):
     """Apply FIFO to an explicitly selected set of confirmed source records.
 
     The caller supplies payment IDs and independently verified generation
     evidence with persisted charge_ref, charge_reason and model. The default
     accepts successful jobs and stops on a linked refund. Full-history replay
     verifies all ledger rows and current balances for the selected owners, and
-    requires a full refund for any failed or cancelled generation. This
-    staging entry point requires an idle source connection.
+    requires a full refund for any failed or cancelled generation. Verified
+    bonus evidence must come from an independently checked non-sale source.
+    This staging entry point requires an idle source connection.
     """
     if type(replay_full_history) is not bool:
         raise ValueError("Full-history replay must be explicitly enabled")
     if not isinstance(payment_ids, (list, tuple)) or not isinstance(generation_entries, (list, tuple)):
         raise ValueError("Payment IDs and generation entries must be lists or tuples")
+    bonus_by_id = _indexed_bonus_evidence(verified_bonus_credits)
+    if bonus_by_id and not replay_full_history:
+        raise ValueError("Verified bonus credits require full-history replay")
 
     payment_refs = {}
     for payment_id in payment_ids:
@@ -106,13 +114,36 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
                 charge_rows, generations, replay_full_history,
             )
             token_refunds = []
+            bonus_credits = []
             if replay_full_history:
-                owners = {item["user_id"] for item in [*paid_topups, *token_debits]}
-                token_refunds = _verify_full_history(cursor, owners, credit_ids | debit_ids,
-                                                    refunds_by_id)
+                owners = {item["user_id"] for item in [*paid_topups, *token_debits, *bonus_by_id.values()]}
+                token_refunds, bonus_credits = _verify_full_history(
+                    cursor, owners, credit_ids | debit_ids, refunds_by_id, bonus_by_id,
+                )
 
     return attribute_paid_token_revenue(paid_topups=paid_topups, token_debits=token_debits,
-                                        token_refunds=token_refunds)
+                                        token_refunds=token_refunds, bonus_credits=bonus_credits)
+
+
+def _indexed_bonus_evidence(credits):
+    if not isinstance(credits, (list, tuple)):
+        raise ValueError("Verified bonus credits must be a list or tuple")
+    indexed = {}
+    for credit in credits:
+        if not isinstance(credit, dict):
+            raise ValueError("Each verified bonus credit must be a mapping")
+        ledger_id = credit.get("ledger_id")
+        if not isinstance(ledger_id, str) or not ledger_id.strip() or ledger_id in indexed:
+            raise ValueError("Missing or duplicate bonus ledger ID")
+        reason = credit.get("reason")
+        if (not isinstance(reason, str) or not reason.strip()
+                or any(marker in reason.casefold() for marker in _NON_BONUS_REASON_MARKERS)):
+            raise ValueError("Bonus credit requires a verified non-sale grant reason")
+        user_id, tokens = credit.get("user_id"), credit.get("tokens")
+        if any(type(value) is not int or value <= 0 for value in (user_id, tokens)):
+            raise ValueError("Bonus credit requires a valid owner and positive token count")
+        indexed[ledger_id] = credit
+    return indexed
 
 
 def _confirmed_topups(payment_rows, payment_refs):
@@ -167,12 +198,16 @@ def _confirmed_debits(charge_rows, generations, replay_full_history):
     return list(token_debits.values()), debit_ids, refunds_by_id
 
 
-def _verify_full_history(cursor, owners, debit_and_credit_ids, refunds_by_id):
+def _verify_full_history(cursor, owners, debit_and_credit_ids, refunds_by_id, bonus_by_id):
     if any(type(user_id) is not int or user_id <= 0 for user_id in owners):
         raise ValueError("Full history requires canonical billing owners")
+    ordinary_ids = debit_and_credit_ids | refunds_by_id.keys()
+    if ordinary_ids & bonus_by_id.keys():
+        raise ValueError("Bonus credit overlaps another classified ledger event")
     cursor.execute(
         """
-        SELECT id::text, telegram_user_id, delta_tokens, created_at
+        SELECT id::text, telegram_user_id, delta_tokens, created_at, reason,
+               NULLIF(meta->>'payment_id', '')
           FROM public.bot_balance_ledger
          WHERE telegram_user_id = ANY(%s::bigint[])
          ORDER BY created_at, delta_tokens DESC
@@ -180,12 +215,13 @@ def _verify_full_history(cursor, owners, debit_and_credit_ids, refunds_by_id):
         (list(owners),),
     )
     history = cursor.fetchall()
-    if {row[0] for row in history} != debit_and_credit_ids | refunds_by_id.keys():
+    if {row[0] for row in history} != ordinary_ids | bonus_by_id.keys():
         raise ValueError("Full balance history has missing or unclassified ledger entries")
 
     totals = dict.fromkeys(owners, 0)
     refunds = []
-    for ledger_id, user_id, delta, created_at in history:
+    bonuses = []
+    for ledger_id, user_id, delta, created_at, reason, payment_id in history:
         if type(delta) is not int or created_at is None:
             raise ValueError("Full balance history contains an invalid entry")
         totals[user_id] += delta
@@ -194,6 +230,13 @@ def _verify_full_history(cursor, owners, debit_and_credit_ids, refunds_by_id):
         if ledger_id in refunds_by_id:
             refunds.append(dict(charge_id=refunds_by_id[ledger_id], user_id=user_id,
                                 tokens=delta, refunded_at=created_at))
+        if ledger_id in bonus_by_id:
+            evidence = bonus_by_id[ledger_id]
+            if payment_id is not None or (user_id, delta, created_at, reason) != (
+                evidence["user_id"], evidence["tokens"], evidence.get("credited_at"), evidence["reason"],
+            ):
+                raise ValueError("Verified bonus credit does not match the balance ledger")
+            bonuses.append(dict(bonus_id=ledger_id, user_id=user_id, tokens=delta, credited_at=created_at))
 
     cursor.execute(
         """
@@ -205,4 +248,4 @@ def _verify_full_history(cursor, owners, debit_and_credit_ids, refunds_by_id):
     balances = cursor.fetchall()
     if len(balances) != len(owners) or dict(balances) != totals:
         raise ValueError("Full ledger history does not match the recorded balance")
-    return refunds
+    return refunds, bonuses

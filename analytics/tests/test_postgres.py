@@ -1,6 +1,7 @@
 import json
 import os
 import unittest
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
@@ -218,6 +219,61 @@ class PostgresTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "does not match the recorded balance"):
                 reconcile_yookassa_token_revenue(c, payment_ids=payments,
                                                  generation_entries=generations, replay_full_history=True)
+
+    def test_yookassa_replays_verified_bonus_credits_without_recognizing_revenue(self):
+        payment_id = "bonus-history-payment"
+        payment_ref = str(uuid5(NAMESPACE_URL, f"nabex:yookassa:{payment_id}"))
+        bonus = dict(ledger_id="9401", user_id=505, tokens=3, reason="fixture_welcome_grant",
+                     credited_at=datetime(2026, 5, 1, 12, 0, tzinfo=timezone.utc))
+        generations = [
+            dict(status="failed", charge_ref="bonus-hold", charge_reason="kling_hold", model="Kling"),
+            dict(status="success", charge_ref="bonus-during", charge_reason="workspace_music", model="Suno"),
+            dict(status="success", charge_ref="bonus-after", charge_reason="seedance25_video", model="Seedance"),
+        ]
+        with self.connect() as c:
+            c.execute("INSERT INTO public.bot_user_balance VALUES (505, 2)")
+            c.execute("""
+                INSERT INTO public.yookassa_payment_intents VALUES
+                    (%s, 505, 5, 20.00, 'applied', 'succeeded', 'topup')
+                """, (payment_id,))
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                VALUES
+                    (9401, '2026-05-01 12:00Z', 3, 'fixture_welcome_grant', '{}', NULL, 505),
+                    (9402, '2026-05-01 12:01Z', 5, 'yookassa_topup',
+                     jsonb_build_object('payment_id', %s::text), %s, 505),
+                    (9403, '2026-05-01 12:02Z', -4, 'kling_hold', '{}', 'bonus-hold', 505),
+                    (9404, '2026-05-01 12:03Z', -2, 'workspace_music', '{}', 'bonus-during', 505),
+                    (9405, '2026-05-01 12:04Z', 4, 'kling_rollback', '{}', 'bonus-hold', 505),
+                    (9406, '2026-05-01 12:05Z', -4, 'seedance25_video', '{}', 'bonus-after', 505)
+                """, (payment_id, payment_ref))
+            c.commit()
+            inputs = dict(payment_ids=[payment_id], generation_entries=generations, replay_full_history=True)
+            result = reconcile_yookassa_token_revenue(c, **inputs, verified_bonus_credits=[bonus])
+            models = {row["model"]: row for row in result["models"]}
+            self.assertEqual(models["Suno"]["attributed_revenue_rub"], Decimal("8"))
+            self.assertEqual(models["Seedance"]["attributed_revenue_rub"], Decimal("4"))
+            self.assertEqual(models["Seedance"]["attributed_tokens"], 1)
+            self.assertEqual(models["Seedance"]["bonus_tokens"], 3)
+            self.assertEqual(result["bonus_tokens_used"], 3)
+            self.assertEqual(result["unconsumed_paid_tokens"], 2)
+
+            with self.assertRaisesRegex(ValueError, "missing or unclassified ledger entries"):
+                reconcile_yookassa_token_revenue(c, **inputs)
+            with self.assertRaisesRegex(ValueError, "does not match the balance ledger"):
+                reconcile_yookassa_token_revenue(c, **inputs, verified_bonus_credits=[{**bonus, "tokens": 2}])
+            with self.assertRaisesRegex(ValueError, "verified non-sale grant reason"):
+                reconcile_yookassa_token_revenue(c, **inputs, verified_bonus_credits=[
+                    {**bonus, "ledger_id": "9402", "reason": "yookassa_topup"},
+                ])
+            c.execute("""
+                UPDATE public.bot_balance_ledger SET meta = '{"payment_id":"unexpected-sale"}'
+                 WHERE id = 9401
+                """)
+            c.commit()
+            with self.assertRaisesRegex(ValueError, "does not match the balance ledger"):
+                reconcile_yookassa_token_revenue(c, **inputs, verified_bonus_credits=[bonus])
 
     def test_duplicate_payment_with_missing_source_amount_is_unresolved(self):
         with self.connect() as c:

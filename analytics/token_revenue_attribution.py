@@ -1,10 +1,9 @@
 """Evidence-based attribution of paid token receipts to model usage.
 
 This is a deterministic FIFO allocation helper, not a ledger reader. Callers
-must supply complete, authoritative top-ups, debits and token refunds. Free,
-promotional, opening-balance and unknown token lots are deliberately excluded
-from attributed cash revenue. Cash refunds are handled separately by the cash
-statement and are not subtracted here.
+must supply complete, authoritative top-ups, verified bonus credits, debits and
+token refunds. Bonus lots have no cash value. Cash refunds are handled
+separately by the cash statement and are not subtracted here.
 """
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -60,23 +59,25 @@ def _full_refund_times(token_refunds, debits):
     return refunds
 
 
-def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=()):
+def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=(), bonus_credits=()):
     """Allocate paid top-up RUB to models as paid tokens are consumed, FIFO.
 
     Every event requires the canonical positive integer billing user_id.
     Top-ups also require payment_id, tokens, amount_rub and credited_at.
     Debits also require charge_id, tokens, model and charged_at.
     Events are ordered by timestamp; a debit at the exact same instant as a
-    top-up is processed after the top-up. Debits that exceed known paid lots
-    are reported as unattributed (e.g. free/promotional/opening balance).
+    top-up is processed after the top-up. Verified bonus credits require
+    bonus_id, tokens and credited_at. They enter FIFO with no cash value.
+    Debits that exceed known lots are reported as unattributed.
 
     A full token refund requires charge_id, tokens and refunded_at. Its debit
     holds the original paid lots until the refund time, then restores them in
     their original FIFO order. Only unrefunded debits contribute model revenue.
     The result reflects the end of the supplied history.
     """
-    if not all(isinstance(events, (list, tuple)) for events in (paid_topups, token_debits, token_refunds)):
-        raise ValueError("Top-ups, token debits and token refunds must be lists or tuples")
+    if not all(isinstance(events, (list, tuple))
+               for events in (paid_topups, token_debits, token_refunds, bonus_credits)):
+        raise ValueError("Token event sources must be lists or tuples")
 
     lots = []
     seen_payments = set()
@@ -94,6 +95,21 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=())
                      "user_id": _positive_int(item.get("user_id"), "top-up user_id"),
                      "remaining": tokens, "unit_price": amount / Decimal(tokens)})
 
+    bonus_lots = {}
+    paid_credit_times = {(lot["user_id"], lot["at"]) for lot in lots} if bonus_credits else set()
+    for item in bonus_credits:
+        if not isinstance(item, dict):
+            raise ValueError("Each bonus credit must be a mapping")
+        bonus_id = item.get("bonus_id")
+        if not isinstance(bonus_id, str) or not bonus_id.strip() or bonus_id in bonus_lots:
+            raise ValueError("Missing or duplicate bonus_id")
+        user_id = _positive_int(item.get("user_id"), "bonus user_id")
+        at = _timestamp(item.get("credited_at"), "bonus credited_at")
+        if (user_id, at) in paid_credit_times:
+            raise ValueError("Paid and bonus credit order is ambiguous")
+        bonus_lots[bonus_id] = {"at": at, "payment_id": None, "user_id": user_id,
+                                "remaining": _positive_int(item.get("tokens"), "bonus tokens")}
+
     debits = {}
     for item in token_debits:
         if not isinstance(item, dict):
@@ -110,6 +126,7 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=())
 
     refunds = _full_refund_times(token_refunds, debits) if token_refunds else {}
     events = [(lot["at"], _TOP_UP, lot["payment_id"], lot) for lot in lots]
+    events.extend((lot["at"], _TOP_UP, bonus_id, lot) for bonus_id, lot in bonus_lots.items())
     events.extend((debit["at"], _DEBIT, charge_id, debit) for charge_id, debit in debits.items())
     events.extend((at, _REFUND, charge_id, debits[charge_id]) for charge_id, at in refunds.items())
     events.sort(key=itemgetter(0, 1, 2))
@@ -118,6 +135,7 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=())
     by_model = {}
     allocations = []
     unattributed_tokens = 0
+    bonus_tokens_used = 0
 
     for at, kind, event_id, item in events:
         available = available_by_user[item["user_id"]]
@@ -135,19 +153,22 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=())
         held = held_by_charge.get(event_id)
         remaining = item["tokens"]
         attributed = Decimal("0")
+        used_bonus = 0
         while remaining and available:
             lot_entry = available[0]
             lot = lot_entry[2]
             take = min(remaining, lot["remaining"])
-            if held is None:
+            if held is not None:
+                held.append((lot_entry, take))
+            elif lot["payment_id"] is None:
+                used_bonus += take
+            else:
                 value = lot["unit_price"] * take
                 attributed += value
                 allocations.append({
                     "charge_id": event_id, "payment_id": lot["payment_id"],
                     "model": item["model"], "tokens": take, "attributed_revenue_rub": value,
                 })
-            else:
-                held.append((lot_entry, take))
             lot["remaining"] -= take
             remaining -= take
             if lot["remaining"] == 0:
@@ -159,11 +180,14 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=())
             "attributed_tokens": 0, "unattributed_tokens": 0,
         })
         model["attributed_revenue_rub"] += attributed
-        model["attributed_tokens"] += item["tokens"] - remaining
+        model["attributed_tokens"] += item["tokens"] - remaining - used_bonus
         model["unattributed_tokens"] += remaining
+        if bonus_lots:
+            model["bonus_tokens"] = model.get("bonus_tokens", 0) + used_bonus
+        bonus_tokens_used += used_bonus
         unattributed_tokens += remaining
 
-    return {
+    result = {
         "models": sorted(by_model.values(), key=lambda row: row["model"].casefold()),
         "allocations": allocations,
         "unattributed_tokens": unattributed_tokens,
@@ -171,3 +195,7 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=())
         "policy": "fifo_paid_token_consumption",
         "cash_refunds_included": False,
     }
+    if bonus_lots:
+        result["bonus_tokens_used"] = bonus_tokens_used
+        result["unconsumed_bonus_tokens"] = sum(lot["remaining"] for lot in bonus_lots.values())
+    return result
