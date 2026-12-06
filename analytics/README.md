@@ -127,6 +127,10 @@ The local CSV entry point builds the same report from a JSON manifest and normal
 python -m analytics.calendar_cash_import --manifest manifest.json --start 2026-04-01 --end 2026-05-01
 ```
 
+`analytics.yookassa_registry.parse_yookassa_registry` accepts the documented Russian customizable RUB payment and refund CSV reports that include control totals. It validates the shop ID, row count and control sums, and keeps only operation identifiers, amounts, and timestamps needed for reconciliation. The difference between gross and net payment amounts is the observed withholding. The reports describe successful operations, and their payment and refund timestamps have their own semantics. [YooKassa report formats](https://yookassa.ru/docs/support/merchant/payments/reports/reports-new)
+
+`build_yookassa_settlement_entries` requires separately verified posting evidence for each receipt, refund and nonzero withholding. The evidence is keyed by `yookassa:<shop_id>:<payment|refund|withheld>:<operation_id>` and must supply a source reference, matching RUB amount and verified posting date or timestamp. Registry dates are kept as operation dates. Export coverage still needs to be established independently, including any additional methods of payment and any multipart or retried deliveries. [YooKassa daily reports](https://yookassa.ru/developers/payment-acceptance/after-the-payment/reports)
+
 ## Model-level profitability (evidence-gated prototype)
 
 `analytics.model_profitability.calculate_model_profitability` accepts independently sourced revenue, provider-cost and payment-fee rows only when each row is explicitly attributed to a model and has a stable source ID. Amounts must already be evidenced RUB values. Duplicate IDs and malformed or negative amounts are rejected.
