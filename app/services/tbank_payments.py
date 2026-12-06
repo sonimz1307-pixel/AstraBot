@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 import httpx
 
 from billing_db import resolve_billing_user_id, supabase
+from app.services import tbank_chat
 from app.services.partner_program import apply_topup_event
 from yookassa_store import claim_yookassa_subscription_user_lock, release_yookassa_subscription_user_lock
 
@@ -51,11 +52,12 @@ def signature(body, password):
     return hashlib.sha256("".join(parts).encode("utf-8")).hexdigest()
 
 
-def telegram_return_page():
+def telegram_return_page(*, chat=False):
     username = (env("TELEGRAM_BOT_USERNAME") or env("BOT_USERNAME") or "NeiroAstraBot").lstrip("@")
     if not re.fullmatch(r"[a-zA-Z0-9_]{5,32}", username):
         raise ValueError("Проверьте имя Telegram-бота.")
-    return f"https://t.me/{username}?start=cabinet"
+    page = f"https://t.me/{username}"
+    return page if chat else page + "?start=cabinet"
 
 
 def return_page(raw_url):
@@ -167,7 +169,7 @@ def matches_order(data, order):
 
 async def create_payment(*, amount_rub, description, user_id, tokens, customer_email, return_url,
                          payment_account, authenticated_user, payment_metadata=None, receipt_item_description=None,
-                         telegram_checkout=False):
+                         telegram_checkout=False, return_to_chat=False):
     if payment_account != "tbank" or not authenticated_user or not checkout_available():
         raise ValueError("Оплата через Т-Банк сейчас недоступна.")
     email = customer_email.strip()
@@ -183,7 +185,7 @@ async def create_payment(*, amount_rub, description, user_id, tokens, customer_e
     item = {"Name": (receipt_item_description or description)[:128], "Price": order["amount_kopecks"],
             "Amount": order["amount_kopecks"], "Quantity": 1, "Tax": env("TBANK_VAT"),
             "PaymentMethod": "full_payment", "PaymentObject": "service", "MeasurementUnit": "шт"}
-    page = telegram_return_page() if telegram_checkout else return_page(return_url)
+    page = telegram_return_page(chat=return_to_chat) if telegram_checkout else return_page(return_url)
     data = await bank_call("Init", {
         "OrderId": bank_order_id(order), "Amount": order["amount_kopecks"], "Description": description[:140],
         "PayType": "O", "NotificationURL": NOTIFY, "SuccessURL": page, "FailURL": page,
@@ -229,6 +231,9 @@ def deliver_partner(order):
     apply_topup_event(referred_user_id=order["user_id"], source_payment_id="tb-" + order["id"],
                       payment_amount_rub=order["amount_kopecks"] / 100, purchased_tokens=order["tokens"],
                       payment_provider="tbank", meta={"payment_type": "subscription" if order["plan_code"] else "topup"})
+
+
+def finish_delivery(order):
     supabase.table(TABLE).update({"next_check_at": None}).eq("id", order["id"]).eq("state", "applied").execute()
 
 
@@ -252,11 +257,20 @@ async def reconcile(order, *, confirmed_notice=False):
             state = "canceled"
         elif confirmed_notice:
             raise RuntimeError("Ожидаем подтверждение списания от Т-Банка.")
-    if state == "applied" and order["next_check_at"] is not None:
-        try:
-            await asyncio.to_thread(deliver_partner, order)
-        except Exception:
-            log.warning("Partner delivery pending for T-Bank order %s", order["id"])
+    if state == "applied" and (order["state"] != "applied" or order["next_check_at"] is not None):
+        results = await asyncio.gather(
+            asyncio.to_thread(deliver_partner, order),
+            asyncio.wait_for(tbank_chat.confirm_if_registered(order), timeout=8),
+            return_exceptions=True,
+        )
+        for destination, result in zip(("partner", "telegram"), results):
+            if isinstance(result, BaseException):
+                log.warning("T-Bank %s delivery pending for order %s", destination, order["id"])
+        if all(not isinstance(result, BaseException) for result in results):
+            try:
+                await asyncio.to_thread(finish_delivery, order)
+            except Exception:
+                log.warning("T-Bank delivery acknowledgement pending for order %s", order["id"])
     return {"ok": True, "payment_id": "tb-" + order["id"], "status": state}
 
 

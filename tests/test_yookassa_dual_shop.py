@@ -335,6 +335,7 @@ def extract_functions(names, scope, filename='main.py'):
 
 def with_tg_payments(scope):
     scope.setdefault('payment_methods', accounts.payment_methods)
+    scope.setdefault('tbank_chat', types.SimpleNamespace(attach_button=AsyncMock()))
     scope.setdefault('tbank_payments', types.SimpleNamespace(
         checkout_available=lambda: False,
         create_payment=AsyncMock(side_effect=AssertionError('unexpected T-Bank payment')),
@@ -540,8 +541,10 @@ class NativeTelegramTests(unittest.IsolatedAsyncioTestCase):
         self.scope['data'] = buttons[1]['callback_data']
         await self.scope['callback']()
         self.assertIn('Т-Банк', self.send.call_args.args[1])
-        self.assertEqual(self.send.call_args.kwargs['reply_markup']['inline_keyboard'][0][0]['url'],
-                         'https://pay.tbank.ru/unit')
+        attachment = self.scope['tbank_chat'].attach_button.await_args.args
+        self.assertEqual(attachment[:3], ('tb-order', 42, self.send.return_value))
+        self.assertEqual(attachment[4][0][0]['url'], 'https://pay.tbank.ru/unit')
+        self.assertTrue(bank.create_payment.call_args.kwargs['return_to_chat'])
         self.assertEqual(bank.create_payment.call_args.kwargs['amount_rub'], 100)
         self.assertEqual(self.create.await_count, 1)
 

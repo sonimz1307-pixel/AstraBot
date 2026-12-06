@@ -37,6 +37,8 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(bank, "resolve_billing_user_id", side_effect=lambda n: n))
         self.apply = self.enterContext(patch.object(bank, "apply_confirmed"))
         self.partner = self.enterContext(patch.object(bank, "deliver_partner"))
+        self.confirm_message = self.enterContext(patch.object(bank.tbank_chat, "confirm_if_registered", new_callable=AsyncMock))
+        self.finish = self.enterContext(patch.object(bank, "finish_delivery"))
         self.lookup = self.enterContext(patch.object(bank, "lookup", return_value=dict(ORDER)))
 
     def test_signature_official_notification_vector(self):
@@ -182,6 +184,21 @@ class Payments(unittest.IsolatedAsyncioTestCase):
             self.partner.assert_called_once()
             self.apply.assert_not_called()
             call.assert_not_awaited()
+
+    async def test_failed_telegram_edit_preserves_retry_and_partner_processing(self):
+        order = dict(ORDER, state="applied")
+        self.confirm_message.side_effect = TimeoutError()
+        self.assertEqual((await bank.reconcile(order))["status"], "applied")
+        self.partner.assert_called_once_with(order)
+        self.finish.assert_not_called()
+        self.confirm_message.side_effect = None
+        await bank.reconcile(order)
+        self.finish.assert_called_once_with(order)
+        self.apply.assert_not_called()
+
+    def test_chat_return_opens_bot_without_start_command(self):
+        with patch.dict(os.environ, {"TELEGRAM_BOT_USERNAME": "@NabexDemoBot"}):
+            self.assertEqual(bank.telegram_return_page(chat=True), "https://t.me/NabexDemoBot")
 
 if __name__ == "__main__":
     unittest.main()

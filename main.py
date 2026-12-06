@@ -115,7 +115,7 @@ from topaz_pricing import (
     calc_video_retail_tokens,
     get_video_preset_settings,
 )
-from app.services import tbank_payments
+from app.services import tbank_chat, tbank_payments
 from yookassa_flow import create_yookassa_payment
 from app.services.checkout_options import checkout_options, select_checkout_account
 from yookassa_accounts import any_shop_configured
@@ -2158,18 +2158,22 @@ async def _tg_create_payment(*, payment_account, **fields):
 
 async def _tg_send_pack_payment(chat_id, user_id, pack, email, account):
     tokens, amount = int(pack["tokens"]), int(pack["rub"])
-    _, url = await _tg_create_payment(
+    private_tbank = account == "tbank" and chat_id == user_id and chat_id > 0
+    payment_id, url = await _tg_create_payment(
         payment_account=account, authenticated_user=True, user_id=user_id, tokens=tokens,
         amount_rub=amount, description=f"Пополнение баланса: {tokens} токенов", customer_email=email,
+        **({"return_to_chat": True} if private_tbank else {}),
     )
     if not url:
         raise RuntimeError("Не удалось получить ссылку на оплату.")
     provider = "Т-Банк" if account == "tbank" else "ЮKassa"
-    await tg_send_message(
-        chat_id,
-        f"💳 Оплата через {provider}\nСумма: {amount}₽\nПакет: {tokens} токенов",
-        reply_markup={"inline_keyboard": [[{"text": f"Оплатить {amount}₽", "url": url}]]},
-    )
+    text = f"💳 Оплата через {provider}\nСумма: {amount}₽\nПакет: {tokens} токенов"
+    buttons = [[{"text": f"Оплатить {amount}₽", "url": url}]]
+    if private_tbank:
+        message_id = await tg_send_message(chat_id, text)
+        await tbank_chat.attach_button(payment_id, chat_id, message_id, text, buttons)
+    else:
+        await tg_send_message(chat_id, text, reply_markup={"inline_keyboard": buttons})
 
 
 @app.get("/api/tg/payment/methods")
