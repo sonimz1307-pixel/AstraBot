@@ -50,6 +50,16 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertIn("estimated_provider_usd", html)
         self.assertIn("без искусственного распределения выручки", html)
 
+    def test_model_profitability_is_not_presented_without_complete_evidence(self):
+        html = Path("admin_analytics.html").read_text(encoding="utf-8")
+        self.assertIn('id="model-profitability"', html)
+        self.assertIn('data-status="evidence-required"', html)
+        self.assertIn("Пока нет подтверждённых данных", html)
+        self.assertIn("Связь платежа, начисления и генерации", html)
+        self.assertIn("Подтверждённая запись провайдера с generation_ref", html)
+        self.assertIn("Комиссии", html)
+        self.assertIn("Требует атрибуции", html)
+
     def test_page_uses_only_get_for_financial_api(self):
         html = Path("admin_analytics.html").read_text(encoding="utf-8")
         self.assertIn("method:'GET'", html)
