@@ -123,3 +123,71 @@ def ingest_provider_snapshot(
         model=resolved_model,
         observed_at=observed_at,
     )
+
+
+async def ingest_provider_snapshot_from_redis(
+    analytics_connection,
+    ledger_connection,
+    redis_connection,
+    *,
+    route,
+    queue_name,
+    job,
+    model=None,
+    observed_at,
+):
+    """Read exactly one reliable-state key and reconcile it without Redis writes.
+
+    The Redis connection is injected by the caller and is used only for GET.
+    No key scans, queue mutations, state deletion, or connection creation occur.
+    Wan 3.0 remains ledger-mapped and does not require a Redis lookup.
+    """
+    normalized_route = str(route or "").strip().lower()
+    if normalized_route == "wan3":
+        return ingest_provider_snapshot(
+            analytics_connection,
+            ledger_connection,
+            route=normalized_route,
+            job=job,
+            redis_state=None,
+            model=model,
+            observed_at=observed_at,
+        )
+
+    if redis_connection is None or not callable(getattr(redis_connection, "get", None)):
+        raise ValueError("A read-only Redis connection is required")
+    if not isinstance(queue_name, str) or not queue_name.strip():
+        raise ValueError("queue_name is required")
+    if not isinstance(job, dict):
+        raise ValueError("Provider job snapshot must be a mapping")
+    job_id = str(job.get("job_id") or "").strip()
+    if not job_id:
+        raise ValueError("Provider job snapshot requires job_id")
+
+    # Reuse the canonical queue-state key builder; issue one exact GET only.
+    from queue_redis import _reliable_state_key
+
+    raw = await redis_connection.get(_reliable_state_key(queue_name, job_id))
+    if raw is None:
+        raise ValueError("No reliable Redis state exists for this provider job")
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8")
+    if not isinstance(raw, str):
+        raise ValueError("Reliable Redis state must be JSON text")
+    import json
+    try:
+        redis_state = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Reliable Redis state contains invalid JSON") from exc
+    if not isinstance(redis_state, dict):
+        raise ValueError("Reliable Redis state must contain a JSON object")
+
+    return ingest_provider_snapshot(
+        analytics_connection,
+        ledger_connection,
+        route=normalized_route,
+        job=job,
+        redis_state=redis_state,
+        model=model,
+        observed_at=observed_at,
+    )
