@@ -48,10 +48,10 @@ def ingest_provider_snapshot(
 
     job_id = str(job.get("job_id") or "").strip()
     charge_ref_id = str(job.get("charge_ref_id") or "").strip()
-    if not charge_ref_id:
-        raise ValueError("Provider job snapshot requires charge_ref_id")
 
     if normalized_route == "wan3":
+        if not charge_ref_id:
+            raise ValueError("Provider job snapshot requires charge_ref_id")
         # Wan 3.0 stores its task mapping on the original ledger debit.
         return ingest_wan3_provider_generation_evidence(
             analytics_connection,
@@ -61,8 +61,8 @@ def ingest_provider_snapshot(
             source="wan3_ledger_task_mapping",
         )
 
-    if not job_id:
-        raise ValueError("Provider job snapshot requires job_id")
+    if not job_id or not charge_ref_id:
+        raise ValueError("Provider job snapshot requires job_id and charge_ref_id")
     if not isinstance(redis_state, dict):
         raise ValueError("A Redis reliable-state snapshot is required")
     task_id = str(redis_state.get("task_id") or "").strip()
