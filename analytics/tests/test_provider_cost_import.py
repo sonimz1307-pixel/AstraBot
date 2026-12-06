@@ -77,6 +77,7 @@ class ProviderCostReconciliationTests(unittest.TestCase):
         self.generations = [{
             "generation_ref": "task-1", "provider": "KIE", "model": "Seedance 2.5",
             "status": "SUCCESS", "charge_ref": "charge-1",
+            "charge_reason": "seedance25_video",
         }]
         self.charges = [{
             "ref_id": "charge-1", "reason": "seedance25_video", "delta_tokens": -20,
@@ -120,6 +121,18 @@ class ProviderCostReconciliationTests(unittest.TestCase):
         credits = [{**self.charges[0], "delta_tokens": 20}]
         result = self.reconcile(self.costs, self.generations, credits)
         self.assertEqual(result["issues"][0]["reason"], "charge_is_not_a_debit")
+
+    def test_charge_reason_must_match_generation_billing_reason(self):
+        wrong_reason = [{**self.charges[0], "reason": "seedance25_video_refund"}]
+        result = self.reconcile(self.costs, self.generations, wrong_reason)
+        self.assertEqual(result["issues"][0]["reason"], "charge_reason_mismatch")
+        self.assertIsNone(result["total_rub"])
+
+    def test_generation_requires_expected_charge_reason(self):
+        jobs = [{key: value for key, value in self.generations[0].items()
+                 if key != "charge_reason"}]
+        with self.assertRaisesRegex(ValueError, "charge_reason"):
+            self.reconcile(self.costs, jobs, self.charges)
 
     def test_missing_fx_keeps_total_unknown(self):
         costs = [{key: value for key, value in self.costs[0].items() if key != "amount_rub"}]
