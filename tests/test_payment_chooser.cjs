@@ -28,6 +28,7 @@ const load = (methods, status = 200) => async () => ({ status, ok: status === 20
 (async () => {
   assert.equal(await choose(load([{ id: 'legacy' }])), 'legacy');
   assert.equal(await choose(load([{ id: 'new' }])), 'new');
+  assert.equal(await choose(load([{ id: 'tbank' }])), 'tbank');
   assert.equal(await choose(load([])), '');
   assert.equal(await choose(load([], 401)), '');
   assert.equal(await choose(load([], 404)), '');
@@ -42,5 +43,5 @@ const load = (methods, status = 200) => async () => ({ status, ok: status === 20
   await new Promise(resolve => setImmediate(resolve));
   dialog.events.cancel({ preventDefault() {} });
   assert.equal(await pending, null);
-  console.log('Payment chooser: 8 offline checks passed');
+  console.log('Payment chooser: 9 offline checks passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

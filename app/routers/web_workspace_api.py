@@ -483,6 +483,7 @@ from seedream_5_pro_kie import (
 from switchx_service import SwitchXClient, SwitchXError
 from topaz_image_replicate import TopazImageParams, run_topaz_image_upscale
 from topaz_pricing import get_photo_preset_settings, get_photo_preset_tokens
+from app.services import tbank_payments
 from yookassa_flow import create_yookassa_payment
 from yookassa_accounts import payment_methods
 from fastapi.responses import JSONResponse
@@ -4947,11 +4948,55 @@ class WorkspaceSubscriptionCreatePayload(BaseModel):
     payment_account: Optional[str] = Field(default=None, max_length=16)
 
 
+def _workspace_payment_options(uid):
+    options = payment_methods(uid, authenticated=uid > 0)
+    if uid > 0 and tbank_payments.checkout_available():
+        options["methods"].append({"id": "tbank", "label": "Т-Банк — карта / СБП"})
+        if not options["default"]:
+            options["default"] = "tbank"
+    return options
+
+
 @router.get("/payment/methods")
 async def workspace_payment_methods(user: Dict[str, Any] = Depends(get_current_workspace_user)):
     account = ensure_workspace_account_from_claims(user)
     uid = int(account.get("id") or user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
-    return JSONResponse(payment_methods(uid, authenticated=uid > 0), headers={"Cache-Control": "no-store"})
+    return JSONResponse(_workspace_payment_options(uid), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/payment/tbank/notify")
+async def workspace_tbank_notification(request: Request):
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError("JSON object required")
+        await tbank_payments.handle_notice(body)
+    except PermissionError:
+        return Response(status_code=403)
+    except (ValueError, TypeError):
+        return Response(status_code=400)
+    except Exception:
+        return Response(status_code=503)
+    return Response(content="OK", media_type="text/plain")
+
+
+_tbank_recovery_task = None
+
+
+@router.on_event("startup")
+async def start_tbank_recovery():
+    global _tbank_recovery_task
+    if tbank_payments.has_terminal() and (_tbank_recovery_task is None or _tbank_recovery_task.done()):
+        _tbank_recovery_task = asyncio.create_task(tbank_payments.recovery_loop())
+
+
+@router.on_event("shutdown")
+async def stop_tbank_recovery():
+    global _tbank_recovery_task
+    if _tbank_recovery_task is not None:
+        _tbank_recovery_task.cancel()
+        await asyncio.gather(_tbank_recovery_task, return_exceptions=True)
+        _tbank_recovery_task = None
 
 
 @router.get("/topup/packs")
@@ -4975,8 +5020,10 @@ async def workspace_topup_create(payload: WorkspaceTopupCreatePayload, user: Dic
         raise HTTPException(status_code=400, detail="Для оплаты картой или СБП сначала добавь email в профиле аккаунта.")
 
     try:
-        payment_id, confirmation_url = await create_yookassa_payment(
-            payment_account=payload.payment_account,
+        selected = payload.payment_account or _workspace_payment_options(uid)["default"]
+        create = tbank_payments.create_payment if selected == "tbank" else create_yookassa_payment
+        payment_id, confirmation_url = await create(
+            payment_account=selected,
             authenticated_user=True,
             amount_rub=int(pack["rub"]),
             description=f'Пополнение баланса: {int(pack["tokens"])} токенов',
@@ -5016,7 +5063,10 @@ async def workspace_yookassa_payment_status(
     if not pid:
         raise HTTPException(status_code=400, detail="payment_id обязателен")
     try:
-        result = await reconcile_yookassa_payment(pid, expected_user_id=uid, source="workspace_client_status")
+        if pid.startswith("tb-"):
+            result = await tbank_payments.buyer_status(pid, uid)
+        else:
+            result = await reconcile_yookassa_payment(pid, expected_user_id=uid, source="workspace_client_status")
     except PermissionError:
         raise HTTPException(status_code=403, detail="Платёж принадлежит другому аккаунту.")
     except Exception as exc:
@@ -5024,7 +5074,7 @@ async def workspace_yookassa_payment_status(
     # The workspace client can be the first recovery path when the provider
     # webhook was lost. Financial credit is already committed by reconcile();
     # partner commission is a separate idempotent RPC, so complete it here too.
-    if str(result.get("status") or "").strip().lower() == "applied":
+    if not pid.startswith("tb-") and str(result.get("status") or "").strip().lower() == "applied":
         try:
             await asyncio.to_thread(
                 apply_topup_event,
@@ -5087,8 +5137,10 @@ async def workspace_subscription_create(payload: WorkspaceSubscriptionCreatePayl
         raise HTTPException(status_code=400, detail="Тариф настроен некорректно.")
 
     try:
-        payment_id, confirmation_url = await create_yookassa_payment(
-            payment_account=payload.payment_account,
+        selected = payload.payment_account or _workspace_payment_options(uid)["default"]
+        create = tbank_payments.create_payment if selected == "tbank" else create_yookassa_payment
+        payment_id, confirmation_url = await create(
+            payment_account=selected,
             authenticated_user=True,
             amount_rub=price_rub,
             description=f"Тариф {plan_name}: {tokens} токенов на {duration_days} дней",

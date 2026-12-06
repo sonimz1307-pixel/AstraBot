@@ -19,7 +19,7 @@
     if (!data || !data.ok || !Array.isArray(data.methods)) {
       throw new Error('Не удалось загрузить способы оплаты.');
     }
-    const methods = data.methods.filter(item => item && ['legacy', 'new'].includes(item.id));
+    const methods = data.methods.filter(item => item && ['legacy', 'new', 'tbank'].includes(item.id));
     if (!methods.length) return ''; // Existing Telegram Stars fallback.
     if (methods.length === 1) return methods[0].id;
     if (selectionOpen) throw new Error('Сначала завершите выбор способа оплаты.');

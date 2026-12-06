@@ -82,16 +82,18 @@ function setup(fetch) {
   assert.equal(canceled.state.clears, 1);
   checks++;
 
-  const selectedRequests = [];
-  const newBackend = setup(async (url, options) => {
-    selectedRequests.push({ url, options });
-    return url.endsWith('/methods') ? response(200, { ok: true, methods: [{ id: 'new' }], default: 'new' })
-      : response(200, { ok: true, payment_id: 'new-payment', confirmation_url: 'https://checkout.example.invalid/new' });
-  });
-  assert.equal(await newBackend.context.resumePendingTopup(), true);
-  assert.equal(JSON.parse(selectedRequests[1].options.body).payment_account, 'new');
-  assert.deepEqual(newBackend.state.saved, [['pending_payment', 'new-payment']]);
-  checks++;
+  for (const method of ['new', 'tbank']) {
+    const selectedRequests = [];
+    const newBackend = setup(async (url, options) => {
+      selectedRequests.push({ url, options });
+      return url.endsWith('/methods') ? response(200, { ok: true, methods: [{ id: method }], default: method })
+        : response(200, { ok: true, payment_id: 'new-payment', confirmation_url: 'https://checkout.example.invalid/new' });
+    });
+    assert.equal(await newBackend.context.resumePendingTopup(), true);
+    assert.equal(JSON.parse(selectedRequests[1].options.body).payment_account, method);
+    assert.deepEqual(newBackend.state.saved, [['pending_payment', 'new-payment']]);
+    checks++;
+  }
   assert.equal(fs.readFileSync(path.join(root, 'static/nabex-payments.js'), 'utf8'),
     fs.readFileSync(path.join(root, 'web_workspace_frontend/nabex-payments.js'), 'utf8'));
   console.log(`Workspace payment integration: ${checks} offline checks passed`);
