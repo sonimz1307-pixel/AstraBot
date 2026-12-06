@@ -325,3 +325,82 @@ class KlingRedisAdapterTests(unittest.TestCase):
             )
         self.ledger.cursor.assert_not_called()
         self.analytics.execute.assert_not_called()
+
+
+class SunoApiWorkspaceMusicAdapterTests(unittest.TestCase):
+    def setUp(self):
+        from analytics.provider_evidence_pipeline import (
+            ingest_sunoapi_workspace_music_provider_generation_evidence,
+        )
+        self.ingest_sunoapi = ingest_sunoapi_workspace_music_provider_generation_evidence
+        self.ledger = MagicMock()
+        self.ledger_cursor = self.ledger.cursor.return_value.__enter__.return_value
+        self.analytics = MagicMock()
+        self.analytics.execute.return_value.fetchone.return_value = (True,)
+
+    def call_adapter(self, *, meta=None, **overrides):
+        ledger_meta = {
+            "ref_tag": "music-charge-tag",
+            "origin": "workspace_music",
+            "ai": "suno",
+            "backend": "sunoapi",
+        }
+        if meta is not None:
+            ledger_meta.update(meta)
+        self.ledger_cursor.fetchall.return_value = [(
+            "persisted-music-uuid", "workspace_music", -2,
+            ledger_meta, "2026-12-06T09:00:00Z",
+        )]
+        args = {
+            "analytics_connection": self.analytics,
+            "ledger_connection": self.ledger,
+            "charge_ref_id": "music-charge-tag",
+            "internal_job_id": "music-job-123",
+            "provider_task_id": "suno-task-456",
+            "model": "V5",
+            "observed_at": "2026-12-06T09:05:00Z",
+        }
+        args.update(overrides)
+        return self.ingest_sunoapi(**args)
+
+    def test_imports_sunoapi_redis_mapping_with_unknown_status(self):
+        result = self.call_adapter()
+        self.assertTrue(result["inserted"])
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["evidence"]["provider"], "sunoapi")
+        self.assertEqual(result["evidence"]["provider_task_id"], "suno-task-456")
+        self.assertEqual(result["evidence"]["internal_job_id"], "music-job-123")
+        self.assertEqual(result["evidence"]["charge_ref"], "persisted-music-uuid")
+        self.assertEqual(result["evidence"]["model"], "V5")
+
+    def test_rejects_wrong_backend_before_analytics_write(self):
+        with self.assertRaisesRegex(ValueError, "backend metadata"):
+            self.call_adapter(meta={"backend": "piapi"})
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_wrong_ai_before_analytics_write(self):
+        with self.assertRaisesRegex(ValueError, "AI metadata"):
+            self.call_adapter(meta={"ai": "udio"})
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_wrong_charge_reason_before_analytics_write(self):
+        self.ledger_cursor.fetchall.return_value = [(
+            "persisted-music-uuid", "workspace_music_refund", -2,
+            {"ref_tag": "music-charge-tag", "origin": "workspace_music",
+             "ai": "suno", "backend": "sunoapi"},
+            "2026-12-06T09:00:00Z",
+        )]
+        with self.assertRaisesRegex(ValueError, "reason does not match"):
+            self.call_adapter()
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_missing_task_id_before_ledger_lookup(self):
+        with self.assertRaisesRegex(ValueError, "provider_task_id"):
+            self.call_adapter(provider_task_id=" ")
+        self.ledger.cursor.assert_not_called()
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_shared_connections(self):
+        with self.assertRaisesRegex(ValueError, "must be separate"):
+            self.call_adapter(ledger_connection=self.analytics)
+        self.analytics.execute.assert_not_called()
