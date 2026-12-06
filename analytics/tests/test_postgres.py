@@ -60,8 +60,10 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(query("clients",connect=self.reader)[0]["unique_clients"],3)
     def test_duplicates(self):
         row=self.metric("payment_reconciliation")
-        self.assertEqual(row["duplicate_rows"],1)
-        self.assertEqual(row["deduplicated_recorded_rub"],60)
+        self.assertEqual(row["duplicate_rows"],2)
+        self.assertEqual(row["conflicting_amount_keys"],1)
+        self.assertEqual(row["unresolved_amount_keys"],1)
+        self.assertEqual(row["deduplicated_recorded_rub"],100)
 
     def test_revenue_deduplicates_duplicate_payment_ledger_rows(self):
         from decimal import Decimal
