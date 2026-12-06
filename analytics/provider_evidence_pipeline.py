@@ -358,6 +358,7 @@ def ingest_sunoapi_workspace_music_provider_generation_evidence(
     provider_task_id,
     model,
     observed_at,
+    provider_backend="sunoapi",
     source="sunoapi_workspace_music_redis_reliable_state",
 ):
     """Join a recovered SunoAPI task ID to its original workspace_music debit.
@@ -396,6 +397,9 @@ def ingest_sunoapi_workspace_music_provider_generation_evidence(
 
     charge_ref = charge_ref_id.strip()
     normalized_model = model.strip()
+    actual_backend = str(provider_backend or "").strip().casefold()
+    if actual_backend != "sunoapi":
+        raise ValueError("Redis task backend metadata does not match SunoAPI")
     ledger_row = fetch_persisted_ledger_evidence(
         ledger_connection, charge_ref, "workspace_music"
     )
@@ -406,8 +410,8 @@ def ingest_sunoapi_workspace_music_provider_generation_evidence(
         raise ValueError("Workspace music ledger origin metadata does not match")
     if str(meta.get("ai") or "").strip().casefold() != "suno":
         raise ValueError("Workspace music ledger AI metadata does not match Suno")
-    if str(meta.get("backend") or "").strip().casefold() != "sunoapi":
-        raise ValueError("Workspace music ledger backend metadata does not match SunoAPI")
+    if str(meta.get("backend") or "").strip().casefold() not in {"auto", "sunoapi"}:
+        raise ValueError("Workspace music ledger backend selection does not match Suno/SunoAPI")
 
     provider_task = {
         "provider": "sunoapi",
