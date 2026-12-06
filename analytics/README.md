@@ -44,3 +44,26 @@ Refund reconciliation fetches the refund from the originating shop and also fetc
 8. Prepare deployment and rollback instructions. Do not deploy or change production configuration without separate approval.
 
 No production migration, Supabase change, Render change, deployment, real payment or live generation is authorized by this prototype.
+
+
+## Provider cost evidence import (read-only prototype)
+
+`analytics.provider_cost_import.parse_provider_cost_csv` parses a normalized CSV export into validated in-memory records. It does not call KIE/Suno, access provider credentials, write to PostgreSQL/Supabase, or alter billing.
+
+Required CSV columns:
+
+`entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document`
+
+Optional FX evidence must be supplied as a complete set:
+
+`rate_to_rub,rate_date,rate_source`
+
+Rules:
+
+- Each invoice/usage line needs a stable unique `entry_id`, a model, a generation reference and a source-document reference.
+- Amounts must be finite and nonnegative; currency must be a three-letter code.
+- FX is never fetched or guessed. Without complete FX evidence, the line remains `pending` and has no RUB value.
+- Duplicate line IDs, conflicting/malformed rows and partial FX evidence are rejected.
+- The parser keeps provider/model/generation linkage so a later reconciliation can detect unallocated or unmatched costs.
+
+This is an import boundary, not a live vendor integration or persisted cost ledger. Actual KIE/Suno exports must be mapped to this normalized format only after their official report fields and billing semantics are verified. Persistent storage, vendor API polling, and any Supabase schema changes remain separate work requiring explicit approval.
