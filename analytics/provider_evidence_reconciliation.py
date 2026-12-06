@@ -105,8 +105,14 @@ def ingest_provider_snapshot(
             observed_at=observed_at,
         )
 
-    # Workspace music's backend is authoritative only when read from the
-    # reliable Redis state; the job payload independently confirms AI= S uno.
+    # Workspace music additionally requires the stable generation ID used
+    # by its existing ledger/evidence adapter.
+    generation_id = str(job.get("generation_id") or "").strip()
+    if not generation_id:
+        raise ValueError("Workspace music job snapshot requires generation_id")
+
+    # The backend is authoritative only when read from reliable Redis state;
+    # the job payload independently confirms the selected Suno AI route.
     return ingest_workspace_music_redis_state(
         analytics_connection,
         ledger_connection,
