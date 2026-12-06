@@ -168,8 +168,11 @@ class PostgresTests(unittest.TestCase):
     def test_cost(self):
         from decimal import Decimal
         self.assertEqual(self.metric("provider_estimates")["estimated_provider_usd"],Decimal("0.2"))
-    def _insert_provider_evidence(self, *, provider="kie", task_id="task-ci-1",
-                                  charge_ref="charge-ci-1", reason="seedance25_video"):
+    def _insert_provider_evidence(self, *, provider="kie", task_id=None,
+                                  charge_ref=None, reason="seedance25_video"):
+        suffix = self._testMethodName
+        task_id = task_id or f"task-{suffix}"
+        charge_ref = charge_ref or f"charge-{suffix}"
         with self.connect() as c:
             c.execute("""
                 INSERT INTO nabex_analytics.provider_generation_evidence
@@ -185,8 +188,8 @@ class PostgresTests(unittest.TestCase):
             c.execute("""
                 INSERT INTO nabex_analytics.provider_generation_status_events
                     (provider, provider_task_id, status, observed_at, source)
-                VALUES ('kie', 'task-ci-1', 'success', '2026-01-01T10:01:00Z', 'provider_callback')
-            """)
+                VALUES ('kie', %s, 'success', '2026-01-01T10:01:00Z', 'provider_callback')
+            """, (f"task-{self._testMethodName}",))
             row = c.execute("""
                 SELECT e.provider, e.provider_task_id, e.internal_job_id,
                        e.charge_ref, e.charge_reason, s.status
@@ -217,14 +220,14 @@ class PostgresTests(unittest.TestCase):
             with self.assertRaises(psycopg.errors.RaiseException):
                 c.execute("""
                     UPDATE nabex_analytics.provider_generation_evidence
-                       SET model = 'Kling' WHERE provider = 'kie' AND provider_task_id = 'task-ci-1'
-                """)
+                       SET model = 'Kling' WHERE provider = 'kie' AND provider_task_id = %s
+                """, (f"task-{self._testMethodName}",))
         with self.connect() as c:
             with self.assertRaises(psycopg.errors.RaiseException):
                 c.execute("""
                     DELETE FROM nabex_analytics.provider_generation_evidence
-                     WHERE provider = 'kie' AND provider_task_id = 'task-ci-1'
-                """)
+                     WHERE provider = 'kie' AND provider_task_id = %s
+                """, (f"task-{self._testMethodName}",))
 
     def test_provider_status_history_cannot_be_rewritten(self):
         import psycopg
@@ -233,15 +236,15 @@ class PostgresTests(unittest.TestCase):
             c.execute("""
                 INSERT INTO nabex_analytics.provider_generation_status_events
                     (provider, provider_task_id, status, observed_at, source)
-                VALUES ('kie', 'task-ci-1', 'running', '2026-01-01T10:00:30Z', 'provider_poll')
-            """)
+                VALUES ('kie', %s, 'running', '2026-01-01T10:00:30Z', 'provider_poll')
+            """, (f"task-{self._testMethodName}",))
         with self.connect() as c:
             with self.assertRaises(psycopg.errors.RaiseException):
                 c.execute("""
                     UPDATE nabex_analytics.provider_generation_status_events
                        SET status = 'success'
-                     WHERE provider = 'kie' AND provider_task_id = 'task-ci-1'
-                """)
+                     WHERE provider = 'kie' AND provider_task_id = %s
+                """, (f"task-{self._testMethodName}",))
 
     def test_raw_access_denied(self):
         import psycopg
