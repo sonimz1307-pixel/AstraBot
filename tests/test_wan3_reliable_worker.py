@@ -55,8 +55,10 @@ class Wan3ReliableWorkerStructureTests(unittest.TestCase):
 
     def test_queue_guard_reserves_wan_queue_from_provider_collisions(self):
         source = (ROOT / "wan3_queue_guard.py").read_text(encoding="utf-8")
-        self.assertIn('("WAN3_QUEUE_NAME", "wan3")', source)
         self.assertIn("def assert_wan3_queue_isolated", source)
+        worker_source = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
+        self.assertIn('WAN3_QUEUE_NAME = (os.getenv("WAN3_QUEUE_NAME", "wan3")', worker_source)
+        self.assertIn("assert_wan3_queue_isolated(WAN3_QUEUE_NAME)", worker_source)
 
 
 class Wan3CreateTaskSafetyTests(unittest.IsolatedAsyncioTestCase):
