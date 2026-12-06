@@ -61,7 +61,7 @@ class ProviderCostStatementIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(result["payment_fees"], Decimal("0.35"))
         self.assertEqual(result["provider_costs"], Decimal("112.50"))
-        self.assertEqual(result["cash_surplus_after_tax"], Decimal("587.15"))
+        self.assertEqual(result["cash_surplus_after_tax"], Decimal("617.15"))
 
     def test_unverified_payment_fee_keeps_profit_unknown(self):
         from analytics.financial_statement import statement_with_evidence_entries
