@@ -41,6 +41,26 @@ class RemoteTests(unittest.TestCase):
         with self.assertRaises(jwt.InvalidIssuerError):
             self.verifier.decode(self.token(iss="https://other.test/"))
 
+    def test_missing_exp_is_rejected(self):
+        claims = dict(iss=ISSUER, aud=RESOURCE, sub="test-user", scope="analytics:read")
+        token = jwt.encode(claims, self.key, algorithm="RS256")
+        with self.assertRaises(jwt.MissingRequiredClaimError):
+            self.verifier.decode(token)
+
+    def test_non_string_scope_is_rejected(self):
+        token = self.token(scope=["analytics:read"])
+        self.assertIsNone(self.verifier.decode(token))
+
+    def test_wrong_signing_algorithm_is_rejected(self):
+        token = jwt.encode(
+            dict(iss=ISSUER, aud=RESOURCE, sub="test-user",
+                 exp=int(time.time())+300, scope="analytics:read"),
+            self.key,
+            algorithm="RS512",
+        )
+        with self.assertRaises(jwt.InvalidAlgorithmError):
+            self.verifier.decode(token)
+
     def test_scope(self):
         self.assertIsNone(self.verifier.decode(self.token(scope="other")))
 
