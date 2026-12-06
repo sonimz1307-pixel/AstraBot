@@ -4,7 +4,7 @@ This module never opens a database connection. Callers must provide a
 connection to the isolated analytics staging database using a dedicated
 ingestion role. It is not wired into AstraBot workers or production billing.
 """
-from analytics.provider_evidence import build_generation_evidence
+from analytics.provider_evidence import build_generation_evidence_from_ledger
 
 _ALLOWED_STATUSES = frozenset({
     "submitted", "queued", "running", "success", "failed", "cancelled", "unknown",
@@ -16,7 +16,7 @@ class EvidenceConflictError(ValueError):
 
 
 def persist_generation_evidence(
-    conn, provider_task, submission, *, observed_at, source
+    conn, provider_task, submission, *, ledger_row, observed_at, source
 ):
     """Persist one immutable task/charge mapping and an idempotent status event.
 
@@ -30,7 +30,7 @@ def persist_generation_evidence(
     if not isinstance(source, str) or not source.strip():
         raise ValueError("source is required")
 
-    evidence = build_generation_evidence(provider_task, submission)
+    evidence = build_generation_evidence_from_ledger(provider_task, submission, ledger_row)
     status = evidence["status"]
     if status not in _ALLOWED_STATUSES:
         raise ValueError("Unsupported provider task status")
