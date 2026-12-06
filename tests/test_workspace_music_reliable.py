@@ -37,11 +37,10 @@ class WorkspaceMusicReliableWorkerTests(unittest.TestCase):
     def test_workspace_media_worker_starts_dedicated_music_consumer(self):
         tree = _tree("worker_workspace_media.py")
         main = _function(tree, "main")
-        attrs = {
-            item.func.attr for item in ast.walk(main)
-            if isinstance(item, ast.Call) and isinstance(item.func, ast.Attribute)
+        main_names = {
+            item.id for item in ast.walk(main) if isinstance(item, ast.Name)
         }
-        self.assertIn("_workspace_music_worker_slot", attrs)
+        self.assertIn("_workspace_music_worker_slot", main_names)
         slot = _function(tree, "_workspace_music_worker_slot")
         calls = _calls(slot)
         for required in ("dequeue_reliable_job", "ack_reliable_job",
