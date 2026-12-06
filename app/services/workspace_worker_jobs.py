@@ -637,6 +637,8 @@ async def process_tg_seedance25_video_job(
     charge_tokens = int(job.get("charge_tokens") or 0)
     charge_ref_id = str(job.get("charge_ref_id") or "").strip()
     refund_reason = str(job.get("refund_reason") or "seedance25_video_refund").strip()
+    if refund_reason != "seedance25_video_refund":
+        raise RuntimeError("Seedance 2.5 job has an invalid refund reason")
     known_task_id = str(job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
     provider_submission_started = False
 
