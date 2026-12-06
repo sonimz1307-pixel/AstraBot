@@ -18,6 +18,7 @@ from queue_redis import (
 from app.services.workspace_worker_jobs import (
     Seedance25SubmissionUnknownError,
     process_tg_seedance25_video_job,
+    WorkspaceMusicSubmissionUnknownError,
     process_tg_grok_video_job,
     process_tg_kling3_kie_video_job,
     Kling3KieSubmissionUnknownError,
@@ -37,6 +38,7 @@ WORKSPACE_VEO_RELAX_QUEUE_NAME = (os.getenv("WORKSPACE_VEO_RELAX_QUEUE_NAME", "w
 WORKSPACE_GROK15_QUEUE_NAME = (os.getenv("WORKSPACE_GROK15_QUEUE_NAME", "workspace_grok15") or "workspace_grok15").strip() or "workspace_grok15"
 TG_TTS_QUEUE_NAME = (os.getenv("TG_TTS_QUEUE_NAME", "workspace_tg_tts") or "workspace_tg_tts").strip() or "workspace_tg_tts"
 SEEDANCE25_QUEUE_NAME = (os.getenv("SEEDANCE25_QUEUE_NAME", "seedance25") or "seedance25").strip() or "seedance25"
+WORKSPACE_MUSIC_QUEUE_NAME = (os.getenv("WORKSPACE_MUSIC_QUEUE_NAME", "workspace_music") or "workspace_music").strip() or "workspace_music"
 WAN3_QUEUE_NAME = (os.getenv("WAN3_QUEUE_NAME", "wan3") or "wan3").strip() or "wan3"
 KLING3_KIE_QUEUE_NAME = (os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
 VIDEO_CONCURRENCY = int(os.getenv("WORKSPACE_VIDEO_CONCURRENCY", "3"))
@@ -58,6 +60,9 @@ SEEDANCE25_CONCURRENCY = max(1, int(os.getenv("SEEDANCE25_CONCURRENCY", "2") or 
 KLING3_KIE_RELIABLE_STALE_SEC = max(120, int(os.getenv("KLING3_KIE_RELIABLE_STALE_SEC", "300") or "300"))
 KLING3_KIE_RELIABLE_TOUCH_SEC = max(15, int(os.getenv("KLING3_KIE_RELIABLE_TOUCH_SEC", "60") or "60"))
 KLING3_KIE_CONCURRENCY = max(1, int(os.getenv("KLING3_KIE_CONCURRENCY", "2") or "2"))
+WORKSPACE_MUSIC_RELIABLE_STALE_SEC = max(120, int(os.getenv("WORKSPACE_MUSIC_RELIABLE_STALE_SEC", "300") or "300"))
+WORKSPACE_MUSIC_RELIABLE_TOUCH_SEC = max(15, int(os.getenv("WORKSPACE_MUSIC_RELIABLE_TOUCH_SEC", "60") or "60"))
+WORKSPACE_MUSIC_RELIABLE_CONCURRENCY = max(1, int(os.getenv("WORKSPACE_MUSIC_RELIABLE_CONCURRENCY", "2") or "2"))
 DELAYED_PROMOTE_BATCH_SIZE = max(1, int(os.getenv("WORKSPACE_DELAYED_PROMOTE_BATCH_SIZE", "50") or "50"))
 
 video_sem = asyncio.Semaphore(VIDEO_CONCURRENCY)
@@ -67,6 +72,7 @@ grok15_sem = asyncio.Semaphore(GROK15_CONCURRENCY)
 wan3_sem = asyncio.Semaphore(WAN3_CONCURRENCY)
 seedance25_sem = asyncio.Semaphore(SEEDANCE25_CONCURRENCY)
 kling3_kie_sem = asyncio.Semaphore(KLING3_KIE_CONCURRENCY)
+workspace_music_reliable_sem = asyncio.Semaphore(WORKSPACE_MUSIC_RELIABLE_CONCURRENCY)
 music_sem = asyncio.Semaphore(MUSIC_CONCURRENCY)
 tts_sem = asyncio.Semaphore(TTS_CONCURRENCY)
 tg_tts_sem = asyncio.Semaphore(TG_TTS_CONCURRENCY)
@@ -932,6 +938,194 @@ async def _kling3_kie_worker_slot(slot: int) -> None:
 
 
 
+
+async def _workspace_music_persist_task_id(*, job: Dict[str, Any], task_id: str, backend: str) -> None:
+    task = str(task_id or "").strip()
+    provider = str(backend or "").strip().lower()
+    job_id = str(job.get("job_id") or "").strip()
+    if not task or not provider or not job_id:
+        raise RuntimeError("Workspace music task persistence requires task_id, backend and job_id")
+    job["resume_task_id"] = task
+    job["resume_backend"] = provider
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            await set_reliable_job_state(
+                queue_name=WORKSPACE_MUSIC_QUEUE_NAME,
+                job_id=job_id,
+                updates={"task_id": task, "backend": provider, "phase": "provider_running"},
+                ttl_sec=30 * 24 * 3600,
+            )
+            state = await get_reliable_job_state(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job_id=job_id)
+            if (str((state or {}).get("task_id") or "").strip() == task
+                    and str((state or {}).get("backend") or "").strip().lower() == provider):
+                return
+        except Exception as exc:
+            if attempt == 1 or attempt % 12 == 0:
+                print(f"[workspace_media/music] task state persistence retry job={job_id}: {exc}", flush=True)
+        await asyncio.sleep(min(5.0, 0.5 * attempt))
+
+
+async def _workspace_music_lease_heartbeat(job: Dict[str, Any]) -> None:
+    while True:
+        await asyncio.sleep(float(WORKSPACE_MUSIC_RELIABLE_TOUCH_SEC))
+        owned = await touch_reliable_job(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job=job)
+        if owned is False:
+            raise RuntimeError(f"Workspace music reliable lease lost for job={job.get('job_id')}")
+
+
+async def _workspace_music_worker_slot(slot: int) -> None:
+    consumer = f"workspace_media:music:{os.getpid()}:{slot}"
+    print(f"[workspace_media] workspace music reliable slot={slot} queue={WORKSPACE_MUSIC_QUEUE_NAME}", flush=True)
+    while True:
+        job: Optional[Dict[str, Any]] = None
+        heartbeat: Optional[asyncio.Task] = None
+        handler_task: Optional[asyncio.Task] = None
+        try:
+            job = await dequeue_reliable_job(
+                queue_name=WORKSPACE_MUSIC_QUEUE_NAME,
+                consumer_name=consumer,
+                timeout_sec=10,
+                stale_after_sec=WORKSPACE_MUSIC_RELIABLE_STALE_SEC,
+            )
+            if not job:
+                continue
+            job_id = str(job.get("job_id") or "").strip()
+            state = await get_reliable_job_state(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job_id=job_id) if job_id else {}
+            terminal = str((state or {}).get("terminal") or "").strip().lower()
+            if terminal in {"completed", "failed", "review_required"}:
+                acked = await ack_reliable_job(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job=job)
+                if acked and job_id and terminal != "review_required":
+                    await delete_reliable_job_state(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job_id=job_id)
+                job = None
+                continue
+
+            resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or "").strip()
+            resume_backend = str((state or {}).get("backend") or job.get("resume_backend") or "").strip().lower()
+
+            async def _persist(task_id: str, backend: str) -> None:
+                await _workspace_music_persist_task_id(job=job, task_id=task_id, backend=backend)
+
+            async def _run_job() -> bool:
+                async with workspace_music_reliable_sem:
+                    return bool(await process_workspace_music_job(
+                        job,
+                        on_provider_task_id=_persist,
+                        resume_task_id=resume_task_id,
+                        resume_backend=resume_backend,
+                    ))
+
+            heartbeat = asyncio.create_task(_workspace_music_lease_heartbeat(job))
+            handler_task = asyncio.create_task(_run_job())
+            done, _pending = await asyncio.wait(
+                {handler_task, heartbeat}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if heartbeat in done:
+                lease_exc = heartbeat.exception()
+                if lease_exc is not None:
+                    if handler_task and not handler_task.done():
+                        handler_task.cancel()
+                        try:
+                            await handler_task
+                        except asyncio.CancelledError:
+                            pass
+                    print(f"[workspace_media/music] lease lost; old handler stopped job={job_id}", flush=True)
+                    job = None
+                    heartbeat = None
+                    handler_task = None
+                    continue
+
+            ok = bool(await handler_task)
+            handler_task = None
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+                heartbeat = None
+            if job_id:
+                await set_reliable_job_state(
+                    queue_name=WORKSPACE_MUSIC_QUEUE_NAME,
+                    job_id=job_id,
+                    updates={
+                        "task_id": str(job.get("resume_task_id") or resume_task_id or ""),
+                        "backend": str(job.get("resume_backend") or resume_backend or ""),
+                        "terminal": "completed" if ok else "failed",
+                        "phase": "completed" if ok else "failed",
+                    },
+                )
+            acked = await ack_reliable_job(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job=job)
+            if acked and job_id:
+                await delete_reliable_job_state(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job_id=job_id)
+            print(f"[workspace_media] music {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
+            job = None
+        except asyncio.CancelledError:
+            if heartbeat:
+                heartbeat.cancel()
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+            if job:
+                try:
+                    await asyncio.shield(requeue_reliable_job(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job=job))
+                except Exception as requeue_exc:
+                    print(f"[workspace_media/music] shutdown requeue failed: {requeue_exc}", flush=True)
+            raise
+        except WorkspaceMusicSubmissionUnknownError as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+            job_id = str((job or {}).get("job_id") or "").strip()
+            if job_id:
+                while True:
+                    try:
+                        await set_reliable_job_state(
+                            queue_name=WORKSPACE_MUSIC_QUEUE_NAME,
+                            job_id=job_id,
+                            updates={
+                                "terminal": "review_required",
+                                "phase": "review_required",
+                                "error_code": "provider_submission_unknown",
+                                "generation_id": str((job or {}).get("generation_id") or ""),
+                                "charge_ref_id": str((job or {}).get("charge_ref_id") or ""),
+                                "user_id": int((job or {}).get("user_id") or 0),
+                            },
+                            ttl_sec=30 * 24 * 3600,
+                        )
+                        await ack_reliable_job(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job=job)
+                        break
+                    except Exception as state_exc:
+                        print(f"[workspace_media/music] review settlement retry job={job_id}: {state_exc}", flush=True)
+                        await asyncio.sleep(5.0)
+            print(f"[workspace_media/music] manual settlement required job={job_id}: {exc}", flush=True)
+            job = None
+        except Exception as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+            print(f"[workspace_media/music] retryable job={job.get('job_id') if job else None}: {exc}", flush=True)
+            await asyncio.sleep(2.0)
+
+
+
+
 async def main() -> None:
     assert_wan3_queue_isolated(WAN3_QUEUE_NAME)
     print(
@@ -995,6 +1189,12 @@ async def main() -> None:
         raise RuntimeError("KLING3_KIE_QUEUE_NAME must be isolated from other queues: " + ", ".join(kling_conflicts or ["Seedance/Wan queue overlap"]))
     for slot in range(1, KLING3_KIE_CONCURRENCY + 1):
         consumers.append(asyncio.create_task(_kling3_kie_worker_slot(slot)))
+    reserved_music_queues = wan3_reserved_queues()
+    music_conflicts = [label for label, value in reserved_music_queues.items() if label != "WORKSPACE_MUSIC_QUEUE_NAME" and value == WORKSPACE_MUSIC_QUEUE_NAME]
+    if music_conflicts or WORKSPACE_MUSIC_QUEUE_NAME in {SEEDANCE25_QUEUE_NAME, WAN3_QUEUE_NAME, KLING3_KIE_QUEUE_NAME}:
+        raise RuntimeError("WORKSPACE_MUSIC_QUEUE_NAME must be isolated from other queues: " + ", ".join(music_conflicts or ["media queue overlap"]))
+    for slot in range(1, WORKSPACE_MUSIC_RELIABLE_CONCURRENCY + 1):
+        consumers.append(asyncio.create_task(_workspace_music_worker_slot(slot)))
     # Reconcile the only cross-system uncertainty: charge committed in Supabase
     # while the Redis enqueue response was lost/unavailable. No extra worker is
     # created; this lightweight loop runs inside the existing media process.
