@@ -47,3 +47,10 @@ Before production, ingest authenticated provider usage/billing exports and YooKa
 The migration grants no writer or reader privileges. A DBA must separately provision a dedicated ingestion role with INSERT-only privileges on these tables and sequence usage as required, while the analytics reader must receive no access to the raw evidence tables. The disposable PostgreSQL test explicitly revokes raw-table access from its analytics reader role. Do not apply this migration to Supabase or production under the current project restrictions.
 
 The existing Redis reliable-job-state helper has a default three-day TTL and its JSON read/merge/write path is not an immutable accounting journal. It may support short-lived worker recovery, but it must not be treated as the long-term source of financial evidence. The staging PostgreSQL tables are a proposed durable evidence boundary; no runtime ingestion adapter is connected yet.
+
+
+## Provider evidence aggregate view (migration 007; staging only)
+
+The dashboard can read `provider_evidence`, an aggregate-only view grouped by Moscow day, provider, model and latest observed status. It exposes counts only; provider task IDs, internal job IDs and token charge references remain hidden. Missing status observations are reported as `unknown`.
+
+After applying migration 007 in a disposable/staging analytics database, grant the dedicated reader role SELECT on `nabex_analytics.daily_provider_evidence` only. Do not grant it SELECT on `provider_generation_evidence` or `provider_generation_status_events`. Verify this separation with the role/privilege tests before considering any production configuration.
