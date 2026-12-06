@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from analytics.provider_evidence_pipeline import (
     ingest_provider_generation_evidence,
@@ -483,3 +483,81 @@ class PiApiWorkspaceMusicAdapterTests(unittest.TestCase):
             self.call_adapter(provider_task_id=" ")
         self.ledger.cursor.assert_not_called()
         self.analytics.execute.assert_not_called()
+
+
+class WorkspaceMusicRedisDispatcherTests(unittest.TestCase):
+    def setUp(self):
+        from analytics.provider_evidence_pipeline import ingest_workspace_music_redis_state
+        self.ingest = ingest_workspace_music_redis_state
+        self.analytics = MagicMock()
+        self.ledger = MagicMock()
+        self.job = {
+            "job_id": "music-job-123",
+            "generation_id": "generation-456",
+            "charge_ref_id": "charge-ref-789",
+            "payload": {"ai": "suno", "model": "V5"},
+        }
+        self.state = {
+            "task_id": "provider-task-abc",
+            "backend": "sunoapi",
+            "phase": "provider_running",
+        }
+
+    @patch("analytics.provider_evidence_pipeline.ingest_sunoapi_workspace_music_provider_generation_evidence")
+    def test_dispatches_sunoapi_from_durable_redis_state(self, adapter):
+        adapter.return_value = {"inserted": True, "status": "unknown"}
+        result = self.ingest(
+            self.analytics, self.ledger, job=self.job, redis_state=self.state,
+            model="V5", observed_at="2026-12-06T10:00:00Z",
+        )
+        self.assertTrue(result["inserted"])
+        adapter.assert_called_once()
+        args, kwargs = adapter.call_args
+        self.assertEqual(args, (self.analytics, self.ledger))
+        self.assertEqual(kwargs["provider_task_id"], "provider-task-abc")
+        self.assertEqual(kwargs["internal_job_id"], "music-job-123")
+        self.assertEqual(kwargs["charge_ref_id"], "charge-ref-789")
+        self.assertEqual(kwargs["provider_backend"], "sunoapi")
+
+    @patch("analytics.provider_evidence_pipeline.ingest_piapi_workspace_music_provider_generation_evidence")
+    def test_dispatches_piapi_when_redis_backend_is_piapi(self, adapter):
+        adapter.return_value = {"inserted": True, "status": "unknown"}
+        state = {**self.state, "backend": "piapi"}
+        result = self.ingest(
+            self.analytics, self.ledger, job=self.job, redis_state=state,
+            model="V5", observed_at="2026-12-06T10:00:00Z",
+        )
+        self.assertTrue(result["inserted"])
+        adapter.assert_called_once()
+        self.assertEqual(adapter.call_args.kwargs["provider_backend"], "piapi")
+
+    def test_rejects_submission_started_without_durable_task_id(self):
+        state = {**self.state, "task_id": "", "phase": "provider_submission_started"}
+        with self.assertRaisesRegex(ValueError, "no provider task ID"):
+            self.ingest(
+                self.analytics, self.ledger, job=self.job, redis_state=state,
+                model="V5", observed_at="2026-12-06T10:00:00Z",
+            )
+
+    def test_rejects_nonterminal_or_review_state(self):
+        state = {**self.state, "phase": "review_required"}
+        with self.assertRaisesRegex(ValueError, "not a confirmed provider submission"):
+            self.ingest(
+                self.analytics, self.ledger, job=self.job, redis_state=state,
+                model="V5", observed_at="2026-12-06T10:00:00Z",
+            )
+
+    def test_rejects_wrong_ai_and_unknown_backend(self):
+        with self.assertRaisesRegex(ValueError, "AI selection"):
+            self.ingest(
+                self.analytics, self.ledger,
+                job={**self.job, "payload": {"ai": "udio"}},
+                redis_state=self.state, model="V5",
+                observed_at="2026-12-06T10:00:00Z",
+            )
+        with self.assertRaisesRegex(ValueError, "backend is unsupported"):
+            self.ingest(
+                self.analytics, self.ledger, job=self.job,
+                redis_state={**self.state, "backend": "unknown"},
+                model="V5", observed_at="2026-12-06T10:00:00Z",
+            )
