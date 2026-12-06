@@ -107,6 +107,7 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_kling3_kie_reliable_worker.py' -v
       - run: python -m unittest discover -s tests -p 'test_workspace_music_reliable.py' -v
       - run: python -m unittest discover -s tests -p 'test_kling3_turbo_reliable_worker.py' -v
+      - run: python -m unittest discover -s tests -p 'test_grok_reliable_worker.py' -v
       - run: python -m unittest discover -s tests -p 'test_grok_video_kie.py' -v && python -m unittest discover -s tests -p 'test_veo31_fast_relax_kie.py' -v
       - name: Verify Seedance 2.5 task recovery state in Redis
         env:
@@ -127,7 +128,7 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_gpt_image_26_kie.py' -v && python -m unittest discover -s tests -p 'test_openai_gpt_image_26.py' -v
       - run: python -m unittest discover -s tests -p 'test_gpt_image_26_queue.py' -v
       - run: python -m unittest discover -s tests -p 'test_gpt_image_26_redis.py' -v
-      - run: python -m compileall -q yookassa_flow.py yookassa_recovery.py yookassa_store.py gpt_image_26_kie.py gpt_image_26_queue.py app/services/workspace_worker_jobs.py worker_workspace_media.py app/routers/web_workspace_api.py worker_workspace_image.py tests/test_gpt_image_26_kie.py tests/test_gpt_image_26_queue.py tests/test_seedance25_reliable_worker.py tests/test_seedance25_worker_processor.py tests/test_seedance25_worker_redis.py tests/test_kling3_kie_reliable_worker.py tests/test_workspace_music_reliable.py tests/test_kling3_turbo_reliable_worker.py grok_video_replicate.py veo31_fast_relax_kie.py tests/test_grok_video_kie.py tests/test_veo31_fast_relax_kie.py
+      - run: python -m compileall -q yookassa_flow.py yookassa_recovery.py yookassa_store.py gpt_image_26_kie.py gpt_image_26_queue.py app/services/workspace_worker_jobs.py worker_workspace_media.py app/routers/web_workspace_api.py worker_workspace_image.py tests/test_gpt_image_26_kie.py tests/test_gpt_image_26_queue.py tests/test_seedance25_reliable_worker.py tests/test_seedance25_worker_processor.py tests/test_seedance25_worker_redis.py tests/test_kling3_kie_reliable_worker.py tests/test_workspace_music_reliable.py tests/test_kling3_turbo_reliable_worker.py tests/test_grok_reliable_worker.py grok_video_replicate.py veo31_fast_relax_kie.py tests/test_grok_video_kie.py tests/test_veo31_fast_relax_kie.py
       # Re-run this read-only credential check after KIE_API_TOKEN secret updates.
       # Recheck KIE credentials after key rotation.
       - name: Verify KIE API key (read-only credit check)
