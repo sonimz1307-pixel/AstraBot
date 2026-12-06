@@ -1,9 +1,15 @@
 import ast
+import os
 import pathlib
 import unittest
+from uuid import uuid4
 from unittest.mock import AsyncMock, patch
 
+os.environ.setdefault("REDIS_URL", os.environ.get("NABEX_TEST_REDIS_URL", "redis://127.0.0.1:6379/15"))
+
 from app.services import workspace_worker_jobs as jobs
+import worker_workspace_media as worker
+from queue_redis import delete_reliable_job_state, get_reliable_job_state
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -77,6 +83,22 @@ class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
         self.send_video = patch.object(jobs, "_tg_send_video_url", new=AsyncMock()).start()
         self.send_message = patch.object(jobs, "_tg_send_message", new=AsyncMock()).start()
         self.addCleanup(patch.stopall)
+
+    async def test_redis_persists_kling_task_id_for_recovery(self):
+        queue_name = f"kling3_kie_test_{uuid4().hex}"
+        job_id = f"kling_job_{uuid4().hex}"
+        task_id = f"kie_{uuid4().hex}"
+        job = {"job_id": job_id}
+        try:
+            with patch.object(worker, "KLING3_KIE_QUEUE_NAME", queue_name):
+                await worker._kling3_kie_persist_task_id(job=job, task_id=task_id)
+                state = await get_reliable_job_state(queue_name=queue_name, job_id=job_id)
+            self.assertEqual(state.get("task_id"), task_id)
+            self.assertEqual(state.get("phase"), "provider_running")
+            self.assertEqual(job.get("resume_task_id"), task_id)
+            self.assertEqual(job.get("provider_task_id"), task_id)
+        finally:
+            await delete_reliable_job_state(queue_name=queue_name, job_id=job_id)
 
     async def test_recovery_uses_existing_task_without_create(self):
         normalized = {"status": "succeeded", "finished": True, "video_url": "https://cdn.example/video.mp4"}
