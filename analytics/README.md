@@ -38,6 +38,8 @@ The webhook recognizes `refund.succeeded` separately from payment notifications.
 
 Refund reconciliation fetches the refund from the originating shop and also fetches its payment to validate live/test and shop metadata. It records the monetary refund idempotently and never changes token balances. A refund's identity, payment, shop, amount and currency are immutable. Stale events cannot downgrade succeeded or canceled status.
 
+`analytics.yookassa_cash_reconciliation.reconcile_yookassa_cash` reads confirmed payment intents and succeeded RUB refunds for explicitly selected originating payment IDs in one read-only transaction. It requires the original shop account and shop ID from the payment intent and checks each refund against that identity and the paid amount. The recorded refund subtotal stays visible. To finalize the cash refund total and net receipts, supply the complete set of successful `(shop_id, refund_id)` pairs from independently verified shop data for the same payment selection and snapshot. An independently verified empty set means zero refunds. This reconciles a selection of originating payments and their returns, while the existing daily cash-refund view reports by refund date. The staging connection needs explicitly scoped access to these source records.
+
 ## Read-only MCP
 
 - Local prototype: stdio transport.

@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 from analytics.mcp_server import query
 from analytics.token_revenue_reconciliation import reconcile_yookassa_token_revenue
+from analytics.yookassa_cash_reconciliation import reconcile_yookassa_cash
 
 @unittest.skipUnless(os.getenv("NABEX_TEST_DSN"), "Requires disposable CI database")
 class PostgresTests(unittest.TestCase):
@@ -47,7 +48,7 @@ class PostgresTests(unittest.TestCase):
             CREATE TABLE bot_user_balance (telegram_user_id bigint PRIMARY KEY, balance_tokens integer);
             CREATE TABLE yookassa_payment_intents (
                 payment_id text PRIMARY KEY, user_id bigint, tokens integer, amount_rub numeric,
-                state text, provider_status text, payment_type text
+                state text, provider_status text, payment_type text, metadata jsonb
             );
             """)
         with cls.connect() as c:
@@ -274,6 +275,67 @@ class PostgresTests(unittest.TestCase):
             c.commit()
             with self.assertRaisesRegex(ValueError, "does not match the balance ledger"):
                 reconcile_yookassa_token_revenue(c, **inputs, verified_bonus_credits=[bonus])
+
+    def test_yookassa_cash_refunds_match_payment_shop_and_independent_statement(self):
+        payments = ["cash-old", "cash-new"]
+        refund_ids = [("old-shop", "refund-shared"), ("new-shop", "refund-shared")]
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.yookassa_payment_intents VALUES
+                    ('cash-old', 606, 10, 100.00, 'applied', 'succeeded', 'topup',
+                     '{"yookassa_account":"legacy","yookassa_shop_id":"old-shop"}'),
+                    ('cash-new', 607, 15, 150.00, 'applied', 'succeeded', 'subscription',
+                     '{"yookassa_account":"new","yookassa_shop_id":"new-shop"}'),
+                    ('cash-no-refund', 608, 4, 20.00, 'applied', 'succeeded', 'topup',
+                     '{"yookassa_account":"new","yookassa_shop_id":"new-shop"}')
+                """)
+            c.execute("""
+                INSERT INTO public.yookassa_refunds
+                    (refund_id, payment_id, shop_account, shop_id, status, amount, payment_amount,
+                     currency, provider_created_at)
+                VALUES
+                    ('refund-shared', 'cash-old', 'legacy', 'old-shop', 'succeeded', 25, 100, 'RUB', '2026-07-01 12:00Z'),
+                    ('refund-shared', 'cash-new', 'new', 'new-shop', 'succeeded', 50, 150, 'RUB', '2026-07-01 12:00Z'),
+                    ('refund-pending', 'cash-new', 'new', 'new-shop', 'pending', 10, 150, 'RUB', '2026-07-01 12:00Z')
+                """)
+            c.commit()
+
+            observed = reconcile_yookassa_cash(c, payment_ids=payments)
+            self.assertEqual(observed["recorded_cash_refunds_rub"], Decimal("75.00"))
+            self.assertIsNone(observed["net_receipts_rub"])
+            self.assertIsNone(observed["cash_refunds_rub"])
+
+            reconciled = reconcile_yookassa_cash(c, payment_ids=payments, expected_refunds=refund_ids)
+            self.assertEqual(reconciled["gross_receipts_rub"], Decimal("250.00"))
+            self.assertEqual(reconciled["cash_refunds_rub"], Decimal("75.00"))
+            self.assertEqual(reconciled["net_receipts_rub"], Decimal("175.00"))
+            self.assertEqual(reconciled["succeeded_refund_count"], 2)
+            self.assertEqual([row["net_receipts_rub"] for row in reconciled["shops"]],
+                             [Decimal("75.00"), Decimal("100.00")])
+            no_refund = reconcile_yookassa_cash(c, payment_ids=["cash-no-refund"], expected_refunds=[])
+            self.assertEqual(no_refund["net_receipts_rub"], Decimal("20.00"))
+
+            with self.assertRaisesRegex(ValueError, "do not match independently verified refund IDs"):
+                reconcile_yookassa_cash(c, payment_ids=payments, expected_refunds=refund_ids[:1])
+
+            c.execute("""
+                INSERT INTO public.yookassa_refunds
+                    (refund_id, payment_id, shop_account, shop_id, status, amount, payment_amount,
+                     currency, provider_created_at)
+                VALUES ('extra-cash-refund', 'cash-old', 'legacy', 'old-shop', 'succeeded',
+                        80, 100, 'RUB', '2026-07-02 12:00Z')
+                """)
+            c.commit()
+            with self.assertRaisesRegex(ValueError, "exceed the original payment amount"):
+                reconcile_yookassa_cash(c, payment_ids=payments)
+
+            c.execute("""
+                UPDATE public.yookassa_refunds SET shop_account = 'new', shop_id = 'new-shop', amount = 10
+                 WHERE refund_id = 'extra-cash-refund'
+                """)
+            c.commit()
+            with self.assertRaisesRegex(ValueError, "disagrees with the original payment shop"):
+                reconcile_yookassa_cash(c, payment_ids=payments)
 
     def test_duplicate_payment_with_missing_source_amount_is_unresolved(self):
         with self.connect() as c:
