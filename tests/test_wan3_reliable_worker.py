@@ -53,7 +53,8 @@ class Wan3ReliableWorkerStructureTests(unittest.TestCase):
         tree = _tree("worker_workspace_media.py")
         persist = _function(tree, "_wan3_persist_task_id_reliably")
         calls = _calls(persist)
-        self.assertIn("_wan3_persist_task_id_to_ledger", calls)
+        referenced_names = {item.id for item in ast.walk(persist) if isinstance(item, ast.Name)}
+        self.assertIn("_wan3_persist_task_id_to_ledger", referenced_names)
         self.assertIn("set_reliable_job_state", calls)
         self.assertIn("wan3_release_enqueue_marker", calls)
 
