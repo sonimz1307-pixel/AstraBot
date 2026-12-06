@@ -628,6 +628,43 @@ async def _seedance25_persist_task_id_reliably(*, job: Dict[str, Any], task_id: 
         await asyncio.sleep(min(5.0, 0.5 * attempt))
 
 
+def _seedance25_mark_submission_review(charge_ref_id: str, job_id: str, error: str) -> bool:
+    ref = str(charge_ref_id or "").strip()
+    if not ref or billing_supabase is None:
+        return False
+    try:
+        response = (
+            billing_supabase.table("bot_balance_ledger").select("id,meta")
+            .eq("reason", "seedance25_video").eq("ref_id", ref).limit(1).execute()
+        )
+        rows = list(getattr(response, "data", None) or [])
+        if not rows:
+            return False
+        row = rows[0] or {}
+        row_id = str(row.get("id") or "").strip()
+        if not row_id:
+            return False
+        meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+        merged = dict(meta)
+        merged.update({
+            "seedance25_submission_status": "review_required",
+            "seedance25_job_id": str(job_id or ""),
+            "seedance25_review_error": str(error or "")[:300],
+            "seedance25_review_required_at": datetime.now(timezone.utc).isoformat(),
+        })
+        billing_supabase.table("bot_balance_ledger").update({"meta": merged}).eq("id", row_id).execute()
+        verify = (
+            billing_supabase.table("bot_balance_ledger").select("meta")
+            .eq("id", row_id).limit(1).execute()
+        )
+        saved = list(getattr(verify, "data", None) or [])
+        saved_meta = (saved[0] or {}).get("meta") if saved else None
+        return isinstance(saved_meta, dict) and saved_meta.get("seedance25_submission_status") == "review_required"
+    except Exception as exc:
+        print(f"[workspace_media/seedance25] review ledger marker failed ref={ref}: {exc}", flush=True)
+        return False
+
+
 async def _seedance25_lease_heartbeat(job: Dict[str, Any]) -> None:
     while True:
         await asyncio.sleep(float(SEEDANCE25_RELIABLE_TOUCH_SEC))
@@ -745,6 +782,12 @@ async def _seedance25_worker_slot(slot: int) -> None:
             job_id = str((job or {}).get("job_id") or "").strip()
             if job_id:
                 try:
+                    await asyncio.to_thread(
+                        _seedance25_mark_submission_review,
+                        str((job or {}).get("charge_ref_id") or ""),
+                        job_id,
+                        str(exc),
+                    )
                     await set_reliable_job_state(
                         queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
                         updates={"terminal": "review_required", "phase": "review_required",
