@@ -38,6 +38,13 @@ try {
   if ((await desktop.locator("#revenue").textContent()).replace(/[^0-9,₽]/g, "") !== "12500,00₽") {
     throw new Error("Recorded revenue fixture did not render");
   }
+  const revenueBar = desktop.locator("#revenue-chart .bar").first();
+  if (!(await revenueBar.getAttribute("title"))?.includes("2026-12-01")) {
+    throw new Error("Revenue chart tooltip does not expose the source period date");
+  }
+  if (!(await revenueBar.locator("small").textContent()).includes("12-01")) {
+    throw new Error("Revenue chart label does not display the source period date");
+  }
   const modelUsage = await desktop.locator("#model-usage").innerText();
   if (!modelUsage.includes("Seedance") || !modelUsage.includes("Seedance 2.5")) {
     throw new Error("Seedance model variants did not render separately");
