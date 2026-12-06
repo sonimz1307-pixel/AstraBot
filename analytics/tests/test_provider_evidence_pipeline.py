@@ -374,7 +374,7 @@ class SunoApiWorkspaceMusicAdapterTests(unittest.TestCase):
         self.assertEqual(result["evidence"]["model"], "V5")
 
     def test_rejects_wrong_backend_before_analytics_write(self):
-        with self.assertRaisesRegex(ValueError, "backend metadata"):
+        with self.assertRaisesRegex(ValueError, "backend selection"):
             self.call_adapter(meta={"backend": "piapi"})
         self.analytics.execute.assert_not_called()
 
@@ -423,7 +423,7 @@ class PiApiWorkspaceMusicAdapterTests(unittest.TestCase):
         self.analytics = MagicMock()
         self.analytics.execute.return_value.fetchone.return_value = (True,)
 
-    def call_adapter(self, *, meta=None, **overrides):
+    def call_adapter(self, *, meta=None, reason="workspace_music", **overrides):
         ledger_meta = {
             "ref_tag": "piapi-music-charge-tag",
             "origin": "workspace_music",
@@ -433,7 +433,7 @@ class PiApiWorkspaceMusicAdapterTests(unittest.TestCase):
         if meta is not None:
             ledger_meta.update(meta)
         self.ledger_cursor.fetchall.return_value = [(
-            "persisted-piapi-music-uuid", "workspace_music", -2,
+            "persisted-piapi-music-uuid", reason, -2,
             ledger_meta, "2026-12-06T09:00:00Z",
         )]
         args = {
