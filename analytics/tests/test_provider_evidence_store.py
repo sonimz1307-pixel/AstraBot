@@ -42,7 +42,7 @@ class ProviderEvidenceStoreTests(unittest.TestCase):
         self.conn.execute.return_value.fetchone.return_value = None
         self.conn.execute.return_value.fetchall.return_value = [
             ("kie", "Seedance 2.5", "task-1", "job-1",
-             "charge-1", "seedance25_video")
+             "8a9d8b5e-3c72-4a2e-8c4a-9c2a6d8d1b11", "seedance25_video")
         ]
         result = persist_generation_evidence(
             self.conn, self.task, self.submission, ledger_row=self.ledger_row,
