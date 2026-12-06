@@ -519,3 +519,66 @@ def ingest_piapi_workspace_music_provider_generation_evidence(
             observed_at=observed_at,
             source=source,
         )
+
+
+def ingest_workspace_music_redis_state(
+    analytics_connection,
+    ledger_connection,
+    *,
+    job,
+    redis_state,
+    model,
+    observed_at,
+    source="workspace_music_reliable_redis_state",
+):
+    """Dispatch one durable workspace-music Redis snapshot to its provider adapter.
+
+    This is an explicit reconciliation entry point. The caller must obtain the
+    job payload and reliable-state snapshot from Redis using a separately
+    authorized read-only Redis client, and supply dedicated ledger and analytics
+    connections. This function performs no Redis reads and is not wired into
+    production workers.
+    """
+    if not isinstance(job, dict) or not isinstance(redis_state, dict):
+        raise ValueError("Workspace music job and Redis state mappings are required")
+    job_id = str(job.get("job_id") or "").strip()
+    generation_id = str(job.get("generation_id") or "").strip()
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    task_id = str(redis_state.get("task_id") or "").strip()
+    backend = str(redis_state.get("backend") or "").strip().casefold()
+    phase = str(redis_state.get("phase") or "").strip().casefold()
+    ai = str((job.get("payload") or {}).get("ai") or "").strip().casefold()
+    if not job_id or not generation_id or not charge_ref_id:
+        raise ValueError("Workspace music job identity is incomplete")
+    if not task_id:
+        raise ValueError("Workspace music Redis state has no provider task ID")
+    if phase != "provider_running":
+        raise ValueError("Workspace music Redis state is not a confirmed provider submission")
+    if ai != "suno":
+        raise ValueError("Workspace music job AI selection does not match Suno")
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError("Workspace music model evidence is required")
+
+    common = {
+        "charge_ref_id": charge_ref_id,
+        "internal_job_id": job_id,
+        "provider_task_id": task_id,
+        "model": model.strip(),
+        "observed_at": observed_at,
+        "source": source,
+    }
+    if backend == "sunoapi":
+        return ingest_sunoapi_workspace_music_provider_generation_evidence(
+            analytics_connection,
+            ledger_connection,
+            **common,
+            provider_backend=backend,
+        )
+    if backend == "piapi":
+        return ingest_piapi_workspace_music_provider_generation_evidence(
+            analytics_connection,
+            ledger_connection,
+            **common,
+            provider_backend=backend,
+        )
+    raise ValueError("Workspace music Redis backend is unsupported for evidence ingestion")
