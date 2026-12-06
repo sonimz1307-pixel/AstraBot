@@ -10,7 +10,10 @@ const fixtures = {
   revenue: [{ day_msk: "2026-12-01", recorded_rub: 12500, estimated_rub: 800 }],
   cash_refunds: [{ day_msk: "2026-12-01", cash_refunds_rub: 500 }],
   provider_estimates: [{ day_msk: "2026-12-01", model: "Seedance", estimated_provider_usd: 12.5 }],
-  paid_generations: [\n    { day_msk: "2026-12-01", model: "Seedance", charge_events: 8, tokens_charged: 20 },\n    { day_msk: "2026-12-01", model: "Seedance 2.5", charge_events: 6, tokens_charged: 30 },\n  ],
+  paid_generations: [
+    { day_msk: "2026-12-01", model: "Seedance", charge_events: 8, tokens_charged: 20 },
+    { day_msk: "2026-12-01", model: "Seedance 2.5", charge_events: 6, tokens_charged: 30 },
+  ],
   payment_reconciliation: [{ day_msk: "2026-12-01", unique_payment_keys: 3, duplicate_rows: 1, conflicting_amount_keys: 0, unresolved_amount_keys: 0, deduplicated_recorded_rub: 12500 }],
   token_refunds: [{ day_msk: "2026-12-01", refund_entries: 2, refunded_tokens: 40 }],
 };
@@ -35,7 +38,11 @@ try {
   if ((await desktop.locator("#revenue").textContent()).replace(/[^0-9,₽]/g, "") !== "12500,00₽") {
     throw new Error("Recorded revenue fixture did not render");
   }
-  const modelUsage = await desktop.locator("#model-usage").innerText();\n  if (!modelUsage.includes("Seedance") || !modelUsage.includes("Seedance 2.5")) {\n    throw new Error("Seedance model variants did not render separately");\n  }\n  if (!(await desktop.locator("#costs").textContent()).includes("$")) {
+  const modelUsage = await desktop.locator("#model-usage").innerText();
+  if (!modelUsage.includes("Seedance") || !modelUsage.includes("Seedance 2.5")) {
+    throw new Error("Seedance model variants did not render separately");
+  }
+  if (!(await desktop.locator("#costs").textContent()).includes("$")) {
     throw new Error("Provider estimate is not formatted as USD");
   }
   await desktop.screenshot({ path: resolve(out, "admin-analytics-dark-desktop.png"), fullPage: true });
