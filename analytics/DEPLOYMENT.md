@@ -35,3 +35,15 @@ The current query layer connects with a DSN but does not itself create or grant 
 - `financial_statement.statement` returns a complete cash surplus only when every required amount is supplied. This is a calculation primitive, not a booked financial report.
 
 Before production, ingest authenticated provider usage/billing exports and YooKassa payout/fee/refund reports into a separately reviewed staging schema, reconcile by immutable provider/payment IDs, then add tests against those source formats.
+
+
+## Provider-generation evidence staging schema (not applied)
+
+`sql/005_provider_generation_evidence.sql` creates two append-only tables in the isolated `nabex_analytics` schema:
+
+- `provider_generation_evidence`: immutable mapping of provider task ID, AstraBot internal job ID, original token charge reference and exact charge reason.
+- `provider_generation_status_events`: append-only observations of provider task status over time.
+
+The migration grants no writer or reader privileges. A DBA must separately provision a dedicated ingestion role with INSERT-only privileges on these tables and sequence usage as required, while the analytics reader must receive no access to the raw evidence tables. The disposable PostgreSQL test explicitly revokes raw-table access from its analytics reader role. Do not apply this migration to Supabase or production under the current project restrictions.
+
+The existing Redis reliable-job-state helper has a default three-day TTL and its JSON read/merge/write path is not an immutable accounting journal. It may support short-lived worker recovery, but it must not be treated as the long-term source of financial evidence. The staging PostgreSQL tables are a proposed durable evidence boundary; no runtime ingestion adapter is connected yet.
