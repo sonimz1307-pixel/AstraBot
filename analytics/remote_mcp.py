@@ -58,6 +58,19 @@ def build_server(issuer, resource, verifier, *, reader=query):
                      auth=AuthSettings(issuer_url=https_url(issuer),
                                        resource_server_url=https_url(resource),
                                        required_scopes=[SCOPE], validate_token_resource=False))
+    resource_path = urlsplit(https_url(resource)).path.rstrip("/")
+    metadata_path = "/.well-known/oauth-protected-resource" + resource_path
+
+    @server.custom_route(metadata_path, methods=["GET"], include_in_schema=False)
+    async def protected_resource_metadata(request: Request) -> JSONResponse:
+        """RFC 9728 metadata for this exact protected MCP resource."""
+        return JSONResponse({
+            "resource": resource,
+            "authorization_servers": [https_url(issuer)],
+            "bearer_methods_supported": ["header"],
+            "scopes_supported": [SCOPE],
+        }, headers={"Cache-Control": "public, max-age=300"})
+
     @server.custom_route("/healthz", methods=["GET"], include_in_schema=False)
     async def healthz(request: Request) -> JSONResponse:
         """Process liveness only; never query dependencies or expose secrets."""

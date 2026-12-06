@@ -22,7 +22,7 @@ The authorization server must issue RS256 access tokens with exp, iss, aud, sub,
 
 ## Important readiness gaps
 
-This service validates JWTs but does not implement an OAuth authorization server, dynamic client registration, protected-resource metadata, or a user consent UI. Those must be supplied by a real OAuth provider and verified against the target ChatGPT MCP client before production.
+This service validates JWTs and publishes RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource/mcp`. It does not implement an OAuth authorization server, dynamic client registration, or a user consent UI. Those must be supplied by a real OAuth provider and verified against the target ChatGPT MCP client before production.
 
 The current query layer connects with a DSN but does not itself create or grant a least-privilege PostgreSQL role. A DBA must provision a dedicated login and grant SELECT only on reviewed aggregate views. No production SQL is applied automatically.
 

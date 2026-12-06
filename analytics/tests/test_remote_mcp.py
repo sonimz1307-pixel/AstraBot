@@ -79,3 +79,16 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual(client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, headers={"Accept": "application/json, text/event-stream"}).status_code, 401)
         reader.assert_not_called()
         self.verifier.keys.get_signing_key_from_jwt.assert_not_called()
+
+    def test_protected_resource_metadata_discovery(self):
+        server = build_server(ISSUER, RESOURCE, self.verifier, reader=Mock())
+        with TestClient(server.streamable_http_app(), base_url="https://analytics.example.test") as client:
+            response = client.get("/.well-known/oauth-protected-resource/mcp")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), {
+                "resource": RESOURCE,
+                "authorization_servers": [ISSUER],
+                "bearer_methods_supported": ["header"],
+                "scopes_supported": ["analytics:read"],
+            })
+            self.assertEqual(response.headers["cache-control"], "public, max-age=300")
