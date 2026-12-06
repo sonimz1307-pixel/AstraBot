@@ -6,6 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 from analytics.mcp_server import query
+from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
 from analytics.token_revenue_reconciliation import reconcile_yookassa_token_revenue
 from analytics.yookassa_cash_reconciliation import reconcile_yookassa_cash
 
@@ -398,6 +399,89 @@ class PostgresTests(unittest.TestCase):
             c.commit()
             with self.assertRaisesRegex(ValueError, "Duplicate payment fee fee_id"):
                 reconcile_yookassa_cash(c, **inputs)
+
+    def test_imported_provider_cost_requires_invoice_terminal_status_and_unique_original_debit(self):
+        from analytics.financial_import_pipeline import import_provider_cost_csv_to_staging
+
+        header = (
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document,"
+            "rate_to_rub,rate_date,rate_source\n"
+        )
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO nabex_analytics.provider_generation_evidence
+                    (provider, model, provider_task_id, internal_job_id,
+                     charge_ref, charge_reason, source_recorded_at)
+                VALUES
+                    ('kie', 'Seedance 2.5', 'invoice-task', 'invoice-job',
+                     'invoice-charge', 'seedance25_video', '2026-09-01 12:00Z'),
+                    ('other', 'Seedance 2.5', 'invoice-task', 'other-invoice-job',
+                     'other-invoice-charge', 'seedance25_video', '2026-09-01 12:00Z')
+                """)
+            c.execute("""
+                INSERT INTO nabex_analytics.provider_generation_status_events
+                    (provider, provider_task_id, status, observed_at, source)
+                VALUES
+                    ('kie', 'invoice-task', 'running', '2026-09-01 12:01Z', 'fixture'),
+                    ('kie', 'invoice-task', 'success', '2026-09-01 12:02Z', 'fixture'),
+                    ('other', 'invoice-task', 'failed', '2026-09-01 12:03Z', 'fixture')
+                """)
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id)
+                VALUES
+                    (9501, '2026-09-01 12:00Z', -10, 'seedance25_video', '{}', 'invoice-charge'),
+                    (9502, '2026-09-01 12:03Z', 10, 'seedance25_video_refund', '{}', 'invoice-charge')
+                """)
+            import_provider_cost_csv_to_staging(c, source_document="kie-test-invoice", content=header + (
+                "kie-invoice-cost,kie,Seedance 2.5,invoice-task,2,USD,2026-09-01,"
+                "kie-test-invoice,90,2026-09-01,fixture-rate\n"
+            ))
+            c.commit()
+            selection = dict(provider="kie", source_documents=["kie-test-invoice"])
+            observed = reconcile_imported_provider_costs(c, c, **selection)
+            self.assertEqual(observed["matched_count"], 1)
+            self.assertIsNone(observed["total_rub"])
+            with self.assertRaisesRegex(ValueError, "do not match independently verified invoice entry IDs"):
+                reconcile_imported_provider_costs(c, c, **selection, expected_entry_ids=[])
+
+            confirmed = dict(**selection, expected_entry_ids=["kie-invoice-cost"])
+            result = reconcile_imported_provider_costs(c, c, **confirmed)
+            self.assertTrue(result["is_reconciled"])
+            self.assertEqual(result["total_rub"], Decimal("180.00"))
+
+            import_provider_cost_csv_to_staging(c, source_document="kie-test-invoice-pending", content=header + (
+                "kie-invoice-pending,kie,Seedance 2.5,invoice-task,1,USD,2026-09-01,"
+                "kie-test-invoice-pending,,,\n"
+            ))
+            c.commit()
+            pending = reconcile_imported_provider_costs(
+                c, c, provider="kie", source_documents=["kie-test-invoice", "kie-test-invoice-pending"],
+                expected_entry_ids=["kie-invoice-cost", "kie-invoice-pending"],
+            )
+            self.assertEqual(pending["matched_count"], 2)
+            self.assertIsNone(pending["total_rub"])
+            self.assertIsNone(pending["by_model"][0]["total_rub"])
+
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id)
+                VALUES (9503, '2026-09-01 12:01Z', -1, 'seedance25_video', '{}', 'invoice-charge')
+                """)
+            c.commit()
+            ambiguous = reconcile_imported_provider_costs(c, c, **confirmed)
+            self.assertIsNone(ambiguous["total_rub"])
+            self.assertEqual(ambiguous["issues"][0]["reason"], "charge_ambiguous")
+
+            c.execute("""
+                INSERT INTO nabex_analytics.provider_generation_status_events
+                    (provider, provider_task_id, status, observed_at, source)
+                VALUES ('kie', 'invoice-task', 'failed', '2026-09-01 12:02Z', 'fixture')
+                """)
+            c.commit()
+            conflict = reconcile_imported_provider_costs(c, c, **confirmed)
+            self.assertIsNone(conflict["total_rub"])
+            self.assertEqual(conflict["issues"][0]["reason"], "generation_not_successful")
 
     def test_duplicate_payment_with_missing_source_amount_is_unresolved(self):
         with self.connect() as c:

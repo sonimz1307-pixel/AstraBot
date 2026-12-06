@@ -155,6 +155,8 @@ Do not attribute the entire top-up or subscription receipt to the model that hap
 
 The function is pure in-memory validation: it does not query KIE/Suno, read credentials, write to PostgreSQL/Supabase, or populate the admin dashboard. Each source must be supplied independently; a missing source remains unavailable, not an empty export. RUB totals remain unavailable if any accepted line lacks complete FX evidence or any cost line cannot be reconciled. The provider's actual task/job export and the platform's charge-reference export must be mapped and verified before using this boundary with real data.
 
+`analytics.provider_cost_reconciliation.reconcile_imported_provider_costs` reads selected staging invoice documents and provider-scoped task evidence. It matches one original negative ledger debit with the exact charge reason and computes RUB from the stored FX evidence. Conflicting latest observations keep the job status unresolved. To finalize the cost of the selected invoices, the caller supplies the complete entry ID set from the provider exports and independently authorized read-only staging and ledger connections. A token refund does not remove a provider invoice charge. Lines for unsuccessful jobs, missing FX or ambiguous debits keep the total unavailable. This is a staging reconciliation for the selected invoices.
+
 
 ### Exact token-debit reason matching
 
