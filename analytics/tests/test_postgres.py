@@ -337,6 +337,68 @@ class PostgresTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "disagrees with the original payment shop"):
                 reconcile_yookassa_cash(c, payment_ids=payments)
 
+    def test_yookassa_cash_reconciles_imported_fees_and_keeps_incomplete_totals_unknown(self):
+        from analytics.financial_import_pipeline import import_payment_fee_csv_to_staging
+
+        payments = ["fee-cash-old", "fee-cash-new"]
+        fee_ids = ["settlement-fee-old", "settlement-fee-new"]
+        header = (
+            "fee_id,payment_id,shop_account,amount,currency,charged_at,source_document,"
+            "rate_to_rub,rate_date,rate_source\n"
+        )
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.yookassa_payment_intents VALUES
+                    ('fee-cash-old', 701, 10, 100, 'applied', 'succeeded', 'topup',
+                     '{"yookassa_account":"legacy","yookassa_shop_id":"fee-old-shop"}'),
+                    ('fee-cash-new', 702, 15, 150, 'applied', 'succeeded', 'topup',
+                     '{"yookassa_account":"new","yookassa_shop_id":"fee-new-shop"}'),
+                    ('fee-wrong-shop', 703, 4, 20, 'applied', 'succeeded', 'topup',
+                     '{"yookassa_account":"new","yookassa_shop_id":"fee-new-shop"}')
+                """)
+            c.execute("""
+                INSERT INTO public.yookassa_refunds
+                    (refund_id, payment_id, shop_account, shop_id, status, amount, payment_amount, currency)
+                VALUES ('fee-cash-refund', 'fee-cash-old', 'legacy', 'fee-old-shop', 'succeeded', 25, 100, 'RUB')
+                """)
+            import_payment_fee_csv_to_staging(c, source_document="fee-statement", content=header + (
+                "settlement-fee-old,fee-cash-old,legacy,3,RUB,2026-08-01,fee-statement,1,2026-08-01,statement\n"
+                "settlement-fee-new,fee-cash-new,new,5,RUB,2026-08-01,fee-statement,1,2026-08-01,statement\n"
+                "wrong-shop-fee,fee-wrong-shop,legacy,1,RUB,2026-08-01,fee-statement,1,2026-08-01,statement\n"
+            ))
+            c.commit()
+            inputs = dict(payment_ids=payments, expected_refunds=[("fee-old-shop", "fee-cash-refund")],
+                          fee_connection=c)
+            observed = reconcile_yookassa_cash(c, **inputs)
+            self.assertEqual(observed["recorded_payment_fees_rub"], Decimal("8.00"))
+            self.assertIsNone(observed["net_after_payment_fees_rub"])
+
+            result = reconcile_yookassa_cash(c, **inputs, expected_fee_ids=fee_ids)
+            self.assertEqual(result["payment_fees_rub"], Decimal("8.00"))
+            self.assertEqual(result["net_after_payment_fees_rub"], Decimal("217.00"))
+            self.assertEqual([row["net_after_payment_fees_rub"] for row in result["shops"]],
+                             [Decimal("72.00"), Decimal("145.00")])
+            with self.assertRaisesRegex(ValueError, "do not match independently verified fee IDs"):
+                reconcile_yookassa_cash(c, **inputs, expected_fee_ids=fee_ids[:1])
+            with self.assertRaisesRegex(ValueError, "disagree with their originating payment"):
+                reconcile_yookassa_cash(c, payment_ids=["fee-wrong-shop"], fee_connection=c)
+
+            import_payment_fee_csv_to_staging(c, source_document="pending-fee-statement", content=header + (
+                "pending-fee,fee-cash-old,legacy,2,RUB,2026-08-01,pending-fee-statement,,,\n"
+            ))
+            c.commit()
+            incomplete = reconcile_yookassa_cash(c, **inputs, expected_fee_ids=[*fee_ids, "pending-fee"])
+            self.assertIsNone(incomplete["payment_fees_rub"])
+            self.assertIsNone(incomplete["net_after_payment_fees_rub"])
+            self.assertEqual(incomplete["shops"][1]["payment_fees_rub"], Decimal("5.00"))
+
+            import_payment_fee_csv_to_staging(c, source_document="duplicate-fee-statement", content=header + (
+                "settlement-fee-old,fee-cash-old,legacy,3,RUB,2026-08-01,duplicate-fee-statement,1,2026-08-01,statement\n"
+            ))
+            c.commit()
+            with self.assertRaisesRegex(ValueError, "Duplicate payment fee fee_id"):
+                reconcile_yookassa_cash(c, **inputs)
+
     def test_duplicate_payment_with_missing_source_amount_is_unresolved(self):
         with self.connect() as c:
             c.execute("""

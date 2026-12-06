@@ -1,20 +1,32 @@
 """Read-only reconciliation of recorded YooKassa receipts and cash refunds."""
 
-from decimal import Decimal
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
+from analytics.payment_fee_import import reconcile_payment_fees, summarize_payment_fees
 
 _ZERO = Decimal("0.00")
 
 
-def reconcile_yookassa_cash(connection, *, payment_ids, expected_refunds=None):
+def reconcile_yookassa_cash(connection, *, payment_ids, expected_refunds=None,
+                            fee_connection=None, expected_fee_ids=None):
     """Summarize cash for explicitly selected originating payments.
 
     To establish completeness, supply all successful (shop_id, refund_id)
     pairs for this payment selection from independently verified shop data.
     An empty collection confirms no successful refunds. None reports recorded
     refund evidence while leaving net receipts unavailable.
+
+    An optional fee connection reads normalized imports from analytics staging.
+    Supply the independently verified complete set of fee IDs to finalize the
+    fee total. Net after fees requires both refunds and fees to be verified.
     """
     payments = _unique_identifiers(payment_ids, "payment IDs")
     expected = None if expected_refunds is None else _expected_refund_keys(expected_refunds)
+    expected_fees = (None if expected_fee_ids is None
+                     else _unique_identifiers(expected_fee_ids, "fee IDs"))
+    if expected_fees is not None and fee_connection is None:
+        raise ValueError("Expected fees require an analytics staging connection")
 
     with connection.transaction():
         with connection.cursor() as cursor:
@@ -86,7 +98,84 @@ def reconcile_yookassa_cash(connection, *, payment_ids, expected_refunds=None):
     totals = dict(payment_count=len(payments), succeeded_refund_count=len(recorded),
                   gross_receipts_rub=sum((row["gross_receipts_rub"] for row in by_shop), _ZERO),
                   recorded_cash_refunds_rub=sum(refunded_by_payment.values(), _ZERO))
-    return dict(**_cash_totals(totals, expected is not None), shops=by_shop)
+    result = dict(**_cash_totals(totals, expected is not None), shops=by_shop)
+    if fee_connection is not None:
+        fees = _read_fee_entries(fee_connection, payments, expected_fees)
+        _attach_fees(result, payment_evidence, fees, expected_fees)
+    return result
+
+
+def _read_fee_entries(connection, payments, expected_fees):
+    with connection.transaction():
+        with connection.cursor() as cursor:
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            cursor.execute("SET LOCAL statement_timeout = '3s'")
+            cursor.execute(
+                """
+                SELECT entry.source_entry_id, document.source_document, entry.payload
+                  FROM nabex_analytics.financial_import_entries entry
+                  JOIN nabex_analytics.financial_import_documents document USING (document_id)
+                 WHERE document.source_kind = 'payment_fee'
+                   AND (entry.payload->>'payment_id' = ANY(%s::text[])
+                        OR entry.source_entry_id = ANY(%s::text[]))
+                """,
+                (list(payments), list(expected_fees or ())),
+            )
+            rows = cursor.fetchall()
+
+    fees = []
+    for fee_id, source_document, payload in rows:
+        if (not isinstance(payload, dict) or not _canonical_id(fee_id)
+                or not _canonical_id(payload.get("payment_id")) or payload.get("fee_id") != fee_id
+                or payload.get("source_document") != source_document):
+            raise ValueError("Imported payment fee does not match its stored identity")
+        fee = dict(payload)
+        rate_date = fee.get("rate_date")
+        if rate_date is not None:
+            try:
+                fee["rate_date"] = date.fromisoformat(rate_date)
+            except (TypeError, ValueError):
+                raise ValueError("Imported payment fee requires a valid rate date") from None
+        rate = fee.get("rate_to_rub")
+        if fee.get("currency") == "RUB" and rate is not None:
+            try:
+                valid_rate = Decimal(str(rate)) == 1
+            except InvalidOperation:
+                valid_rate = False
+            if not valid_rate:
+                raise ValueError("RUB payment fees require a unit conversion rate")
+        fees.append(fee)
+    return fees
+
+
+def _attach_fees(result, payments, fees, expected_fees):
+    payment_rows = [dict(payment_id=payment_id, shop_account=shop[0], currency="RUB")
+                    for payment_id, (shop, _) in payments.items()]
+    reconciliation = reconcile_payment_fees(fees, payment_rows)
+    if not reconciliation["is_reconciled"]:
+        raise ValueError("Imported payment fees disagree with their originating payment, shop or currency")
+    if expected_fees is not None and {fee["fee_id"] for fee in fees} != expected_fees:
+        raise ValueError("Imported payment fees do not match independently verified fee IDs")
+
+    fees_by_shop = {}
+    for fee in fees:
+        shop, _ = payments[fee["payment_id"]]
+        fees_by_shop.setdefault(shop, []).append(fee)
+    verified = expected_fees is not None
+    for shop_row in result["shops"]:
+        shop = (shop_row["shop_account"], shop_row["shop_id"])
+        _add_fee_totals(shop_row, fees_by_shop.get(shop, []), verified)
+    _add_fee_totals(result, fees, verified)
+
+
+def _add_fee_totals(cash_row, fees, verified):
+    totals = summarize_payment_fees(fees)
+    recorded_fees = totals["total_rub"]
+    final_fees = recorded_fees if verified else None
+    net = cash_row["net_receipts_rub"]
+    cash_row.update(payment_fee_count=totals["fee_count"], recorded_payment_fees_rub=recorded_fees,
+                    payment_fees_rub=final_fees, fees_verified=verified and final_fees is not None,
+                    net_after_payment_fees_rub=None if net is None or final_fees is None else net - final_fees)
 
 
 def _cash_totals(summary, refunds_verified):

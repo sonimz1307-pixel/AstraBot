@@ -40,6 +40,8 @@ Refund reconciliation fetches the refund from the originating shop and also fetc
 
 `analytics.yookassa_cash_reconciliation.reconcile_yookassa_cash` reads confirmed payment intents and succeeded RUB refunds for explicitly selected originating payment IDs in one read-only transaction. It requires the original shop account and shop ID from the payment intent and checks each refund against that identity and the paid amount. The recorded refund subtotal stays visible. To finalize the cash refund total and net receipts, supply the complete set of successful `(shop_id, refund_id)` pairs from independently verified shop data for the same payment selection and snapshot. An independently verified empty set means zero refunds. This reconciles a selection of originating payments and their returns, while the existing daily cash-refund view reports by refund date. The staging connection needs explicitly scoped access to these source records.
 
+Supply a separately authorized `fee_connection` to read normalized payment fees from the staging import store. The reader matches each fee to the selected payment, shop account and RUB currency, rejects duplicates across imported documents, and applies the existing explicit conversion-evidence rules. Supply the complete `expected_fee_ids` from independently verified statements for the same payment selection to finalize fees. Cash after fees is available only when both refunds and fees are verified. Results are grouped by the original shop ID. Fees remain at the payment/shop level.
+
 ## Read-only MCP
 
 - Local prototype: stdio transport.
