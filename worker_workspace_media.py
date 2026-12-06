@@ -1096,6 +1096,8 @@ async def _workspace_music_worker_slot(slot: int) -> None:
                                 "terminal": "review_required",
                                 "phase": "review_required",
                                 "error_code": "provider_submission_unknown",
+                                "task_id": "",
+                                "backend": "",
                                 "generation_id": str((job or {}).get("generation_id") or ""),
                                 "charge_ref_id": str((job or {}).get("charge_ref_id") or ""),
                                 "user_id": int((job or {}).get("user_id") or 0),
@@ -1133,6 +1135,7 @@ async def main() -> None:
     print(
         f"[workspace_media] worker started "
         f"media_queue={WORKSPACE_MEDIA_QUEUE_NAME} "
+        f"music_queue={WORKSPACE_MUSIC_QUEUE_NAME} "
         f"veo_relax_queue={WORKSPACE_VEO_RELAX_QUEUE_NAME} "
         f"grok15_queue={WORKSPACE_GROK15_QUEUE_NAME} "
         f"tg_tts_queue={TG_TTS_QUEUE_NAME} seedance25_queue={SEEDANCE25_QUEUE_NAME} wan3_queue={WAN3_QUEUE_NAME} "
