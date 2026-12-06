@@ -1,3 +1,4 @@
+import json
 import os
 import unittest
 from pathlib import Path
@@ -366,7 +367,7 @@ class PostgresTests(unittest.TestCase):
                         %s::jsonb, %s)
             """, (
                 1000 + abs(hash(suffix)) % 100000,
-                __import__("json").dumps({"ref_tag": source_ref}),
+                json.dumps({"ref_tag": source_ref}),
                 persisted_ref,
             ))
         with self.connect() as c:
