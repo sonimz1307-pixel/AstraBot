@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from heapq import heappop, heappush
 from operator import itemgetter
+from zoneinfo import ZoneInfo
 
 _TOP_UP, _DEBIT, _REFUND = range(3)
 
@@ -199,3 +200,90 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=(),
         result["bonus_tokens_used"] = bonus_tokens_used
         result["unconsumed_bonus_tokens"] = sum(lot["remaining"] for lot in bonus_lots.values())
     return result
+
+
+def attribute_paid_token_revenue_for_period(
+    *, paid_topups, token_debits, start_at, end_at,
+    token_refunds=(), bonus_credits=(), timezone_name="Europe/Moscow",
+    full_history_verified=False,
+):
+    """Attribute token consumption in a half-open local reporting window.
+
+    All top-ups, debits and refunds before the period end are replayed so
+    opening paid-token lots retain their FIFO value. Only debits in
+    [start_at, end_at) contribute to this period. Refunds after end_at cannot
+    rewrite a closed period. Cash refunds remain outside this token ledger.
+
+    The caller must independently verify that the supplied source history is
+    complete; this helper never infers completeness from a zero remainder.
+    """
+    if type(full_history_verified) is not bool:
+        raise ValueError("Full-history verification must be explicit")
+    if not isinstance(timezone_name, str) or not timezone_name.strip():
+        raise ValueError("Reporting timezone is required")
+    try:
+        reporting_zone = ZoneInfo(timezone_name)
+    except Exception:
+        raise ValueError("Unknown reporting timezone") from None
+    start = _timestamp(start_at, "period start")
+    end = _timestamp(end_at, "period end")
+    if start >= end:
+        raise ValueError("Reporting period start must precede end")
+
+    def before_end(event, field):
+        return _timestamp(event.get(field), field) < end
+
+    # Keep opening lots and all intervening movements needed to reproduce
+    # the token balance at the end of the selected period.
+    period_topups = [item for item in paid_topups if before_end(item, "credited_at")]
+    period_debits = [item for item in token_debits if before_end(item, "charged_at")]
+    period_refunds = [item for item in token_refunds if before_end(item, "refunded_at")]
+    period_bonuses = [item for item in bonus_credits if before_end(item, "credited_at")]
+
+    replay = attribute_paid_token_revenue(
+        paid_topups=period_topups, token_debits=period_debits,
+        token_refunds=period_refunds, bonus_credits=period_bonuses,
+    )
+    selected_debits = {
+        item["charge_id"]: item for item in period_debits
+        if start <= _timestamp(item["charged_at"], "charged_at") < end
+    }
+    selected_allocations = [
+        item for item in replay["allocations"]
+        if item["charge_id"] in selected_debits
+    ]
+    by_model = {}
+    for debit in selected_debits.values():
+        row = by_model.setdefault(debit["model"], {
+            "model": debit["model"],
+            "attributed_revenue_rub": Decimal("0"),
+            "attributed_tokens": 0,
+            "unattributed_tokens": None if replay["unattributed_tokens"] else 0,
+            "is_complete": bool(full_history_verified and replay["unattributed_tokens"] == 0),
+        })
+    for allocation in selected_allocations:
+        row = by_model[allocation["model"]]
+        row["attributed_revenue_rub"] += allocation["attributed_revenue_rub"]
+        row["attributed_tokens"] += allocation["tokens"]
+
+    complete = bool(full_history_verified and replay["unattributed_tokens"] == 0)
+    if not complete:
+        for row in by_model.values():
+            row["attributed_revenue_rub"] = None
+            row["is_complete"] = False
+
+    return {
+        "models": sorted(by_model.values(), key=lambda row: row["model"].casefold()),
+        "period_revenue_rub": (
+            sum((row["attributed_revenue_rub"] for row in by_model.values()), Decimal("0"))
+            if complete else None
+        ),
+        "period_start": start.astimezone(reporting_zone).isoformat(),
+        "period_end_exclusive": end.astimezone(reporting_zone).isoformat(),
+        "reporting_timezone": timezone_name,
+        "period_complete": complete,
+        "full_history_verified": full_history_verified,
+        "unattributed_tokens_before_period_end": replay["unattributed_tokens"],
+        "cash_refunds_included": False,
+        "policy": "fifo_paid_token_consumption",
+    }
