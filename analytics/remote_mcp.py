@@ -110,6 +110,20 @@ def suppress_small_cohorts(metric, rows):
             visible.append(row)
     return visible
 
+CLIENT_TOTAL_FIELDS = ("unique_clients", "telegram_users", "site_accounts", "linked_telegram_ids")
+
+def suppress_small_client_totals(rows):
+    """Hide small sub-counts in the administrative client snapshot."""
+    safe_rows = []
+    for row in rows:
+        safe = dict(row)
+        for field in CLIENT_TOTAL_FIELDS:
+            value = safe.get(field)
+            if value is not None and (type(value) is not int or value < MINIMUM_COHORT_SIZE):
+                safe.pop(field, None)
+        safe_rows.append(safe)
+    return safe_rows
+
 def build_server(issuer, resource, verifier, *, reader=query):
     server = FastMCP("NABEX Analytics", stateless_http=True, json_response=True,
                      host="0.0.0.0",
@@ -142,7 +156,7 @@ def build_server(issuer, resource, verifier, *, reader=query):
     @server.tool()
     def get_clients() -> list[dict]:
         """Aggregate client counts; no personal identifiers."""
-        return reader("clients")
+        return suppress_small_client_totals(reader("clients"))
     @server.tool()
     def get_metrics(metric: str, start: str, end: str) -> list[dict]:
         """Aggregate metrics, Moscow dates, end exclusive, maximum 31 days."""

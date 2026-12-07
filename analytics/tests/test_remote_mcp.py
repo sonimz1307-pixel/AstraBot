@@ -122,6 +122,29 @@ class RemoteTests(unittest.TestCase):
             self.assertFalse(called.json()["result"].get("isError",False))
             reader.assert_called_once_with("clients")
 
+    def test_client_snapshot_hides_small_subcounts(self):
+        from analytics.remote_mcp import suppress_small_client_totals
+        rows = [{
+            "unique_clients": 120,
+            "telegram_users": 90,
+            "site_accounts": 30,
+            "linked_telegram_ids": 3,
+        }]
+        self.assertEqual(suppress_small_client_totals(rows), [{
+            "unique_clients": 120,
+            "telegram_users": 90,
+            "site_accounts": 30,
+        }])
+
+    def test_client_snapshot_hides_missing_or_invalid_counts(self):
+        from analytics.remote_mcp import suppress_small_client_totals
+        self.assertEqual(suppress_small_client_totals([{
+            "unique_clients": 4,
+            "telegram_users": True,
+            "site_accounts": None,
+            "linked_telegram_ids": "6",
+        }]), [{}])
+
     def test_small_metric_cohort_is_suppressed(self):
         reader = Mock(return_value=[
             {"model": "rare", "charge_events": 4, "tokens_charged": 80},
