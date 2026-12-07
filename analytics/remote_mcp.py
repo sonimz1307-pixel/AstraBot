@@ -166,18 +166,15 @@ def suppress_small_cohorts(metric, rows):
             visible.append(row)
     return visible
 
-CLIENT_TOTAL_FIELDS = ("unique_clients", "telegram_users", "site_accounts", "linked_telegram_ids")
-
 def suppress_small_client_totals(rows):
-    """Hide small sub-counts in the administrative client snapshot."""
+    """Return only the total; component counts can disclose small complements."""
     safe_rows = []
     for row in rows:
-        safe = dict(row)
-        for field in CLIENT_TOTAL_FIELDS:
-            value = safe.get(field)
-            if value is None or type(value) is not int or value < MINIMUM_COHORT_SIZE:
-                safe.pop(field, None)
-        safe_rows.append(safe)
+        total = row.get("unique_clients")
+        if type(total) is int and total >= MINIMUM_COHORT_SIZE:
+            safe_rows.append({"unique_clients": total})
+        else:
+            safe_rows.append({})
     return safe_rows
 
 def build_server(issuer, resource, verifier, *, reader=_read_with_mcp_role, budget_consumer=consume_persistent_query_budget):

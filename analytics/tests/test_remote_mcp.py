@@ -181,8 +181,6 @@ class RemoteTests(unittest.TestCase):
         }]
         self.assertEqual(suppress_small_client_totals(rows), [{
             "unique_clients": 120,
-            "telegram_users": 90,
-            "site_accounts": 30,
         }])
 
     def test_client_snapshot_hides_missing_or_invalid_counts(self):
