@@ -174,6 +174,17 @@ class PostgresTests(unittest.TestCase):
             ).fetchone()[0]
             self.assertTrue(allowed)
 
+    def test_mcp_role_can_read_aggregate_views_but_not_base_financial_tables(self):
+        with self.connect() as c:
+            c.execute("SET ROLE nabex_analytics_mcp")
+            aggregate = c.execute(
+                "SELECT count(*) FROM nabex_analytics.client_totals"
+            ).fetchone()[0]
+            self.assertIsInstance(aggregate, int)
+            with self.assertRaises(Exception):
+                c.execute("SELECT * FROM public.bot_balance_ledger LIMIT 1")
+            c.rollback()
+
     def reader(self):
         c = self.connect()
         c.execute("SET ROLE analytics_test_reader")
