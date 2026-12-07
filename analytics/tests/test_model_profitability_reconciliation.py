@@ -60,3 +60,11 @@ class ModelProfitabilityReconciliationTests(unittest.TestCase):
         row = reconcile_model_profitability(**args)["models"][0]
         self.assertIsNone(row["provider_cost_rub"])
         self.assertIn("complete_provider_scope", row["missing_evidence"])
+
+    def test_inconsistent_provider_subtotal_blocks_profit(self):
+        args = self.inputs()
+        args["provider_summaries"]["kie"]["total_rub"] = Decimal("200")
+        row = reconcile_model_profitability(**args)["models"][0]
+        self.assertIsNone(row["provider_cost_rub"])
+        self.assertIsNone(row["contribution_rub"])
+        self.assertIn("complete_provider_scope", row["missing_evidence"])
