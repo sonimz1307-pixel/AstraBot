@@ -28,6 +28,7 @@ class PostgresTests(unittest.TestCase):
                 IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF;
                 IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'analytics_evidence_ingest') THEN CREATE ROLE analytics_evidence_ingest NOLOGIN; END IF;
                 IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'analytics_financial_ingest') THEN CREATE ROLE analytics_financial_ingest NOLOGIN; END IF;
+                IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nabex_analytics_mcp') THEN CREATE ROLE nabex_analytics_mcp NOLOGIN; END IF;
             END $$;
             """)
             c.execute("""CREATE TABLE bot_users(telegram_user_id bigint);
@@ -65,6 +66,7 @@ class PostgresTests(unittest.TestCase):
                         25.00, 100.00, 'RUB', '2026-01-01T10:00:00Z')
             """)
             c.execute("GRANT USAGE ON SCHEMA nabex_analytics TO analytics_financial_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_financial_import_entry(text, text, text, text, jsonb) TO analytics_financial_ingest")
+            c.execute("GRANT USAGE ON SCHEMA nabex_analytics TO nabex_analytics_mcp; GRANT EXECUTE ON FUNCTION nabex_analytics.consume_query_budget(bytea, text, date, date) TO nabex_analytics_mcp")
             c.execute("CREATE ROLE analytics_test_reader NOLOGIN; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_test_reader; GRANT SELECT ON nabex_analytics.client_totals, nabex_analytics.daily_payment_ledger, nabex_analytics.daily_free_usage, nabex_analytics.daily_revenue, nabex_analytics.daily_paid_generations, nabex_analytics.daily_payment_reconciliation, nabex_analytics.daily_token_refunds, nabex_analytics.daily_provider_estimates, nabex_analytics.daily_cash_refunds, nabex_analytics.daily_provider_evidence TO analytics_test_reader")
             c.execute("CREATE ROLE analytics_ledger_reader NOLOGIN; GRANT SELECT (ref_id, reason, delta_tokens, meta, created_at) ON public.bot_balance_ledger TO analytics_ledger_reader; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_evidence_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_provider_generation_evidence(text, text, text, text, text, text, timestamptz, text, timestamptz, text) TO analytics_evidence_ingest")
     def test_query_budget_rejects_repeated_and_overlapping_periods(self):
@@ -131,6 +133,25 @@ class PostgresTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=8) as pool:
             outcomes = list(pool.map(attempt, range(8)))
         self.assertEqual(sum(outcomes), 1)
+
+    def test_query_budget_function_is_callable_only_by_dedicated_mcp_role(self):
+        import hashlib
+        fingerprint = hashlib.sha256(b"query-budget-role-permission-test").digest()
+        with self.connect() as c:
+            c.execute("SET ROLE anon")
+            with self.assertRaises(Exception):
+                c.execute(
+                    "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
+                    (fingerprint, "payments", "2026-04-01", "2026-04-02"),
+                )
+            c.rollback()
+            c.execute("RESET ROLE")
+            c.execute("SET ROLE nabex_analytics_mcp")
+            allowed = c.execute(
+                "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
+                (fingerprint, "payments", "2026-04-01", "2026-04-02"),
+            ).fetchone()[0]
+            self.assertTrue(allowed)
 
     def reader(self):
         c = self.connect()
