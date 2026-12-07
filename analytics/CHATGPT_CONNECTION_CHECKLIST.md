@@ -71,6 +71,7 @@ Configure these only in the dedicated service's secret/environment settings, nev
 | `NABEX_OAUTH_RESOURCE` | Exact public MCP URL, including `/mcp` |
 | `NABEX_OAUTH_JWKS` | HTTPS JWKS URL belonging to that issuer |
 | `NABEX_ANALYTICS_MCP_DSN` | Dedicated `nabex_analytics_mcp` PostgreSQL login DSN with TLS |
+| `NABEX_ANALYTICS_SUBJECT_HMAC_KEY` | Dedicated random secret, at least 32 UTF-8 bytes; never commit or log it |
 
 Example placeholders are in `analytics/render.env.example`. Do not copy placeholder domains or credentials into production.
 
