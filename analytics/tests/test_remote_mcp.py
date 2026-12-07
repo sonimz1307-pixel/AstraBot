@@ -41,6 +41,46 @@ class RemoteTests(unittest.TestCase):
             with self.assertRaises(KeyError):
                 _mcp_database_connection()
 
+    def test_mcp_database_connection_rejects_non_dedicated_login(self):
+        import os
+        from unittest.mock import patch
+        from analytics.remote_mcp import _mcp_database_connection
+
+        conn = Mock()
+        conn.info.user = "postgres"
+        with patch.dict(os.environ, {"NABEX_ANALYTICS_MCP_DSN": "dbname=fixture"}), patch(
+            "psycopg.connect", return_value=conn
+        ):
+            with self.assertRaisesRegex(RuntimeError, "dedicated login"):
+                _mcp_database_connection()
+        conn.execute.assert_not_called()
+        conn.close.assert_called_once()
+
+    def test_mcp_database_connection_verifies_effective_role_and_closes_on_denial(self):
+        from contextlib import nullcontext
+        import os
+        from unittest.mock import patch
+        from analytics.remote_mcp import _mcp_database_connection
+
+        for role in ((True,), (False,), None):
+            with self.subTest(role=role):
+                conn = Mock()
+                conn.info.user = "nabex_analytics_mcp"
+                conn.transaction.return_value = nullcontext()
+                conn.execute.return_value.fetchone.return_value = role
+                with patch.dict(os.environ, {"NABEX_ANALYTICS_MCP_DSN": "dbname=fixture"}), patch(
+                    "psycopg.connect", return_value=conn
+                ):
+                    if role == (True,):
+                        self.assertIs(_mcp_database_connection(), conn)
+                        conn.close.assert_not_called()
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "unexpected identity or privileges"):
+                            _mcp_database_connection()
+                        conn.close.assert_called_once()
+                self.assertEqual(conn.execute.call_args_list[0].args, ("SET TRANSACTION READ ONLY",))
+                self.assertEqual(conn.execute.call_args_list[1].args[1], ("nabex_analytics_mcp",))
+
     def test_startup_checks_database_and_hmac_configuration_before_running_server(self):
         import os
         from unittest.mock import patch

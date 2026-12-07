@@ -201,16 +201,27 @@ class PostgresTests(unittest.TestCase):
 
     def test_remote_mcp_enforces_scope_cohorts_and_persistent_budget_with_postgres(self):
         from datetime import timedelta
+        from secrets import token_urlsafe
         from types import SimpleNamespace
         from unittest.mock import Mock, patch
 
         import jwt
+        import psycopg
         from cryptography.hazmat.primitives.asymmetric import rsa
+        from psycopg.conninfo import make_conninfo
+        from psycopg.sql import Literal, SQL
         from starlette.testclient import TestClient
 
-        from analytics.remote_mcp import SCOPE, Verifier, build_server
+        from analytics.remote_mcp import SCOPE, Verifier, _mcp_database_connection, build_server
 
+        def reset_mcp_role():
+            with self.connect() as c:
+                c.execute("ALTER ROLE nabex_analytics_mcp NOLOGIN INHERIT PASSWORD NULL")
+
+        self.addCleanup(reset_mcp_role)
+        password = token_urlsafe(24)
         with self.connect() as c:
+            c.execute(SQL("ALTER ROLE nabex_analytics_mcp LOGIN NOINHERIT PASSWORD {}").format(Literal(password)))
             c.execute("""
                 INSERT INTO public.bot_balance_ledger
                     (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
@@ -223,12 +234,13 @@ class PostgresTests(unittest.TestCase):
                   FROM generate_series(1, 14) AS fixture(n)
             """)
 
-        def connect_as_mcp():
-            conn = self.connect()
-            conn.execute("SET ROLE nabex_analytics_mcp")
-            conn.commit()
-            return conn
+        with patch.dict(os.environ, {"NABEX_ANALYTICS_MCP_DSN": os.environ["NABEX_TEST_DSN"]}):
+            with self.assertRaisesRegex(RuntimeError, "dedicated login"):
+                _mcp_database_connection()
 
+        mcp_dsn = make_conninfo(
+            os.environ["NABEX_TEST_DSN"], user="nabex_analytics_mcp", password=password
+        )
         issuer = "https://auth.example.test/"
         resource = "https://analytics.example.test/mcp"
         verifier = Verifier(
@@ -254,9 +266,11 @@ class PostgresTests(unittest.TestCase):
             }},
         }
 
-        with patch.dict(os.environ, {"NABEX_ANALYTICS_SUBJECT_HMAC_KEY": "fixture-key-" * 3}), patch(
-            "analytics.remote_mcp._mcp_database_connection", side_effect=connect_as_mcp
-        ) as connect:
+        env = {
+            "NABEX_ANALYTICS_MCP_DSN": mcp_dsn,
+            "NABEX_ANALYTICS_SUBJECT_HMAC_KEY": "fixture-key-" * 3,
+        }
+        with patch.dict(os.environ, env), patch("psycopg.connect", wraps=psycopg.connect) as connect:
             with TestClient(server.streamable_http_app(), base_url="https://analytics.example.test") as client:
                 unapproved = client.post("/mcp", json=body, headers={**headers, "Authorization": f"Bearer {wrong_scope}"})
                 self.assertEqual(unapproved.status_code, 401)

@@ -17,6 +17,7 @@ from analytics.mcp_server import query
 
 SCOPE = "analytics:read"
 MCP_RESOURCE_PATH = "/mcp"
+MCP_DATABASE_ROLE = "nabex_analytics_mcp"
 
 class VerifiedAccessToken(AccessToken):
     subject: str
@@ -44,7 +45,32 @@ def _required_environment_value(name):
 def _mcp_database_connection():
     """Connect only as the dedicated, least-privilege MCP database role."""
     import psycopg
-    return psycopg.connect(_required_environment_value("NABEX_ANALYTICS_MCP_DSN"), connect_timeout=5)
+    conn = psycopg.connect(_required_environment_value("NABEX_ANALYTICS_MCP_DSN"), connect_timeout=5)
+    try:
+        if conn.info.user != MCP_DATABASE_ROLE:
+            raise RuntimeError("Analytics MCP database role is not the dedicated login")
+        with conn.transaction():
+            conn.execute("SET TRANSACTION READ ONLY")
+            role = conn.execute(
+                """
+                SELECT session_user = current_user
+                       AND rolcanlogin
+                       AND NOT (rolsuper OR rolbypassrls OR rolinherit
+                                OR rolcreatedb OR rolcreaterole OR rolreplication)
+                       AND NOT EXISTS (
+                           SELECT 1 FROM pg_catalog.pg_auth_members WHERE member = r.oid
+                       )
+                  FROM pg_catalog.pg_roles r
+                 WHERE r.rolname = current_user AND r.rolname = %s
+                """,
+                (MCP_DATABASE_ROLE,),
+            ).fetchone()
+        if role != (True,):
+            raise RuntimeError("Analytics MCP database role has an unexpected identity or privileges")
+    except BaseException:
+        conn.close()
+        raise
+    return conn
 
 
 def _read_with_mcp_role(metric, start=None, end=None):
