@@ -76,7 +76,11 @@ class PostgresTests(unittest.TestCase):
                 "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
                 (fingerprint, "payments", "2026-01-01", "2026-01-08"),
             ).fetchone()[0]
-            overlap = c.execute(
+            cross_metric_overlap = c.execute(
+                "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
+                (fingerprint, "revenue", "2026-01-07", "2026-01-10"),
+            ).fetchone()[0]
+            same_metric_overlap = c.execute(
                 "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
                 (fingerprint, "payments", "2026-01-07", "2026-01-10"),
             ).fetchone()[0]
@@ -85,7 +89,8 @@ class PostgresTests(unittest.TestCase):
                 (fingerprint, "payments", "2026-01-08", "2026-01-09"),
             ).fetchone()[0]
         self.assertTrue(first)
-        self.assertFalse(overlap)
+        self.assertFalse(cross_metric_overlap)
+        self.assertFalse(same_metric_overlap)
         self.assertTrue(adjacent)
 
     def test_query_budget_is_isolated_between_administrators(self):

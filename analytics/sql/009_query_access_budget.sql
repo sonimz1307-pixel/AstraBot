@@ -73,12 +73,15 @@ BEGIN
     END IF;
 
     -- A snapshot can only be requested once per 24h. For date-based metrics,
-    -- reject any overlapping period for the same subject and metric.
+    -- reject overlapping periods across all date-based metrics for this subject.
+    -- This prevents a second report from exposing a related aggregate that can
+    -- be subtracted from the first report.
     IF EXISTS (
         SELECT 1
           FROM nabex_analytics.query_access_budget q
          WHERE q.subject_fingerprint = p_subject_fingerprint
-           AND q.metric = p_metric
+           AND q.start_date IS NOT NULL
+           AND q.end_date IS NOT NULL
            AND q.requested_at >= v_now - interval '24 hours'
            AND (
                (p_metric = 'clients')
