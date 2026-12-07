@@ -358,23 +358,37 @@ WITH latest_status AS (
 ), owner_candidates AS (
     SELECT l.id,
            CASE
-             WHEN wa.id = l.telegram_user_id THEN
-               CASE WHEN wa.telegram_user_id > 0
-                    THEN 'tg:' || wa.telegram_user_id::text
-                    ELSE 'site:' || wa.id::text END
-             WHEN wa.telegram_user_id = l.telegram_user_id
-               THEN 'tg:' || wa.telegram_user_id::text
-             ELSE 'billing:' || l.telegram_user_id::text
+             WHEN exact_account.id IS NOT NULL THEN
+               CASE WHEN exact_account.telegram_user_id > 0
+                    THEN 'tg:' || exact_account.telegram_user_id::text
+                    ELSE 'site:' || exact_account.id::text END
+             WHEN linked.account_count = 1 AND linked.telegram_user_id > 0
+               THEN 'tg:' || linked.telegram_user_id::text
+             WHEN linked.account_count = 1
+               THEN 'site:' || linked.account_id::text
+             WHEN linked.account_count = 0
+               THEN 'billing:' || l.telegram_user_id::text
+             ELSE NULL
            END AS customer_key
       FROM public.bot_balance_ledger l
-      LEFT JOIN public.workspace_accounts wa
-        ON wa.id = l.telegram_user_id OR wa.telegram_user_id = l.telegram_user_id
+      LEFT JOIN LATERAL (
+          SELECT wa.id, wa.telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.id = l.telegram_user_id
+      ) exact_account ON true
+      LEFT JOIN LATERAL (
+          SELECT count(*) AS account_count, min(wa.id) AS account_id,
+                 min(wa.telegram_user_id) AS telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.telegram_user_id = l.telegram_user_id
+      ) linked ON exact_account.id IS NULL
      WHERE l.telegram_user_id > 0
 ), owners AS (
     SELECT id, min(customer_key) AS customer_key
       FROM owner_candidates
      GROUP BY id
     HAVING count(DISTINCT customer_key) = 1
+       AND count(customer_key) = count(*)
 ), evidence_owners AS (
     SELECT e.evidence_id, min(o.customer_key) AS customer_key,
            count(l.id) AS matching_ledger_rows,
