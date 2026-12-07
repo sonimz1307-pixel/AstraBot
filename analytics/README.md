@@ -458,3 +458,16 @@ routes and rejected/incomplete Redis states.
 Migration `sql/007_provider_evidence_aggregate.sql` exposes the append-only provider task journal through a separate aggregate-only view. It reports counts by Moscow day, provider, model and latest observed status. Task IDs, internal job IDs and charge references are not selected or exposed. A missing status observation is shown as `unknown`, never as success.
 
 The metric is available to the read-only analytics API as `provider_evidence`. The dedicated analytics reader must receive SELECT on `nabex_analytics.daily_provider_evidence` only after the staging migration and privilege audit. It must not receive SELECT on either underlying evidence table. This is an evidence-coverage metric, not a provider-cost invoice or a profitability calculation.
+
+
+## Canonical customer cohort counts (migration 011; staging only)
+
+Migration `011_customer_cohort_views.sql` appends `distinct_customers` to the daily aggregate views used by remote MCP. It resolves the billing identifier in `bot_balance_ledger.telegram_user_id` through `workspace_accounts.id` and `workspace_accounts.telegram_user_id`, so a workspace account linked to Telegram is counted as one customer rather than two.
+
+- Paid-generation, token-credit, token-refund, provider-estimate, revenue and payment-reconciliation views use the resolved billing-ledger identity.
+- Free-usage cohorts use explicit `telegram_user_id` and/or `workspace_account_id`. `user_id` alone is not treated as a canonical identity because its meaning is not sufficiently constrained.
+- Provider-task evidence is included in grouped task counts only when its immutable charge reference and reason resolve to exactly one ledger debit and one customer.
+- Cash refunds resolve through the original `yookassa_payment_intents.user_id`; unmatched identities do not contribute to the distinct-customer count.
+- Ambiguous account mappings do not contribute to `distinct_customers`. The MCP sanitizer still requires both the metric's event threshold and at least five distinct customers before returning a grouped row.
+
+The migration adds aggregate counts only; it does not expose customer IDs or add personal identifiers to the MCP response. It is included in the disposable PostgreSQL CI sequence, but has not been applied to Supabase or production. Before staging, compare all source column types and billing-ID semantics against the real database and run the read-only privilege audit.
