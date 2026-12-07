@@ -29,16 +29,23 @@ def _subject_fingerprint(subject, secret):
     return hmac.new(secret, subject.encode("utf-8"), hashlib.sha256).digest()
 
 
+def _mcp_database_connection():
+    """Connect only as the dedicated, least-privilege MCP database role."""
+    import psycopg
+    return psycopg.connect(os.environ["NABEX_ANALYTICS_MCP_DSN"], connect_timeout=5)
+
+
+def _read_with_mcp_role(metric, start=None, end=None):
+    return query(metric, start, end, connect=_mcp_database_connection)
+
+
 def consume_persistent_query_budget(subject, metric, start=None, end=None, *, connect=None):
     """Atomically consume the PostgreSQL budget; fail closed on any DB error."""
     fingerprint = _subject_fingerprint(
         subject, os.environ["NABEX_ANALYTICS_SUBJECT_HMAC_KEY"].encode("utf-8")
     )
     if connect is None:
-        import psycopg
-        connect = lambda: psycopg.connect(
-            os.environ["NABEX_ANALYTICS_DSN"], connect_timeout=5
-        )
+        connect = _mcp_database_connection
     try:
         with connect() as conn:
             with conn.cursor() as cur:
@@ -173,7 +180,7 @@ def suppress_small_client_totals(rows):
         safe_rows.append(safe)
     return safe_rows
 
-def build_server(issuer, resource, verifier, *, reader=query, budget_consumer=consume_persistent_query_budget):
+def build_server(issuer, resource, verifier, *, reader=_read_with_mcp_role, budget_consumer=consume_persistent_query_budget):
     server = FastMCP("NABEX Analytics", stateless_http=True, json_response=True,
                      host="0.0.0.0",
                      transport_security=TransportSecuritySettings(

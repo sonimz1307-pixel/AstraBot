@@ -99,7 +99,34 @@ $$;
 
 REVOKE ALL ON FUNCTION nabex_analytics.consume_query_budget(bytea, text, date, date)
     FROM PUBLIC;
--- DBA must grant EXECUTE only to the dedicated MCP application role after review.
--- The application must HMAC-SHA256 the verified OAuth subject using a dedicated
--- secret before calling this function; never store the raw OAuth subject or token.
+
+-- The MCP role must exist before applying this migration. It receives SELECT
+-- only on aggregate views, never on underlying financial or customer tables.
+DO $
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nabex_analytics_mcp') THEN
+        GRANT USAGE ON SCHEMA nabex_analytics TO nabex_analytics_mcp;
+        GRANT SELECT ON
+            nabex_analytics.client_totals,
+            nabex_analytics.daily_payment_ledger,
+            nabex_analytics.daily_free_usage,
+            nabex_analytics.daily_revenue,
+            nabex_analytics.daily_paid_generations,
+            nabex_analytics.daily_payment_reconciliation,
+            nabex_analytics.daily_token_refunds,
+            nabex_analytics.daily_provider_estimates,
+            nabex_analytics.daily_cash_refunds,
+            nabex_analytics.daily_provider_evidence
+        TO nabex_analytics_mcp;
+        GRANT EXECUTE ON FUNCTION
+            nabex_analytics.consume_query_budget(bytea, text, date, date)
+        TO nabex_analytics_mcp;
+    ELSE
+        RAISE EXCEPTION 'Create dedicated nabex_analytics_mcp role before applying migration';
+    END IF;
+END;
+$;
+
+-- HMAC-SHA256 the verified OAuth subject with a dedicated secret. Never store
+-- the raw OAuth subject or token.
 COMMIT;

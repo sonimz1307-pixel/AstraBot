@@ -31,6 +31,14 @@ class RemoteTests(unittest.TestCase):
         access = self.verifier.decode(self.token(sub="admin-subject-42"))
         self.assertEqual(access.subject, "admin-subject-42")
 
+    def test_mcp_database_connection_requires_dedicated_role_dsn(self):
+        import os
+        from unittest.mock import patch
+        from analytics.remote_mcp import _mcp_database_connection
+        with patch.dict(os.environ, {"NABEX_ANALYTICS_DSN": "postgresql://admin@localhost/db"}, clear=True):
+            with self.assertRaises(KeyError):
+                _mcp_database_connection()
+
     def test_subject_fingerprint_is_hmac_and_requires_strong_secret(self):
         from analytics.remote_mcp import _subject_fingerprint
         first = _subject_fingerprint("admin-subject-42", b"x" * 32)
