@@ -124,6 +124,21 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
             bonus_credits = []
             if replay_full_history:
                 owners = {item["user_id"] for item in [*paid_topups, *token_debits, *bonus_by_id.values()]}
+                # Even if selected rows already use canonical IDs, historical
+                # Telegram aliases may contain omitted credits or debits.
+                cursor.execute(
+                    """
+                    SELECT 1 FROM public.workspace_accounts
+                     WHERE (id = ANY(%s::bigint[]) OR telegram_user_id = ANY(%s::bigint[]))
+                       AND telegram_user_id > 0 AND telegram_user_id <> id
+                     LIMIT 1
+                    """,
+                    (list(owners), list(owners)),
+                )
+                if cursor.fetchone() is not None:
+                    raise ValueError(
+                        "Full-history replay for linked accounts requires complete alias-ledger verification"
+                    )
                 token_refunds, bonus_credits = _verify_full_history(
                     cursor, owners, credit_ids | debit_ids, refunds_by_id, bonus_by_id,
                 )
