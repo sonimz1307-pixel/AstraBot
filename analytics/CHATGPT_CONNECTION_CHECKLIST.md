@@ -2,6 +2,20 @@
 
 Status: preparation only. This document does not create an OAuth application, database role, Render service, migration, or deployment.
 
+## 0. Approved access boundary
+
+Approved scope: ChatGPT is an administrative analytics assistant for NABEX only. It is not a customer-facing assistant and must not receive per-customer account access.
+
+- Return only aggregate administrative metrics and totals.
+- Do not expose customer names, email addresses, account IDs, individual histories, prompts, generated content, or other customer-level records.
+- Do not expose raw payment credentials, provider references, bank details, or raw payment evidence.
+- Do not offer customer-specific lookup, support, or account-management tools.
+- Do not expose write, refund, balance adjustment, tariff, model-management, or arbitrary SQL tools.
+- Keep the OAuth audience/resource and scope restricted to the dedicated NABEX administrative analytics MCP service. The scope `analytics:read` must not be reused for customer-facing APIs.
+- Enforce aggregation and field minimization in the server/database query layer, not merely in prompt instructions.
+
+If an aggregate could reveal an individual customer (for example, a very small cohort), suppress or coarsen it before returning results. Review every metric/tool output for re-identification risk before enabling production access.
+
 ## 1. Current implementation boundary
 
 The remote MCP prototype is on `feature/nabex-analytics` and exposes two aggregate read tools:
