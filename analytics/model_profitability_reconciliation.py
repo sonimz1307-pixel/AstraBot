@@ -4,7 +4,8 @@ The caller must independently verify a common reporting scope, including
 cash refunds, all relevant providers and model-attributed payment fees.
 This adapter does not read or write databases or expose an HTTP/MCP metric.
 """
-from analytics.model_profitability import calculate_model_profitability
+from decimal import Decimal
+from analytics.model_profitability import calculate_model_profitability, _money
 
 
 def reconcile_model_profitability(*, fifo, provider_summaries,
@@ -33,6 +34,14 @@ def reconcile_model_profitability(*, fifo, provider_summaries,
             verified = (summary.get("is_reconciled") is True
                         and summary.get("invoice_verified") is True
                         and summary.get("total_rub") is not None)
+            if verified:
+                amounts = [_money(row["total_rub"], "provider model total")
+                           for row in summary["by_model"]]
+                verified = (
+                    all(amount is not None for amount in amounts)
+                    and sum(amounts, Decimal("0")) ==
+                    _money(summary["total_rub"], "provider total")
+                )
             complete = complete and verified
             for row in summary["by_model"]:
                 costs.append({
