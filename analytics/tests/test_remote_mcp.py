@@ -241,7 +241,9 @@ class RemoteTests(unittest.TestCase):
     def test_all_financial_metrics_have_cohort_suppression_rules(self):
         from analytics.mcp_server import METRICS
         from analytics.remote_mcp import COHORT_COUNT_FIELDS
-        self.assertEqual(set(METRICS), set(COHORT_COUNT_FIELDS))
+        # Client totals are exposed by get_clients(), not the date-based
+        # get_metrics() allowlist, but still require a cohort suppression rule.
+        self.assertEqual(set(METRICS) | {"clients"}, set(COHORT_COUNT_FIELDS))
 
     def test_small_metric_cohort_is_suppressed(self):
         reader = Mock(return_value=[
