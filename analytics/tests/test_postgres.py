@@ -89,6 +89,27 @@ class PostgresTests(unittest.TestCase):
         self.assertFalse(overlap)
         self.assertTrue(adjacent)
 
+    def test_query_budget_is_isolated_between_administrators(self):
+        import hashlib
+        admin_a = hashlib.sha256(b"admin-a-subject").digest()
+        admin_b = hashlib.sha256(b"admin-b-subject").digest()
+        with self.connect() as c:
+            first_a = c.execute(
+                "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
+                (admin_a, "payments", "2026-05-01", "2026-05-08"),
+            ).fetchone()[0]
+            first_b = c.execute(
+                "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
+                (admin_b, "payments", "2026-05-01", "2026-05-08"),
+            ).fetchone()[0]
+            repeated_a = c.execute(
+                "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
+                (admin_a, "payments", "2026-05-01", "2026-05-08"),
+            ).fetchone()[0]
+        self.assertTrue(first_a)
+        self.assertTrue(first_b)
+        self.assertFalse(repeated_a)
+
     def test_query_budget_limits_client_snapshot_and_persists_across_connections(self):
         import hashlib
         fingerprint = hashlib.sha256(b"query-budget-client-snapshot-test").digest()
