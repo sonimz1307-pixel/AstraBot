@@ -38,7 +38,9 @@ def reconcile_selected_cash_statement(
             expected_entry_ids=selection.get("expected_entry_ids"),
         )
         costs_by_provider[provider] = summary["total_rub"] if summary["is_reconciled"] else None
-    complete_costs = provider_invoices is not None and all(
+    # An empty mapping means no provider invoice scope was supplied; it
+    # must not be interpreted as verified zero provider spend.
+    complete_costs = bool(provider_invoices) and all(
         amount is not None for amount in costs_by_provider.values()
     )
     provider_costs = sum(costs_by_provider.values(), Decimal("0.00")) if complete_costs else None
