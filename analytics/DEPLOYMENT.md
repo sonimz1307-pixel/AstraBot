@@ -16,7 +16,9 @@ Create a separate Python web service from branch `feature/nabex-analytics`.
 - `NABEX_OAUTH_ISSUER`: canonical HTTPS issuer URL of an independently operated OAuth authorization server, including its trailing slash (for example, `https://auth.example.com/`). The JWT `iss` claim and authorization-server metadata must match this value exactly. Access tokens must also include a non-empty OAuth client identifier in `client_id` or `azp`; `sub` is not used as a substitute for the client identity.
 - `NABEX_OAUTH_RESOURCE`: exact HTTPS MCP resource URL, e.g. `https://<service-host>/mcp`.
 - `NABEX_OAUTH_JWKS`: HTTPS JWKS endpoint belonging to that issuer.
+- `NABEX_OAUTH_ALLOWED_CLIENT_IDS`: comma-separated exact OAuth client IDs approved for the administrative ChatGPT connection. The server rejects tokens from every other client, even when the scope is valid.
 - `NABEX_ANALYTICS_MCP_DSN`: dedicated PostgreSQL login for analytics only; never a service-role credential.
+- `NABEX_ANALYTICS_SUBJECT_HMAC_KEY`: independent random secret of at least 32 UTF-8 bytes used to pseudonymize the verified OAuth subject for query-budget accounting. Never log or commit it.
 
 The authorization server must issue RS256 access tokens with exp, iss, aud, sub, and scope containing analytics:read. Register the MCP resource as the token audience. Configure authorization-code + PKCE for ChatGPT clients; never use client secrets embedded in a client. Rotate signing keys with overlapping JWKS publication.
 
@@ -24,7 +26,7 @@ The authorization server must issue RS256 access tokens with exp, iss, aud, sub,
 
 This service validates JWTs and publishes RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource/mcp`. It does not implement an OAuth authorization server, dynamic client registration, or a user consent UI. Those must be supplied by a real OAuth provider and verified against the target ChatGPT MCP client before production.
 
-The current query layer connects with a DSN but does not itself create or grant a least-privilege PostgreSQL role. A DBA must provision the `nabex_analytics_mcp` login, grant it SELECT only on reviewed aggregate views, and EXECUTE only on the query-budget function. The service uses `NABEX_ANALYTICS_MCP_DSN` for both operations; it must not fall back to a general-purpose DSN. No production SQL is applied automatically.
+The remote query layer connects with a dedicated DSN but does not itself create or grant a least-privilege PostgreSQL role. A DBA must provision the `nabex_analytics_mcp` login, grant it SELECT only on reviewed aggregate views, and EXECUTE only on the query-budget function. The remote service uses `NABEX_ANALYTICS_MCP_DSN` for both analytics reads and query-budget calls; it must not fall back to `NABEX_ANALYTICS_DSN` or a general-purpose DSN. It also requires `NABEX_ANALYTICS_SUBJECT_HMAC_KEY` and a non-empty `NABEX_OAUTH_ALLOWED_CLIENT_IDS` allowlist at startup. No production SQL is applied automatically.
 
 ## Financial interpretation
 
@@ -56,3 +58,12 @@ The five covered reliable worker queues (Wan 3.0, Seedance 2.5, Kling 3.0 KIE, K
 The dashboard can read `provider_evidence`, an aggregate-only view grouped by Moscow day, provider, model and latest observed status. It exposes counts only; provider task IDs, internal job IDs and token charge references remain hidden. Missing status observations are reported as `unknown`.
 
 After applying migration 007 in a disposable/staging analytics database, grant the dedicated reader role SELECT on `nabex_analytics.daily_provider_evidence` only. Do not grant it SELECT on `provider_generation_evidence` or `provider_generation_status_events`. Verify this separation with the role/privilege tests before considering any production configuration.
+
+
+## SQL view and reader privilege audit — required staging proof
+
+The reader SQL uses fixed allowlisted SELECT statements against `nabex_analytics` views only. Parameter values are bound separately; metric names are selected from a fixed Python mapping, never interpolated into SQL. Each read runs in a read-only transaction with a five-second statement timeout.
+
+PostgreSQL views normally execute with the view owner's privileges unless created with `security_invoker` (where supported). Therefore the dedicated MCP login's lack of base-table grants is necessary but not, by itself, proof that the view owner is safe. Before staging approval, verify that each view is owned by a dedicated non-login analytics view-owner role with only the required source-table SELECT privileges; verify that no view owner is superuser, table owner, or RLS-bypass role. Audit view definitions and dependencies, PUBLIC grants, schema CREATE, inherited role memberships, and function EXECUTE privileges. The MCP reader must have SELECT only on the individually approved aggregate views and EXECUTE only on `nabex_analytics.consume_query_budget`; it must have no direct SELECT on source or evidence tables and no write privileges.
+
+Migrations 001–009 are preparation artifacts only. The repository and CI tests do not establish that the real database has the expected source schema, owners, grants, RLS policies, or view security semantics. Run the exact privilege audit against a disposable/staging PostgreSQL instance before considering OAuth provider setup complete.

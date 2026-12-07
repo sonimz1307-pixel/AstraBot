@@ -48,7 +48,7 @@ Supply a separately authorized `fee_connection` to read normalized payment fees 
 - Remote prototype: Streamable HTTP with JWT validation, HTTPS issuer/resource/JWKS configuration and required `analytics:read` scope.
 - Only aggregate `get_clients` and allowlisted `get_metrics` tools are exposed.
 - The remote server requires an external OAuth authorization server; credentials and JWKS configuration must be provisioned outside Git.
-- The reader role must be a dedicated, non-superuser, non-owner login with no inherited privileges, no RLS bypass, no raw-table access and SELECT only on individually approved views.
+- The reader role must be a dedicated, non-superuser, non-owner login with no inherited privileges, no RLS bypass, no raw-table access and SELECT only on individually approved views. Views must be owned by a separate non-login role with only required source-table SELECT grants; verify view-owner privileges and view security semantics in staging, because ordinary PostgreSQL views can execute with owner privileges.
 
 ## Staging checklist — approval required
 
