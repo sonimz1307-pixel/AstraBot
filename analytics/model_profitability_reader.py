@@ -37,7 +37,28 @@ def read_selected_model_profitability(
         )
         for provider, selection in (provider_invoices or {}).items()
     }
-    return reconcile_model_profitability(
-        fifo=fifo, provider_summaries=summaries,
+    # Compare the selected debit references, including bonus-funded jobs.
+    # Refunded or failed jobs need separate classification before scope
+    # certification; conservatively withhold costs on any mismatch.
+    expected_refs = {entry["charge_ref"].strip() for entry in generation_entries}
+    matched_refs = [
+        charge_ref for summary in summaries.values()
+        for charge_ref in summary.get("matched_charge_refs", [])
+    ]
+    generation_scope_matched = (
+        bool(expected_refs) and bool(summaries)
+        and all(summary.get("is_reconciled") is True
+                and summary.get("invoice_verified") is True
+                for summary in summaries.values())
+        and len(matched_refs) == len(set(matched_refs))
+        and set(matched_refs) == expected_refs
+    )
+    result = reconcile_model_profitability(
+        fifo=fifo, provider_summaries=summaries if generation_scope_matched else None,
         payment_fee_entries=None, verified_scope_ref=None,
     )
+    result["generation_scope_matched"] = generation_scope_matched
+    if not generation_scope_matched:
+        for row in result["models"]:
+            row["missing_evidence"].append("matching_generation_scope")
+    return result
