@@ -67,6 +67,22 @@ class ProviderCostImportTests(unittest.TestCase):
 
 
 class ProviderCostReconciliationTests(unittest.TestCase):
+    def test_staged_invoice_rejects_partial_fx_evidence(self):
+        from analytics.provider_cost_reconciliation import _invoice_rows
+        payload = {
+            "entry_id": "entry-1",
+            "source_document": "invoice-1",
+            "provider": "kie",
+            "generation_ref": "task-1",
+            "amount": "1.25",
+            "currency": "USD",
+            "rate_to_rub": "90",
+            "rate_date": None,
+            "rate_source": None,
+        }
+        with self.assertRaisesRegex(ValueError, "incomplete FX evidence"):
+            _invoice_rows([("invoice-1", "entry-1", payload)], "kie")
+
     def setUp(self):
         from analytics.provider_cost_import import reconcile_provider_costs
         self.reconcile = reconcile_provider_costs
