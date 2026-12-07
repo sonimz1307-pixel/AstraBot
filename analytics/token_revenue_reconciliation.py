@@ -147,6 +147,8 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
                                           token_refunds=token_refunds, bonus_credits=bonus_credits)
     # Zero unattributed tokens alone cannot establish completeness of a
     # selected history. Keep the actual replay verification explicit.
+    # Internal evidence: actual ledger debit timestamps, not caller dates.
+    result["charge_times"] = {item["charge_id"]: item["charged_at"] for item in token_debits}
     result["full_history_verified"] = replay_full_history and bool(
         paid_topups or token_debits or bonus_credits
     )
