@@ -91,5 +91,50 @@ class ModelProfitabilityTests(unittest.TestCase):
         self.assertEqual(result["margin_pct"], Decimal("-23.00"))
 
 
+    def test_fifo_paid_revenue_flows_into_evidence_based_model_profitability(self):
+        from datetime import datetime, timezone
+        from analytics.token_revenue_attribution import attribute_paid_token_revenue
+
+        credited_at = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        charged_at = datetime(2026, 12, 2, tzinfo=timezone.utc)
+        attribution = attribute_paid_token_revenue(
+            paid_topups=[{
+                "user_id": 41, "payment_id": "payment-41", "tokens": 100,
+                "amount_rub": "1000", "credited_at": credited_at,
+            }],
+            token_debits=[{
+                "user_id": 41, "charge_id": "charge-41", "tokens": 50,
+                "model": "Seedance 2.5", "charged_at": charged_at,
+            }],
+        )
+        model_revenue = attribution["models"][0]
+        self.assertEqual(model_revenue["attributed_revenue_rub"], Decimal("500"))
+
+        result = calculate_model_profitability(
+            revenue_entries=[{
+                "revenue_id": "fifo:charge-41",
+                "model": model_revenue["model"],
+                "amount_rub": model_revenue["attributed_revenue_rub"],
+            }],
+            provider_cost_entries=[{
+                "entry_id": "invoice:seedance-41",
+                "model": "Seedance 2.5",
+                "amount_rub": "100",
+            }],
+            payment_fee_entries=[{
+                "fee_id": "fee:payment-41",
+                "model": "Seedance 2.5",
+                "amount_rub": "10",
+            }],
+        )["models"][0]
+
+        self.assertEqual(result["revenue_rub"], Decimal("500"))
+        self.assertEqual(result["provider_cost_rub"], Decimal("100"))
+        self.assertEqual(result["payment_fees_rub"], Decimal("10"))
+        self.assertEqual(result["contribution_rub"], Decimal("390"))
+        self.assertEqual(result["margin_pct"], Decimal("78.00"))
+        self.assertTrue(result["is_complete"])
+
+
 if __name__ == "__main__":
     unittest.main()
