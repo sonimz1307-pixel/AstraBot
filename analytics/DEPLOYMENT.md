@@ -72,3 +72,14 @@ Migrations 001–009 are preparation artifacts only. The repository and CI tests
 ## Executable read-only privilege audit
 
 Run `analytics/sql/010_privilege_audit.sql` against the disposable/staging database as a DBA/audit role. It performs catalog and privilege reads only; it does not create roles, grant privileges, change ownership, or apply migrations. Any finding row is a blocker for review. The final result lists whether the MCP role can SELECT each expected aggregate view. Run it only after the staging roles and views have been provisioned. The script is diagnostic and does not replace manual review of view definitions, source dependencies, row-level security policies, and role ownership.
+
+
+## OAuth provider compatibility decision — preparation only
+
+WorkOS AuthKit Connect is the current preferred candidate for the administrative MCP flow, subject to a staging proof and explicit provider selection. Its official MCP guide documents Authorization Code + PKCE S256, OAuth authorization-server metadata, CIMD (enabled in the dashboard), optional DCR, and Resource Indicators that bind the token audience to the exact MCP URL. WorkOS documents that issuer identification lets ChatGPT use the stable CIMD client ID `https://chatgpt.com/oauth/client.json`.
+
+Important authorization detail: WorkOS DCR/CIMD clients cannot receive per-client scopes through the dashboard; WorkOS documents standard OIDC scopes for these clients and environment-wide defaults for additional scopes. Therefore a scope alone is not sufficient to make this administrative-only. The NABEX MCP verifier now additionally requires a configured role slug in the signed JWT `roles` claim. Configure the WorkOS JWT template to emit the user's organization membership roles and set `NABEX_OAUTH_REQUIRED_ROLE` to the exact existing administrator role slug. Tokens without that role are rejected. The actual NABEX administrator identity/role mapping must be confirmed before staging.
+
+The allowlist should contain the stable ChatGPT CIMD client ID above when WorkOS issuer identification is enabled. If the ChatGPT connection uses another client ID in the actual callback mode, verify it from the real authorization exchange before changing the allowlist. Do not allow arbitrary client IDs.
+
+Auth0 remains a viable alternative because its current documentation describes CIMD registration, but its dynamic CIMD registration is marked Early Access in the current vendor material; WorkOS has a dedicated MCP authorization guide with explicit resource-indicator and ChatGPT stable-client guidance. Keycloak remains a self-hosted alternative with more operational responsibility. No provider account, application, or secret has been created.

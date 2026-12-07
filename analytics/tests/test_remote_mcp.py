@@ -18,13 +18,14 @@ class RemoteTests(unittest.TestCase):
 
     def setUp(self):
         self.verifier = Verifier(ISSUER, RESOURCE, ISSUER.rstrip("/") + "/jwks",
-                                 allowed_client_ids={"nabex-test-client", "nabex-chatgpt-client"})
+                                 allowed_client_ids={"nabex-test-client", "https://chatgpt.com/oauth/client.json"},
+                                 required_role="nabex_admin")
         self.verifier.keys = Mock()
         self.verifier.keys.get_signing_key_from_jwt.return_value = SimpleNamespace(key=self.key.public_key())
 
     def token(self, **changes):
         claims = dict(iss=ISSUER, aud=RESOURCE, sub="test-user", client_id="nabex-test-client",
-                      exp=int(time.time())+300, scope="analytics:read")
+                      exp=int(time.time())+300, scope="analytics:read", roles=["nabex_admin"])
         claims.update(changes)
         return jwt.encode(claims, self.key, algorithm="RS256")
 
@@ -126,7 +127,22 @@ class RemoteTests(unittest.TestCase):
     def test_empty_oauth_client_allowlist_is_rejected_at_startup(self):
         with self.assertRaises(ValueError):
             Verifier(ISSUER, RESOURCE, ISSUER.rstrip("/") + "/jwks",
-                     allowed_client_ids=set())
+                     allowed_client_ids=set(), required_role="nabex_admin")
+
+    def test_missing_administrative_role_is_rejected(self):
+        self.assertIsNone(self.verifier.decode(self.token(roles=[])))
+
+    def test_non_admin_role_is_rejected(self):
+        self.assertIsNone(self.verifier.decode(self.token(roles=["nabex_user"])))
+
+    def test_required_administrative_role_is_accepted(self):
+        access = self.verifier.decode(self.token(roles=["nabex_admin"]))
+        self.assertEqual(access.client_id, "nabex-test-client")
+
+    def test_missing_required_role_configuration_fails_startup(self):
+        with self.assertRaises(ValueError):
+            Verifier(ISSUER, RESOURCE, ISSUER.rstrip("/") + "/jwks",
+                     allowed_client_ids={"nabex-test-client"}, required_role="")
 
     def test_empty_subject_is_rejected(self):
         token = self.token(sub="")

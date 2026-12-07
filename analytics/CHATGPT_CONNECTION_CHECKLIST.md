@@ -177,3 +177,14 @@ The following require explicit approval before execution:
 - Connecting ChatGPT to the production endpoint.
 
 Until then, work remains limited to `feature/nabex-analytics`; no main-branch changes, Supabase changes, Render changes, deployment, or live payment/generation tests are authorized.
+
+
+## OAuth provider compatibility decision — preparation only
+
+WorkOS AuthKit Connect is the current preferred candidate for the administrative MCP flow, subject to a staging proof and explicit provider selection. Its official MCP guide documents Authorization Code + PKCE S256, OAuth authorization-server metadata, CIMD (enabled in the dashboard), optional DCR, and Resource Indicators that bind the token audience to the exact MCP URL. WorkOS documents that issuer identification lets ChatGPT use the stable CIMD client ID `https://chatgpt.com/oauth/client.json`.
+
+Important authorization detail: WorkOS DCR/CIMD clients cannot receive per-client scopes through the dashboard; WorkOS documents standard OIDC scopes for these clients and environment-wide defaults for additional scopes. Therefore a scope alone is not sufficient to make this administrative-only. The NABEX MCP verifier now additionally requires a configured role slug in the signed JWT `roles` claim. Configure the WorkOS JWT template to emit the user's organization membership roles and set `NABEX_OAUTH_REQUIRED_ROLE` to the exact existing administrator role slug. Tokens without that role are rejected. The actual NABEX administrator identity/role mapping must be confirmed before staging.
+
+The allowlist should contain the stable ChatGPT CIMD client ID above when WorkOS issuer identification is enabled. If the ChatGPT connection uses another client ID in the actual callback mode, verify it from the real authorization exchange before changing the allowlist. Do not allow arbitrary client IDs.
+
+Auth0 remains a viable alternative because its current documentation describes CIMD registration, but its dynamic CIMD registration is marked Early Access in the current vendor material; WorkOS has a dedicated MCP authorization guide with explicit resource-indicator and ChatGPT stable-client guidance. Keycloak remains a self-hosted alternative with more operational responsibility. No provider account, application, or secret has been created.

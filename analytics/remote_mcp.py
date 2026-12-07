@@ -75,7 +75,7 @@ def https_url(value):
     return value
 
 class Verifier(TokenVerifier):
-    def __init__(self, issuer, resource, jwks_url, allowed_client_ids):
+    def __init__(self, issuer, resource, jwks_url, allowed_client_ids, required_role):
         self.issuer = https_url(issuer)
         self.resource = https_url(resource)
         if not isinstance(allowed_client_ids, (set, frozenset)) or not allowed_client_ids:
@@ -83,6 +83,9 @@ class Verifier(TokenVerifier):
         if any(not isinstance(client, str) or not client.strip() for client in allowed_client_ids):
             raise ValueError("OAuth client IDs must be non-empty strings")
         self.allowed_client_ids = frozenset(allowed_client_ids)
+        if not isinstance(required_role, str) or not required_role.strip():
+            raise ValueError("An explicit administrative role is required")
+        self.required_role = required_role
         self.keys = jwt.PyJWKClient(https_url(jwks_url), timeout=5)
 
     def decode(self, token):
@@ -98,6 +101,11 @@ class Verifier(TokenVerifier):
             return None
         client = claims.get("client_id") or claims.get("azp")
         if not isinstance(client, str) or client not in self.allowed_client_ids:
+            return None
+        roles = claims.get("roles")
+        if (not isinstance(roles, list)
+                or any(not isinstance(role, str) for role in roles)
+                or self.required_role not in roles):
             return None
         return VerifiedAccessToken(token=token, client_id=client,
                                    scopes=scopes.split(), expires_at=int(claims["exp"]),
@@ -243,7 +251,8 @@ def main():
         if item.strip()
     }
     verifier = Verifier(issuer, resource, os.environ["NABEX_OAUTH_JWKS"],
-                        allowed_client_ids=allowed_clients)
+                        allowed_client_ids=allowed_clients,
+                        required_role=os.environ["NABEX_OAUTH_REQUIRED_ROLE"])
     build_server(issuer, resource, verifier).run(transport="streamable-http")
 
 if __name__ == "__main__":
