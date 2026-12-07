@@ -170,12 +170,12 @@ class ProviderCostReconciliationTests(unittest.TestCase):
         }]
         result = self.reconcile(costs, self.generations, self.charges)
         self.assertFalse(result["is_reconciled"])
-        self.assertEqual(result["matched_count"], 0)
-        self.assertEqual(
-            result["unmatched_entry_ids"],
-            ["invoice-1", "invoice-duplicate-line"],
-        )
+        self.assertEqual(result["matched_count"], 2)
+        self.assertEqual(result["matched_entry_ids"], ["invoice-1", "invoice-duplicate-line"])
+        self.assertEqual(result["unmatched_entry_ids"], [])
         self.assertEqual(result["ambiguous_generation_refs"], ["task-1"])
+        self.assertEqual(result["by_model"][0]["ambiguous_count"], 2)
+        self.assertIsNone(result["by_model"][0]["total_rub"])
         self.assertEqual(
             {issue["reason"] for issue in result["issues"]},
             {"multiple_invoice_lines_for_generation"},
