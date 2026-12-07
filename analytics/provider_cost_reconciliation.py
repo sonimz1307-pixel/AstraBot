@@ -71,7 +71,14 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
     for issue in result["issues"]:
         if issue["reason"] == "charge_not_found" and issue["generation_ref"] in ambiguous_tasks:
             issue["reason"] = "charge_ambiguous"
+    matched_ids = set(result["matched_entry_ids"])
     result["invoice_verified"] = expected is not None
+    # Internal staging evidence only; never expose these identifiers over MCP.
+    result["matched_charge_refs"] = sorted({
+        job["charge_ref"] for job in generations
+        if any(cost["generation_ref"] == job["generation_ref"]
+               and cost["entry_id"] in matched_ids for cost in costs)
+    })
     # Model subtotals are also incomplete if any source line is unresolved.
     if not result["invoice_verified"] or not result["is_reconciled"]:
         result.update(is_reconciled=False, total_rub=None)
