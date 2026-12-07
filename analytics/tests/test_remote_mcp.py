@@ -107,10 +107,10 @@ class RemoteTests(unittest.TestCase):
         token = self.token()
         claims = jwt.decode(token, options={"verify_signature": False})
         claims.pop("client_id", None)
-        claims["azp"] = "nabex-chatgpt-client"
+        claims["azp"] = "https://chatgpt.com/oauth/client.json"
         token = jwt.encode(claims, self.key, algorithm="RS256")
         access = self.verifier.decode(token)
-        self.assertEqual(access.client_id, "nabex-chatgpt-client")
+        self.assertEqual(access.client_id, "https://chatgpt.com/oauth/client.json")
 
     def test_whitespace_only_subject_is_rejected(self):
         token = self.token(sub="   ")
