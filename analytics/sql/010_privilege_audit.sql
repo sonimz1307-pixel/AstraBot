@@ -62,6 +62,39 @@ findings AS (
      WHERE sn.nspname='public'
 
     UNION ALL
+    SELECT 'VIEW_OWNER_INHERITS_ROLE',
+           format('View owner %I inherits privileges from role %I',owner.rolname,parent.rolname)
+      FROM expected_views e
+      JOIN pg_namespace vn ON vn.nspname=e.schema_name
+      JOIN pg_class v ON v.relnamespace=vn.oid AND v.relname=e.view_name AND v.relkind='v'
+      JOIN pg_roles owner ON owner.oid=v.relowner
+      JOIN pg_auth_members m ON m.member=owner.oid
+      JOIN pg_roles parent ON parent.oid=m.roleid
+
+    UNION ALL
+    SELECT 'SECURITY_DEFINER_FUNCTION_OWNER_INHERITS_ROLE',
+           format('Function owner %I inherits privileges from role %I for %I.%I',
+                  owner.rolname,parent.rolname,n.nspname,p.proname)
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid=p.pronamespace
+      JOIN pg_roles owner ON owner.oid=p.proowner
+      JOIN pg_auth_members m ON m.member=owner.oid
+      JOIN pg_roles parent ON parent.oid=m.roleid
+     WHERE n.nspname='nabex_analytics' AND p.prosecdef
+
+    UNION ALL
+    SELECT 'SECURITY_DEFINER_FUNCTION_OWNER_OWNS_SOURCE_TABLE',
+           format('Function owner %I also owns source relation %I.%I',
+                  owner.rolname,sn.nspname,src.relname)
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid=p.pronamespace
+      JOIN pg_roles owner ON owner.oid=p.proowner
+      JOIN pg_class src ON src.relowner=owner.oid AND src.relkind IN ('r','p')
+      JOIN pg_namespace sn ON sn.oid=src.relnamespace
+     WHERE n.nspname='nabex_analytics' AND p.prosecdef
+       AND sn.nspname IN ('public','nabex_analytics')
+
+    UNION ALL
     SELECT 'PUBLIC_CAN_READ_AGGREGATE_VIEW',
            format('PUBLIC has %s on %I.%I',a.privilege_type,e.schema_name,e.view_name)
       FROM expected_views e
