@@ -16,7 +16,7 @@ Create a separate Python web service from branch `feature/nabex-analytics`.
 - `NABEX_OAUTH_ISSUER`: canonical HTTPS issuer URL of an independently operated OAuth authorization server, including its trailing slash (for example, `https://auth.example.com/`). The JWT `iss` claim and authorization-server metadata must match this value exactly. Access tokens must also include a non-empty OAuth client identifier in `client_id` or `azp`; `sub` is not used as a substitute for the client identity.
 - `NABEX_OAUTH_RESOURCE`: exact HTTPS MCP resource URL, e.g. `https://<service-host>/mcp`.
 - `NABEX_OAUTH_JWKS`: HTTPS JWKS endpoint belonging to that issuer.
-- `NABEX_ANALYTICS_DSN`: dedicated PostgreSQL login for analytics only; never a service-role credential.
+- `NABEX_ANALYTICS_MCP_DSN`: dedicated PostgreSQL login for analytics only; never a service-role credential.
 
 The authorization server must issue RS256 access tokens with exp, iss, aud, sub, and scope containing analytics:read. Register the MCP resource as the token audience. Configure authorization-code + PKCE for ChatGPT clients; never use client secrets embedded in a client. Rotate signing keys with overlapping JWKS publication.
 
@@ -24,7 +24,7 @@ The authorization server must issue RS256 access tokens with exp, iss, aud, sub,
 
 This service validates JWTs and publishes RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource/mcp`. It does not implement an OAuth authorization server, dynamic client registration, or a user consent UI. Those must be supplied by a real OAuth provider and verified against the target ChatGPT MCP client before production.
 
-The current query layer connects with a DSN but does not itself create or grant a least-privilege PostgreSQL role. A DBA must provision a dedicated login and grant SELECT only on reviewed aggregate views. No production SQL is applied automatically.
+The current query layer connects with a DSN but does not itself create or grant a least-privilege PostgreSQL role. A DBA must provision the `nabex_analytics_mcp` login, grant it SELECT only on reviewed aggregate views, and EXECUTE only on the query-budget function. The service uses `NABEX_ANALYTICS_MCP_DSN` for both operations; it must not fall back to a general-purpose DSN. No production SQL is applied automatically.
 
 ## Financial interpretation
 

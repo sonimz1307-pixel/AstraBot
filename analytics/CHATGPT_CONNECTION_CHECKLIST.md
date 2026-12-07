@@ -70,7 +70,7 @@ Configure these only in the dedicated service's secret/environment settings, nev
 | `NABEX_OAUTH_ISSUER` | Canonical HTTPS issuer URL, exact trailing-slash convention included |
 | `NABEX_OAUTH_RESOURCE` | Exact public MCP URL, including `/mcp` |
 | `NABEX_OAUTH_JWKS` | HTTPS JWKS URL belonging to that issuer |
-| `NABEX_ANALYTICS_DSN` | Dedicated PostgreSQL reader login DSN with TLS |
+| `NABEX_ANALYTICS_MCP_DSN` | Dedicated `nabex_analytics_mcp` PostgreSQL login DSN with TLS |
 
 Example placeholders are in `analytics/render.env.example`. Do not copy placeholder domains or credentials into production.
 
