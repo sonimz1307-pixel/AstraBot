@@ -881,6 +881,44 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(row["succeeded_refund_count"],1)
         self.assertEqual(row["cash_refunds_rub"],25)
         self.assertEqual(row["shop_account"],"new")
+    def test_cash_refund_cohort_requires_matching_confirmed_payment(self):
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.yookassa_payment_intents
+                    (payment_id, user_id, tokens, amount_rub, state,
+                     provider_status, payment_type, metadata)
+                SELECT payment_id, owner_id, 10, 100, 'applied', provider_status, 'topup',
+                       jsonb_build_object('yookassa_account', shop_account, 'yookassa_shop_id', shop_id)
+                  FROM (VALUES
+                      ('refund-cohort-valid',   820101, 'succeeded', 'new',    'cohort-shop'),
+                      ('refund-cohort-account', 820102, 'succeeded', 'legacy', 'cohort-shop'),
+                      ('refund-cohort-shop',    820103, 'succeeded', 'new',    'other-shop'),
+                      ('refund-cohort-missing', 820104, 'succeeded', 'new',    NULL),
+                      ('refund-cohort-pending', 820105, 'pending',   'new',    'cohort-shop'),
+                      ('refund-cohort-amount',  820106, 'succeeded', 'new',    'cohort-shop')
+                  ) AS fixture(payment_id, owner_id, provider_status, shop_account, shop_id)
+            """)
+            c.execute("""
+                INSERT INTO public.yookassa_refunds
+                    (refund_id, payment_id, shop_account, shop_id, status, amount,
+                     payment_amount, currency, provider_created_at)
+                SELECT payment_id || '-refund', payment_id, 'new', 'cohort-shop',
+                       'succeeded', 10, payment_amount, 'RUB', '2026-07-07 10:00Z'::timestamptz
+                  FROM (VALUES
+                      ('refund-cohort-valid', 100), ('refund-cohort-account', 100),
+                      ('refund-cohort-shop', 100), ('refund-cohort-missing', 100),
+                      ('refund-cohort-pending', 100), ('refund-cohort-amount', 90)
+                  ) AS fixture(payment_id, payment_amount)
+            """)
+            row = c.execute("""
+                SELECT succeeded_refund_count, cash_refunds_rub, distinct_customers
+                  FROM nabex_analytics.daily_cash_refunds
+                 WHERE day_msk = DATE '2026-07-07' AND shop_account = 'new'
+            """).fetchone()
+            c.rollback()
+
+        self.assertEqual(row, (6, Decimal("60"), 1))
+
     def test_refund_rpc_is_idempotent_and_preserves_succeeded(self):
         with self.connect() as c:
             row=c.execute("""

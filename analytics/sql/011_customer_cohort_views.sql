@@ -301,10 +301,13 @@ SELECT (l.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
    AND l.reason !~* '(yookassa|payment|topup|stars)'
  GROUP BY 1;
 
--- Monetary refunds are attributed through the original payment's billing owner.
+-- A monetary refund contributes a customer only when the original confirmed
+-- payment agrees with its shop and original amount.
 CREATE OR REPLACE VIEW nabex_analytics.daily_cash_refunds AS
 WITH payment_owner_candidates AS (
-    SELECT p.payment_id,
+    SELECT p.payment_id, p.amount_rub,
+           p.metadata->>'yookassa_account' AS shop_account,
+           p.metadata->>'yookassa_shop_id' AS shop_id,
            CASE
              WHEN exact_account.id IS NOT NULL THEN
                CASE WHEN exact_account.telegram_user_id > 0
@@ -330,11 +333,11 @@ WITH payment_owner_candidates AS (
             FROM public.workspace_accounts wa
            WHERE wa.telegram_user_id = p.user_id
       ) linked ON exact_account.id IS NULL
-     WHERE p.user_id > 0
+     WHERE p.user_id > 0 AND p.state = 'applied' AND p.provider_status = 'succeeded'
 ), payment_owners AS (
-    SELECT payment_id, min(customer_key) AS customer_key
+    SELECT payment_id, amount_rub, shop_account, shop_id, min(customer_key) AS customer_key
       FROM payment_owner_candidates
-     GROUP BY payment_id
+     GROUP BY payment_id, amount_rub, shop_account, shop_id
     HAVING count(DISTINCT customer_key) = 1
        AND count(customer_key) = count(*)
 )
@@ -343,7 +346,11 @@ SELECT (coalesce(r.provider_created_at, r.first_seen_at) AT TIME ZONE 'Europe/Mo
        sum(r.amount) AS cash_refunds_rub,
        count(DISTINCT o.customer_key) AS distinct_customers
   FROM public.yookassa_refunds r
-  LEFT JOIN payment_owners o ON o.payment_id = r.payment_id
+  LEFT JOIN payment_owners o
+    ON o.payment_id = r.payment_id
+   AND o.shop_account = r.shop_account
+   AND o.shop_id = r.shop_id
+   AND o.amount_rub = r.payment_amount
  WHERE r.status = 'succeeded' AND r.currency = 'RUB'
  GROUP BY 1, 2;
 
