@@ -18,7 +18,11 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
         raise ValueError("A provider is required")
     provider = provider.strip().lower()
     documents = _unique_identifiers(source_documents, "source documents")
+    if not documents:
+        raise ValueError("At least one provider cost source document is required")
     expected = None if expected_entry_ids is None else _unique_identifiers(expected_entry_ids, "invoice entry IDs")
+    if expected is not None and not expected:
+        raise ValueError("At least one independently verified invoice entry ID is required")
 
     with staging.transaction():
         with staging.cursor() as cursor:
