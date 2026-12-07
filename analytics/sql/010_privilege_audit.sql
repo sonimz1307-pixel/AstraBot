@@ -15,13 +15,11 @@ WITH expected_views(schema_name, view_name) AS (
       ('nabex_analytics','daily_cash_refunds'),
       ('nabex_analytics','daily_provider_evidence')
 ),
-expected_raw(schema_name, relation_name) AS (
-    VALUES
-      ('public','bot_users'),
-      ('public','workspace_accounts'),
-      ('public','bot_balance_ledger'),
-      ('public','free_usage_events'),
-      ('public','yookassa_refunds')
+mcp_role AS (
+    SELECT oid FROM pg_roles WHERE rolname='nabex_analytics_mcp'
+),
+budget_function AS (
+    SELECT to_regprocedure('nabex_analytics.consume_query_budget(bytea,text,date,date)') AS oid
 ),
 findings AS (
     SELECT 'MISSING_MCP_ROLE' AS finding, 'nabex_analytics_mcp role does not exist' AS detail
@@ -29,11 +27,12 @@ findings AS (
 
     UNION ALL
     SELECT 'MCP_ROLE_PRIVILEGED',
-           format('MCP role superuser=%s, bypassrls=%s, rolinherit=%s, rolcanlogin=%s',
-                  r.rolsuper,r.rolbypassrls,r.rolinherit,r.rolcanlogin)
+           format('MCP role superuser=%s, bypassrls=%s, inherit=%s, createdb=%s, createrole=%s, replication=%s',
+                  r.rolsuper,r.rolbypassrls,r.rolinherit,r.rolcreatedb,r.rolcreaterole,r.rolreplication)
       FROM pg_roles r
      WHERE r.rolname='nabex_analytics_mcp'
-       AND (r.rolsuper OR r.rolbypassrls OR r.rolinherit)
+       AND (r.rolsuper OR r.rolbypassrls OR r.rolinherit
+            OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication)
 
     UNION ALL
     SELECT 'MCP_ROLE_MISSING_LOGIN',
@@ -42,8 +41,10 @@ findings AS (
 
     UNION ALL
     SELECT 'MISSING_OR_UNSAFE_VIEW',
-           format('%I.%I missing or owned by privileged role %I (superuser=%s, bypassrls=%s, login=%s)',
-                  e.schema_name,e.view_name,r.rolname,r.rolsuper,r.rolbypassrls,r.rolcanlogin)
+           CASE WHEN c.oid IS NULL THEN format('%I.%I is missing',e.schema_name,e.view_name)
+                ELSE format('%I.%I owned by privileged role %I (superuser=%s, bypassrls=%s, login=%s)',
+                            e.schema_name,e.view_name,r.rolname,r.rolsuper,r.rolbypassrls,r.rolcanlogin)
+            END
       FROM expected_views e
       LEFT JOIN pg_namespace n ON n.nspname=e.schema_name
       LEFT JOIN pg_class c ON c.relnamespace=n.oid AND c.relname=e.view_name AND c.relkind='v'
@@ -104,11 +105,46 @@ findings AS (
      WHERE a.grantee=0 AND a.privilege_type IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER')
 
     UNION ALL
-    SELECT 'MCP_HAS_RAW_TABLE_PRIVILEGE',
-           format('MCP role has %s on %I.%I',p.privilege_type,p.table_schema,p.table_name)
-      FROM information_schema.role_table_grants p
-      JOIN expected_raw e ON e.schema_name=p.table_schema AND e.relation_name=p.table_name
-     WHERE p.grantee='nabex_analytics_mcp'
+    SELECT CASE WHEN e.view_name IS NULL THEN 'MCP_HAS_RAW_TABLE_PRIVILEGE'
+                ELSE 'MCP_HAS_NON_SELECT_VIEW_PRIVILEGE' END,
+           format('MCP role has %s on %I.%I',p.privilege_type,n.nspname,c.relname)
+      FROM mcp_role r
+      CROSS JOIN pg_class c
+      JOIN pg_namespace n ON n.oid=c.relnamespace
+      LEFT JOIN expected_views e ON e.schema_name=n.nspname AND e.view_name=c.relname
+                                AND c.relkind='v'
+      CROSS JOIN (VALUES ('SELECT', true), ('INSERT', true), ('UPDATE', true),
+                         ('REFERENCES', true), ('DELETE', false), ('TRUNCATE', false),
+                         ('TRIGGER', false)) p(privilege_type, column_level)
+     WHERE n.nspname IN ('public','nabex_analytics')
+       AND c.relkind IN ('r','p','v','m','f')
+       AND (e.view_name IS NULL OR p.privilege_type <> 'SELECT')
+       AND (has_table_privilege(r.oid,c.oid,p.privilege_type)
+            OR CASE WHEN p.column_level THEN has_any_column_privilege(r.oid,c.oid,p.privilege_type)
+                    ELSE false END)
+
+    UNION ALL
+    SELECT 'MCP_MISSING_ANALYTICS_SCHEMA_USAGE', 'MCP role requires USAGE on nabex_analytics'
+      FROM mcp_role r
+      LEFT JOIN pg_namespace n ON n.nspname='nabex_analytics'
+     WHERE n.oid IS NULL OR NOT has_schema_privilege(r.oid,n.oid,'USAGE')
+
+    UNION ALL
+    SELECT 'MCP_MISSING_QUERY_BUDGET_EXECUTE', 'MCP role requires EXECUTE on consume_query_budget'
+      FROM mcp_role r
+      CROSS JOIN budget_function f
+     WHERE f.oid IS NULL OR NOT has_function_privilege(r.oid,f.oid,'EXECUTE')
+
+    UNION ALL
+    SELECT 'MCP_HAS_UNEXPECTED_ANALYTICS_EXECUTE',
+           format('MCP role can execute %I.%I(%s)',n.nspname,p.proname,pg_get_function_identity_arguments(p.oid))
+      FROM mcp_role r
+      CROSS JOIN budget_function f
+      CROSS JOIN pg_proc p
+      JOIN pg_namespace n ON n.oid=p.pronamespace
+     WHERE n.nspname='nabex_analytics'
+       AND p.oid IS DISTINCT FROM f.oid
+       AND has_function_privilege(r.oid,p.oid,'EXECUTE')
 
     UNION ALL
     SELECT 'MCP_HAS_SCHEMA_CREATE',
@@ -166,9 +202,11 @@ WITH expected_views(schema_name, view_name) AS (
 )
 SELECT e.schema_name, e.view_name,
        CASE WHEN r.oid IS NULL THEN false
-            ELSE has_table_privilege(r.oid,
-                 format('%I.%I',e.schema_name,e.view_name),'SELECT')
+            WHEN c.oid IS NULL THEN false
+            ELSE has_table_privilege(r.oid,c.oid,'SELECT')
        END AS mcp_can_select
   FROM expected_views e
   LEFT JOIN pg_roles r ON r.rolname='nabex_analytics_mcp'
+  LEFT JOIN pg_namespace n ON n.nspname=e.schema_name
+  LEFT JOIN pg_class c ON c.relnamespace=n.oid AND c.relname=e.view_name AND c.relkind='v'
  ORDER BY e.view_name;

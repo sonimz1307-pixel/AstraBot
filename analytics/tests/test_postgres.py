@@ -1560,6 +1560,44 @@ class PostgresTests(unittest.TestCase):
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 with c.transaction():
                     c.execute("SELECT * FROM nabex_analytics.provider_generation_status_events")
+    def test_privilege_audit_reports_effective_grants_and_missing_objects(self):
+        audit = (Path(__file__).resolve().parents[1] / "sql/010_privilege_audit.sql").read_text(
+            encoding="utf-8"
+        )
+        with self.connect() as c:
+            c.execute("""
+                GRANT SELECT (telegram_user_id) ON public.bot_balance_ledger TO nabex_analytics_mcp;
+                GRANT SELECT ON nabex_analytics.provider_generation_evidence TO PUBLIC;
+                GRANT UPDATE ON nabex_analytics.daily_payment_ledger TO nabex_analytics_mcp;
+                GRANT EXECUTE ON FUNCTION nabex_analytics.persist_financial_import_entry(
+                    text, text, text, text, jsonb
+                ) TO nabex_analytics_mcp;
+                REVOKE EXECUTE ON FUNCTION nabex_analytics.consume_query_budget(
+                    bytea, text, date, date
+                ) FROM nabex_analytics_mcp;
+                REVOKE USAGE ON SCHEMA nabex_analytics FROM nabex_analytics_mcp;
+                ALTER VIEW nabex_analytics.daily_free_usage RENAME TO daily_free_usage_audit_fixture;
+            """)
+            report = c.execute(audit)
+            findings = set(report.fetchall())
+            self.assertTrue(report.nextset())
+            views = {name: can_select for _, name, can_select in report.fetchall()}
+            c.rollback()
+
+        self.assertIn(("MCP_HAS_RAW_TABLE_PRIVILEGE",
+                       "MCP role has SELECT on public.bot_balance_ledger"), findings)
+        self.assertIn(("MCP_HAS_RAW_TABLE_PRIVILEGE",
+                       "MCP role has SELECT on nabex_analytics.provider_generation_evidence"), findings)
+        self.assertIn(("MCP_HAS_NON_SELECT_VIEW_PRIVILEGE",
+                       "MCP role has UPDATE on nabex_analytics.daily_payment_ledger"), findings)
+        self.assertIn(("MISSING_OR_UNSAFE_VIEW", "nabex_analytics.daily_free_usage is missing"), findings)
+        finding_codes = {code for code, _ in findings}
+        self.assertIn("MCP_HAS_UNEXPECTED_ANALYTICS_EXECUTE", finding_codes)
+        self.assertIn("MCP_MISSING_QUERY_BUDGET_EXECUTE", finding_codes)
+        self.assertIn("MCP_MISSING_ANALYTICS_SCHEMA_USAGE", finding_codes)
+        self.assertFalse(views["daily_free_usage"])
+        self.assertTrue(views["daily_payment_ledger"])
+
     def test_analytics_reader_has_select_only_on_approved_views(self):
         with self.connect() as c:
             privileges = c.execute("""
