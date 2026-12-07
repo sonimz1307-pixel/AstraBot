@@ -199,6 +199,89 @@ class PostgresTests(unittest.TestCase):
                 c.execute("SELECT * FROM public.bot_balance_ledger LIMIT 1")
             c.rollback()
 
+    def test_remote_mcp_enforces_scope_cohorts_and_persistent_budget_with_postgres(self):
+        from datetime import timedelta
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        import jwt
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from starlette.testclient import TestClient
+
+        from analytics.remote_mcp import SCOPE, Verifier, build_server
+
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                SELECT 22000 + n, '2026-07-09 10:00Z'::timestamptz, -1,
+                       CASE WHEN n <= 5 THEN 'seedance25_video' ELSE 'kling3_kie_create' END,
+                       CASE WHEN n <= 10 THEN '{"provider_cost_usd":"0.2"}'::jsonb
+                            ELSE '{}'::jsonb END,
+                       'remote-mcp-ci-' || n,
+                       CASE WHEN n BETWEEN 6 AND 10 THEN 840100 ELSE 840100 + n END
+                  FROM generate_series(1, 14) AS fixture(n)
+            """)
+
+        def connect_as_mcp():
+            conn = self.connect()
+            conn.execute("SET ROLE nabex_analytics_mcp")
+            conn.commit()
+            return conn
+
+        issuer = "https://auth.example.test/"
+        resource = "https://analytics.example.test/mcp"
+        verifier = Verifier(
+            issuer, resource, issuer + "jwks", allowed_client_ids={"nabex-test-client"},
+            required_role="nabex_admin", allowed_org_ids={"org_nabex"},
+        )
+        signing_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        verifier.keys = Mock()
+        verifier.keys.get_signing_key_from_jwt.return_value = SimpleNamespace(key=signing_key.public_key())
+        claims = {
+            "iss": issuer, "aud": resource, "sub": "postgres-mcp-integration-admin",
+            "exp": datetime.now(timezone.utc) + timedelta(minutes=5),
+            "client_id": "nabex-test-client", "roles": ["nabex_admin"], "org_id": "org_nabex",
+        }
+        token = jwt.encode({**claims, "scope": SCOPE}, signing_key, algorithm="RS256")
+        wrong_scope = jwt.encode({**claims, "scope": "profile"}, signing_key, algorithm="RS256")
+        headers = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-03-26"}
+        server = build_server(issuer, resource, verifier)
+        body = {
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "get_metrics", "arguments": {
+                "metric": "provider_estimates", "start": "2026-07-09", "end": "2026-07-10",
+            }},
+        }
+
+        with patch.dict(os.environ, {"NABEX_ANALYTICS_SUBJECT_HMAC_KEY": "fixture-key-" * 3}), patch(
+            "analytics.remote_mcp._mcp_database_connection", side_effect=connect_as_mcp
+        ) as connect:
+            with TestClient(server.streamable_http_app(), base_url="https://analytics.example.test") as client:
+                unapproved = client.post("/mcp", json=body, headers={**headers, "Authorization": f"Bearer {wrong_scope}"})
+                self.assertEqual(unapproved.status_code, 401)
+                connect.assert_not_called()
+
+                authorized = {**headers, "Authorization": f"Bearer {token}"}
+                initialized = client.post("/mcp", headers=authorized, json={
+                    "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                    "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                               "clientInfo": {"name": "postgres-ci", "version": "1"}},
+                })
+                self.assertEqual(initialized.status_code, 200)
+                response = client.post("/mcp", json=body, headers=authorized)
+                self.assertEqual(response.status_code, 200)
+                rows = response.json()["result"]["structuredContent"]["result"]
+                self.assertEqual([row["model"] for row in rows], ["Seedance 2.5"])
+                self.assertEqual(Decimal(rows[0]["estimated_provider_usd"]), Decimal("1.0"))
+                self.assertNotIn("priced_distinct_customers", rows[0])
+                self.assertEqual(connect.call_count, 2)
+
+                repeated = client.post("/mcp", json={**body, "id": 3}, headers=authorized)
+                self.assertEqual(repeated.status_code, 200)
+                self.assertTrue(repeated.json()["result"].get("isError", False))
+                self.assertEqual(connect.call_count, 3)
+
     def reader(self):
         c = self.connect()
         c.execute("SET ROLE analytics_test_reader")
