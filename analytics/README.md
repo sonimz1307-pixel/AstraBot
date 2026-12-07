@@ -52,7 +52,7 @@ Supply a separately authorized `fee_connection` to read normalized payment fees 
 
 ## Staging checklist — approval required
 
-1. Verify every source table, column, type, timestamp convention and financial definition against the actual database.
+1. Run the [source schema preflight](source_schema_preflight.sql) on staging before applying the analytics migrations. Review its findings, then verify the source timestamp conventions and financial definitions against the staging data.
 2. Apply SQL only to a disposable PostgreSQL database first; run all integration tests, including duplicate/refund idempotency and permission-denial tests.
 3. Provision a dedicated `NOINHERIT`, non-superuser, `NOBYPASSRLS` reader login outside this migration. Grant only schema usage and SELECT on approved aggregate views.
 4. Audit inherited, PUBLIC, base-table, schema and function privileges. Confirm raw customer rows and all writes are denied.
