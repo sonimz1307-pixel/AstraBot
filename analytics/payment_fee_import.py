@@ -164,8 +164,9 @@ def summarize_payment_fees(entries):
 def reconcile_payment_fees(fee_entries, payment_entries):
     """Match imported fee rows to an independently supplied payment export.
 
-    This validates references, shop and currency only. It never assumes a
-    fee rate, compares gross payment amounts to fee amounts, or writes records.
+    Validate references, shop, currency and FX evidence. Every selected payment
+    needs an explicit fee row (including verified zero fees) for completeness.
+    No fee rate is assumed and no records are written.
     """
     if not isinstance(fee_entries, (list, tuple)) or not isinstance(payment_entries, (list, tuple)):
         raise ValueError("Fee and payment entries must be lists or tuples")
@@ -254,6 +255,7 @@ def reconcile_payment_fees(fee_entries, payment_entries):
     for group in grouped.values():
         if not group["fx_complete"]:
             group["fee_amount_rub"] = None
+    missing_payment_ids = sorted(payments.keys() - grouped.keys())
     references_reconciled = not orphan_fee_ids and not mismatches
     fx_complete = all(group["fx_complete"] for group in grouped.values())
     return {
@@ -265,6 +267,7 @@ def reconcile_payment_fees(fee_entries, payment_entries):
         "mismatches": mismatches,
         "by_payment": sorted(grouped.values(), key=lambda row: row["payment_id"]),
         "is_reconciled": references_reconciled,
-        "is_financially_complete": references_reconciled and fx_complete,
+        "missing_payment_ids": missing_payment_ids,
+        "is_financially_complete": references_reconciled and fx_complete and not missing_payment_ids,
         "fx_complete": fx_complete,
     }
