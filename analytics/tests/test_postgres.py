@@ -858,6 +858,44 @@ class PostgresTests(unittest.TestCase):
         self.assertTrue(all("provider_task_id" not in row for row in rows))
         self.assertTrue(all("internal_job_id" not in row for row in rows))
         self.assertTrue(all("charge_ref" not in row for row in rows))
+    def test_provider_evidence_cohort_uses_canonical_owner_and_excludes_ambiguous_link(self):
+        suffix = self._testMethodName
+        exact_task = f"task-{suffix}-exact"
+        ambiguous_task = f"task-{suffix}-ambiguous"
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.workspace_accounts (id, telegram_user_id)
+                VALUES (301, 999), (302, 301), (402, 401), (403, 401)
+            """)
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                VALUES
+                    (16001, '2026-07-04 10:00Z', -1, 'seedance25_video', '{}', %s, 301),
+                    (16002, '2026-07-04 10:01Z', -1, 'seedance25_video', '{}', %s, 401)
+            """, (f"charge-{suffix}-exact", f"charge-{suffix}-ambiguous"))
+            c.execute("""
+                INSERT INTO nabex_analytics.provider_generation_evidence
+                    (provider, model, provider_task_id, internal_job_id,
+                     charge_ref, charge_reason, source_recorded_at)
+                VALUES
+                    ('kie', 'Seedance 2.5', %s, %s, %s, 'seedance25_video', '2026-07-04T10:00:00Z'),
+                    ('kie', 'Seedance 2.5', %s, %s, %s, 'seedance25_video', '2026-07-04T10:01:00Z')
+            """, (
+                exact_task, f"job-{suffix}-exact", f"charge-{suffix}-exact",
+                ambiguous_task, f"job-{suffix}-ambiguous", f"charge-{suffix}-ambiguous",
+            ))
+            row = c.execute("""
+                SELECT task_count, distinct_customers
+                  FROM nabex_analytics.daily_provider_evidence
+                 WHERE day_msk = DATE '2026-07-04'
+                   AND provider = 'kie' AND model = 'Seedance 2.5'
+                   AND status = 'unknown'
+            """).fetchone()
+        # Both tasks remain visible, but only the exact-ID-resolved customer
+        # contributes to the cohort; the multiply-linked Telegram ID is excluded.
+        self.assertEqual(row, (2, 1))
+
     def _insert_provider_evidence(self, *, provider="kie", task_id=None,
                                   charge_ref=None, reason="seedance25_video"):
         suffix = self._testMethodName
