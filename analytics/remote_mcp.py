@@ -119,7 +119,7 @@ def suppress_small_client_totals(rows):
         safe = dict(row)
         for field in CLIENT_TOTAL_FIELDS:
             value = safe.get(field)
-            if value is not None and (type(value) is not int or value < MINIMUM_COHORT_SIZE):
+            if value is None or type(value) is not int or value < MINIMUM_COHORT_SIZE:
                 safe.pop(field, None)
         safe_rows.append(safe)
     return safe_rows
