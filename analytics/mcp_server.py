@@ -38,7 +38,7 @@ def main():
         return query("clients")
     @server.tool()
     def get_metrics(metric: str, start: str, end: str) -> list[dict]:
-        """Aggregate Moscow dates, end exclusive. Metrics: payments (raw ledger),
+        """Aggregate Moscow dates, end exclusive. Metrics: payments (daily aggregate ledger view; no individual payment records),
         free_usage, payment_reconciliation (recorded gross receipts, not net revenue),
         token_refunds, provider_estimates (not invoices), paid_generations (charge events),\n        revenue (recorded and estimated amounts are separate), provider_evidence (aggregate latest task status; no task identifiers)."""
         return query(metric, start, end)
