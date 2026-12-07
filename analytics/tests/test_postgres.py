@@ -1235,6 +1235,29 @@ class PostgresTests(unittest.TestCase):
         # Two workspace accounts linked to the same Telegram identity count once.
         self.assertEqual(row, (6, 5))
 
+    def test_ledger_owner_resolution_prefers_exact_workspace_id_and_rejects_ambiguous_links(self):
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.workspace_accounts (id, telegram_user_id)
+                VALUES (301, 999), (302, 301), (402, 401), (403, 401)
+            """)
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                VALUES
+                    (15007, '2026-07-03 10:00Z', -1, 'seedance25_video', '{}', 'exact-wins', 301),
+                    (15008, '2026-07-03 10:01Z', -1, 'seedance25_video', '{}', 'ambiguous-link', 401)
+            """)
+        with self.connect() as c:
+            row = c.execute("""
+                SELECT charge_events, distinct_customers
+                  FROM nabex_analytics.daily_paid_generations
+                 WHERE day_msk = DATE '2026-07-03' AND model = 'Seedance 2.5'
+            """).fetchone()
+        # Exact workspace ID 301 resolves to its own Telegram identity (999),
+        # while Telegram ID 401 linked to two accounts is not counted.
+        self.assertEqual(row, (2, 1))
+
     def test_free_usage_view_counts_only_resolved_unique_customer_identities(self):
         with self.connect() as c:
             c.execute("""
