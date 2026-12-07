@@ -162,10 +162,14 @@ def _attach_fees(result, payments, fees, expected_fees):
         shop, _ = payments[fee["payment_id"]]
         fees_by_shop.setdefault(shop, []).append(fee)
     verified = expected_fees is not None
+    missing = set(reconciliation["missing_payment_ids"])
+    result["missing_fee_payment_count"] = len(missing)
     for shop_row in result["shops"]:
         shop = (shop_row["shop_account"], shop_row["shop_id"])
-        _add_fee_totals(shop_row, fees_by_shop.get(shop, []), verified)
-    _add_fee_totals(result, fees, verified)
+        missing_count = sum(payments[payment_id][0] == shop for payment_id in missing)
+        shop_row["missing_fee_payment_count"] = missing_count
+        _add_fee_totals(shop_row, fees_by_shop.get(shop, []), verified and not missing_count)
+    _add_fee_totals(result, fees, verified and reconciliation["is_financially_complete"])
 
 
 def _add_fee_totals(cash_row, fees, verified):
