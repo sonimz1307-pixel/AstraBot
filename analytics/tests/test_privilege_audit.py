@@ -14,7 +14,7 @@ class PrivilegeAuditTests(unittest.TestCase):
 
     def test_audit_contains_only_read_queries(self):
         # Strip comments and quoted literals before checking for mutating SQL.
-        source = re.sub(r"--[^\\n]*", "", self.sql)
+        source = re.sub(r"--[^\n]*", "", self.sql)
         source = re.sub(r"'(?:''|[^'])*'", "''", source)
         self.assertIsNone(re.search(
             r"\b(CREATE|ALTER|DROP|TRUNCATE|INSERT|UPDATE|DELETE|GRANT|REVOKE)\b",
