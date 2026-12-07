@@ -83,6 +83,22 @@ class ProviderCostReconciliationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete FX evidence"):
             _invoice_rows([("invoice-1", "entry-1", payload)], "kie")
 
+    def test_imported_provider_reconciliation_rejects_empty_document_scope(self):
+        from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
+        with self.assertRaisesRegex(ValueError, "source document"):
+            reconcile_imported_provider_costs(
+                None, None, provider="kie", source_documents=[],
+                expected_entry_ids=["invoice-entry-1"],
+            )
+
+    def test_imported_provider_reconciliation_rejects_empty_verified_entry_scope(self):
+        from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
+        with self.assertRaisesRegex(ValueError, "entry ID"):
+            reconcile_imported_provider_costs(
+                None, None, provider="kie", source_documents=["invoice.csv"],
+                expected_entry_ids=[],
+            )
+
     def setUp(self):
         from analytics.provider_cost_import import reconcile_provider_costs
         self.reconcile = reconcile_provider_costs
