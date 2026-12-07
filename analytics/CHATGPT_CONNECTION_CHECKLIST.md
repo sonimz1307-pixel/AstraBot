@@ -250,3 +250,14 @@ Repository code inspection established the following source-level facts without 
 - Provider evidence stores provider task, internal job and charge references but not a customer ID. Any customer cohort count must be derived through a validated charge-reference-to-ledger join; missing or ambiguous joins must not be treated as distinct customers.
 
 Next implementation gate: on disposable staging data, construct fixtures for (a) one canonical account with multiple ledger events, (b) linked Telegram/site identities, (c) free-usage rows with each combination of identity fields, (d) refunds with matched and unmatched payment references, and (e) provider evidence with missing/duplicate charge references. Then add a distinct-customer count to each aggregate view and make the MCP sanitizer require both event count >= 5 and distinct-customer count >= 5. Until that is implemented and tested, the event-count threshold remains a volume guard only; customer-level cohort protection is not complete.
+
+
+## Remote MCP fail-closed cohort gate — 2026-12-07
+
+The remote MCP sanitizer now requires both:
+- the existing per-row event/payment/task threshold; and
+- an integer `distinct_customers` value of at least five.
+
+Missing, malformed, boolean, or sub-five customer counts suppress the row. Provider evidence requires the customer threshold for every status bucket in the day/provider/model cohort. Tests cover missing and small customer counts.
+
+Important consequence: the current SQL views do not yet emit validated `distinct_customers` values, so grouped metrics are intentionally suppressed by remote MCP until source-specific identity joins and PostgreSQL integration fixtures are implemented and reviewed. The current client snapshot remains a separate total-only result. This is a deliberate safety gate, not a completed customer-cohort implementation.
