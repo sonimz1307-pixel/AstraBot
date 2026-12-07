@@ -150,6 +150,7 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
             "cost_count": 0 if cost_entries is None else len(cost_entries),
             "matched_count": 0,
             "unmatched_entry_ids": [],
+            "ambiguous_generation_refs": [],
             "issues": [],
             "total_rub": None,
             "by_model": [],
