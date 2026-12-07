@@ -250,8 +250,8 @@ class RemoteTests(unittest.TestCase):
 
     def test_small_metric_cohort_is_suppressed(self):
         reader = Mock(return_value=[
-            {"model": "rare", "charge_events": 4, "tokens_charged": 80},
-            {"model": "common", "charge_events": 5, "tokens_charged": 100},
+            {"model": "rare", "charge_events": 4, "distinct_customers": 5, "tokens_charged": 80},
+            {"model": "common", "charge_events": 5, "distinct_customers": 5, "tokens_charged": 100},
         ])
         server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader, budget_consumer=Mock(return_value=True))
         headers = {"Accept":"application/json, text/event-stream",
@@ -266,14 +266,14 @@ class RemoteTests(unittest.TestCase):
                     "start":"2026-01-01","end":"2026-01-02"}}}, headers=headers)
             self.assertEqual(response.status_code, 200)
             result = response.json()["result"]["structuredContent"]
-            self.assertEqual(result, {"result":[{"model":"common","charge_events":5,"tokens_charged":100}]})
+            self.assertEqual(result, {"result":[{"model":"common","charge_events":5,"distinct_customers":5,"tokens_charged":100}]})
 
     def test_provider_evidence_suppresses_entire_cohort_if_any_status_bucket_is_small(self):
         from analytics.remote_mcp import suppress_small_cohorts
         rows = [
-            {"day_msk":"2026-01-01","provider":"p","model":"m","status":"success","task_count":7},
-            {"day_msk":"2026-01-01","provider":"p","model":"m","status":"failed","task_count":2},
-            {"day_msk":"2026-01-01","provider":"p","model":"other","status":"success","task_count":5},
+            {"day_msk":"2026-01-01","provider":"p","model":"m","status":"success","task_count":7,"distinct_customers":7},
+            {"day_msk":"2026-01-01","provider":"p","model":"m","status":"failed","task_count":2,"distinct_customers":7},
+            {"day_msk":"2026-01-01","provider":"p","model":"other","status":"success","task_count":5,"distinct_customers":5},
         ]
         result = suppress_small_cohorts("provider_evidence", rows)
         self.assertEqual(result, [rows[2]])
@@ -281,30 +281,30 @@ class RemoteTests(unittest.TestCase):
     def test_financial_amounts_are_hidden_when_priced_subgroup_is_small(self):
         from analytics.remote_mcp import suppress_small_cohorts
         self.assertEqual(suppress_small_cohorts("provider_estimates", [
-            {"charge_entries": 9, "priced_entries": 4, "estimated_provider_usd": 12},
-            {"charge_entries": 9, "priced_entries": 5, "estimated_provider_usd": 15},
-            {"charge_entries": 9, "priced_entries": 9, "estimated_provider_usd": None},
+            {"charge_entries": 9, "distinct_customers": 8, "priced_entries": 4, "estimated_provider_usd": 12},
+            {"charge_entries": 9, "distinct_customers": 8, "priced_entries": 5, "estimated_provider_usd": 15},
+            {"charge_entries": 9, "distinct_customers": 8, "priced_entries": 9, "estimated_provider_usd": None},
         ]), [
             {"charge_entries": 9, "priced_entries": 5, "estimated_provider_usd": 15},
             {"charge_entries": 9, "priced_entries": 9, "estimated_provider_usd": None},
         ])
         self.assertEqual(suppress_small_cohorts("revenue", [
-            {"ledger_entries": 8, "recorded_rub": 100, "recorded_amount_entries": 1,
+            {"ledger_entries": 8, "distinct_customers": 8, "recorded_rub": 100, "recorded_amount_entries": 1,
              "estimated_rub": None, "estimated_amount_entries": 0},
-            {"ledger_entries": 8, "recorded_rub": 100, "recorded_amount_entries": 5,
+            {"ledger_entries": 8, "distinct_customers": 8, "recorded_rub": 100, "recorded_amount_entries": 5,
              "estimated_rub": None, "estimated_amount_entries": 0},
-            {"ledger_entries": 8, "recorded_rub": None, "recorded_amount_entries": 0,
+            {"ledger_entries": 8, "distinct_customers": 8, "recorded_rub": None, "recorded_amount_entries": 0,
              "estimated_rub": 50, "estimated_amount_entries": 4},
         ]), [
-            {"ledger_entries": 8, "recorded_rub": 100, "recorded_amount_entries": 5,
+            {"ledger_entries": 8, "distinct_customers": 8, "recorded_rub": 100, "recorded_amount_entries": 5,
              "estimated_rub": None, "estimated_amount_entries": 0},
         ])
 
     def test_reconciliation_suppresses_small_priced_subgroup(self):
         from analytics.remote_mcp import suppress_small_cohorts
         rows = [
-            {"unique_payment_keys":8,"priced_payment_keys":2,"deduplicated_recorded_rub":200},
-            {"unique_payment_keys":8,"priced_payment_keys":5,"deduplicated_recorded_rub":500},
+            {"unique_payment_keys":8,"distinct_customers":8,"priced_payment_keys":2,"deduplicated_recorded_rub":200},
+            {"unique_payment_keys":8,"distinct_customers":8,"priced_payment_keys":5,"deduplicated_recorded_rub":500},
         ]
         self.assertEqual(suppress_small_cohorts("payment_reconciliation", rows), [rows[1]])
 
@@ -322,6 +322,17 @@ class RemoteTests(unittest.TestCase):
             "revenue":"ledger_entries",
         }
         self.assertEqual(COHORT_COUNT_FIELDS, expected)
+
+    def test_missing_or_small_distinct_customer_count_is_suppressed(self):
+        from analytics.remote_mcp import suppress_small_cohorts
+        self.assertEqual(suppress_small_cohorts("paid_generations", [
+            {"charge_events": 100, "tokens_charged": 500},
+            {"charge_events": 100, "distinct_customers": 4, "tokens_charged": 500},
+            {"charge_events": 100, "distinct_customers": True, "tokens_charged": 500},
+            {"charge_events": 100, "distinct_customers": 5, "tokens_charged": 500},
+        ]), [
+            {"charge_events": 100, "distinct_customers": 5, "tokens_charged": 500},
+        ])
 
     def test_missing_or_non_integer_cohort_count_is_suppressed(self):
         reader = Mock(return_value=[
