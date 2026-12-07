@@ -160,7 +160,7 @@ WITH owner_candidates AS (
     SELECT l.id, (l.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
            lower(trim(l.reason) || ' ' || coalesce(nullif(l.meta::jsonb->>'ai',''),
              nullif(l.meta::jsonb->>'model',''),l.meta::jsonb->>'provider','')) AS label,
-           CASE WHEN l.meta::jsonb->>'provider_cost_usd' ~ '^[0-9]{1,18}(\\.[0-9]{1,12})?$'
+           CASE WHEN l.meta::jsonb->>'provider_cost_usd' ~ '^[0-9]{1,18}(\.[0-9]{1,12})?$'
                 THEN (l.meta::jsonb->>'provider_cost_usd')::numeric END AS estimate,
            o.customer_key
       FROM public.bot_balance_ledger l
