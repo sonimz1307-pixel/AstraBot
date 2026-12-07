@@ -38,7 +38,7 @@ Before selecting/configuring a provider, confirm it supports all of the followin
 - A `scope` claim containing `analytics:read`.
 - Signing-key rotation with an overlap period so cached keys can refresh safely.
 
-Do not place a client secret in ChatGPT or any public client. Confirm that the provider and ChatGPT client support the required authorization flow and any required client registration before configuring production.
+For a confidential predefined client, enter the secret only in the authenticated OAuth connection setup. Keep it out of chat messages, public clients, manifests, source control, and MCP service environment variables.
 
 ## 3. ChatGPT-specific OAuth interoperability requirements
 
@@ -49,7 +49,7 @@ Verify all of the following against current OpenAI/MCP requirements:
 - Authorization Code grant with PKCE and `code_challenge_methods_supported` including `S256`.
 - Authorization and token endpoints advertised in issuer metadata.
 - The OAuth `resource` parameter is accepted and preserved through authorization and token exchange; the issued access token's `aud` must identify the exact MCP resource.
-- A supported ChatGPT client identification/registration path: Client ID Metadata Documents (CIMD), Dynamic Client Registration (DCR), or a predefined client with the correct redirect URI. Do not assume a static client secret can be embedded in ChatGPT.
+- A supported ChatGPT client registration path: Client ID Metadata Documents (CIMD), Dynamic Client Registration (DCR), or a predefined client with the exact callback URI shown by the ChatGPT connection flow.
 - Token endpoint authentication methods in metadata must match the selected registration mode. For public-client CIMD, confirm support for `none`; if using `private_key_jwt`, validate the client's signed assertion against the published CIMD JWKS.
 - Refresh-token issuance and rotation must be tested. For OpenID Connect providers, advertise and issue `offline_access` (or the provider's documented equivalent) when required for persistent connections. Confirm refresh tokens are stored and rotated securely by the provider.
 - The protected-resource metadata's `authorization_servers` value must exactly match the canonical issuer. The issuer metadata must be discoverable at the appropriate well-known endpoint and must match the token `iss`.
@@ -70,7 +70,7 @@ Configure these only in the dedicated service's secret/environment settings, nev
 | `NABEX_OAUTH_ISSUER` | Canonical HTTPS issuer URL, exact trailing-slash convention included |
 | `NABEX_OAUTH_RESOURCE` | Exact public MCP URL, including `/mcp` |
 | `NABEX_OAUTH_JWKS` | HTTPS JWKS URL belonging to that issuer |
-| `NABEX_OAUTH_ALLOWED_CLIENT_IDS` | Exact approved ChatGPT CIMD client ID(s); reject all others |
+| `NABEX_OAUTH_ALLOWED_CLIENT_IDS` | Exact registered OAuth client ID for the approved ChatGPT connection |
 | `NABEX_OAUTH_REQUIRED_ROLE` | Exact administrator role slug emitted in the signed `roles` claim |
 | `NABEX_OAUTH_ALLOWED_ORG_IDS` | Exact WorkOS organization ID(s) authorized for NABEX analytics |
 | `NABEX_ANALYTICS_MCP_DSN` | Dedicated `nabex_analytics_mcp` PostgreSQL login DSN with TLS |
@@ -181,52 +181,35 @@ The following require explicit approval before execution:
 Until then, work remains limited to `feature/nabex-analytics`; no main-branch changes, Supabase changes, Render changes, deployment, or live payment/generation tests are authorized.
 
 
-## OAuth provider compatibility decision — preparation only
+## WorkOS OAuth staging configuration
 
-WorkOS AuthKit Connect is the current preferred candidate for the administrative MCP flow, subject to a staging proof and explicit provider selection. Its official MCP guide documents Authorization Code + PKCE S256, OAuth authorization-server metadata, CIMD (enabled in the dashboard), optional DCR, and Resource Indicators that bind the token audience to the exact MCP URL. WorkOS documents that issuer identification lets ChatGPT use the stable CIMD client ID `https://chatgpt.com/oauth/client.json`.
+Use one predefined WorkOS Connect OAuth application for the first administrative ChatGPT staging test. WorkOS lets dashboard-created OAuth applications receive explicitly assigned permissions as scopes. CIMD/DCR clients use standard OIDC scopes by default and require a support-managed environment default for additional scopes.
 
-Important authorization detail: WorkOS DCR/CIMD clients cannot receive per-client scopes through the dashboard; WorkOS documents standard OIDC scopes for these clients and environment-wide defaults for additional scopes. Therefore a scope alone is not sufficient to make this administrative-only. The NABEX MCP verifier now additionally requires a configured role slug in the signed JWT `roles` claim. Configure the WorkOS JWT template to emit the user's organization membership roles and set `NABEX_OAUTH_REQUIRED_ROLE` to the exact existing administrator role slug. Tokens without that role are rejected. The actual NABEX administrator identity/role mapping must be confirmed before staging.
+1. After approval, create the OAuth application in an isolated WorkOS staging environment. Register the exact callback URI shown for that ChatGPT connection.
+2. Assign `analytics:read` to that application. Configure the exact staging HTTPS `/mcp` URL as a WorkOS Resource Indicator. The manually registered client must send the explicit `resource` parameter because WorkOS's default indicator applies only to automatically registered clients.
+3. Configure the ChatGPT OAuth connection with the registered client ID and the matching token endpoint authentication method. For an OpenAI plugin manifest using a confidential WorkOS client, the authentication configuration is:
 
-The allowlist should contain the stable ChatGPT CIMD client ID above when WorkOS issuer identification is enabled. If the ChatGPT connection uses another client ID in the actual callback mode, verify it from the real authorization exchange before changing the allowlist. Do not allow arbitrary client IDs.
+   ```json
+   {
+     "type": "oauth",
+     "client": {
+       "mode": "provided",
+       "clientId": "REPLACE_WITH_STAGING_WORKOS_CLIENT_ID",
+       "tokenEndpointAuthMethod": "client_secret_post"
+     },
+     "baseScopes": ["analytics:read"]
+   }
+   ```
 
-Auth0 remains a viable alternative because its current documentation describes CIMD registration, but its dynamic CIMD registration is marked Early Access in the current vendor material; WorkOS has a dedicated MCP authorization guide with explicit resource-indicator and ChatGPT stable-client guidance. Keycloak remains a self-hosted alternative with more operational responsibility. No provider account, application, or secret has been created.
+   Use the connection setup's secret field for the client secret. Put the exact registered client ID in `NABEX_OAUTH_ALLOWED_CLIENT_IDS`.
+4. Configure the isolated WorkOS JWT template to emit `organization_membership.roles` as `roles`. Set the exact admin role slug and the staging organization ID in `NABEX_OAUTH_REQUIRED_ROLE` and `NABEX_OAUTH_ALLOWED_ORG_IDS`. Match `NABEX_OAUTH_ISSUER` to discovery and the token's `iss`, preserving its trailing-slash convention.
+5. Verify the actual authorization-code and PKCE exchange. Check the granted `analytics:read` scope, the exact resource URL in `aud`, and the expected `client_id`, `org_id` and admin role. Check access with an admin and denial with a non-admin test account. Inspect claim values in staging without copying raw bearer tokens.
 
-
-## WorkOS AuthKit Connect claim and authorization hardening
-
-WorkOS Connect user tokens do not include a roles or permissions claim by default. To use the role gate, configure the environment JWT template to emit `organization_membership.roles` as `roles` (for example, a JSON template containing `"roles": {{ organization_membership.roles }}`). This template applies to the environment's user access tokens. The MCP verifier now requires all of the following: the approved ChatGPT CIMD client ID, the `analytics:read` scope, the exact configured `nabex_admin` role slug, an `org_id` included in `NABEX_OAUTH_ALLOWED_ORG_IDS`, and a non-agent user token. Tokens with `sub_profile=ai_agent`, missing organization membership, or an unapproved organization are rejected.
-
-For AuthKit Connect CIMD/DCR clients, WorkOS documents that per-client scopes cannot be assigned in the dashboard; only standard OIDC scopes are assigned by default. If `analytics:read` is required on these tokens, confirm WorkOS environment-wide default scopes with WorkOS support or use a supported predefined OAuth application/client configuration that can request the custom scope. Do not remove the server-side role and organization checks if scope configuration is unavailable. Before real integration, confirm actual JWT claim names and values from a non-production test authorization; never paste live tokens or secrets into source control or chat.
-
-The exact NABEX organization ID and role slug are not known yet. The repository uses explicit placeholders and fails closed until they are configured. No WorkOS account or application has been created.
-
-
-## WorkOS Connect compatibility gate — do not configure until resolved
-
-Current WorkOS documentation confirms that Connect user access tokens include `iss`, `aud`, `sub`, `client_id`, `org_id`, and `scope`; custom JWT templates can add `roles` from `organization_membership.roles`. Agent-profile tokens can be rejected using `sub_profile=ai_agent`. The current verifier's role, organization, client and scope checks are aligned to those documented claim names, subject to a real non-production token test.
-
-There is one unresolved provider-level blocker: WorkOS says CIMD/DCR clients cannot be assigned custom scopes per client and receive standard OIDC scopes by default. An additional custom scope such as `analytics:read` requires WorkOS support to configure environment-wide default scopes, or a supported predefined OAuth application with that scope assigned. The MCP server currently requires `analytics:read`; do not weaken that check just to make the flow connect. Before choosing WorkOS, obtain written confirmation that the ChatGPT CIMD client can receive `analytics:read` and that the token endpoint echoes the exact MCP `resource` as `aud`.
-
-OpenAI's current MCP auth requirements also require the authorization server to publish authorization-server metadata with `code_challenge_methods_supported: ["S256"]`, support an accepted CIMD/DCR/pre-registered client method and token endpoint auth method, echo `resource` through the OAuth flow, and return the exact issuer in authorization responses when advertising RFC 9207 issuer identification. The current NABEX service is only a resource server: its RFC 9728 metadata and JWT verifier do not implement these authorization-server endpoints or the login/consent flow.
-
-CI #771 and #772 are green (53/53 each), but there has been no real WorkOS tenant setup, token exchange, ChatGPT callback, staging PostgreSQL provisioning, or deployment. WorkOS remains the preferred candidate, not an approved/operational provider. The next decision gate is confirmation of the custom-scope capability and actual WorkOS role/org claim values.
-
-## Verified WorkOS/OpenAI protocol compatibility (documentation review, 2026-12-07)
-
-The current WorkOS Connect documentation confirms:
-- Authorization Code authorization accepts `code_challenge` and `code_challenge_method=S256`.
-- The WorkOS OAuth authorization-server metadata advertises `code_challenge_methods_supported: ["S256"]`, a registration endpoint, and token endpoint auth methods including `none`.
-- WorkOS returns an `iss` parameter on both successful and error authorization redirects and advertises `authorization_response_iss_parameter_supported: true` in discovery. This permits the stable ChatGPT CIMD client ID `https://chatgpt.com/oauth/client.json`, provided the live issuer/metadata are the exact same value.
-- WorkOS Resource Indicators must be configured with the exact MCP resource URL. When configured, WorkOS validates the requested `resource` and issues an `aud` claim matching it; otherwise it may ignore `resource` and use the environment client ID as audience. This exact-audience behavior must be confirmed in a test token.
-- WorkOS Connect JWT templates can add `organization_membership.roles` to user tokens as a `roles` array. The template is environment-wide, not per application.
-- Agent-profile tokens identify themselves with `sub_profile=ai_agent`.
-
-Consequently, protocol compatibility is promising and the current verifier's intended claim checks have documented counterparts. It is not yet a completed integration: no WorkOS environment, JWT template, resource indicator, custom scope, or ChatGPT authorization exchange has been configured or tested.
-
-The remaining WorkOS-specific blocker is custom scope issuance. The current Connect authorization-server metadata lists only standard OIDC scopes for dynamically registered/CIMD clients. WorkOS says additional permission scopes require support to configure environment-wide defaults. Obtain confirmation that `analytics:read` will be included in the granted user access token for the ChatGPT CIMD client. If WorkOS cannot provide this without weakening the boundary, select a different authorization server rather than removing the server-side scope check.
-
-ChatGPT's stable CIMD URL is valid only when WorkOS discovery advertises issuer identification and WorkOS returns matching `iss` on every authorization response. If this condition is not met in the actual environment, the ChatGPT UI may use a callback-specific CIMD URL instead; update the allowlist only after observing the actual callback/client ID in a controlled test.
-
+References:
+- [WorkOS client scopes and role claims](https://workos.com/docs/authkit/connect/token-claims)
+- [WorkOS resource indicators](https://workos.com/docs/authkit/mcp)
+- [WorkOS token endpoint](https://workos.com/docs/reference/workos-connect/token)
+- [OpenAI OAuth manifest fields](https://developers.openai.com/plugins/build/plugins)
 
 ## Metric-level privacy gate — fail-closed behavior
 

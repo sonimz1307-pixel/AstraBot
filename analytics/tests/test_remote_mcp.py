@@ -431,16 +431,17 @@ class RemoteTests(unittest.TestCase):
         reader.assert_not_called()
         self.verifier.keys.get_signing_key_from_jwt.assert_not_called()
 
-    def test_protected_resource_metadata_discovery(self):
-        server = build_server(ISSUER, RESOURCE, self.verifier, reader=Mock())
-        with TestClient(server.streamable_http_app(), base_url="https://analytics.example.test") as client:
-            response = client.get("/.well-known/oauth-protected-resource/mcp")
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json(), {
-                "resource": RESOURCE,
-                "authorization_servers": [ISSUER],
-                "bearer_methods_supported": ["header"],
-                "scopes_supported": ["analytics:read"],
-            })
-            self.assertRegex(response.headers["cache-control"], r"^public, max-age=[0-9]+$")
-            self.assertGreaterEqual(int(response.headers["cache-control"].split("max-age=")[1]), 300)
+    def test_protected_resource_metadata_discovery_preserves_exact_issuer(self):
+        for issuer in (ISSUER, ISSUER.rstrip("/")):
+            with self.subTest(issuer=issuer):
+                server = build_server(issuer, RESOURCE, self.verifier, reader=Mock())
+                with TestClient(server.streamable_http_app(), base_url="https://analytics.example.test") as client:
+                    response = client.get("/.well-known/oauth-protected-resource/mcp")
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json(), {
+                        "resource": RESOURCE,
+                        "authorization_servers": [issuer],
+                        "bearer_methods_supported": ["header"],
+                        "scopes_supported": ["analytics:read"],
+                    })
+                    self.assertEqual(response.headers["cache-control"], "public, max-age=300")

@@ -222,11 +222,23 @@ def suppress_small_client_totals(rows):
             safe_rows.append({})
     return safe_rows
 
+class _AnalyticsMCP(FastMCP):
+    def streamable_http_app(self):
+        app = super().streamable_http_app()
+        # The SDK's generated route can normalize a bare issuer by adding a slash.
+        # Serve the exact discovery identifier while keeping the SDK's auth challenge.
+        for index, route in enumerate(app.routes):
+            if getattr(route, "name", None) == "nabex_protected_resource_metadata":
+                app.routes.insert(0, app.routes.pop(index))
+                break
+        return app
+
+
 def build_server(issuer, resource, verifier, *, reader=_read_with_mcp_role, budget_consumer=consume_persistent_query_budget):
     resource_url = urlsplit(https_url(resource))
     if resource_url.path != MCP_RESOURCE_PATH or resource_url.query:
         raise ValueError("NABEX_OAUTH_RESOURCE must use the exact /mcp path with no query")
-    server = FastMCP("NABEX Analytics", stateless_http=True, json_response=True,
+    server = _AnalyticsMCP("NABEX Analytics", stateless_http=True, json_response=True,
                      host="0.0.0.0", streamable_http_path=MCP_RESOURCE_PATH,
                      transport_security=TransportSecuritySettings(
                          enable_dns_rebinding_protection=True,
@@ -238,7 +250,9 @@ def build_server(issuer, resource, verifier, *, reader=_read_with_mcp_role, budg
                                        required_scopes=[SCOPE], validate_token_resource=False))
     metadata_path = "/.well-known/oauth-protected-resource" + MCP_RESOURCE_PATH
 
-    @server.custom_route(metadata_path, methods=["GET"], include_in_schema=False)
+    @server.custom_route(
+        metadata_path, methods=["GET"], name="nabex_protected_resource_metadata", include_in_schema=False
+    )
     async def protected_resource_metadata(request: Request) -> JSONResponse:
         """RFC 9728 metadata for this exact protected MCP resource."""
         return JSONResponse({
