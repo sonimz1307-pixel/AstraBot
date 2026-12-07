@@ -106,7 +106,7 @@ The deployment preparation in `analytics/DEPLOYMENT.md` describes a separate Pyt
 
 ## 6B. Current CI follow-up
 
-The client snapshot response was tightened to return only the overall unique-client count. CI runs on commits `caf4976` and `8869f7d` exposed a regression in the PostgreSQL query-budget test: the SQL predicate excluded rows with NULL dates before checking the client snapshot rule. This was corrected in commit `f611f62` by moving the date-null checks inside the date-range branch. A fresh workflow run against `f611f62` is in progress; do not mark the fix green until it completes.
+The client snapshot response was tightened to return only the overall unique-client count. The PostgreSQL query-budget regression was corrected in commit `f611f62`. Later automated runs CI #771 (commit `79335b3`) and CI #772 (commit `e2995f0`) completed successfully with 53/53 checks each. These CI results validate the repository test suite only; they do not prove a real WorkOS authorization exchange or staging database privileges.
 
 ## 6D. MCP query-budget enforcement integration
 
@@ -199,3 +199,14 @@ WorkOS Connect user tokens do not include a roles or permissions claim by defaul
 For AuthKit Connect CIMD/DCR clients, WorkOS documents that per-client scopes cannot be assigned in the dashboard; only standard OIDC scopes are assigned by default. If `analytics:read` is required on these tokens, confirm WorkOS environment-wide default scopes with WorkOS support or use a supported predefined OAuth application/client configuration that can request the custom scope. Do not remove the server-side role and organization checks if scope configuration is unavailable. Before real integration, confirm actual JWT claim names and values from a non-production test authorization; never paste live tokens or secrets into source control or chat.
 
 The exact NABEX organization ID and role slug are not known yet. The repository uses explicit placeholders and fails closed until they are configured. No WorkOS account or application has been created.
+
+
+## WorkOS Connect compatibility gate — do not configure until resolved
+
+Current WorkOS documentation confirms that Connect user access tokens include `iss`, `aud`, `sub`, `client_id`, `org_id`, and `scope`; custom JWT templates can add `roles` from `organization_membership.roles`. Agent-profile tokens can be rejected using `sub_profile=ai_agent`. The current verifier's role, organization, client and scope checks are aligned to those documented claim names, subject to a real non-production token test.
+
+There is one unresolved provider-level blocker: WorkOS says CIMD/DCR clients cannot be assigned custom scopes per client and receive standard OIDC scopes by default. An additional custom scope such as `analytics:read` requires WorkOS support to configure environment-wide default scopes, or a supported predefined OAuth application with that scope assigned. The MCP server currently requires `analytics:read`; do not weaken that check just to make the flow connect. Before choosing WorkOS, obtain written confirmation that the ChatGPT CIMD client can receive `analytics:read` and that the token endpoint echoes the exact MCP `resource` as `aud`.
+
+OpenAI's current MCP auth requirements also require the authorization server to publish authorization-server metadata with `code_challenge_methods_supported: ["S256"]`, support an accepted CIMD/DCR/pre-registered client method and token endpoint auth method, echo `resource` through the OAuth flow, and return the exact issuer in authorization responses when advertising RFC 9207 issuer identification. The current NABEX service is only a resource server: its RFC 9728 metadata and JWT verifier do not implement these authorization-server endpoints or the login/consent flow.
+
+CI #771 and #772 are green (53/53 each), but there has been no real WorkOS tenant setup, token exchange, ChatGPT callback, staging PostgreSQL provisioning, or deployment. WorkOS remains the preferred candidate, not an approved/operational provider. The next decision gate is confirmation of the custom-scope capability and actual WorkOS role/org claim values.
