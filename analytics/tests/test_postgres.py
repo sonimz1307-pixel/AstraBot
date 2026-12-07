@@ -1479,6 +1479,33 @@ class PostgresTests(unittest.TestCase):
             """).fetchone()
         self.assertEqual(row, (6, 5))
 
+    def test_free_usage_cohort_excludes_missing_accounts_and_conflicting_ids(self):
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.workspace_accounts (id, telegram_user_id)
+                VALUES (810201, 810211), (810202, NULL)
+            """)
+            c.execute("""
+                INSERT INTO public.free_usage_events
+                    (created_at, status, telegram_user_id, workspace_account_id)
+                VALUES
+                    ('2026-07-06 10:00Z', 'completed', 810211, 810201),
+                    ('2026-07-06 10:01Z', 'completed', 810211, NULL),
+                    ('2026-07-06 10:02Z', 'completed', NULL,   810202),
+                    ('2026-07-06 10:03Z', 'completed', NULL,   810203),
+                    ('2026-07-06 10:04Z', 'completed', 810212, 810203),
+                    ('2026-07-06 10:05Z', 'completed', 810213, 810201),
+                    ('2026-07-06 10:06Z', 'completed', 810214, NULL)
+            """)
+            row = c.execute("""
+                SELECT completed_free_events, distinct_customers
+                  FROM nabex_analytics.daily_free_usage
+                 WHERE day_msk = DATE '2026-07-06'
+            """).fetchone()
+            c.rollback()
+
+        self.assertEqual(row, (7, 3))
+
     def test_duplicate_payments_count_only_fully_resolved_customer_cohorts(self):
         with self.connect() as c:
             c.execute("""

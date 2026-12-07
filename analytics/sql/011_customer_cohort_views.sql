@@ -57,8 +57,8 @@ SELECT (l.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
  GROUP BY 1, 2;
 
 -- Free-usage events can identify a customer through Telegram ID or an explicit
--- workspace_account_id. Conflicting identity fields are excluded from the
--- distinct-customer count; user_id alone is deliberately not assumed canonical.
+-- workspace_account_id. Missing account references and conflicting identities
+-- are excluded from the distinct-customer count; user_id alone is not canonical.
 CREATE OR REPLACE VIEW nabex_analytics.daily_free_usage AS
 WITH identity_candidates AS (
     SELECT f.id,
@@ -69,7 +69,7 @@ WITH identity_candidates AS (
     SELECT f.id,
            CASE WHEN wa.telegram_user_id > 0
                 THEN 'tg:' || wa.telegram_user_id::text
-                ELSE 'site:' || f.workspace_account_id::text END
+                WHEN wa.id IS NOT NULL THEN 'site:' || wa.id::text END
       FROM public.free_usage_events f
       LEFT JOIN public.workspace_accounts wa ON wa.id = f.workspace_account_id
      WHERE f.status = 'completed' AND f.workspace_account_id > 0
@@ -78,6 +78,7 @@ WITH identity_candidates AS (
       FROM identity_candidates
      GROUP BY id
     HAVING count(DISTINCT customer_key) = 1
+       AND count(customer_key) = count(*)
 )
 SELECT (f.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
        count(*) AS completed_free_events,
