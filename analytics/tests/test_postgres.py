@@ -1560,6 +1560,31 @@ class PostgresTests(unittest.TestCase):
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 with c.transaction():
                     c.execute("SELECT * FROM nabex_analytics.provider_generation_status_events")
+    def test_source_schema_preflight_reports_missing_objects_and_type_mismatch(self):
+        preflight = (Path(__file__).resolve().parents[1] / "source_schema_preflight.sql").read_text(
+            encoding="utf-8"
+        )
+        with self.connect() as c:
+            self.assertEqual(c.execute(preflight).fetchall(), [])
+            c.execute("""
+                ALTER TABLE public.free_usage_events RENAME TO free_usage_events_preflight_fixture;
+                ALTER TABLE public.bot_balance_ledger RENAME TO bot_balance_ledger_preflight_fixture;
+                CREATE TABLE public.bot_balance_ledger
+                    (LIKE public.bot_balance_ledger_preflight_fixture);
+                ALTER TABLE public.bot_balance_ledger DROP COLUMN meta;
+                ALTER TABLE public.bot_balance_ledger
+                    ALTER COLUMN created_at TYPE timestamp without time zone;
+            """)
+            findings = c.execute(preflight).fetchall()
+            c.rollback()
+
+        self.assertEqual(findings, [
+            ("UNEXPECTED_SOURCE_TYPE", "bot_balance_ledger", "created_at",
+             "timestamp with time zone", "timestamp without time zone"),
+            ("MISSING_SOURCE_COLUMN", "bot_balance_ledger", "meta", "json, jsonb", None),
+            ("MISSING_SOURCE_TABLE", "free_usage_events", None, None, None),
+        ])
+
     def test_privilege_audit_reports_effective_grants_and_missing_objects(self):
         audit = (Path(__file__).resolve().parents[1] / "sql/010_privilege_audit.sql").read_text(
             encoding="utf-8"

@@ -64,6 +64,10 @@ The dashboard can read `provider_evidence`, an aggregate-only view grouped by Mo
 After applying migration 007 in a disposable/staging analytics database, grant the dedicated reader role SELECT on `nabex_analytics.daily_provider_evidence` only. Do not grant it SELECT on `provider_generation_evidence` or `provider_generation_status_events`. Verify this separation with the role/privilege tests before considering any production configuration.
 
 
+## Source schema preflight
+
+Before applying analytics SQL in staging, run `analytics/source_schema_preflight.sql` as a DBA or auditor. It reads PostgreSQL catalogs and lists missing source tables, missing columns, and types that require review. Resolve findings before proceeding. The check covers the five existing source tables used by the aggregate views. Migration-owned tables, source data semantics and role privileges are reviewed separately.
+
 ## SQL view and reader privilege audit — required staging proof
 
 The reader SQL uses fixed allowlisted SELECT statements against `nabex_analytics` views only. Parameter values are bound separately; metric names are selected from a fixed Python mapping, never interpolated into SQL. Each read runs in a read-only transaction with a five-second statement timeout.
