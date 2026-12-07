@@ -100,6 +100,10 @@ The deployment preparation in `analytics/DEPLOYMENT.md` describes a separate Pyt
 
 `/healthz` proves process liveness only; it does not prove database or OAuth readiness. Do not create or deploy the service until separately approved. Use HTTPS and a dedicated service identity. Do not attach unrelated AstraBot secrets.
 
+## 6B. Current CI follow-up
+
+The client snapshot null-count suppression fix is present in commit `6f3c33c`. The earlier failing CI run was triggered by its parent revision and therefore does not validate that fix. A fresh workflow run against the current branch head is required before marking the client snapshot tests green.
+
 ## 6A. Query differencing and repeated-report privacy — production blocker
 
 The current MCP accepts date ranges of 1–31 days and returns daily aggregates. A per-row minimum cohort threshold does not prevent an authorized caller from comparing overlapping windows (for example, a 7-day report and a 6-day report) and subtracting the results. Repeated queries can also combine dimensions or financial subtotals to infer suppressed values.
