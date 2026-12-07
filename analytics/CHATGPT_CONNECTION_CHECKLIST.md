@@ -188,3 +188,12 @@ Important authorization detail: WorkOS DCR/CIMD clients cannot receive per-clien
 The allowlist should contain the stable ChatGPT CIMD client ID above when WorkOS issuer identification is enabled. If the ChatGPT connection uses another client ID in the actual callback mode, verify it from the real authorization exchange before changing the allowlist. Do not allow arbitrary client IDs.
 
 Auth0 remains a viable alternative because its current documentation describes CIMD registration, but its dynamic CIMD registration is marked Early Access in the current vendor material; WorkOS has a dedicated MCP authorization guide with explicit resource-indicator and ChatGPT stable-client guidance. Keycloak remains a self-hosted alternative with more operational responsibility. No provider account, application, or secret has been created.
+
+
+## WorkOS AuthKit Connect claim and authorization hardening
+
+WorkOS Connect user tokens do not include a roles or permissions claim by default. To use the role gate, configure the environment JWT template to emit `organization_membership.roles` as `roles` (for example, a JSON template containing `"roles": {{ organization_membership.roles }}`). This template applies to the environment's user access tokens. The MCP verifier now requires all of the following: the approved ChatGPT CIMD client ID, the `analytics:read` scope, the exact configured `nabex_admin` role slug, an `org_id` included in `NABEX_OAUTH_ALLOWED_ORG_IDS`, and a non-agent user token. Tokens with `sub_profile=ai_agent`, missing organization membership, or an unapproved organization are rejected.
+
+For AuthKit Connect CIMD/DCR clients, WorkOS documents that per-client scopes cannot be assigned in the dashboard; only standard OIDC scopes are assigned by default. If `analytics:read` is required on these tokens, confirm WorkOS environment-wide default scopes with WorkOS support or use a supported predefined OAuth application/client configuration that can request the custom scope. Do not remove the server-side role and organization checks if scope configuration is unavailable. Before real integration, confirm actual JWT claim names and values from a non-production test authorization; never paste live tokens or secrets into source control or chat.
+
+The exact NABEX organization ID and role slug are not known yet. The repository uses explicit placeholders and fails closed until they are configured. No WorkOS account or application has been created.

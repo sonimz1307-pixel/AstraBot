@@ -75,7 +75,7 @@ def https_url(value):
     return value
 
 class Verifier(TokenVerifier):
-    def __init__(self, issuer, resource, jwks_url, allowed_client_ids, required_role):
+    def __init__(self, issuer, resource, jwks_url, allowed_client_ids, required_role, allowed_org_ids):
         self.issuer = https_url(issuer)
         self.resource = https_url(resource)
         if not isinstance(allowed_client_ids, (set, frozenset)) or not allowed_client_ids:
@@ -86,6 +86,11 @@ class Verifier(TokenVerifier):
         if not isinstance(required_role, str) or not required_role.strip():
             raise ValueError("An explicit administrative role is required")
         self.required_role = required_role
+        if not isinstance(allowed_org_ids, (set, frozenset)) or not allowed_org_ids:
+            raise ValueError("At least one explicitly allowed NABEX organization ID is required")
+        if any(not isinstance(org_id, str) or not org_id.strip() for org_id in allowed_org_ids):
+            raise ValueError("Allowed organization IDs must be non-empty strings")
+        self.allowed_org_ids = frozenset(allowed_org_ids)
         self.keys = jwt.PyJWKClient(https_url(jwks_url), timeout=5)
 
     def decode(self, token):
@@ -101,6 +106,11 @@ class Verifier(TokenVerifier):
             return None
         client = claims.get("client_id") or claims.get("azp")
         if not isinstance(client, str) or client not in self.allowed_client_ids:
+            return None
+        if claims.get("sub_profile") == "ai_agent":
+            return None
+        org_id = claims.get("org_id")
+        if not isinstance(org_id, str) or org_id not in self.allowed_org_ids:
             return None
         roles = claims.get("roles")
         if (not isinstance(roles, list)
@@ -252,7 +262,8 @@ def main():
     }
     verifier = Verifier(issuer, resource, os.environ["NABEX_OAUTH_JWKS"],
                         allowed_client_ids=allowed_clients,
-                        required_role=os.environ["NABEX_OAUTH_REQUIRED_ROLE"])
+                        required_role=os.environ["NABEX_OAUTH_REQUIRED_ROLE"],
+                        allowed_org_ids={item.strip() for item in os.environ["NABEX_OAUTH_ALLOWED_ORG_IDS"].split(",") if item.strip()})
     build_server(issuer, resource, verifier).run(transport="streamable-http")
 
 if __name__ == "__main__":

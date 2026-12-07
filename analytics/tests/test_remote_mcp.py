@@ -19,13 +19,13 @@ class RemoteTests(unittest.TestCase):
     def setUp(self):
         self.verifier = Verifier(ISSUER, RESOURCE, ISSUER.rstrip("/") + "/jwks",
                                  allowed_client_ids={"nabex-test-client", "https://chatgpt.com/oauth/client.json"},
-                                 required_role="nabex_admin")
+                                 required_role="nabex_admin", allowed_org_ids={"org_nabex"})
         self.verifier.keys = Mock()
         self.verifier.keys.get_signing_key_from_jwt.return_value = SimpleNamespace(key=self.key.public_key())
 
     def token(self, **changes):
         claims = dict(iss=ISSUER, aud=RESOURCE, sub="test-user", client_id="nabex-test-client",
-                      exp=int(time.time())+300, scope="analytics:read", roles=["nabex_admin"])
+                      exp=int(time.time())+300, scope="analytics:read", roles=["nabex_admin"], org_id="org_nabex")
         claims.update(changes)
         return jwt.encode(claims, self.key, algorithm="RS256")
 
@@ -127,7 +127,7 @@ class RemoteTests(unittest.TestCase):
     def test_empty_oauth_client_allowlist_is_rejected_at_startup(self):
         with self.assertRaises(ValueError):
             Verifier(ISSUER, RESOURCE, ISSUER.rstrip("/") + "/jwks",
-                     allowed_client_ids=set(), required_role="nabex_admin")
+                     allowed_client_ids=set(), required_role="nabex_admin", allowed_org_ids={"org_nabex"})
 
     def test_missing_administrative_role_is_rejected(self):
         self.assertIsNone(self.verifier.decode(self.token(roles=[])))
@@ -142,7 +142,22 @@ class RemoteTests(unittest.TestCase):
     def test_missing_required_role_configuration_fails_startup(self):
         with self.assertRaises(ValueError):
             Verifier(ISSUER, RESOURCE, ISSUER.rstrip("/") + "/jwks",
-                     allowed_client_ids={"nabex-test-client"}, required_role="")
+                     allowed_client_ids={"nabex-test-client"}, required_role="", allowed_org_ids={"org_nabex"})
+
+    def test_missing_organization_claim_is_rejected(self):
+        self.assertIsNone(self.verifier.decode(self.token(org_id=None)))
+
+    def test_unapproved_organization_is_rejected(self):
+        self.assertIsNone(self.verifier.decode(self.token(org_id="org_other")))
+
+    def test_agent_profile_token_is_rejected(self):
+        self.assertIsNone(self.verifier.decode(self.token(sub_profile="ai_agent")))
+
+    def test_empty_organization_allowlist_fails_startup(self):
+        with self.assertRaises(ValueError):
+            Verifier(ISSUER, RESOURCE, ISSUER.rstrip("/") + "/jwks",
+                     allowed_client_ids={"nabex-test-client"}, required_role="nabex_admin",
+                     allowed_org_ids=set())
 
     def test_empty_subject_is_rejected(self):
         token = self.token(sub="")
