@@ -143,8 +143,14 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
                     cursor, owners, credit_ids | debit_ids, refunds_by_id, bonus_by_id,
                 )
 
-    return attribute_paid_token_revenue(paid_topups=paid_topups, token_debits=token_debits,
-                                        token_refunds=token_refunds, bonus_credits=bonus_credits)
+    result = attribute_paid_token_revenue(paid_topups=paid_topups, token_debits=token_debits,
+                                          token_refunds=token_refunds, bonus_credits=bonus_credits)
+    # Zero unattributed tokens alone cannot establish completeness of a
+    # selected history. Keep the actual replay verification explicit.
+    result["full_history_verified"] = replay_full_history and bool(
+        paid_topups or token_debits or bonus_credits
+    )
+    return result
 
 
 
