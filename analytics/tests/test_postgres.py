@@ -1443,6 +1443,44 @@ class PostgresTests(unittest.TestCase):
             """).fetchone()
         self.assertEqual(row, (6, 5))
 
+    def test_duplicate_payments_count_only_fully_resolved_customer_cohorts(self):
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.workspace_accounts (id, telegram_user_id)
+                VALUES (800101, 800103), (800102, 800103)
+            """)
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, telegram_user_id)
+                SELECT id, '2026-08-18 10:00Z'::timestamptz, 5, 'yookassa_topup',
+                       jsonb_build_object('payment_id', payment_id, 'amount_rub', 60), owner_id
+                  FROM (VALUES
+                      (18501, 'cohort-linked', 800101),
+                      (18502, 'cohort-linked', 800102),
+                      (18503, 'cohort-missing-later', 800104),
+                      (18504, 'cohort-missing-later', NULL),
+                      (18505, 'cohort-missing-earlier', NULL),
+                      (18506, 'cohort-missing-earlier', 800105),
+                      (18507, 'cohort-conflict', 800106),
+                      (18508, 'cohort-conflict', 800107)
+                  ) AS fixture(id, payment_id, owner_id)
+            """)
+            revenue = c.execute("""
+                SELECT recorded_amount_entries, recorded_rub, distinct_customers
+                  FROM nabex_analytics.daily_revenue
+                 WHERE day_msk = DATE '2026-08-18' AND reason = 'yookassa_topup'
+            """).fetchone()
+            reconciliation = c.execute("""
+                SELECT unique_payment_keys, duplicate_rows,
+                       deduplicated_recorded_rub, distinct_customers
+                  FROM nabex_analytics.daily_payment_reconciliation
+                 WHERE day_msk = DATE '2026-08-18'
+            """).fetchone()
+            c.rollback()
+
+        self.assertEqual(revenue, (4, Decimal("240"), 1))
+        self.assertEqual(reconciliation, (4, 4, Decimal("240"), 1))
+
     def test_paid_generation_view_classifies_known_model_charge_reasons(self):
         with self.connect() as c:
             c.execute("""

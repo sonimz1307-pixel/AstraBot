@@ -503,6 +503,7 @@ WITH owner_candidates AS (
            count(DISTINCT fallback) AS distinct_estimates,
            count(fallback) AS estimated_amount_rows, min(fallback) AS estimated_amount,
            count(DISTINCT customer_key) AS distinct_customer_keys,
+           count(customer_key) AS customer_key_rows,
            min(customer_key) AS customer_key
       FROM priced
      GROUP BY payment_key
@@ -523,12 +524,14 @@ SELECT day_msk, reason, count(*) AS ledger_entries,
                          AND NOT (recorded_amount_rows = 0
                                     AND estimated_amount_rows = source_ledger_entries
                                     AND distinct_estimates = 1)) AS unknown_amount_entries,
-       count(DISTINCT customer_key) FILTER (WHERE distinct_customer_keys = 1) AS distinct_customers
+       count(DISTINCT customer_key) FILTER (
+           WHERE distinct_customer_keys = 1 AND customer_key_rows = source_ledger_entries
+       ) AS distinct_customers
   FROM deduplicated
  GROUP BY 1, 2;
 
--- Payment reconciliation: a duplicate payment key with conflicting customer
--- ownership is not counted toward the distinct-customer cohort.
+-- Payment reconciliation: every row for a payment key must resolve to the
+-- same customer before that key contributes to the distinct-customer cohort.
 CREATE OR REPLACE VIEW nabex_analytics.daily_payment_reconciliation AS
 WITH owner_candidates AS (
     -- Exact workspace account ID wins, matching billing_db.py. Only when no
@@ -599,7 +602,8 @@ WITH owner_candidates AS (
            max(amount) OVER (PARTITION BY payment_key) AS hi
       FROM p
 ), customer_counts AS (
-    SELECT payment_key, count(DISTINCT customer_key) AS customer_keys
+    SELECT payment_key, count(DISTINCT customer_key) AS customer_keys,
+           count(customer_key) AS customer_key_rows
       FROM p GROUP BY payment_key
 )
 SELECT (r.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
@@ -613,7 +617,8 @@ SELECT (r.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
        sum(r.lo) FILTER (WHERE r.rn=1 AND r.amount_rows = r.key_rows
                            AND r.lo=r.hi) AS deduplicated_recorded_rub,
        count(DISTINCT r.customer_key) FILTER
-         (WHERE r.rn=1 AND cc.customer_keys=1) AS distinct_customers
+         (WHERE r.rn=1 AND cc.customer_keys=1
+                        AND cc.customer_key_rows=r.key_rows) AS distinct_customers
   FROM ranked r
   JOIN customer_counts cc USING (payment_key)
  GROUP BY 1;
