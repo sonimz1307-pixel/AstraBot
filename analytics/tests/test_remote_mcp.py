@@ -123,7 +123,7 @@ class RemoteTests(unittest.TestCase):
 
     def test_protocol(self):
         reader = Mock(return_value=[{"unique_clients":3}])
-        server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader)
+        server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader, budget_consumer=Mock(return_value=True))
         headers = {"Accept":"application/json, text/event-stream",
                    "Authorization":"Bearer "+self.token(),
                    "MCP-Protocol-Version":"2025-03-26"}
@@ -142,6 +142,25 @@ class RemoteTests(unittest.TestCase):
             self.assertEqual(called.status_code,200)
             self.assertFalse(called.json()["result"].get("isError",False))
             reader.assert_called_once_with("clients")
+
+    def test_budget_denial_prevents_analytics_reader(self):
+        reader = Mock(return_value=[{"unique_clients": 100}])
+        budget = Mock(return_value=False)
+        server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader,
+                              budget_consumer=budget)
+        headers = {"Accept":"application/json, text/event-stream",
+                   "Authorization":"Bearer "+self.token(sub="admin-subject"),
+                   "MCP-Protocol-Version":"2025-03-26"}
+        with TestClient(server.streamable_http_app(), base_url="https://analytics.example.test") as client:
+            client.post("/mcp", json={"jsonrpc":"2.0","id":1,"method":"initialize",
+                "params":{"protocolVersion":"2025-03-26","capabilities":{},
+                          "clientInfo":{"name":"test","version":"1"}}}, headers=headers)
+            response = client.post("/mcp", json={"jsonrpc":"2.0","id":2,"method":"tools/call",
+                "params":{"name":"get_clients","arguments":{}}}, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.json()["result"].get("isError", False))
+        budget.assert_called_once_with("admin-subject", "clients")
+        reader.assert_not_called()
 
     def test_client_snapshot_hides_small_subcounts(self):
         from analytics.remote_mcp import suppress_small_client_totals
@@ -171,7 +190,7 @@ class RemoteTests(unittest.TestCase):
             {"model": "rare", "charge_events": 4, "tokens_charged": 80},
             {"model": "common", "charge_events": 5, "tokens_charged": 100},
         ])
-        server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader)
+        server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader, budget_consumer=Mock(return_value=True))
         headers = {"Accept":"application/json, text/event-stream",
                    "Authorization":"Bearer "+self.token(),
                    "MCP-Protocol-Version":"2025-03-26"}
@@ -247,7 +266,7 @@ class RemoteTests(unittest.TestCase):
             {"model":"invalid-count","charge_events":"9"},
             {"model":"boolean-count","charge_events":True},
         ])
-        server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader)
+        server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader, budget_consumer=Mock(return_value=True))
         headers = {"Accept":"application/json, text/event-stream",
                    "Authorization":"Bearer "+self.token(),
                    "MCP-Protocol-Version":"2025-03-26"}
@@ -263,7 +282,7 @@ class RemoteTests(unittest.TestCase):
 
     def test_wrong_scope_is_rejected_before_reader_access(self):
         reader = Mock(return_value=[{"unique_clients": 3}])
-        server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader)
+        server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader, budget_consumer=Mock(return_value=True))
         headers = {
             "Accept": "application/json, text/event-stream",
             "Authorization": "Bearer " + self.token(scope="profile"),
@@ -281,7 +300,7 @@ class RemoteTests(unittest.TestCase):
     def test_public_liveness_is_independent_of_reader_and_verifier(self):
         reader = Mock(side_effect=RuntimeError("database unavailable"))
         self.verifier.keys.get_signing_key_from_jwt.side_effect = RuntimeError("JWKS unavailable")
-        server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader)
+        server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader, budget_consumer=Mock(return_value=True))
         with TestClient(server.streamable_http_app(), base_url="https://analytics.example.test") as client:
             response = client.get("/healthz")
             self.assertEqual(response.status_code, 200)
