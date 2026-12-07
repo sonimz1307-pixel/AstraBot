@@ -1335,3 +1335,42 @@ class PostgresTests(unittest.TestCase):
             c.commit()
             with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                 c.execute("DELETE FROM nabex_analytics.financial_import_entries")
+
+
+    def test_financial_import_rejects_same_document_content_under_new_name(self):
+        import hashlib
+        from analytics.financial_import_store import (
+            FinancialImportConflictError, persist_financial_import,
+        )
+        raw = "same-provider-invoice-content"
+        suffix = self._testMethodName
+        first_document = f"provider-cost-original-{suffix}.csv"
+        renamed_document = f"provider-cost-renamed-{suffix}.csv"
+        first_entry = {
+            "entry_id": f"original-entry-{suffix}", "provider": "kie",
+            "model": "Seedance 2.5", "generation_ref": f"task-original-{suffix}",
+            "amount": "1.25", "currency": "USD", "source_document": first_document,
+        }
+        renamed_entry = {
+            **first_entry, "entry_id": f"renamed-entry-{suffix}",
+            "generation_ref": f"task-renamed-{suffix}", "source_document": renamed_document,
+        }
+        with self.connect() as c:
+            inserted = persist_financial_import(
+                c, source_kind="provider_cost", source_document=first_document,
+                raw_content=raw, entries=[first_entry],
+            )
+        self.assertEqual(inserted["inserted_count"], 1)
+        with self.connect() as c:
+            with self.assertRaises(FinancialImportConflictError):
+                persist_financial_import(
+                    c, source_kind="provider_cost", source_document=renamed_document,
+                    raw_content=raw, entries=[renamed_entry],
+                )
+        with self.connect() as c:
+            count = c.execute(
+                "SELECT count(*) FROM nabex_analytics.financial_import_documents "
+                "WHERE source_kind='provider_cost' AND content_sha256=%s",
+                (hashlib.sha256(raw.encode()).hexdigest(),),
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
