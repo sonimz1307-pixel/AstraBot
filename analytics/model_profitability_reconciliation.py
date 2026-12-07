@@ -16,13 +16,14 @@ def reconcile_model_profitability(*, fifo, provider_summaries,
     ):
         raise ValueError("Invalid verified scope reference")
 
+    history_verified = fifo is not None and fifo.get("full_history_verified") is True
     revenue = None
     if fifo is not None:
         if fifo.get("policy") != "fifo_paid_token_consumption":
             raise ValueError("Expected FIFO revenue attribution")
         revenue = [
             {"revenue_id": "fifo:" + row["model"], "model": row["model"],
-             "amount_rub": None if row["unattributed_tokens"] else row["attributed_revenue_rub"]}
+             "amount_rub": None if not history_verified or row["unattributed_tokens"] else row["attributed_revenue_rub"]}
             for row in fifo["models"]
         ]
 
@@ -61,7 +62,7 @@ def reconcile_model_profitability(*, fifo, provider_summaries,
     for row in result["models"]:
         if verified_scope_ref is None:
             row["missing_evidence"].append("verified_reporting_scope")
-        if fifo is None or fifo.get("unattributed_tokens") != 0:
+        if not history_verified or fifo.get("unattributed_tokens") != 0:
             row["missing_evidence"].append("complete_fifo_history")
         if not provider_summaries or not complete:
             row["missing_evidence"].append("complete_provider_scope")
