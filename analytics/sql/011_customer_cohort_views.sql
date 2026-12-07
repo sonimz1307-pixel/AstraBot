@@ -375,7 +375,6 @@ WITH owner_candidates AS (
                    m->'metadata'->>'amount_rub',m->'metadata'->>'rub',m->'metadata'->>'amount'
                  ]) WITH ORDINALITY AS a(val,n)
                 WHERE CASE WHEN val ~ '^[0-9]{1,18}(\.[0-9]{1,8})?$' THEN val::numeric > 0 ELSE false END
-                           THEN val::numeric > 0 ELSE false END
                 ORDER BY n LIMIT 1) AS actual
       FROM rows
 ), priced AS (
@@ -457,7 +456,6 @@ WITH owner_candidates AS (
                 l.meta::jsonb->'metadata'->>'amount'
               ]) WITH ORDINALITY AS a(val,n)
              WHERE CASE WHEN val ~ '^[0-9]{1,18}(\.[0-9]{1,8})?$' THEN val::numeric > 0 ELSE false END
-                        THEN val::numeric > 0 ELSE false END
              ORDER BY n LIMIT 1) AS amount
       FROM public.bot_balance_ledger l
       LEFT JOIN owners o ON o.id = l.id
