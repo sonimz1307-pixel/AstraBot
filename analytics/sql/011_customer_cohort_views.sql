@@ -323,4 +323,168 @@ SELECT (source_recorded_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
   FROM evidence
  GROUP BY 1, 2, 3, 4;
 
+
+-- Revenue: a payment key contributes a customer only when every source row
+-- resolves to one unambiguous canonical billing customer.
+CREATE OR REPLACE VIEW nabex_analytics.daily_revenue AS
+WITH owner_candidates AS (
+    SELECT l.id,
+           CASE
+             WHEN wa.id = l.telegram_user_id THEN
+               CASE WHEN wa.telegram_user_id > 0
+                    THEN 'tg:' || wa.telegram_user_id::text
+                    ELSE 'site:' || wa.id::text END
+             WHEN wa.telegram_user_id = l.telegram_user_id
+               THEN 'tg:' || wa.telegram_user_id::text
+             ELSE 'billing:' || l.telegram_user_id::text
+           END AS customer_key
+      FROM public.bot_balance_ledger l
+      LEFT JOIN public.workspace_accounts wa
+        ON wa.id = l.telegram_user_id OR wa.telegram_user_id = l.telegram_user_id
+     WHERE l.telegram_user_id > 0
+), owners AS (
+    SELECT id, min(customer_key) AS customer_key
+      FROM owner_candidates
+     GROUP BY id
+    HAVING count(DISTINCT customer_key) = 1
+), rows AS (
+    SELECT l.id, (l.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
+           l.reason, l.delta_tokens, l.meta::jsonb AS m, o.customer_key,
+           CASE
+             WHEN NULLIF(trim(l.meta::jsonb->>'payment_id'), '') IS NOT NULL
+               THEN 'payment_id:' || trim(l.meta::jsonb->>'payment_id')
+             WHEN NULLIF(trim(l.meta::jsonb->>'ref_tag'), '') IS NOT NULL
+               THEN 'ref_tag:' || trim(l.meta::jsonb->>'ref_tag')
+             WHEN NULLIF(trim(l.ref_id::text), '') IS NOT NULL
+               THEN 'ref_id:' || trim(l.ref_id::text)
+             ELSE 'ledger:' || l.id::text
+           END AS payment_key
+      FROM public.bot_balance_ledger l
+      LEFT JOIN owners o ON o.id = l.id
+     WHERE l.delta_tokens > 0
+       AND l.reason IN ('yookassa_topup','yookassa_subscription')
+), amounts AS (
+    SELECT *, (SELECT val::numeric
+                 FROM unnest(ARRAY[
+                   m->>'amount_rub',m->>'rub',m->>'amount',
+                   m->'metadata'->>'amount_rub',m->'metadata'->>'rub',m->'metadata'->>'amount'
+                 ]) WITH ORDINALITY AS a(val,n)
+                WHERE CASE WHEN val ~ '^[0-9]{1,18}(\\.[0-9]{1,8})?
+
+                           THEN val::numeric > 0 ELSE false END
+                ORDER BY n LIMIT 1) AS actual
+      FROM rows
+), priced AS (
+    SELECT *, CASE COALESCE(NULLIF(m->>'tokens','0'),delta_tokens::text)
+      WHEN '5' THEN 60 WHEN '20' THEN 200 WHEN '60' THEN 550
+      WHEN '100' THEN 890 WHEN '200' THEN 1700 END AS fallback
+      FROM amounts
+), deduplicated AS (
+    SELECT payment_key, min(day_msk) AS day_msk, min(reason) AS reason,
+           count(*) AS source_ledger_entries,
+           count(DISTINCT actual) AS distinct_recorded_amounts,
+           count(actual) AS recorded_amount_rows, min(actual) AS recorded_amount,
+           count(DISTINCT fallback) AS distinct_estimates,
+           count(fallback) AS estimated_amount_rows, min(fallback) AS estimated_amount,
+           count(DISTINCT customer_key) AS distinct_customer_keys,
+           min(customer_key) AS customer_key
+      FROM priced
+     GROUP BY payment_key
+)
+SELECT day_msk, reason, count(*) AS ledger_entries,
+       count(*) FILTER (WHERE recorded_amount_rows = source_ledger_entries
+                          AND distinct_recorded_amounts = 1) AS recorded_amount_entries,
+       count(*) FILTER (WHERE recorded_amount_rows = 0
+                          AND estimated_amount_rows = source_ledger_entries
+                          AND distinct_estimates = 1) AS estimated_amount_entries,
+       sum(recorded_amount) FILTER (WHERE recorded_amount_rows = source_ledger_entries
+                                      AND distinct_recorded_amounts = 1) AS recorded_rub,
+       sum(estimated_amount) FILTER (WHERE recorded_amount_rows = 0
+                                       AND estimated_amount_rows = source_ledger_entries
+                                       AND distinct_estimates = 1) AS estimated_rub,
+       count(*) FILTER (WHERE NOT (recorded_amount_rows = source_ledger_entries
+                                    AND distinct_recorded_amounts = 1)
+                         AND NOT (recorded_amount_rows = 0
+                                    AND estimated_amount_rows = source_ledger_entries
+                                    AND distinct_estimates = 1)) AS unknown_amount_entries,
+       count(DISTINCT customer_key) FILTER (WHERE distinct_customer_keys = 1) AS distinct_customers
+  FROM deduplicated
+ GROUP BY 1, 2;
+
+-- Payment reconciliation: a duplicate payment key with conflicting customer
+-- ownership is not counted toward the distinct-customer cohort.
+CREATE OR REPLACE VIEW nabex_analytics.daily_payment_reconciliation AS
+WITH owner_candidates AS (
+    SELECT l.id,
+           CASE
+             WHEN wa.id = l.telegram_user_id THEN
+               CASE WHEN wa.telegram_user_id > 0
+                    THEN 'tg:' || wa.telegram_user_id::text
+                    ELSE 'site:' || wa.id::text END
+             WHEN wa.telegram_user_id = l.telegram_user_id
+               THEN 'tg:' || wa.telegram_user_id::text
+             ELSE 'billing:' || l.telegram_user_id::text
+           END AS customer_key
+      FROM public.bot_balance_ledger l
+      LEFT JOIN public.workspace_accounts wa
+        ON wa.id = l.telegram_user_id OR wa.telegram_user_id = l.telegram_user_id
+     WHERE l.telegram_user_id > 0
+), owners AS (
+    SELECT id, min(customer_key) AS customer_key
+      FROM owner_candidates
+     GROUP BY id
+    HAVING count(DISTINCT customer_key) = 1
+), p AS (
+    SELECT l.id, l.created_at, o.customer_key,
+           CASE
+             WHEN NULLIF(trim(l.meta::jsonb->>'payment_id'), '') IS NOT NULL
+               THEN 'payment_id:' || trim(l.meta::jsonb->>'payment_id')
+             WHEN NULLIF(trim(l.meta::jsonb->>'ref_tag'), '') IS NOT NULL
+               THEN 'ref_tag:' || trim(l.meta::jsonb->>'ref_tag')
+             WHEN NULLIF(trim(l.ref_id::text), '') IS NOT NULL
+               THEN 'ref_id:' || trim(l.ref_id::text)
+             ELSE 'ledger:' || l.id::text
+           END AS payment_key,
+           (SELECT val::numeric
+              FROM unnest(ARRAY[
+                l.meta::jsonb->>'amount_rub',l.meta::jsonb->>'rub',l.meta::jsonb->>'amount',
+                l.meta::jsonb->'metadata'->>'amount_rub',
+                l.meta::jsonb->'metadata'->>'rub',
+                l.meta::jsonb->'metadata'->>'amount'
+              ]) WITH ORDINALITY AS a(val,n)
+             WHERE CASE WHEN val ~ '^[0-9]{1,18}(\\.[0-9]{1,8})?
+
+                        THEN val::numeric > 0 ELSE false END
+             ORDER BY n LIMIT 1) AS amount
+      FROM public.bot_balance_ledger l
+      LEFT JOIN owners o ON o.id = l.id
+     WHERE l.delta_tokens > 0
+       AND l.reason IN ('yookassa_topup','yookassa_subscription')
+), ranked AS (
+    SELECT *, row_number() OVER (PARTITION BY payment_key ORDER BY created_at,id) AS rn,
+           count(*) OVER (PARTITION BY payment_key) AS key_rows,
+           count(amount) OVER (PARTITION BY payment_key) AS amount_rows,
+           min(amount) OVER (PARTITION BY payment_key) AS lo,
+           max(amount) OVER (PARTITION BY payment_key) AS hi
+      FROM p
+), customer_counts AS (
+    SELECT payment_key, count(DISTINCT customer_key) AS customer_keys
+      FROM p GROUP BY payment_key
+)
+SELECT (r.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
+       count(*) FILTER (WHERE r.rn=1) AS unique_payment_keys,
+       count(*) FILTER (WHERE r.rn>1) AS duplicate_rows,
+       count(*) FILTER (WHERE r.rn=1 AND r.lo<>r.hi) AS conflicting_amount_keys,
+       count(*) FILTER (WHERE r.rn=1 AND r.amount_rows = r.key_rows
+                          AND r.lo = r.hi AND r.lo IS NOT NULL) AS priced_payment_keys,
+       count(*) FILTER (WHERE r.rn=1 AND (r.amount_rows < r.key_rows
+                          OR r.lo IS NULL OR r.lo<>r.hi)) AS unresolved_amount_keys,
+       sum(r.lo) FILTER (WHERE r.rn=1 AND r.amount_rows = r.key_rows
+                           AND r.lo=r.hi) AS deduplicated_recorded_rub,
+       count(DISTINCT r.customer_key) FILTER
+         (WHERE r.rn=1 AND cc.customer_keys=1) AS distinct_customers
+  FROM ranked r
+  JOIN customer_counts cc USING (payment_key)
+ GROUP BY 1;
+
 COMMIT;
