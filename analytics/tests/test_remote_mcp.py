@@ -142,6 +142,31 @@ class RemoteTests(unittest.TestCase):
             result = response.json()["result"]["structuredContent"]
             self.assertEqual(result, {"result":[{"model":"common","charge_events":5,"tokens_charged":100}]})
 
+    def test_provider_evidence_suppresses_entire_cohort_if_any_status_bucket_is_small(self):
+        from analytics.remote_mcp import suppress_small_cohorts
+        rows = [
+            {"day_msk":"2026-01-01","provider":"p","model":"m","status":"success","task_count":7},
+            {"day_msk":"2026-01-01","provider":"p","model":"m","status":"failed","task_count":2},
+            {"day_msk":"2026-01-01","provider":"p","model":"other","status":"success","task_count":5},
+        ]
+        result = suppress_small_cohorts("provider_evidence", rows)
+        self.assertEqual(result, [rows[2]])
+
+    def test_all_metric_suppression_fields_match_sql_views(self):
+        from analytics.remote_mcp import COHORT_COUNT_FIELDS
+        expected = {
+            "payments":"ledger_entries",
+            "free_usage":"completed_free_events",
+            "payment_reconciliation":"unique_payment_keys",
+            "token_refunds":"refund_entries",
+            "provider_estimates":"charge_entries",
+            "paid_generations":"charge_events",
+            "provider_evidence":"task_count",
+            "cash_refunds":"succeeded_refund_count",
+            "revenue":"ledger_entries",
+        }
+        self.assertEqual(COHORT_COUNT_FIELDS, expected)
+
     def test_missing_or_non_integer_cohort_count_is_suppressed(self):
         reader = Mock(return_value=[
             {"model":"unknown-count"},

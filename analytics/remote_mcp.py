@@ -69,6 +69,22 @@ def suppress_small_cohorts(metric, rows):
     count_field = COHORT_COUNT_FIELDS.get(metric)
     if count_field is None:
         return rows
+    # Provider evidence is additionally grouped by status. Suppress the whole
+    # day/provider/model cohort if any status bucket is small, avoiding
+    # disclosure by subtracting a visible status count from the cohort total.
+    if metric == "provider_evidence":
+        cohorts = {}
+        for row in rows:
+            key = (row.get("day_msk"), row.get("provider"), row.get("model"))
+            cohorts.setdefault(key, []).append(row)
+        return [
+            row
+            for cohort in cohorts.values()
+            if all(type(item.get(count_field)) is int
+                   and item[count_field] >= MINIMUM_COHORT_SIZE
+                   for item in cohort)
+            for row in cohort
+        ]
     visible = []
     for row in rows:
         count = row.get(count_field)
