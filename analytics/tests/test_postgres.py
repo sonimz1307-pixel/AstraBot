@@ -1374,3 +1374,41 @@ class PostgresTests(unittest.TestCase):
                 (hashlib.sha256(raw.encode()).hexdigest(),),
             ).fetchone()[0]
         self.assertEqual(count, 1)
+
+
+    def test_financial_import_rejects_duplicate_payment_fee_across_documents(self):
+        from analytics.financial_import_store import (
+            FinancialImportConflictError, persist_financial_import,
+        )
+        suffix = self._testMethodName
+        fee_id = f"fee-global-{suffix}"
+        first_document = f"payment-fees-first-{suffix}.csv"
+        second_document = f"payment-fees-second-{suffix}.csv"
+        first_entry = {
+            "fee_id": fee_id, "payment_id": f"payment-first-{suffix}",
+            "shop_account": "legacy", "amount": "0.35", "currency": "RUB",
+            "source_document": first_document,
+        }
+        second_entry = {
+            **first_entry, "payment_id": f"payment-second-{suffix}",
+            "source_document": second_document,
+        }
+        with self.connect() as c:
+            inserted = persist_financial_import(
+                c, source_kind="payment_fee", source_document=first_document,
+                raw_content=f"first:{suffix}", entries=[first_entry],
+            )
+        self.assertEqual(inserted["inserted_count"], 1)
+        with self.connect() as c:
+            with self.assertRaises(FinancialImportConflictError):
+                persist_financial_import(
+                    c, source_kind="payment_fee", source_document=second_document,
+                    raw_content=f"second:{suffix}", entries=[second_entry],
+                )
+        with self.connect() as c:
+            count = c.execute(
+                "SELECT count(*) FROM nabex_analytics.financial_import_entries "
+                "WHERE source_entry_id=%s AND payload->>'shop_account'='legacy'",
+                (fee_id,),
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
