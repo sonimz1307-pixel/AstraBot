@@ -70,7 +70,9 @@ Configure these only in the dedicated service's secret/environment settings, nev
 | `NABEX_OAUTH_ISSUER` | Canonical HTTPS issuer URL, exact trailing-slash convention included |
 | `NABEX_OAUTH_RESOURCE` | Exact public MCP URL, including `/mcp` |
 | `NABEX_OAUTH_JWKS` | HTTPS JWKS URL belonging to that issuer |
-| `NABEX_OAUTH_ALLOWED_CLIENT_IDS` | Comma-separated exact client IDs approved for administrative analytics; reject all others |
+| `NABEX_OAUTH_ALLOWED_CLIENT_IDS` | Exact approved ChatGPT CIMD client ID(s); reject all others |
+| `NABEX_OAUTH_REQUIRED_ROLE` | Exact administrator role slug emitted in the signed `roles` claim |
+| `NABEX_OAUTH_ALLOWED_ORG_IDS` | Exact WorkOS organization ID(s) authorized for NABEX analytics |
 | `NABEX_ANALYTICS_MCP_DSN` | Dedicated `nabex_analytics_mcp` PostgreSQL login DSN with TLS |
 | `NABEX_ANALYTICS_SUBJECT_HMAC_KEY` | Dedicated random secret, at least 32 UTF-8 bytes; never commit or log it |
 

@@ -17,6 +17,8 @@ Create a separate Python web service from branch `feature/nabex-analytics`.
 - `NABEX_OAUTH_RESOURCE`: exact HTTPS MCP resource URL, e.g. `https://<service-host>/mcp`.
 - `NABEX_OAUTH_JWKS`: HTTPS JWKS endpoint belonging to that issuer.
 - `NABEX_OAUTH_ALLOWED_CLIENT_IDS`: comma-separated exact OAuth client IDs approved for the administrative ChatGPT connection. The server rejects tokens from every other client, even when the scope is valid.
+- `NABEX_OAUTH_REQUIRED_ROLE`: exact administrator role slug that must appear in the signed `roles` claim.
+- `NABEX_OAUTH_ALLOWED_ORG_IDS`: comma-separated exact WorkOS organization IDs authorized for NABEX administrative analytics. Empty allowlists fail startup.
 - `NABEX_ANALYTICS_MCP_DSN`: dedicated PostgreSQL login for analytics only; never a service-role credential.
 - `NABEX_ANALYTICS_SUBJECT_HMAC_KEY`: independent random secret of at least 32 UTF-8 bytes used to pseudonymize the verified OAuth subject for query-budget accounting. Never log or commit it.
 
