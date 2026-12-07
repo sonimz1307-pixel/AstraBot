@@ -4,10 +4,15 @@ No deployment or database migration is performed by this document.
 
 ## Render web service
 
-Create a separate Python web service from branch `feature/nabex-analytics`.
+Use the [staging Blueprint](render-mcp-staging.yaml) to prepare a separate web service named `nabex-analytics-mcp-staging`. When creating its Render plan, select the `feature/nabex-analytics` branch and set **Blueprint Path** to `analytics/render-mcp-staging.yaml`. Leave Blueprint Auto Sync off and review the plan before applying it. The service uses Render's Free plan for staging and disables automatic deploys and previews.
+
+The Blueprint defines one MCP web service. Supply the dedicated staging PostgreSQL DSN and WorkOS settings in the initial setup form. Render generates the subject HMAC key for this service. Confirm the exact assigned HTTPS `/mcp` URL and use it in WorkOS and `NABEX_OAUTH_RESOURCE` before testing ChatGPT. Use the existing source schema and privilege checks against the isolated staging database, then run `python -m analytics.oauth_preflight` against the staging URLs.
+
+Manual service settings
 - Root directory: repository root
 - Build: `pip install -r analytics/requirements.txt`
 - Start: `python -m analytics.remote_mcp`
+- Port: `8000`
 - Health check: `/healthz` (HTTP 200, process liveness only). This public endpoint returns only a fixed status and does not check database, JWKS, or provider availability. It does not replace authenticated readiness verification.
 - Do not reuse AstraBot's ADMIN_TOKEN, Supabase service-role key, or bot secrets.
 

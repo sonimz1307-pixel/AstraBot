@@ -1,0 +1,34 @@
+# Staging MCP service. Import this file explicitly from feature/nabex-analytics.
+# Creating or syncing a Blueprint provisions resources; review the plan first.
+previews:
+  generation: "off"
+
+services:
+  - type: web
+    name: nabex-analytics-mcp-staging
+    runtime: python
+    branch: feature/nabex-analytics
+    plan: free
+    buildCommand: pip install -r analytics/requirements.txt
+    startCommand: python -m analytics.remote_mcp
+    healthCheckPath: /healthz
+    autoDeployTrigger: "off"
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: NABEX_OAUTH_ISSUER
+        sync: false
+      - key: NABEX_OAUTH_RESOURCE
+        sync: false
+      - key: NABEX_OAUTH_JWKS
+        sync: false
+      - key: NABEX_OAUTH_ALLOWED_CLIENT_IDS
+        sync: false
+      - key: NABEX_OAUTH_REQUIRED_ROLE
+        sync: false
+      - key: NABEX_OAUTH_ALLOWED_ORG_IDS
+        sync: false
+      - key: NABEX_ANALYTICS_MCP_DSN
+        sync: false
+      - key: NABEX_ANALYTICS_SUBJECT_HMAC_KEY
+        generateValue: true
