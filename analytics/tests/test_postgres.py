@@ -573,6 +573,45 @@ class PostgresTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Duplicate payment fee fee_id"):
                 reconcile_yookassa_cash(c, **inputs)
 
+    def test_cash_statement_requires_fee_evidence_for_every_payment(self):
+        from analytics.financial_import_pipeline import import_payment_fee_csv_to_staging
+
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.yookassa_payment_intents VALUES
+                    ('coverage-fee-old', 19001, 10, 100, 'applied', 'succeeded', 'topup',
+                     '{"yookassa_account":"legacy","yookassa_shop_id":"coverage-old-shop"}'),
+                    ('coverage-fee-new', 19002, 10, 100, 'applied', 'succeeded', 'topup',
+                     '{"yookassa_account":"new","yookassa_shop_id":"coverage-new-shop"}')
+            """)
+            header = ("fee_id,payment_id,shop_account,amount,currency,charged_at,source_document,"
+                      "rate_to_rub,rate_date,rate_source\n")
+            import_payment_fee_csv_to_staging(c, source_document="coverage-fee-first", content=header + (
+                "coverage-fee-1,coverage-fee-old,legacy,3,RUB,2026-10-01,coverage-fee-first,1,2026-10-01,fixture\n"
+            ))
+            c.commit()
+            args = dict(payment_ids=["coverage-fee-old", "coverage-fee-new"],
+                        expected_refunds=[], fee_connection=c)
+            result = reconcile_yookassa_cash(c, **args, expected_fee_ids=["coverage-fee-1"])
+            self.assertEqual(result["missing_fee_payment_count"], 1)
+            self.assertIsNone(result["payment_fees_rub"])
+            self.assertIsNone(result["net_after_payment_fees_rub"])
+            self.assertFalse(result["fees_verified"])
+            shops = {row["shop_account"]: row for row in result["shops"]}
+            self.assertEqual(shops["legacy"]["payment_fees_rub"], Decimal("3"))
+            self.assertIsNone(shops["new"]["payment_fees_rub"])
+
+            import_payment_fee_csv_to_staging(c, source_document="coverage-fee-zero", content=header + (
+                "coverage-fee-2,coverage-fee-new,new,0,RUB,2026-10-01,coverage-fee-zero,1,2026-10-01,fixture\n"
+            ))
+            c.commit()
+            result = reconcile_yookassa_cash(c, **args,
+                                             expected_fee_ids=["coverage-fee-1", "coverage-fee-2"])
+            self.assertTrue(result["fees_verified"])
+            self.assertEqual(result["missing_fee_payment_count"], 0)
+            self.assertEqual(result["payment_fees_rub"], Decimal("3"))
+            self.assertEqual(result["net_after_payment_fees_rub"], Decimal("197"))
+
     def test_imported_provider_cost_requires_invoice_terminal_status_and_unique_original_debit(self):
         from analytics.financial_import_pipeline import import_provider_cost_csv_to_staging
 
