@@ -305,9 +305,10 @@ WITH latest_status AS (
       LEFT JOIN owners o ON o.id = l.id
      GROUP BY e.evidence_id
 ), evidence AS (
-    SELECT e.source_recorded_at, e.provider, e.model,
+    SELECT e.evidence_id, e.source_recorded_at, e.provider, e.model,
            coalesce(s.status, 'unknown') AS latest_status,
-           eo.customer_key
+           eo.customer_key, eo.matching_ledger_rows,
+           eo.owned_ledger_rows, eo.customer_keys
       FROM nabex_analytics.provider_generation_evidence e
       LEFT JOIN latest_status s
         ON s.provider = e.provider AND s.provider_task_id = e.provider_task_id
@@ -319,7 +320,6 @@ WITH latest_status AS (
                      AND customer_keys = 1
                 THEN customer_key END AS customer_key
       FROM evidence
-      LEFT JOIN evidence_owners USING (evidence_id)
 )
 SELECT (source_recorded_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
        provider, model, latest_status AS status,
