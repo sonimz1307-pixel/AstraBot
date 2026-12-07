@@ -7,6 +7,7 @@ class ModelProfitabilityReconciliationTests(unittest.TestCase):
     def inputs(self):
         return dict(
             fifo={"policy": "fifo_paid_token_consumption", "unattributed_tokens": 0,
+                  "full_history_verified": True,
                   "models": [{"model": "Seedance", "unattributed_tokens": 0,
                               "attributed_revenue_rub": Decimal("500")}]},
             provider_summaries={"kie": {"is_reconciled": True, "invoice_verified": True,
@@ -68,3 +69,16 @@ class ModelProfitabilityReconciliationTests(unittest.TestCase):
         self.assertIsNone(row["provider_cost_rub"])
         self.assertIsNone(row["contribution_rub"])
         self.assertIn("complete_provider_scope", row["missing_evidence"])
+
+    def test_selected_history_without_unattributed_tokens_cannot_certify_profit(self):
+        for flag in (None, False, 1, "true"):
+            with self.subTest(flag=flag):
+                args = self.inputs()
+                if flag is None:
+                    args["fifo"].pop("full_history_verified")
+                else:
+                    args["fifo"]["full_history_verified"] = flag
+                row = reconcile_model_profitability(**args)["models"][0]
+                self.assertIsNone(row["revenue_rub"])
+                self.assertIsNone(row["contribution_rub"])
+                self.assertIn("complete_fifo_history", row["missing_evidence"])
