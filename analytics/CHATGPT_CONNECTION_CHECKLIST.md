@@ -100,6 +100,23 @@ The deployment preparation in `analytics/DEPLOYMENT.md` describes a separate Pyt
 
 `/healthz` proves process liveness only; it does not prove database or OAuth readiness. Do not create or deploy the service until separately approved. Use HTTPS and a dedicated service identity. Do not attach unrelated AstraBot secrets.
 
+## 6A. Query differencing and repeated-report privacy — production blocker
+
+The current MCP accepts date ranges of 1–31 days and returns daily aggregates. A per-row minimum cohort threshold does not prevent an authorized caller from comparing overlapping windows (for example, a 7-day report and a 6-day report) and subtracting the results. Repeated queries can also combine dimensions or financial subtotals to infer suppressed values.
+
+This attack is not yet prevented by the current implementation or CI suite. Do not treat the five-event threshold as full anonymization and do not enable production access until a query-level privacy control is implemented and tested.
+
+Required controls to design and verify:
+
+- Prefer fixed, non-overlapping reporting periods and coarser date buckets where operationally acceptable.
+- Prevent arbitrary overlapping filters and dimension combinations that enable subtraction.
+- Apply a per-authorized-subject query budget or privacy budget, with persistent server-side state and auditable denials; do not rely on process-local memory for a multi-instance deployment.
+- Consider complementary suppression across related metrics and totals, not only within one result.
+- Add adversarial tests for overlapping windows, adjacent periods, repeated calls, and cross-metric subtraction.
+- Ensure all instances share the same query-budget state and that resets/expiry cannot be abused to bypass it.
+
+Until those controls exist, report this as an unresolved privacy risk. CI passing does not prove resistance to repeated-query inference.
+
 ## 7. Pre-connection verification
 
 Before entering the MCP URL in ChatGPT, verify in staging:
