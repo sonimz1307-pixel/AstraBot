@@ -271,6 +271,46 @@ class PostgresTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "credit is ambiguous"):
                 reconcile_yookassa_token_revenue(c, payment_ids=[payment_id], generation_entries=generations)
 
+    def test_yookassa_fifo_resolves_linked_telegram_owner_to_workspace_account(self):
+        payment_id = "linked-owner-fifo-payment"
+        payment_ref = str(uuid5(NAMESPACE_URL, f"nabex:yookassa:{payment_id}"))
+        generation = {
+            "status": "success", "charge_ref": "linked-owner-charge",
+            "charge_reason": "seedance25_video", "model": "Seedance",
+        }
+        with self.connect() as c:
+            c.execute(
+                "INSERT INTO public.workspace_accounts (id, telegram_user_id) VALUES (501, 9501)"
+            )
+            c.execute("""
+                INSERT INTO public.yookassa_payment_intents VALUES
+                    (%s, 501, 10, 50.00, 'applied', 'succeeded', 'topup')
+                """, (payment_id,))
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                VALUES
+                    (95001, '2026-06-01 10:00Z', 10, 'yookassa_topup',
+                     jsonb_build_object('payment_id', %s::text), %s, 501),
+                    (95002, '2026-06-01 10:01Z', -5, 'seedance25_video',
+                     '{}', 'linked-owner-charge', 9501)
+                """, (payment_id, payment_ref))
+            c.commit()
+
+            result = reconcile_yookassa_token_revenue(
+                c, payment_ids=[payment_id], generation_entries=[generation],
+            )
+            self.assertEqual(result["models"][0]["attributed_revenue_rub"], Decimal("25.00"))
+
+            c.execute(
+                "INSERT INTO public.workspace_accounts (id, telegram_user_id) VALUES (502, 9501)"
+            )
+            c.commit()
+            with self.assertRaisesRegex(ValueError, "multiple workspace accounts"):
+                reconcile_yookassa_token_revenue(
+                    c, payment_ids=[payment_id], generation_entries=[generation],
+                )
+
     def test_yookassa_attribution_detects_generation_refunds_by_ref_and_original_tag(self):
         kling = {
             "status": "success", "charge_ref": "rollback-kling",
