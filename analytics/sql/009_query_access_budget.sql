@@ -84,9 +84,12 @@ BEGIN
            AND q.end_date IS NOT NULL
            AND q.requested_at >= v_now - interval '24 hours'
            AND (
-               (p_metric = 'clients')
-               OR (daterange(q.start_date, q.end_date, '[)')
-                   && daterange(p_start_date, p_end_date, '[)'))
+               (p_metric = 'clients' AND q.metric = 'clients')
+               OR (p_metric <> 'clients'
+                   AND q.start_date IS NOT NULL
+                   AND q.end_date IS NOT NULL
+                   AND daterange(q.start_date, q.end_date, '[)')
+                       && daterange(p_start_date, p_end_date, '[)'))
            )
     ) THEN
         RETURN false;

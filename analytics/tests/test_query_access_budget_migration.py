@@ -34,8 +34,8 @@ class QueryAccessBudgetMigrationTests(unittest.TestCase):
         self.assertIn("daterange(q.start_date, q.end_date, '[)')", self.sql)
         self.assertIn("daterange(p_start_date, p_end_date, '[)')", self.sql)
         self.assertIn("q.start_date IS NOT NULL", self.sql)
-        self.assertNotIn("AND q.metric = p_metric", self.sql)
-        self.assertIn("(p_metric = 'clients')", self.sql)
+        self.assertIn("(p_metric = 'clients' AND q.metric = 'clients')", self.sql)
+        self.assertIn("p_metric <> 'clients'", self.sql)
 
     def test_applies_rolling_query_limit_and_retention(self):
         self.assertIn("v_recent_count >= 20", self.sql)

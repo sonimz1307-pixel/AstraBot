@@ -88,10 +88,20 @@ class PostgresTests(unittest.TestCase):
                 "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
                 (fingerprint, "payments", "2026-01-08", "2026-01-09"),
             ).fetchone()[0]
+            client_snapshot = c.execute(
+                "SELECT nabex_analytics.consume_query_budget(%s, %s, NULL, NULL)",
+                (fingerprint, "clients"),
+            ).fetchone()[0]
+            repeated_snapshot = c.execute(
+                "SELECT nabex_analytics.consume_query_budget(%s, %s, NULL, NULL)",
+                (fingerprint, "clients"),
+            ).fetchone()[0]
         self.assertTrue(first)
         self.assertFalse(cross_metric_overlap)
         self.assertFalse(same_metric_overlap)
         self.assertTrue(adjacent)
+        self.assertTrue(client_snapshot)
+        self.assertFalse(repeated_snapshot)
 
     def test_query_budget_is_isolated_between_administrators(self):
         import hashlib
