@@ -67,6 +67,71 @@ class PostgresTests(unittest.TestCase):
             c.execute("GRANT USAGE ON SCHEMA nabex_analytics TO analytics_financial_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_financial_import_entry(text, text, text, text, jsonb) TO analytics_financial_ingest")
             c.execute("CREATE ROLE analytics_test_reader NOLOGIN; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_test_reader; GRANT SELECT ON nabex_analytics.client_totals, nabex_analytics.daily_payment_ledger, nabex_analytics.daily_free_usage, nabex_analytics.daily_revenue, nabex_analytics.daily_paid_generations, nabex_analytics.daily_payment_reconciliation, nabex_analytics.daily_token_refunds, nabex_analytics.daily_provider_estimates, nabex_analytics.daily_cash_refunds, nabex_analytics.daily_provider_evidence TO analytics_test_reader")
             c.execute("CREATE ROLE analytics_ledger_reader NOLOGIN; GRANT SELECT (ref_id, reason, delta_tokens, meta, created_at) ON public.bot_balance_ledger TO analytics_ledger_reader; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_evidence_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_provider_generation_evidence(text, text, text, text, text, text, timestamptz, text, timestamptz, text) TO analytics_evidence_ingest")
+    def test_query_budget_rejects_repeated_and_overlapping_periods(self):
+        import hashlib
+        fingerprint = hashlib.sha256(b"query-budget-overlap-test").digest()
+        with self.connect() as c:
+            first = c.execute(
+                "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
+                (fingerprint, "payments", "2026-01-01", "2026-01-08"),
+            ).fetchone()[0]
+            overlap = c.execute(
+                "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
+                (fingerprint, "payments", "2026-01-07", "2026-01-10"),
+            ).fetchone()[0]
+            adjacent = c.execute(
+                "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
+                (fingerprint, "payments", "2026-01-08", "2026-01-09"),
+            ).fetchone()[0]
+        self.assertTrue(first)
+        self.assertFalse(overlap)
+        self.assertTrue(adjacent)
+
+    def test_query_budget_limits_client_snapshot_and_persists_across_connections(self):
+        import hashlib
+        fingerprint = hashlib.sha256(b"query-budget-client-snapshot-test").digest()
+        with self.connect() as c:
+            first = c.execute(
+                "SELECT nabex_analytics.consume_query_budget(%s, %s, NULL, NULL)",
+                (fingerprint, "clients"),
+            ).fetchone()[0]
+        with self.connect() as c:
+            repeated = c.execute(
+                "SELECT nabex_analytics.consume_query_budget(%s, %s, NULL, NULL)",
+                (fingerprint, "clients"),
+            ).fetchone()[0]
+        self.assertTrue(first)
+        self.assertFalse(repeated)
+
+    def test_query_budget_enforces_rolling_twenty_request_limit(self):
+        import hashlib
+        fingerprint = hashlib.sha256(b"query-budget-daily-limit-test").digest()
+        accepted = []
+        with self.connect() as c:
+            for day in range(1, 22):
+                accepted.append(c.execute(
+                    "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
+                    (fingerprint, "payments", f"2026-02-{day:02d}", f"2026-02-{day+1:02d}"),
+                ).fetchone()[0])
+        self.assertEqual(sum(accepted), 20)
+        self.assertFalse(accepted[-1])
+
+    def test_query_budget_serializes_concurrent_overlapping_requests(self):
+        import hashlib
+        from concurrent.futures import ThreadPoolExecutor
+        fingerprint = hashlib.sha256(b"query-budget-concurrent-test").digest()
+
+        def attempt(_):
+            with self.connect() as c:
+                return c.execute(
+                    "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
+                    (fingerprint, "paid_generations", "2026-03-01", "2026-03-08"),
+                ).fetchone()[0]
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            outcomes = list(pool.map(attempt, range(8)))
+        self.assertEqual(sum(outcomes), 1)
+
     def reader(self):
         c = self.connect()
         c.execute("SET ROLE analytics_test_reader")
