@@ -946,10 +946,10 @@ class PostgresTests(unittest.TestCase):
                     )
                 """)
     def test_cost(self):
-        from decimal import Decimal
         rows = query("provider_estimates", "2026-01-01", "2026-01-02", connect=self.reader)
-        seedance = next(row for row in rows if row["model"] == "Seedance 2.5")
-        self.assertEqual(seedance["estimated_provider_usd"], Decimal("0.2"))
+        estimates_by_model = {row["model"]: row["estimated_provider_usd"] for row in rows}
+        self.assertIn("Seedance", estimates_by_model)
+        self.assertEqual(estimates_by_model["Seedance"], Decimal("0.2"))
 
     def test_provider_evidence_metric_exposes_only_aggregate_latest_status(self):
         suffix = self._testMethodName
