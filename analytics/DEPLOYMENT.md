@@ -14,13 +14,15 @@ Create a separate Python web service from branch `feature/nabex-analytics`.
 ## Required environment
 
 - `NABEX_OAUTH_ISSUER`: canonical HTTPS issuer URL of an independently operated OAuth authorization server, including its trailing slash (for example, `https://auth.example.com/`). The JWT `iss` claim and authorization-server metadata must match this value exactly. Access tokens must also include a non-empty OAuth client identifier in `client_id` or `azp`; `sub` is not used as a substitute for the client identity.
-- `NABEX_OAUTH_RESOURCE`: exact HTTPS MCP resource URL, e.g. `https://<service-host>/mcp`.
+- `NABEX_OAUTH_RESOURCE`: exact HTTPS MCP resource URL ending in `/mcp`, e.g. `https://<service-host>/mcp`. Use the same URL as the OAuth audience. Omit a trailing slash and query string.
 - `NABEX_OAUTH_JWKS`: HTTPS JWKS endpoint belonging to that issuer.
 - `NABEX_OAUTH_ALLOWED_CLIENT_IDS`: comma-separated exact OAuth client IDs approved for the administrative ChatGPT connection. The server rejects tokens from every other client, even when the scope is valid.
 - `NABEX_OAUTH_REQUIRED_ROLE`: exact administrator role slug that must appear in the signed `roles` claim.
 - `NABEX_OAUTH_ALLOWED_ORG_IDS`: comma-separated exact WorkOS organization IDs authorized for NABEX administrative analytics. Empty allowlists fail startup.
 - `NABEX_ANALYTICS_MCP_DSN`: dedicated PostgreSQL login for analytics only; never a service-role credential.
 - `NABEX_ANALYTICS_SUBJECT_HMAC_KEY`: independent random secret of at least 32 UTF-8 bytes used to pseudonymize the verified OAuth subject for query-budget accounting. Never log or commit it.
+
+Startup checks that the dedicated database DSN and a subject HMAC key of at least 32 UTF-8 bytes are configured. These checks are local. Verify actual database connectivity, role grants and an OAuth exchange separately in staging.
 
 The authorization server must issue RS256 access tokens with exp, iss, aud, sub, and scope containing analytics:read. Register the MCP resource as the token audience. Configure authorization-code + PKCE for ChatGPT clients; never use client secrets embedded in a client. Rotate signing keys with overlapping JWKS publication.
 
@@ -123,12 +125,11 @@ The remaining WorkOS-specific blocker is custom scope issuance. The current Conn
 ChatGPT's stable CIMD URL is valid only when WorkOS discovery advertises issuer identification and WorkOS returns matching `iss` on every authorization response. If this condition is not met in the actual environment, the ChatGPT UI may use a callback-specific CIMD URL instead; update the allowlist only after observing the actual callback/client ID in a controlled test.
 
 
-## Important privacy limitation: event threshold is not a distinct-customer cohort
+## Customer cohort thresholds
 
-The current `suppress_small_cohorts` implementation checks event/count columns such as `ledger_entries`, `charge_events`, and `task_count`. A threshold of five therefore means five records/events, not five distinct customers. Multiple events may belong to one customer. The `client_totals` snapshot separately suppresses component counts and returns only the overall total, but that does not convert other event aggregates into k-anonymous customer cohorts.
+Migration 011 adds distinct-customer counts to the aggregate views. The remote MCP requires at least five events and five distinct resolved customers for grouped rows. Revenue, payment reconciliation and provider-cost estimates additionally require five events and five distinct customers contributing to each reported monetary amount. The client snapshot exposes only the overall unique-client count. CI covers repeated events by the same customer and ambiguous account mappings.
 
-Do not describe the current threshold as customer-level anonymization or claim that all small customer groups are protected. Before production access, inspect the actual source schema and approved grouping dimensions, establish a privacy-safe distinct-customer counting strategy for each exposed metric (without returning customer IDs), and add adversarial PostgreSQL tests where one customer generates five or more events. If reliable distinct-customer counts cannot be obtained without exposing identifiers or changing source data, keep the affected metric disabled or report it only at a coarser period/model level after privacy review. Query-overlap budgets remain a separate defense against repeated-query differencing; they do not solve the event-vs-customer distinction.
-
+Before production use, confirm the source identity semantics and coverage in staging. Query budgets and cohort thresholds reduce disclosure opportunities. They provide no formal anonymity guarantee.
 
 ## Source-identity mapping review — 2026-12-07
 
@@ -139,4 +140,4 @@ Repository code inspection established the following source-level facts without 
 - The YooKassa refund table stores `payment_id` but no customer identifier. A customer-level cohort for cash refunds would need a reliable join to the originating payment/ledger record; unmatched refunds must fail closed rather than count as identified customers.
 - Provider evidence stores provider task, internal job and charge references but not a customer ID. Any customer cohort count must be derived through a validated charge-reference-to-ledger join; missing or ambiguous joins must not be treated as distinct customers.
 
-Next implementation gate: on disposable staging data, construct fixtures for (a) one canonical account with multiple ledger events, (b) linked Telegram/site identities, (c) free-usage rows with each combination of identity fields, (d) refunds with matched and unmatched payment references, and (e) provider evidence with missing/duplicate charge references. Then add a distinct-customer count to each aggregate view and make the MCP sanitizer require both event count >= 5 and distinct-customer count >= 5. Until that is implemented and tested, the event-count threshold remains a volume guard only; customer-level cohort protection is not complete.
+Staging verification should use the deployed source schema and test linked and unlinked accounts, conflicting identities, refund payment matching and exact provider charge references. The CI fixtures are disposable and use synthetic records.

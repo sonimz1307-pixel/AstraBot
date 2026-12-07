@@ -41,6 +41,48 @@ class RemoteTests(unittest.TestCase):
             with self.assertRaises(KeyError):
                 _mcp_database_connection()
 
+    def test_startup_checks_database_and_hmac_configuration_before_running_server(self):
+        import os
+        from unittest.mock import patch
+        from analytics.remote_mcp import main
+
+        config = {
+            "NABEX_OAUTH_ISSUER": ISSUER,
+            "NABEX_OAUTH_RESOURCE": RESOURCE,
+            "NABEX_OAUTH_JWKS": ISSUER + "jwks",
+            "NABEX_OAUTH_ALLOWED_CLIENT_IDS": "nabex-test-client",
+            "NABEX_OAUTH_REQUIRED_ROLE": "nabex_admin",
+            "NABEX_OAUTH_ALLOWED_ORG_IDS": "org_nabex",
+            "NABEX_ANALYTICS_MCP_DSN": "postgresql://nabex_analytics_mcp@localhost/db",
+            "NABEX_ANALYTICS_SUBJECT_HMAC_KEY": "é" * 16,
+        }
+        cases = (
+            ("NABEX_ANALYTICS_MCP_DSN", None, KeyError),
+            ("NABEX_ANALYTICS_MCP_DSN", " ", ValueError),
+            ("NABEX_ANALYTICS_SUBJECT_HMAC_KEY", None, KeyError),
+            ("NABEX_ANALYTICS_SUBJECT_HMAC_KEY", " ", ValueError),
+            ("NABEX_ANALYTICS_SUBJECT_HMAC_KEY", "é" * 15, ValueError),
+        )
+        with patch("analytics.remote_mcp.build_server") as build:
+            for name, value, error in cases:
+                with self.subTest(setting=name, error=error.__name__):
+                    invalid = {**config, name: value}
+                    if value is None:
+                        del invalid[name]
+                    with patch.dict(os.environ, invalid, clear=True):
+                        with self.assertRaisesRegex(error, name):
+                            main()
+            build.assert_not_called()
+            with patch.dict(os.environ, config, clear=True):
+                main()
+            build.return_value.run.assert_called_once_with(transport="streamable-http")
+
+    def test_resource_url_must_match_the_served_mcp_path(self):
+        for suffix in ("", "/", "/different", "/mcp/", "/mcp?unexpected=1"):
+            with self.subTest(suffix=suffix):
+                with self.assertRaisesRegex(ValueError, "NABEX_OAUTH_RESOURCE"):
+                    build_server(ISSUER, "https://analytics.example.test" + suffix, self.verifier)
+
     def test_subject_fingerprint_is_hmac_and_requires_strong_secret(self):
         from analytics.remote_mcp import _subject_fingerprint
         first = _subject_fingerprint("admin-subject-42", b"x" * 32)

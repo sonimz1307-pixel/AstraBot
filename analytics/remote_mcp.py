@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse
 from analytics.mcp_server import query
 
 SCOPE = "analytics:read"
+MCP_RESOURCE_PATH = "/mcp"
 
 class VerifiedAccessToken(AccessToken):
     subject: str
@@ -24,15 +25,26 @@ class VerifiedAccessToken(AccessToken):
 def _subject_fingerprint(subject, secret):
     if not isinstance(subject, str) or not subject.strip():
         raise ValueError("Verified OAuth subject required")
+    return hmac.new(_validate_subject_hmac_key(secret), subject.encode("utf-8"), hashlib.sha256).digest()
+
+
+def _validate_subject_hmac_key(secret):
     if not isinstance(secret, bytes) or len(secret) < 32:
-        raise ValueError("Subject HMAC secret must contain at least 32 bytes")
-    return hmac.new(secret, subject.encode("utf-8"), hashlib.sha256).digest()
+        raise ValueError("NABEX_ANALYTICS_SUBJECT_HMAC_KEY must contain at least 32 UTF-8 bytes")
+    return secret
+
+
+def _required_environment_value(name):
+    value = os.environ[name]
+    if not value.strip():
+        raise ValueError(f"{name} must be non-empty")
+    return value
 
 
 def _mcp_database_connection():
     """Connect only as the dedicated, least-privilege MCP database role."""
     import psycopg
-    return psycopg.connect(os.environ["NABEX_ANALYTICS_MCP_DSN"], connect_timeout=5)
+    return psycopg.connect(_required_environment_value("NABEX_ANALYTICS_MCP_DSN"), connect_timeout=5)
 
 
 def _read_with_mcp_role(metric, start=None, end=None):
@@ -42,7 +54,7 @@ def _read_with_mcp_role(metric, start=None, end=None):
 def consume_persistent_query_budget(subject, metric, start=None, end=None, *, connect=None):
     """Atomically consume the PostgreSQL budget; fail closed on any DB error."""
     fingerprint = _subject_fingerprint(
-        subject, os.environ["NABEX_ANALYTICS_SUBJECT_HMAC_KEY"].encode("utf-8")
+        subject, _required_environment_value("NABEX_ANALYTICS_SUBJECT_HMAC_KEY").encode("utf-8")
     )
     if connect is None:
         connect = _mcp_database_connection
@@ -211,18 +223,20 @@ def suppress_small_client_totals(rows):
     return safe_rows
 
 def build_server(issuer, resource, verifier, *, reader=_read_with_mcp_role, budget_consumer=consume_persistent_query_budget):
+    resource_url = urlsplit(https_url(resource))
+    if resource_url.path != MCP_RESOURCE_PATH or resource_url.query:
+        raise ValueError("NABEX_OAUTH_RESOURCE must use the exact /mcp path with no query")
     server = FastMCP("NABEX Analytics", stateless_http=True, json_response=True,
-                     host="0.0.0.0",
+                     host="0.0.0.0", streamable_http_path=MCP_RESOURCE_PATH,
                      transport_security=TransportSecuritySettings(
                          enable_dns_rebinding_protection=True,
-                         allowed_hosts=[urlsplit(resource).netloc],
-                         allowed_origins=["https://" + urlsplit(resource).netloc]),
+                         allowed_hosts=[resource_url.netloc],
+                         allowed_origins=["https://" + resource_url.netloc]),
                      token_verifier=verifier,
                      auth=AuthSettings(issuer_url=https_url(issuer),
                                        resource_server_url=https_url(resource),
                                        required_scopes=[SCOPE], validate_token_resource=False))
-    resource_path = urlsplit(https_url(resource)).path.rstrip("/")
-    metadata_path = "/.well-known/oauth-protected-resource" + resource_path
+    metadata_path = "/.well-known/oauth-protected-resource" + MCP_RESOURCE_PATH
 
     @server.custom_route(metadata_path, methods=["GET"], include_in_schema=False)
     async def protected_resource_metadata(request: Request) -> JSONResponse:
@@ -263,6 +277,10 @@ def build_server(issuer, resource, verifier, *, reader=_read_with_mcp_role, budg
     return server
 
 def main():
+    _required_environment_value("NABEX_ANALYTICS_MCP_DSN")
+    _validate_subject_hmac_key(
+        _required_environment_value("NABEX_ANALYTICS_SUBJECT_HMAC_KEY").encode("utf-8")
+    )
     issuer = os.environ["NABEX_OAUTH_ISSUER"]
     resource = os.environ["NABEX_OAUTH_RESOURCE"]
     allowed_clients = {
