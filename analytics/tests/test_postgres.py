@@ -593,6 +593,13 @@ class PostgresTests(unittest.TestCase):
                 expected_entry_ids=["kie-invoice-cost", "kie-invoice-pending"],
             )
             self.assertEqual(pending["matched_count"], 2)
+            self.assertEqual(
+                pending["ambiguous_generation_refs"], ["invoice-task"]
+            )
+            self.assertEqual(
+                {issue["reason"] for issue in pending["issues"]},
+                {"multiple_invoice_lines_for_generation"},
+            )
             self.assertIsNone(pending["total_rub"])
             self.assertIsNone(pending["by_model"][0]["total_rub"])
 
