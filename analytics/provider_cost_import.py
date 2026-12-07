@@ -241,15 +241,6 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
             raise ValueError("Duplicate provider cost entry_id")
         seen_cost_ids.add(entry_id)
 
-        if generation_ref in ambiguous_generation_refs:
-            unmatched.append(entry_id)
-            issues.append({
-                "entry_id": entry_id,
-                "generation_ref": generation_ref,
-                "reason": "multiple_invoice_lines_for_generation",
-            })
-            continue
-
         job = generations.get(generation_ref)
         problem = None
         if job is None:
@@ -283,17 +274,26 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
             total_rub += amount_rub
         group = by_model.setdefault(model.strip(), {
             "model": model.strip(), "matched_count": 0,
-            "unknown_fx_count": 0, "total_rub": Decimal("0.00"),
+            "unknown_fx_count": 0, "ambiguous_count": 0,
+            "total_rub": Decimal("0.00"),
         })
         group["matched_count"] += 1
+        if generation_ref in ambiguous_generation_refs:
+            group["ambiguous_count"] += 1
+            issues.append({
+                "entry_id": entry_id,
+                "generation_ref": generation_ref,
+                "reason": "multiple_invoice_lines_for_generation",
+            })
         if amount_rub is None:
             group["unknown_fx_count"] += 1
         else:
             group["total_rub"] += amount_rub
         matched.append(entry_id)
 
+    has_ambiguous_lines = bool(ambiguous_generation_refs)
     return {
-        "is_reconciled": not unmatched and not has_unknown_fx,
+        "is_reconciled": not unmatched and not has_unknown_fx and not has_ambiguous_lines,
         "missing_sources": [],
         "cost_count": len(cost_entries),
         "matched_count": len(matched),
@@ -301,9 +301,9 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
         "unmatched_entry_ids": unmatched,
         "ambiguous_generation_refs": sorted(ambiguous_generation_refs),
         "issues": issues,
-        "total_rub": None if unmatched or has_unknown_fx else total_rub,
+        "total_rub": None if unmatched or has_unknown_fx or has_ambiguous_lines else total_rub,
         "by_model": [
-            {**row, "total_rub": None if row["unknown_fx_count"] else row["total_rub"]}
+            {**row, "total_rub": None if row["unknown_fx_count"] or row["ambiguous_count"] else row["total_rub"]}
             for row in sorted(by_model.values(), key=lambda item: item["model"].casefold())
         ],
     }
