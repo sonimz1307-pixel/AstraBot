@@ -311,16 +311,21 @@ WITH latest_status AS (
       FROM nabex_analytics.provider_generation_evidence e
       LEFT JOIN latest_status s
         ON s.provider = e.provider AND s.provider_task_id = e.provider_task_id
-      JOIN evidence_owners eo ON eo.evidence_id = e.evidence_id
-     WHERE eo.matching_ledger_rows = 1
-       AND eo.owned_ledger_rows = 1
-       AND eo.customer_keys = 1
+      LEFT JOIN evidence_owners eo ON eo.evidence_id = e.evidence_id
+), resolved_evidence AS (
+    SELECT source_recorded_at, provider, model, latest_status,
+           CASE WHEN matching_ledger_rows = 1
+                     AND owned_ledger_rows = 1
+                     AND customer_keys = 1
+                THEN customer_key END AS customer_key
+      FROM evidence
+      LEFT JOIN evidence_owners USING (evidence_id)
 )
 SELECT (source_recorded_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
        provider, model, latest_status AS status,
        count(*) AS task_count,
        count(DISTINCT customer_key) AS distinct_customers
-  FROM evidence
+  FROM resolved_evidence
  GROUP BY 1, 2, 3, 4;
 
 
