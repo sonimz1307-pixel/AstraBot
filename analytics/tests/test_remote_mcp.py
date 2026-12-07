@@ -285,8 +285,8 @@ class RemoteTests(unittest.TestCase):
             {"charge_entries": 9, "distinct_customers": 8, "priced_entries": 5, "estimated_provider_usd": 15},
             {"charge_entries": 9, "distinct_customers": 8, "priced_entries": 9, "estimated_provider_usd": None},
         ]), [
-            {"charge_entries": 9, "priced_entries": 5, "estimated_provider_usd": 15},
-            {"charge_entries": 9, "priced_entries": 9, "estimated_provider_usd": None},
+            {"charge_entries": 9, "distinct_customers": 8, "priced_entries": 5, "estimated_provider_usd": 15},
+            {"charge_entries": 9, "distinct_customers": 8, "priced_entries": 9, "estimated_provider_usd": None},
         ])
         self.assertEqual(suppress_small_cohorts("revenue", [
             {"ledger_entries": 8, "distinct_customers": 8, "recorded_rub": 100, "recorded_amount_entries": 1,
