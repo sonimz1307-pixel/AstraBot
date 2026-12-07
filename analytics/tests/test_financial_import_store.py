@@ -47,7 +47,7 @@ class FinancialImportStoreTests(unittest.TestCase):
 
     def test_changed_document_or_entry_is_a_conflict(self):
         self.conn.execute.side_effect = RuntimeError(
-            "financial import entry conflicts with stored evidence"
+            'duplicate key value violates unique constraint "financial_import_documents_source_kind_content_sha256_key"'
         )
         with self.assertRaises(FinancialImportConflictError):
             self.call_store()
