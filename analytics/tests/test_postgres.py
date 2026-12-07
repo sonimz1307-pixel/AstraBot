@@ -615,7 +615,7 @@ class PostgresTests(unittest.TestCase):
             observed = reconcile_imported_provider_costs(c, c, **selection)
             self.assertEqual(observed["matched_count"], 1)
             self.assertIsNone(observed["total_rub"])
-            with self.assertRaisesRegex(ValueError, "do not match independently verified invoice entry IDs"):
+            with self.assertRaisesRegex(ValueError, "At least one independently verified invoice entry ID is required"):
                 reconcile_imported_provider_costs(c, c, **selection, expected_entry_ids=[])
 
             confirmed = dict(**selection, expected_entry_ids=["kie-invoice-cost"])
