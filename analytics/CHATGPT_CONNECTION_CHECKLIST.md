@@ -23,7 +23,7 @@ The remote MCP prototype is on `feature/nabex-analytics` and exposes two aggrega
 - `get_clients`
 - `get_metrics`
 
-The server validates access tokens and publishes OAuth Protected Resource Metadata. It is a resource server, not an authorization server. The following are not yet provisioned: public HTTPS hosting, external OAuth authorization server/client registration, and the production PostgreSQL reader login.
+The server validates access tokens, including an explicit allowlist of OAuth client IDs, and publishes OAuth Protected Resource Metadata. It is a resource server, not an authorization server. The following are not yet provisioned: public HTTPS hosting, external OAuth authorization server/client registration, and the production PostgreSQL reader login.
 
 ## 2. External OAuth provider requirements
 
@@ -70,10 +70,11 @@ Configure these only in the dedicated service's secret/environment settings, nev
 | `NABEX_OAUTH_ISSUER` | Canonical HTTPS issuer URL, exact trailing-slash convention included |
 | `NABEX_OAUTH_RESOURCE` | Exact public MCP URL, including `/mcp` |
 | `NABEX_OAUTH_JWKS` | HTTPS JWKS URL belonging to that issuer |
+| `NABEX_OAUTH_ALLOWED_CLIENT_IDS` | Comma-separated exact client IDs approved for administrative analytics; reject all others |
 | `NABEX_ANALYTICS_MCP_DSN` | Dedicated `nabex_analytics_mcp` PostgreSQL login DSN with TLS |
 | `NABEX_ANALYTICS_SUBJECT_HMAC_KEY` | Dedicated random secret, at least 32 UTF-8 bytes; never commit or log it |
 
-Example placeholders are in `analytics/render.env.example`. Do not copy placeholder domains or credentials into production.
+Example placeholders are in `analytics/render.env.example`. The allowlist must contain only the client ID registered for the approved administrative ChatGPT connection; do not allow arbitrary clients that happen to obtain `analytics:read`. Do not copy placeholder domains or credentials into production.
 
 Never reuse `ADMIN_TOKEN`, Supabase service-role credentials, bot credentials, or an unrestricted PostgreSQL account.
 

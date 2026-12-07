@@ -17,7 +17,8 @@ class RemoteTests(unittest.TestCase):
         cls.key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
     def setUp(self):
-        self.verifier = Verifier(ISSUER, RESOURCE, ISSUER.rstrip("/") + "/jwks")
+        self.verifier = Verifier(ISSUER, RESOURCE, ISSUER.rstrip("/") + "/jwks",
+                                 allowed_client_ids={"nabex-test-client", "nabex-chatgpt-client"})
         self.verifier.keys = Mock()
         self.verifier.keys.get_signing_key_from_jwt.return_value = SimpleNamespace(key=self.key.public_key())
 
@@ -117,6 +118,15 @@ class RemoteTests(unittest.TestCase):
     def test_whitespace_only_client_identifier_is_rejected(self):
         token = self.token(client_id="   ")
         self.assertIsNone(self.verifier.decode(token))
+
+    def test_unregistered_oauth_client_is_rejected_even_with_valid_scope(self):
+        token = self.token(client_id="unapproved-third-party-client")
+        self.assertIsNone(self.verifier.decode(token))
+
+    def test_empty_oauth_client_allowlist_is_rejected_at_startup(self):
+        with self.assertRaises(ValueError):
+            Verifier(ISSUER, RESOURCE, ISSUER.rstrip("/") + "/jwks",
+                     allowed_client_ids=set())
 
     def test_empty_subject_is_rejected(self):
         token = self.token(sub="")

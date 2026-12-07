@@ -75,9 +75,14 @@ def https_url(value):
     return value
 
 class Verifier(TokenVerifier):
-    def __init__(self, issuer, resource, jwks_url):
+    def __init__(self, issuer, resource, jwks_url, allowed_client_ids):
         self.issuer = https_url(issuer)
         self.resource = https_url(resource)
+        if not isinstance(allowed_client_ids, (set, frozenset)) or not allowed_client_ids:
+            raise ValueError("At least one explicitly allowed OAuth client ID is required")
+        if any(not isinstance(client, str) or not client.strip() for client in allowed_client_ids):
+            raise ValueError("OAuth client IDs must be non-empty strings")
+        self.allowed_client_ids = frozenset(allowed_client_ids)
         self.keys = jwt.PyJWKClient(https_url(jwks_url), timeout=5)
 
     def decode(self, token):
@@ -92,7 +97,7 @@ class Verifier(TokenVerifier):
         if not isinstance(scopes, str) or SCOPE not in scopes.split():
             return None
         client = claims.get("client_id") or claims.get("azp")
-        if not isinstance(client, str) or not client.strip():
+        if not isinstance(client, str) or client not in self.allowed_client_ids:
             return None
         return VerifiedAccessToken(token=token, client_id=client,
                                    scopes=scopes.split(), expires_at=int(claims["exp"]),
@@ -232,7 +237,13 @@ def build_server(issuer, resource, verifier, *, reader=_read_with_mcp_role, budg
 def main():
     issuer = os.environ["NABEX_OAUTH_ISSUER"]
     resource = os.environ["NABEX_OAUTH_RESOURCE"]
-    verifier = Verifier(issuer, resource, os.environ["NABEX_OAUTH_JWKS"])
+    allowed_clients = {
+        item.strip()
+        for item in os.environ["NABEX_OAUTH_ALLOWED_CLIENT_IDS"].split(",")
+        if item.strip()
+    }
+    verifier = Verifier(issuer, resource, os.environ["NABEX_OAUTH_JWKS"],
+                        allowed_client_ids=allowed_clients)
     build_server(issuer, resource, verifier).run(transport="streamable-http")
 
 if __name__ == "__main__":
