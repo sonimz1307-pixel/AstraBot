@@ -151,7 +151,14 @@ COHORT_REQUIRED_COUNT_FIELDS = {
 }
 
 def suppress_small_cohorts(metric, rows):
-    """Fail closed: never return a grouped row with fewer than five events."""
+    """Fail closed unless both event volume and distinct-customer cohort meet k=5.
+
+    The current SQL views do not yet emit distinct_customers, so grouped metrics
+    remain unavailable through remote MCP until their source joins are validated.
+    """
+    def has_safe_customer_cohort(row):
+        count = row.get("distinct_customers")
+        return type(count) is int and count >= MINIMUM_COHORT_SIZE
     count_field = COHORT_COUNT_FIELDS.get(metric)
     if count_field is None:
         # New metrics must be explicitly reviewed and mapped before exposure.
@@ -168,7 +175,8 @@ def suppress_small_cohorts(metric, rows):
         return [
             row
             for cohort in cohorts.values()
-            if all(type(item.get(count_field)) is int
+            if all(has_safe_customer_cohort(item)
+                   and type(item.get(count_field)) is int
                    and item[count_field] >= MINIMUM_COHORT_SIZE
                    for item in cohort)
             for row in cohort
@@ -176,7 +184,8 @@ def suppress_small_cohorts(metric, rows):
     visible = []
     for row in rows:
         count = row.get(count_field)
-        if type(count) is not int or count < MINIMUM_COHORT_SIZE:
+        if (type(count) is not int or count < MINIMUM_COHORT_SIZE
+                or not has_safe_customer_cohort(row)):
             continue
         required_counts = COHORT_REQUIRED_COUNT_FIELDS.get(metric, {})
         safe = True
