@@ -80,8 +80,6 @@ BEGIN
         SELECT 1
           FROM nabex_analytics.query_access_budget q
          WHERE q.subject_fingerprint = p_subject_fingerprint
-           AND q.start_date IS NOT NULL
-           AND q.end_date IS NOT NULL
            AND q.requested_at >= v_now - interval '24 hours'
            AND (
                (p_metric = 'clients' AND q.metric = 'clients')
