@@ -109,6 +109,13 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
                  [_GENERATION_REFUND_REASONS.get(reason) for reason, _, _ in generations.values()]),
             )
             charge_rows = cursor.fetchall()
+            payment_rows, charge_rows, linked_owner_ids = _canonicalize_billing_owners(
+                cursor, payment_rows, charge_rows,
+            )
+            if replay_full_history and linked_owner_ids:
+                raise ValueError(
+                    "Full-history replay for linked accounts requires complete alias-ledger verification"
+                )
             paid_topups, credit_ids = _confirmed_topups(payment_rows, payment_refs)
             token_debits, debit_ids, refunds_by_id = _confirmed_debits(
                 charge_rows, generations, replay_full_history,
@@ -123,6 +130,69 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
 
     return attribute_paid_token_revenue(paid_topups=paid_topups, token_debits=token_debits,
                                         token_refunds=token_refunds, bonus_credits=bonus_credits)
+
+
+
+def _canonicalize_billing_owners(cursor, payment_rows, charge_rows):
+    """Resolve raw billing IDs using the same exact-account-first rule as billing_db.
+
+    Exact workspace account IDs take precedence. Otherwise a Telegram ID must
+    map to exactly one workspace account. Unmapped IDs retain legacy identity;
+    ambiguous Telegram links are rejected rather than arbitrarily selecting one.
+    """
+    raw_ids = set()
+    for row in payment_rows:
+        for index in (1, 7):
+            if type(row[index]) is not int or row[index] <= 0:
+                raise ValueError("Payment evidence requires positive billing owner IDs")
+            raw_ids.add(row[index])
+    for row in charge_rows:
+        if type(row[1]) is not int or row[1] <= 0:
+            raise ValueError("Generation evidence requires positive billing owner IDs")
+        raw_ids.add(row[1])
+    if not raw_ids:
+        return payment_rows, charge_rows, set()
+
+    cursor.execute(
+        """
+        SELECT id, telegram_user_id
+          FROM public.workspace_accounts
+         WHERE id = ANY(%s::bigint[])
+            OR telegram_user_id = ANY(%s::bigint[])
+        """,
+        (list(raw_ids), list(raw_ids)),
+    )
+    exact_ids = set()
+    linked = {}
+    for account_id, telegram_id in cursor.fetchall():
+        if account_id in raw_ids:
+            exact_ids.add(account_id)
+        if telegram_id in raw_ids:
+            linked.setdefault(telegram_id, set()).add(account_id)
+
+    def resolve(raw_id):
+        if raw_id in exact_ids:
+            return raw_id
+        candidates = linked.get(raw_id, set())
+        if len(candidates) > 1:
+            raise ValueError("Telegram billing owner maps to multiple workspace accounts")
+        return next(iter(candidates)) if candidates else raw_id
+
+    canonicalized_payments = [list(row) for row in payment_rows]
+    canonicalized_charges = [list(row) for row in charge_rows]
+    changed = set()
+    for row in canonicalized_payments:
+        for index in (1, 7):
+            canonical = resolve(row[index])
+            if canonical != row[index]:
+                changed.add(row[index])
+                row[index] = canonical
+    for row in canonicalized_charges:
+        canonical = resolve(row[1])
+        if canonical != row[1]:
+            changed.add(row[1])
+            row[1] = canonical
+    return canonicalized_payments, canonicalized_charges, changed
 
 
 def _indexed_bonus_evidence(credits):
