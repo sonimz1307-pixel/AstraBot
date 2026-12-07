@@ -210,3 +210,19 @@ There is one unresolved provider-level blocker: WorkOS says CIMD/DCR clients can
 OpenAI's current MCP auth requirements also require the authorization server to publish authorization-server metadata with `code_challenge_methods_supported: ["S256"]`, support an accepted CIMD/DCR/pre-registered client method and token endpoint auth method, echo `resource` through the OAuth flow, and return the exact issuer in authorization responses when advertising RFC 9207 issuer identification. The current NABEX service is only a resource server: its RFC 9728 metadata and JWT verifier do not implement these authorization-server endpoints or the login/consent flow.
 
 CI #771 and #772 are green (53/53 each), but there has been no real WorkOS tenant setup, token exchange, ChatGPT callback, staging PostgreSQL provisioning, or deployment. WorkOS remains the preferred candidate, not an approved/operational provider. The next decision gate is confirmation of the custom-scope capability and actual WorkOS role/org claim values.
+
+## Verified WorkOS/OpenAI protocol compatibility (documentation review, 2026-12-07)
+
+The current WorkOS Connect documentation confirms:
+- Authorization Code authorization accepts `code_challenge` and `code_challenge_method=S256`.
+- The WorkOS OAuth authorization-server metadata advertises `code_challenge_methods_supported: ["S256"]`, a registration endpoint, and token endpoint auth methods including `none`.
+- WorkOS returns an `iss` parameter on both successful and error authorization redirects and advertises `authorization_response_iss_parameter_supported: true` in discovery. This permits the stable ChatGPT CIMD client ID `https://chatgpt.com/oauth/client.json`, provided the live issuer/metadata are the exact same value.
+- WorkOS Resource Indicators must be configured with the exact MCP resource URL. When configured, WorkOS validates the requested `resource` and issues an `aud` claim matching it; otherwise it may ignore `resource` and use the environment client ID as audience. This exact-audience behavior must be confirmed in a test token.
+- WorkOS Connect JWT templates can add `organization_membership.roles` to user tokens as a `roles` array. The template is environment-wide, not per application.
+- Agent-profile tokens identify themselves with `sub_profile=ai_agent`.
+
+Consequently, protocol compatibility is promising and the current verifier's intended claim checks have documented counterparts. It is not yet a completed integration: no WorkOS environment, JWT template, resource indicator, custom scope, or ChatGPT authorization exchange has been configured or tested.
+
+The remaining WorkOS-specific blocker is custom scope issuance. The current Connect authorization-server metadata lists only standard OIDC scopes for dynamically registered/CIMD clients. WorkOS says additional permission scopes require support to configure environment-wide defaults. Obtain confirmation that `analytics:read` will be included in the granted user access token for the ChatGPT CIMD client. If WorkOS cannot provide this without weakening the boundary, select a different authorization server rather than removing the server-side scope check.
+
+ChatGPT's stable CIMD URL is valid only when WorkOS discovery advertises issuer identification and WorkOS returns matching `iss` on every authorization response. If this condition is not met in the actual environment, the ChatGPT UI may use a callback-specific CIMD URL instead; update the allowlist only after observing the actual callback/client ID in a controlled test.
