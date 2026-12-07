@@ -203,24 +203,26 @@ def build_server(issuer, resource, verifier, *, reader=query, budget_consumer=co
         return JSONResponse({"status": "ok"}, headers={"Cache-Control": "no-store"})
 
     @server.tool()
-    def get_clients() -> list[dict]:
+    async def get_clients() -> list[dict]:
         """Aggregate client counts; no personal identifiers."""
         access = get_access_token()
         if not isinstance(access, VerifiedAccessToken):
             raise PermissionError("Verified administrative identity required")
-        if not budget_consumer(access.subject, "clients"):
+        if not await anyio.to_thread.run_sync(budget_consumer, access.subject, "clients"):
             raise PermissionError("Analytics query budget exceeded or snapshot already requested")
-        return suppress_small_client_totals(reader("clients"))
+        rows = await anyio.to_thread.run_sync(reader, "clients")
+        return suppress_small_client_totals(rows)
     @server.tool()
-    def get_metrics(metric: str, start: str, end: str) -> list[dict]:
+    async def get_metrics(metric: str, start: str, end: str) -> list[dict]:
         """Aggregate metrics, Moscow dates, end exclusive, maximum 31 days."""
         access = get_access_token()
         if not isinstance(access, VerifiedAccessToken):
             raise PermissionError("Verified administrative identity required")
         start_date, end_date = _validated_period(start, end)
-        if not budget_consumer(access.subject, metric, start_date, end_date):
+        if not await anyio.to_thread.run_sync(budget_consumer, access.subject, metric, start_date, end_date):
             raise PermissionError("Analytics query budget exceeded or period overlaps a recent request")
-        return suppress_small_cohorts(metric, reader(metric, start, end))
+        rows = await anyio.to_thread.run_sync(reader, metric, start, end)
+        return suppress_small_cohorts(metric, rows)
     return server
 
 def main():
