@@ -64,6 +64,13 @@ COHORT_COUNT_FIELDS = {
     "revenue": "ledger_entries",
 }
 
+COHORT_REQUIRED_COUNT_FIELDS = {
+    "payment_reconciliation": {"deduplicated_recorded_rub": "priced_payment_keys"},
+    "provider_estimates": {"estimated_provider_usd": "priced_entries"},
+    "revenue": {"recorded_rub": "recorded_amount_entries",
+                 "estimated_rub": "estimated_amount_entries"},
+}
+
 def suppress_small_cohorts(metric, rows):
     """Fail closed: never return a grouped row with fewer than five events."""
     count_field = COHORT_COUNT_FIELDS.get(metric)
@@ -88,7 +95,18 @@ def suppress_small_cohorts(metric, rows):
     visible = []
     for row in rows:
         count = row.get(count_field)
-        if type(count) is int and count >= MINIMUM_COHORT_SIZE:
+        if type(count) is not int or count < MINIMUM_COHORT_SIZE:
+            continue
+        required_counts = COHORT_REQUIRED_COUNT_FIELDS.get(metric, {})
+        safe = True
+        for amount_field, supporting_count_field in required_counts.items():
+            if row.get(amount_field) is not None:
+                supporting_count = row.get(supporting_count_field)
+                if (type(supporting_count) is not int
+                        or supporting_count < MINIMUM_COHORT_SIZE):
+                    safe = False
+                    break
+        if safe:
             visible.append(row)
     return visible
 

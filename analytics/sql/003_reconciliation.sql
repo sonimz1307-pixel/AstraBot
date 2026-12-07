@@ -26,6 +26,7 @@ SELECT (created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
  count(*) FILTER (WHERE rn=1) AS unique_payment_keys,
  count(*) FILTER (WHERE rn>1) AS duplicate_rows,
  count(*) FILTER (WHERE rn=1 AND lo<>hi) AS conflicting_amount_keys,
+ count(*) FILTER (WHERE rn=1 AND amount_rows = key_rows AND lo = hi AND lo IS NOT NULL) AS priced_payment_keys,
  count(*) FILTER (WHERE rn=1 AND (amount_rows < key_rows OR lo IS NULL OR lo<>hi)) AS unresolved_amount_keys,
  sum(lo) FILTER (WHERE rn=1 AND amount_rows = key_rows AND lo=hi) AS deduplicated_recorded_rub
 FROM ranked GROUP BY 1;

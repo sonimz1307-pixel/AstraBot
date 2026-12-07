@@ -44,6 +44,8 @@ WITH rows AS (
 )
 SELECT day_msk, reason,
  count(*) AS ledger_entries,
+ count(*) FILTER (WHERE recorded_amount_rows = source_ledger_entries AND distinct_recorded_amounts = 1) AS recorded_amount_entries,
+ count(*) FILTER (WHERE recorded_amount_rows = 0 AND estimated_amount_rows = source_ledger_entries AND distinct_estimates = 1) AS estimated_amount_entries,
  sum(recorded_amount) FILTER (
    WHERE recorded_amount_rows = source_ledger_entries
      AND distinct_recorded_amounts = 1

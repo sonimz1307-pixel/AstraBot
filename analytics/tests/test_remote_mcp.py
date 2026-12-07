@@ -152,6 +152,36 @@ class RemoteTests(unittest.TestCase):
         result = suppress_small_cohorts("provider_evidence", rows)
         self.assertEqual(result, [rows[2]])
 
+    def test_financial_amounts_are_hidden_when_priced_subgroup_is_small(self):
+        from analytics.remote_mcp import suppress_small_cohorts
+        self.assertEqual(suppress_small_cohorts("provider_estimates", [
+            {"charge_entries": 9, "priced_entries": 4, "estimated_provider_usd": 12},
+            {"charge_entries": 9, "priced_entries": 5, "estimated_provider_usd": 15},
+            {"charge_entries": 9, "priced_entries": 9, "estimated_provider_usd": None},
+        ]), [
+            {"charge_entries": 9, "priced_entries": 5, "estimated_provider_usd": 15},
+            {"charge_entries": 9, "priced_entries": 9, "estimated_provider_usd": None},
+        ])
+        self.assertEqual(suppress_small_cohorts("revenue", [
+            {"ledger_entries": 8, "recorded_rub": 100, "recorded_amount_entries": 1,
+             "estimated_rub": None, "estimated_amount_entries": 0},
+            {"ledger_entries": 8, "recorded_rub": 100, "recorded_amount_entries": 5,
+             "estimated_rub": None, "estimated_amount_entries": 0},
+            {"ledger_entries": 8, "recorded_rub": None, "recorded_amount_entries": 0,
+             "estimated_rub": 50, "estimated_amount_entries": 4},
+        ]), [
+            {"ledger_entries": 8, "recorded_rub": 100, "recorded_amount_entries": 5,
+             "estimated_rub": None, "estimated_amount_entries": 0},
+        ])
+
+    def test_reconciliation_suppresses_small_priced_subgroup(self):
+        from analytics.remote_mcp import suppress_small_cohorts
+        rows = [
+            {"unique_payment_keys":8,"priced_payment_keys":2,"deduplicated_recorded_rub":200},
+            {"unique_payment_keys":8,"priced_payment_keys":5,"deduplicated_recorded_rub":500},
+        ]
+        self.assertEqual(suppress_small_cohorts("payment_reconciliation", rows), [rows[1]])
+
     def test_all_metric_suppression_fields_match_sql_views(self):
         from analytics.remote_mcp import COHORT_COUNT_FIELDS
         expected = {
