@@ -122,6 +122,46 @@ class RemoteTests(unittest.TestCase):
             self.assertFalse(called.json()["result"].get("isError",False))
             reader.assert_called_once_with("clients")
 
+    def test_small_metric_cohort_is_suppressed(self):
+        reader = Mock(return_value=[
+            {"model": "rare", "charge_events": 4, "tokens_charged": 80},
+            {"model": "common", "charge_events": 5, "tokens_charged": 100},
+        ])
+        server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader)
+        headers = {"Accept":"application/json, text/event-stream",
+                   "Authorization":"Bearer "+self.token(),
+                   "MCP-Protocol-Version":"2025-03-26"}
+        with TestClient(server.streamable_http_app(), base_url="https://analytics.example.test") as client:
+            client.post("/mcp", json={"jsonrpc":"2.0","id":1,"method":"initialize",
+                "params":{"protocolVersion":"2025-03-26","capabilities":{},
+                          "clientInfo":{"name":"test","version":"1"}}}, headers=headers)
+            response = client.post("/mcp", json={"jsonrpc":"2.0","id":2,"method":"tools/call",
+                "params":{"name":"get_metrics","arguments":{"metric":"paid_generations",
+                    "start":"2026-01-01","end":"2026-01-02"}}}, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            result = response.json()["result"]["structuredContent"]
+            self.assertEqual(result, {"result":[{"model":"common","charge_events":5,"tokens_charged":100}]})
+
+    def test_missing_or_non_integer_cohort_count_is_suppressed(self):
+        reader = Mock(return_value=[
+            {"model":"unknown-count"},
+            {"model":"invalid-count","charge_events":"9"},
+            {"model":"boolean-count","charge_events":True},
+        ])
+        server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader)
+        headers = {"Accept":"application/json, text/event-stream",
+                   "Authorization":"Bearer "+self.token(),
+                   "MCP-Protocol-Version":"2025-03-26"}
+        with TestClient(server.streamable_http_app(), base_url="https://analytics.example.test") as client:
+            client.post("/mcp", json={"jsonrpc":"2.0","id":1,"method":"initialize",
+                "params":{"protocolVersion":"2025-03-26","capabilities":{},
+                          "clientInfo":{"name":"test","version":"1"}}}, headers=headers)
+            response = client.post("/mcp", json={"jsonrpc":"2.0","id":2,"method":"tools/call",
+                "params":{"name":"get_metrics","arguments":{"metric":"paid_generations",
+                    "start":"2026-01-01","end":"2026-01-02"}}}, headers=headers)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["result"]["structuredContent"], {"result":[]})
+
     def test_wrong_scope_is_rejected_before_reader_access(self):
         reader = Mock(return_value=[{"unique_clients": 3}])
         server = build_server(ISSUER, RESOURCE, self.verifier, reader=reader)

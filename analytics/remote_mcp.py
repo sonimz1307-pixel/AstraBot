@@ -50,6 +50,32 @@ class Verifier(TokenVerifier):
         except Exception:
             return None
 
+MINIMUM_COHORT_SIZE = 5
+
+COHORT_COUNT_FIELDS = {
+    "payments": "ledger_entries",
+    "free_usage": "completed_free_events",
+    "payment_reconciliation": "unique_payment_keys",
+    "token_refunds": "refund_entries",
+    "provider_estimates": "charge_entries",
+    "paid_generations": "charge_events",
+    "provider_evidence": "task_count",
+    "cash_refunds": "succeeded_refund_count",
+    "revenue": "ledger_entries",
+}
+
+def suppress_small_cohorts(metric, rows):
+    """Fail closed: never return a grouped row with fewer than five events."""
+    count_field = COHORT_COUNT_FIELDS.get(metric)
+    if count_field is None:
+        return rows
+    visible = []
+    for row in rows:
+        count = row.get(count_field)
+        if type(count) is int and count >= MINIMUM_COHORT_SIZE:
+            visible.append(row)
+    return visible
+
 def build_server(issuer, resource, verifier, *, reader=query):
     server = FastMCP("NABEX Analytics", stateless_http=True, json_response=True,
                      host="0.0.0.0",
@@ -86,7 +112,7 @@ def build_server(issuer, resource, verifier, *, reader=query):
     @server.tool()
     def get_metrics(metric: str, start: str, end: str) -> list[dict]:
         """Aggregate metrics, Moscow dates, end exclusive, maximum 31 days."""
-        return reader(metric, start, end)
+        return suppress_small_cohorts(metric, reader(metric, start, end))
     return server
 
 def main():
