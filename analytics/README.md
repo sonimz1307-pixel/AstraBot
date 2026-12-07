@@ -466,7 +466,7 @@ Migration `011_customer_cohort_views.sql` appends `distinct_customers` to the da
 
 - Paid-generation, token-credit, token-refund, provider-estimate, revenue and payment-reconciliation views use the resolved billing-ledger identity.
 - Free-usage cohorts use explicit `telegram_user_id` and/or `workspace_account_id`. `user_id` alone is not treated as a canonical identity because its meaning is not sufficiently constrained.
-- Provider-task evidence is included in grouped task counts only when its immutable charge reference and reason resolve to exactly one ledger debit and one customer.
+- Provider-task evidence contributes to aggregate task volume; its distinct-customer count includes only tasks whose immutable charge reference and reason resolve to exactly one ledger debit and one customer. Unresolved evidence never contributes to the k-anonymity count.
 - Cash refunds resolve through the original `yookassa_payment_intents.user_id`; unmatched identities do not contribute to the distinct-customer count.
 - Ambiguous account mappings do not contribute to `distinct_customers`. The MCP sanitizer still requires both the metric's event threshold and at least five distinct customers before returning a grouped row.
 
