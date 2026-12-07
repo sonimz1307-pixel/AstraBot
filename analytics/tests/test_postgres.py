@@ -1018,6 +1018,42 @@ class PostgresTests(unittest.TestCase):
         # contributes to the cohort; the multiply-linked Telegram ID is excluded.
         self.assertEqual(row, (2, 1))
 
+    def test_provider_evidence_cohort_requires_an_unambiguous_token_debit(self):
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                SELECT id, '2026-07-05 10:00Z'::timestamptz, delta_tokens,
+                       'seedance25_video', '{}', ref_id, owner_id
+                  FROM (VALUES
+                      (16011, -1, 'provider-cohort-debit', 810101),
+                      (16012,  1, 'provider-cohort-credit', 810102),
+                      (16013,  0, 'provider-cohort-zero', 810103),
+                      (16014, -1, 'provider-cohort-ambiguous', 810104),
+                      (16015,  1, 'provider-cohort-ambiguous', 810104)
+                  ) AS fixture(id, delta_tokens, ref_id, owner_id)
+            """)
+            c.execute("""
+                INSERT INTO nabex_analytics.provider_generation_evidence
+                    (provider, model, provider_task_id, internal_job_id,
+                     charge_ref, charge_reason, source_recorded_at)
+                SELECT 'kie', 'Seedance 2.5', 'task-' || ref_id, 'job-' || ref_id,
+                       ref_id, 'seedance25_video', '2026-07-05 10:00Z'::timestamptz
+                  FROM (VALUES ('provider-cohort-debit'), ('provider-cohort-credit'),
+                               ('provider-cohort-zero'), ('provider-cohort-ambiguous'))
+                       AS fixture(ref_id)
+            """)
+            row = c.execute("""
+                SELECT task_count, distinct_customers
+                  FROM nabex_analytics.daily_provider_evidence
+                 WHERE day_msk = DATE '2026-07-05'
+                   AND provider = 'kie' AND model = 'Seedance 2.5'
+                   AND status = 'unknown'
+            """).fetchone()
+            c.rollback()
+
+        self.assertEqual(row, (4, 1))
+
     def _insert_provider_evidence(self, *, provider="kie", task_id=None,
                                   charge_ref=None, reason="seedance25_video"):
         suffix = self._testMethodName

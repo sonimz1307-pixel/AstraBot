@@ -398,7 +398,7 @@ WITH latest_status AS (
       LEFT JOIN public.bot_balance_ledger l
         ON l.reason = e.charge_reason
        AND (l.ref_id::text = e.charge_ref OR l.meta->>'ref_tag' = e.charge_ref)
-      LEFT JOIN owners o ON o.id = l.id
+      LEFT JOIN owners o ON o.id = l.id AND l.delta_tokens < 0
      GROUP BY e.evidence_id
 ), evidence AS (
     SELECT e.evidence_id, e.source_recorded_at, e.provider, e.model,
