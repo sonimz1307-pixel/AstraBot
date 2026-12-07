@@ -130,22 +130,22 @@ Important limitations and required follow-up:
 - CI includes PostgreSQL integration tests for concurrent calls, cross-metric overlap rejection, client snapshot repetition, daily limits, and role permissions in disposable infrastructure. Staging provisioning and runtime verification remain outstanding.
 - The budget is a conservative anti-differencing control, not formal differential privacy or a proof against all inference attacks. Review related dimensions, totals, and complementary-disclosure paths.
 
-## 6A. Query differencing and repeated-report privacy — production blocker
+## 6A. Query differencing and repeated-report privacy — implemented control; staging proof required
 
-The current MCP accepts date ranges of 1–31 days and returns daily aggregates. A per-row minimum cohort threshold does not prevent an authorized caller from comparing overlapping windows (for example, a 7-day report and a 6-day report) and subtracting the results. Repeated queries can also combine dimensions or financial subtotals to infer suppressed values.
+The MCP accepts date ranges of 1–31 days and returns daily aggregates. A per-row minimum cohort threshold alone does not prevent an authorized caller from comparing overlapping windows or combining related totals.
 
-This attack is not yet prevented by the current implementation or CI suite. Do not treat the five-event threshold as full anonymization and do not enable production access until a query-level privacy control is implemented and tested.
+A persistent PostgreSQL query-budget control is now implemented in migration 009 and wired into both remote MCP tools. It HMAC-pseudonymizes the verified OAuth subject, serializes concurrent requests per subject, rejects overlapping date ranges across date-based metrics for 24 hours, permits a client snapshot only once per 24 hours, caps accepted requests at 20 per rolling 24 hours, and prunes records older than 30 days. The tool handler fails closed if the budget function or database is unavailable; a denied budget check prevents the analytics reader from running.
 
-Required controls to design and verify:
+Automated tests cover overlapping periods, cross-metric overlap, concurrent calls, snapshot repetition, rolling limits, and denial before data access. This is a conservative anti-differencing control, not formal differential privacy or a proof against every inference attack.
 
-- Prefer fixed, non-overlapping reporting periods and coarser date buckets where operationally acceptable.
-- Prevent arbitrary overlapping filters and dimension combinations that enable subtraction.
-- Apply a per-authorized-subject query budget or privacy budget, with persistent server-side state and auditable denials; do not rely on process-local memory for a multi-instance deployment.
-- Consider complementary suppression across related metrics and totals, not only within one result.
-- Add adversarial tests for overlapping windows, adjacent periods, repeated calls, and cross-metric subtraction.
-- Ensure all instances share the same query-budget state and that resets/expiry cannot be abused to bypass it.
+Remaining staging proof:
+- Apply migration 009 only to a disposable/staging analytics database after role-owner review.
+- Provision the dedicated MCP login and grant only EXECUTE on the budget function plus SELECT on individually approved aggregate views.
+- Run the PostgreSQL integration and privilege-audit scripts using the actual staging roles.
+- Verify all service instances share the same persistent budget table and that backups, retention, and reset procedures cannot be abused to bypass it.
+- Review complementary suppression and cross-metric relationships before enabling any additional dimensions or metrics.
 
-Until those controls exist, report this as an unresolved privacy risk. CI passing does not prove resistance to repeated-query inference.
+Do not enable production access until the staging proof is complete. CI passing validates repository tests; it does not prove the real database grants or eliminate all inference risk.
 
 ## 7. Pre-connection verification
 
