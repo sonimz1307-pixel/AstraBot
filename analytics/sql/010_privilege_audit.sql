@@ -51,6 +51,26 @@ findings AS (
      WHERE c.oid IS NULL OR r.rolsuper OR r.rolbypassrls OR r.rolcanlogin
 
     UNION ALL
+    SELECT 'VIEW_OWNER_OWNS_SOURCE_TABLE',
+           format('View owner %I also owns source relation %I.%I',owner.rolname,src.nspname,src.relname)
+      FROM expected_views e
+      JOIN pg_namespace vn ON vn.nspname=e.schema_name
+      JOIN pg_class v ON v.relnamespace=vn.oid AND v.relname=e.view_name AND v.relkind='v'
+      JOIN pg_roles owner ON owner.oid=v.relowner
+      JOIN pg_class src ON src.relowner=v.relowner AND src.relkind IN ('r','p')
+      JOIN pg_namespace sn ON sn.oid=src.relnamespace
+     WHERE sn.nspname='public'
+
+    UNION ALL
+    SELECT 'PUBLIC_CAN_READ_AGGREGATE_VIEW',
+           format('PUBLIC has %s on %I.%I',a.privilege_type,e.schema_name,e.view_name)
+      FROM expected_views e
+      JOIN pg_namespace n ON n.nspname=e.schema_name
+      JOIN pg_class c ON c.relnamespace=n.oid AND c.relname=e.view_name AND c.relkind='v'
+      CROSS JOIN LATERAL aclexplode(coalesce(c.relacl, acldefault('r',c.relowner))) a
+     WHERE a.grantee=0 AND a.privilege_type IN ('SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER')
+
+    UNION ALL
     SELECT 'MCP_HAS_RAW_TABLE_PRIVILEGE',
            format('MCP role has %s on %I.%I',p.privilege_type,p.table_schema,p.table_name)
       FROM information_schema.role_table_grants p
@@ -61,7 +81,9 @@ findings AS (
     SELECT 'MCP_HAS_SCHEMA_CREATE',
            format('MCP role has CREATE on schema %I',n.nspname)
       FROM pg_namespace n
-     WHERE has_schema_privilege('nabex_analytics_mcp',n.oid,'CREATE')
+     WHERE has_schema_privilege(
+               (SELECT oid FROM pg_roles WHERE rolname='nabex_analytics_mcp'),
+               n.oid,'CREATE')
        AND n.nspname IN ('public','nabex_analytics')
 
     UNION ALL
