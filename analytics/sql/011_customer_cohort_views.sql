@@ -264,9 +264,9 @@ SELECT (coalesce(r.provider_created_at, r.first_seen_at) AT TIME ZONE 'Europe/Mo
  WHERE r.status = 'succeeded' AND r.currency = 'RUB'
  GROUP BY 1, 2;
 
--- Provider evidence is linked to exactly one ledger debit by immutable charge
--- reference and reason. Unmatched/ambiguous evidence is excluded from grouped
--- task counts; identifiers remain hidden from the aggregate view.
+-- Provider evidence is linked to a ledger debit by immutable charge reference
+-- and reason. Unmatched/ambiguous evidence remains in aggregate task volume but
+-- contributes no distinct-customer count, so the remote MCP cohort gate fails closed.
 CREATE OR REPLACE VIEW nabex_analytics.daily_provider_evidence AS
 WITH latest_status AS (
     SELECT DISTINCT ON (provider, provider_task_id)
@@ -374,8 +374,7 @@ WITH owner_candidates AS (
                    m->>'amount_rub',m->>'rub',m->>'amount',
                    m->'metadata'->>'amount_rub',m->'metadata'->>'rub',m->'metadata'->>'amount'
                  ]) WITH ORDINALITY AS a(val,n)
-                WHERE CASE WHEN val ~ '^[0-9]{1,18}(\\.[0-9]{1,8})?
-
+                WHERE CASE WHEN val ~ '^[0-9]{1,18}(\.[0-9]{1,8})?$' THEN val::numeric > 0 ELSE false END
                            THEN val::numeric > 0 ELSE false END
                 ORDER BY n LIMIT 1) AS actual
       FROM rows
@@ -457,8 +456,7 @@ WITH owner_candidates AS (
                 l.meta::jsonb->'metadata'->>'rub',
                 l.meta::jsonb->'metadata'->>'amount'
               ]) WITH ORDINALITY AS a(val,n)
-             WHERE CASE WHEN val ~ '^[0-9]{1,18}(\\.[0-9]{1,8})?
-
+             WHERE CASE WHEN val ~ '^[0-9]{1,18}(\.[0-9]{1,8})?$' THEN val::numeric > 0 ELSE false END
                         THEN val::numeric > 0 ELSE false END
              ORDER BY n LIMIT 1) AS amount
       FROM public.bot_balance_ledger l
