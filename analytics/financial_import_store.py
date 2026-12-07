@@ -17,6 +17,7 @@ _CONFLICTS = (
     "financial import document content conflicts with stored evidence",
     "financial import entry conflicts with stored evidence",
     "financial import document content already imported under another reference",
+    'duplicate key value violates unique constraint "financial_import_documents_source_kind_content_sha256_key"',
 )
 
 
