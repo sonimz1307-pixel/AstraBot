@@ -225,10 +225,31 @@ def reconcile_payment_fees(fee_entries, payment_entries):
         group = grouped.setdefault(payment_id, {
             "payment_id": payment_id, "shop_account": payment["shop_account"],
             "currency": payment["currency"], "fee_ids": [], "fee_count": 0,
+            "fee_amount": Decimal("0"), "fee_amount_rub": Decimal("0.00"),
+            "fx_complete": True, "missing_fx_fee_ids": [],
         })
         group["fee_ids"].append(fee_id)
         group["fee_count"] += 1
+        amount = _amount(fee.get("amount"))
+        if fee.get("currency") != payment["currency"]:
+            # Currency mismatch is already recorded above; never aggregate it.
+            group["fx_complete"] = False
+        else:
+            group["fee_amount"] += amount
+        if fee.get("amount_rub") is None or fee.get("fx_status") != "converted":
+            group["fx_complete"] = False
+            group["missing_fx_fee_ids"].append(fee_id)
+        else:
+            converted = convert_to_rub(
+                amount=fee.get("amount"), currency=fee.get("currency"),
+                rate_to_rub=fee.get("rate_to_rub"), rate_date=fee.get("rate_date"),
+                rate_source=fee.get("rate_source"),
+            )
+            group["fee_amount_rub"] += converted["amount_rub"]
 
+    for group in grouped.values():
+        if not group["fx_complete"]:
+            group["fee_amount_rub"] = None
     return {
         "payment_count": len(payments),
         "fee_count": len(fee_entries),
