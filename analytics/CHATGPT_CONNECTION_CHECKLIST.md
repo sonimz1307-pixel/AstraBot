@@ -14,7 +14,7 @@ Approved scope: ChatGPT is an administrative analytics assistant for NABEX only.
 - Keep the OAuth audience/resource and scope restricted to the dedicated NABEX administrative analytics MCP service. The scope `analytics:read` must not be reused for customer-facing APIs.
 - Enforce aggregation and field minimization in the server/database query layer, not merely in prompt instructions.
 
-If an aggregate could reveal an individual customer (for example, a very small cohort), suppress or coarsen it before returning results. The remote MCP response layer now applies a fail-closed minimum cohort size of five to grouped metric rows: rows with missing, non-integer, boolean, or fewer-than-five count fields are omitted. The client-total snapshot hides each sub-count below five (or with an invalid count type) before returning it; larger overall totals remain available. For monetary sub-totals, suppression also checks the count of records contributing to each non-null amount (for example, priced provider estimates and recorded/estimated revenue), not just the broader event count. Provider task evidence is stricter: if any status bucket within a day/provider/model cohort has fewer than five tasks, the entire cohort is suppressed to prevent complementary disclosure across statuses. Review every metric/tool output for re-identification risk before enabling production access. **Production blocker remains:** the response-layer suppression and tests cover known count and amount contributors, but the SQL views have not yet been comprehensively audited for every count, subtotal, and complementary-disclosure path. CI does not prove resistance to all inference attacks. Complete a metric-by-metric SQL output inventory and test before production access.
+If an aggregate could reveal an individual customer (for example, a very small cohort), suppress or coarsen it before returning results. The remote MCP response layer now applies a fail-closed minimum cohort size of five to grouped metric rows: rows with missing, non-integer, boolean, or fewer-than-five count fields are omitted. The client-total snapshot returns only the overall unique-client count when it is a valid integer of at least five; component counts are omitted entirely to prevent complementary disclosure. For monetary sub-totals, suppression also checks the count of records contributing to each non-null amount (for example, priced provider estimates and recorded/estimated revenue), not just the broader event count. Provider task evidence is stricter: if any status bucket within a day/provider/model cohort has fewer than five tasks, the entire cohort is suppressed to prevent complementary disclosure across statuses. Review every metric/tool output for re-identification risk before enabling production access. **Production blocker remains:** the response-layer suppression and tests cover known count and amount contributors, but the SQL views have not yet been comprehensively audited for every count, subtotal, and complementary-disclosure path. CI does not prove resistance to all inference attacks. Complete a metric-by-metric SQL output inventory and test before production access.
 
 ## 1. Current implementation boundary
 
@@ -103,7 +103,7 @@ The deployment preparation in `analytics/DEPLOYMENT.md` describes a separate Pyt
 
 ## 6B. Current CI follow-up
 
-The client snapshot null-count suppression fix is present in commit `6f3c33c`. The earlier failing CI run was triggered by its parent revision and therefore does not validate that fix. A fresh workflow run against the current branch head is required before marking the client snapshot tests green.
+The client snapshot response was tightened to return only the overall unique-client count. CI runs on commits `caf4976` and `8869f7d` exposed a regression in the PostgreSQL query-budget test: the SQL predicate excluded rows with NULL dates before checking the client snapshot rule. This was corrected in commit `f611f62` by moving the date-null checks inside the date-range branch. A fresh workflow run against `f611f62` is in progress; do not mark the fix green until it completes.
 
 ## 6D. MCP query-budget enforcement integration
 
@@ -117,15 +117,15 @@ This wiring is not operational until migration 009 is manually applied to a dedi
 
 A staging-only SQL migration is prepared at `analytics/sql/009_query_access_budget.sql`, with offline migration safety tests at `analytics/tests/test_query_access_budget_migration.py`.
 
-The migration records a 32-byte subject fingerprint, metric, and half-open date interval; serializes concurrent requests per fingerprint with a transaction advisory lock; rejects overlapping date ranges for the same metric within 24 hours; permits a client snapshot only once per 24 hours; caps a subject at 20 accepted requests per rolling 24 hours; and prunes records older than 30 days.
+The migration records a 32-byte subject fingerprint, metric, and half-open date interval; serializes concurrent requests per fingerprint with a transaction advisory lock; rejects overlapping date ranges across all date-based metrics within 24 hours; permits a client snapshot only once per 24 hours; caps a subject at 20 accepted requests per rolling 24 hours; and prunes records older than 30 days.
 
 Important limitations and required follow-up:
 
 - This migration is not applied to any database.
-- The MCP request handler is not yet wired to call the function. Before integration, obtain the verified OAuth subject from the MCP request context and HMAC-SHA256 it with a dedicated secret. Never trust a subject supplied in tool arguments.
-- Provision a dedicated application role and grant EXECUTE only after DBA review.
-- The budget is a conservative anti-differencing control, not formal differential privacy or a proof against all inference attacks. Review related metrics, separate dimensions, and totals.
-- Add PostgreSQL integration tests for concurrent calls, overlap rejection, daily limits, expiry/retention, and role permissions before production consideration.
+- The MCP request handler is wired to obtain the verified OAuth subject from SDK auth context and HMAC-SHA256 it with the dedicated secret; it does not accept identity in tool arguments.
+- Provision the dedicated application role and grant EXECUTE only after DBA review in an isolated staging database.
+- CI includes PostgreSQL integration tests for concurrent calls, cross-metric overlap rejection, client snapshot repetition, daily limits, and role permissions in disposable infrastructure. Staging provisioning and runtime verification remain outstanding.
+- The budget is a conservative anti-differencing control, not formal differential privacy or a proof against all inference attacks. Review related dimensions, totals, and complementary-disclosure paths.
 
 ## 6A. Query differencing and repeated-report privacy — production blocker
 
