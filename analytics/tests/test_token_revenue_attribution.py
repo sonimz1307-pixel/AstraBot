@@ -154,6 +154,64 @@ class TokenRevenueAttributionTests(unittest.TestCase):
                     attribute_paid_token_revenue(paid_topups=[], token_debits=[debit, following_debit],
                                                  token_refunds=refunds)
 
+    def test_reporting_period_keeps_opening_fifo_lots_and_uses_half_open_moscow_window(self):
+        from analytics.token_revenue_attribution import attribute_paid_token_revenue_for_period
+        start = datetime(2026, 12, 1, 0, 0, tzinfo=timezone(timedelta(hours=3)))
+        end = datetime(2027, 1, 1, 0, 0, tzinfo=timezone(timedelta(hours=3)))
+        result = attribute_paid_token_revenue_for_period(
+            paid_topups=[{"user_id": 1, "payment_id": "november-topup", "tokens": 10,
+                          "amount_rub": "100", "credited_at": datetime(2026, 11, 20, tzinfo=timezone.utc)}],
+            token_debits=[
+                {"user_id": 1, "charge_id": "at-start", "tokens": 4, "model": "Seedance",
+                 "charged_at": start},
+                {"user_id": 1, "charge_id": "at-end", "tokens": 2, "model": "Kling",
+                 "charged_at": end},
+            ],
+            # A later refund must not rewrite the already closed December period.
+            token_refunds=[{"user_id": 1, "charge_id": "at-start", "tokens": 4,
+                            "refunded_at": end + timedelta(days=2)}],
+            start_at=start, end_at=end, full_history_verified=True,
+        )
+        self.assertTrue(result["period_complete"])
+        self.assertEqual(result["period_revenue_rub"], Decimal("40"))
+        self.assertEqual([row["model"] for row in result["models"]], ["Seedance"])
+        self.assertEqual(result["models"][0]["attributed_revenue_rub"], Decimal("40"))
+        self.assertEqual(result["reporting_timezone"], "Europe/Moscow")
+        self.assertEqual(result["period_start"], "2026-12-01T00:00:00+03:00")
+        self.assertEqual(result["period_end_exclusive"], "2027-01-01T00:00:00+03:00")
+
+    def test_refund_inside_period_reverses_debit_but_missing_history_blocks_total(self):
+        from analytics.token_revenue_attribution import attribute_paid_token_revenue_for_period
+        start, end = self.t0, self.t2
+        events = dict(
+            paid_topups=[{"user_id": 1, "payment_id": "p1", "tokens": 10,
+                          "amount_rub": "100", "credited_at": self.t0}],
+            token_debits=[{"user_id": 1, "charge_id": "c1", "tokens": 5,
+                           "model": "Kling", "charged_at": self.t1}],
+            token_refunds=[{"user_id": 1, "charge_id": "c1", "tokens": 5,
+                            "refunded_at": self.t2 - timedelta(hours=1)}],
+            start_at=start, end_at=end,
+        )
+        verified = attribute_paid_token_revenue_for_period(**events, full_history_verified=True)
+        self.assertTrue(verified["period_complete"])
+        self.assertEqual(verified["period_revenue_rub"], Decimal("0"))
+        unverified = attribute_paid_token_revenue_for_period(**events, full_history_verified=False)
+        self.assertFalse(unverified["period_complete"])
+        self.assertIsNone(unverified["period_revenue_rub"])
+
+    def test_reporting_period_rejects_naive_or_reversed_boundaries(self):
+        from analytics.token_revenue_attribution import attribute_paid_token_revenue_for_period
+        common = dict(paid_topups=[], token_debits=[], full_history_verified=True)
+        with self.assertRaisesRegex(ValueError, "timezone-aware"):
+            attribute_paid_token_revenue_for_period(
+                **common, start_at=datetime(2026, 12, 1),
+                end_at=self.t1,
+            )
+        with self.assertRaisesRegex(ValueError, "precede"):
+            attribute_paid_token_revenue_for_period(
+                **common, start_at=self.t1, end_at=self.t0,
+            )
+
     def test_paid_and_bonus_credits_with_same_owner_and_time_need_source_order(self):
         payment = {"user_id": 1, "payment_id": "p1", "tokens": 2, "amount_rub": "12",
                    "credited_at": self.t0}
