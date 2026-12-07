@@ -231,3 +231,10 @@ ChatGPT's stable CIMD URL is valid only when WorkOS discovery advertises issuer 
 ## Metric-level privacy gate — fail-closed behavior
 
 The remote MCP response sanitizer now returns no rows for any metric that has not been explicitly added to `COHORT_COUNT_FIELDS`. An automated parity test requires every metric exposed by `analytics.mcp_server.METRICS` to have a cohort suppression rule. This prevents a future metric from silently bypassing the minimum cohort threshold when the metric allowlist is expanded. Existing amount-bearing metrics also retain per-amount supporting-count checks where applicable. This is a defense-in-depth control, not a proof against all inference attacks; before production, review the exact output columns and grouping dimensions for each SQL view, including small-cohort and complementary-disclosure paths.
+
+
+## Important privacy limitation: event threshold is not a distinct-customer cohort
+
+The current `suppress_small_cohorts` implementation checks event/count columns such as `ledger_entries`, `charge_events`, and `task_count`. A threshold of five therefore means five records/events, not five distinct customers. Multiple events may belong to one customer. The `client_totals` snapshot separately suppresses component counts and returns only the overall total, but that does not convert other event aggregates into k-anonymous customer cohorts.
+
+Do not describe the current threshold as customer-level anonymization or claim that all small customer groups are protected. Before production access, inspect the actual source schema and approved grouping dimensions, establish a privacy-safe distinct-customer counting strategy for each exposed metric (without returning customer IDs), and add adversarial PostgreSQL tests where one customer generates five or more events. If reliable distinct-customer counts cannot be obtained without exposing identifiers or changing source data, keep the affected metric disabled or report it only at a coarser period/model level after privacy review. Query-overlap budgets remain a separate defense against repeated-query differencing; they do not solve the event-vs-customer distinction.
