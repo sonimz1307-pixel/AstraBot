@@ -231,7 +231,11 @@ def reconcile_payment_fees(fee_entries, payment_entries):
         group["fee_ids"].append(fee_id)
         group["fee_count"] += 1
         amount = _amount(fee.get("amount"))
-        if fee.get("currency") != payment["currency"]:
+        normalized_currency = (
+            fee.get("currency").strip().upper()
+            if isinstance(fee.get("currency"), str) else None
+        )
+        if normalized_currency != payment["currency"]:
             # Currency mismatch is already recorded above; never aggregate it.
             group["fx_complete"] = False
         else:
@@ -250,6 +254,8 @@ def reconcile_payment_fees(fee_entries, payment_entries):
     for group in grouped.values():
         if not group["fx_complete"]:
             group["fee_amount_rub"] = None
+    references_reconciled = not orphan_fee_ids and not mismatches
+    fx_complete = all(group["fx_complete"] for group in grouped.values())
     return {
         "payment_count": len(payments),
         "fee_count": len(fee_entries),
@@ -258,5 +264,7 @@ def reconcile_payment_fees(fee_entries, payment_entries):
         "orphan_fee_ids": orphan_fee_ids,
         "mismatches": mismatches,
         "by_payment": sorted(grouped.values(), key=lambda row: row["payment_id"]),
-        "is_reconciled": not orphan_fee_ids and not mismatches,
+        "is_reconciled": references_reconciled,
+        "is_financially_complete": references_reconciled and fx_complete,
+        "fx_complete": fx_complete,
     }
