@@ -146,6 +146,34 @@ class PaymentFeeImportTests(unittest.TestCase):
         self.assertIsNone(payment["fee_amount_rub"])
         self.assertEqual(payment["missing_fx_fee_ids"], ["fee-001"])
 
+    def test_missing_payment_fee_rows_block_financial_completeness(self):
+        from analytics.payment_fee_import import reconcile_payment_fees
+        payments = [{"payment_id": "pay-001", "shop_account": "main", "currency": "RUB"},
+                    {"payment_id": "pay-002", "shop_account": "main", "currency": "RUB"}]
+        fees = parse_payment_fee_csv(
+            HEADER + ",rate_to_rub,rate_date,rate_source\n"
+            + ROW + ",1,2026-12-05,statement"
+        )
+        for rows, missing in ((fees, ["pay-002"]), ([], ["pay-001", "pay-002"])):
+            with self.subTest(missing=missing):
+                result = reconcile_payment_fees(rows, payments)
+                self.assertTrue(result["is_reconciled"])
+                self.assertFalse(result["is_financially_complete"])
+                self.assertEqual(result["missing_payment_ids"], missing)
+
+    def test_explicit_zero_fee_is_valid_evidence(self):
+        from analytics.payment_fee_import import reconcile_payment_fees
+        fees = parse_payment_fee_csv(
+            HEADER + ",rate_to_rub,rate_date,rate_source\n"
+            + ROW.replace(",0.35,", ",0,") + ",1,2026-12-05,statement"
+        )
+        result = reconcile_payment_fees(
+            fees, [{"payment_id": "pay-001", "shop_account": "main", "currency": "RUB"}]
+        )
+        self.assertTrue(result["is_financially_complete"])
+        self.assertEqual(result["missing_payment_ids"], [])
+        self.assertEqual(result["by_payment"][0]["fee_amount_rub"], Decimal("0.00"))
+
     def test_verified_empty_export_is_zero(self):
         summary = summarize_payment_fees([])
         self.assertEqual(summary["total_rub"], Decimal("0.00"))
