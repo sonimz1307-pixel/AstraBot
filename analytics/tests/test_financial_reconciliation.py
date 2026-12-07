@@ -92,6 +92,14 @@ class FinancialReconciliationTests(unittest.TestCase):
         self.assertIsNone(result["provider_costs"])
         self.assertIsNone(result["cash_surplus_after_tax"])
 
+    def test_empty_provider_invoice_mapping_is_not_verified_zero_cost(self):
+        result = self.run_statement(
+            provider_invoices={},
+            verified_scope_ref="scope:december-2026",
+        )
+        self.assertIsNone(result["provider_costs"])
+        self.assertIsNone(result["cash_surplus_after_tax"])
+
     def test_duplicate_expense_and_tax_evidence_is_rejected(self):
         duplicate = {
             "source_document": "shared.csv",
