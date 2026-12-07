@@ -102,7 +102,7 @@ REVOKE ALL ON FUNCTION nabex_analytics.consume_query_budget(bytea, text, date, d
 
 -- The MCP role must exist before applying this migration. It receives SELECT
 -- only on aggregate views, never on underlying financial or customer tables.
-DO $
+DO $mcp_grants$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nabex_analytics_mcp') THEN
         GRANT USAGE ON SCHEMA nabex_analytics TO nabex_analytics_mcp;
@@ -125,7 +125,7 @@ BEGIN
         RAISE EXCEPTION 'Create dedicated nabex_analytics_mcp role before applying migration';
     END IF;
 END;
-$;
+$mcp_grants$;
 
 -- HMAC-SHA256 the verified OAuth subject with a dedicated secret. Never store
 -- the raw OAuth subject or token.

@@ -43,7 +43,9 @@ class QueryAccessBudgetMigrationTests(unittest.TestCase):
     def test_public_cannot_read_or_execute_budget_objects(self):
         self.assertIn("REVOKE ALL ON nabex_analytics.query_access_budget FROM PUBLIC", self.sql)
         self.assertIn("REVOKE ALL ON FUNCTION nabex_analytics.consume_query_budget(bytea, text, date, date)", self.sql)
-        self.assertIn("DBA must grant EXECUTE only to the dedicated MCP application role", self.sql)
+        self.assertIn("GRANT EXECUTE ON FUNCTION", self.sql)
+        self.assertIn("TO nabex_analytics_mcp", self.sql)
+        self.assertIn("GRANT SELECT ON", self.sql)
 
     def test_function_is_security_definer_with_fixed_search_path(self):
         self.assertRegex(self.sql, r"SECURITY DEFINER\s+SET search_path = pg_catalog, nabex_analytics")
