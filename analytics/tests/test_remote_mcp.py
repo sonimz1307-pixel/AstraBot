@@ -233,6 +233,16 @@ class RemoteTests(unittest.TestCase):
             "linked_telegram_ids": "6",
         }]), [{}])
 
+    def test_unmapped_metric_fails_closed(self):
+        from analytics.remote_mcp import suppress_small_cohorts
+        sensitive_rows = [{"model": "new_metric", "count": 100, "customer_ids": ["x"]}]
+        self.assertEqual(suppress_small_cohorts("future_metric", sensitive_rows), [])
+
+    def test_all_financial_metrics_have_cohort_suppression_rules(self):
+        from analytics.mcp_server import METRICS
+        from analytics.remote_mcp import COHORT_COUNT_FIELDS
+        self.assertEqual(set(METRICS), set(COHORT_COUNT_FIELDS))
+
     def test_small_metric_cohort_is_suppressed(self):
         reader = Mock(return_value=[
             {"model": "rare", "charge_events": 4, "tokens_charged": 80},

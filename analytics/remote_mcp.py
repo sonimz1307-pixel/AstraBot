@@ -154,7 +154,9 @@ def suppress_small_cohorts(metric, rows):
     """Fail closed: never return a grouped row with fewer than five events."""
     count_field = COHORT_COUNT_FIELDS.get(metric)
     if count_field is None:
-        return rows
+        # New metrics must be explicitly reviewed and mapped before exposure.
+        # Unknown metrics fail closed instead of bypassing small-cohort controls.
+        return []
     # Provider evidence is additionally grouped by status. Suppress the whole
     # day/provider/model cohort if any status bucket is small, avoiding
     # disclosure by subtracting a visible status count from the cohort total.

@@ -226,3 +226,8 @@ Consequently, protocol compatibility is promising and the current verifier's int
 The remaining WorkOS-specific blocker is custom scope issuance. The current Connect authorization-server metadata lists only standard OIDC scopes for dynamically registered/CIMD clients. WorkOS says additional permission scopes require support to configure environment-wide defaults. Obtain confirmation that `analytics:read` will be included in the granted user access token for the ChatGPT CIMD client. If WorkOS cannot provide this without weakening the boundary, select a different authorization server rather than removing the server-side scope check.
 
 ChatGPT's stable CIMD URL is valid only when WorkOS discovery advertises issuer identification and WorkOS returns matching `iss` on every authorization response. If this condition is not met in the actual environment, the ChatGPT UI may use a callback-specific CIMD URL instead; update the allowlist only after observing the actual callback/client ID in a controlled test.
+
+
+## Metric-level privacy gate — fail-closed behavior
+
+The remote MCP response sanitizer now returns no rows for any metric that has not been explicitly added to `COHORT_COUNT_FIELDS`. An automated parity test requires every metric exposed by `analytics.mcp_server.METRICS` to have a cohort suppression rule. This prevents a future metric from silently bypassing the minimum cohort threshold when the metric allowlist is expanded. Existing amount-bearing metrics also retain per-amount supporting-count checks where applicable. This is a defense-in-depth control, not a proof against all inference attacks; before production, review the exact output columns and grouping dimensions for each SQL view, including small-cohort and complementary-disclosure paths.
