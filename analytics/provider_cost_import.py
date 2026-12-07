@@ -205,6 +205,19 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
             raise ValueError("Duplicate charge ref_id in charge evidence")
         charges[ref_id] = {"reason": reason.strip(), "delta_tokens": delta}
 
+    # Multiple invoice lines tied to one generation are ambiguous until
+    # independently classified as separate billable components. Never sum them
+    # automatically: doing so could double-count a duplicated provider charge.
+    generation_line_counts = {}
+    for cost in cost_entries:
+        if isinstance(cost, dict):
+            ref = cost.get("generation_ref")
+            if isinstance(ref, str) and ref.strip():
+                generation_line_counts[ref.strip()] = generation_line_counts.get(ref.strip(), 0) + 1
+    ambiguous_generation_refs = {
+        ref for ref, count in generation_line_counts.items() if count > 1
+    }
+
     seen_cost_ids = set()
     unmatched, issues, matched = [], [], []
     by_model = {}
@@ -226,6 +239,15 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
         if entry_id in seen_cost_ids:
             raise ValueError("Duplicate provider cost entry_id")
         seen_cost_ids.add(entry_id)
+
+        if generation_ref in ambiguous_generation_refs:
+            unmatched.append(entry_id)
+            issues.append({
+                "entry_id": entry_id,
+                "generation_ref": generation_ref,
+                "reason": "multiple_invoice_lines_for_generation",
+            })
+            continue
 
         job = generations.get(generation_ref)
         problem = None
@@ -276,6 +298,7 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
         "matched_count": len(matched),
         "matched_entry_ids": matched,
         "unmatched_entry_ids": unmatched,
+        "ambiguous_generation_refs": sorted(ambiguous_generation_refs),
         "issues": issues,
         "total_rub": None if unmatched or has_unknown_fx else total_rub,
         "by_model": [
