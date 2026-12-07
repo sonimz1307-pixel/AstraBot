@@ -96,8 +96,24 @@ SELECT finding, detail FROM findings ORDER BY finding, detail;
 
 -- Expected view access for MCP. Review this separately; missing grants are also
 -- blockers, but are not privilege escalations.
+WITH expected_views(schema_name, view_name) AS (
+    VALUES
+      ('nabex_analytics','client_totals'),
+      ('nabex_analytics','daily_payment_ledger'),
+      ('nabex_analytics','daily_free_usage'),
+      ('nabex_analytics','daily_revenue'),
+      ('nabex_analytics','daily_paid_generations'),
+      ('nabex_analytics','daily_payment_reconciliation'),
+      ('nabex_analytics','daily_token_refunds'),
+      ('nabex_analytics','daily_provider_estimates'),
+      ('nabex_analytics','daily_cash_refunds'),
+      ('nabex_analytics','daily_provider_evidence')
+)
 SELECT e.schema_name, e.view_name,
-       has_table_privilege('nabex_analytics_mcp',
-           format('%I.%I',e.schema_name,e.view_name),'SELECT') AS mcp_can_select
+       CASE WHEN r.oid IS NULL THEN false
+            ELSE has_table_privilege(r.oid,
+                 format('%I.%I',e.schema_name,e.view_name),'SELECT')
+       END AS mcp_can_select
   FROM expected_views e
+  LEFT JOIN pg_roles r ON r.rolname='nabex_analytics_mcp'
  ORDER BY e.view_name;
