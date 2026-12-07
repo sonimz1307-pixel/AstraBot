@@ -8,25 +8,42 @@ BEGIN;
 -- Daily positive token credits.
 CREATE OR REPLACE VIEW nabex_analytics.daily_payment_ledger AS
 WITH owner_candidates AS (
+    -- Exact workspace account ID wins, matching billing_db.py. Only when no
+    -- exact account exists may a unique Telegram link resolve the owner.
+    -- Multiple linked workspace accounts are deliberately ambiguous.
     SELECT l.id,
            CASE
-             WHEN wa.id = l.telegram_user_id THEN
-               CASE WHEN wa.telegram_user_id > 0
-                    THEN 'tg:' || wa.telegram_user_id::text
-                    ELSE 'site:' || wa.id::text END
-             WHEN wa.telegram_user_id = l.telegram_user_id
-               THEN 'tg:' || wa.telegram_user_id::text
-             ELSE 'billing:' || l.telegram_user_id::text
+             WHEN exact_account.id IS NOT NULL THEN
+               CASE WHEN exact_account.telegram_user_id > 0
+                    THEN 'tg:' || exact_account.telegram_user_id::text
+                    ELSE 'site:' || exact_account.id::text END
+             WHEN linked.account_count = 1 AND linked.telegram_user_id > 0
+               THEN 'tg:' || linked.telegram_user_id::text
+             WHEN linked.account_count = 1
+               THEN 'site:' || linked.account_id::text
+             WHEN linked.account_count = 0
+               THEN 'billing:' || l.telegram_user_id::text
+             ELSE NULL
            END AS customer_key
       FROM public.bot_balance_ledger l
-      LEFT JOIN public.workspace_accounts wa
-        ON wa.id = l.telegram_user_id OR wa.telegram_user_id = l.telegram_user_id
+      LEFT JOIN LATERAL (
+          SELECT wa.id, wa.telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.id = l.telegram_user_id
+      ) exact_account ON true
+      LEFT JOIN LATERAL (
+          SELECT count(*) AS account_count, min(wa.id) AS account_id,
+                 min(wa.telegram_user_id) AS telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.telegram_user_id = l.telegram_user_id
+      ) linked ON exact_account.id IS NULL
      WHERE l.telegram_user_id > 0
 ), owners AS (
     SELECT id, min(customer_key) AS customer_key
       FROM owner_candidates
      GROUP BY id
     HAVING count(DISTINCT customer_key) = 1
+       AND count(customer_key) = count(*)
 )
 SELECT (l.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
        l.reason,
@@ -73,25 +90,42 @@ SELECT (f.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
 -- Paid generations.
 CREATE OR REPLACE VIEW nabex_analytics.daily_paid_generations AS
 WITH owner_candidates AS (
+    -- Exact workspace account ID wins, matching billing_db.py. Only when no
+    -- exact account exists may a unique Telegram link resolve the owner.
+    -- Multiple linked workspace accounts are deliberately ambiguous.
     SELECT l.id,
            CASE
-             WHEN wa.id = l.telegram_user_id THEN
-               CASE WHEN wa.telegram_user_id > 0
-                    THEN 'tg:' || wa.telegram_user_id::text
-                    ELSE 'site:' || wa.id::text END
-             WHEN wa.telegram_user_id = l.telegram_user_id
-               THEN 'tg:' || wa.telegram_user_id::text
-             ELSE 'billing:' || l.telegram_user_id::text
+             WHEN exact_account.id IS NOT NULL THEN
+               CASE WHEN exact_account.telegram_user_id > 0
+                    THEN 'tg:' || exact_account.telegram_user_id::text
+                    ELSE 'site:' || exact_account.id::text END
+             WHEN linked.account_count = 1 AND linked.telegram_user_id > 0
+               THEN 'tg:' || linked.telegram_user_id::text
+             WHEN linked.account_count = 1
+               THEN 'site:' || linked.account_id::text
+             WHEN linked.account_count = 0
+               THEN 'billing:' || l.telegram_user_id::text
+             ELSE NULL
            END AS customer_key
       FROM public.bot_balance_ledger l
-      LEFT JOIN public.workspace_accounts wa
-        ON wa.id = l.telegram_user_id OR wa.telegram_user_id = l.telegram_user_id
+      LEFT JOIN LATERAL (
+          SELECT wa.id, wa.telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.id = l.telegram_user_id
+      ) exact_account ON true
+      LEFT JOIN LATERAL (
+          SELECT count(*) AS account_count, min(wa.id) AS account_id,
+                 min(wa.telegram_user_id) AS telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.telegram_user_id = l.telegram_user_id
+      ) linked ON exact_account.id IS NULL
      WHERE l.telegram_user_id > 0
 ), owners AS (
     SELECT id, min(customer_key) AS customer_key
       FROM owner_candidates
      GROUP BY id
     HAVING count(DISTINCT customer_key) = 1
+       AND count(customer_key) = count(*)
 ), charges AS (
     SELECT l.id,
            (l.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
@@ -137,25 +171,42 @@ SELECT day_msk, model, count(*) AS charge_events, sum(tokens) AS tokens_charged,
 -- Provider-cost estimates remain estimates; only customer cohort metadata is added.
 CREATE OR REPLACE VIEW nabex_analytics.daily_provider_estimates AS
 WITH owner_candidates AS (
+    -- Exact workspace account ID wins, matching billing_db.py. Only when no
+    -- exact account exists may a unique Telegram link resolve the owner.
+    -- Multiple linked workspace accounts are deliberately ambiguous.
     SELECT l.id,
            CASE
-             WHEN wa.id = l.telegram_user_id THEN
-               CASE WHEN wa.telegram_user_id > 0
-                    THEN 'tg:' || wa.telegram_user_id::text
-                    ELSE 'site:' || wa.id::text END
-             WHEN wa.telegram_user_id = l.telegram_user_id
-               THEN 'tg:' || wa.telegram_user_id::text
-             ELSE 'billing:' || l.telegram_user_id::text
+             WHEN exact_account.id IS NOT NULL THEN
+               CASE WHEN exact_account.telegram_user_id > 0
+                    THEN 'tg:' || exact_account.telegram_user_id::text
+                    ELSE 'site:' || exact_account.id::text END
+             WHEN linked.account_count = 1 AND linked.telegram_user_id > 0
+               THEN 'tg:' || linked.telegram_user_id::text
+             WHEN linked.account_count = 1
+               THEN 'site:' || linked.account_id::text
+             WHEN linked.account_count = 0
+               THEN 'billing:' || l.telegram_user_id::text
+             ELSE NULL
            END AS customer_key
       FROM public.bot_balance_ledger l
-      LEFT JOIN public.workspace_accounts wa
-        ON wa.id = l.telegram_user_id OR wa.telegram_user_id = l.telegram_user_id
+      LEFT JOIN LATERAL (
+          SELECT wa.id, wa.telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.id = l.telegram_user_id
+      ) exact_account ON true
+      LEFT JOIN LATERAL (
+          SELECT count(*) AS account_count, min(wa.id) AS account_id,
+                 min(wa.telegram_user_id) AS telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.telegram_user_id = l.telegram_user_id
+      ) linked ON exact_account.id IS NULL
      WHERE l.telegram_user_id > 0
 ), owners AS (
     SELECT id, min(customer_key) AS customer_key
       FROM owner_candidates
      GROUP BY id
     HAVING count(DISTINCT customer_key) = 1
+       AND count(customer_key) = count(*)
 ), charges AS (
     SELECT l.id, (l.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
            lower(trim(l.reason) || ' ' || coalesce(nullif(l.meta::jsonb->>'ai',''),
@@ -202,25 +253,42 @@ SELECT day_msk, model, count(*) AS charge_entries,
 -- Token refunds are distinct from cash refunds.
 CREATE OR REPLACE VIEW nabex_analytics.daily_token_refunds AS
 WITH owner_candidates AS (
+    -- Exact workspace account ID wins, matching billing_db.py. Only when no
+    -- exact account exists may a unique Telegram link resolve the owner.
+    -- Multiple linked workspace accounts are deliberately ambiguous.
     SELECT l.id,
            CASE
-             WHEN wa.id = l.telegram_user_id THEN
-               CASE WHEN wa.telegram_user_id > 0
-                    THEN 'tg:' || wa.telegram_user_id::text
-                    ELSE 'site:' || wa.id::text END
-             WHEN wa.telegram_user_id = l.telegram_user_id
-               THEN 'tg:' || wa.telegram_user_id::text
-             ELSE 'billing:' || l.telegram_user_id::text
+             WHEN exact_account.id IS NOT NULL THEN
+               CASE WHEN exact_account.telegram_user_id > 0
+                    THEN 'tg:' || exact_account.telegram_user_id::text
+                    ELSE 'site:' || exact_account.id::text END
+             WHEN linked.account_count = 1 AND linked.telegram_user_id > 0
+               THEN 'tg:' || linked.telegram_user_id::text
+             WHEN linked.account_count = 1
+               THEN 'site:' || linked.account_id::text
+             WHEN linked.account_count = 0
+               THEN 'billing:' || l.telegram_user_id::text
+             ELSE NULL
            END AS customer_key
       FROM public.bot_balance_ledger l
-      LEFT JOIN public.workspace_accounts wa
-        ON wa.id = l.telegram_user_id OR wa.telegram_user_id = l.telegram_user_id
+      LEFT JOIN LATERAL (
+          SELECT wa.id, wa.telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.id = l.telegram_user_id
+      ) exact_account ON true
+      LEFT JOIN LATERAL (
+          SELECT count(*) AS account_count, min(wa.id) AS account_id,
+                 min(wa.telegram_user_id) AS telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.telegram_user_id = l.telegram_user_id
+      ) linked ON exact_account.id IS NULL
      WHERE l.telegram_user_id > 0
 ), owners AS (
     SELECT id, min(customer_key) AS customer_key
       FROM owner_candidates
      GROUP BY id
     HAVING count(DISTINCT customer_key) = 1
+       AND count(customer_key) = count(*)
 )
 SELECT (l.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
        count(*) AS refund_entries, sum(l.delta_tokens) AS refunded_tokens,
@@ -237,23 +305,37 @@ CREATE OR REPLACE VIEW nabex_analytics.daily_cash_refunds AS
 WITH payment_owner_candidates AS (
     SELECT p.payment_id,
            CASE
-             WHEN wa.id = p.user_id THEN
-               CASE WHEN wa.telegram_user_id > 0
-                    THEN 'tg:' || wa.telegram_user_id::text
-                    ELSE 'site:' || wa.id::text END
-             WHEN wa.telegram_user_id = p.user_id
-               THEN 'tg:' || wa.telegram_user_id::text
-             ELSE 'billing:' || p.user_id::text
+             WHEN exact_account.id IS NOT NULL THEN
+               CASE WHEN exact_account.telegram_user_id > 0
+                    THEN 'tg:' || exact_account.telegram_user_id::text
+                    ELSE 'site:' || exact_account.id::text END
+             WHEN linked.account_count = 1 AND linked.telegram_user_id > 0
+               THEN 'tg:' || linked.telegram_user_id::text
+             WHEN linked.account_count = 1
+               THEN 'site:' || linked.account_id::text
+             WHEN linked.account_count = 0
+               THEN 'billing:' || p.user_id::text
+             ELSE NULL
            END AS customer_key
       FROM public.yookassa_payment_intents p
-      LEFT JOIN public.workspace_accounts wa
-        ON wa.id = p.user_id OR wa.telegram_user_id = p.user_id
+      LEFT JOIN LATERAL (
+          SELECT wa.id, wa.telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.id = p.user_id
+      ) exact_account ON true
+      LEFT JOIN LATERAL (
+          SELECT count(*) AS account_count, min(wa.id) AS account_id,
+                 min(wa.telegram_user_id) AS telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.telegram_user_id = p.user_id
+      ) linked ON exact_account.id IS NULL
      WHERE p.user_id > 0
 ), payment_owners AS (
     SELECT payment_id, min(customer_key) AS customer_key
       FROM payment_owner_candidates
      GROUP BY payment_id
     HAVING count(DISTINCT customer_key) = 1
+       AND count(customer_key) = count(*)
 )
 SELECT (coalesce(r.provider_created_at, r.first_seen_at) AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
        r.shop_account, count(*) AS succeeded_refund_count,
@@ -333,25 +415,42 @@ SELECT (source_recorded_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
 -- resolves to one unambiguous canonical billing customer.
 CREATE OR REPLACE VIEW nabex_analytics.daily_revenue AS
 WITH owner_candidates AS (
+    -- Exact workspace account ID wins, matching billing_db.py. Only when no
+    -- exact account exists may a unique Telegram link resolve the owner.
+    -- Multiple linked workspace accounts are deliberately ambiguous.
     SELECT l.id,
            CASE
-             WHEN wa.id = l.telegram_user_id THEN
-               CASE WHEN wa.telegram_user_id > 0
-                    THEN 'tg:' || wa.telegram_user_id::text
-                    ELSE 'site:' || wa.id::text END
-             WHEN wa.telegram_user_id = l.telegram_user_id
-               THEN 'tg:' || wa.telegram_user_id::text
-             ELSE 'billing:' || l.telegram_user_id::text
+             WHEN exact_account.id IS NOT NULL THEN
+               CASE WHEN exact_account.telegram_user_id > 0
+                    THEN 'tg:' || exact_account.telegram_user_id::text
+                    ELSE 'site:' || exact_account.id::text END
+             WHEN linked.account_count = 1 AND linked.telegram_user_id > 0
+               THEN 'tg:' || linked.telegram_user_id::text
+             WHEN linked.account_count = 1
+               THEN 'site:' || linked.account_id::text
+             WHEN linked.account_count = 0
+               THEN 'billing:' || l.telegram_user_id::text
+             ELSE NULL
            END AS customer_key
       FROM public.bot_balance_ledger l
-      LEFT JOIN public.workspace_accounts wa
-        ON wa.id = l.telegram_user_id OR wa.telegram_user_id = l.telegram_user_id
+      LEFT JOIN LATERAL (
+          SELECT wa.id, wa.telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.id = l.telegram_user_id
+      ) exact_account ON true
+      LEFT JOIN LATERAL (
+          SELECT count(*) AS account_count, min(wa.id) AS account_id,
+                 min(wa.telegram_user_id) AS telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.telegram_user_id = l.telegram_user_id
+      ) linked ON exact_account.id IS NULL
      WHERE l.telegram_user_id > 0
 ), owners AS (
     SELECT id, min(customer_key) AS customer_key
       FROM owner_candidates
      GROUP BY id
     HAVING count(DISTINCT customer_key) = 1
+       AND count(customer_key) = count(*)
 ), rows AS (
     SELECT l.id, (l.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
            l.reason, l.delta_tokens, l.meta::jsonb AS m, o.customer_key,
@@ -418,25 +517,42 @@ SELECT day_msk, reason, count(*) AS ledger_entries,
 -- ownership is not counted toward the distinct-customer cohort.
 CREATE OR REPLACE VIEW nabex_analytics.daily_payment_reconciliation AS
 WITH owner_candidates AS (
+    -- Exact workspace account ID wins, matching billing_db.py. Only when no
+    -- exact account exists may a unique Telegram link resolve the owner.
+    -- Multiple linked workspace accounts are deliberately ambiguous.
     SELECT l.id,
            CASE
-             WHEN wa.id = l.telegram_user_id THEN
-               CASE WHEN wa.telegram_user_id > 0
-                    THEN 'tg:' || wa.telegram_user_id::text
-                    ELSE 'site:' || wa.id::text END
-             WHEN wa.telegram_user_id = l.telegram_user_id
-               THEN 'tg:' || wa.telegram_user_id::text
-             ELSE 'billing:' || l.telegram_user_id::text
+             WHEN exact_account.id IS NOT NULL THEN
+               CASE WHEN exact_account.telegram_user_id > 0
+                    THEN 'tg:' || exact_account.telegram_user_id::text
+                    ELSE 'site:' || exact_account.id::text END
+             WHEN linked.account_count = 1 AND linked.telegram_user_id > 0
+               THEN 'tg:' || linked.telegram_user_id::text
+             WHEN linked.account_count = 1
+               THEN 'site:' || linked.account_id::text
+             WHEN linked.account_count = 0
+               THEN 'billing:' || l.telegram_user_id::text
+             ELSE NULL
            END AS customer_key
       FROM public.bot_balance_ledger l
-      LEFT JOIN public.workspace_accounts wa
-        ON wa.id = l.telegram_user_id OR wa.telegram_user_id = l.telegram_user_id
+      LEFT JOIN LATERAL (
+          SELECT wa.id, wa.telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.id = l.telegram_user_id
+      ) exact_account ON true
+      LEFT JOIN LATERAL (
+          SELECT count(*) AS account_count, min(wa.id) AS account_id,
+                 min(wa.telegram_user_id) AS telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.telegram_user_id = l.telegram_user_id
+      ) linked ON exact_account.id IS NULL
      WHERE l.telegram_user_id > 0
 ), owners AS (
     SELECT id, min(customer_key) AS customer_key
       FROM owner_candidates
      GROUP BY id
     HAVING count(DISTINCT customer_key) = 1
+       AND count(customer_key) = count(*)
 ), p AS (
     SELECT l.id, l.created_at, o.customer_key,
            CASE
