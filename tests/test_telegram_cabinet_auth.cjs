@@ -64,20 +64,22 @@ function makeContext(tg) {
   }
 
   // Authenticated launches must still reach the real checkout function bodies,
-  // with the same signed header on discovery and creation and the new shop ID.
+  // with the same signed header on discovery and creation and the T-Bank ID.
   const launches = [
     [account, 'createTopupPayment', 'async function createSubscriptionPayment', [5, null]],
     [account, 'createSubscriptionPayment', 'async function ', ['pulse', null, 'buyer@example.invalid']],
     [topup, 'createTopup', 'async function handleBuy', [5, 'buyer@example.invalid']],
   ];
   for (const [html, name, next, args] of launches) {
-    for (const provider of ['new', 'legacy', 'tbank']) {
+    for (const ids of [['tbank'], ['legacy', 'new', 'tbank']]) {
       const { context, events } = makeContext({ initData: 'signed-session', platform: 'android' });
       context.window.location = { href: 'https://app.example.invalid/webapp/account?uid=42#tgWebAppData=private-data' };
       context.query = new URLSearchParams('uid=42');
       context.topupEmailInput = { value: 'buyer@example.invalid' };
       context.state = { customerEmail: 'buyer@example.invalid' };
       context.setTopupLoading = () => {};
+      context.setTimeout = () => {};
+      context.checkPendingPayment = () => {};
       context.showToast = () => {};
       context.openUrl = url => events.links.push(url);
       context.accountUrl = () => 'https://app.example.invalid/webapp/account?uid=42';
@@ -85,8 +87,8 @@ function makeContext(tg) {
       context.fetch = async (url, options) => {
         events.requests.push({ url, options });
         return { ok: true, status: 200, json: async () => url.endsWith('/methods')
-          ? { ok: true, methods: [{ id: provider }], default: provider }
-          : { ok: true, payment_id: 'offline-payment', confirmation_url: 'https://checkout.example.invalid/paid' } };
+          ? { ok: true, methods: ids.map(id => ({ id })), default: ids[0] }
+          : { ok: true, payment_id: 'tb-offline', method: 'tbank', confirmation_url: 'https://checkout.example.invalid/paid' } };
       };
       vm.runInNewContext(scriptFunction(html, name, next), context);
       await context[name](...args);
@@ -95,7 +97,7 @@ function makeContext(tg) {
       assert.equal(events.requests.length, 2);
       for (const request of events.requests) assert.equal(request.options.headers['X-Telegram-Init-Data'], 'signed-session');
       const payload = JSON.parse(events.requests[1].options.body);
-      assert.equal(payload.payment_account, provider);
+      assert.equal(payload.payment_account, 'tbank');
       assert.equal(payload.return_url, 'https://app.example.invalid/webapp/account?uid=42');
       checks++;
     }
@@ -114,8 +116,8 @@ function makeContext(tg) {
                              topup.indexOf('    document.addEventListener("click", async', topup.indexOf('    async function handleBuy(')));
     vm.runInNewContext(body, context);
     await context.handleBuy(5);
-    assert.deepEqual(events.links, ['https://checkout.invalid/' + provider]);
-    assert.equal(context.localStorage.outstanding, provider + '-order');
+    assert.deepEqual(events.links, provider === 'tbank' ? ['https://checkout.invalid/tbank'] : []);
+    assert.equal(context.localStorage.outstanding, provider === 'tbank' ? 'tbank-order' : undefined);
     checks++;
   }
 

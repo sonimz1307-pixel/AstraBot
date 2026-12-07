@@ -484,8 +484,7 @@ from switchx_service import SwitchXClient, SwitchXError
 from topaz_image_replicate import TopazImageParams, run_topaz_image_upscale
 from topaz_pricing import get_photo_preset_settings, get_photo_preset_tokens
 from app.services import tbank_payments
-from yookassa_flow import create_yookassa_payment
-from app.services.checkout_options import checkout_options, log_checkout_configuration
+from app.services.checkout_options import checkout_options, log_checkout_configuration, select_checkout_account
 from fastapi.responses import JSONResponse
 from yookassa_recovery import reconcile_yookassa_payment
 from app.services.partner_program import apply_topup_event
@@ -5012,9 +5011,8 @@ async def workspace_topup_create(payload: WorkspaceTopupCreatePayload, user: Dic
         raise HTTPException(status_code=400, detail="Для оплаты картой или СБП сначала добавь email в профиле аккаунта.")
 
     try:
-        selected = payload.payment_account or checkout_options(uid, authenticated=uid > 0)["default"]
-        create = tbank_payments.create_payment if selected == "tbank" else create_yookassa_payment
-        payment_id, confirmation_url = await create(
+        selected = select_checkout_account(payload.payment_account, uid, authenticated=True)
+        payment_id, confirmation_url = await tbank_payments.create_payment(
             payment_account=selected,
             authenticated_user=True,
             amount_rub=int(pack["rub"]),
@@ -5129,9 +5127,8 @@ async def workspace_subscription_create(payload: WorkspaceSubscriptionCreatePayl
         raise HTTPException(status_code=400, detail="Тариф настроен некорректно.")
 
     try:
-        selected = payload.payment_account or checkout_options(uid, authenticated=uid > 0)["default"]
-        create = tbank_payments.create_payment if selected == "tbank" else create_yookassa_payment
-        payment_id, confirmation_url = await create(
+        selected = select_checkout_account(payload.payment_account, uid, authenticated=True)
+        payment_id, confirmation_url = await tbank_payments.create_payment(
             payment_account=selected,
             authenticated_user=True,
             amount_rub=price_rub,

@@ -1,4 +1,4 @@
-"""Regression: reply-keyboard -> inline launch -> signed new-shop checkout.
+"""Regression: reply-keyboard -> inline launch -> signed T-Bank checkout.
 
 All Telegram, database and payment calls are local stubs. No money is charged.
 """
@@ -72,7 +72,7 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
             msg['web_app_data'] = {'data': json.dumps(data)}
         return msg
 
-    def request(self, raw, *, selected='new'):
+    def request(self, raw, *, selected=None):
         return types.SimpleNamespace(headers={'X-Telegram-Init-Data': raw}, query_params={'uid': '777'},
             json=AsyncMock(return_value={'uid': 777, 'tokens': 5, 'plan_code': 'pulse',
                 'payment_account': selected, 'email': 'buyer@example.invalid'}))
@@ -118,15 +118,25 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
         self.create.assert_not_awaited()
         self.save_email.assert_not_called()
 
-    async def test_fresh_inline_session_can_buy_tokens_and_subscription_after_legacy_is_off(self):
+    async def test_signed_cabinet_defaults_to_bank_and_rejects_all_stale_selections(self):
+        bank = self.scope['tbank_payments']
         for route in ['tg_topup_create', 'tg_subscription_create']:
-            with self.subTest(route=route):
+            result = await self.scope[route](self.request(signed_data()))
+            self.assertTrue(result['ok'], result)
+            fields = bank.create_payment.await_args.kwargs
+            self.assertEqual((fields['payment_account'], fields['user_id']), ('tbank', 42))
+            bank.create_payment.reset_mock()
+            self.save_email.reset_mock()
+            for stale in ['legacy', 'new']:
+                result = await self.scope[route](self.request(signed_data(), selected=stale))
+                self.assertFalse(result['ok'])
+            with patch.object(bank, 'checkout_available', return_value=False):
                 result = await self.scope[route](self.request(signed_data()))
-                self.assertTrue(result['ok'], result)
-                args = self.create.call_args.kwargs
-                self.assertEqual(args['payment_account'], 'new')
-                self.assertEqual(args['user_id'], 42)  # ignores spoofed uid=777
-                self.assertTrue(args['authenticated_user'])
+                self.assertFalse(result['ok'])
+                self.assertIn('недоступна', result['message'])
+            self.save_email.assert_not_called()
+            bank.create_payment.assert_not_awaited()
+        self.create.assert_not_awaited()
 
     async def test_expired_forged_and_other_bot_sessions_still_fail_closed(self):
         for raw in [signed_data(age=90000), signed_data().replace('offline-session', 'forged'),

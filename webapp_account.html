@@ -2237,7 +2237,7 @@
     }
 
   </style>
-  <script src="/static/nabex-payments.js?v=tg-tbank-20261206"></script>
+  <script src="/static/nabex-payments.js?v=accd2e34cba3"></script>
   <script src="/static/nabex-tg-payment-status.js?v=1"></script>
   <script src="/static/nabex-telegram-auth.js?v=20261006-r3"></script>
 </head>
@@ -2760,7 +2760,6 @@
 
     function closeSheet(sheet) {
       if (!sheet) return;
-      if (sheet === topupOverlay) state.emailPayment = null;
       sheet.classList.remove("show");
       sheet.setAttribute("aria-hidden", "true");
       if (
@@ -3086,12 +3085,10 @@
 
       setTopupLoading(button, true);
       try {
-        const paymentAccount = (state.emailPayment?.tokens === Number(tokens) ? state.emailPayment.account : null) ?? await window.NabexPayments.choose(() => fetch("/api/tg/payment/methods", {
+        const paymentAccount = await window.NabexPayments.choose(() => fetch("/api/tg/payment/methods", {
           headers: { "X-Telegram-Init-Data": tg && tg.initData ? tg.initData : "" }
         }));
-        state.emailPayment = null;
-        if (paymentAccount === null) return;
-        payload.payment_account = paymentAccount || null;
+        payload.payment_account = paymentAccount;
         const response = await fetch("/api/tg/topup/create", {
           method: "POST",
           headers: {
@@ -3103,7 +3100,6 @@
         const data = await response.json().catch(() => ({}));
 
         if (data.need_email) {
-          state.emailPayment = { tokens: Number(tokens), account: paymentAccount };
           if (topupEmailBox) topupEmailBox.classList.add("show");
           if (topupEmailInput) {
             topupEmailInput.focus();
@@ -3121,7 +3117,7 @@
           return;
         }
 
-        if (data.confirmation_url) {
+        if (data.method === "tbank" && data.confirmation_url) {
           try {
             if (data.payment_id) localStorage.setItem(YOOKASSA_PENDING_PAYMENT_KEY, String(data.payment_id));
           } catch (e) {}
@@ -3130,31 +3126,23 @@
             try { tg.HapticFeedback.impactOccurred("light"); } catch (e) {}
           }
           openUrl(data.confirmation_url);
-          if (data.method === "tbank") setTimeout(checkPendingPayment, 3000);
+          setTimeout(checkPendingPayment, 3000);
           return;
         }
 
-        if (data.sent_to_bot) {
-          closeSheet(topupOverlay);
-          showToast("Инвойс отправлен в бот");
-          if (tg && typeof tg.showAlert === "function") {
-            tg.showAlert(data.message || "Инвойс Telegram Stars отправлен в чат с ботом.");
-          }
-          return;
-        }
-
-        showToast("Оплата создана");
+        showToast("Не удалось получить ссылку на оплату через Т-Банк.");
       } catch (error) {
-        showToast("Ошибка создания оплаты");
+        const message = error.message || "Ошибка создания оплаты. Попробуйте ещё раз.";
+        showToast(message);
         if (tg && typeof tg.showAlert === "function") {
-          tg.showAlert("Ошибка создания оплаты. Проверьте интернет и попробуйте ещё раз.");
+          tg.showAlert(message);
         }
       } finally {
         setTopupLoading(button, false);
       }
     }
 
-    async function createSubscriptionPayment(planCode, button, emailOverride, selectedAccount) {
+    async function createSubscriptionPayment(planCode, button, emailOverride) {
       if (!window.NabexTelegramAuth.ensureSession(tg)) return;
       const emailValue = String(emailOverride || (topupEmailInput ? topupEmailInput.value || "" : "")).trim().toLowerCase();
       const uid = query.get("uid") || query.get("tg_user_id") || query.get("user_id") || "";
@@ -3167,11 +3155,10 @@
 
       setTopupLoading(button, true);
       try {
-        const paymentAccount = selectedAccount ?? await window.NabexPayments.choose(() => fetch("/api/tg/payment/methods", {
+        const paymentAccount = await window.NabexPayments.choose(() => fetch("/api/tg/payment/methods", {
           headers: { "X-Telegram-Init-Data": tg && tg.initData ? tg.initData : "" }
         }));
-        if (paymentAccount === null) return;
-        payload.payment_account = paymentAccount || null;
+        payload.payment_account = paymentAccount;
         const response = await fetch("/api/tg/subscription/create", {
           method: "POST",
           headers: {
@@ -3186,7 +3173,7 @@
           const entered = window.prompt(data.message || "Введите email для чека", emailValue || state.contactEmail || "");
           if (entered && looksLikeEmail(entered)) {
             if (topupEmailInput) topupEmailInput.value = String(entered).trim().toLowerCase();
-            await createSubscriptionPayment(planCode, button, String(entered).trim().toLowerCase(), paymentAccount);
+            await createSubscriptionPayment(planCode, button, String(entered).trim().toLowerCase());
             return;
           }
           showToast(data.message || "Введите email для чека");
@@ -3201,7 +3188,7 @@
           return;
         }
 
-        if (data.confirmation_url) {
+        if (data.method === "tbank" && data.confirmation_url) {
           try {
             if (data.payment_id) localStorage.setItem(YOOKASSA_PENDING_PAYMENT_KEY, String(data.payment_id));
           } catch (e) {}
@@ -3210,15 +3197,16 @@
             try { tg.HapticFeedback.impactOccurred("light"); } catch (e) {}
           }
           openUrl(data.confirmation_url);
-          if (data.method === "tbank") setTimeout(checkPendingPayment, 3000);
+          setTimeout(checkPendingPayment, 3000);
           return;
         }
 
-        showToast("Оплата тарифа создана");
+        showToast("Не удалось получить ссылку на оплату через Т-Банк.");
       } catch (error) {
-        showToast("Ошибка создания оплаты тарифа");
+        const message = error.message || "Ошибка создания оплаты тарифа. Попробуйте ещё раз.";
+        showToast(message);
         if (tg && typeof tg.showAlert === "function") {
-          tg.showAlert("Ошибка создания оплаты тарифа. Проверьте интернет и попробуйте ещё раз.");
+          tg.showAlert(message);
         }
       } finally {
         setTopupLoading(button, false);

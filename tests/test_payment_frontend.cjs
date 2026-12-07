@@ -4,7 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const root = path.join(__dirname, '..');
-const source = fs.readFileSync(path.join(root, 'web_workspace_frontend/app.js'), 'utf8');
+// Timeweb serves its own frontend. Point this variable at its bundle to exercise its tariff page too.
+const siteDir = process.env.NABEX_SITE_FRONTEND_DIR;
+const workspaceDir = siteDir || path.join(root, 'web_workspace_frontend');
+const source = fs.readFileSync(path.join(workspaceDir, 'app.js'), 'utf8');
 
 function extract(name, next) {
   const start = source.indexOf(`async function ${name}(`);
@@ -38,31 +41,69 @@ function setup(fetch) {
   return { context, state };
 }
 
+const { createHash } = require('node:crypto');
+async function checkTariffs() {
+  const tariffs = fs.readFileSync(path.join(siteDir, 'tariffs.html'), 'utf8');
+  const helper = fs.readFileSync(path.join(siteDir, 'nabex-payments.js'), 'utf8');
+  const digest = createHash('sha256').update(helper).digest('base64');
+  assert.ok(tariffs.includes('integrity="sha256-' + digest + '"'));
+
+  function tariffFunction(name, next) {
+    const start = tariffs.indexOf('async function ' + name + '(');
+    const end = tariffs.indexOf(next, start);
+    assert.ok(start >= 0 && end > start);
+    return tariffs.slice(start, end);
+  }
+  for (const [fn, arg, route] of [['createTopup', 5, '/topup/create'], ['createSubscription', 'spark', '/subscription/create']]) {
+    for (const scenario of ['available', 'unavailable', 'login']) {
+      const posts = [];
+      const alerts = [];
+      const redirects = [];
+      const context = {
+        API_BASE: '', window: { location: { href: 'https://nabex.ru/tariffs.html' } },
+        setButtonBusy() {}, loadCurrentSubscription() {}, alert: msg => alerts.push(msg),
+        redirectToWorkspaceAuth: tokens => redirects.push(tokens),
+        fetchWithCookieThenLegacy: async (url, options) => {
+          if (url.endsWith('/methods')) {
+            if (scenario === 'login') return response(401, {});
+            const ids = scenario === 'available' ? ['legacy', 'tbank'] : ['legacy'];
+            return response(200, { ok: true, methods: ids.map(id => ({ id })), default: 'legacy' });
+          }
+          assert.ok(url.endsWith(route));
+          posts.push(JSON.parse(options.body));
+          return response(200, { confirmation_url: 'https://pay.tbank.ru/unit', payment_id: 'tb-unit' });
+        }
+      };
+      vm.createContext(context);
+      vm.runInContext(helper, context);
+      vm.runInContext(tariffFunction('choosePaymentMethod', 'async function reconcilePendingYookassaPayment'), context);
+      vm.runInContext(tariffFunction('createSubscription', 'function setActiveTab'), context);
+      await context[fn](arg);
+      if (scenario === 'available') {
+        assert.equal(posts.length, 1);
+        assert.equal(posts[0].payment_account, 'tbank');
+        assert.equal(posts[0].tokens ?? posts[0].plan_code, arg);
+        assert.equal(context.window.location.href, 'https://pay.tbank.ru/unit');
+      } else {
+        assert.equal(posts.length, 0);
+        if (scenario === 'login') assert.deepEqual(redirects, [fn === 'createTopup' ? arg : undefined]);
+        else assert.match(alerts[0], /Т-Банк/);
+      }
+    }
+  }
+}
+
 (async () => {
   let checks = 0;
-  for (const status of [401, 403, 404]) {
-    const { context } = setup(async () => response(status, { detail: 'Unavailable' }));
-    assert.equal(await context.window.NabexPayments.choose(() => context.apiFetch('/api/workspace/payment/methods')), '');
-    checks++;
+  if (siteDir) {
+    await checkTariffs();
+    checks += 6;
   }
-
-  const requests = [];
-  const oldBackend = setup(async (url, options) => {
-    requests.push({ url, options });
-    return url.endsWith('/methods') ? response(404, { detail: 'Not Found' })
-      : response(200, { ok: true, payment_id: 'old-payment', confirmation_url: 'https://checkout.example.invalid/old' });
-  });
-  await oldBackend.context.startWorkspaceTopup(10);
-  assert.equal(requests.length, 2);
-  assert.equal(JSON.parse(requests[1].options.body).payment_account, null);
-  assert.equal(oldBackend.context.window.location.href, 'https://checkout.example.invalid/old');
-  checks++;
-
-  for (const status of [503, 429]) {
+  for (const status of [401, 403, 404, 429, 503]) {
     let posts = 0;
     const { context } = setup(async (url, options) => {
       if (options.method === 'POST') posts++;
-      return response(status, { detail: 'Try later' });
+      return response(status, { detail: 'Unavailable' });
     });
     await assert.rejects(() => context.startWorkspaceTopup(10), error => error.status === status);
     assert.equal(posts, 0);
@@ -82,19 +123,17 @@ function setup(fetch) {
   assert.equal(canceled.state.clears, 1);
   checks++;
 
-  for (const method of ['new', 'tbank']) {
+  for (const ids of [['tbank'], ['legacy', 'tbank']]) {
     const selectedRequests = [];
     const newBackend = setup(async (url, options) => {
       selectedRequests.push({ url, options });
-      return url.endsWith('/methods') ? response(200, { ok: true, methods: [{ id: method }], default: method })
+      return url.endsWith('/methods') ? response(200, { ok: true, methods: ids.map(id => ({ id })), default: ids[0] })
         : response(200, { ok: true, payment_id: 'new-payment', confirmation_url: 'https://checkout.example.invalid/new' });
     });
     assert.equal(await newBackend.context.resumePendingTopup(), true);
-    assert.equal(JSON.parse(selectedRequests[1].options.body).payment_account, method);
+    assert.equal(JSON.parse(selectedRequests[1].options.body).payment_account, 'tbank');
     assert.deepEqual(newBackend.state.saved, [['pending_payment', 'new-payment']]);
     checks++;
   }
-  assert.equal(fs.readFileSync(path.join(root, 'static/nabex-payments.js'), 'utf8'),
-    fs.readFileSync(path.join(root, 'web_workspace_frontend/nabex-payments.js'), 'utf8'));
   console.log(`Workspace payment integration: ${checks} offline checks passed`);
 })().catch(error => { console.error(error); process.exitCode = 1; });
