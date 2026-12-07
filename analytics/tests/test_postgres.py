@@ -311,6 +311,34 @@ class PostgresTests(unittest.TestCase):
                     c, payment_ids=[payment_id], generation_entries=[generation],
                 )
 
+    def test_yookassa_fifo_full_history_rejects_unverified_historical_alias(self):
+        payment_id = "canonical-alias-history-payment"
+        payment_ref = str(uuid5(NAMESPACE_URL, f"nabex:yookassa:{payment_id}"))
+        generation = dict(status="success", charge_ref="canonical-alias-charge",
+                          charge_reason="seedance25_video", model="Seedance")
+        with self.connect() as c:
+            c.execute("INSERT INTO public.workspace_accounts VALUES (19101, 29101)")
+            c.execute("INSERT INTO public.bot_user_balance VALUES (19101, 5)")
+            c.execute("""
+                INSERT INTO public.yookassa_payment_intents VALUES
+                    (%s, 19101, 10, 50.00, 'applied', 'succeeded', 'topup')
+                """, (payment_id,))
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                VALUES
+                    (191001, '2026-06-02 10:00Z', 10, 'yookassa_topup',
+                     jsonb_build_object('payment_id', %s::text), %s, 19101),
+                    (191002, '2026-06-02 10:01Z', -5, 'seedance25_video',
+                     '{}', 'canonical-alias-charge', 19101)
+                """, (payment_id, payment_ref))
+            c.commit()
+            args = dict(payment_ids=[payment_id], generation_entries=[generation])
+            result = reconcile_yookassa_token_revenue(c, **args)
+            self.assertEqual(result["models"][0]["attributed_revenue_rub"], Decimal("25"))
+            with self.assertRaisesRegex(ValueError, "complete alias-ledger verification"):
+                reconcile_yookassa_token_revenue(c, **args, replay_full_history=True)
+
     def test_yookassa_attribution_detects_generation_refunds_by_ref_and_original_tag(self):
         kling = {
             "status": "success", "charge_ref": "rollback-kling",
