@@ -205,6 +205,8 @@ Use one predefined WorkOS Connect OAuth application for the first administrative
 4. Configure the isolated WorkOS JWT template to emit `organization_membership.roles` as `roles`. Set the exact admin role slug and the staging organization ID in `NABEX_OAUTH_REQUIRED_ROLE` and `NABEX_OAUTH_ALLOWED_ORG_IDS`. Match `NABEX_OAUTH_ISSUER` to discovery and the token's `iss`, preserving its trailing-slash convention.
 5. Verify the actual authorization-code and PKCE exchange. Check the granted `analytics:read` scope, the exact resource URL in `aud`, and the expected `client_id`, `org_id` and admin role. Check access with an admin and denial with a non-admin test account. Inspect claim values in staging without copying raw bearer tokens.
 
+With the staging service and OAuth provider accessible, run `python -m analytics.oauth_preflight` from the repository root using the staging values of `NABEX_OAUTH_ISSUER`, `NABEX_OAUTH_RESOURCE`, and `NABEX_OAUTH_JWKS`. This checks public HTTPS metadata and the configured RS256 keys. Use the actual exchange in step 5 to verify the client callback, granted scope, audience, and admin claims.
+
 References:
 - [WorkOS client scopes and role claims](https://workos.com/docs/authkit/connect/token-claims)
 - [WorkOS resource indicators](https://workos.com/docs/authkit/mcp)
