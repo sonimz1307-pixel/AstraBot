@@ -104,6 +104,14 @@ The deployment preparation in `analytics/DEPLOYMENT.md` describes a separate Pyt
 
 The client snapshot null-count suppression fix is present in commit `6f3c33c`. The earlier failing CI run was triggered by its parent revision and therefore does not validate that fix. A fresh workflow run against the current branch head is required before marking the client snapshot tests green.
 
+## 6D. MCP query-budget enforcement integration
+
+The Streamable HTTP MCP tool handlers obtain the verified subject from the SDK authentication context, represented by a typed `VerifiedAccessToken`. They HMAC-SHA256 the subject with `NABEX_ANALYTICS_SUBJECT_HMAC_KEY` and call the prepared PostgreSQL `consume_query_budget` function before reading analytics. The budget consumer is injectable for isolated tests; production defaults to a dedicated PostgreSQL connection. Missing secret, database errors, missing function, or insufficient permissions fail closed. A denied budget check prevents the analytics reader from running.
+
+Required environment variable (dedicated secret, at least 32 UTF-8 bytes): `NABEX_ANALYTICS_SUBJECT_HMAC_KEY`. Never use the raw OAuth subject as a DB key or accept identity in tool arguments.
+
+This wiring is not operational until migration 009 is manually applied to a dedicated staging database, the MCP DB role is granted EXECUTE, the secret is configured in a non-production environment, and PostgreSQL integration tests verify persistence/concurrency. Production remains disabled.
+
 ## 6C. Prepared persistent query-budget migration
 
 A staging-only SQL migration is prepared at `analytics/sql/009_query_access_budget.sql`, with offline migration safety tests at `analytics/tests/test_query_access_budget_migration.py`.

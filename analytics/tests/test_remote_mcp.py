@@ -26,6 +26,27 @@ class RemoteTests(unittest.TestCase):
         claims.update(changes)
         return jwt.encode(claims, self.key, algorithm="RS256")
 
+    def test_verified_access_token_carries_subject_for_budget_identity(self):
+        access = self.verifier.decode(self.token(sub="admin-subject-42"))
+        self.assertEqual(access.subject, "admin-subject-42")
+
+    def test_subject_fingerprint_is_hmac_and_requires_strong_secret(self):
+        from analytics.remote_mcp import _subject_fingerprint
+        first = _subject_fingerprint("admin-subject-42", b"x" * 32)
+        second = _subject_fingerprint("admin-subject-42", b"x" * 32)
+        different = _subject_fingerprint("admin-subject-43", b"x" * 32)
+        self.assertEqual(len(first), 32)
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, different)
+        with self.assertRaises(ValueError):
+            _subject_fingerprint("admin-subject-42", b"short")
+
+    def test_date_period_is_validated_before_budget_or_reader(self):
+        from analytics.remote_mcp import _validated_period
+        self.assertEqual(_validated_period("2026-01-01", "2026-01-02")[0], date(2026,1,1))
+        with self.assertRaises(ValueError):
+            _validated_period("2026-01-01", "2026-02-02")
+
     def test_valid(self):
         self.assertIsNotNone(self.verifier.decode(self.token()))
 

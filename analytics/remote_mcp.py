@@ -1,9 +1,13 @@
 """OAuth resource server; external authorization server required."""
 import os
+import hashlib
+import hmac
+from datetime import date, timedelta
 from urllib.parse import urlsplit
 import anyio
 import jwt
 from mcp.server.auth.provider import AccessToken, TokenVerifier
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
@@ -12,6 +16,50 @@ from starlette.responses import JSONResponse
 from analytics.mcp_server import query
 
 SCOPE = "analytics:read"
+
+class VerifiedAccessToken(AccessToken):
+    subject: str
+
+
+def _subject_fingerprint(subject, secret):
+    if not isinstance(subject, str) or not subject.strip():
+        raise ValueError("Verified OAuth subject required")
+    if not isinstance(secret, bytes) or len(secret) < 32:
+        raise ValueError("Subject HMAC secret must contain at least 32 bytes")
+    return hmac.new(secret, subject.encode("utf-8"), hashlib.sha256).digest()
+
+
+def consume_persistent_query_budget(subject, metric, start=None, end=None, *, connect=None):
+    """Atomically consume the PostgreSQL budget; fail closed on any DB error."""
+    fingerprint = _subject_fingerprint(
+        subject, os.environ["NABEX_ANALYTICS_SUBJECT_HMAC_KEY"].encode("utf-8")
+    )
+    if connect is None:
+        import psycopg
+        connect = lambda: psycopg.connect(
+            os.environ["NABEX_ANALYTICS_DSN"], connect_timeout=5
+        )
+    try:
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
+                    (fingerprint, metric, start, end),
+                )
+                row = cur.fetchone()
+                return bool(row and row[0])
+    except Exception:
+        raise RuntimeError("Analytics query budget unavailable") from None
+
+
+def _validated_period(start, end):
+    try:
+        start_date, end_date = date.fromisoformat(start), date.fromisoformat(end)
+    except (TypeError, ValueError):
+        raise ValueError("Dates must use YYYY-MM-DD") from None
+    if not timedelta(0) < end_date - start_date <= timedelta(days=31):
+        raise ValueError("Period must be 1–31 days; end exclusive")
+    return start_date, end_date
 
 def https_url(value):
     p = urlsplit(value)
@@ -39,8 +87,9 @@ class Verifier(TokenVerifier):
         client = claims.get("client_id") or claims.get("azp")
         if not isinstance(client, str) or not client.strip():
             return None
-        return AccessToken(token=token, client_id=client,
-                           scopes=scopes.split(), expires_at=int(claims["exp"]))
+        return VerifiedAccessToken(token=token, client_id=client,
+                                   scopes=scopes.split(), expires_at=int(claims["exp"]),
+                                   subject=subject)
 
     async def verify_token(self, token):
         if len(token) > 16384:
@@ -124,7 +173,7 @@ def suppress_small_client_totals(rows):
         safe_rows.append(safe)
     return safe_rows
 
-def build_server(issuer, resource, verifier, *, reader=query):
+def build_server(issuer, resource, verifier, *, reader=query, budget_consumer=consume_persistent_query_budget):
     server = FastMCP("NABEX Analytics", stateless_http=True, json_response=True,
                      host="0.0.0.0",
                      transport_security=TransportSecuritySettings(
@@ -156,10 +205,21 @@ def build_server(issuer, resource, verifier, *, reader=query):
     @server.tool()
     def get_clients() -> list[dict]:
         """Aggregate client counts; no personal identifiers."""
+        access = get_access_token()
+        if not isinstance(access, VerifiedAccessToken):
+            raise PermissionError("Verified administrative identity required")
+        if not budget_consumer(access.subject, "clients"):
+            raise PermissionError("Analytics query budget exceeded or snapshot already requested")
         return suppress_small_client_totals(reader("clients"))
     @server.tool()
     def get_metrics(metric: str, start: str, end: str) -> list[dict]:
         """Aggregate metrics, Moscow dates, end exclusive, maximum 31 days."""
+        access = get_access_token()
+        if not isinstance(access, VerifiedAccessToken):
+            raise PermissionError("Verified administrative identity required")
+        start_date, end_date = _validated_period(start, end)
+        if not budget_consumer(access.subject, metric, start_date, end_date):
+            raise PermissionError("Analytics query budget exceeded or period overlaps a recent request")
         return suppress_small_cohorts(metric, reader(metric, start, end))
     return server
 
