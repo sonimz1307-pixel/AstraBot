@@ -52,7 +52,7 @@ findings AS (
 
     UNION ALL
     SELECT 'VIEW_OWNER_OWNS_SOURCE_TABLE',
-           format('View owner %I also owns source relation %I.%I',owner.rolname,src.nspname,src.relname)
+           format('View owner %I also owns source relation %I.%I',owner.rolname,sn.nspname,src.relname)
       FROM expected_views e
       JOIN pg_namespace vn ON vn.nspname=e.schema_name
       JOIN pg_class v ON v.relnamespace=vn.oid AND v.relname=e.view_name AND v.relkind='v'

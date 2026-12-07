@@ -17,10 +17,10 @@ class PrivilegeAuditTests(unittest.TestCase):
         source = re.sub(r"--[^\\n]*", "", self.sql)
         source = re.sub(r"'(?:''|[^'])*'", "''", source)
         self.assertIsNone(re.search(
-            r"\\b(CREATE|ALTER|DROP|TRUNCATE|INSERT|UPDATE|DELETE|GRANT|REVOKE)\\b",
+            r"\b(CREATE|ALTER|DROP|TRUNCATE|INSERT|UPDATE|DELETE|GRANT|REVOKE)\b",
             source, re.IGNORECASE,
         ))
-        self.assertGreaterEqual(len(re.findall(r"\\bSELECT\\b", source, re.IGNORECASE)), 5)
+        self.assertGreaterEqual(len(re.findall(r"\bSELECT\b", source, re.IGNORECASE)), 5)
 
     def test_checks_missing_and_privileged_mcp_role(self):
         self.assertIn("MISSING_MCP_ROLE", self.sql)
