@@ -151,10 +151,11 @@ COHORT_REQUIRED_COUNT_FIELDS = {
 }
 
 def suppress_small_cohorts(metric, rows):
-    """Fail closed unless both event volume and distinct-customer cohort meet k=5.
+    """Fail closed unless event volume and distinct-customer cohort both meet k=5.
 
-    The current SQL views do not yet emit distinct_customers, so grouped metrics
-    remain unavailable through remote MCP until their source joins are validated.
+    Each exposed metric must map to an aggregate SQL view that supplies
+    distinct_customers; missing or invalid counts suppress the row. Financial
+    amount fields also require a sufficiently large priced subgroup.
     """
     def has_safe_customer_cohort(row):
         count = row.get("distinct_customers")
