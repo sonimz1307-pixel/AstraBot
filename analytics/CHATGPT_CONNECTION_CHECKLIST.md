@@ -104,6 +104,20 @@ The deployment preparation in `analytics/DEPLOYMENT.md` describes a separate Pyt
 
 The client snapshot null-count suppression fix is present in commit `6f3c33c`. The earlier failing CI run was triggered by its parent revision and therefore does not validate that fix. A fresh workflow run against the current branch head is required before marking the client snapshot tests green.
 
+## 6C. Prepared persistent query-budget migration
+
+A staging-only SQL migration is prepared at `analytics/sql/009_query_access_budget.sql`, with offline migration safety tests at `analytics/tests/test_query_access_budget_migration.py`.
+
+The migration records a 32-byte subject fingerprint, metric, and half-open date interval; serializes concurrent requests per fingerprint with a transaction advisory lock; rejects overlapping date ranges for the same metric within 24 hours; permits a client snapshot only once per 24 hours; caps a subject at 20 accepted requests per rolling 24 hours; and prunes records older than 30 days.
+
+Important limitations and required follow-up:
+
+- This migration is not applied to any database.
+- The MCP request handler is not yet wired to call the function. Before integration, obtain the verified OAuth subject from the MCP request context and HMAC-SHA256 it with a dedicated secret. Never trust a subject supplied in tool arguments.
+- Provision a dedicated application role and grant EXECUTE only after DBA review.
+- The budget is a conservative anti-differencing control, not formal differential privacy or a proof against all inference attacks. Review related metrics, separate dimensions, and totals.
+- Add PostgreSQL integration tests for concurrent calls, overlap rejection, daily limits, expiry/retention, and role permissions before production consideration.
+
 ## 6A. Query differencing and repeated-report privacy — production blocker
 
 The current MCP accepts date ranges of 1–31 days and returns daily aggregates. A per-row minimum cohort threshold does not prevent an authorized caller from comparing overlapping windows (for example, a 7-day report and a 6-day report) and subtracting the results. Repeated queries can also combine dimensions or financial subtotals to infer suppressed values.
