@@ -730,6 +730,59 @@ class PostgresTests(unittest.TestCase):
             self.assertIsNone(conflict["total_rub"])
             self.assertEqual(conflict["issues"][0]["reason"], "generation_not_successful")
 
+    def test_model_profitability_reader_combines_postgres_sources_without_certifying_scope(self):
+        from analytics.financial_import_pipeline import import_provider_cost_csv_to_staging
+        from analytics.model_profitability_reader import read_selected_model_profitability
+
+        payment = "model-reader-payment"
+        ref = str(uuid5(NAMESPACE_URL, f"nabex:yookassa:{payment}"))
+        with self.connect() as c:
+            c.execute("INSERT INTO public.bot_user_balance VALUES (19201, 50)")
+            c.execute("""
+                INSERT INTO public.yookassa_payment_intents VALUES
+                    (%s, 19201, 100, 1000, 'applied', 'succeeded', 'topup')
+                """, (payment,))
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                VALUES
+                    (192001, '2026-11-01 12:00Z', 100, 'yookassa_topup',
+                     jsonb_build_object('payment_id', %s::text), %s, 19201),
+                    (192002, '2026-11-01 12:01Z', -50, 'seedance25_video',
+                     '{}', 'model-reader-charge', 19201)
+                """, (payment, ref))
+            c.execute("""
+                INSERT INTO nabex_analytics.provider_generation_evidence
+                    (provider, model, provider_task_id, internal_job_id,
+                     charge_ref, charge_reason, source_recorded_at)
+                VALUES ('kie', 'Seedance 2.5', 'model-reader-task', 'model-reader-job',
+                        'model-reader-charge', 'seedance25_video', '2026-11-01 12:01Z');
+                INSERT INTO nabex_analytics.provider_generation_status_events
+                    (provider, provider_task_id, status, observed_at, source)
+                VALUES ('kie', 'model-reader-task', 'success', '2026-11-01 12:02Z', 'fixture')
+                """)
+            import_provider_cost_csv_to_staging(c, source_document="model-reader-invoice", content=(
+                "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document,"
+                "rate_to_rub,rate_date,rate_source\n"
+                "model-reader-cost,kie,Seedance 2.5,model-reader-task,100,RUB,2026-11-01,"
+                "model-reader-invoice,1,2026-11-01,fixture\n"
+            ))
+            c.commit()
+            result = read_selected_model_profitability(
+                c, c, payment_ids=[payment], generation_entries=[
+                    dict(status="success", charge_ref="model-reader-charge",
+                         charge_reason="seedance25_video", model="Seedance 2.5"),
+                ], provider_invoices={"kie": dict(source_documents=["model-reader-invoice"],
+                                                  expected_entry_ids=["model-reader-cost"])},
+            )
+            row = result["models"][0]
+            self.assertEqual(row["revenue_rub"], Decimal("500"))
+            self.assertEqual(row["provider_cost_rub"], Decimal("100"))
+            self.assertIsNone(row["contribution_rub"])
+            self.assertFalse(row["is_complete"])
+            self.assertIn("verified_reporting_scope", row["missing_evidence"])
+            self.assertIn("model_payment_fee_attribution", row["missing_evidence"])
+
     def test_cash_statement_finalizes_only_when_scope_and_all_outflows_are_verified(self):
         from analytics.financial_import_pipeline import (
             import_payment_fee_csv_to_staging, import_provider_cost_csv_to_staging,
