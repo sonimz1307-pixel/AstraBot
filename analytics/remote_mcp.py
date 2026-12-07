@@ -143,11 +143,17 @@ COHORT_COUNT_FIELDS = {
     "revenue": "ledger_entries",
 }
 
-COHORT_REQUIRED_COUNT_FIELDS = {
-    "payment_reconciliation": {"deduplicated_recorded_rub": "priced_payment_keys"},
-    "provider_estimates": {"estimated_provider_usd": "priced_entries"},
-    "revenue": {"recorded_rub": "recorded_amount_entries",
-                 "estimated_rub": "estimated_amount_entries"},
+COHORT_REQUIRED_AMOUNT_FIELDS = {
+    "payment_reconciliation": {
+        "deduplicated_recorded_rub": ("priced_payment_keys", "priced_distinct_customers"),
+    },
+    "provider_estimates": {
+        "estimated_provider_usd": ("priced_entries", "priced_distinct_customers"),
+    },
+    "revenue": {
+        "recorded_rub": ("recorded_amount_entries", "recorded_distinct_customers"),
+        "estimated_rub": ("estimated_amount_entries", "estimated_distinct_customers"),
+    },
 }
 
 def suppress_small_cohorts(metric, rows):
@@ -155,10 +161,9 @@ def suppress_small_cohorts(metric, rows):
 
     Each exposed metric must map to an aggregate SQL view that supplies
     distinct_customers; missing or invalid counts suppress the row. Financial
-    amount fields also require a sufficiently large priced subgroup.
+    amount fields also require enough events and distinct customers in the amount's subgroup.
     """
-    def has_safe_customer_cohort(row):
-        count = row.get("distinct_customers")
+    def meets_threshold(count):
         return type(count) is int and count >= MINIMUM_COHORT_SIZE
     count_field = COHORT_COUNT_FIELDS.get(metric)
     if count_field is None:
@@ -176,29 +181,22 @@ def suppress_small_cohorts(metric, rows):
         return [
             row
             for cohort in cohorts.values()
-            if all(has_safe_customer_cohort(item)
-                   and type(item.get(count_field)) is int
-                   and item[count_field] >= MINIMUM_COHORT_SIZE
-                   for item in cohort)
+            if all(meets_threshold(item.get("distinct_customers"))
+                   and meets_threshold(item.get(count_field)) for item in cohort)
             for row in cohort
         ]
+    required_counts = COHORT_REQUIRED_AMOUNT_FIELDS.get(metric, {})
+    internal_fields = {customer_field for _, customer_field in required_counts.values()}
     visible = []
     for row in rows:
-        count = row.get(count_field)
-        if (type(count) is not int or count < MINIMUM_COHORT_SIZE
-                or not has_safe_customer_cohort(row)):
+        if not (meets_threshold(row.get(count_field))
+                and meets_threshold(row.get("distinct_customers"))):
             continue
-        required_counts = COHORT_REQUIRED_COUNT_FIELDS.get(metric, {})
-        safe = True
-        for amount_field, supporting_count_field in required_counts.items():
-            if row.get(amount_field) is not None:
-                supporting_count = row.get(supporting_count_field)
-                if (type(supporting_count) is not int
-                        or supporting_count < MINIMUM_COHORT_SIZE):
-                    safe = False
-                    break
-        if safe:
-            visible.append(row)
+        if any(row.get(amount_field) is not None
+               and not all(meets_threshold(row.get(field)) for field in supporting_fields)
+               for amount_field, supporting_fields in required_counts.items()):
+            continue
+        visible.append({key: value for key, value in row.items() if key not in internal_fields})
     return visible
 
 def suppress_small_client_totals(rows):

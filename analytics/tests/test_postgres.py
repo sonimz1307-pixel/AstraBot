@@ -989,6 +989,54 @@ class PostgresTests(unittest.TestCase):
         self.assertIn("Seedance", estimates_by_model)
         self.assertEqual(estimates_by_model["Seedance"], Decimal("0.2"))
 
+    def test_financial_amount_views_count_only_customers_linked_to_each_amount(self):
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                SELECT 21900 + n, '2026-07-08 10:00Z'::timestamptz, -1, 'seedance25_video',
+                       CASE WHEN n <= 5 THEN '{"provider_cost_usd":"0.2"}'::jsonb
+                            ELSE '{}'::jsonb END,
+                       'amount-cohort-charge-' || n,
+                       CASE WHEN n <= 5 THEN 830100 ELSE 830100 + n END
+                  FROM generate_series(1, 10) AS fixture(n)
+            """)
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                SELECT 21910 + n, '2026-07-08 10:00Z'::timestamptz,
+                       CASE WHEN n <= 5 THEN 5 WHEN n <= 10 THEN 20 ELSE 3 END,
+                       'yookassa_topup',
+                       CASE WHEN n <= 5 THEN '{"amount_rub":60}'::jsonb ELSE '{}'::jsonb END,
+                       'amount-cohort-payment-' || n,
+                       CASE WHEN n <= 5 THEN 830200 WHEN n <= 10 THEN 830201 ELSE 830200 + n END
+                  FROM generate_series(1, 15) AS fixture(n)
+            """)
+            provider = c.execute("""
+                SELECT priced_entries, estimated_provider_usd, distinct_customers,
+                       priced_distinct_customers
+                  FROM nabex_analytics.daily_provider_estimates
+                 WHERE day_msk = DATE '2026-07-08' AND model = 'Seedance 2.5'
+            """).fetchone()
+            revenue = c.execute("""
+                SELECT recorded_amount_entries, estimated_amount_entries, unknown_amount_entries,
+                       recorded_rub, estimated_rub,
+                       distinct_customers, recorded_distinct_customers, estimated_distinct_customers
+                  FROM nabex_analytics.daily_revenue
+                 WHERE day_msk = DATE '2026-07-08' AND reason = 'yookassa_topup'
+            """).fetchone()
+            reconciliation = c.execute("""
+                SELECT priced_payment_keys, deduplicated_recorded_rub,
+                       distinct_customers, priced_distinct_customers
+                  FROM nabex_analytics.daily_payment_reconciliation
+                 WHERE day_msk = DATE '2026-07-08'
+            """).fetchone()
+            c.rollback()
+
+        self.assertEqual(provider, (5, Decimal("1.0"), 6, 1))
+        self.assertEqual(revenue, (5, 5, 5, Decimal("300"), Decimal("1000"), 7, 1, 1))
+        self.assertEqual(reconciliation, (5, Decimal("300"), 7, 1))
+
     def test_provider_evidence_metric_exposes_only_aggregate_latest_status(self):
         suffix = self._testMethodName
         task_success = f"task-{suffix}-success"

@@ -278,35 +278,39 @@ class RemoteTests(unittest.TestCase):
         result = suppress_small_cohorts("provider_evidence", rows)
         self.assertEqual(result, [rows[2]])
 
-    def test_financial_amounts_are_hidden_when_priced_subgroup_is_small(self):
+    def test_financial_amount_requires_enough_events_and_customers_in_its_subgroup(self):
         from analytics.remote_mcp import suppress_small_cohorts
-        self.assertEqual(suppress_small_cohorts("provider_estimates", [
-            {"charge_entries": 9, "distinct_customers": 8, "priced_entries": 4, "estimated_provider_usd": 12},
-            {"charge_entries": 9, "distinct_customers": 8, "priced_entries": 5, "estimated_provider_usd": 15},
-            {"charge_entries": 9, "distinct_customers": 8, "priced_entries": 9, "estimated_provider_usd": None},
-        ]), [
-            {"charge_entries": 9, "distinct_customers": 8, "priced_entries": 5, "estimated_provider_usd": 15},
-            {"charge_entries": 9, "distinct_customers": 8, "priced_entries": 9, "estimated_provider_usd": None},
-        ])
-        self.assertEqual(suppress_small_cohorts("revenue", [
-            {"ledger_entries": 8, "distinct_customers": 8, "recorded_rub": 100, "recorded_amount_entries": 1,
-             "estimated_rub": None, "estimated_amount_entries": 0},
-            {"ledger_entries": 8, "distinct_customers": 8, "recorded_rub": 100, "recorded_amount_entries": 5,
-             "estimated_rub": None, "estimated_amount_entries": 0},
-            {"ledger_entries": 8, "distinct_customers": 8, "recorded_rub": None, "recorded_amount_entries": 0,
-             "estimated_rub": 50, "estimated_amount_entries": 4},
-        ]), [
-            {"ledger_entries": 8, "distinct_customers": 8, "recorded_rub": 100, "recorded_amount_entries": 5,
-             "estimated_rub": None, "estimated_amount_entries": 0},
-        ])
 
-    def test_reconciliation_suppresses_small_priced_subgroup(self):
+        cases = (
+            ("provider_estimates", "charge_entries", "estimated_provider_usd",
+             "priced_entries", "priced_distinct_customers"),
+            ("payment_reconciliation", "unique_payment_keys", "deduplicated_recorded_rub",
+             "priced_payment_keys", "priced_distinct_customers"),
+            ("revenue", "ledger_entries", "recorded_rub",
+             "recorded_amount_entries", "recorded_distinct_customers"),
+            ("revenue", "ledger_entries", "estimated_rub",
+             "estimated_amount_entries", "estimated_distinct_customers"),
+        )
+        for metric, count_field, amount_field, amount_count_field, amount_customer_field in cases:
+            with self.subTest(metric=metric, amount=amount_field):
+                row = {count_field: 9, "distinct_customers": 8, amount_count_field: 5, amount_field: 20}
+                self.assertEqual(suppress_small_cohorts(metric, [
+                    row,
+                    {**row, amount_customer_field: 1},
+                    {**row, amount_count_field: 4, amount_customer_field: 5},
+                    {**row, amount_customer_field: 5},
+                    {**row, amount_field: None, amount_customer_field: 0},
+                ]), [row, {**row, amount_field: None}])
+
+    def test_revenue_requires_each_published_amount_to_meet_its_own_threshold(self):
         from analytics.remote_mcp import suppress_small_cohorts
-        rows = [
-            {"unique_payment_keys":8,"distinct_customers":8,"priced_payment_keys":2,"deduplicated_recorded_rub":200},
-            {"unique_payment_keys":8,"distinct_customers":8,"priced_payment_keys":5,"deduplicated_recorded_rub":500},
-        ]
-        self.assertEqual(suppress_small_cohorts("payment_reconciliation", rows), [rows[1]])
+
+        row = {
+            "ledger_entries": 12, "distinct_customers": 9,
+            "recorded_rub": 100, "recorded_amount_entries": 6, "recorded_distinct_customers": 5,
+            "estimated_rub": 50, "estimated_amount_entries": 6, "estimated_distinct_customers": 4,
+        }
+        self.assertEqual(suppress_small_cohorts("revenue", [row]), [])
 
     def test_all_metric_suppression_fields_match_sql_views(self):
         from analytics.remote_mcp import COHORT_COUNT_FIELDS

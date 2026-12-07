@@ -247,7 +247,9 @@ WITH owner_candidates AS (
 )
 SELECT day_msk, model, count(*) AS charge_entries,
        count(estimate) AS priced_entries, sum(estimate) AS estimated_provider_usd,
-       count(DISTINCT customer_key) AS distinct_customers
+       count(DISTINCT customer_key) AS distinct_customers,
+       count(DISTINCT customer_key) FILTER (WHERE estimate IS NOT NULL)
+           AS priced_distinct_customers
   FROM models
  GROUP BY 1, 2;
 
@@ -515,27 +517,26 @@ WITH owner_candidates AS (
            min(customer_key) AS customer_key
       FROM priced
      GROUP BY payment_key
+), classified AS (
+    SELECT day_msk, reason, recorded_amount, estimated_amount,
+           recorded_amount_rows = source_ledger_entries
+               AND distinct_recorded_amounts = 1 AS is_recorded,
+           recorded_amount_rows = 0 AND estimated_amount_rows = source_ledger_entries
+               AND distinct_estimates = 1 AS is_estimated,
+           CASE WHEN distinct_customer_keys = 1 AND customer_key_rows = source_ledger_entries
+                THEN customer_key END AS customer_key
+      FROM deduplicated
 )
 SELECT day_msk, reason, count(*) AS ledger_entries,
-       count(*) FILTER (WHERE recorded_amount_rows = source_ledger_entries
-                          AND distinct_recorded_amounts = 1) AS recorded_amount_entries,
-       count(*) FILTER (WHERE recorded_amount_rows = 0
-                          AND estimated_amount_rows = source_ledger_entries
-                          AND distinct_estimates = 1) AS estimated_amount_entries,
-       sum(recorded_amount) FILTER (WHERE recorded_amount_rows = source_ledger_entries
-                                      AND distinct_recorded_amounts = 1) AS recorded_rub,
-       sum(estimated_amount) FILTER (WHERE recorded_amount_rows = 0
-                                       AND estimated_amount_rows = source_ledger_entries
-                                       AND distinct_estimates = 1) AS estimated_rub,
-       count(*) FILTER (WHERE NOT (recorded_amount_rows = source_ledger_entries
-                                    AND distinct_recorded_amounts = 1)
-                         AND NOT (recorded_amount_rows = 0
-                                    AND estimated_amount_rows = source_ledger_entries
-                                    AND distinct_estimates = 1)) AS unknown_amount_entries,
-       count(DISTINCT customer_key) FILTER (
-           WHERE distinct_customer_keys = 1 AND customer_key_rows = source_ledger_entries
-       ) AS distinct_customers
-  FROM deduplicated
+       count(*) FILTER (WHERE is_recorded) AS recorded_amount_entries,
+       count(*) FILTER (WHERE is_estimated) AS estimated_amount_entries,
+       sum(recorded_amount) FILTER (WHERE is_recorded) AS recorded_rub,
+       sum(estimated_amount) FILTER (WHERE is_estimated) AS estimated_rub,
+       count(*) FILTER (WHERE NOT is_recorded AND NOT is_estimated) AS unknown_amount_entries,
+       count(DISTINCT customer_key) AS distinct_customers,
+       count(DISTINCT customer_key) FILTER (WHERE is_recorded) AS recorded_distinct_customers,
+       count(DISTINCT customer_key) FILTER (WHERE is_estimated) AS estimated_distinct_customers
+  FROM classified
  GROUP BY 1, 2;
 
 -- Payment reconciliation: every row for a payment key must resolve to the
@@ -626,7 +627,10 @@ SELECT (r.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
                            AND r.lo=r.hi) AS deduplicated_recorded_rub,
        count(DISTINCT r.customer_key) FILTER
          (WHERE r.rn=1 AND cc.customer_keys=1
-                        AND cc.customer_key_rows=r.key_rows) AS distinct_customers
+                        AND cc.customer_key_rows=r.key_rows) AS distinct_customers,
+       count(DISTINCT r.customer_key) FILTER
+         (WHERE r.rn=1 AND cc.customer_keys=1 AND cc.customer_key_rows=r.key_rows
+                       AND r.amount_rows=r.key_rows AND r.lo=r.hi) AS priced_distinct_customers
   FROM ranked r
   JOIN customer_counts cc USING (payment_key)
  GROUP BY 1;
