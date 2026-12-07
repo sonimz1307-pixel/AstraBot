@@ -35,7 +35,7 @@ class PostgresTests(unittest.TestCase):
             CREATE TABLE workspace_accounts(id bigint, telegram_user_id bigint);
             CREATE TABLE bot_balance_ledger(id bigint PRIMARY KEY, created_at timestamptz,
                 delta_tokens integer, reason text, meta jsonb, ref_id text);
-            CREATE TABLE free_usage_events(created_at timestamptz,status text);
+            CREATE TABLE free_usage_events(id bigserial PRIMARY KEY, created_at timestamptz,status text, user_id bigint, telegram_user_id bigint, workspace_account_id bigint);
             INSERT INTO bot_users VALUES (1),(2);
             INSERT INTO workspace_accounts VALUES (1,1),(2,NULL);
             INSERT INTO bot_balance_ledger VALUES
@@ -1161,6 +1161,57 @@ class PostgresTests(unittest.TestCase):
                     has_table_privilege('analytics_test_reader', 'nabex_analytics.provider_generation_evidence', 'SELECT')
             """).fetchone()
         self.assertEqual(privileges, (True, True, False, False, False, False, False))
+
+    def test_paid_generation_view_counts_canonical_customers_and_merges_linked_accounts(self):
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.workspace_accounts (id, telegram_user_id)
+                VALUES (101, 501), (102, 501)
+            """)
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                VALUES
+                    (15001, '2026-07-01 10:00Z', -1, 'seedance25_video', '{}', 'cohort-1', 101),
+                    (15002, '2026-07-01 10:01Z', -1, 'seedance25_video', '{}', 'cohort-2', 102),
+                    (15003, '2026-07-01 10:02Z', -1, 'seedance25_video', '{}', 'cohort-3', 601),
+                    (15004, '2026-07-01 10:03Z', -1, 'seedance25_video', '{}', 'cohort-4', 602),
+                    (15005, '2026-07-01 10:04Z', -1, 'seedance25_video', '{}', 'cohort-5', 603),
+                    (15006, '2026-07-01 10:05Z', -1, 'seedance25_video', '{}', 'cohort-6', 604)
+            """)
+        with self.connect() as c:
+            row = c.execute("""
+                SELECT charge_events, distinct_customers
+                  FROM nabex_analytics.daily_paid_generations
+                 WHERE day_msk = DATE '2026-07-01' AND model = 'Seedance 2.5'
+            """).fetchone()
+        # Two workspace accounts linked to the same Telegram identity count once.
+        self.assertEqual(row, (6, 5))
+
+    def test_free_usage_view_counts_only_resolved_unique_customer_identities(self):
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.workspace_accounts (id, telegram_user_id)
+                VALUES (201, 701), (202, 701)
+            """)
+            c.execute("""
+                INSERT INTO public.free_usage_events
+                    (created_at, status, telegram_user_id, workspace_account_id)
+                VALUES
+                    ('2026-07-02 10:00Z', 'completed', 701, 201),
+                    ('2026-07-02 10:01Z', 'completed', 701, 202),
+                    ('2026-07-02 10:02Z', 'completed', 702, NULL),
+                    ('2026-07-02 10:03Z', 'completed', 703, NULL),
+                    ('2026-07-02 10:04Z', 'completed', 704, NULL),
+                    ('2026-07-02 10:05Z', 'completed', 705, NULL)
+            """)
+        with self.connect() as c:
+            row = c.execute("""
+                SELECT completed_free_events, distinct_customers
+                  FROM nabex_analytics.daily_free_usage
+                 WHERE day_msk = DATE '2026-07-02'
+            """).fetchone()
+        self.assertEqual(row, (6, 5))
 
     def test_paid_generation_view_classifies_known_model_charge_reasons(self):
         with self.connect() as c:
