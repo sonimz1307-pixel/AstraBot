@@ -1,0 +1,41 @@
+# Model profitability integration readiness
+
+Status: calculation helper tested; production data integration is not complete.
+Scope: staging branch `feature/nabex-analytics` only. This document does not authorize applying migrations, changing Supabase, deploying, or changing `main`.
+
+## What exists
+
+- `token_revenue_attribution.py` implements FIFO attribution of paid RUB top-ups to model token debits. It requires caller-supplied authoritative event lists and reports unattributed tokens. It does not read PostgreSQL itself.
+- `model_profitability.py` calculates contribution and margin only from explicitly model-attributed RUB amounts. Missing sources remain unknown; shared payment fees are not allocated.
+- `provider_generation_evidence` and `daily_provider_evidence` retain/aggregate task status evidence without exposing task, job, or charge identifiers.
+- `financial_import_documents` and `financial_import_entries` are append-only staging storage for provider-cost and payment-fee source documents.
+- The admin page intentionally displays a not-ready state for model profitability. The admin API does not expose a `model_profitability` metric.
+
+## Blocking integration gaps
+
+1. **No authoritative database adapter for FIFO inputs.** The FIFO helper needs canonical billing owner, stable payment ID, credited token quantity, amount in RUB and timestamp; plus stable charge ID, debit quantity, model and timestamp; plus verified token refunds and bonus-credit lots. Existing aggregate views cannot reconstruct these event-level inputs.
+2. **No normalized provider-invoice read model.** Imported JSON payloads are immutable evidence, but are not yet normalized into a validated relation joining provider, provider task/generation reference, model, amount, currency, invoice identity and FX evidence.
+3. **No verified fee-to-model attribution.** A payment fee cannot be allocated to a model merely because it shares a day or payment period. A source-backed payment-to-top-up-to-token-debit link or an explicitly approved allocation policy is required.
+4. **No completeness contract across the same reporting window.** Late invoices, missing provider statuses, refunds, unresolved FX and duplicate/ambiguous invoice lines must prevent a final model contribution from being marked complete.
+
+## Required implementation sequence
+
+1. Add read-only adapters for authoritative top-ups, token debits, token refunds and bonus credits. Resolve linked Telegram/workspace accounts to one canonical billing owner; exclude ambiguous identities.
+2. Add validated normalized read models for provider invoice lines and payment fees. Preserve source document hash and source entry ID. Keep original evidence append-only.
+3. Reconcile invoice lines to provider task evidence and token charge IDs. Preserve ambiguous evidence, but withhold its amount from confirmed totals.
+4. Define and test fee attribution. If a fee cannot be attributed from source evidence, model contribution remains unknown; do not silently spread it across models.
+5. Calculate FIFO model revenue and pass only fully reconciled RUB costs/fees to `calculate_model_profitability`.
+6. Expose a read-only admin metric only after the data adapter and completeness checks are implemented. Until then, keep the UI status as not ready.
+7. Add PostgreSQL tests for canonical identity merges, late/missing invoice lines, duplicate documents, duplicate task references, refunds, FX gaps, fee attribution and reporting-window completeness. Add API authorization and UI tests.
+
+## Acceptance criteria
+
+A model can be marked complete only when, for the selected window:
+- all paid token credits, bonus credits, token debits and token refunds are accounted for;
+- every attributed debit has an unambiguous model and canonical billing owner;
+- every billable provider cost is reconciled to a unique task/charge or explicitly classified;
+- currency conversion is evidenced and deterministic;
+- payment fees are directly attributed or covered by an approved, tested policy;
+- no unresolved duplicate, missing source, ambiguous identity or late-import condition remains.
+
+Otherwise revenue, cost, contribution and margin remain `null` with machine-readable missing-evidence reasons. Estimates must remain separate from booked or invoice-backed figures.
