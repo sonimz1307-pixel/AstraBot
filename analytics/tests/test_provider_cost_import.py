@@ -162,6 +162,26 @@ class ProviderCostReconciliationTests(unittest.TestCase):
             self.reconcile(self.costs, self.generations, self.charges * 2)
 
 
+    def test_multiple_invoice_lines_for_one_generation_are_ambiguous_and_block_totals(self):
+        costs = self.costs + [{
+            "entry_id": "invoice-duplicate-line", "provider": "kie",
+            "model": "Seedance 2.5", "generation_ref": "task-1",
+            "amount_rub": Decimal("90.00"),
+        }]
+        result = self.reconcile(costs, self.generations, self.charges)
+        self.assertFalse(result["is_reconciled"])
+        self.assertEqual(result["matched_count"], 0)
+        self.assertEqual(
+            result["unmatched_entry_ids"],
+            ["invoice-1", "invoice-duplicate-line"],
+        )
+        self.assertEqual(result["ambiguous_generation_refs"], ["task-1"])
+        self.assertEqual(
+            {issue["reason"] for issue in result["issues"]},
+            {"multiple_invoice_lines_for_generation"},
+        )
+        self.assertIsNone(result["total_rub"])
+
     def test_partial_fx_evidence_never_produces_a_partial_model_total(self):
         costs = [
             self.costs[0],
