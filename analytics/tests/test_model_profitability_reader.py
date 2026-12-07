@@ -18,6 +18,7 @@ class ModelProfitabilityReaderTests(unittest.TestCase):
         costs = {
             "is_reconciled": True, "invoice_verified": True,
             "total_rub": Decimal("100"),
+            "matched_charge_refs": ["charge-1"],
             "by_model": [{"model": "Seedance", "total_rub": Decimal("100")}],
         }
         generations = [{"charge_ref": "charge-1", "model": "Seedance"}]
@@ -40,6 +41,7 @@ class ModelProfitabilityReaderTests(unittest.TestCase):
             staging, billing, provider="kie",
             source_documents=["invoice.csv"], expected_entry_ids=["cost-1"],
         )
+        self.assertTrue(result["generation_scope_matched"])
         row = result["models"][0]
         self.assertEqual(row["revenue_rub"], Decimal("500"))
         self.assertEqual(row["provider_cost_rub"], Decimal("100"))
@@ -64,3 +66,36 @@ class ModelProfitabilityReaderTests(unittest.TestCase):
                 read_selected_model_profitability(
                     None, None, payment_ids=[], generation_entries=[],
                 )
+
+    def test_missing_extra_or_duplicate_charge_coverage_withholds_costs(self):
+        fifo = {
+            "policy": "fifo_paid_token_consumption", "full_history_verified": True,
+            "unattributed_tokens": 0, "models": [
+                {"model": "Seedance", "unattributed_tokens": 0,
+                 "attributed_revenue_rub": Decimal("500")},
+            ],
+        }
+        for refs in ([], ["other-charge"], ["charge-1", "other-charge"],
+                     ["charge-1", "charge-1"]):
+            with self.subTest(refs=refs):
+                costs = {
+                    "is_reconciled": True, "invoice_verified": True,
+                    "total_rub": Decimal("100"), "matched_charge_refs": refs,
+                    "by_model": [{"model": "Seedance", "total_rub": Decimal("100")}],
+                }
+                with patch("analytics.model_profitability_reader.reconcile_yookassa_token_revenue",
+                           return_value=fifo), patch(
+                    "analytics.model_profitability_reader.reconcile_imported_provider_costs",
+                    return_value=costs,
+                ):
+                    result = read_selected_model_profitability(
+                        None, None, payment_ids=["payment-1"],
+                        generation_entries=[{"charge_ref": "charge-1", "model": "Seedance"}],
+                        provider_invoices={"kie": {"source_documents": ["invoice.csv"],
+                                                    "expected_entry_ids": ["cost-1"]}},
+                    )
+                self.assertFalse(result["generation_scope_matched"])
+                row = result["models"][0]
+                self.assertIsNone(row["provider_cost_rub"])
+                self.assertIsNone(row["contribution_rub"])
+                self.assertIn("matching_generation_scope", row["missing_evidence"])
