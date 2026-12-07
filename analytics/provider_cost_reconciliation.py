@@ -91,8 +91,12 @@ def _invoice_rows(rows, provider):
         if not isinstance(ref, str) or not ref.strip() or ref != ref.strip():
             raise ValueError("Imported provider cost requires an exact generation reference")
         ids.add(entry_id)
+        fx_fields = ("rate_to_rub", "rate_date", "rate_source")
+        present_fx = [payload.get(field) is not None for field in fx_fields]
+        if any(present_fx) and not all(present_fx):
+            raise ValueError("Imported provider cost contains incomplete FX evidence")
         amount_rub = None
-        if all(payload.get(field) is not None for field in ("rate_to_rub", "rate_date", "rate_source")):
+        if all(present_fx):
             try:
                 rate_date = date.fromisoformat(payload["rate_date"])
             except (TypeError, ValueError):
