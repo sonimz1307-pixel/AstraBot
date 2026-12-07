@@ -69,6 +69,8 @@ class PaymentFeeImportTests(unittest.TestCase):
         payments = [{"payment_id": "pay-001", "shop_account": "main", "currency": "RUB"}]
         result = reconcile_payment_fees(fees, payments)
         self.assertTrue(result["is_reconciled"])
+        self.assertFalse(result["is_financially_complete"])
+        self.assertFalse(result["fx_complete"])
         self.assertEqual(result["matched_fee_count"], 1)
         self.assertEqual(result["by_payment"][0]["payment_id"], "pay-001")
 
@@ -112,10 +114,25 @@ class PaymentFeeImportTests(unittest.TestCase):
         )
         payment = result["by_payment"][0]
         self.assertTrue(result["is_reconciled"])
+        self.assertTrue(result["is_financially_complete"])
+        self.assertTrue(result["fx_complete"])
         self.assertEqual(payment["fee_count"], 2)
         self.assertEqual(payment["fee_amount"], Decimal("1.00"))
         self.assertEqual(payment["fee_amount_rub"], Decimal("1.00"))
         self.assertTrue(payment["fx_complete"])
+
+    def test_currency_comparison_is_case_insensitive_for_fee_rows(self):
+        from analytics.payment_fee_import import reconcile_payment_fees
+        header = HEADER + ",rate_to_rub,rate_date,rate_source"
+        lower_currency_row = "fee-003,pay-001,main,0.35,rub,2026-12-05T12:00:00Z,monthly.csv,1,2026-12-05,processor statement"
+        rows = parse_payment_fee_csv(header + "\n" + lower_currency_row)
+        result = reconcile_payment_fees(
+            rows,
+            [{"payment_id": "pay-001", "shop_account": "main", "currency": "RUB"}],
+        )
+        self.assertTrue(result["is_reconciled"])
+        self.assertTrue(result["is_financially_complete"])
+        self.assertEqual(result["by_payment"][0]["fee_amount_rub"], Decimal("0.35"))
 
     def test_payment_fee_total_stays_unknown_if_any_matched_line_lacks_fx(self):
         from analytics.payment_fee_import import reconcile_payment_fees
