@@ -41,6 +41,11 @@ class PrivilegeAuditTests(unittest.TestCase):
         self.assertIn("LEFT JOIN pg_roles r ON r.rolname='nabex_analytics_mcp'", self.sql)
         self.assertIn("CASE WHEN r.oid IS NULL THEN false", self.sql)
 
+    def test_checks_inherited_privileges_of_view_and_function_owners(self):
+        self.assertIn("VIEW_OWNER_INHERITS_ROLE", self.sql)
+        self.assertIn("SECURITY_DEFINER_FUNCTION_OWNER_INHERITS_ROLE", self.sql)
+        self.assertIn("SECURITY_DEFINER_FUNCTION_OWNER_OWNS_SOURCE_TABLE", self.sql)
+
     def test_reports_expected_view_select_permissions(self):
         self.assertIn("mcp_can_select", self.sql)
         for view in (
