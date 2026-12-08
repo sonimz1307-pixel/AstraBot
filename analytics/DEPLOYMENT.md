@@ -69,6 +69,18 @@ The dashboard can read `provider_evidence`, an aggregate-only view grouped by Mo
 After applying migration 007 in a disposable/staging analytics database, grant the dedicated reader role SELECT on `nabex_analytics.daily_provider_evidence` only. Do not grant it SELECT on `provider_generation_evidence` or `provider_generation_status_events`. Verify this separation with the role/privilege tests before considering any production configuration.
 
 
+## Bootstrap the empty synthetic staging database
+
+Use an administrative PostgreSQL connection to the separately provisioned staging instance. From the repository root with the analytics dependencies installed, run:
+
+```bash
+python -m analytics.staging_bootstrap --database nabex_analytics_mcp_staging_db
+```
+
+The command prompts for the staging administrator DSN and a new password for `nabex_analytics_mcp`. Enter them only in the terminal. The bootstrap checks the exact database name and an empty application schema, creates sample rows for five synthetic customers, applies the migrations, and runs the privilege, aggregate, and query-budget checks in one transaction. If a check fails, PostgreSQL rolls back the setup.
+
+For a Render database with external access disabled, run this from a trusted same-region Render administrative environment, or temporarily authorize only the IP of the operator running PostgreSQL over TLS. After verification, configure the MCP service with the database's internal URL and the dedicated login. Keep administrative credentials outside the MCP service.
+
 ## Source schema preflight
 
 Before applying analytics SQL in staging, run `analytics/source_schema_preflight.sql` as a DBA or auditor. It reads PostgreSQL catalogs and lists missing source tables, missing columns, and types that require review. Resolve findings before proceeding. The check covers the five existing source tables used by the aggregate views. Migration-owned tables, source data semantics and role privileges are reviewed separately.
