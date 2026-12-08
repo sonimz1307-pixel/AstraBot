@@ -382,7 +382,11 @@ class RemoteTests(unittest.TestCase):
                     {**row, amount_count_field: 4, amount_customer_field: 5},
                     {**row, amount_customer_field: 5},
                     {**row, amount_field: None, amount_customer_field: 0},
-                ]), [row, {**row, amount_field: None}])
+                ]), [
+                    row,
+                    {key: value for key, value in {**row, amount_field: None}.items()
+                     if key != amount_count_field},
+                ])
 
     def test_revenue_requires_each_published_amount_to_meet_its_own_threshold(self):
         from analytics.remote_mcp import suppress_small_cohorts
@@ -393,6 +397,63 @@ class RemoteTests(unittest.TestCase):
             "estimated_rub": 50, "estimated_amount_entries": 6, "estimated_distinct_customers": 4,
         }
         self.assertEqual(suppress_small_cohorts("revenue", [row]), [])
+
+    def test_small_financial_subgroup_counts_are_hidden_without_five_customers(self):
+        from analytics.remote_mcp import suppress_small_cohorts
+
+        payment = {
+            "unique_payment_keys": 12, "distinct_customers": 10,
+            "duplicate_rows": 2, "duplicate_distinct_customers": 1,
+            "conflicting_amount_keys": 0, "conflicting_amount_distinct_customers": 0,
+            "priced_payment_keys": 6, "priced_distinct_customers": 5,
+            "unresolved_amount_keys": 3, "unresolved_amount_distinct_customers": 2,
+            "deduplicated_recorded_rub": None,
+        }
+        safe_payment = suppress_small_cohorts("payment_reconciliation", [payment])[0]
+        self.assertNotIn("duplicate_rows", safe_payment)
+        self.assertEqual(safe_payment["conflicting_amount_keys"], 0)
+        self.assertEqual(safe_payment["priced_payment_keys"], 6)
+        self.assertNotIn("unresolved_amount_keys", safe_payment)
+        for field in (
+            "duplicate_distinct_customers", "conflicting_amount_distinct_customers",
+            "priced_distinct_customers", "unresolved_amount_distinct_customers",
+        ):
+            self.assertNotIn(field, safe_payment)
+
+        revenue = {
+            "ledger_entries": 12, "distinct_customers": 10,
+            "recorded_amount_entries": 6, "recorded_distinct_customers": 5,
+            "recorded_rub": 120, "estimated_amount_entries": 0,
+            "estimated_distinct_customers": 0, "estimated_rub": None,
+            "unknown_amount_entries": 2, "unknown_amount_distinct_customers": 1,
+        }
+        safe_revenue = suppress_small_cohorts("revenue", [revenue])[0]
+        self.assertEqual(safe_revenue["recorded_amount_entries"], 6)
+        self.assertNotIn("unknown_amount_entries", safe_revenue)
+        self.assertNotIn("unknown_amount_distinct_customers", safe_revenue)
+        self.assertNotIn("recorded_distinct_customers", safe_revenue)
+
+        provider = {
+            "charge_entries": 12, "distinct_customers": 10,
+            "priced_entries": 2, "priced_distinct_customers": 1,
+            "estimated_provider_usd": None,
+        }
+        safe_provider = suppress_small_cohorts("provider_estimates", [provider])[0]
+        self.assertNotIn("priced_entries", safe_provider)
+        self.assertNotIn("priced_distinct_customers", safe_provider)
+
+    def test_subgroup_counts_fail_closed_when_supporting_customer_count_is_missing(self):
+        from analytics.remote_mcp import suppress_small_cohorts
+
+        row = {
+            "ledger_entries": 12, "distinct_customers": 10,
+            "recorded_amount_entries": 6, "recorded_rub": None,
+            "estimated_amount_entries": 0, "estimated_rub": None,
+            "unknown_amount_entries": 5,
+        }
+        result = suppress_small_cohorts("revenue", [row])[0]
+        self.assertNotIn("unknown_amount_entries", result)
+        self.assertNotIn("recorded_amount_entries", result)
 
     def test_all_metric_suppression_fields_match_sql_views(self):
         from analytics.remote_mcp import COHORT_COUNT_FIELDS

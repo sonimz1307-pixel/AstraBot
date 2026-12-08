@@ -1118,7 +1118,8 @@ class PostgresTests(unittest.TestCase):
             revenue = c.execute("""
                 SELECT recorded_amount_entries, estimated_amount_entries, unknown_amount_entries,
                        recorded_rub, estimated_rub,
-                       distinct_customers, recorded_distinct_customers, estimated_distinct_customers
+                       distinct_customers, recorded_distinct_customers, estimated_distinct_customers,
+                       unknown_amount_distinct_customers
                   FROM nabex_analytics.daily_revenue
                  WHERE day_msk = DATE '2026-07-08' AND reason = 'yookassa_topup'
             """).fetchone()
@@ -1131,7 +1132,7 @@ class PostgresTests(unittest.TestCase):
             c.rollback()
 
         self.assertEqual(provider, (5, Decimal("1.0"), 6, 1))
-        self.assertEqual(revenue, (5, 5, 5, Decimal("300"), Decimal("1000"), 7, 1, 1))
+        self.assertEqual(revenue, (5, 5, 5, Decimal("300"), Decimal("1000"), 7, 1, 1, 5))
         self.assertEqual(reconciliation, (5, Decimal("300"), 7, 1))
 
     def test_provider_evidence_metric_exposes_only_aggregate_latest_status(self):
@@ -1780,7 +1781,10 @@ class PostgresTests(unittest.TestCase):
                  WHERE day_msk = DATE '2026-08-18' AND reason = 'yookassa_topup'
             """).fetchone()
             reconciliation = c.execute("""
-                SELECT unique_payment_keys, duplicate_rows,
+                SELECT unique_payment_keys, duplicate_rows, duplicate_distinct_customers,
+                       conflicting_amount_keys, conflicting_amount_distinct_customers,
+                       priced_payment_keys, priced_distinct_customers,
+                       unresolved_amount_keys, unresolved_amount_distinct_customers,
                        deduplicated_recorded_rub, distinct_customers
                   FROM nabex_analytics.daily_payment_reconciliation
                  WHERE day_msk = DATE '2026-08-18'
@@ -1788,7 +1792,7 @@ class PostgresTests(unittest.TestCase):
             c.rollback()
 
         self.assertEqual(revenue, (4, Decimal("240"), 1))
-        self.assertEqual(reconciliation, (4, 4, Decimal("240"), 1))
+        self.assertEqual(reconciliation, (4, 4, 1, 0, 0, 4, 1, 0, 0, Decimal("240"), 1))
 
     def test_paid_generation_view_classifies_known_model_charge_reasons(self):
         with self.connect() as c:

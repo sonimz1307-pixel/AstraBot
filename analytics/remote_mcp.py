@@ -194,6 +194,22 @@ COHORT_REQUIRED_AMOUNT_FIELDS = {
     },
 }
 
+COHORT_SUBGROUP_COUNT_FIELDS = {
+    # Visible sub-counts are released only when their own supporting cohort is k>=5.
+    "payment_reconciliation": {
+        "duplicate_rows": "duplicate_distinct_customers",
+        "conflicting_amount_keys": "conflicting_amount_distinct_customers",
+        "priced_payment_keys": "priced_distinct_customers",
+        "unresolved_amount_keys": "unresolved_amount_distinct_customers",
+    },
+    "provider_estimates": {"priced_entries": "priced_distinct_customers"},
+    "revenue": {
+        "recorded_amount_entries": "recorded_distinct_customers",
+        "estimated_amount_entries": "estimated_distinct_customers",
+        "unknown_amount_entries": "unknown_amount_distinct_customers",
+    },
+}
+
 def suppress_small_cohorts(metric, rows):
     """Fail closed unless event volume and distinct-customer cohort both meet k=5.
 
@@ -224,7 +240,11 @@ def suppress_small_cohorts(metric, rows):
             for row in cohort
         ]
     required_counts = COHORT_REQUIRED_AMOUNT_FIELDS.get(metric, {})
-    internal_fields = {customer_field for _, customer_field in required_counts.values()}
+    subgroup_counts = COHORT_SUBGROUP_COUNT_FIELDS.get(metric, {})
+    internal_fields = (
+        {customer_field for _, customer_field in required_counts.values()}
+        | set(subgroup_counts.values())
+    )
     visible = []
     for row in rows:
         if not (meets_threshold(row.get(count_field))
@@ -234,7 +254,21 @@ def suppress_small_cohorts(metric, rows):
                and not all(meets_threshold(row.get(field)) for field in supporting_fields)
                for amount_field, supporting_fields in required_counts.items()):
             continue
-        visible.append({key: value for key, value in row.items() if key not in internal_fields})
+        suppressed_subgroups = set()
+        for count_field, customer_field in subgroup_counts.items():
+            subgroup_count = row.get(count_field)
+            subgroup_customers = row.get(customer_field)
+            if type(subgroup_count) is not int or subgroup_count < 0:
+                suppressed_subgroups.add(count_field)
+            elif subgroup_count > 0 and (
+                subgroup_count < MINIMUM_COHORT_SIZE
+                or not meets_threshold(subgroup_customers)
+            ):
+                suppressed_subgroups.add(count_field)
+        visible.append({
+            key: value for key, value in row.items()
+            if key not in internal_fields and key not in suppressed_subgroups
+        })
     return visible
 
 def suppress_small_client_totals(rows):
