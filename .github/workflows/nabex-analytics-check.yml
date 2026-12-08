@@ -183,12 +183,35 @@ jobs:
                   capture_output=True, text=True, timeout=20, check=True,
               )
               dns_payload = json.loads(doh.stdout)
+              answers = dns_payload.get("Answer", [])
               ips = [
-                  answer.get("data") for answer in dns_payload.get("Answer", [])
-                  if answer.get("type") == 1 and answer.get("data")
+                  answer.get("data") for answer in answers
+                  if str(answer.get("type")) == "1" and answer.get("data")
               ]
               if not ips:
-                  raise SystemExit("Cloudflare DNS-over-HTTPS returned no A records for KIE API.")
+                  doh_aaaa = subprocess.run(
+                      [
+                          "curl", "--silent", "--show-error", "--fail",
+                          "--resolve", "cloudflare-dns.com:443:1.1.1.1",
+                          f"https://cloudflare-dns.com/dns-query?name={api_host}&type=AAAA",
+                          "-H", "accept: application/dns-json",
+                      ],
+                      capture_output=True, text=True, timeout=20, check=True,
+                  )
+                  aaaa_payload = json.loads(doh_aaaa.stdout)
+                  aaaa_answers = aaaa_payload.get("Answer", [])
+                  ips = [
+                      answer.get("data") for answer in aaaa_answers
+                      if str(answer.get("type")) == "28" and answer.get("data")
+                  ]
+                  if ips:
+                      print("KIE API DNS-over-HTTPS returned IPv6 records.")
+              if not ips:
+                  answer_types = sorted({str(answer.get("type")) for answer in answers})
+                  raise SystemExit(
+                      "Cloudflare DNS-over-HTTPS returned no A/AAAA records for KIE API "
+                      f"(DNS status={dns_payload.get('Status')}, answer types={answer_types})."
+                  )
               original_getaddrinfo = socket.getaddrinfo
 
               def _kie_dns_fallback(host, port, family=0, socktype=0, proto=0, flags=0):
