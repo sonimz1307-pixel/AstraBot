@@ -7,18 +7,22 @@ services:
   - type: web
     name: nabex-analytics-mcp-staging
     runtime: python
+    region: oregon
     branch: feature/nabex-analytics
     plan: free
     buildCommand: pip install -r analytics/requirements.txt
-    startCommand: python -m analytics.remote_mcp
+    startCommand: >-
+      export PGPASSWORD="${NABEX_STAGING_READER_PASSWORD:?Missing staging reader password}"
+      NABEX_OAUTH_RESOURCE="${RENDER_EXTERNAL_URL:?Missing Render URL}/mcp"
+      && python -c 'from analytics.remote_mcp import _mcp_database_connection; _mcp_database_connection().close()'
+      && exec python -m analytics.remote_mcp
     healthCheckPath: /healthz
     autoDeployTrigger: "off"
     envVars:
+      - fromGroup: nabex-analytics-mcp-staging-reader-4m4s
       - key: PORT
         value: "8000"
       - key: NABEX_OAUTH_ISSUER
-        sync: false
-      - key: NABEX_OAUTH_RESOURCE
         sync: false
       - key: NABEX_OAUTH_JWKS
         sync: false
@@ -28,6 +32,7 @@ services:
         sync: false
       - key: NABEX_OAUTH_ALLOWED_ORG_IDS
         sync: false
+      # Use the internal hostname and analytics reader login without a password in the DSN.
       - key: NABEX_ANALYTICS_MCP_DSN
         sync: false
       - key: NABEX_ANALYTICS_SUBJECT_HMAC_KEY
