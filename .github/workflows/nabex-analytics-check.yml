@@ -150,8 +150,8 @@ jobs:
           token = "".join(os.environ["KIE_API_TOKEN"].split())
           if not token:
               raise SystemExit("KIE_API_TOKEN is empty.")
-          # Use the same fallback API host that was verified from Render.
-          api_base = (os.getenv("KIE_API_BASE") or "https://kieai.erweima.ai").strip().rstrip("/")
+          # KIE's official API base URL from docs.kie.ai.
+          api_base = (os.getenv("KIE_API_BASE") or "https://api.kie.ai").strip().rstrip("/")
           request = urllib.request.Request(
               api_base + "/api/v1/chat/credit",
               headers={"Authorization": f"Bearer {token}"},
