@@ -172,52 +172,73 @@ jobs:
                       time.sleep(3 * attempt)
 
           if dns_error is not None:
-              print("KIE API system DNS failed; trying Cloudflare DNS-over-HTTPS.")
-              doh = subprocess.run(
-                  [
-                      "curl", "--silent", "--show-error", "--fail",
-                      "--resolve", "cloudflare-dns.com:443:1.1.1.1",
-                      f"https://cloudflare-dns.com/dns-query?name={api_host}&type=A",
-                      "-H", "accept: application/dns-json",
-                  ],
-                  capture_output=True, text=True, timeout=20, check=True,
-              )
-              dns_payload = json.loads(doh.stdout)
-              answers = dns_payload.get("Answer", [])
-              ips = [
-                  answer.get("data") for answer in answers
-                  if str(answer.get("type")) == "1" and answer.get("data")
+              print("KIE API system DNS failed; trying independent DNS-over-HTTPS resolvers.")
+              resolver_specs = [
+                  {
+                      "name": "Cloudflare",
+                      "host": "cloudflare-dns.com",
+                      "ip": "1.1.1.1",
+                      "url": "https://cloudflare-dns.com/dns-query?name={host}&type={record_type}",
+                  },
+                  {
+                      "name": "Google",
+                      "host": "dns.google",
+                      "ip": "8.8.8.8",
+                      "url": "https://dns.google/resolve?name={host}&type={record_type}",
+                  },
               ]
-              if not ips:
-                  doh_aaaa = subprocess.run(
-                      [
-                          "curl", "--silent", "--show-error", "--fail",
-                          "--resolve", "cloudflare-dns.com:443:1.1.1.1",
-                          f"https://cloudflare-dns.com/dns-query?name={api_host}&type=AAAA",
-                          "-H", "accept: application/dns-json",
-                      ],
-                      capture_output=True, text=True, timeout=20, check=True,
+              resolved_ips = []
+              resolver_failures = []
+
+              for resolver in resolver_specs:
+                  resolver_ips = []
+                  statuses = []
+                  try:
+                      for record_type in ("A", "AAAA"):
+                          query = subprocess.run(
+                              [
+                                  "curl", "--silent", "--show-error", "--fail",
+                                  "--resolve", f"{resolver['host']}:443:{resolver['ip']}",
+                                  resolver["url"].format(host=api_host, record_type=record_type),
+                                  "-H", "accept: application/dns-json",
+                              ],
+                              capture_output=True, text=True, timeout=20, check=True,
+                          )
+                          dns_payload = json.loads(query.stdout)
+                          statuses.append(dns_payload.get("Status"))
+                          answers = dns_payload.get("Answer", [])
+                          expected_type = "1" if record_type == "A" else "28"
+                          resolver_ips.extend(
+                              answer.get("data") for answer in answers
+                              if str(answer.get("type")) == expected_type and answer.get("data")
+                          )
+                  except Exception as error:
+                      resolver_failures.append(
+                          f"{resolver['name']}: {type(error).__name__}"
+                      )
+                      continue
+
+                  if resolver_ips:
+                      resolved_ips = list(dict.fromkeys(resolver_ips))
+                      print(f"KIE API DNS-over-HTTPS fallback via {resolver['name']}: successful.")
+                      break
+
+                  resolver_failures.append(
+                      f"{resolver['name']}: no A/AAAA records (DNS statuses={statuses})"
                   )
-                  aaaa_payload = json.loads(doh_aaaa.stdout)
-                  aaaa_answers = aaaa_payload.get("Answer", [])
-                  ips = [
-                      answer.get("data") for answer in aaaa_answers
-                      if str(answer.get("type")) == "28" and answer.get("data")
-                  ]
-                  if ips:
-                      print("KIE API DNS-over-HTTPS returned IPv6 records.")
-              if not ips:
-                  answer_types = sorted({str(answer.get("type")) for answer in answers})
+
+              if not resolved_ips:
                   raise SystemExit(
-                      "Cloudflare DNS-over-HTTPS returned no A/AAAA records for KIE API "
-                      f"(DNS status={dns_payload.get('Status')}, answer types={answer_types})."
+                      "No public A/AAAA records were returned for KIE API by the "
+                      "available DNS-over-HTTPS resolvers. " + "; ".join(resolver_failures)
                   )
+
               original_getaddrinfo = socket.getaddrinfo
 
               def _kie_dns_fallback(host, port, family=0, socktype=0, proto=0, flags=0):
                   if host == api_host:
                       resolved = []
-                      for ip in ips:
+                      for ip in resolved_ips:
                           resolved.extend(
                               original_getaddrinfo(ip, port, family, socktype, proto, flags)
                           )
@@ -226,8 +247,6 @@ jobs:
 
               socket.getaddrinfo = _kie_dns_fallback
               socket.getaddrinfo(api_host, 443, type=socket.SOCK_STREAM)
-              print("KIE API DNS-over-HTTPS fallback: successful.")
-
           request = urllib.request.Request(
               api_base + "/api/v1/chat/credit",
               headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
