@@ -158,13 +158,22 @@ jobs:
           api_host = urlparse(api_base).hostname
           if not api_host:
               raise SystemExit("KIE_API_BASE is not a valid HTTPS URL.")
-          try:
-              socket.getaddrinfo(api_host, 443, type=socket.SOCK_STREAM)
-              print("KIE API DNS lookup: successful.")
-          except OSError as error:
+          dns_error = None
+          for attempt in range(1, 4):
+              try:
+                  socket.getaddrinfo(api_host, 443, type=socket.SOCK_STREAM)
+                  print("KIE API DNS lookup: successful.")
+                  dns_error = None
+                  break
+              except OSError as error:
+                  dns_error = error
+                  if attempt < 3:
+                      time.sleep(3 * attempt)
+          if dns_error is not None:
               raise SystemExit(
-                  f"KIE API DNS lookup failed for {api_host}: {type(error).__name__}."
-              ) from error
+                  f"KIE API DNS lookup failed for {api_host} after 3 attempts: "
+                  f"{type(dns_error).__name__}."
+              ) from dns_error
 
           request = urllib.request.Request(
               api_base + "/api/v1/chat/credit",
