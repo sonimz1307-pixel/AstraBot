@@ -145,6 +145,7 @@ jobs:
           import json
           import os
           import socket
+          import subprocess
           import time
           import urllib.error
           import urllib.request
@@ -162,18 +163,47 @@ jobs:
           for attempt in range(1, 4):
               try:
                   socket.getaddrinfo(api_host, 443, type=socket.SOCK_STREAM)
-                  print("KIE API DNS lookup: successful.")
+                  print("KIE API system DNS lookup: successful.")
                   dns_error = None
                   break
               except OSError as error:
                   dns_error = error
                   if attempt < 3:
                       time.sleep(3 * attempt)
+
           if dns_error is not None:
-              raise SystemExit(
-                  f"KIE API DNS lookup failed for {api_host} after 3 attempts: "
-                  f"{type(dns_error).__name__}."
-              ) from dns_error
+              print("KIE API system DNS failed; trying Cloudflare DNS-over-HTTPS.")
+              doh = subprocess.run(
+                  [
+                      "curl", "--silent", "--show-error", "--fail",
+                      "--resolve", "cloudflare-dns.com:443:1.1.1.1",
+                      f"https://cloudflare-dns.com/dns-query?name={api_host}&type=A",
+                      "-H", "accept: application/dns-json",
+                  ],
+                  capture_output=True, text=True, timeout=20, check=True,
+              )
+              dns_payload = json.loads(doh.stdout)
+              ips = [
+                  answer.get("data") for answer in dns_payload.get("Answer", [])
+                  if answer.get("type") == 1 and answer.get("data")
+              ]
+              if not ips:
+                  raise SystemExit("Cloudflare DNS-over-HTTPS returned no A records for KIE API.")
+              original_getaddrinfo = socket.getaddrinfo
+
+              def _kie_dns_fallback(host, port, family=0, socktype=0, proto=0, flags=0):
+                  if host == api_host:
+                      resolved = []
+                      for ip in ips:
+                          resolved.extend(
+                              original_getaddrinfo(ip, port, family, socktype, proto, flags)
+                          )
+                      return resolved
+                  return original_getaddrinfo(host, port, family, socktype, proto, flags)
+
+              socket.getaddrinfo = _kie_dns_fallback
+              socket.getaddrinfo(api_host, 443, type=socket.SOCK_STREAM)
+              print("KIE API DNS-over-HTTPS fallback: successful.")
 
           request = urllib.request.Request(
               api_base + "/api/v1/chat/credit",
