@@ -144,29 +144,55 @@ jobs:
           python - <<'PY'
           import json
           import os
+          import socket
+          import time
           import urllib.error
           import urllib.request
+          from urllib.parse import urlparse
 
           token = "".join(os.environ["KIE_API_TOKEN"].split())
           if not token:
               raise SystemExit("KIE_API_TOKEN is empty.")
           # KIE's official API base URL from docs.kie.ai.
           api_base = (os.getenv("KIE_API_BASE") or "https://api.kie.ai").strip().rstrip("/")
+          api_host = urlparse(api_base).hostname
+          if not api_host:
+              raise SystemExit("KIE_API_BASE is not a valid HTTPS URL.")
+          try:
+              socket.getaddrinfo(api_host, 443, type=socket.SOCK_STREAM)
+              print("KIE API DNS lookup: successful.")
+          except OSError as error:
+              raise SystemExit(
+                  f"KIE API DNS lookup failed for {api_host}: {type(error).__name__}."
+              ) from error
+
           request = urllib.request.Request(
               api_base + "/api/v1/chat/credit",
-              headers={"Authorization": f"Bearer {token}"},
+              headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
               method="GET",
           )
-          try:
-              with urllib.request.urlopen(request, timeout=20) as response:
-                  payload = json.loads(response.read().decode("utf-8"))
-                  if payload.get("code") != 200:
-                      raise SystemExit(
-                          f"KIE authentication failed: API code {payload.get('code')}"
+          # Use a direct connection rather than inheriting an unrelated runner proxy.
+          opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+          for attempt in range(1, 4):
+              try:
+                  with opener.open(request, timeout=20) as response:
+                      payload = json.loads(response.read().decode("utf-8"))
+                      if payload.get("code") != 200:
+                          raise SystemExit(
+                              f"KIE authentication failed: API code {payload.get('code')}"
+                          )
+                      print("KIE API authentication: successful (HTTP 200, API code 200).")
+                      print("Credit balance was intentionally not printed.")
+                      break
+              except urllib.error.HTTPError as error:
+                  print(f"KIE API authentication failed: HTTP {error.code}.")
+                  raise
+              except urllib.error.URLError as error:
+                  if attempt == 3:
+                      print(
+                          "KIE API network request failed after 3 attempts: "
+                          f"{type(error.reason).__name__}."
                       )
-                  print("KIE API authentication: successful (HTTP 200, API code 200).")
-                  print("Credit balance was intentionally not printed.")
-          except urllib.error.HTTPError as error:
-              print(f"KIE API authentication failed: HTTP {error.code}.")
-              raise
+                      raise
+                  time.sleep(3 * attempt)
           PY
