@@ -98,11 +98,11 @@ SELECT day_msk, reason, count(*) AS ledger_entries,
        sum(recorded_amount) FILTER (WHERE is_recorded) AS recorded_rub,
        sum(estimated_amount) FILTER (WHERE is_estimated) AS estimated_rub,
        count(*) FILTER (WHERE NOT is_recorded AND NOT is_estimated) AS unknown_amount_entries,
-       count(DISTINCT customer_key) FILTER (WHERE NOT is_recorded AND NOT is_estimated)
-           AS unknown_amount_distinct_customers,
        count(DISTINCT customer_key) AS distinct_customers,
        count(DISTINCT customer_key) FILTER (WHERE is_recorded) AS recorded_distinct_customers,
-       count(DISTINCT customer_key) FILTER (WHERE is_estimated) AS estimated_distinct_customers
+       count(DISTINCT customer_key) FILTER (WHERE is_estimated) AS estimated_distinct_customers,
+       count(DISTINCT customer_key) FILTER (WHERE NOT is_recorded AND NOT is_estimated)
+           AS unknown_amount_distinct_customers
   FROM classified
  GROUP BY 1, 2;
 
@@ -186,22 +186,11 @@ WITH owner_candidates AS (
 SELECT (r.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
        count(*) FILTER (WHERE r.rn=1) AS unique_payment_keys,
        count(*) FILTER (WHERE r.rn>1) AS duplicate_rows,
-       count(DISTINCT r.customer_key) FILTER
-         (WHERE r.rn>1 AND cc.customer_keys=1 AND cc.customer_key_rows=r.key_rows)
-           AS duplicate_distinct_customers,
        count(*) FILTER (WHERE r.rn=1 AND r.lo<>r.hi) AS conflicting_amount_keys,
-       count(DISTINCT r.customer_key) FILTER
-         (WHERE r.rn=1 AND r.lo<>r.hi
-           AND cc.customer_keys=1 AND cc.customer_key_rows=r.key_rows)
-           AS conflicting_amount_distinct_customers,
        count(*) FILTER (WHERE r.rn=1 AND r.amount_rows = r.key_rows
                           AND r.lo = r.hi AND r.lo IS NOT NULL) AS priced_payment_keys,
        count(*) FILTER (WHERE r.rn=1 AND (r.amount_rows < r.key_rows
                           OR r.lo IS NULL OR r.lo<>r.hi)) AS unresolved_amount_keys,
-       count(DISTINCT r.customer_key) FILTER
-         (WHERE r.rn=1 AND (r.amount_rows < r.key_rows OR r.lo IS NULL OR r.lo<>r.hi)
-           AND cc.customer_keys=1 AND cc.customer_key_rows=r.key_rows)
-           AS unresolved_amount_distinct_customers,
        sum(r.lo) FILTER (WHERE r.rn=1 AND r.amount_rows = r.key_rows
                            AND r.lo=r.hi) AS deduplicated_recorded_rub,
        count(DISTINCT r.customer_key) FILTER
@@ -209,7 +198,18 @@ SELECT (r.created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
                         AND cc.customer_key_rows=r.key_rows) AS distinct_customers,
        count(DISTINCT r.customer_key) FILTER
          (WHERE r.rn=1 AND cc.customer_keys=1 AND cc.customer_key_rows=r.key_rows
-                       AND r.amount_rows=r.key_rows AND r.lo=r.hi) AS priced_distinct_customers
+                       AND r.amount_rows=r.key_rows AND r.lo=r.hi) AS priced_distinct_customers,
+       count(DISTINCT r.customer_key) FILTER
+         (WHERE r.rn>1 AND cc.customer_keys=1 AND cc.customer_key_rows=r.key_rows)
+           AS duplicate_distinct_customers,
+       count(DISTINCT r.customer_key) FILTER
+         (WHERE r.rn=1 AND r.lo<>r.hi
+           AND cc.customer_keys=1 AND cc.customer_key_rows=r.key_rows)
+           AS conflicting_amount_distinct_customers,
+       count(DISTINCT r.customer_key) FILTER
+         (WHERE r.rn=1 AND (r.amount_rows < r.key_rows OR r.lo IS NULL OR r.lo<>r.hi)
+           AND cc.customer_keys=1 AND cc.customer_key_rows=r.key_rows)
+           AS unresolved_amount_distinct_customers
   FROM ranked r
   JOIN customer_counts cc USING (payment_key)
  GROUP BY 1;
