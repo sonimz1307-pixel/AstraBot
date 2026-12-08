@@ -1,6 +1,6 @@
 # NABEX → ChatGPT connection checklist
 
-Status: preparation only. This document does not create an OAuth application, database role, Render service, migration, or deployment.
+Status: isolated staging verification completed 2026-12-08; production access remains disabled. This document does not authorize or perform production database changes or deployment. The dated sections below are historical preparation notes; see [STAGING_VERIFICATION_2026-12-08.md](STAGING_VERIFICATION_2026-12-08.md) for the current staging state.
 
 ## 0. Approved access boundary
 
@@ -14,16 +14,18 @@ Approved scope: ChatGPT is an administrative analytics assistant for NABEX only.
 - Keep the OAuth audience/resource and scope restricted to the dedicated NABEX administrative analytics MCP service. The scope `analytics:read` must not be reused for customer-facing APIs.
 - Enforce aggregation and field minimization in the server/database query layer, not merely in prompt instructions.
 
-If an aggregate could reveal an individual customer (for example, a very small cohort), suppress or coarsen it before returning results. The remote MCP response layer now applies a fail-closed minimum cohort size of five to grouped metric rows: rows with missing, non-integer, boolean, or fewer-than-five count fields are omitted. The client-total snapshot returns only the overall unique-client count when it is a valid integer of at least five; component counts are omitted entirely to prevent complementary disclosure. For monetary sub-totals, suppression also checks the count of records contributing to each non-null amount (for example, priced provider estimates and recorded/estimated revenue), not just the broader event count. Provider task evidence is stricter: if any status bucket within a day/provider/model cohort has fewer than five tasks, the entire cohort is suppressed to prevent complementary disclosure across statuses. Review every metric/tool output for re-identification risk before enabling production access. **Production blocker remains:** the response-layer suppression and tests cover known count and amount contributors, but the SQL views have not yet been comprehensively audited for every count, subtotal, and complementary-disclosure path. CI does not prove resistance to all inference attacks. Complete a metric-by-metric SQL output inventory and test before production access.
+If an aggregate could reveal an individual customer (for example, a very small cohort), suppress or coarsen it before returning results. The remote MCP response layer now applies a fail-closed minimum cohort size of five to grouped metric rows: rows with missing, non-integer, boolean, or fewer-than-five count fields are omitted. The client-total snapshot returns only the overall unique-client count when it is a valid integer of at least five; component counts are omitted entirely to prevent complementary disclosure. For monetary sub-totals and visible sub-counts, suppression checks the count of records and distinct customers contributing to each subgroup; unsupported or small sub-count fields are omitted. Migration 013 adds support counts for duplicate/conflicting/unresolved payment subgroups and unknown revenue amounts. Provider task evidence is stricter: if any status bucket within a day/provider/model cohort has fewer than five tasks, the entire cohort is suppressed to prevent complementary disclosure across statuses. Review every metric/tool output for re-identification risk before enabling production access. **Production blocker remains:** known count, amount, and visible subgroup contributors now have explicit support counts and regression tests. A full review of every output column and possible cross-metric inference path is still required before production access. CI does not prove resistance to all inference attacks.
 
 ## 1. Current implementation boundary
 
-The remote MCP prototype is on `feature/nabex-analytics` and exposes two aggregate read tools:
+The isolated staging MCP service is deployed at `https://nabex-analytics-mcp-staging-niin.onrender.com/mcp` from `feature/nabex-analytics`; automatic deployment is disabled. The ChatGPT plugin `NABEX Analytics Staging` was connected through WorkOS staging OAuth on 2026-12-08.
+
+It exposes two aggregate read tools:
 
 - `get_clients`
 - `get_metrics`
 
-The server validates access tokens, including an explicit allowlist of OAuth client IDs, and publishes OAuth Protected Resource Metadata. It is a resource server, not an authorization server. The following are not yet provisioned: public HTTPS hosting, external OAuth authorization server/client registration, and the production PostgreSQL reader login.
+The server validates access tokens, including an explicit allowlist of OAuth client IDs, and publishes OAuth Protected Resource Metadata. It is a resource server, not an authorization server. The production PostgreSQL reader login, production OAuth configuration, and production MCP service are not provisioned. The staging service uses synthetic data only.
 
 ## 2. External OAuth provider requirements
 
