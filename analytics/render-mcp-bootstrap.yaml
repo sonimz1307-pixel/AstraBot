@@ -1,0 +1,27 @@
+# Temporary service for provisioning the dedicated synthetic staging database.
+previews:
+  generation: "off"
+
+services:
+  - type: web
+    name: nabex-analytics-mcp-bootstrap
+    runtime: python
+    region: oregon
+    branch: feature/nabex-analytics
+    plan: free
+    buildCommand: pip install -r analytics/requirements.txt
+    startCommand: python -m analytics.render_staging_bootstrap
+    healthCheckPath: /healthz
+    autoDeployTrigger: "off"
+    envVars:
+      - key: NABEX_STAGING_ADMIN_DSN
+        fromDatabase:
+          name: nabex-analytics-mcp-staging-db
+          property: connectionString
+      - fromGroup: nabex-analytics-mcp-staging-reader
+
+envVarGroups:
+  - name: nabex-analytics-mcp-staging-reader
+    envVars:
+      - key: NABEX_STAGING_READER_PASSWORD
+        generateValue: true
