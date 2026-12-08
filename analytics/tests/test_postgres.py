@@ -257,6 +257,9 @@ class PostgresTests(unittest.TestCase):
         }
         token = jwt.encode({**claims, "scope": SCOPE}, signing_key, algorithm="RS256")
         wrong_scope = jwt.encode({**claims, "scope": "profile"}, signing_key, algorithm="RS256")
+        member_token = jwt.encode(
+            {**claims, "scope": SCOPE, "roles": ["member"]}, signing_key, algorithm="RS256",
+        )
         headers = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-03-26"}
         server = build_server(issuer, resource, verifier)
         body = {
@@ -272,9 +275,13 @@ class PostgresTests(unittest.TestCase):
         }
         with patch.dict(os.environ, env), patch("psycopg.connect", wraps=psycopg.connect) as connect:
             with TestClient(server.streamable_http_app(), base_url="https://analytics.example.test") as client:
-                unapproved = client.post("/mcp", json=body, headers={**headers, "Authorization": f"Bearer {wrong_scope}"})
-                self.assertEqual(unapproved.status_code, 401)
-                connect.assert_not_called()
+                for case, denied_token in (("wrong scope", wrong_scope), ("member role", member_token)):
+                    with self.subTest(case=case):
+                        denied = client.post(
+                            "/mcp", json=body, headers={**headers, "Authorization": f"Bearer {denied_token}"},
+                        )
+                        self.assertEqual(denied.status_code, 401)
+                        connect.assert_not_called()
 
                 authorized = {**headers, "Authorization": f"Bearer {token}"}
                 initialized = client.post("/mcp", headers=authorized, json={
