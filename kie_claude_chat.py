@@ -25,10 +25,14 @@ KIE_CLAUDE_OPUS_MODEL_ID = (os.getenv("KIE_CLAUDE_OPUS_MODEL", "claude-opus-4-7"
 KIE_CLAUDE_OPUS_DISPLAY_NAME = "Claude Opus 4.7"
 KIE_CLAUDE_FABLE_MODEL_ID = (os.getenv("KIE_CLAUDE_FABLE_MODEL", "claude-fable-5") or "claude-fable-5").strip()
 KIE_CLAUDE_FABLE_DISPLAY_NAME = "Claude Fable 5"
-KIE_CLAUDE_API_URL = (
-    os.getenv("KIE_CLAUDE_API_URL", "https://api.kie.ai/claude/v1/messages")
-    or "https://api.kie.ai/claude/v1/messages"
-).strip()
+def _kie_claude_api_url() -> str:
+    """Build the KIE Claude endpoint from the configured API base."""
+    base = (os.getenv("KIE_API_BASE") or "https://api.kie.ai").strip().rstrip("/")
+    override = (os.getenv("KIE_CLAUDE_API_URL") or "").strip()
+    return override or f"{base}/claude/v1/messages"
+
+
+KIE_CLAUDE_API_URL = _kie_claude_api_url()
 KIE_CLAUDE_TIMEOUT_SEC = float(os.getenv("KIE_CLAUDE_TIMEOUT_SEC", "120") or "120")
 KIE_CLAUDE_MAX_TOKENS = int(os.getenv("KIE_CLAUDE_MAX_TOKENS", "1500") or "1500")
 KIE_CLAUDE_SUMMARY_MAX_CHARS = int(os.getenv("KIE_CLAUDE_SUMMARY_MAX_CHARS", "5000") or "5000")
@@ -322,7 +326,7 @@ async def kie_claude_answer(
 
     async with httpx.AsyncClient(timeout=timeout_sec) as client:
         response = await client.post(
-            KIE_CLAUDE_API_URL,
+            _kie_claude_api_url(),
             headers={
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json",
