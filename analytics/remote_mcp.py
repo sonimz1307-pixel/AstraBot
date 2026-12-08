@@ -2,6 +2,7 @@
 import os
 import hashlib
 import hmac
+import logging
 from datetime import date, timedelta
 from urllib.parse import urlsplit
 import anyio
@@ -18,6 +19,7 @@ from analytics.mcp_server import query
 SCOPE = "analytics:read"
 MCP_RESOURCE_PATH = "/mcp"
 MCP_DATABASE_ROLE = "nabex_analytics_mcp"
+logger = logging.getLogger(__name__)
 
 class VerifiedAccessToken(AccessToken):
     subject: str
@@ -154,6 +156,8 @@ class Verifier(TokenVerifier):
         if (not isinstance(roles, list)
                 or any(not isinstance(role, str) for role in roles)
                 or self.required_role not in roles):
+            if os.environ.get("NABEX_MCP_LOG_ROLE_DENIALS") == "true":
+                logger.warning("Analytics MCP OAuth denied: required administrative role missing")
             return None
         return VerifiedAccessToken(token=token, client_id=client,
                                    scopes=scopes.split(), expires_at=int(claims["exp"]),

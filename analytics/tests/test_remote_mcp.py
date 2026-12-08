@@ -1,8 +1,9 @@
+import os
 import time
 from datetime import date
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from starlette.testclient import TestClient
@@ -215,7 +216,16 @@ class RemoteTests(unittest.TestCase):
         self.assertIsNone(self.verifier.decode(self.token(roles=[])))
 
     def test_non_admin_role_is_rejected(self):
-        self.assertIsNone(self.verifier.decode(self.token(roles=["nabex_user"])))
+        token = self.token(roles=["nabex_user"])
+        with patch.dict(os.environ, {"NABEX_MCP_LOG_ROLE_DENIALS": ""}):
+            with self.assertNoLogs("analytics.remote_mcp", level="WARNING"):
+                self.assertIsNone(self.verifier.decode(token))
+        with patch.dict(os.environ, {"NABEX_MCP_LOG_ROLE_DENIALS": "true"}):
+            with self.assertLogs("analytics.remote_mcp", level="WARNING") as logs:
+                self.assertIsNone(self.verifier.decode(token))
+        self.assertEqual(logs.output, [
+            "WARNING:analytics.remote_mcp:Analytics MCP OAuth denied: required administrative role missing",
+        ])
 
     def test_required_administrative_role_is_accepted(self):
         access = self.verifier.decode(self.token(roles=["nabex_admin"]))
