@@ -47,7 +47,7 @@ The response sanitizer omits each visible subgroup count unless its own supporti
 
 The regression suite covers missing support counts, small subgroup counts, amount-specific cohorts, canonical customer resolution, and read-only database access.
 
-**Important:** migration 013 and the updated sanitizer are committed to the feature branch and validated in CI, but they have not been deployed to the live staging MCP service. The staging service has automatic deployment disabled. A staging deployment/migration still requires a separate authorized action.
+Migration 013 was applied to the synthetic staging PostgreSQL database on 2026-12-08. The temporary Render bootstrap service audited reader privileges and was then suspended. Staging MCP deployment `dep-dcc2hb7avr4c73f08nbg` is live on commit `d6df639a83b9aa198b2dbbfe7342cb6e31a9428e`. An unauthenticated request returned HTTP 401. An authenticated ChatGPT `payment_reconciliation` query for 2026-10-19 returned a valid empty result.
 
 ## CI evidence
 
@@ -55,7 +55,8 @@ The regression suite covers missing support counts, small subgroup counts, amoun
 - CI #891 — SUCCESS on commit `f4b23b255e375014380605a850f11ab2dbd9b7c5`.
 - Analytics test suite: 404 tests, all passed.
 - PostgreSQL tests include the updated subgroup support columns and the restricted-reader checks.
-- No deployment was triggered by these branch commits.
+- CI #893 passed with the HTTP integration test that checks `Member` access is rejected before connecting to PostgreSQL. A separate live WorkOS `Member` sign-in remains unverified.
+- CI #894 passed for the staging migration runner. The staging rollout was triggered manually.
 
 ## Production architecture and remaining gate
 
