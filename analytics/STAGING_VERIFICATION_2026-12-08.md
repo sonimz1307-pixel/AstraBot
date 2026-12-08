@@ -49,13 +49,21 @@ The regression suite covers missing support counts, small subgroup counts, amoun
 
 Migration 013 was applied to the synthetic staging PostgreSQL database on 2026-12-08. The temporary Render bootstrap service audited reader privileges and was then suspended. Staging MCP deployment `dep-dcc2hb7avr4c73f08nbg` is live on commit `d6df639a83b9aa198b2dbbfe7342cb6e31a9428e`. An unauthenticated request returned HTTP 401. An authenticated ChatGPT `payment_reconciliation` query for 2026-10-19 returned a valid empty result.
 
+## Live WorkOS role verification (2026-12-09, UTC+4)
+
+- At 01:09 UTC+4, a local OAuth client obtained a WorkOS Staging token for an active Test Organization account with the `member` role. The client checked the intended identity, role, and OAuth context before sending `POST /mcp` to Render.
+- The service returned HTTP 401 before analytics access. Its log confirmed the cause: `Analytics MCP OAuth denied: required administrative role missing`.
+- The temporary loopback redirect and test client credential were removed from the WorkOS staging application. The original ChatGPT redirect and credential were verified in WorkOS afterward.
+- Temporary role-denial diagnostics were disabled on the same code revision. Render deploy `dep-dcc75ds0916s73cqj4pg` reached `live`, and `/healthz` returned HTTP 200 after rollout.
+- After cleanup, ChatGPT successfully called `get_metrics` as Admin for `payment_reconciliation` on 2026-03-11 (Moscow dates). The range returned an empty aggregate. Previously requested snapshots and overlapping periods were rejected by the query budget.
+
 ## CI evidence
 
 - CI #888 — SUCCESS on the previous staging integration commit.
 - CI #891 — SUCCESS on commit `f4b23b255e375014380605a850f11ab2dbd9b7c5`.
 - Analytics test suite: 404 tests, all passed.
 - PostgreSQL tests include the updated subgroup support columns and the restricted-reader checks.
-- CI #893 passed with the HTTP integration test that checks `Member` access is rejected before connecting to PostgreSQL. A separate live WorkOS `Member` sign-in remains unverified.
+- CI #893 passed with the HTTP integration test that checks `Member` access is rejected before connecting to PostgreSQL. The separate live WorkOS check is documented above.
 - CI #894 passed for the staging migration runner. The staging rollout was triggered manually.
 
 ## Production architecture and remaining gate
