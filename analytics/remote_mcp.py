@@ -255,16 +255,16 @@ def suppress_small_cohorts(metric, rows):
                for amount_field, supporting_fields in required_counts.items()):
             continue
         suppressed_subgroups = set()
-        for count_field, customer_field in subgroup_counts.items():
-            subgroup_count = row.get(count_field)
+        for subgroup_count_field, customer_field in subgroup_counts.items():
+            subgroup_count = row.get(subgroup_count_field)
             subgroup_customers = row.get(customer_field)
             if type(subgroup_count) is not int or subgroup_count < 0:
-                suppressed_subgroups.add(count_field)
+                suppressed_subgroups.add(subgroup_count_field)
             elif subgroup_count > 0 and (
                 subgroup_count < MINIMUM_COHORT_SIZE
                 or not meets_threshold(subgroup_customers)
             ):
-                suppressed_subgroups.add(count_field)
+                suppressed_subgroups.add(subgroup_count_field)
         visible.append({
             key: value for key, value in row.items()
             if key not in internal_fields and key not in suppressed_subgroups
