@@ -70,6 +70,12 @@ class _FakeRequest:
 
 
 class _RecordingSession:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return False
+
     def __init__(self, responses):
         self.responses = list(responses)
         self.calls = []
