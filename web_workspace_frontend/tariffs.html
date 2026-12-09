@@ -421,15 +421,16 @@
     }
 
   </style>
+  <link rel="stylesheet" href="./premium-surfaces.css" />
   <script src="./nabex-payments.js?v=premium-tbank-20261209"></script>
 </head>
-<body>
+<body class="premium-tariffs">
   <div class="page">
     <header class="topbar">
-      <div class="brand">
-        <div class="brand-kicker">NABEX WORKSPACE</div>
-        <div class="brand-subtitle">Одна страница для пополнения токенов и выбора подписки. Токены — для разовых генераций, тарифы — для ежемесячных бонусов и безлимитов.</div>
-      </div>
+      <a class="brand" href="./index.html" aria-label="Nabex — главная">
+        <span class="brand-mark" aria-hidden="true">A</span>
+        <span>Nabex</span>
+      </a>
       <div class="nav">
         <a class="pill" href="./index.html">Вернуться к витрине</a>
         <button class="btn" type="button" data-action="open-workspace-auth">Профиль</button>
@@ -437,8 +438,8 @@
     </header>
 
     <section class="hero">
-      <h1>Токены и тарифы NABEX</h1>
-
+      <h1>Токены и тарифы</h1>
+      <p>Пополните баланс для разовых генераций или выберите ежемесячный план.</p>
 
       <div class="mode-switch" role="tablist" aria-label="Выбор раздела">
         <button class="tab-btn active" type="button" data-tab="tokens" role="tab" aria-selected="true">✦ Купить токены</button>
@@ -452,7 +453,7 @@
         </div>
         <div class="explain-card">
           <div class="explain-title">Тариф</div>
-          <div class="explain-text">Ежемесячный план с токенами, доступом к промтам и безлимитами. Покупка тарифов пока выключена до подключения оплаты.</div>
+          <div class="explain-text">Ежемесячный план с токенами, доступом к промтам и безлимитами по условиям тарифа.</div>
         </div>
       </div>
     </section>
