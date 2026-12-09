@@ -181,7 +181,14 @@ def _task_detail(data: Dict[str, Any]) -> str:
     return str(data.get("errorMessage") or data.get("error") or data.get("failMsg") or data.get("msg") or data.get("message") or data)[:1200]
 
 
-async def _poll_task(session: aiohttp.ClientSession, task_id: str) -> str:
+async def _poll_task(
+    session: aiohttp.ClientSession,
+    task_id: str,
+    *,
+    on_provider_usage: Optional[Any] = None,
+    model: str = "veo3_lite",
+    resolution: str = "720p",
+) -> str:
     start_ts = time.monotonic()
     last_state = ""
     while True:
@@ -201,6 +208,39 @@ async def _poll_task(session: aiohttp.ClientSession, task_id: str) -> str:
             )
             if not video_url:
                 raise Veo31FastRelaxError(f"Veo 3.1 Fast Relax task succeeded but result URL missing: {data}")
+            credits_raw = data.get("creditsConsumed")
+            if credits_raw is not None and on_provider_usage is not None:
+                if isinstance(credits_raw, bool):
+                    raise Veo31FastRelaxPendingError(
+                        f"Veo task {task_id} succeeded but KIE usage evidence is invalid"
+                    )
+                try:
+                    credits_consumed = int(credits_raw)
+                except (TypeError, ValueError, OverflowError):
+                    raise Veo31FastRelaxPendingError(
+                        f"Veo task {task_id} succeeded but KIE usage evidence is invalid"
+                    ) from None
+                if credits_consumed < 0 or str(credits_consumed) != str(credits_raw).strip():
+                    raise Veo31FastRelaxPendingError(
+                        f"Veo task {task_id} succeeded but KIE usage evidence is invalid"
+                    )
+                usage = {
+                    "provider": "kie",
+                    "provider_task_id": task_id,
+                    "model": str(model or "veo3_lite"),
+                    "resolution": str(resolution or "720p"),
+                    "credits_consumed": credits_consumed,
+                    "unit": "kie_credit",
+                    "source": "kie_jobs_recordInfo",
+                }
+                try:
+                    persisted = on_provider_usage(usage)
+                    if hasattr(persisted, "__await__"):
+                        await persisted
+                except Exception as exc:
+                    raise Veo31FastRelaxPendingError(
+                        f"Veo task {task_id} usage evidence persistence failed: {exc}"
+                    ) from exc
             return video_url
         if success_flag in {"2", "3"} or state in {"fail", "failed", "error", "canceled", "cancelled"}:
             raise Veo31FastRelaxTaskFailedError(f"Veo 3.1 Fast Relax task failed: {_task_detail(data)}")
@@ -221,6 +261,7 @@ async def run_veo31_fast_relax(
     last_frame_bytes: Optional[bytes] = None,
     image_urls: Optional[Sequence[str]] = None,
     on_task_id: Optional[Any] = None,
+    on_provider_usage: Optional[Any] = None,
     resume_task_id: str = "",
 ) -> str:
     prompt_text = str(prompt or "").strip()
@@ -292,7 +333,13 @@ async def run_veo31_fast_relax(
                 except Exception as exc:
                     raise Veo31FastRelaxPendingError(f"Veo taskId persistence failed for {task_id}: {exc}") from exc
         try:
-            video_url = await _poll_task(session, task_id)
+            video_url = await _poll_task(
+                session,
+                task_id,
+                on_provider_usage=on_provider_usage,
+                model=normalize_veo31_fast_relax_model(),
+                resolution=normalized_resolution,
+            )
         except Veo31FastRelaxTaskFailedError:
             raise
         except Veo31FastRelaxPendingError:
