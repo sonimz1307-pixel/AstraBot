@@ -51,10 +51,8 @@ try {
     'Light-theme input placeholder text must meet 4.5:1 contrast.');
   await page.waitForFunction(() => {
     const element = document.querySelector('.site-topbar--premium .theme-toggle');
-    if (!element) return false;
-    const style = getComputedStyle(element);
-    return style.color === 'rgb(51, 36, 22)' && style.backgroundColor === 'rgb(255, 241, 220)';
-  }, { timeout: 3000 });
+    return Boolean(element && getComputedStyle(element).color === 'rgb(51, 36, 22)');
+  }, undefined, { timeout: 3000 });
   const toggleColors = await toggle.evaluate((element) => ({
     foreground: getComputedStyle(element).color,
     background: getComputedStyle(element).backgroundColor,
