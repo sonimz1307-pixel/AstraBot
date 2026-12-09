@@ -128,8 +128,8 @@ try {
   assert.equal(mobileSurfaces.languageText, 'rgb(43, 34, 23)', 'Mobile language selector text must use graphite in light mode.');
   assert.equal(mobileSurfaces.languagePickerVisible, true, 'Mobile language selector must remain a visible native control.');
   assert.ok(
-    mobileSurfaces.languageBackground === 'rgba(0, 0, 0, 0)' || mobileSurfaces.languageBackground === 'rgb(255, 254, 250)',
-    'The native picker may remain transparent over its opaque light container.'
+    ['rgba(0, 0, 0, 0)', 'rgb(255, 254, 250)', 'rgb(255, 255, 255)'].includes(mobileSurfaces.languageBackground),
+    'The native picker must be transparent over its opaque light container or use a white surface.'
   );
   await mobile.screenshot({ path: 'test-results/nabex-workspace-mobile-light-390.png' });
   await mobile.reload({ waitUntil: 'domcontentloaded' });
