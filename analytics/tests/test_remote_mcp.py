@@ -360,6 +360,18 @@ class RemoteTests(unittest.TestCase):
             result = response.json()["result"]["structuredContent"]
             self.assertEqual(result, {"result":[{"model":"common","charge_events":5,"distinct_customers":5,"tokens_charged":100}]})
 
+    def test_provider_usage_requires_minimum_task_and_customer_cohort(self):
+        from analytics.remote_mcp import suppress_small_cohorts
+        rows = [
+            {"day_msk":"2026-01-01","provider":"kie","model":"veo3_lite",
+             "resolution":"1080p","usage_unit":"kie_credit","task_count":7,
+             "distinct_customers":7,"total_usage":245},
+            {"day_msk":"2026-01-01","provider":"kie","model":"veo3_fast",
+             "resolution":"1080p","usage_unit":"kie_credit","task_count":4,
+             "distinct_customers":7,"total_usage":240},
+        ]
+        self.assertEqual(suppress_small_cohorts("provider_usage", rows), [rows[0]])
+
     def test_provider_evidence_suppresses_entire_cohort_if_any_status_bucket_is_small(self):
         from analytics.remote_mcp import suppress_small_cohorts
         rows = [
@@ -475,6 +487,7 @@ class RemoteTests(unittest.TestCase):
             "provider_estimates":"charge_entries",
             "paid_generations":"charge_events",
             "provider_evidence":"task_count",
+            "provider_usage":"task_count",
             "cash_refunds":"succeeded_refund_count",
             "revenue":"ledger_entries",
         }
