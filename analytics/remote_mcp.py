@@ -181,6 +181,7 @@ COHORT_COUNT_FIELDS = {
     "provider_estimates": "charge_entries",
     "paid_generations": "charge_events",
     "provider_evidence": "task_count",
+    "provider_usage": "task_count",
     "cash_refunds": "succeeded_refund_count",
     "revenue": "ledger_entries",
 }
