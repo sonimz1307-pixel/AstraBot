@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 
 const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
-const viewports = [320, 375, 390, 430, 768, 1024];
+const viewports = [320, 375, 390, 430, 768, 1024, 1280, 1440, 1640];
 const browser = await chromium.launch({ headless: true });
 
 try {
