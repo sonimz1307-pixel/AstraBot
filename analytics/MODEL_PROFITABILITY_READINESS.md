@@ -11,6 +11,13 @@ Scope: staging branch `feature/nabex-analytics` only. This document does not aut
 - `financial_import_documents` and `financial_import_entries` are append-only staging storage for provider-cost and payment-fee source documents.
 - The admin page intentionally displays a not-ready state for model profitability. The admin API does not expose a `model_profitability` metric.
 
+## Provider-specific cost evidence
+
+- The workspace Suno connector defaults to `https://api.sunoapi.org/api/v1`; its documented V6 generation route is `POST /api/v1/generate`. This is SunoAPI.org, not KIE's separate Music API.
+- SunoAPI.org publicly lists prepaid credit packages (for example, 1,000 credits for $5), but the public generation documentation does not state a fixed V6/V6_MINI/V6_WILD credit debit per task. The account's remaining-credit endpoint reports a balance, not a per-task invoice.
+- Do not copy KIE's separate $0.06/request price into SunoAPI.org cost estimates. A confirmed unit cost requires an account usage export or auditable before/after balance evidence tied to the provider task ID.
+- The workspace's internal token charge (currently configured independently) is customer billing, not provider cost. Until provider debit evidence is imported and reconciled, Suno provider cost and model margin must remain unknown.
+
 ## Blocking integration gaps
 
 1. **No authoritative database adapter for FIFO inputs.** The FIFO helper needs canonical billing owner, stable payment ID, credited token quantity, amount in RUB and timestamp; plus stable charge ID, debit quantity, model and timestamp; plus verified token refunds and bonus-credit lots. Existing aggregate views cannot reconstruct these event-level inputs.
