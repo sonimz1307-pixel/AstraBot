@@ -25,6 +25,7 @@
   const applyTheme = () => {
     document.documentElement.dataset.theme = theme;
     const light = theme === 'light';
+
     header.querySelectorAll('.site-primary-nav a').forEach((link) => {
       if (light) link.style.setProperty('color', '#403322', 'important');
       else link.style.removeProperty('color');
@@ -37,16 +38,17 @@
       if (light) control.style.setProperty('color', '#594b3b', 'important');
       else control.style.removeProperty('color');
     });
-    const button = header.querySelector('[data-header-action="toggle-theme"]');
-    if (!button) return;
+
     const label = language === 'en'
-      ? (light ? 'Switch header to dark theme' : 'Switch header to light theme')
-      : (light ? 'Включить тёмную тему шапки' : 'Включить светлую тему шапки');
-    button.setAttribute('aria-label', label);
-    button.setAttribute('title', label);
-    button.setAttribute('aria-pressed', String(light));
-    const icon = button.querySelector('.theme-toggle-icon');
-    if (icon) icon.textContent = light ? '☾' : '☀';
+      ? (light ? 'Switch entire NABEX to dark theme' : 'Switch entire NABEX to light theme')
+      : (light ? 'Включить тёмную тему всего NABEX' : 'Включить светлую тему всего NABEX');
+    document.querySelectorAll('[data-header-action="toggle-theme"]').forEach((button) => {
+      button.setAttribute('aria-label', label);
+      button.setAttribute('title', label);
+      button.setAttribute('aria-pressed', String(light));
+      const icon = button.querySelector('.theme-toggle-icon');
+      if (icon) icon.textContent = light ? '☾' : '☀';
+    });
   };
 
   const applyLanguage = () => {
@@ -92,9 +94,9 @@
     try { window.localStorage.setItem(key, value); } catch (_) {}
   };
 
-  header.addEventListener('click', (event) => {
+  document.addEventListener('click', (event) => {
     const control = event.target.closest('[data-header-action]');
-    if (!control || !header.contains(control)) return;
+    if (!control) return;
 
     if (control.dataset.headerAction === 'toggle-theme') {
       theme = theme === 'light' ? 'dark' : 'light';
@@ -104,6 +106,7 @@
     }
 
     if (control.dataset.headerAction === 'set-language') {
+      if (!header.contains(control)) return;
       language = control.dataset.language === 'en' ? 'en' : 'ru';
       persist(LANGUAGE_KEY, language);
       applyLanguage();
