@@ -155,7 +155,7 @@ jobs:
           if not token:
               raise SystemExit("KIE_API_TOKEN is empty.")
           # KIE's official API base URL from docs.kie.ai.
-          api_base = (os.getenv("KIE_API_BASE") or "https://api.kie.ai").strip().rstrip("/")
+          api_base = (os.getenv("KIE_API_BASE") or "https://kieai.erweima.ai").strip().rstrip("/")
           api_host = urlparse(api_base).hostname
           if not api_host:
               raise SystemExit("KIE_API_BASE is not a valid HTTPS URL.")
