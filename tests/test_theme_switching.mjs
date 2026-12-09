@@ -52,9 +52,11 @@ try {
   const toggleColors = await toggle.evaluate((element) => ({
     foreground: getComputedStyle(element).color,
     background: getComputedStyle(element).backgroundColor,
+    theme: document.documentElement.dataset.theme,
+    bodyClass: document.body.className,
   }));
   assert.ok(contrastRatio(toggleColors.foreground, toggleColors.background) >= 4.5,
-    `Light-theme header toggle label must meet 4.5:1 contrast (foreground: ${toggleColors.foreground}; background: ${toggleColors.background}).`);
+    `Light-theme header toggle label must meet 4.5:1 contrast (theme: ${toggleColors.theme}; body: ${toggleColors.bodyClass}; foreground: ${toggleColors.foreground}; background: ${toggleColors.background}).`);
 
   const workspaceSurfaceStyles = await page.evaluate(() => {
     const classes = ['voice-result-card', 'video-editor-subcard', 'history-library-panel', 'chat-file-card', 'toggle-panel'];
