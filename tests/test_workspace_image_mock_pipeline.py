@@ -269,7 +269,7 @@ class WorkspaceImageRouteMockTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(charge.call_args_list[1].args[:2], (123, 1))
         self.assertEqual(charge.call_args_list[1].kwargs["reason"], "nano_banana_pro_new_refund")
         mark_failed.assert_called_once_with(
-            "generation-fixture", "Queueing failed", error_code="queue_error"
+            "generation-fixture", "mock Redis enqueue failure", error_code="queue_error"
         )
 
 
