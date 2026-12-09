@@ -9152,7 +9152,8 @@ function closeCustomSelects(except = null) {
 }
 
 function buildCustomSelect(select) {
-  if (!select || select.dataset.customized === 'true') return;
+  // Keep the compact mobile language picker native; its custom wrapper caused dark-theme styling to leak into light mode.
+  if (!select || select.dataset.customized === 'true' || select.matches('.global-language-select')) return;
   select.dataset.customized = 'true';
   select.classList.add('native-select-hidden');
 
