@@ -7784,13 +7784,18 @@ function applyProfilePreferences() {
     button.setAttribute('aria-pressed', String(light));
     const icon = button.querySelector('.theme-toggle-icon');
     const label = button.querySelector('.theme-toggle-label');
-    if (icon) icon.textContent = light ? '☀' : '☾';
+    if (icon) icon.textContent = light ? '☾' : '☀';
     if (label) label.textContent = light ? (language === 'en' ? 'Light' : 'Светлая') : (language === 'en' ? 'Dark' : 'Тёмная');
   });
   document.documentElement.lang = language;
   safeStorageSet('nabex:interfaceLanguage', language);
   document.querySelectorAll('.global-language-select').forEach((select) => {
     select.value = language;
+  });
+  document.querySelectorAll('.language-option').forEach((button) => {
+    const active = button.dataset.language === language;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', String(active));
   });
 }
 
@@ -12497,6 +12502,14 @@ function handleAction(action, dataset = {}) {
       break;
     case 'refresh-profile-generations':
       loadProfileGenerationStats({ silent: false }).catch((error) => toast('error', 'Не удалось обновить статистику', String(error?.message || error)));
+      break;
+    case 'set-language':
+      state.profilePreferences.language = dataset.language === 'en' ? 'en' : 'ru';
+      applyProfilePreferences();
+      render();
+      if (state.authToken && state.me) {
+        saveProfilePreferences().catch(() => {});
+      }
       break;
     case 'toggle-theme':
       setInterfaceTheme(state.profilePreferences.theme === 'light' ? 'dark' : 'light');
