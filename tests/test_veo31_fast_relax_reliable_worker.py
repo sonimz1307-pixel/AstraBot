@@ -133,6 +133,8 @@ class Veo31FastRelaxProcessorTests(unittest.IsolatedAsyncioTestCase):
         try:
             with patch.object(worker, "VEO31_FAST_RELAX_QUEUE_NAME", queue_name):
                 await worker._veo31_fast_relax_persist_usage(job=job, usage=usage)
+                replay = {**usage, "observed_at": "2026-12-09T08:20:00+00:00"}
+                await worker._veo31_fast_relax_persist_usage(job=job, usage=replay)
                 state = await get_reliable_job_state(queue_name=queue_name, job_id=job_id)
             self.assertEqual(state.get("provider_usage"), usage)
             self.assertEqual(job.get("provider_usage"), usage)
