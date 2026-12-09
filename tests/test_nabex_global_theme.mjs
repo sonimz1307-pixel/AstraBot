@@ -198,7 +198,7 @@ try {
   const privacyLight = await standalone.evaluate(() => ({
     cardBackground: getComputedStyle(document.querySelector('.legal-card')).backgroundImage,
     heading: getComputedStyle(document.querySelector('.legal-card h1')).color,
-    paragraph: getComputedStyle(document.querySelector('.legal-card p')).color
+    paragraph: getComputedStyle(document.querySelector('.legal-card section p')).color
   }));
   assert.match(privacyLight.cardBackground, /255, 254, 250/, 'Privacy document must use the shared light surface.');
   assert.equal(privacyLight.heading, 'rgb(43, 34, 23)');
