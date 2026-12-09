@@ -25,7 +25,7 @@ class Veo31FastRelaxRecoveryTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertEqual(result, "https://storage.example/video.mp4")
         callback.assert_awaited_once_with("veo-task")
-        self.assertEqual(create.await_args.args[2], "/api/v1/veo/generate")
+        self.assertEqual(create.await_args.args[2], "/api/v1/jobs/createTask")
         poll.assert_awaited_once_with(poll.await_args.args[0], "veo-task")
 
     async def test_resume_polls_existing_task_without_creating_another(self):
@@ -97,8 +97,8 @@ class Veo31KieTransportContractTests(unittest.IsolatedAsyncioTestCase):
             _FakeResponse({
                 "code": 200,
                 "data": {
-                    "successFlag": "1",
-                    "response": {"resultUrls": ["https://cdn.fixture.test/veo.mp4"]},
+                    "state": "success",
+                    "resultJson": "{\"resultUrls\":[\"https://cdn.fixture.test/veo.mp4\"]}",
                 },
             }),
         ])
@@ -120,15 +120,17 @@ class Veo31KieTransportContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(session.calls), 2)
         create, poll = session.calls
         self.assertEqual(create["method"], "POST")
-        self.assertEqual(create["url"], "https://api.kie.ai/api/v1/veo/generate")
+        self.assertEqual(create["url"], "https://api.kie.ai/api/v1/jobs/createTask")
         self.assertEqual(create["headers"]["Authorization"], "Bearer offline-fixture-token")
-        self.assertEqual(create["json"]["prompt"], "Fixture image-to-video prompt")
-        self.assertEqual(create["json"]["model"], veo.KIE_VEO31_RELAX_MODEL)
-        self.assertEqual(create["json"]["generationType"], "FIRST_AND_LAST_FRAMES_2_VIDEO")
-        self.assertEqual(create["json"]["imageUrls"], ["https://storage.fixture.test/start.jpg"])
-        self.assertNotIn("audio", create["json"])
+        self.assertEqual(create["json"]["model"], "veo-3-1")
+        self.assertEqual(create["json"]["input"]["prompt"], "Fixture image-to-video prompt")
+        self.assertEqual(create["json"]["input"]["model"], veo.KIE_VEO31_RELAX_MODEL)
+        self.assertEqual(create["json"]["input"]["generation_type"], "FIRST_AND_LAST_FRAMES_2_VIDEO")
+        self.assertEqual(create["json"]["input"]["image_urls"], ["https://storage.fixture.test/start.jpg"])
+        self.assertEqual(create["json"]["input"]["resolution"], "720p")
+        self.assertNotIn("audio", create["json"]["input"])
         self.assertEqual(poll["method"], "GET")
-        self.assertEqual(poll["url"], "https://api.kie.ai/api/v1/veo/record-info")
+        self.assertEqual(poll["url"], "https://api.kie.ai/api/v1/jobs/recordInfo")
         self.assertEqual(poll["params"], {"taskId": "veo-fixture-task"})
 
     async def test_confirmed_veo_failure_is_terminal_and_does_not_fetch_result(self):
@@ -136,7 +138,7 @@ class Veo31KieTransportContractTests(unittest.IsolatedAsyncioTestCase):
             _FakeResponse({"code": 200, "data": {"taskId": "veo-failed-task"}}),
             _FakeResponse({
                 "code": 200,
-                "data": {"successFlag": "2", "errorMessage": "fixture moderation rejection"},
+                "data": {"state": "fail", "failMsg": "fixture moderation rejection"},
             }),
         ])
         with (
@@ -150,6 +152,47 @@ class Veo31KieTransportContractTests(unittest.IsolatedAsyncioTestCase):
                 )
 
         self.assertEqual(len(session.calls), 2)
-        self.assertEqual(session.calls[0]["json"]["generationType"], "TEXT_2_VIDEO")
+        self.assertEqual(session.calls[0]["json"]["input"]["generation_type"], "TEXT_2_VIDEO")
         self.assertEqual(session.calls[1]["params"], {"taskId": "veo-failed-task"})
 
+
+
+
+class Veo31ResolutionAndModelTierTests(unittest.IsolatedAsyncioTestCase):
+    async def test_1080p_is_requested_on_original_task_without_second_upgrade_call(self):
+        session = _RecordingSession([
+            _FakeResponse({"code": 200, "data": {"taskId": "veo-1080-task"}}),
+            _FakeResponse({
+                "code": 200,
+                "data": {
+                    "state": "success",
+                    "resultJson": "{\"resultUrls\":[\"https://cdn.fixture.test/veo-1080.mp4\"]}",
+                },
+            }),
+        ])
+        with (
+            patch.object(veo, "KIE_API_BASE", "https://api.kie.ai"),
+            patch.object(veo, "KIE_API_TOKEN", "offline-fixture-token"),
+            patch.object(veo.aiohttp, "ClientSession", return_value=session),
+        ):
+            result = await veo.run_veo31_fast_relax(
+                user_id=7,
+                prompt="Fixture direct 1080p",
+                resolution="1080p",
+                aspect_ratio="9:16",
+            )
+
+        self.assertEqual(result, "https://cdn.fixture.test/veo-1080.mp4")
+        self.assertEqual(len(session.calls), 2)
+        create = session.calls[0]
+        self.assertEqual(create["url"], "https://api.kie.ai/api/v1/jobs/createTask")
+        self.assertEqual(create["json"]["input"]["resolution"], "1080p")
+        self.assertEqual(create["json"]["input"]["aspect_ratio"], "9:16")
+        self.assertEqual(create["json"]["input"]["model"], "veo3_lite")
+        self.assertEqual(session.calls[1]["url"], "https://api.kie.ai/api/v1/jobs/recordInfo")
+
+    def test_model_tier_normalizer_preserves_supported_legacy_setting(self):
+        self.assertEqual(veo.normalize_veo31_fast_relax_model("veo3_lite"), "veo3_lite")
+        self.assertEqual(veo.normalize_veo31_fast_relax_model("fast"), "veo3_fast")
+        self.assertEqual(veo.normalize_veo31_fast_relax_model("quality"), "veo3")
+        self.assertEqual(veo.normalize_veo31_fast_relax_model("unknown"), "veo3_lite")
