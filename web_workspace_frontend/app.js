@@ -7775,6 +7775,7 @@ function applyProfilePreferences() {
   document.body.classList.toggle('profile-density-compact', preferences.density === 'compact');
   document.documentElement.dataset.theme = theme;
   document.documentElement.style.colorScheme = theme;
+  syncCustomSelectTheme();
   safeStorageSet('nabex:interfaceTheme', theme);
   document.querySelectorAll('.theme-toggle').forEach((button) => {
     const light = theme === 'light';
@@ -9100,6 +9101,47 @@ function ensureCustomSelectStyles() {
   document.head.appendChild(style);
 }
 
+function syncCustomSelectTheme(trigger = null) {
+  const isLight = document.documentElement.dataset.theme === 'light';
+  const triggers = trigger ? [trigger] : [...document.querySelectorAll('.ab-select-trigger')];
+  triggers.forEach((button) => {
+    const wrapper = button.closest('.ab-select');
+    const caret = button.querySelector('.ab-select-caret');
+    const menu = wrapper?.querySelector('.ab-select-menu');
+    const options = wrapper ? [...wrapper.querySelectorAll('.ab-select-option')] : [];
+    const apply = (element, values) => {
+      if (!element) return;
+      Object.entries(values).forEach(([property, value]) => {
+        if (isLight) element.style.setProperty(property, value, 'important');
+        else element.style.removeProperty(property);
+      });
+    };
+    apply(button, {
+      background: '#fffefa',
+      color: '#2b2217',
+      'border-color': 'rgba(72, 53, 31, 0.16)',
+      'box-shadow': '0 3px 10px rgba(62, 43, 20, 0.035)'
+    });
+    apply(caret, {
+      'border-right-color': '#766b5d',
+      'border-bottom-color': '#766b5d'
+    });
+    apply(menu, {
+      background: '#fffefa',
+      color: '#2b2217',
+      'border-color': 'rgba(72, 53, 31, 0.16)',
+      'box-shadow': '0 18px 42px rgba(62, 43, 20, 0.14)'
+    });
+    options.forEach((option) => {
+      apply(option, {
+        color: '#2b2217',
+        background: option.classList.contains('is-selected') ? '#ffedcf' : 'transparent',
+        'border-color': option.classList.contains('is-selected') ? 'rgba(190, 119, 33, 0.26)' : 'transparent'
+      });
+    });
+  });
+}
+
 function closeCustomSelects(except = null) {
   document.querySelectorAll('.ab-select.is-open').forEach((node) => {
     if (except && node === except) return;
@@ -9198,6 +9240,7 @@ function buildCustomSelect(select) {
   select.insertAdjacentElement('afterend', wrapper);
   wrapper.append(trigger, menu);
   syncFromSelect();
+  syncCustomSelectTheme(trigger);
 }
 
 function enhanceCustomSelects() {
