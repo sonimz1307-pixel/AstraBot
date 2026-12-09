@@ -211,7 +211,7 @@ const runtime = {
 const MOBILE_SPLASH_SESSION_KEY = 'nabex:mobileSplashSeen';
 const MOBILE_WORKSPACE_MEDIA = window.matchMedia ? window.matchMedia('(max-width: 900px)') : null;
 const IS_MOBILE_BOOT = !!MOBILE_WORKSPACE_MEDIA?.matches;
-const DEFAULT_APP_VIEW = IS_MOBILE_BOOT ? 'workspace' : (localStorage.getItem('astrabot:view') || (window.location.hash === '#workspace' ? 'workspace' : 'showcase'));
+const DEFAULT_APP_VIEW = (IS_MOBILE_BOOT || BOOT_QUERY.get('studio') === 'partner') ? 'workspace' : (localStorage.getItem('astrabot:view') || (window.location.hash === '#workspace' ? 'workspace' : 'showcase'));
 
 const FILE_INPUT_MAP = {
   chat_attachments: { key: 'chat.attachments', multiple: true },
@@ -294,7 +294,7 @@ const state = {
   },
   apiOnline: false,
   view: DEFAULT_APP_VIEW,
-  studio: (['workspace', 'billing'].includes(localStorage.getItem('astrabot:studio')) ? 'chat' : (localStorage.getItem('astrabot:studio') || 'chat')),
+  studio: BOOT_QUERY.get('studio') === 'partner' ? 'partner' : (['workspace', 'billing'].includes(localStorage.getItem('astrabot:studio')) ? 'chat' : (localStorage.getItem('astrabot:studio') || 'chat')),
   recentRuns: JSON.parse(localStorage.getItem('astrabot:recentRuns') || '[]'),
   workspaceNotes: localStorage.getItem('astrabot:workspaceNotes') || '',
   bootstrap: {
