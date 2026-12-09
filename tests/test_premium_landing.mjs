@@ -629,6 +629,27 @@ test('premium homepage navigation preserves the live NABEX destinations', () => 
   assert.match(css, /@media\s*\(max-width:\s*740px\)/);
 });
 
+test('approved amber-glass header exposes working profile, theme and RU EN controls', () => {
+  const headerStart = html.indexOf('<header class="site-topbar site-topbar--premium"');
+  const headerEnd = html.indexOf('</header>', headerStart);
+  assert.ok(headerStart >= 0 && headerEnd > headerStart);
+  const header = html.slice(headerStart, headerEnd);
+  assert.match(header, /site-mark[^>]*>A</);
+  assert.match(header, /data-action="switch-studio"[^>]*data-studio="profile"/);
+  assert.match(header, /data-action="toggle-theme"/);
+  assert.match(header, /data-action="set-language"[^>]*data-language="ru"/);
+  assert.match(header, /data-action="set-language"[^>]*data-language="en"/);
+  assert.match(header, /data-action="open-workspace"[^>]*data-studio="video"/);
+  assert.match(header, /class="site-topbar__brand" href="#showcaseView"/);
+  assert.match(css, /site-topbar--premium::before/);
+  assert.match(css, /language-switcher--segmented/);
+  assert.match(css, /site-workspace-button/);
+  const languageAction = app.slice(app.indexOf("case 'set-language':"), app.indexOf("case 'toggle-theme':"));
+  assert.match(languageAction, /state\.profilePreferences\.language/);
+  assert.match(languageAction, /applyProfilePreferences\(\)/);
+  assert.match(app, /document\.querySelectorAll\('\.language-option'\)/);
+});
+
 test('premium homepage navigation preserves accessible keyboard focus and compact mobile layout', () => {
   assert.match(css, /site-primary-nav[\s\S]*?transition:/);
   assert.match(css, /:focus-visible/);
