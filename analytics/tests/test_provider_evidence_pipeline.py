@@ -236,7 +236,7 @@ class Veo31FastRelaxRedisUsageDispatchTests(unittest.TestCase):
             model="veo3_lite",
             credits_consumed=35,
             resolution="1080p",
-            observed_at="2026-12-09T08:10:00Z",
+            observed_at="2026-12-09T08:05:00+00:00",
             source="kie_jobs_recordInfo",
         )
 
