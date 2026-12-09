@@ -99,30 +99,29 @@ try {
   await mobile.waitForFunction(() => document.body.classList.contains('workspace-view'));
   const mobileThemeToggle = mobile.locator('.mobile-theme-toggle');
   await mobileThemeToggle.waitFor({ state: 'visible' });
-  assert.equal(await mobile.locator('.mobile-appbar').evaluate((node) => node.scrollWidth > node.clientWidth + 2), false, 'Mobile Workspace appbar must not overflow.');
+  const mobileAppbar = mobile.locator('.mobile-appbar');
+  const mobileBottomBar = mobile.locator('.mobile-bottom-bar');
+  const mobileLanguageSelect = mobile.locator('.mobile-appbar select.global-language-select');
+  await mobileAppbar.waitFor({ state: 'visible' });
+  await mobileBottomBar.waitFor({ state: 'visible' });
+  await mobileLanguageSelect.waitFor({ state: 'visible' });
+  assert.equal(await mobileAppbar.evaluate((node) => node.scrollWidth > node.clientWidth + 2), false, 'Mobile Workspace appbar must not overflow.');
   await mobileThemeToggle.click();
   await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light');
-  const mobileLanguageDebug = await mobile.evaluate(() => {
-    const select = document.querySelector('.mobile-appbar .global-language-select');
-    const container = select?.closest('.language-switcher--mobile');
+  const mobileSurfaces = await mobile.evaluate(() => {
+    const appbar = document.querySelector('.mobile-appbar');
+    const bottomBar = document.querySelector('.mobile-bottom-bar');
+    const languageSelect = document.querySelector('.mobile-appbar select.global-language-select');
+    const languageContainer = languageSelect?.closest('.language-switcher--mobile');
     return {
-      theme: document.documentElement.dataset.theme,
-      bodyClass: document.body.className,
-      selectClass: select?.className,
-      nativePickerVisible: !select?.classList.contains('native-select-hidden'),
-      selectBackground: select ? getComputedStyle(select).backgroundColor : null,
-      selectText: select ? getComputedStyle(select).color : null,
-      containerBackground: getComputedStyle(container).backgroundColor
+      appbar: appbar ? getComputedStyle(appbar).backgroundColor : null,
+      bottomBar: bottomBar ? getComputedStyle(bottomBar).backgroundColor : null,
+      languageBackground: languageSelect ? getComputedStyle(languageSelect).backgroundColor : null,
+      languageText: languageSelect ? getComputedStyle(languageSelect).color : null,
+      languagePickerVisible: !!languageSelect && !languageSelect.classList.contains('native-select-hidden'),
+      languageContainerBackground: languageContainer ? getComputedStyle(languageContainer).backgroundColor : null
     };
   });
-  console.log('Mobile language selector diagnostics:', JSON.stringify(mobileLanguageDebug));
-  const mobileSurfaces = await mobile.evaluate(() => ({
-    appbar: getComputedStyle(document.querySelector('.mobile-appbar')).backgroundColor,
-    bottomBar: getComputedStyle(document.querySelector('.mobile-bottom-bar')).backgroundColor,
-    languageBackground: getComputedStyle(document.querySelector('.mobile-appbar .global-language-select')).backgroundColor,
-    languageText: getComputedStyle(document.querySelector('.mobile-appbar .global-language-select')).color,
-    languagePickerVisible: !document.querySelector('.mobile-appbar .global-language-select').classList.contains('native-select-hidden')
-  }));
   assert.match(mobileSurfaces.appbar, /255, 253, 249/);
   assert.match(mobileSurfaces.bottomBar, /255, 253, 249/);
   assert.equal(mobileSurfaces.languageBackground, 'rgb(255, 254, 250)', 'Mobile language selector must use a light surface.');
