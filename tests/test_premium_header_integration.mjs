@@ -40,7 +40,8 @@ try {
   assert.equal(await header.locator('[data-language="en"]').getAttribute('aria-pressed'), 'true');
   await page.reload({ waitUntil: 'networkidle', timeout: 45000 });
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light', 'Theme preference must persist after reload.');
-  assert.equal(await page.locator('.site-primary-nav').innerText(), 'Studios\nAI Video\nBlog\nPricing', 'Header language must persist after reload.');
+  const persistedNavLabels = await page.locator('.site-primary-nav a span[data-label-en]').allInnerTexts();
+  assert.deepEqual(persistedNavLabels, ['Studios', 'AI Video', 'Blog', 'Pricing'], 'Header language must persist after reload.');
 
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
   await mobile.goto(baseUrl, { waitUntil: 'networkidle', timeout: 45000 });
