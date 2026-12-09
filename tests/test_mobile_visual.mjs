@@ -68,6 +68,14 @@ try {
         await page.waitForFunction((expected) => document.documentElement.lang === expected
           && localStorage.getItem('nabex:interfaceLanguage') === expected
           && Array.from(document.querySelectorAll('.global-language-select')).every((select) => select.value === expected), language);
+        if (!mobile) {
+          await page.waitForFunction((expected) => {
+            const studioLabel = document.querySelector('.site-primary-nav [data-label-ru="Студии"]');
+            const workspaceLabel = document.querySelector('.workspace-button-label');
+            return studioLabel?.textContent.trim() === (expected === 'en' ? 'Studios' : 'Студии')
+              && workspaceLabel?.textContent.trim() === (expected === 'en' ? 'Open Workspace' : 'Открыть Workspace');
+          }, language);
+        }
       };
       await setLanguage('en');
       if (mobile) {
