@@ -78,16 +78,16 @@ BEGIN
     RETURNING true INTO v_inserted;
 
     IF NOT coalesce(v_inserted, false) THEN
-        SELECT model, usage_quantity, usage_unit, resolution, observed_at
+        SELECT model, usage_quantity, usage_unit, resolution
           INTO v_existing
           FROM nabex_analytics.provider_generation_usage_evidence
          WHERE provider = p_provider
            AND provider_task_id = p_provider_task_id
            AND source = p_source;
         IF (v_existing.model, v_existing.usage_quantity, v_existing.usage_unit,
-            v_existing.resolution, v_existing.observed_at)
+            v_existing.resolution)
            IS DISTINCT FROM
-           (p_model, p_usage_quantity, p_usage_unit, p_resolution, p_observed_at) THEN
+           (p_model, p_usage_quantity, p_usage_unit, p_resolution) THEN
             RAISE EXCEPTION 'Provider usage evidence conflicts with stored task usage';
         END IF;
     END IF;
