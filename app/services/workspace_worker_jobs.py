@@ -795,6 +795,7 @@ async def process_tg_seedance25_video_job(
 async def process_tg_veo_relax_video_job(
     job: Dict[str, Any],
     on_provider_task_id: Optional[Callable[[str], Any]] = None,
+    on_provider_usage: Optional[Callable[[Dict[str, Any]], Any]] = None,
 ) -> bool:
     """Process Telegram Veo with taskId recovery and charge-verified refunds."""
     chat_id = int(job.get("chat_id") or 0)
@@ -858,7 +859,8 @@ async def process_tg_veo_relax_video_job(
         video_url = await run_veo31_fast_relax(
             user_id=user_id, prompt=prompt, mode=mode, duration=duration,
             resolution=resolution, aspect_ratio=aspect_ratio, image_urls=frame_urls,
-            on_task_id=_persist_task_id, resume_task_id=known_task_id,
+            on_task_id=_persist_task_id, on_provider_usage=on_provider_usage,
+            resume_task_id=known_task_id,
         )
         if not video_url:
             raise Veo31FastRelaxPendingError("Veo task has no video URL yet")
