@@ -2492,3 +2492,10 @@ body.showcase-view .site-topbar--premium .site-topbar__actions > button.site-wor
     font-size: 11px;
   }
 }
+
+
+html[data-theme="light"] body.showcase-view .site-topbar--premium .site-icon-button:hover {
+  color: #6b3b0a;
+  border-color: rgba(166, 100, 25, .42);
+  background: #ffe6c2;
+}
