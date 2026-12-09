@@ -1,4 +1,4 @@
-"""Reconcile T-Bank orders against local normalized settlement CSV files."""
+"""Reconcile T-Bank orders against local settlement files."""
 
 import argparse
 import csv
@@ -9,6 +9,7 @@ from pathlib import Path
 
 from analytics.calendar_cash_import import _read_csv, _read_manifest
 from analytics.tbank_cash_reconciliation import reconcile_tbank_cash
+from analytics.tbank_settlement_export import load_tbank_settlement_debits
 
 _FIELDS = {"order_ids", "refund_files", "fee_files", "expected_refund_ids", "expected_fee_ids"}
 _COLUMNS = {"entry_id", "order_id", "bank_payment_id", "source_ref", "currency", "amount_kopecks"}
@@ -50,7 +51,9 @@ def _load_tbank_cash_inputs(manifest_path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--manifest", required=True, help="JSON manifest for normalized T-Bank settlement CSV files")
+    inputs = parser.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--manifest", help="JSON manifest for normalized T-Bank settlement CSV files")
+    inputs.add_argument("--settlement-export", action="append", help="Original T-Bank register CSV (repeatable)")
     args = parser.parse_args(argv)
     dsn = os.environ.get("NABEX_TBANK_BILLING_READ_DSN", "").strip()
     if not dsn:
@@ -60,7 +63,10 @@ def main(argv=None):
 
     try:
         with psycopg.connect(dsn, connect_timeout=5) as connection:
-            statement = load_tbank_cash_statement(connection, args.manifest)
+            if args.manifest is not None:
+                statement = load_tbank_cash_statement(connection, args.manifest)
+            else:
+                statement = load_tbank_settlement_debits(connection, args.settlement_export)
     except (OSError, ValueError, csv.Error) as exc:
         parser.error(str(exc))
     except psycopg.Error:

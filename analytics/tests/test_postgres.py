@@ -11,6 +11,7 @@ from analytics.model_profitability_reader import read_selected_model_profitabili
 from analytics.mcp_server import query
 from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
 from analytics.tbank_receipts import reconcile_tbank_receipts
+from analytics.tbank_settlement_export import load_tbank_settlement_debits
 from analytics.token_revenue_reconciliation import reconcile_token_revenue, reconcile_yookassa_token_revenue
 from analytics.yookassa_cash_reconciliation import reconcile_yookassa_cash
 
@@ -385,6 +386,18 @@ class PostgresTests(unittest.TestCase):
             header = "entry_id,order_id,bank_payment_id,source_ref,currency,amount_kopecks\n"
             with TemporaryDirectory() as folder:
                 root = Path(folder)
+                register = root / "register.csv"
+                register.write_text(
+                    "test;report;merchant;fixture;reference\n"
+                    "Номер заказа;Payment ID;Дата перечисления;Сумма операции (руб.);Комиссия Банка (руб.);"
+                    "Комиссия за фискализацию/услуги Агента ТСП (руб.);К перечислению (руб.);Тип операции\n"
+                    f"{bank_order};41001;04.06.2026;125.01;3.75;0.25;121.01;Debit\n", encoding="cp1251",
+                )
+                registered = load_tbank_settlement_debits(c, [register])
+                self.assertEqual(registered["gross_receipts_rub"], Decimal("125.01"))
+                self.assertEqual(registered["bank_fees_rub"], Decimal("3.75"))
+                self.assertEqual(registered["fiscalization_agent_fees_rub"], Decimal("0.25"))
+                self.assertEqual(registered["listed_transfer_rub"], Decimal("121.01"))
                 (root / "refunds.csv").write_text(
                     header + f"refund-1,{bank_order},41001,test-tbank-settlement,RUB,2501\n", encoding="utf-8-sig",
                 )
