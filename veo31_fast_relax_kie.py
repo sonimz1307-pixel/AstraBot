@@ -17,8 +17,6 @@ KIE_VEO31_RELAX_CALLBACK_URL = (os.getenv("KIE_VEO31_RELAX_CALLBACK_URL") or "")
 KIE_VEO31_RELAX_WATERMARK = (os.getenv("KIE_VEO31_RELAX_WATERMARK") or "").strip()
 KIE_VEO31_RELAX_MAX_WAIT_SECONDS = float(os.getenv("KIE_VEO31_RELAX_MAX_WAIT_SECONDS", "1800") or "1800")
 KIE_VEO31_RELAX_POLL_SECONDS = float(os.getenv("KIE_VEO31_RELAX_POLL_SECONDS", "8") or "8")
-KIE_VEO31_RELAX_1080P_MAX_WAIT_SECONDS = float(os.getenv("KIE_VEO31_RELAX_1080P_MAX_WAIT_SECONDS", "300") or "300")
-KIE_VEO31_RELAX_1080P_POLL_SECONDS = float(os.getenv("KIE_VEO31_RELAX_1080P_POLL_SECONDS", "25") or "25")
 KIE_VEO31_RELAX_TOKENS = int(os.getenv("VEO31_FAST_RELAX_TOKENS", "4") or "4")
 VEO31_FAST_RELAX_MODEL_SLUG = "veo-3.1-fast-relax"
 VEO31_FAST_RELAX_DISPLAY_NAME = "Veo 3.1 Fast Relax"
@@ -26,6 +24,14 @@ VEO31_FAST_RELAX_DURATION = 8
 
 _ALLOWED_ASPECT_RATIOS = ("16:9", "9:16")
 _ALLOWED_RESOLUTIONS = ("720p", "1080p")
+_ALLOWED_MODEL_TIERS = {"veo3_lite", "veo3_fast", "veo3"}
+
+
+def normalize_veo31_fast_relax_model(value: Any = None) -> str:
+    raw = str(value or KIE_VEO31_RELAX_MODEL or "veo3_lite").strip().lower()
+    aliases = {"lite": "veo3_lite", "fast": "veo3_fast", "quality": "veo3"}
+    raw = aliases.get(raw, raw)
+    return raw if raw in _ALLOWED_MODEL_TIERS else "veo3_lite"
 
 
 class Veo31FastRelaxError(RuntimeError):
@@ -159,7 +165,7 @@ def _extract_video_url(value: Any) -> Optional[str]:
     if isinstance(value, dict):
         for key in (
             "resultUrl", "result_url", "videoUrl", "video_url", "url", "downloadUrl", "download_url",
-            "resultUrls", "result_urls", "originUrls", "origin_urls", "fullResultUrls", "full_result_urls", "videos", "output",
+            "resultUrls", "result_urls", "originUrls", "origin_urls", "fullResultUrls", "full_result_urls", "resultJson", "info", "videos", "output",
         ):
             found = _extract_video_url(value.get(key))
             if found:
@@ -179,7 +185,7 @@ async def _poll_task(session: aiohttp.ClientSession, task_id: str) -> str:
     start_ts = time.monotonic()
     last_state = ""
     while True:
-        payload = await _kie_request_json(session, "GET", "/api/v1/veo/record-info", params={"taskId": task_id})
+        payload = await _kie_request_json(session, "GET", "/api/v1/jobs/recordInfo", params={"taskId": task_id})
         data = payload.get("data") if isinstance(payload, dict) else None
         data = data if isinstance(data, dict) else {}
         success_flag = str(data.get("successFlag") or data.get("success_flag") or "").strip()
@@ -187,7 +193,12 @@ async def _poll_task(session: aiohttp.ClientSession, task_id: str) -> str:
         last_state = success_flag or state or last_state
 
         if success_flag == "1" or state in {"success", "succeeded", "completed", "complete"}:
-            video_url = _extract_video_url(data.get("response")) or _extract_video_url(data)
+            video_url = (
+                _extract_video_url(data.get("resultJson"))
+                or _extract_video_url(data.get("info"))
+                or _extract_video_url(data.get("response"))
+                or _extract_video_url(data)
+            )
             if not video_url:
                 raise Veo31FastRelaxError(f"Veo 3.1 Fast Relax task succeeded but result URL missing: {data}")
             return video_url
@@ -196,28 +207,6 @@ async def _poll_task(session: aiohttp.ClientSession, task_id: str) -> str:
         if time.monotonic() - start_ts > KIE_VEO31_RELAX_MAX_WAIT_SECONDS:
             raise Veo31FastRelaxPendingError(f"Veo 3.1 Fast Relax timed out. Last state: {last_state or 'unknown'}")
         await asyncio.sleep(KIE_VEO31_RELAX_POLL_SECONDS)
-
-
-async def _get_1080p_video(session: aiohttp.ClientSession, task_id: str, fallback_url: str) -> str:
-    start_ts = time.monotonic()
-    last_error = ""
-    while True:
-        try:
-            payload = await _kie_request_json(session, "GET", "/api/v1/veo/get-1080p-video", params={"taskId": task_id, "index": 0})
-            data = payload.get("data") if isinstance(payload, dict) else None
-            result_url = ""
-            if isinstance(data, dict):
-                result_url = str(data.get("resultUrl") or data.get("result_url") or "").strip()
-            if not result_url:
-                result_url = _extract_video_url(data) or _extract_video_url(payload) or ""
-            if result_url:
-                return result_url
-            last_error = str(payload)[:500]
-        except Exception as e:
-            last_error = str(e)[:500]
-        if time.monotonic() - start_ts > KIE_VEO31_RELAX_1080P_MAX_WAIT_SECONDS:
-            return fallback_url
-        await asyncio.sleep(KIE_VEO31_RELAX_1080P_POLL_SECONDS)
 
 
 async def run_veo31_fast_relax(
@@ -262,29 +251,34 @@ async def run_veo31_fast_relax(
             raise Veo31FastRelaxError("Veo 3.1 Fast Relax поддерживает максимум 2 кадра: первый и последний")
         generation_type = "FIRST_AND_LAST_FRAMES_2_VIDEO"
 
-    # KIE Veo 3.1 does not expose a stable request field for disabling audio.
-    # Do not send an audio/off flag here: output audio is provider/model-defined.
-    body: Dict[str, Any] = {
+    # KIE's current Market API uses a shared task envelope. The public model
+    # ID stays "veo-3-1"; Lite/Fast/Quality is selected inside input.model.
+    # Resolution is requested in the original task to avoid a second paid
+    # upgrade task and to keep the stored taskId tied to the delivered result.
+    provider_input: Dict[str, Any] = {
         "prompt": prompt_text,
-        "imageUrls": direct_urls,
-        "model": KIE_VEO31_RELAX_MODEL,
+        "model": normalize_veo31_fast_relax_model(),
         "aspect_ratio": normalized_aspect_ratio,
-        "enableFallback": False,
-        "enableTranslation": True,
-        "generationType": generation_type,
+        "resolution": normalized_resolution,
         "duration": normalized_duration,
+        "generation_type": generation_type,
+        "enable_translation": True,
     }
+    if direct_urls:
+        provider_input["image_urls"] = direct_urls
+    if KIE_VEO31_RELAX_WATERMARK:
+        provider_input["watermark"] = KIE_VEO31_RELAX_WATERMARK
+
+    body: Dict[str, Any] = {"model": "veo-3-1", "input": provider_input}
     if KIE_VEO31_RELAX_CALLBACK_URL:
         body["callBackUrl"] = KIE_VEO31_RELAX_CALLBACK_URL
-    if KIE_VEO31_RELAX_WATERMARK:
-        body["watermark"] = KIE_VEO31_RELAX_WATERMARK
 
     timeout = aiohttp.ClientTimeout(total=None, sock_connect=60, sock_read=180)
     async with aiohttp.ClientSession(timeout=timeout) as session:
         task_id = str(resume_task_id or "").strip()
         if not task_id:
             try:
-                created = await _kie_request_json(session, "POST", "/api/v1/veo/generate", payload=body)
+                created = await _kie_request_json(session, "POST", "/api/v1/jobs/createTask", payload=body)
             except Exception as exc:
                 raise Veo31FastRelaxPendingError(f"Veo create outcome is unknown: {exc}") from exc
             task_id = _extract_task_id(created)
@@ -305,6 +299,4 @@ async def run_veo31_fast_relax(
             raise
         except Exception as exc:
             raise Veo31FastRelaxPendingError(f"Veo task {task_id} needs status recovery: {exc}") from exc
-        if normalized_resolution == "1080p":
-            video_url = await _get_1080p_video(session, task_id, video_url)
         return video_url
