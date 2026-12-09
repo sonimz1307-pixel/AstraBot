@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -80,6 +81,7 @@ class ModelProfitabilityReaderTests(unittest.TestCase):
         revenue_reader.assert_called_once_with(
             billing, payment_ids=["payment-1"], generation_entries=generations,
             replay_full_history=True, verified_bonus_credits=(), tbank_manifest_path="settlement.json",
+            reporting_start_at=None, reporting_end_at=None,
         )
         cost_reader.assert_called_once_with(
             staging, billing, provider="kie",
@@ -93,6 +95,32 @@ class ModelProfitabilityReaderTests(unittest.TestCase):
         self.assertFalse(row["is_complete"])
         self.assertIn("verified_reporting_scope", row["missing_evidence"])
         self.assertIn("model_payment_fee_attribution", row["missing_evidence"])
+
+    def test_reporting_window_matches_invoices_only_to_in_period_debits(self):
+        start = "2026-06-01T00:00:00+03:00"
+        end = "2026-07-01T00:00:00+03:00"
+        fifo = dict(policy="fifo_paid_token_consumption", full_history_verified=True, unattributed_tokens=0,
+                    models=[dict(model="Seedance", unattributed_tokens=0, attributed_revenue_rub=Decimal("500"))],
+                    charge_times={"current-charge": None}, period_start=start, period_end_exclusive=end,
+                    reporting_timezone="Europe/Moscow")
+        summary = dict(is_reconciled=True, invoice_verified=True, total_rub=Decimal("100"),
+                       by_model=[dict(model="Seedance", total_rub=Decimal("100"))])
+        for extra in ([], ["historical-charge"]):
+            with self.subTest(extra=extra), patch(
+                "analytics.model_profitability_reader.reconcile_token_revenue", return_value=fifo,
+            ), patch(
+                "analytics.model_profitability_reader.reconcile_imported_provider_costs",
+                return_value=dict(summary, matched_charge_refs=["current-charge", *extra]),
+            ):
+                result = read_selected_model_profitability(
+                    None, None, generation_entries=[dict(charge_ref="current-charge"), dict(charge_ref="historical-charge")],
+                    reporting_start_at=datetime.fromisoformat(start), reporting_end_at=datetime.fromisoformat(end),
+                    provider_invoices={"kie": dict(source_documents=["invoice.csv"], expected_entry_ids=["cost-1"])},
+                )
+            self.assertEqual(result["generation_scope_matched"], not extra)
+            self.assertEqual(result["period_end_exclusive"], end)
+            self.assertEqual(result["models"][0]["provider_cost_rub"], None if extra else Decimal("100"))
+            self.assertIsNone(result["models"][0]["contribution_rub"])
 
     def test_rejects_noncanonical_provider_before_reading_sources(self):
         with patch("analytics.model_profitability_reader.reconcile_token_revenue") as reader:

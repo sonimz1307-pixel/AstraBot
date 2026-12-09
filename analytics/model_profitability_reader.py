@@ -14,6 +14,7 @@ def read_selected_model_profitability(
     billing, staging, *, payment_ids=(), generation_entries,
     provider_invoices=None, verified_bonus_credits=(), tbank_manifest_path=None,
     payment_fee_entries=None, expected_payment_fee_ids=None,
+    reporting_start_at=None, reporting_end_at=None,
 ):
     """Read selected evidence without assuming shared fee allocation or coverage.
 
@@ -21,6 +22,7 @@ def read_selected_model_profitability(
     Source validation errors propagate rather than being converted to zero.
     Fee entries require independently verified IDs and explicit source evidence
     linking each fee to a payment, charge and model in the verified FIFO replay.
+    A reporting window confines revenue, provider cost and fee matching to its debits.
     The return value is for internal staging use, not remote MCP or admin API.
     """
     if provider_invoices is not None and not isinstance(provider_invoices, dict):
@@ -33,6 +35,7 @@ def read_selected_model_profitability(
         billing, payment_ids=payment_ids, generation_entries=generation_entries,
         replay_full_history=True, verified_bonus_credits=verified_bonus_credits,
         tbank_manifest_path=tbank_manifest_path,
+        reporting_start_at=reporting_start_at, reporting_end_at=reporting_end_at,
     )
     fees = _verified_model_payment_fees(fifo, payment_fee_entries, expected_payment_fee_ids)
     summaries = {
@@ -46,7 +49,8 @@ def read_selected_model_profitability(
     # Compare the selected debit references, including bonus-funded jobs.
     # Refunded or failed jobs need separate classification before scope
     # certification; conservatively withhold costs on any mismatch.
-    expected_refs = {entry["charge_ref"].strip() for entry in generation_entries}
+    expected_refs = (set(fifo["charge_times"]) if "period_start" in fifo
+                     else {entry["charge_ref"].strip() for entry in generation_entries})
     matched_refs = [
         charge_ref for summary in summaries.values()
         for charge_ref in summary.get("matched_charge_refs", [])
@@ -64,6 +68,9 @@ def read_selected_model_profitability(
         payment_fee_entries=fees, verified_scope_ref=None,
     )
     result["generation_scope_matched"] = generation_scope_matched
+    if "period_start" in fifo:
+        result.update(period_start=fifo["period_start"], period_end_exclusive=fifo["period_end_exclusive"],
+                      reporting_timezone=fifo["reporting_timezone"])
     if not generation_scope_matched:
         for row in result["models"]:
             row["missing_evidence"].append("matching_generation_scope")

@@ -447,6 +447,20 @@ class PostgresTests(unittest.TestCase):
                 self.assertEqual(model["revenue_rub"], Decimal("150.01"))
                 self.assertEqual(model["payment_fees_rub"], Decimal("5.00"))
                 self.assertIsNone(model["contribution_rub"])
+                period_start = datetime.fromisoformat("2026-06-04T13:30:00+03:00")
+                period_end = datetime.fromisoformat("2026-06-04T14:01:00+03:00")
+                period_report = read_selected_model_profitability(
+                    c, c, **selection, reporting_start_at=period_start, reporting_end_at=period_end,
+                    expected_payment_fee_ids=["tbank-fee-1"], payment_fee_entries=[fee],
+                )
+                self.assertEqual(period_report["models"][0]["revenue_rub"], Decimal("150.01"))
+                self.assertEqual(period_report["models"][0]["payment_fees_rub"], Decimal("5.00"))
+                self.assertEqual(period_report["period_start"], period_start.isoformat())
+                exact_debit_time = datetime.fromisoformat("2026-06-04T14:00:00+03:00")
+                closed_report = read_selected_model_profitability(
+                    c, c, **selection, reporting_start_at=period_start, reporting_end_at=exact_debit_time,
+                )
+                self.assertEqual(closed_report["models"], [])
             self.assertEqual(result["receipts"], Decimal("375.00"))
             self.assertEqual(result["cash_refunds"], Decimal("25.01"))
             self.assertEqual(result["payment_fees"], Decimal("5.00"))

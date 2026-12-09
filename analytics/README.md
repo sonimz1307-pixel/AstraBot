@@ -176,6 +176,8 @@ The calculation returns contribution and margin only when all three sources are 
 
 The internal `read_selected_model_profitability` reader accepts `payment_fee_entries` with `fee_id`, `payment_id`, `charge_ref`, `model`, `source_ref` and `amount_rub`. Supply `expected_payment_fee_ids` from independent evidence covering the same selection. Each fee needs a matching payment, charge and model in a complete FIFO replay. T-Bank payment IDs use the `tb-<order UUID>` form. A documented empty fee selection requires both empty lists. Verified fees appear as a component of the result, while contribution still requires independent verification of the full reporting scope.
 
+Pass timezone-aware `datetime` values as `reporting_start_at` and `reporting_end_at` to select an end-exclusive generation window. Include the historical billing records needed for full replay. Opening top-ups and earlier debits determine FIFO value, while amounts and source matching use ledger debits in the selected window. The result labels the window in Europe/Moscow. This selection uses generation debit dates. Cash settlement reporting uses bank posting dates.
+
 This is a tested calculation module, not yet a production admin API or dashboard integration. Existing aggregate payment and generation views do not prove a payment-to-generation/model relationship, so current aggregate revenue must not be presented as actual model revenue. Until that linkage exists, per-model profitability remains unavailable rather than estimated as fact.
 
 

@@ -274,6 +274,7 @@ def attribute_paid_token_revenue_for_period(
 
     return {
         "models": sorted(by_model.values(), key=lambda row: row["model"].casefold()),
+        "allocations": selected_allocations if complete else [],
         "period_revenue_rub": (
             sum((row["attributed_revenue_rub"] for row in by_model.values()), Decimal("0"))
             if complete else None

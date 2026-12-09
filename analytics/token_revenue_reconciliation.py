@@ -5,7 +5,11 @@ from uuid import NAMESPACE_URL, uuid5
 
 from analytics.tbank_cash_import import _load_tbank_cash_inputs
 from analytics.tbank_receipts import _verified_tbank_orders
-from analytics.token_revenue_attribution import attribute_paid_token_revenue
+from analytics.token_revenue_attribution import (
+    _timestamp,
+    attribute_paid_token_revenue,
+    attribute_paid_token_revenue_for_period,
+)
 
 
 # These billing paths preserve the charge reference when they return tokens.
@@ -29,7 +33,8 @@ _NON_BONUS_REASON_MARKERS = (
 
 
 def reconcile_token_revenue(connection, *, payment_ids=(), generation_entries,
-                            replay_full_history=False, verified_bonus_credits=(), tbank_manifest_path=None):
+                            replay_full_history=False, verified_bonus_credits=(), tbank_manifest_path=None,
+                            reporting_start_at=None, reporting_end_at=None):
     """Apply FIFO to an explicitly selected set of confirmed source records.
 
     The caller supplies payment IDs and independently verified generation
@@ -40,11 +45,20 @@ def reconcile_token_revenue(connection, *, payment_ids=(), generation_entries,
     separately and requires a full refund for any failed or cancelled generation.
     Recorded successful cash refunds leave the affected top-ups unresolved.
     T-Bank top-ups require full-history replay and verified absence of cash refunds.
+    Optional timezone-aware reporting bounds select generation debits by ledger time.
     Verified bonus evidence must come from an independently checked non-sale source.
     This staging entry point requires an idle source connection.
     """
     if type(replay_full_history) is not bool:
         raise ValueError("Full-history replay must be explicitly enabled")
+    reporting_window = reporting_start_at is not None or reporting_end_at is not None
+    if reporting_window:
+        if not replay_full_history:
+            raise ValueError("A reporting period requires full-history replay")
+        start = _timestamp(reporting_start_at, "reporting start")
+        end = _timestamp(reporting_end_at, "reporting end")
+        if start >= end:
+            raise ValueError("Reporting period start must precede end")
     if not isinstance(payment_ids, (list, tuple)) or not isinstance(generation_entries, (list, tuple)):
         raise ValueError("Payment IDs and generation entries must be lists or tuples")
     bonus_by_id = _indexed_bonus_evidence(verified_bonus_credits)
@@ -161,15 +175,19 @@ def reconcile_token_revenue(connection, *, payment_ids=(), generation_entries,
                     cursor, owners, aliases, credit_ids | debit_ids, refunds_by_id, bonus_by_id,
                 )
 
-    result = attribute_paid_token_revenue(paid_topups=paid_topups, token_debits=token_debits,
-                                          token_refunds=token_refunds, bonus_credits=bonus_credits)
-    # Zero unattributed tokens alone cannot establish completeness of a
-    # selected history. Keep the actual replay verification explicit.
-    # Internal evidence: actual ledger debit timestamps, not caller dates.
-    result["charge_times"] = {item["charge_id"]: item["charged_at"] for item in token_debits}
-    result["full_history_verified"] = replay_full_history and bool(
-        paid_topups or token_debits or bonus_credits
-    )
+    events = dict(paid_topups=paid_topups, token_debits=token_debits,
+                  token_refunds=token_refunds, bonus_credits=bonus_credits)
+    history_verified = replay_full_history and bool(paid_topups or token_debits or bonus_credits)
+    if reporting_window:
+        result = attribute_paid_token_revenue_for_period(**events, start_at=start, end_at=end,
+                                                        full_history_verified=history_verified)
+        result["unattributed_tokens"] = result["unattributed_tokens_before_period_end"]
+        selected_debits = [item for item in token_debits if start <= item["charged_at"] < end]
+    else:
+        result = attribute_paid_token_revenue(**events)
+        selected_debits = token_debits
+    result["charge_times"] = {item["charge_id"]: item["charged_at"] for item in selected_debits}
+    result["full_history_verified"] = history_verified
     return result
 
 
