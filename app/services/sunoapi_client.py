@@ -30,7 +30,8 @@ class SunoClient:
             raise SunoAPIError("SunoAPI request failed") from exc
         if not isinstance(result, dict) or result.get("code") != 200:
             raise SunoAPIError("SunoAPI rejected request")
-        return result.get("data") or {}
+        data = result.get("data")
+        return {} if data is None else data
 
     def generate_music(self, *, prompt="", style="", lyrics="", model="V6",
                        instrumental=False, callback_url, custom_mode=False,
@@ -56,6 +57,13 @@ class SunoClient:
             if value not in (None,""):
                 payload[key]=value
         return self._request("POST","/api/v1/generate",payload)
+
+    def get_remaining_credits(self):
+        """Read the account credit balance without starting a generation task."""
+        balance = self._request("GET", "/api/v1/generate/credit")
+        if isinstance(balance, bool) or not isinstance(balance, int) or balance < 0:
+            raise SunoAPIError("SunoAPI returned an invalid credit balance")
+        return balance
 
     def get_music_details(self, task_id):
         if not task_id or len(task_id)>128:
