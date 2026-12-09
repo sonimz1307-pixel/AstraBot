@@ -214,6 +214,9 @@ def ingest_veo31_fast_relax_provider_usage_from_redis_state(
         raise ValueError("Veo Redis usage unit is not a KIE credit")
     if usage.get("source") != source:
         raise ValueError("Veo Redis usage source does not match the ingestion source")
+    usage_observed_at = str(usage.get("observed_at") or "").strip()
+    if not usage_observed_at:
+        raise ValueError("Veo Redis usage observation timestamp is missing")
 
     return ingest_veo31_fast_relax_provider_usage_evidence(
         analytics_connection,
@@ -224,7 +227,7 @@ def ingest_veo31_fast_relax_provider_usage_from_redis_state(
         model=usage.get("model"),
         credits_consumed=usage.get("credits_consumed"),
         resolution=usage.get("resolution"),
-        observed_at=observed_at,
+        observed_at=usage_observed_at,
         source=source,
     )
 
