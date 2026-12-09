@@ -1,7 +1,10 @@
-"""Read-only staging reconciliation of YooKassa top-ups and generation debits."""
+"""Read-only staging reconciliation of paid top-ups and generation debits."""
 
+from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
+from analytics.tbank_cash_import import _load_tbank_cash_inputs
+from analytics.tbank_receipts import _verified_tbank_orders
 from analytics.token_revenue_attribution import attribute_paid_token_revenue
 
 
@@ -25,8 +28,8 @@ _NON_BONUS_REASON_MARKERS = (
 )
 
 
-def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entries,
-                                    replay_full_history=False, verified_bonus_credits=()):
+def reconcile_token_revenue(connection, *, payment_ids=(), generation_entries,
+                            replay_full_history=False, verified_bonus_credits=(), tbank_manifest_path=None):
     """Apply FIFO to an explicitly selected set of confirmed source records.
 
     The caller supplies payment IDs and independently verified generation
@@ -36,6 +39,7 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
     their zero-balance Telegram aliases. It replays each historical balance
     separately and requires a full refund for any failed or cancelled generation.
     Recorded successful cash refunds leave the affected top-ups unresolved.
+    T-Bank top-ups require full-history replay and verified absence of cash refunds.
     Verified bonus evidence must come from an independently checked non-sale source.
     This staging entry point requires an idle source connection.
     """
@@ -46,6 +50,13 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
     bonus_by_id = _indexed_bonus_evidence(verified_bonus_credits)
     if bonus_by_id and not replay_full_history:
         raise ValueError("Verified bonus credits require full-history replay")
+    tbank_selection = None
+    if tbank_manifest_path is not None:
+        if not replay_full_history:
+            raise ValueError("T-Bank top-ups require full-history replay")
+        tbank_selection = _load_tbank_cash_inputs(tbank_manifest_path)
+        if tbank_selection["expected_refund_ids"] != [] or tbank_selection["refund_entries"]:
+            raise ValueError("T-Bank token revenue requires verified absence of cash refunds")
 
     payment_refs = {}
     for payment_id in payment_ids:
@@ -78,6 +89,7 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
         with connection.cursor() as cursor:
             cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             cursor.execute("SET LOCAL statement_timeout = '3s'")
+            payment_rows = []
             if payment_refs:
                 cursor.execute(
                     """
@@ -89,20 +101,24 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
                 )
                 if cursor.fetchone() is not None:
                     raise ValueError("YooKassa top-up has a recorded cash refund; token revenue is unresolved")
-            cursor.execute(
-                """
-                SELECT p.payment_id, p.user_id, p.tokens, p.amount_rub,
-                       p.state, p.provider_status, p.payment_type,
-                       l.telegram_user_id, l.delta_tokens, l.reason, l.created_at,
-                       l.ref_id::text, l.meta->>'payment_id', l.id::text
-                  FROM unnest(%s::text[], %s::text[]) AS requested(payment_id, ref_id)
-                  JOIN public.yookassa_payment_intents p ON p.payment_id = requested.payment_id
-                  JOIN public.bot_balance_ledger l
-                    ON l.ref_id::text = requested.ref_id OR l.meta->>'payment_id' = p.payment_id
-                """,
-                (list(payment_refs), list(payment_refs.values())),
-            )
-            payment_rows = cursor.fetchall()
+                cursor.execute(
+                    """
+                    SELECT p.payment_id, p.user_id, p.tokens, p.amount_rub,
+                           p.state, p.provider_status, p.payment_type,
+                           l.telegram_user_id, l.delta_tokens, l.reason, l.created_at,
+                           l.ref_id::text, l.meta->>'payment_id', l.id::text
+                      FROM unnest(%s::text[], %s::text[]) AS requested(payment_id, ref_id)
+                      JOIN public.yookassa_payment_intents p ON p.payment_id = requested.payment_id
+                      JOIN public.bot_balance_ledger l
+                        ON l.ref_id::text = requested.ref_id OR (
+                           l.meta->>'payment_id' = p.payment_id
+                           AND l.reason IS DISTINCT FROM 'tbank_topup'
+                           AND l.reason IS DISTINCT FROM 'tbank_subscription')
+                    """,
+                    (list(payment_refs), list(payment_refs.values())),
+                )
+                payment_rows = cursor.fetchall()
+            tbank_topups, tbank_credit_ids = _confirmed_tbank_topups(cursor, tbank_selection)
             cursor.execute(
                 """
                 SELECT ledger.ref_id::text, ledger.telegram_user_id, ledger.delta_tokens,
@@ -123,11 +139,13 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
             )
             charge_rows = cursor.fetchall()
             canonical_owners = _resolve_billing_owners(
-                cursor, payment_rows, charge_rows, bonus_by_id,
+                cursor, payment_rows, charge_rows, bonus_by_id, tbank_topups,
             )
             paid_topups, credit_ids = _confirmed_topups(
                 payment_rows, payment_refs, canonical_owners, replay_full_history,
             )
+            paid_topups.extend(tbank_topups)
+            credit_ids.update(tbank_credit_ids)
             token_debits, debit_ids, refunds_by_id = _confirmed_debits(
                 charge_rows, generations, replay_full_history,
             )
@@ -155,8 +173,25 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
     return result
 
 
+reconcile_yookassa_token_revenue = reconcile_token_revenue
 
-def _resolve_billing_owners(cursor, payment_rows, charge_rows, bonus_by_id):
+
+def _confirmed_tbank_topups(cursor, selection):
+    if selection is None:
+        return [], set()
+    orders = _verified_tbank_orders(cursor, selection["order_ids"])
+    paid_topups, credit_ids = [], set()
+    for order_id, order in orders.items():
+        if order["is_subscription"]:
+            raise ValueError("T-Bank subscriptions require separate token revenue evidence")
+        paid_topups.append(dict(payment_id="tb-" + order_id, user_id=order["user_id"],
+                                tokens=order["tokens"], amount_rub=Decimal(order["amount_kopecks"]).scaleb(-2),
+                                credited_at=order["credited_at"]))
+        credit_ids.add(order["ledger_id"])
+    return paid_topups, credit_ids
+
+
+def _resolve_billing_owners(cursor, payment_rows, charge_rows, bonus_by_id, tbank_topups):
     """Resolve raw billing IDs using the same exact-account-first rule as billing_db.
 
     Exact workspace account IDs take precedence. Otherwise a Telegram ID must
@@ -164,6 +199,7 @@ def _resolve_billing_owners(cursor, payment_rows, charge_rows, bonus_by_id):
     ambiguous Telegram links are rejected rather than arbitrarily selecting one.
     """
     raw_ids = {bonus["user_id"] for bonus in bonus_by_id.values()}
+    raw_ids.update(topup["user_id"] for topup in tbank_topups)
     for row in payment_rows:
         for index in (1, 7):
             if type(row[index]) is not int or row[index] <= 0:

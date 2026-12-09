@@ -10,7 +10,7 @@ from analytics.financial_reconciliation import reconcile_selected_cash_statement
 from analytics.mcp_server import query
 from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
 from analytics.tbank_receipts import reconcile_tbank_receipts
-from analytics.token_revenue_reconciliation import reconcile_yookassa_token_revenue
+from analytics.token_revenue_reconciliation import reconcile_token_revenue, reconcile_yookassa_token_revenue
 from analytics.yookassa_cash_reconciliation import reconcile_yookassa_cash
 
 @unittest.skipUnless(os.getenv("NABEX_TEST_DSN"), "Requires disposable CI database")
@@ -397,6 +397,46 @@ class PostgresTests(unittest.TestCase):
                     "expected_refund_ids": ["refund-1"], "expected_fee_ids": ["fee-1", "fee-2"],
                 }), encoding="utf-8")
                 result = reconcile_selected_cash_statement(c, c, tbank_manifest_path=manifest)
+                with self.assertRaisesRegex(ValueError, "verified absence of cash refunds"):
+                    reconcile_token_revenue(c, generation_entries=[], replay_full_history=True,
+                                            tbank_manifest_path=manifest)
+                manifest.write_text(json.dumps({"order_ids": [topup]}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "verified absence of cash refunds"):
+                    reconcile_token_revenue(c, generation_entries=[], replay_full_history=True,
+                                            tbank_manifest_path=manifest)
+                manifest.write_text(json.dumps({"order_ids": [subscription], "expected_refund_ids": []}),
+                                    encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "subscriptions require separate"):
+                    reconcile_token_revenue(c, generation_entries=[], replay_full_history=True,
+                                            tbank_manifest_path=manifest)
+
+                # The T-Bank payment identifier can coincide with a legacy identifier;
+                # the individual credited lots are still separate in the ledger.
+                legacy_id = "41001"
+                legacy_ref = str(uuid5(NAMESPACE_URL, f"nabex:yookassa:{legacy_id}"))
+                c.execute("""
+                    INSERT INTO public.yookassa_payment_intents VALUES
+                    (%s, 19401, 5, 25.00, 'applied', 'succeeded', 'topup')
+                    """, (legacy_id,))
+                c.execute("INSERT INTO public.bot_user_balance VALUES (19401, 0)")
+                c.execute("""
+                    INSERT INTO public.bot_balance_ledger
+                        (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                    VALUES
+                        (194004, '2026-06-04 09:00Z', 5, 'yookassa_topup',
+                         jsonb_build_object('payment_id', %s::text), %s, 19401),
+                        (194005, '2026-06-04 11:00Z', -15, 'seedance25_video', '{}', 'tbank-mixed-charge', 19401)
+                    """, (legacy_id, legacy_ref))
+                c.commit()
+                manifest.write_text(json.dumps({"order_ids": [topup], "expected_refund_ids": []}), encoding="utf-8")
+                fifo = reconcile_token_revenue(
+                    c, payment_ids=[legacy_id], replay_full_history=True, tbank_manifest_path=manifest,
+                    generation_entries=[dict(charge_ref="tbank-mixed-charge", charge_reason="seedance25_video",
+                                             status="success", model="Seedance")],
+                )
+                self.assertTrue(fifo["full_history_verified"])
+                self.assertEqual([(row["payment_id"], row["attributed_revenue_rub"]) for row in fifo["allocations"]],
+                                 [(legacy_id, Decimal("25.00")), ("tb-" + topup, Decimal("125.01"))])
             self.assertEqual(result["receipts"], Decimal("375.00"))
             self.assertEqual(result["cash_refunds"], Decimal("25.01"))
             self.assertEqual(result["payment_fees"], Decimal("5.00"))

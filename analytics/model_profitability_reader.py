@@ -6,12 +6,12 @@ scope verification is implemented, this reader cannot certify contribution.
 """
 from analytics.model_profitability_reconciliation import reconcile_model_profitability
 from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
-from analytics.token_revenue_reconciliation import reconcile_yookassa_token_revenue
+from analytics.token_revenue_reconciliation import reconcile_token_revenue
 
 
 def read_selected_model_profitability(
-    billing, staging, *, payment_ids, generation_entries,
-    provider_invoices=None, verified_bonus_credits=(),
+    billing, staging, *, payment_ids=(), generation_entries,
+    provider_invoices=None, verified_bonus_credits=(), tbank_manifest_path=None,
 ):
     """Read selected evidence without assuming shared fee allocation or coverage.
 
@@ -25,9 +25,10 @@ def read_selected_model_profitability(
         if (not isinstance(provider, str) or not provider or provider != provider.strip()
                 or provider != provider.lower() or not isinstance(selection, dict)):
             raise ValueError("Expected canonical provider invoice selection")
-    fifo = reconcile_yookassa_token_revenue(
+    fifo = reconcile_token_revenue(
         billing, payment_ids=payment_ids, generation_entries=generation_entries,
         replay_full_history=True, verified_bonus_credits=verified_bonus_credits,
+        tbank_manifest_path=tbank_manifest_path,
     )
     summaries = {
         provider: reconcile_imported_provider_costs(

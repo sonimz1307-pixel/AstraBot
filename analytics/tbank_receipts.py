@@ -24,6 +24,15 @@ def _canonical_order_id(order_id):
 
 
 def _read_verified_tbank_orders(connection, order_ids):
+    with connection.transaction():
+        with connection.cursor() as cursor:
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ ONLY")
+            cursor.execute("SET LOCAL statement_timeout = '3s'")
+            return _verified_tbank_orders(cursor, order_ids)
+
+
+def _verified_tbank_orders(cursor, order_ids):
+    """Match applied orders and their token credits in the caller's snapshot."""
     if not isinstance(order_ids, (list, tuple)):
         raise ValueError("T-Bank order IDs must be a list or tuple")
     orders = set()
@@ -33,28 +42,26 @@ def _read_verified_tbank_orders(connection, order_ids):
             raise ValueError("Invalid or duplicate T-Bank order ID")
         orders.add(canonical_id)
 
-    with connection.transaction():
-        with connection.cursor() as cursor:
-            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            cursor.execute("SET LOCAL statement_timeout = '3s'")
-            cursor.execute(
-                """
-                SELECT sale.id::text, sale.state, sale.applied_at, sale.user_id, sale.tokens,
-                       sale.plan_code, sale.amount_kopecks, sale.bank_payment_id,
-                       ledger.telegram_user_id, ledger.delta_tokens, ledger.reason,
-                       ledger.meta->>'provider', ledger.meta->>'order_id',
-                       ledger.meta->>'payment_id', ledger.meta->>'amount_rub'
-                  FROM public.nabex_tbank_orders sale
-                  LEFT JOIN public.bot_balance_ledger ledger ON ledger.ref_id::text = sale.id::text
-                 WHERE sale.id = ANY(%s::uuid[])
-                """,
-                (list(orders),),
-            )
-            rows = cursor.fetchall()
+    cursor.execute(
+        """
+        SELECT sale.id::text, sale.state, sale.applied_at, sale.user_id, sale.tokens,
+               sale.plan_code, sale.amount_kopecks, sale.bank_payment_id,
+               ledger.telegram_user_id, ledger.delta_tokens, ledger.reason,
+               ledger.meta->>'provider', ledger.meta->>'order_id',
+               ledger.meta->>'payment_id', ledger.meta->>'amount_rub',
+               ledger.id::text, ledger.created_at
+          FROM public.nabex_tbank_orders sale
+          LEFT JOIN public.bot_balance_ledger ledger ON ledger.ref_id::text = sale.id::text
+         WHERE sale.id = ANY(%s::uuid[])
+        """,
+        (list(orders),),
+    )
+    rows = cursor.fetchall()
 
     verified = {}
     for (order_id, state, applied_at, user_id, tokens, plan_code, amount_kopecks, bank_payment_id,
-         credit_user, credit_tokens, reason, provider, metadata_order, metadata_payment, metadata_rub) in rows:
+         credit_user, credit_tokens, reason, provider, metadata_order, metadata_payment, metadata_rub,
+         ledger_id, credited_at) in rows:
         if order_id in verified:
             raise ValueError("T-Bank order has ambiguous token credits")
         if state != "applied" or applied_at is None:
@@ -70,7 +77,8 @@ def _read_verified_tbank_orders(connection, order_ids):
                 or not credited_amount_rub.is_finite() or credited_amount_rub != amount_rub):
             raise ValueError("T-Bank order and token credit evidence disagree")
         verified[order_id] = dict(bank_payment_id=bank_payment_id, amount_kopecks=amount_kopecks,
-                                  is_subscription=plan_code is not None)
+                                  is_subscription=plan_code is not None, user_id=user_id, tokens=tokens,
+                                  ledger_id=ledger_id, credited_at=credited_at)
     if verified.keys() != orders:
         raise ValueError("T-Bank order evidence is missing")
     return verified

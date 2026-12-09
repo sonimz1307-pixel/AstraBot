@@ -22,20 +22,20 @@ class ModelProfitabilityReaderTests(unittest.TestCase):
             "by_model": [{"model": "Seedance", "total_rub": Decimal("100")}],
         }
         generations = [{"charge_ref": "charge-1", "model": "Seedance"}]
-        with patch("analytics.model_profitability_reader.reconcile_yookassa_token_revenue",
+        with patch("analytics.model_profitability_reader.reconcile_token_revenue",
                    return_value=fifo) as revenue_reader, patch(
             "analytics.model_profitability_reader.reconcile_imported_provider_costs",
             return_value=costs,
         ) as cost_reader:
             result = read_selected_model_profitability(
                 billing, staging, payment_ids=["payment-1"],
-                generation_entries=generations, provider_invoices={
+                generation_entries=generations, tbank_manifest_path="settlement.json", provider_invoices={
                     "kie": {"source_documents": ["invoice.csv"], "expected_entry_ids": ["cost-1"]},
                 },
             )
         revenue_reader.assert_called_once_with(
             billing, payment_ids=["payment-1"], generation_entries=generations,
-            replay_full_history=True, verified_bonus_credits=(),
+            replay_full_history=True, verified_bonus_credits=(), tbank_manifest_path="settlement.json",
         )
         cost_reader.assert_called_once_with(
             staging, billing, provider="kie",
@@ -51,7 +51,7 @@ class ModelProfitabilityReaderTests(unittest.TestCase):
         self.assertIn("model_payment_fee_attribution", row["missing_evidence"])
 
     def test_rejects_noncanonical_provider_before_reading_sources(self):
-        with patch("analytics.model_profitability_reader.reconcile_yookassa_token_revenue") as reader:
+        with patch("analytics.model_profitability_reader.reconcile_token_revenue") as reader:
             with self.assertRaisesRegex(ValueError, "canonical provider"):
                 read_selected_model_profitability(
                     None, None, payment_ids=[], generation_entries=[],
@@ -60,7 +60,7 @@ class ModelProfitabilityReaderTests(unittest.TestCase):
             reader.assert_not_called()
 
     def test_source_error_is_not_converted_to_zero(self):
-        with patch("analytics.model_profitability_reader.reconcile_yookassa_token_revenue",
+        with patch("analytics.model_profitability_reader.reconcile_token_revenue",
                    side_effect=ValueError("incomplete ledger history")):
             with self.assertRaisesRegex(ValueError, "incomplete ledger history"):
                 read_selected_model_profitability(
@@ -83,7 +83,7 @@ class ModelProfitabilityReaderTests(unittest.TestCase):
                     "total_rub": Decimal("100"), "matched_charge_refs": refs,
                     "by_model": [{"model": "Seedance", "total_rub": Decimal("100")}],
                 }
-                with patch("analytics.model_profitability_reader.reconcile_yookassa_token_revenue",
+                with patch("analytics.model_profitability_reader.reconcile_token_revenue",
                            return_value=fifo), patch(
                     "analytics.model_profitability_reader.reconcile_imported_provider_costs",
                     return_value=costs,

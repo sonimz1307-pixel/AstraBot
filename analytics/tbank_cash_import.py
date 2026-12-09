@@ -16,6 +16,10 @@ _COLUMNS = {"entry_id", "order_id", "bank_payment_id", "source_ref", "currency",
 
 def load_tbank_cash_statement(connection, manifest_path):
     """Read normalized files and reconcile them with the selected billing orders."""
+    return reconcile_tbank_cash(connection, **_load_tbank_cash_inputs(manifest_path))
+
+
+def _load_tbank_cash_inputs(manifest_path):
     manifest_path = Path(manifest_path)
     manifest = _read_manifest(manifest_path)
     if not isinstance(manifest, dict) or manifest.keys() - _FIELDS:
@@ -41,7 +45,7 @@ def load_tbank_cash_statement(connection, manifest_path):
         outflows[f"{kind}_entries"] = entries
         outflows[f"expected_{kind}_ids"] = manifest.get(f"expected_{kind}_ids")
 
-    return reconcile_tbank_cash(connection, order_ids=order_ids, **outflows)
+    return dict(order_ids=order_ids, **outflows)
 
 
 def main(argv=None):
