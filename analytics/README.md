@@ -35,6 +35,8 @@ For full-history replay, `verified_bonus_credits` accepts independently verified
 
 An unambiguous linked Telegram ID with a zero closing balance can be included when every event on both balances is classified. Each balance replays its own credits and debits, in the order they were recorded. A balance transfer remains unresolved until its source, destination, amount and timing can be verified from the ledger.
 
+For YooKassa top-ups, the source connection must also be able to read the monetary refund ledger. Any recorded successful cash refund, including a partial one, leaves the selected token-revenue reconciliation unresolved. Confirming completeness of refunds against YooKassa data is part of the separate cash reconciliation.
+
 Before using the output for booked reporting, verify complete balance history including opening balances, free and promotional credits, token expiry, reversals, chargebacks and cash refunds. Account merges require historical ownership evidence. Reconcile cash refunds separately through the monetary-refund ledger.
 
 ## YooKassa refund handling

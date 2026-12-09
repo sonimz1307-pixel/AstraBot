@@ -35,6 +35,7 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
     verifies all ledger rows and current balances for the selected owners and
     their zero-balance Telegram aliases. It replays each historical balance
     separately and requires a full refund for any failed or cancelled generation.
+    Recorded successful cash refunds leave the affected top-ups unresolved.
     Verified bonus evidence must come from an independently checked non-sale source.
     This staging entry point requires an idle source connection.
     """
@@ -77,6 +78,17 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
         with connection.cursor() as cursor:
             cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             cursor.execute("SET LOCAL statement_timeout = '3s'")
+            if payment_refs:
+                cursor.execute(
+                    """
+                    SELECT 1 FROM public.yookassa_refunds
+                     WHERE payment_id = ANY(%s::text[]) AND status = 'succeeded'
+                     LIMIT 1
+                    """,
+                    (list(payment_refs),),
+                )
+                if cursor.fetchone() is not None:
+                    raise ValueError("YooKassa top-up has a recorded cash refund; token revenue is unresolved")
             cursor.execute(
                 """
                 SELECT p.payment_id, p.user_id, p.tokens, p.amount_rub,

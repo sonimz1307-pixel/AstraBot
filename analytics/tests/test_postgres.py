@@ -385,6 +385,50 @@ class PostgresTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "credit is ambiguous"):
                 reconcile_yookassa_token_revenue(c, payment_ids=[payment_id], generation_entries=generations)
 
+    def test_yookassa_fifo_withholds_revenue_for_cash_refunded_topups(self):
+        payment_id = "fifo-cash-refund-payment"
+        payment_ref = str(uuid5(NAMESPACE_URL, f"nabex:yookassa:{payment_id}"))
+        generation = dict(status="success", charge_ref="fifo-cash-refund-charge",
+                          charge_reason="seedance25_video", model="Seedance")
+        with self.connect() as c:
+            c.execute("INSERT INTO public.bot_user_balance VALUES (19301, 5)")
+            c.execute("""
+                INSERT INTO public.yookassa_payment_intents VALUES
+                    (%s, 19301, 10, 50.00, 'applied', 'succeeded', 'topup')
+                """, (payment_id,))
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                VALUES
+                    (193001, '2026-06-03 10:00Z', 10, 'yookassa_topup',
+                     jsonb_build_object('payment_id', %s::text), %s, 19301),
+                    (193002, '2026-06-03 10:01Z', -5, 'seedance25_video',
+                     '{}', 'fifo-cash-refund-charge', 19301)
+                """, (payment_id, payment_ref))
+            c.execute("""
+                INSERT INTO public.yookassa_refunds
+                    (refund_id, payment_id, shop_account, shop_id, status, amount, payment_amount,
+                     currency, provider_created_at)
+                VALUES ('fifo-cash-refund', %s, 'new', 'test-fifo-shop', 'pending', 20.00, 50.00,
+                        'RUB', '2026-06-03 10:02Z')
+                """, (payment_id,))
+            c.commit()
+            args = dict(payment_ids=[payment_id], generation_entries=[generation])
+            for status in ("pending", "canceled"):
+                with self.subTest(status=status):
+                    c.execute("UPDATE public.yookassa_refunds SET status = %s WHERE refund_id = 'fifo-cash-refund'",
+                              (status,))
+                    c.commit()
+                    result = reconcile_yookassa_token_revenue(c, **args, replay_full_history=True)
+                    self.assertEqual(result["models"][0]["attributed_revenue_rub"], Decimal("25"))
+
+            c.execute("UPDATE public.yookassa_refunds SET status = 'succeeded' WHERE refund_id = 'fifo-cash-refund'")
+            c.commit()
+            for replay_full_history in (False, True):
+                with self.subTest(replay_full_history=replay_full_history):
+                    with self.assertRaisesRegex(ValueError, "recorded cash refund"):
+                        reconcile_yookassa_token_revenue(c, **args, replay_full_history=replay_full_history)
+
     def test_yookassa_fifo_resolves_linked_telegram_owner_to_workspace_account(self):
         payment_id = "linked-owner-fifo-payment"
         payment_ref = str(uuid5(NAMESPACE_URL, f"nabex:yookassa:{payment_id}"))
