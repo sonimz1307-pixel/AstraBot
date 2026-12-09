@@ -173,6 +173,58 @@ def ingest_veo31_fast_relax_provider_usage_evidence(
     }
 
 
+def ingest_veo31_fast_relax_provider_usage_from_redis_state(
+    analytics_connection,
+    ledger_connection,
+    *,
+    job,
+    redis_state,
+    observed_at,
+    source="kie_jobs_recordInfo",
+):
+    """Dispatch only a completed Veo job with matching durable Redis usage data.
+
+    The caller reads the reliable Redis state using its separately authorized
+    Redis connection and passes the resulting mappings here. No Redis or
+    billing writes are performed by this ingestion adapter.
+    """
+    if not isinstance(job, dict) or not isinstance(redis_state, dict):
+        raise ValueError("Veo Redis usage ingestion requires job and state mappings")
+    phase = str(redis_state.get("phase") or "").strip().lower()
+    terminal = str(redis_state.get("terminal") or "").strip().lower()
+    if phase not in {"provider_succeeded", "completed"} or terminal not in {"", "completed"}:
+        raise ValueError("Veo Redis state is not a confirmed successful provider task")
+    usage = redis_state.get("provider_usage")
+    if not isinstance(usage, dict):
+        raise ValueError("Veo Redis state has no persisted provider usage evidence")
+    task_id = str(redis_state.get("task_id") or "").strip()
+    usage_task_id = str(usage.get("provider_task_id") or "").strip()
+    if not task_id or task_id != usage_task_id:
+        raise ValueError("Veo Redis task ID does not match persisted usage evidence")
+    charge_ref = str(job.get("charge_ref_id") or redis_state.get("charge_ref_id") or "").strip()
+    state_charge_ref = str(redis_state.get("charge_ref_id") or "").strip()
+    if not charge_ref or (state_charge_ref and state_charge_ref != charge_ref):
+        raise ValueError("Veo Redis charge reference is missing or inconsistent")
+    internal_job_id = str(job.get("job_id") or "").strip()
+    if not internal_job_id:
+        raise ValueError("Veo Redis job ID is required")
+    if usage.get("provider") != "kie":
+        raise ValueError("Veo Redis usage provider is not KIE")
+
+    return ingest_veo31_fast_relax_provider_usage_evidence(
+        analytics_connection,
+        ledger_connection,
+        charge_ref_id=charge_ref,
+        internal_job_id=internal_job_id,
+        provider_task_id=task_id,
+        model=usage.get("model"),
+        credits_consumed=usage.get("credits_consumed"),
+        resolution=usage.get("resolution"),
+        observed_at=observed_at,
+        source=source,
+    )
+
+
 def ingest_wan3_provider_generation_evidence(
     analytics_connection,
     ledger_connection,
