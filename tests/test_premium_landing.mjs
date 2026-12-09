@@ -651,6 +651,15 @@ test('approved amber-glass header exposes working profile, theme and RU EN contr
   assert.match(languageAction, /state\.profilePreferences\.language/);
   assert.match(languageAction, /applyProfilePreferences\(\)/);
   assert.match(app, /document\.querySelectorAll\('\.language-option'\)/);
+  for (const [source, translated] of [
+    ['Студии', 'Studios'],
+    ['AI-видео', 'AI Video'],
+    ['Блог', 'Blog'],
+    ['Мастерская трендов', 'Trend Studio'],
+    ['Открыть Workspace', 'Open Workspace'],
+  ]) {
+    assert.ok(app.includes('"' + source + '": "' + translated + '"'), source);
+  }
 });
 
 test('premium homepage navigation preserves accessible keyboard focus and compact mobile layout', () => {
