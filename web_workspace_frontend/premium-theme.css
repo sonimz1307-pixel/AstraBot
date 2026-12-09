@@ -779,3 +779,62 @@ html[data-theme="light"] body.workspace-view .ab-select-option.is-selected {
 html[data-theme="light"] body.workspace-view .ab-select-check {
   color: #a65c0c !important;
 }
+
+/* Full-page showcase cards: keep the outer cards warm and readable in light mode. */
+html[data-theme="light"] body.showcase-view .model-feature-card,
+html[data-theme="light"] body.showcase-view .showcase-card:not(.media-surface) {
+  color: var(--text) !important;
+  background: linear-gradient(145deg, #fffefa 0%, #f5eee2 100%) !important;
+  border-color: rgba(126, 87, 42, 0.16) !important;
+  box-shadow: 0 14px 34px rgba(62, 43, 20, 0.075) !important;
+}
+
+html[data-theme="light"] body.showcase-view .model-feature-card > strong,
+html[data-theme="light"] body.showcase-view .showcase-card:not(.media-surface) strong {
+  color: #2b2217 !important;
+  text-shadow: none !important;
+}
+
+html[data-theme="light"] body.showcase-view .model-feature-card__meta,
+html[data-theme="light"] body.showcase-view .model-feature-card__description,
+html[data-theme="light"] body.showcase-view .showcase-card:not(.media-surface) small {
+  color: #766b5d !important;
+}
+
+html[data-theme="light"] body.showcase-view .model-feature-card__action {
+  color: #8d510e !important;
+  border-color: rgba(126, 87, 42, 0.16) !important;
+}
+
+html[data-theme="light"] body.showcase-view .model-feature-card__status {
+  color: #276247 !important;
+  background: rgba(47, 150, 100, 0.10) !important;
+  border-color: rgba(47, 150, 100, 0.22) !important;
+}
+
+html[data-theme="light"] body.showcase-view .showcase-card:not(.media-surface) .showcase-card__tag {
+  color: #8d510e !important;
+  background: rgba(255, 239, 216, 0.94) !important;
+  border-color: rgba(184, 116, 35, 0.20) !important;
+}
+
+/* Real video/media cards and their preview canvases intentionally remain dark. */
+
+/* Footer links use the same warm surface as the footer panel in light mode. */
+html[data-theme="light"] body.showcase-view .site-footer-link,
+html[data-theme="light"] body.showcase-view .site-social-link {
+  color: #2b2217 !important;
+  background: linear-gradient(145deg, #fffefa 0%, #f6efe5 100%) !important;
+  border-color: rgba(126, 87, 42, 0.14) !important;
+  box-shadow: 0 8px 22px rgba(62, 43, 20, 0.045) !important;
+}
+
+html[data-theme="light"] body.showcase-view .site-footer-link:hover,
+html[data-theme="light"] body.showcase-view .site-social-link:hover {
+  background: linear-gradient(145deg, #fffefa 0%, #ffefd8 100%) !important;
+  border-color: rgba(184, 116, 35, 0.30) !important;
+}
+
+html[data-theme="light"] body.showcase-view .site-social-link__label {
+  color: #766b5d !important;
+}
