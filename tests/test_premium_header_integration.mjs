@@ -30,7 +30,9 @@ try {
   await header.locator('[data-header-action="toggle-theme"]').click();
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
   const lightTitleColor = await header.locator('.site-title').evaluate((node) => getComputedStyle(node).color);
+  const lightNavColor = await header.locator('.site-primary-nav a').first().evaluate((node) => getComputedStyle(node).color);
   assert.equal(lightTitleColor, 'rgb(33, 24, 14)', 'Light theme must use dark, readable brand text.');
+  assert.equal(lightNavColor, 'rgb(64, 51, 34)', 'Light theme navigation must maintain strong text contrast.');
   await page.screenshot({ path: 'test-results/premium-header-light-1440.png' });
 
   await header.locator('[data-header-action="set-language"][data-language="en"]').click();
@@ -44,6 +46,7 @@ try {
   assert.deepEqual(persistedNavLabels, ['Studios', 'AI Video', 'Blog', 'Pricing'], 'Header language must persist after reload.');
 
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+  await mobile.addInitScript(() => sessionStorage.setItem('nabex:mobileSplashSeen', '1'));
   await mobile.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
   const mobileHeader = mobile.locator('.site-topbar--premium');
   await mobileHeader.waitFor({ state: 'attached' });
