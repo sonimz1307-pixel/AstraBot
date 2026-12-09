@@ -102,6 +102,21 @@ try {
   assert.equal(await mobile.locator('.mobile-appbar').evaluate((node) => node.scrollWidth > node.clientWidth + 2), false, 'Mobile Workspace appbar must not overflow.');
   await mobileThemeToggle.click();
   await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  const mobileLanguageDebug = await mobile.evaluate(() => {
+    const select = document.querySelector('.mobile-appbar .global-language-select');
+    const container = select?.closest('.language-switcher--mobile');
+    return {
+      theme: document.documentElement.dataset.theme,
+      bodyClass: document.body.className,
+      selectClass: select?.className,
+      selectorMatches: select?.matches('html[data-theme="light"] body.workspace-view .mobile-appbar .global-language-select'),
+      selectBackground: getComputedStyle(select).backgroundColor,
+      containerBackground: getComputedStyle(container).backgroundColor,
+      selectAppearance: getComputedStyle(select).appearance,
+      themeStylesheet: [...document.styleSheets].map(sheet => sheet.href).filter(Boolean).find(url => url.includes('premium-theme.css')) || null
+    };
+  });
+  console.log('Mobile language selector diagnostics:', JSON.stringify(mobileLanguageDebug));
   const mobileSurfaces = await mobile.evaluate(() => ({
     appbar: getComputedStyle(document.querySelector('.mobile-appbar')).backgroundColor,
     bottomBar: getComputedStyle(document.querySelector('.mobile-bottom-bar')).backgroundColor,
