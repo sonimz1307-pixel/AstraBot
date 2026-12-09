@@ -17,6 +17,7 @@ const DEFAULT_AUTH_UI_STATE = JSON.parse(localStorage.getItem('astrabot:authUiSt
 const DEFAULT_PARTNER_STATE = JSON.parse(localStorage.getItem('astrabot:partnerState') || '{}');
 const BOOT_QUERY = new URLSearchParams(window.location.search || '');
 const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
+const PARTNER_PAYOUT_REQUEST_KEY = 'astrabot:partnerPayoutIdempotencyKey';
 const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
 const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
 const PENDING_TOPUP_RETURN_KEY = 'astrabot:pendingTopupReturnUrl';
@@ -283,6 +284,7 @@ const state = {
     loaded: false,
     lastError: '',
     payoutSending: false,
+    payoutRequestKey: '',
   },
   authUi: {
     profileTab: DEFAULT_AUTH_UI_STATE.profileTab || 'login',
@@ -4509,6 +4511,8 @@ async function logoutWorkspace() {
   state.partner.dashboard = null;
   state.partner.loaded = false;
   state.partner.lastError = '';
+  state.partner.payoutRequestKey = '';
+  try { localStorage.removeItem(PARTNER_PAYOUT_REQUEST_KEY); } catch {}
   state.authUi.modalOpen = false;
   state.authUi.modalTab = 'login';
   state.authUi.registerPendingEmail = '';
@@ -7696,7 +7700,7 @@ function renderPartnerWorkspace() {
           </div>
           <div class="input-group"><label class="label">ФИО получателя</label><input id="partnerPayoutName" placeholder="Иванов Иван Иванович" ${canPayout ? '' : 'disabled'}></div>
           <div class="input-group"><label class="label">Комментарий — необязательно</label><input id="partnerPayoutComment" placeholder="Например: СБП/банк" ${canPayout ? '' : 'disabled'}></div>
-          <div class="actions compact-gap" style="margin-top:14px;"><button id="partnerPayoutSubmitBtn" class="btn primary" ${canPayout ? '' : 'disabled'}>${state.partner.payoutSending ? 'Отправляю…' : 'Отправить заявку'}</button></div>
+          <div class="actions compact-gap" style="margin-top:14px;"><button id="partnerPayoutSubmitBtn" class="btn primary" ${canPayout && !state.partner.payoutSending ? '' : 'disabled'}>${state.partner.payoutSending ? 'Отправляю…' : 'Отправить заявку'}</button></div>
         </div>
 
         <div class="profile-card" style="margin-top:16px;">
@@ -9421,7 +9425,23 @@ async function loadPartnerDashboard(options = {}) {
   }
 }
 
+function getPartnerPayoutIdempotencyKey() {
+  let key = String(state.partner.payoutRequestKey || '').trim();
+  if (!key) {
+    try { key = String(localStorage.getItem(PARTNER_PAYOUT_REQUEST_KEY) || '').trim(); } catch {}
+  }
+  if (!/^[A-Za-z0-9_-]{16,128}$/.test(key)) {
+    const uuid = globalThis.crypto?.randomUUID?.().replace(/-/g, '')
+      || (Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2));
+    key = 'webpayout_' + uuid;
+    try { localStorage.setItem(PARTNER_PAYOUT_REQUEST_KEY, key); } catch {}
+  }
+  state.partner.payoutRequestKey = key;
+  return key;
+}
+
 async function submitPartnerPayout() {
+  if (state.partner.payoutSending) return;
   if (!requireAuth()) return;
   const amount = Number(document.getElementById('partnerPayoutAmount')?.value || '0');
   const card = (document.getElementById('partnerPayoutCard')?.value || '').trim();
@@ -9432,12 +9452,15 @@ async function submitPartnerPayout() {
   if (name.length < 5) { toast('error', 'Проверь ФИО', 'Укажи ФИО получателя.'); return; }
   state.partner.payoutSending = true;
   render();
+  const idempotencyKey = getPartnerPayoutIdempotencyKey();
   try {
     await apiFetch('/api/partner/payouts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ amount_rub: amount, card_number: card, card_holder_name: name, comment }),
+      body: JSON.stringify({ amount_rub: amount, card_number: card, card_holder_name: name, comment, idempotency_key: idempotencyKey }),
     });
+    state.partner.payoutRequestKey = '';
+    try { localStorage.removeItem(PARTNER_PAYOUT_REQUEST_KEY); } catch {}
     toast('success', 'Заявка отправлена', 'Выплата будет обработана до 3 рабочих дней.');
     state.partner.loaded = false;
     await loadPartnerDashboard({ silent: true, force: true, renderNow: true });
@@ -13447,7 +13470,7 @@ async function init() {
     await loadMe();
     if (state.authToken && state.me) {
       await loadProfilePreferences({ silent: true });
-      if (state.profilePreferences.loaded) {
+      if (state.profilePreferences.loaded && BOOT_QUERY.get('studio') !== 'partner') {
         state.view = state.profilePreferences.start_page === 'workspace' ? 'workspace' : 'showcase';
         renderLandingView();
       }
