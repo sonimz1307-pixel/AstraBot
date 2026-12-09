@@ -43,6 +43,14 @@ Migration `015_tbank_receipts.sql` provides `daily_tbank_receipts`, queried by t
 
 `analytics.tbank_cash_reconciliation.reconcile_tbank_cash` accepts normalized finalized refunds and fee rows from verified T-Bank settlement evidence. Each row carries `entry_id`, `order_id`, `bank_payment_id`, `source_ref`, `currency` (`RUB`) and `amount_kopecks` (integer). The order reference can be a bare UUID, `tb-` followed by the UUID, or the bank's `nbx-` followed by the 32 hexadecimal digits. Use stable, unique operation IDs across overlapping exports. A verified set of refund IDs can be empty, while fee coverage requires evidence for each chosen order, including explicit zero fees. The function can produce net receipts for the selected orders when both sources are complete. Calendar settlement and bank-export column mapping require separately verified evidence.
 
+The local import uses a JSON manifest with a nonempty `order_ids` list. Set `refund_files` and `fee_files` to lists of normalized UTF-8 CSV paths relative to the manifest or absolute. The headers are `entry_id,order_id,bank_payment_id,source_ref,currency,amount_kopecks`. Use `expected_refund_ids` and `expected_fee_ids` only for independently verified coverage. An explicit `expected_refund_ids: []` attests that the selected orders have no finalized refunds. Omit an expected-ID field to leave its category incomplete. The importer prints an aggregate JSON result with amounts as decimal strings. Mapping the raw T-Bank export to these columns requires an actual sample of that export.
+
+Run the import with `NABEX_TBANK_BILLING_READ_DSN` set to the authorized read-only billing connection that can see the orders and their token credits.
+
+```bash
+python -m analytics.tbank_cash_import --manifest settlement.json
+```
+
 Before using the output for booked reporting, verify complete balance history including opening balances, free and promotional credits, token expiry, reversals, chargebacks and cash refunds. Account merges require historical ownership evidence. Reconcile cash refunds separately through the monetary-refund ledger.
 
 ## YooKassa refund handling

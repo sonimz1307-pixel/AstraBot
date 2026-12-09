@@ -4,11 +4,12 @@ import unittest
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import NAMESPACE_URL, uuid5
 from analytics.financial_reconciliation import reconcile_selected_cash_statement
 from analytics.mcp_server import query
 from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
-from analytics.tbank_cash_reconciliation import reconcile_tbank_cash
+from analytics.tbank_cash_import import load_tbank_cash_statement
 from analytics.tbank_receipts import reconcile_tbank_receipts
 from analytics.token_revenue_reconciliation import reconcile_yookassa_token_revenue
 from analytics.yookassa_cash_reconciliation import reconcile_yookassa_cash
@@ -381,15 +382,22 @@ class PostgresTests(unittest.TestCase):
                 "gross_receipts_rub": Decimal("375.00"), "distinct_customers": 2,
             }])
             bank_order = "nbx-" + topup.replace("-", "")
-            evidence = dict(order_id=bank_order, bank_payment_id="41001", currency="RUB",
-                            source_ref="test-tbank-settlement")
-            result = reconcile_tbank_cash(
-                c, order_ids=[topup, subscription],
-                refund_entries=[dict(evidence, entry_id="refund-1", amount_kopecks=2501)],
-                fee_entries=[dict(evidence, entry_id="fee-1", amount_kopecks=500),
-                             dict(evidence, entry_id="fee-2", order_id=subscription, amount_kopecks=0)],
-                expected_refund_ids=["refund-1"], expected_fee_ids=["fee-1", "fee-2"],
-            )
+            header = "entry_id,order_id,bank_payment_id,source_ref,currency,amount_kopecks\n"
+            with TemporaryDirectory() as folder:
+                root = Path(folder)
+                (root / "refunds.csv").write_text(
+                    header + f"refund-1,{bank_order},41001,test-tbank-settlement,RUB,2501\n", encoding="utf-8-sig",
+                )
+                (root / "fees.csv").write_text(
+                    header + f"fee-1,{bank_order},41001,test-tbank-settlement,RUB,500\n"
+                    f"fee-2,{subscription},41001,test-tbank-settlement,RUB,0\n", encoding="utf-8",
+                )
+                manifest = root / "settlement.json"
+                manifest.write_text(json.dumps({
+                    "order_ids": [topup, subscription], "refund_files": ["refunds.csv"], "fee_files": ["fees.csv"],
+                    "expected_refund_ids": ["refund-1"], "expected_fee_ids": ["fee-1", "fee-2"],
+                }), encoding="utf-8")
+                result = load_tbank_cash_statement(c, manifest)
             self.assertEqual(result["cash_refunds_rub"], Decimal("25.01"))
             self.assertEqual(result["payment_fees_rub"], Decimal("5.00"))
             self.assertEqual(result["net_after_fees_rub"], Decimal("344.99"))

@@ -1,0 +1,68 @@
+"""Reconcile T-Bank orders against local normalized settlement CSV files."""
+
+import argparse
+import csv
+import json
+import os
+import re
+from pathlib import Path
+
+from analytics.calendar_cash_import import _read_csv, _read_manifest
+from analytics.tbank_cash_reconciliation import reconcile_tbank_cash
+
+_FIELDS = {"order_ids", "refund_files", "fee_files", "expected_refund_ids", "expected_fee_ids"}
+_COLUMNS = {"entry_id", "order_id", "bank_payment_id", "source_ref", "currency", "amount_kopecks"}
+
+
+def load_tbank_cash_statement(connection, manifest_path):
+    """Read normalized files and reconcile them with the selected billing orders."""
+    manifest_path = Path(manifest_path)
+    manifest = _read_manifest(manifest_path)
+    if not isinstance(manifest, dict) or manifest.keys() - _FIELDS:
+        raise ValueError("Invalid T-Bank settlement manifest fields")
+    order_ids = manifest.get("order_ids")
+    if not isinstance(order_ids, list) or not order_ids:
+        raise ValueError("T-Bank manifest requires a nonempty order_ids list")
+
+    outflows = {}
+    for kind in ("refund", "fee"):
+        files = manifest.get(f"{kind}_files", [])
+        if not isinstance(files, list) or not all(isinstance(name, str) and name.strip() for name in files):
+            raise ValueError(f"T-Bank {kind}_files must be a list of nonempty file paths")
+        entries = []
+        for filename in files:
+            rows = _read_csv(manifest_path.parent / filename, _COLUMNS,
+                             row_description=f"normalized T-Bank {kind} entries")
+            for row in rows:
+                if not re.fullmatch(r"[0-9]{1,19}", row["amount_kopecks"]):
+                    raise ValueError(f"T-Bank {kind} amount_kopecks must contain only integer kopecks")
+                row["amount_kopecks"] = int(row["amount_kopecks"])
+            entries.extend(rows)
+        outflows[f"{kind}_entries"] = entries
+        outflows[f"expected_{kind}_ids"] = manifest.get(f"expected_{kind}_ids")
+
+    return reconcile_tbank_cash(connection, order_ids=order_ids, **outflows)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest", required=True, help="JSON manifest for normalized T-Bank settlement CSV files")
+    args = parser.parse_args(argv)
+    dsn = os.environ.get("NABEX_TBANK_BILLING_READ_DSN", "").strip()
+    if not dsn:
+        parser.error("Set NABEX_TBANK_BILLING_READ_DSN to an authorized read-only billing connection")
+
+    import psycopg
+
+    try:
+        with psycopg.connect(dsn, connect_timeout=5) as connection:
+            statement = load_tbank_cash_statement(connection, args.manifest)
+    except (OSError, ValueError, csv.Error) as exc:
+        parser.error(str(exc))
+    except psycopg.Error:
+        parser.exit(1, "T-Bank billing source unavailable\n")
+    print(json.dumps(statement, default=str, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
