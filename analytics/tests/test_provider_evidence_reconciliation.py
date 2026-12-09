@@ -81,6 +81,44 @@ class ProviderEvidenceReconciliationTests(unittest.TestCase):
             self.call_route("workspace_music", job=incomplete)
         adapter.assert_not_called()
 
+    @patch("analytics.provider_evidence_reconciliation.ingest_veo31_fast_relax_provider_usage_from_redis_state")
+    def test_veo31_fast_relax_dispatches_completed_usage_snapshot(self, adapter):
+        adapter.return_value = {"inserted": True, "usage_inserted": True}
+        state = {
+            "task_id": "kie-veo-task-1",
+            "phase": "completed",
+            "terminal": "completed",
+            "charge_ref_id": "charge-456",
+            "provider_usage": {
+                "provider": "kie",
+                "provider_task_id": "kie-veo-task-1",
+                "model": "veo3_lite",
+                "resolution": "1080p",
+                "credits_consumed": 35,
+                "unit": "kie_credit",
+                "source": "kie_jobs_recordInfo",
+            },
+        }
+        result = self.call_route("veo31_fast_relax", redis_state=state)
+        self.assertTrue(result["usage_inserted"])
+        adapter.assert_called_once_with(
+            self.analytics, self.ledger,
+            job=self.job,
+            redis_state=state,
+            observed_at="2026-12-06T12:00:00Z",
+        )
+
+    @patch("analytics.provider_evidence_reconciliation.ingest_veo31_fast_relax_provider_usage_from_redis_state")
+    def test_veo31_fast_relax_is_allowlisted_but_missing_usage_is_rejected(self, adapter):
+        with self.assertRaisesRegex(ValueError, "provider usage"):
+            self.call_route("veo31_fast_relax", redis_state={
+                "task_id": "kie-veo-task-1",
+                "phase": "completed",
+                "terminal": "completed",
+                "charge_ref_id": "charge-456",
+            })
+        adapter.assert_called_once()
+
     @patch("analytics.provider_evidence_reconciliation.ingest_wan3_provider_generation_evidence")
     def test_wan3_uses_ledger_mapping_without_inventing_redis_task_state(self, adapter):
         self.call_route("wan3", job={"charge_ref_id": "charge-456"}, redis_state=None)
