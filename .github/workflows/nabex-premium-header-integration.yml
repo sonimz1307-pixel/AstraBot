@@ -1,0 +1,43 @@
+name: NABEX premium header integration
+on:
+  push:
+    branches:
+      - feature/nabex-premium-header-integration
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Start preview server
+        run: |
+          python -m http.server 4173 --directory web_workspace_frontend > /tmp/nabex-preview.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:4173/ > /dev/null
+      - name: Check JavaScript syntax
+        run: node --check web_workspace_frontend/premium-header.js
+      - name: Run premium header browser checks
+        run: |
+          mkdir -p test-results
+          node tests/test_premium_header_integration.mjs
+      - name: Upload header screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nabex-premium-header-preview
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
