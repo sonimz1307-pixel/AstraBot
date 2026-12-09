@@ -408,7 +408,7 @@ try {
   const stepCards = standalone.locator('.step-card');
   assert.equal(await stepCards.count(), 3, 'All three partner onboarding steps must be present.');
   assert.deepEqual(
-    (await stepCards.locator('h3').allTextContents()).map(value => value.trim()),
+    (await stepCards.locator('h3').allInnerTexts()).map(value => value.trim()),
     ['Sign in to NABEX', 'Share your link', 'Track your results'],
     'All onboarding step headings must remain visible in English.'
   );
