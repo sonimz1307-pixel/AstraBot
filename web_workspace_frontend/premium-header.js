@@ -1,5 +1,5 @@
-/* Isolated controls for the NABEX premium public header.
- * Theme and language choices are intentionally scoped to the header on this integration branch.
+/* NABEX premium navigation and global appearance controls.
+ * Theme is shared by the landing page and workspace; language labels remain scoped to public navigation.
  */
 (() => {
   'use strict';
