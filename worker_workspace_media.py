@@ -1669,8 +1669,10 @@ async def _veo31_fast_relax_persist_usage(
     model = str(usage.get("model") or "").strip()
     resolution = str(usage.get("resolution") or "").strip()
     source = str(usage.get("source") or "").strip()
-    if not model or resolution not in {"720p", "1080p"} or source != "kie_jobs_recordInfo":
-        raise RuntimeError("Veo provider usage evidence is missing its model, resolution or source")
+    observed_at = str(usage.get("observed_at") or "").strip()
+    if (not model or resolution not in {"720p", "1080p"}
+            or source != "kie_jobs_recordInfo" or not observed_at):
+        raise RuntimeError("Veo provider usage evidence is missing its model, resolution, source or observation time")
     normalized = {
         "provider": "kie",
         "provider_task_id": task_id,
@@ -1679,7 +1681,25 @@ async def _veo31_fast_relax_persist_usage(
         "credits_consumed": credits,
         "unit": "kie_credit",
         "source": source,
+        "observed_at": observed_at,
     }
+    # Reuse the first durable observation timestamp on retries so the
+    # downstream append-only evidence and status event remain idempotent.
+    try:
+        existing_state = await get_reliable_job_state(
+            queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id
+        )
+        existing_usage = (existing_state or {}).get("provider_usage")
+        if isinstance(existing_usage, dict) and all(
+            existing_usage.get(key) == normalized.get(key)
+            for key in ("provider", "provider_task_id", "model", "resolution",
+                        "credits_consumed", "unit", "source")
+        ):
+            previous_observed_at = str(existing_usage.get("observed_at") or "").strip()
+            if previous_observed_at:
+                normalized["observed_at"] = previous_observed_at
+    except Exception:
+        pass
     job["provider_usage"] = normalized
     attempt = 0
     while True:
