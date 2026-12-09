@@ -599,3 +599,12 @@ html[data-theme="light"] .video-stage-clean {
   background: linear-gradient(145deg, rgba(255, 255, 255, 0.98), #f4ede2) !important;
   border-color: var(--stroke) !important;
 }
+
+/* Override the higher-specificity legacy Workspace placeholder palette in light mode. */
+html[data-theme="light"] body.workspace-view #workspaceBody input::placeholder,
+html[data-theme="light"] body.workspace-view #workspaceBody textarea::placeholder,
+html[data-theme="light"] body.workspace-view .inspector-body input::placeholder,
+html[data-theme="light"] body.workspace-view .inspector-body textarea::placeholder {
+  color: var(--muted) !important;
+  opacity: 1 !important;
+}
