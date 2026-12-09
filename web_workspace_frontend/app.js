@@ -9118,6 +9118,8 @@ function syncCustomSelectTheme(trigger = null) {
     };
     apply(button, {
       background: '#fffefa',
+      'background-color': '#fffefa',
+      'background-image': 'none',
       color: '#2b2217',
       'border-color': 'rgba(72, 53, 31, 0.16)',
       'box-shadow': '0 3px 10px rgba(62, 43, 20, 0.035)'
