@@ -55,6 +55,10 @@ try {
     theme: document.documentElement.dataset.theme,
     bodyClass: document.body.className,
   }));
+  assert.equal(toggleColors.foreground, 'rgb(51, 36, 22)',
+    'Premium header theme toggle must use the dedicated dark foreground in light mode.');
+  assert.equal(toggleColors.background, 'rgb(255, 241, 220)',
+    'Premium header theme toggle must use the dedicated warm light surface in light mode.');
   assert.ok(contrastRatio(toggleColors.foreground, toggleColors.background) >= 4.5,
     `Light-theme header toggle label must meet 4.5:1 contrast (theme: ${toggleColors.theme}; body: ${toggleColors.bodyClass}; foreground: ${toggleColors.foreground}; background: ${toggleColors.background}).`);
 
