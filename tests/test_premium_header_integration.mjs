@@ -34,8 +34,9 @@ try {
   await page.screenshot({ path: 'test-results/premium-header-light-1440.png' });
 
   await header.locator('[data-header-action="set-language"][data-language="en"]').click();
-  assert.equal(await header.locator('.site-primary-nav').innerText(), 'Studios\nAI Video\nBlog\nPricing');
-  assert.equal(await header.locator('.site-workspace-button').innerText(), '↗\nOpen Workspace');
+  const navLabels = await header.locator('.site-primary-nav a span[data-label-en]').allInnerTexts();
+  assert.deepEqual(navLabels, ['Studios', 'AI Video', 'Blog', 'Pricing']);
+  assert.equal(await header.locator('.workspace-button-label').innerText(), 'Open Workspace');
   assert.equal(await header.locator('[data-language="en"]').getAttribute('aria-pressed'), 'true');
   await page.reload({ waitUntil: 'networkidle', timeout: 45000 });
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light', 'Theme preference must persist after reload.');
