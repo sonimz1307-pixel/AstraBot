@@ -1,4 +1,5 @@
 import unittest
+from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
 import veo31_fast_relax_kie as veo
@@ -197,15 +198,21 @@ class Veo31ResolutionAndModelTierTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(create["json"]["input"]["aspect_ratio"], "9:16")
         self.assertEqual(create["json"]["input"]["model"], "veo3_lite")
         self.assertEqual(session.calls[1]["url"], "https://api.kie.ai/api/v1/jobs/recordInfo")
-        usage_callback.assert_awaited_once_with({
-            "provider": "kie",
-            "provider_task_id": "veo-1080-task",
-            "model": "veo3_lite",
-            "resolution": "1080p",
-            "credits_consumed": 35,
-            "unit": "kie_credit",
-            "source": "kie_jobs_recordInfo",
-        })
+        usage_callback.assert_awaited_once()
+        usage = usage_callback.await_args.args[0]
+        self.assertEqual(
+            {key: value for key, value in usage.items() if key != "observed_at"},
+            {
+                "provider": "kie",
+                "provider_task_id": "veo-1080-task",
+                "model": "veo3_lite",
+                "resolution": "1080p",
+                "credits_consumed": 35,
+                "unit": "kie_credit",
+                "source": "kie_jobs_recordInfo",
+            },
+        )
+        self.assertIsNotNone(datetime.fromisoformat(usage["observed_at"]))
 
     def test_model_tier_normalizer_preserves_supported_legacy_setting(self):
         self.assertEqual(veo.normalize_veo31_fast_relax_model("veo3_lite"), "veo3_lite")
