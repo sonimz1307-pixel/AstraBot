@@ -41,6 +41,24 @@ class SunoClientTests(unittest.TestCase):
         c,_=self.client({"code":401,"msg":"unauthorized"})
         with self.assertRaises(SunoAPIError):
             c.generate_music(prompt="x",callback_url="https://example.test/hook")
+    def test_get_remaining_credits_uses_read_only_balance_endpoint(self):
+        c,o=self.client({"code":200,"data":100})
+        self.assertEqual(c.get_remaining_credits(),100)
+        req=o.call_args.args[0]
+        self.assertEqual(req.method,"GET")
+        self.assertEqual(req.full_url,"https://api.sunoapi.org/api/v1/generate/credit")
+        self.assertIsNone(req.data)
+        self.assertEqual(req.get_header("Authorization"),"Bearer test-key")
+
+    def test_get_remaining_credits_preserves_zero_balance(self):
+        c,_=self.client({"code":200,"data":0})
+        self.assertEqual(c.get_remaining_credits(),0)
+
+    def test_get_remaining_credits_rejects_malformed_balance(self):
+        c,_=self.client({"code":200,"data":"unknown"})
+        with self.assertRaises(SunoAPIError):
+            c.get_remaining_credits()
+
     def test_no_key(self):
         with self.assertRaises(ValueError):
             SunoClient("")
