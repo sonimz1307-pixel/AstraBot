@@ -18,6 +18,11 @@ class FinancialReconciliationTests(unittest.TestCase):
             "is_reconciled": True,
             "total_rub": Decimal("250.00"),
         }
+        self.tbank_cash = {
+            "gross_receipts_rub": Decimal("375.00"),
+            "cash_refunds_rub": Decimal("25.01"),
+            "payment_fees_rub": Decimal("5.00"),
+        }
 
     def run_statement(self, **overrides):
         args = dict(
@@ -64,6 +69,48 @@ class FinancialReconciliationTests(unittest.TestCase):
         self.assertIsNone(result["cash_surplus_after_tax"])
         self.assertIsNone(result["cash_margin_pct"])
         self.assertEqual(result["net_receipts"], Decimal("900.00"))
+
+    def test_tbank_only_uses_the_manifest_without_yookassa_queries(self):
+        with patch("analytics.financial_reconciliation.load_tbank_cash_statement",
+                   return_value=self.tbank_cash) as load_tbank, patch(
+            "analytics.financial_reconciliation.reconcile_yookassa_cash",
+        ) as yookassa:
+            result = reconcile_selected_cash_statement(self.billing, self.staging,
+                                                       tbank_manifest_path="tbank.json")
+        load_tbank.assert_called_once_with(self.billing, "tbank.json")
+        yookassa.assert_not_called()
+        self.assertEqual(result["net_receipts"], Decimal("349.99"))
+        self.assertEqual(result["cash_by_processor"], {"tbank": {
+            "receipts": Decimal("375.00"), "cash_refunds": Decimal("25.01"),
+            "payment_fees": Decimal("5.00"),
+        }})
+
+    def test_combined_statement_adds_only_complete_components(self):
+        with patch("analytics.financial_reconciliation.load_tbank_cash_statement",
+                   return_value=self.tbank_cash):
+            result = self.run_statement(tbank_manifest_path="tbank.json", verified_scope_ref="verified:combined")
+        self.assertEqual(result["receipts"], Decimal("1375.00"))
+        self.assertEqual(result["cash_refunds"], Decimal("125.01"))
+        self.assertEqual(result["payment_fees"], Decimal("35.00"))
+        self.assertEqual(result["cash_surplus_after_tax"], Decimal("794.99"))
+        self.assertEqual(result["cash_by_processor"]["yookassa"]["receipts"], Decimal("1000.00"))
+
+        for field, component in (("cash_refunds_rub", "cash_refunds"), ("payment_fees_rub", "payment_fees")):
+            with self.subTest(field=field), patch(
+                "analytics.financial_reconciliation.load_tbank_cash_statement",
+                return_value=dict(self.tbank_cash, **{field: None}),
+            ):
+                result = self.run_statement(tbank_manifest_path="tbank.json", verified_scope_ref="verified:combined")
+            self.assertEqual(result["receipts"], Decimal("1375.00"))
+            self.assertIsNone(result[component])
+            self.assertIsNone(result["cash_surplus_after_tax"])
+
+    def test_requires_an_explicit_processor_selection(self):
+        with self.assertRaisesRegex(ValueError, "Select YooKassa payments or a T-Bank settlement manifest"):
+            reconcile_selected_cash_statement(self.billing, self.staging)
+        with self.assertRaisesRegex(ValueError, "YooKassa evidence requires"):
+            reconcile_selected_cash_statement(self.billing, self.staging, tbank_manifest_path="tbank.json",
+                                              expected_refunds=[])
 
     def test_unreconciled_provider_invoice_keeps_total_and_profit_unknown(self):
         with patch("analytics.financial_reconciliation.reconcile_yookassa_cash",

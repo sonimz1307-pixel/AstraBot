@@ -4,15 +4,17 @@ from decimal import Decimal, InvalidOperation
 
 from analytics.financial_statement import statement
 from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
+from analytics.tbank_cash_import import load_tbank_cash_statement
 from analytics.yookassa_cash_reconciliation import reconcile_yookassa_cash
 
 
 def reconcile_selected_cash_statement(
-    billing, staging, *, payment_ids, expected_refunds=None, expected_fee_ids=None,
+    billing, staging, *, payment_ids=None, expected_refunds=None, expected_fee_ids=None, tbank_manifest_path=None,
     provider_invoices=None, operating_expense_entries=None, tax_entries=None, verified_scope_ref=None,
 ):
     """Build a statement for an explicit selection on idle read-only connections.
 
+    Select YooKassa payment IDs, a T-Bank settlement manifest, or both.
     A scope reference attests that the caller independently verified coverage
     and timing for the same cash reporting scope, including settlement of the
     selected provider invoices. Without it, components are visible but the
@@ -22,12 +24,34 @@ def reconcile_selected_cash_statement(
         raise ValueError("A verified scope reference must be nonempty")
     if provider_invoices is not None and not isinstance(provider_invoices, dict):
         raise ValueError("Provider invoice selections must be a mapping")
+    if payment_ids is None and (expected_refunds is not None or expected_fee_ids is not None):
+        raise ValueError("YooKassa evidence requires a YooKassa payment selection")
+    if payment_ids is None and tbank_manifest_path is None:
+        raise ValueError("Select YooKassa payments or a T-Bank settlement manifest")
 
     expense_ids = set()
     operating_expenses = _verified_outflow_total(operating_expense_entries, expense_ids)
     taxes = _verified_outflow_total(tax_entries, expense_ids)
-    cash = reconcile_yookassa_cash(billing, payment_ids=payment_ids, expected_refunds=expected_refunds,
-                                   fee_connection=staging, expected_fee_ids=expected_fee_ids)
+    cash_reports = {}
+    if payment_ids is not None:
+        cash_reports["yookassa"] = reconcile_yookassa_cash(
+            billing, payment_ids=payment_ids, expected_refunds=expected_refunds,
+            fee_connection=staging, expected_fee_ids=expected_fee_ids,
+        )
+    if tbank_manifest_path is not None:
+        cash_reports["tbank"] = load_tbank_cash_statement(billing, tbank_manifest_path)
+
+    cash_fields = {"receipts": "gross_receipts_rub", "cash_refunds": "cash_refunds_rub",
+                   "payment_fees": "payment_fees_rub"}
+    cash_by_processor = {
+        processor: {component: report.get(field) for component, field in cash_fields.items()}
+        for processor, report in cash_reports.items()
+    }
+    cash_totals = {}
+    for component in cash_fields:
+        amounts = [report[component] for report in cash_by_processor.values()]
+        cash_totals[component] = (sum(amounts, Decimal("0.00"))
+                                  if all(amount is not None for amount in amounts) else None)
 
     costs_by_provider = {}
     for provider, selection in (provider_invoices or {}).items():
@@ -44,12 +68,12 @@ def reconcile_selected_cash_statement(
         amount is not None for amount in costs_by_provider.values()
     )
     provider_costs = sum(costs_by_provider.values(), Decimal("0.00")) if complete_costs else None
-    result = statement(receipts=cash["gross_receipts_rub"], cash_refunds=cash["cash_refunds_rub"],
-                       payment_fees=cash.get("payment_fees_rub"), provider_costs=provider_costs,
+    result = statement(**cash_totals, provider_costs=provider_costs,
                        operating_expenses=operating_expenses, taxes=taxes)
     if verified_scope_ref is None:
         result.update(cash_surplus_after_tax=None, cash_margin_pct=None)
-    return dict(**result, verified_scope_ref=verified_scope_ref, provider_costs_by_provider=costs_by_provider)
+    return dict(**result, verified_scope_ref=verified_scope_ref, provider_costs_by_provider=costs_by_provider,
+                cash_by_processor=cash_by_processor)
 
 
 def _verified_outflow_total(entries, seen):

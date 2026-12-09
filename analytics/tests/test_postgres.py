@@ -9,7 +9,6 @@ from uuid import NAMESPACE_URL, uuid5
 from analytics.financial_reconciliation import reconcile_selected_cash_statement
 from analytics.mcp_server import query
 from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
-from analytics.tbank_cash_import import load_tbank_cash_statement
 from analytics.tbank_receipts import reconcile_tbank_receipts
 from analytics.token_revenue_reconciliation import reconcile_yookassa_token_revenue
 from analytics.yookassa_cash_reconciliation import reconcile_yookassa_cash
@@ -397,10 +396,12 @@ class PostgresTests(unittest.TestCase):
                     "order_ids": [topup, subscription], "refund_files": ["refunds.csv"], "fee_files": ["fees.csv"],
                     "expected_refund_ids": ["refund-1"], "expected_fee_ids": ["fee-1", "fee-2"],
                 }), encoding="utf-8")
-                result = load_tbank_cash_statement(c, manifest)
-            self.assertEqual(result["cash_refunds_rub"], Decimal("25.01"))
-            self.assertEqual(result["payment_fees_rub"], Decimal("5.00"))
-            self.assertEqual(result["net_after_fees_rub"], Decimal("344.99"))
+                result = reconcile_selected_cash_statement(c, c, tbank_manifest_path=manifest)
+            self.assertEqual(result["receipts"], Decimal("375.00"))
+            self.assertEqual(result["cash_refunds"], Decimal("25.01"))
+            self.assertEqual(result["payment_fees"], Decimal("5.00"))
+            self.assertEqual(result["net_receipts"], Decimal("349.99"))
+            self.assertIsNone(result["cash_surplus_after_tax"])
             with self.assertRaisesRegex(ValueError, "duplicate T-Bank order ID"):
                 reconcile_tbank_receipts(c, order_ids=[topup, "tb-" + topup])
             with self.assertRaisesRegex(ValueError, "requires an applied order"):
