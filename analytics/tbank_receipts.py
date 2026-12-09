@@ -26,7 +26,7 @@ def _canonical_order_id(order_id):
 def _read_verified_tbank_orders(connection, order_ids):
     with connection.transaction():
         with connection.cursor() as cursor:
-            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ ONLY")
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             cursor.execute("SET LOCAL statement_timeout = '3s'")
             return _verified_tbank_orders(cursor, order_ids)
 
