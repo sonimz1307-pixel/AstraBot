@@ -193,6 +193,85 @@ class Veo31FastRelaxUsageEvidenceTests(unittest.TestCase):
         self.analytics.execute.assert_not_called()
 
 
+class Veo31FastRelaxRedisUsageDispatchTests(unittest.TestCase):
+    def setUp(self):
+        from analytics.provider_evidence_pipeline import (
+            ingest_veo31_fast_relax_provider_usage_from_redis_state,
+        )
+        self.ingest = ingest_veo31_fast_relax_provider_usage_from_redis_state
+        self.job = {"job_id": "veo-job-123", "charge_ref_id": "veo-charge-tag"}
+        self.state = {
+            "task_id": "kie-veo-task-456",
+            "charge_ref_id": "veo-charge-tag",
+            "phase": "completed",
+            "terminal": "completed",
+            "provider_usage": {
+                "provider": "kie",
+                "provider_task_id": "kie-veo-task-456",
+                "model": "veo3_lite",
+                "resolution": "1080p",
+                "credits_consumed": 35,
+                "unit": "kie_credit",
+                "source": "kie_jobs_recordInfo",
+            },
+        }
+        self.analytics = MagicMock()
+        self.ledger = MagicMock()
+
+    @patch("analytics.provider_evidence_pipeline.ingest_veo31_fast_relax_provider_usage_evidence")
+    def test_dispatches_verified_task_usage_from_completed_redis_state(self, adapter):
+        adapter.return_value = {"inserted": True, "usage_inserted": True}
+        result = self.ingest(
+            self.analytics, self.ledger, job=self.job, redis_state=self.state,
+            observed_at="2026-12-09T08:10:00Z",
+        )
+        self.assertTrue(result["usage_inserted"])
+        adapter.assert_called_once_with(
+            self.analytics,
+            self.ledger,
+            charge_ref_id="veo-charge-tag",
+            internal_job_id="veo-job-123",
+            provider_task_id="kie-veo-task-456",
+            model="veo3_lite",
+            credits_consumed=35,
+            resolution="1080p",
+            observed_at="2026-12-09T08:10:00Z",
+            source="kie_jobs_recordInfo",
+        )
+
+    def test_rejects_task_id_mismatch_or_unconfirmed_state_before_dispatch(self):
+        from analytics.provider_evidence_pipeline import ingest_veo31_fast_relax_provider_usage_evidence
+        for state in (
+            {**self.state, "task_id": "different-task"},
+            {**self.state, "phase": "provider_running"},
+            {**self.state, "terminal": "failed"},
+        ):
+            with self.subTest(state=state):
+                with patch(
+                    "analytics.provider_evidence_pipeline.ingest_veo31_fast_relax_provider_usage_evidence"
+                ) as adapter, self.assertRaises(ValueError):
+                    self.ingest(
+                        self.analytics, self.ledger, job=self.job, redis_state=state,
+                        observed_at="2026-12-09T08:10:00Z",
+                    )
+                adapter.assert_not_called()
+
+    def test_rejects_missing_or_conflicting_charge_reference(self):
+        for job, state in (
+            ({**self.job, "charge_ref_id": ""}, {**self.state, "charge_ref_id": ""}),
+            (self.job, {**self.state, "charge_ref_id": "other-charge"}),
+        ):
+            with self.subTest(job=job, state=state):
+                with patch(
+                    "analytics.provider_evidence_pipeline.ingest_veo31_fast_relax_provider_usage_evidence"
+                ) as adapter, self.assertRaises(ValueError):
+                    self.ingest(
+                        self.analytics, self.ledger, job=job, redis_state=state,
+                        observed_at="2026-12-09T08:10:00Z",
+                    )
+                adapter.assert_not_called()
+
+
 class Wan3LedgerAdapterTests(unittest.TestCase):
     def setUp(self):
         from analytics.provider_evidence_pipeline import ingest_wan3_provider_generation_evidence
