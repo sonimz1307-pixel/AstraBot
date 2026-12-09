@@ -124,16 +124,39 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
             bonus_credits = []
             if replay_full_history:
                 owners = {item["user_id"] for item in [*paid_topups, *token_debits, *bonus_by_id.values()]}
-                # Even if selected rows already use canonical IDs, historical
-                # Telegram aliases may contain omitted credits or debits.
+                # A Telegram link can predate billing. Verify that every alias
+                # is unambiguous and has no separate financial history.
                 cursor.execute(
                     """
-                    SELECT 1 FROM public.workspace_accounts
-                     WHERE (id = ANY(%s::bigint[]) OR telegram_user_id = ANY(%s::bigint[]))
-                       AND telegram_user_id > 0 AND telegram_user_id <> id
+                    WITH selected_owners AS (
+                        SELECT unnest(%s::bigint[]) AS id
+                    ), linked_aliases AS (
+                        SELECT account.id AS owner_id, account.telegram_user_id AS alias_id
+                          FROM public.workspace_accounts account
+                          JOIN selected_owners owner ON owner.id = account.id
+                         WHERE account.telegram_user_id > 0
+                           AND account.telegram_user_id <> account.id
+                    )
+                    SELECT 1 FROM linked_aliases linked
+                     WHERE EXISTS (
+                         SELECT 1 FROM public.workspace_accounts other
+                          WHERE other.id <> linked.owner_id
+                            AND (other.id = linked.alias_id OR other.telegram_user_id = linked.alias_id)
+                     ) OR EXISTS (
+                         SELECT 1 FROM public.bot_balance_ledger ledger
+                          WHERE ledger.telegram_user_id = linked.alias_id
+                     ) OR EXISTS (
+                         SELECT 1 FROM public.bot_user_balance balance
+                          WHERE balance.telegram_user_id = linked.alias_id
+                            AND balance.balance_tokens IS DISTINCT FROM 0
+                     )
+                    UNION ALL
+                    SELECT 1 FROM public.workspace_accounts account
+                      JOIN selected_owners owner ON owner.id = account.telegram_user_id
+                     WHERE account.telegram_user_id <> account.id
                      LIMIT 1
                     """,
-                    (list(owners), list(owners)),
+                    (list(owners),),
                 )
                 if cursor.fetchone() is not None:
                     raise ValueError(
