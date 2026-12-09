@@ -544,3 +544,44 @@ html[data-theme="light"] :focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* The global theme control remains available inside the workspace. */
+.workspace-theme-toggle {
+  display: inline-flex;
+  width: 42px;
+  min-width: 42px;
+  height: 42px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 14px;
+  color: #f7f4ef;
+  background: rgba(255, 255, 255, 0.055);
+  cursor: pointer;
+  transition: color .18s ease, border-color .18s ease, background .18s ease, transform .18s ease;
+}
+.workspace-theme-toggle:hover {
+  border-color: rgba(255, 177, 71, 0.30);
+  background: rgba(255, 153, 31, 0.10);
+  transform: translateY(-1px);
+}
+.workspace-theme-toggle .theme-toggle-icon,
+.mobile-theme-toggle .theme-toggle-icon {
+  font-size: 19px;
+  line-height: 1;
+}
+@media (max-width: 900px) {
+  body.workspace-view .mobile-appbar {
+    grid-template-columns: 40px minmax(0, 1fr) auto auto !important;
+  }
+  body.workspace-view .mobile-theme-toggle {
+    display: inline-flex !important;
+    width: 40px;
+    height: 40px;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border-radius: 14px;
+  }
+}
