@@ -615,3 +615,85 @@ html[data-theme="light"] body.workspace-view .inspector-body textarea::placehold
   color: var(--muted) !important;
   opacity: 1 !important;
 }
+
+/* Public showcase light theme: override legacy hard-coded dark landing tokens. */
+html[data-theme="light"] body.showcase-view {
+  --text: #2b2217 !important;
+  --muted: #766b5d !important;
+  --stroke: rgba(72, 53, 31, 0.14) !important;
+  --nabex-ink: #2b2217 !important;
+  --nabex-panel: rgba(255, 253, 249, 0.92) !important;
+  --nabex-line: rgba(72, 53, 31, 0.14) !important;
+  color: #2b2217 !important;
+  color-scheme: light !important;
+}
+
+html[data-theme="light"] body.showcase-view .showcase-hero h1,
+html[data-theme="light"] body.showcase-view .showcase-block h2,
+html[data-theme="light"] body.showcase-view .section-head h2,
+html[data-theme="light"] body.showcase-view .showcase-models .section-head h2 {
+  color: #2b2217 !important;
+}
+
+html[data-theme="light"] body.showcase-view .showcase-hero__lead,
+html[data-theme="light"] body.showcase-view .showcase-hero__copy p,
+html[data-theme="light"] body.showcase-view .section-head p,
+html[data-theme="light"] body.showcase-view .showcase-use-cases .section-head p,
+html[data-theme="light"] body.showcase-view .spotlight-banner p,
+html[data-theme="light"] body.showcase-view .showcase-final-cta p,
+html[data-theme="light"] body.showcase-view .site-footer-panel p,
+html[data-theme="light"] body.showcase-view .site-footer-panel small,
+html[data-theme="light"] body.showcase-view .metric-card span,
+html[data-theme="light"] body.showcase-view .value-card span,
+html[data-theme="light"] body.showcase-view .pricing-card__top p,
+html[data-theme="light"] body.showcase-view .pricing-info p {
+  color: #766b5d !important;
+}
+
+html[data-theme="light"] body.showcase-view .showcase-hero__actions .btn.ghost {
+  color: #3b2d1d !important;
+  background: rgba(255, 255, 255, 0.86) !important;
+  border-color: rgba(91, 67, 38, 0.18) !important;
+  box-shadow: 0 8px 20px rgba(62, 43, 20, 0.06) !important;
+}
+
+html[data-theme="light"] body.showcase-view .trust-strip {
+  color: #514332 !important;
+  background: rgba(255, 253, 249, 0.90) !important;
+  border-color: rgba(72, 53, 31, 0.14) !important;
+  box-shadow: 0 10px 28px rgba(66, 45, 20, 0.055) !important;
+}
+
+html[data-theme="light"] body.showcase-view .trust-strip span {
+  color: #514332 !important;
+  background: rgba(255, 255, 255, 0.72) !important;
+  border-color: rgba(72, 53, 31, 0.12) !important;
+}
+
+html[data-theme="light"] body.showcase-view .use-case-card {
+  color: #2b2217 !important;
+  background: linear-gradient(155deg, #fffefa, #f4ede2) !important;
+  border-color: rgba(126, 87, 42, 0.16) !important;
+  box-shadow: 0 14px 34px rgba(62, 43, 20, 0.075) !important;
+}
+
+html[data-theme="light"] body.showcase-view .use-case-card strong,
+html[data-theme="light"] body.showcase-view .use-case-card__link {
+  color: #2b2217 !important;
+}
+
+html[data-theme="light"] body.showcase-view .use-case-card__description {
+  color: #766b5d !important;
+}
+
+html[data-theme="light"] body.showcase-view .use-case-card__eyebrow {
+  color: #8d510e !important;
+}
+
+html[data-theme="light"] body.showcase-view .use-case-card__icon {
+  color: #8d510e !important;
+  background: rgba(255, 174, 62, 0.15) !important;
+  border-color: rgba(184, 116, 35, 0.20) !important;
+}
+
+/* Media previews intentionally stay dark so video content and white labels retain contrast. */
