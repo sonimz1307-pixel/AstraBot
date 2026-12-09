@@ -184,6 +184,7 @@ COHORT_COUNT_FIELDS = {
     "provider_usage": "task_count",
     "cash_refunds": "succeeded_refund_count",
     "revenue": "ledger_entries",
+    "tbank_receipts": "payment_count",
 }
 
 COHORT_REQUIRED_AMOUNT_FIELDS = {
@@ -344,7 +345,10 @@ def build_server(issuer, resource, verifier, *, reader=_read_with_mcp_role, budg
         return suppress_small_client_totals(rows)
     @server.tool()
     async def get_metrics(metric: str, start: str, end: str) -> list[dict]:
-        """Aggregate metrics, Moscow dates, end exclusive, maximum 31 days."""
+        """Aggregate metrics, Moscow dates, end exclusive, maximum 31 days.
+
+        tbank_receipts returns confirmed gross RUB receipts before refunds and fees.
+        """
         access = get_access_token()
         if not isinstance(access, VerifiedAccessToken):
             raise PermissionError("Verified administrative identity required")

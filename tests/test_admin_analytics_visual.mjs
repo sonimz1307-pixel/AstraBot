@@ -7,6 +7,7 @@ const out = resolve("test-results/admin-analytics");
 await mkdir(out, { recursive: true });
 const pageHtml = await readFile(resolve("admin_analytics.html"), "utf8");
 const fixtures = {
+  tbank_receipts: [{ day_msk: "2026-12-01", gross_receipts_rub: "1234.56", payment_count: 7, distinct_customers: 6 }],
   revenue: [{ day_msk: "2026-12-01", recorded_rub: 12500, estimated_rub: 800 }],
   cash_refunds: [{ day_msk: "2026-12-01", cash_refunds_rub: 500 }],
   provider_estimates: [{ day_msk: "2026-12-01", model: "Seedance", estimated_provider_usd: 12.5 }],
@@ -32,7 +33,7 @@ try {
     });
   });
   await desktop.goto("http://127.0.0.1:4173/admin_analytics.html");
-  await desktop.waitForFunction(() => document.querySelector("#status")?.textContent.includes("8 из 8"));
+  await desktop.waitForFunction(() => document.querySelector("#status")?.textContent.includes("9 из 9"));
   if (await desktop.locator("#net-profit").textContent() !== "Нет данных") throw new Error("Unverified net profit must remain unavailable");
   if (await desktop.locator("#profit-margin").textContent() !== "Нет данных") throw new Error("Unverified profit margin must remain unavailable");
   if ((await desktop.locator("[data-status=\"evidence-required\"]").count()) < 3) throw new Error("Financial evidence-required states are not visible");
@@ -42,6 +43,9 @@ try {
   }
   if ((await desktop.locator("#revenue").textContent()).replace(/[^0-9,₽]/g, "") !== "12500,00₽") {
     throw new Error("Recorded revenue fixture did not render");
+  }
+  if ((await desktop.locator("#tbank-receipts").textContent()).replace(/[^0-9,₽]/g, "") !== "1234,56₽") {
+    throw new Error("T-Bank gross receipts did not render independently");
   }
   const revenueBar = desktop.locator("#revenue-chart .bar").first();
   if (!(await revenueBar.getAttribute("title"))?.includes("2026-12-01")) {

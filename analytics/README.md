@@ -39,6 +39,8 @@ For YooKassa top-ups, the source connection must also be able to read the moneta
 
 `analytics.tbank_receipts.reconcile_tbank_receipts` reads applied T-Bank top-ups and subscriptions for an explicit list of order IDs. Under one read-only source snapshot it matches `nabex_tbank_orders` to the corresponding token credit and converts the original kopeck amount to exact RUB. The internal result provides gross receipts for the selection. Net receipts and model profitability require separately reconciled T-Bank refunds and fees.
 
+Migration `015_tbank_receipts.sql` provides `daily_tbank_receipts`, queried by the admin dashboard and the `tbank_receipts` MCP metric. The report groups applied, ledger-verified orders by Moscow date and reports gross RUB before refunds and fees. MCP applies its existing date window, query budget and five-customer threshold. The billing source schema must already expose `public.nabex_tbank_orders` and the token ledger. Where row-level security is enabled, verify that the dedicated view owner can see a known applied order and its ledger credit through the approved read policy. Verify the aggregate-view owner and reader grants with `010_privilege_audit.sql` after applying the migration in an authorized environment.
+
 Before using the output for booked reporting, verify complete balance history including opening balances, free and promotional credits, token expiry, reversals, chargebacks and cash refunds. Account merges require historical ownership evidence. Reconcile cash refunds separately through the monetary-refund ledger.
 
 ## YooKassa refund handling

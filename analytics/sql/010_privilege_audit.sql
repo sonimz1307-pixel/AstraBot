@@ -14,7 +14,8 @@ WITH expected_views(schema_name, view_name) AS (
       ('nabex_analytics','daily_provider_estimates'),
       ('nabex_analytics','daily_cash_refunds'),
       ('nabex_analytics','daily_provider_evidence'),
-      ('nabex_analytics','daily_provider_usage')
+      ('nabex_analytics','daily_provider_usage'),
+      ('nabex_analytics','daily_tbank_receipts')
 ),
 mcp_role AS (
     SELECT oid FROM pg_roles WHERE rolname='nabex_analytics_mcp'
@@ -200,7 +201,8 @@ WITH expected_views(schema_name, view_name) AS (
       ('nabex_analytics','daily_provider_estimates'),
       ('nabex_analytics','daily_cash_refunds'),
       ('nabex_analytics','daily_provider_evidence'),
-      ('nabex_analytics','daily_provider_usage')
+      ('nabex_analytics','daily_provider_usage'),
+      ('nabex_analytics','daily_tbank_receipts')
 )
 SELECT e.schema_name, e.view_name,
        CASE WHEN r.oid IS NULL THEN false

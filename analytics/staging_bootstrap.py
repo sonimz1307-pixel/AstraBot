@@ -12,6 +12,15 @@ ROOT = Path(__file__).resolve().parent
 READER = "nabex_analytics_mcp"
 AUDIT = "010_privilege_audit.sql"
 
+TBANK_SOURCE_FIXTURE = """
+CREATE TABLE public.nabex_tbank_orders (
+    id uuid PRIMARY KEY, terminal_key text NOT NULL, bank_payment_id text NOT NULL,
+    user_id bigint NOT NULL, amount_kopecks bigint NOT NULL, tokens integer NOT NULL,
+    plan_code text, state text NOT NULL, applied_at timestamptz,
+    UNIQUE (terminal_key, bank_payment_id)
+);
+"""
+
 SOURCE_FIXTURE = """
 CREATE TABLE public.bot_users (telegram_user_id bigint);
 CREATE TABLE public.workspace_accounts (id bigint PRIMARY KEY, telegram_user_id bigint);
@@ -44,6 +53,8 @@ GRANT SELECT ON public.bot_users, public.workspace_accounts, public.bot_balance_
     public.free_usage_events, public.yookassa_payment_intents, public.yookassa_refunds,
     nabex_analytics.provider_generation_evidence,
     nabex_analytics.provider_generation_status_events TO staging_view_owner;
+GRANT SELECT (id, bank_payment_id, user_id, amount_kopecks, tokens, plan_code, state, applied_at)
+    ON public.nabex_tbank_orders TO staging_view_owner;
 GRANT SELECT, INSERT, DELETE ON nabex_analytics.query_access_budget TO staging_budget_owner;
 GRANT SELECT, INSERT ON nabex_analytics.provider_generation_evidence,
     nabex_analytics.provider_generation_status_events TO staging_evidence_owner;
@@ -97,6 +108,7 @@ def bootstrap(connection, database, reader_password):
             connection.execute(sql.SQL("GRANT {} TO CURRENT_USER WITH SET TRUE").format(sql.Identifier(role)))
 
         connection.execute(SOURCE_FIXTURE)
+        connection.execute(TBANK_SOURCE_FIXTURE)
         source_findings = connection.execute((ROOT / "source_schema_preflight.sql").read_text(
             encoding="utf-8"
         )).fetchall()

@@ -17,6 +17,7 @@ class PostgresTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import psycopg
+        from analytics.staging_bootstrap import TBANK_SOURCE_FIXTURE
         cls.connect = staticmethod(lambda: psycopg.connect(os.environ["NABEX_TEST_DSN"]))
         with cls.connect() as c:
             # Supabase role names used by SQL grants; create them only in the
@@ -55,6 +56,7 @@ class PostgresTests(unittest.TestCase):
                 state text, provider_status text, payment_type text, metadata jsonb
             );
             """)
+            c.execute(TBANK_SOURCE_FIXTURE)
         with cls.connect() as c:
             c.autocommit = True
             for path in sorted((Path(__file__).resolve().parents[1]/"sql").glob("*.sql")):
@@ -68,6 +70,7 @@ class PostgresTests(unittest.TestCase):
             """)
             c.execute("GRANT USAGE ON SCHEMA nabex_analytics TO analytics_financial_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_financial_import_entry(text, text, text, text, jsonb) TO analytics_financial_ingest")
             c.execute("CREATE ROLE analytics_test_reader NOLOGIN; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_test_reader; GRANT SELECT ON nabex_analytics.client_totals, nabex_analytics.daily_payment_ledger, nabex_analytics.daily_free_usage, nabex_analytics.daily_revenue, nabex_analytics.daily_paid_generations, nabex_analytics.daily_payment_reconciliation, nabex_analytics.daily_token_refunds, nabex_analytics.daily_provider_estimates, nabex_analytics.daily_cash_refunds, nabex_analytics.daily_provider_evidence, nabex_analytics.daily_provider_usage TO analytics_test_reader")
+            c.execute("GRANT SELECT ON nabex_analytics.daily_tbank_receipts TO analytics_test_reader")
             c.execute("CREATE ROLE analytics_ledger_reader NOLOGIN; GRANT SELECT (ref_id, reason, delta_tokens, meta, created_at) ON public.bot_balance_ledger TO analytics_ledger_reader; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_evidence_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_provider_generation_evidence(text, text, text, text, text, text, timestamptz, text, timestamptz, text) TO analytics_evidence_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_provider_generation_usage_evidence(text, text, text, numeric, text, text, timestamptz, text) TO analytics_evidence_ingest")
     def test_query_budget_rejects_repeated_and_overlapping_periods(self):
         import hashlib
@@ -104,7 +107,7 @@ class PostgresTests(unittest.TestCase):
         self.assertTrue(client_snapshot)
         self.assertFalse(repeated_snapshot)
 
-    def test_query_budget_accepts_provider_usage_metric(self):
+    def test_query_budget_accepts_provider_usage_and_tbank_metrics(self):
         import hashlib
         fingerprint = hashlib.sha256(b"query-budget-provider-usage").digest()
         with self.connect() as c:
@@ -112,7 +115,12 @@ class PostgresTests(unittest.TestCase):
                 "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
                 (fingerprint, "provider_usage", "2026-02-01", "2026-02-02"),
             ).fetchone()[0]
+            tbank_allowed = c.execute(
+                "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
+                (fingerprint, "tbank_receipts", "2026-02-02", "2026-02-03"),
+            ).fetchone()[0]
         self.assertTrue(allowed)
+        self.assertTrue(tbank_allowed)
 
     def test_query_budget_is_isolated_between_administrators(self):
         import hashlib
@@ -342,17 +350,9 @@ class PostgresTests(unittest.TestCase):
         topup, subscription, pending = [f"00000000-0000-4000-8000-00000000000{i}" for i in (1, 2, 3)]
         with self.connect() as c:
             c.execute("""
-                CREATE TABLE public.nabex_tbank_orders (
-                    id uuid PRIMARY KEY, terminal_key text NOT NULL, bank_payment_id text NOT NULL,
-                    user_id bigint NOT NULL, amount_kopecks bigint NOT NULL, tokens integer NOT NULL,
-                    plan_code text, state text NOT NULL, applied_at timestamptz,
-                    UNIQUE (terminal_key, bank_payment_id)
-                );
-                """)
-            c.execute("""
                 INSERT INTO public.nabex_tbank_orders VALUES
-                    (%s, 'test-terminal-a', '41001', 19401, 12501, 10, NULL, 'applied', now()),
-                    (%s, 'test-terminal-b', '41001', 19402, 24999, 20, 'spark', 'applied', now()),
+                    (%s, 'test-terminal-a', '41001', 19401, 12501, 10, NULL, 'applied', '2026-06-03 21:00Z'),
+                    (%s, 'test-terminal-b', '41001', 19402, 24999, 20, 'spark', 'applied', '2026-06-04 10:00Z'),
                     (%s, 'test-terminal-a', '41002', 19401, 12501, 10, NULL, 'pending', NULL)
                 """, (topup, subscription, pending))
             c.execute("""
@@ -375,6 +375,10 @@ class PostgresTests(unittest.TestCase):
             })
             self.assertEqual(reconcile_tbank_receipts(c, order_ids=[topup])["gross_receipts_rub"],
                              Decimal("125.01"))
+            self.assertEqual(query("tbank_receipts", "2026-06-04", "2026-06-05", connect=self.reader), [{
+                "day_msk": datetime(2026, 6, 4).date(), "payment_count": 2,
+                "gross_receipts_rub": Decimal("375.00"), "distinct_customers": 2,
+            }])
             with self.assertRaisesRegex(ValueError, "duplicate T-Bank order ID"):
                 reconcile_tbank_receipts(c, order_ids=[topup, "tb-" + topup])
             with self.assertRaisesRegex(ValueError, "requires an applied order"):
@@ -395,6 +399,10 @@ class PostgresTests(unittest.TestCase):
             c.commit()
             with self.assertRaisesRegex(ValueError, "ambiguous token credits"):
                 reconcile_tbank_receipts(c, order_ids=[topup])
+            self.assertEqual(query("tbank_receipts", "2026-06-04", "2026-06-05", connect=self.reader), [{
+                "day_msk": datetime(2026, 6, 4).date(), "payment_count": 1,
+                "gross_receipts_rub": Decimal("249.99"), "distinct_customers": 1,
+            }])
 
     def test_yookassa_attribution_isolated_by_billing_user(self):
         payment_id = "fifo-payment"
@@ -1972,6 +1980,7 @@ class PostgresTests(unittest.TestCase):
         self.assertFalse(views["daily_free_usage"])
         self.assertTrue(views["daily_payment_ledger"])
         self.assertTrue(views["daily_provider_usage"])
+        self.assertTrue(views["daily_tbank_receipts"])
 
     def test_analytics_reader_has_select_only_on_approved_views(self):
         with self.connect() as c:

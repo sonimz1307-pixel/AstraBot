@@ -66,7 +66,7 @@ class AdminAnalyticsPageTests(unittest.TestCase):
 
     def test_token_ledger_amounts_are_not_mislabeled_as_cash_revenue(self):
         html = Path("admin_analytics.html").read_text(encoding="utf-8")
-        self.assertIn("Сумма в реестре начислений токенов", html)
+        self.assertIn("Начисления токенов YooKassa", html)
         self.assertIn("Сумма из метаданных начислений; не подтверждает зачисление денег", html)
         self.assertIn("Суммы начислений по периодам", html)
         self.assertNotIn("Выручка по периодам", html)
@@ -91,8 +91,15 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertIn("'token_refunds'", html)
         self.assertIn("Сверка платежей", html)
         self.assertIn("Возвраты токенов", html)
-        self.assertIn("из 8 источников доступны", html)
+        self.assertIn("metrics.length+' источников доступны", html)
         self.assertIn("Реестр токенов не является подтверждением денежных поступлений", html)
+
+    def test_dashboard_labels_tbank_receipts_as_gross(self):
+        html = Path("admin_analytics.html").read_text(encoding="utf-8")
+        self.assertIn("'tbank_receipts'", html)
+        self.assertIn('id="tbank-receipts"', html)
+        self.assertIn("Подтверждённые оплаты до возвратов и комиссий", html)
+        self.assertIn("gross_receipts_rub", html)
 
     def test_dashboard_surfaces_provider_usage_as_native_units_not_money(self):
         html = Path("admin_analytics.html").read_text(encoding="utf-8")
@@ -114,7 +121,7 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertIn("refunded_tokens", html)
         self.assertIn("'provider_evidence'", html)
         self.assertIn('id="provider-evidence"', html)
-        self.assertIn("из 8 источников доступны", html)
+        self.assertIn("metrics.length+' источников доступны", html)
         self.assertIn("Сохранённые доказательства заданий", html)
 
 

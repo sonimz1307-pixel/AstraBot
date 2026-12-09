@@ -477,6 +477,13 @@ class RemoteTests(unittest.TestCase):
         self.assertNotIn("unknown_amount_entries", result)
         self.assertNotIn("recorded_amount_entries", result)
 
+    def test_tbank_receipts_require_five_distinct_customers(self):
+        rows = [
+            {"payment_count": 6, "distinct_customers": 1, "gross_receipts_rub": 750},
+            {"payment_count": 6, "distinct_customers": 5, "gross_receipts_rub": 750},
+        ]
+        self.assertEqual(suppress_small_cohorts("tbank_receipts", rows), [rows[1]])
+
     def test_all_metric_suppression_fields_match_sql_views(self):
         from analytics.remote_mcp import COHORT_COUNT_FIELDS
         expected = {
@@ -490,6 +497,7 @@ class RemoteTests(unittest.TestCase):
             "provider_usage":"task_count",
             "cash_refunds":"succeeded_refund_count",
             "revenue":"ledger_entries",
+            "tbank_receipts":"payment_count",
         }
         self.assertEqual(COHORT_COUNT_FIELDS, expected)
 
