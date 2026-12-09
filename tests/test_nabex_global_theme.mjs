@@ -55,7 +55,39 @@ try {
   assert.equal(lightShowcase.secondaryButton, 'rgb(59, 45, 29)', 'Secondary hero action must remain readable in light mode.');
   assert.match(lightShowcase.trustStrip, /255, 253, 249/, 'Landing category strip must use a light surface.');
   assert.equal(lightShowcase.useCase, 'rgb(43, 34, 23)', 'Use-case cards must use dark readable text in light mode.');
+  const lowerLanding = await page.evaluate(() => {
+    const modelCard = document.querySelector('.model-feature-card');
+    const studioCard = document.querySelector('.showcase-card:not(.media-surface)');
+    const mediaCard = document.querySelector('.showcase-card.media-surface');
+    const footerLink = document.querySelector('.site-footer-link');
+    const socialLink = document.querySelector('.site-social-link');
+    return {
+      modelCardColor: modelCard ? getComputedStyle(modelCard).color : null,
+      modelCardBackground: modelCard ? getComputedStyle(modelCard).backgroundImage : null,
+      modelTitle: modelCard?.querySelector('strong') ? getComputedStyle(modelCard.querySelector('strong')).color : null,
+      modelDescription: modelCard?.querySelector('.model-feature-card__description') ? getComputedStyle(modelCard.querySelector('.model-feature-card__description')).color : null,
+      studioCardColor: studioCard ? getComputedStyle(studioCard).color : null,
+      studioCardBackground: studioCard ? getComputedStyle(studioCard).backgroundImage : null,
+      mediaCardBackground: mediaCard ? getComputedStyle(mediaCard).backgroundColor : null,
+      footerLinkColor: footerLink ? getComputedStyle(footerLink).color : null,
+      footerLinkBackground: footerLink ? getComputedStyle(footerLink).backgroundImage : null,
+      socialLinkColor: socialLink ? getComputedStyle(socialLink).color : null,
+      socialLinkBackground: socialLink ? getComputedStyle(socialLink).backgroundImage : null
+    };
+  });
+  assert.equal(lowerLanding.modelCardColor, 'rgb(43, 34, 23)', 'Model cards must use graphite text in light mode.');
+  assert.match(lowerLanding.modelCardBackground, /255, 254, 250/, 'Model cards must use a warm light surface.');
+  assert.equal(lowerLanding.modelTitle, 'rgb(43, 34, 23)');
+  assert.equal(lowerLanding.modelDescription, 'rgb(118, 107, 93)');
+  assert.equal(lowerLanding.studioCardColor, 'rgb(43, 34, 23)', 'Non-media studio cards must use graphite text.');
+  assert.match(lowerLanding.studioCardBackground, /255, 254, 250/, 'Non-media studio cards must use a warm light surface.');
+  assert.match(lowerLanding.mediaCardBackground, /19, 28, 61/, 'Real media preview cards must retain their dark canvas.');
+  assert.equal(lowerLanding.footerLinkColor, 'rgb(43, 34, 23)');
+  assert.match(lowerLanding.footerLinkBackground, /255, 254, 250/, 'Footer links must use a warm light surface.');
+  assert.equal(lowerLanding.socialLinkColor, 'rgb(43, 34, 23)');
+  assert.match(lowerLanding.socialLinkBackground, /255, 254, 250/, 'Social links must use a warm light surface.');
   await page.screenshot({ path: 'test-results/nabex-header-light-1440.png' });
+  await page.screenshot({ path: 'test-results/nabex-showcase-light-full.png', fullPage: true });
 
   await header.locator('[data-action="set-language"][data-language="en"]').click();
   const navLabels = await header.locator('.site-primary-nav a span[data-label-en]').allInnerTexts();
