@@ -145,7 +145,6 @@ jobs:
           import json
           import os
           import socket
-          import subprocess
           import time
           import urllib.error
           import urllib.request
@@ -154,7 +153,7 @@ jobs:
           token = "".join(os.environ["KIE_API_TOKEN"].split())
           if not token:
               raise SystemExit("KIE_API_TOKEN is empty.")
-          # KIE's official API base URL from docs.kie.ai.
+          # Use KIE's temporary Option B endpoint while kie.ai DNS is unavailable.
           api_base = (os.getenv("KIE_API_BASE") or "https://kieai.erweima.ai").strip().rstrip("/")
           api_host = urlparse(api_base).hostname
           if not api_host:
@@ -170,83 +169,10 @@ jobs:
                   dns_error = error
                   if attempt < 3:
                       time.sleep(3 * attempt)
-
           if dns_error is not None:
-              print("KIE API system DNS failed; trying independent DNS-over-HTTPS resolvers.")
-              resolver_specs = [
-                  {
-                      "name": "Cloudflare",
-                      "host": "cloudflare-dns.com",
-                      "ip": "1.1.1.1",
-                      "url": "https://cloudflare-dns.com/dns-query?name={host}&type={record_type}",
-                  },
-                  {
-                      "name": "Google",
-                      "host": "dns.google",
-                      "ip": "8.8.8.8",
-                      "url": "https://dns.google/resolve?name={host}&type={record_type}",
-                  },
-              ]
-              resolved_ips = []
-              resolver_failures = []
-
-              for resolver in resolver_specs:
-                  resolver_ips = []
-                  statuses = []
-                  try:
-                      for record_type in ("A", "AAAA"):
-                          query = subprocess.run(
-                              [
-                                  "curl", "--silent", "--show-error", "--fail",
-                                  "--resolve", f"{resolver['host']}:443:{resolver['ip']}",
-                                  resolver["url"].format(host=api_host, record_type=record_type),
-                                  "-H", "accept: application/dns-json",
-                              ],
-                              capture_output=True, text=True, timeout=20, check=True,
-                          )
-                          dns_payload = json.loads(query.stdout)
-                          statuses.append(dns_payload.get("Status"))
-                          answers = dns_payload.get("Answer", [])
-                          expected_type = "1" if record_type == "A" else "28"
-                          resolver_ips.extend(
-                              answer.get("data") for answer in answers
-                              if str(answer.get("type")) == expected_type and answer.get("data")
-                          )
-                  except Exception as error:
-                      resolver_failures.append(
-                          f"{resolver['name']}: {type(error).__name__}"
-                      )
-                      continue
-
-                  if resolver_ips:
-                      resolved_ips = list(dict.fromkeys(resolver_ips))
-                      print(f"KIE API DNS-over-HTTPS fallback via {resolver['name']}: successful.")
-                      break
-
-                  resolver_failures.append(
-                      f"{resolver['name']}: no A/AAAA records (DNS statuses={statuses})"
-                  )
-
-              if not resolved_ips:
-                  raise SystemExit(
-                      "No public A/AAAA records were returned for KIE API by the "
-                      "available DNS-over-HTTPS resolvers. " + "; ".join(resolver_failures)
-                  )
-
-              original_getaddrinfo = socket.getaddrinfo
-
-              def _kie_dns_fallback(host, port, family=0, socktype=0, proto=0, flags=0):
-                  if host == api_host:
-                      resolved = []
-                      for ip in resolved_ips:
-                          resolved.extend(
-                              original_getaddrinfo(ip, port, family, socktype, proto, flags)
-                          )
-                      return resolved
-                  return original_getaddrinfo(host, port, family, socktype, proto, flags)
-
-              socket.getaddrinfo = _kie_dns_fallback
-              socket.getaddrinfo(api_host, 443, type=socket.SOCK_STREAM)
+              raise SystemExit(
+                  f"KIE API DNS lookup failed for {api_host}: {type(dns_error).__name__}."
+              )
           request = urllib.request.Request(
               api_base + "/api/v1/chat/credit",
               headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
