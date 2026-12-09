@@ -12658,6 +12658,18 @@ function restoreRenderSnapshot(snapshot) {
 }
 
 const NABEX_EN_TEXT = {
+  "Студии": "Studios",
+  "AI-видео": "AI Video",
+  "Блог": "Blog",
+  "Мастерская трендов": "Trend Studio",
+  "Профиль": "Profile",
+  "Открыть Workspace": "Open Workspace",
+  "NABEX — главная": "NABEX — Home",
+  "Основная навигация": "Main navigation",
+  "Переключить тему": "Toggle theme",
+  "Включить светлую тему": "Switch to light theme",
+  "Включить тёмную тему": "Switch to dark theme",
+  "Язык интерфейса": "Interface language",
   "Пакеты пополнения": "Top-up packages",
   "Загружаю пакеты…": "Loading packages…",
   "Пакеты временно недоступны.": "Packages are temporarily unavailable.",
