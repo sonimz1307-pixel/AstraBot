@@ -124,9 +124,13 @@ try {
   });
   assert.match(mobileSurfaces.appbar, /255, 253, 249/);
   assert.match(mobileSurfaces.bottomBar, /255, 253, 249/);
-  assert.equal(mobileSurfaces.languageBackground, 'rgb(255, 254, 250)', 'Mobile language selector must use a light surface.');
+  assert.equal(mobileSurfaces.languageContainerBackground, 'rgb(255, 254, 250)', 'Mobile language selector container must provide the opaque light surface.');
   assert.equal(mobileSurfaces.languageText, 'rgb(43, 34, 23)', 'Mobile language selector text must use graphite in light mode.');
   assert.equal(mobileSurfaces.languagePickerVisible, true, 'Mobile language selector must remain a visible native control.');
+  assert.ok(
+    mobileSurfaces.languageBackground === 'rgba(0, 0, 0, 0)' || mobileSurfaces.languageBackground === 'rgb(255, 254, 250)',
+    'The native picker may remain transparent over its opaque light container.'
+  );
   await mobile.screenshot({ path: 'test-results/nabex-workspace-mobile-light-390.png' });
   await mobile.reload({ waitUntil: 'domcontentloaded' });
   await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light', { timeout: 10000 });
