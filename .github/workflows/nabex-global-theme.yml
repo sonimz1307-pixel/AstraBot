@@ -5,6 +5,8 @@ on:
       - feature/nabex-analytics
     paths:
       - 'web_workspace_frontend/**'
+      - 'app/routers/kling4.py'
+      - 'app/routers/video_editor_v2.py'
       - 'tests/test_nabex_global_theme.mjs'
       - '.github/workflows/nabex-global-theme.yml'
   workflow_dispatch:
@@ -35,7 +37,10 @@ jobs:
         run: |
           node --check web_workspace_frontend/app.js
           node --check web_workspace_frontend/theme-preferences.js
+          node --check web_workspace_frontend/kling4/app.js
+          node --check web_workspace_frontend/video_editor_v2/app.js
           node --check tests/test_nabex_global_theme.mjs
+          python -m py_compile app/routers/kling4.py app/routers/video_editor_v2.py
       - name: Run global theme browser checks
         run: |
           mkdir -p test-results
