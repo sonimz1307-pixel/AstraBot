@@ -19,17 +19,19 @@ body:is(.workspace-view, .premium-tariffs) {
 }
 
 html[data-theme="light"] body.workspace-view {
-  --premium-canvas: radial-gradient(ellipse at 82% 4%, #e8e4ff, transparent 38%), linear-gradient(180deg, #f8f9ff, #edf1fc);
-  --premium-surface: #f8faff;
-  --premium-inset: #fff;
-  --premium-raised: #eef1ff;
-  --premium-line: #cdd5ec;
-  --premium-text: #172243;
-  --premium-muted: #505e80;
-  --premium-accent: #5035b4;
-  --premium-selected: #e8e2ff;
-  --premium-focus: #6241d8;
-  --premium-shadow: 0 15px 40px rgba(42, 56, 109, .08);
+  --premium-canvas: radial-gradient(ellipse at 82% 4%, rgba(255, 190, 105, .16), transparent 38%), linear-gradient(180deg, #fcfaf6, #f1eadd);
+  --premium-surface: #fffefa;
+  --premium-inset: #f7f4ee;
+  --premium-raised: #f4ede2;
+  --premium-line: rgba(72, 53, 31, .14);
+  --premium-text: #2b2217;
+  --premium-muted: #766b5d;
+  --premium-accent: #a65c0c;
+  --premium-selected: #ffedcf;
+  --premium-focus: #d18a2b;
+  --premium-action: linear-gradient(110deg, #ffc36d, #f49a2a);
+  --premium-mark: linear-gradient(145deg, #ffc36d, #f49a2a);
+  --premium-shadow: 0 15px 40px rgba(62, 43, 20, .09);
 }
 
 body.workspace-view {
