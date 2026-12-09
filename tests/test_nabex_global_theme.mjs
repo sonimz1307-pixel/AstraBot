@@ -264,9 +264,6 @@ try {
   assert.equal(mobileTerms.toggleVisible, true, 'Terms theme control must remain visible on mobile.');
   assert.ok(mobileTerms.cardWidth <= 390, 'Terms document card must fit the mobile viewport.');
   await standalone.screenshot({ path: 'test-results/nabex-terms-mobile-light-390.png' });
-  await standaloneContext.close();
-
-
   // Kling 4.0 and Video Editor v2 are separate applications but share the same saved NABEX theme.
   const klingCss = await readFile(new URL('../web_workspace_frontend/kling4/style.css', import.meta.url), 'utf8');
   const editorCss = await readFile(new URL('../web_workspace_frontend/video_editor_v2/styles.css', import.meta.url), 'utf8');
