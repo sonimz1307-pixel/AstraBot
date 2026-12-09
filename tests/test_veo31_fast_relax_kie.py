@@ -41,7 +41,9 @@ class Veo31FastRelaxRecoveryTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assertTrue(result.endswith("video.mp4"))
         create.assert_not_awaited()
-        poll.assert_awaited_once_with(poll.await_args.args[0], "existing-task")
+        self.assertEqual(poll.await_args.args[1], "existing-task")
+        self.assertEqual(poll.await_args.kwargs["model"], "veo3_lite")
+        self.assertEqual(poll.await_args.kwargs["resolution"], "720p")
 
     async def test_uncertain_create_is_pending_not_terminal_failure(self):
         with (
