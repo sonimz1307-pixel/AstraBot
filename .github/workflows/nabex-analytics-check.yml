@@ -106,6 +106,8 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -p 'test_partner_program.py' -v
+      - run: python -m unittest discover -s tests -p 'test_partner_events_reliable_worker.py' -v
+      - run: python -m py_compile worker_chat.py tests/test_partner_events_reliable_worker.py
       - run: python -m py_compile app/services/partner_program.py tests/test_partner_program.py
       - run: python -m unittest discover -s tests -p 'test_tbank*.py' -v
       - run: python -m unittest discover -s tests -p 'test_seedance25_worker_processor.py' -v
