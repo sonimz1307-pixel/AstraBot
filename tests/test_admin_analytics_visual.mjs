@@ -17,6 +17,7 @@ const fixtures = {
   payment_reconciliation: [{ day_msk: "2026-12-01", unique_payment_keys: 3, duplicate_rows: 1, conflicting_amount_keys: 0, unresolved_amount_keys: 0, deduplicated_recorded_rub: 12500 }],
   token_refunds: [{ day_msk: "2026-12-01", refund_entries: 2, refunded_tokens: 40 }],
   provider_evidence: [{ day_msk: "2026-12-01", provider: "kie", model: "Seedance 2.5", status: "success", task_count: 7 }],
+  provider_usage: [{ day_msk: "2026-12-01", provider: "kie", model: "veo3_lite", resolution: "1080p", usage_unit: "kie_credit", task_count: 7, total_usage: 245, distinct_customers: 6 }],
 };
 
 try {
@@ -31,7 +32,7 @@ try {
     });
   });
   await desktop.goto("http://127.0.0.1:4173/admin_analytics.html");
-  await desktop.waitForFunction(() => document.querySelector("#status")?.textContent.includes("7 из 7"));
+  await desktop.waitForFunction(() => document.querySelector("#status")?.textContent.includes("8 из 8"));
   if (await desktop.locator("#net-profit").textContent() !== "Нет данных") throw new Error("Unverified net profit must remain unavailable");
   if (await desktop.locator("#profit-margin").textContent() !== "Нет данных") throw new Error("Unverified profit margin must remain unavailable");
   if ((await desktop.locator("[data-status=\"evidence-required\"]").count()) < 3) throw new Error("Financial evidence-required states are not visible");
@@ -55,6 +56,12 @@ try {
   }
   if (!(await desktop.locator("#costs").textContent()).includes("$")) {
     throw new Error("Provider estimate is not formatted as USD");
+  }
+  if (!(await desktop.locator("#provider-credits").textContent()).includes("245")) {
+    throw new Error("Provider-reported KIE credits did not render separately from money");
+  }
+  if (!(await desktop.locator("#provider-usage").innerText()).includes("kie_credit")) {
+    throw new Error("Provider usage detail table did not render");
   }
   await desktop.screenshot({ path: resolve(out, "admin-analytics-dark-desktop.png"), fullPage: true });
 
