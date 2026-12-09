@@ -43,6 +43,18 @@ try {
   assert.equal(lightPage.ink, '43, 34, 23');
   assert.match(lightPage.bodyBackground, /252, 250, 246/);
   assert.match(lightPage.heroBackground, /255, 254, 250/);
+  const lightShowcase = await page.evaluate(() => ({
+    heading: getComputedStyle(document.querySelector('.showcase-hero h1')).color,
+    lead: getComputedStyle(document.querySelector('.showcase-hero__lead')).color,
+    secondaryButton: getComputedStyle(document.querySelector('.showcase-hero__actions .btn.ghost')).color,
+    trustStrip: getComputedStyle(document.querySelector('.trust-strip')).backgroundColor,
+    useCase: getComputedStyle(document.querySelector('.use-case-card')).color
+  }));
+  assert.equal(lightShowcase.heading, 'rgb(43, 34, 23)', 'Light-theme hero heading must use dark readable text.');
+  assert.equal(lightShowcase.lead, 'rgb(118, 107, 93)', 'Light-theme hero description must use warm muted text.');
+  assert.equal(lightShowcase.secondaryButton, 'rgb(59, 45, 29)', 'Secondary hero action must remain readable in light mode.');
+  assert.match(lightShowcase.trustStrip, /255, 253, 249/, 'Landing category strip must use a light surface.');
+  assert.equal(lightShowcase.useCase, 'rgb(43, 34, 23)', 'Use-case cards must use dark readable text in light mode.');
   await page.screenshot({ path: 'test-results/nabex-header-light-1440.png' });
 
   await header.locator('[data-action="set-language"][data-language="en"]').click();
