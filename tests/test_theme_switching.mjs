@@ -54,7 +54,7 @@ try {
     background: getComputedStyle(element).backgroundColor,
   }));
   assert.ok(contrastRatio(toggleColors.foreground, toggleColors.background) >= 4.5,
-    'Light-theme header toggle label must meet 4.5:1 contrast.');
+    `Light-theme header toggle label must meet 4.5:1 contrast (foreground: ${toggleColors.foreground}; background: ${toggleColors.background}).`);
 
   const workspaceSurfaceStyles = await page.evaluate(() => {
     const classes = ['voice-result-card', 'video-editor-subcard', 'history-library-panel', 'chat-file-card', 'toggle-panel'];
