@@ -9,6 +9,8 @@
     const theme = normalizeTheme(value);
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
+    const themeColor = document.querySelector('meta[name="theme-color"]');
+    if (themeColor) themeColor.setAttribute('content', theme === 'light' ? '#f7f4ee' : '#08090c');
 
     const light = theme === 'light';
     const label = light ? 'Включить тёмную тему' : 'Включить светлую тему';
