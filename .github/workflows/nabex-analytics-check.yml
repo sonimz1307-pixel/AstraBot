@@ -83,6 +83,7 @@ jobs:
           retention-days: 7
       - run: node --check web_workspace_frontend/app.js
       - run: node --test tests/test_premium_landing.mjs
+      - run: node --test tests/test_partner_program_frontend.mjs
       - name: Run payment chooser and workspace checkout tests
         run: |
           node tests/test_payment_chooser.cjs
@@ -104,6 +105,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_partner_program.py' -v
+      - run: python -m py_compile app/services/partner_program.py tests/test_partner_program.py
       - run: python -m unittest discover -s tests -p 'test_tbank*.py' -v
       - run: python -m unittest discover -s tests -p 'test_seedance25_worker_processor.py' -v
       - run: python -m unittest discover -s tests -p 'test_kling3_kie_reliable_worker.py' -v
