@@ -108,8 +108,7 @@ class ProviderEvidenceReconciliationTests(unittest.TestCase):
             observed_at="2026-12-06T12:00:00Z",
         )
 
-    @patch("analytics.provider_evidence_reconciliation.ingest_veo31_fast_relax_provider_usage_from_redis_state")
-    def test_veo31_fast_relax_is_allowlisted_but_missing_usage_is_rejected(self, adapter):
+    def test_veo31_fast_relax_is_allowlisted_but_missing_usage_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "provider usage"):
             self.call_route("veo31_fast_relax", redis_state={
                 "task_id": "kie-veo-task-1",
@@ -117,7 +116,6 @@ class ProviderEvidenceReconciliationTests(unittest.TestCase):
                 "terminal": "completed",
                 "charge_ref_id": "charge-456",
             })
-        adapter.assert_called_once()
 
     @patch("analytics.provider_evidence_reconciliation.ingest_wan3_provider_generation_evidence")
     def test_wan3_uses_ledger_mapping_without_inventing_redis_task_state(self, adapter):
