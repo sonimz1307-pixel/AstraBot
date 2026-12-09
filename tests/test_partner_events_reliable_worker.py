@@ -71,11 +71,12 @@ class PartnerEventsReliableWorkerTests(unittest.TestCase):
         slot = _function(self.tree, "_partner_events_worker_slot")
         source = ast.get_source_segment(self.source, slot)
         self.assertLess(source.index("get_reliable_job_state"), source.index("asyncio.create_task(_handle(job))"))
-        self.assertLess(source.index('"terminal": "completed"'), source.index("ack_reliable_job"))
+        completed_state = source.index('"terminal": "completed"')
+        self.assertGreater(source.index("acked = await ack_reliable_job", completed_state), completed_state)
 
     def test_legacy_queue_tasks_have_exceptions_observed(self):
         loop = _function(self.tree, "_queue_loop")
-        self.assertIn("_observe_queue_task", _called_names(loop))
+        self.assertIn("task.add_done_callback(_observe_queue_task)", ast.get_source_segment(self.source, loop))
         observer = _function(self.tree, "_observe_queue_task")
         self.assertIn("task.result", ast.get_source_segment(self.source, observer))
 
