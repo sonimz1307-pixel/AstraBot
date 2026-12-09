@@ -54,6 +54,7 @@ class PrivilegeAuditTests(unittest.TestCase):
             "daily_payment_reconciliation", "daily_token_refunds",
             "daily_provider_estimates", "daily_cash_refunds",
             "daily_provider_evidence",
+            "daily_provider_usage",
         ):
             self.assertIn(view, self.sql)
 
