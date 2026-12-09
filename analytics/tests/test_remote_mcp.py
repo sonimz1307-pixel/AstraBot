@@ -478,6 +478,8 @@ class RemoteTests(unittest.TestCase):
         self.assertNotIn("recorded_amount_entries", result)
 
     def test_tbank_receipts_require_five_distinct_customers(self):
+        from analytics.remote_mcp import suppress_small_cohorts
+
         rows = [
             {"payment_count": 6, "distinct_customers": 1, "gross_receipts_rub": 750},
             {"payment_count": 6, "distinct_customers": 5, "gross_receipts_rub": 750},
