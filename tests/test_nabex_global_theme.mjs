@@ -36,11 +36,13 @@ try {
   const lightPage = await page.evaluate(() => ({
     text: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),
     ink: getComputedStyle(document.documentElement).getPropertyValue('--theme-ink-rgb').trim(),
+    rootBackground: getComputedStyle(document.documentElement).backgroundImage,
     bodyBackground: getComputedStyle(document.body).backgroundImage,
     heroBackground: getComputedStyle(document.querySelector('.showcase-hero')).backgroundImage
   }));
   assert.equal(lightPage.text, '#2b2217');
   assert.equal(lightPage.ink, '43, 34, 23');
+  assert.match(lightPage.rootBackground, /252, 250, 246/, 'The document canvas must use the light palette below the first viewport.');
   assert.match(lightPage.bodyBackground, /252, 250, 246/);
   assert.match(lightPage.heroBackground, /255, 254, 250/);
   const lightShowcase = await page.evaluate(() => ({
