@@ -1205,7 +1205,7 @@ class PostgresTests(unittest.TestCase):
             replay = c.execute("""
                 SELECT nabex_analytics.persist_provider_generation_usage_evidence(
                     'kie', 'veo3_lite', %s, 35, 'kie_credit', '1080p',
-                    '2026-01-02T10:05:00Z', 'kie_jobs_recordInfo'
+                    '2026-01-02T10:15:00Z', 'kie_jobs_recordInfo'
                 )
             """, (task_id,)).fetchone()[0]
         self.assertTrue(first)
