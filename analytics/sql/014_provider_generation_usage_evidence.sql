@@ -97,16 +97,76 @@ END;
 $$;
 
 CREATE OR REPLACE VIEW nabex_analytics.daily_provider_usage AS
-SELECT
-    (observed_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
-    provider,
-    model,
-    usage_unit,
-    resolution,
-    count(*) AS task_count,
-    sum(usage_quantity) AS total_usage
-FROM nabex_analytics.provider_generation_usage_evidence
-GROUP BY 1, 2, 3, 4, 5;
+WITH owner_candidates AS (
+    SELECT l.id,
+           CASE
+             WHEN exact_account.id IS NOT NULL THEN
+               CASE WHEN exact_account.telegram_user_id > 0
+                    THEN 'tg:' || exact_account.telegram_user_id::text
+                    ELSE 'site:' || exact_account.id::text END
+             WHEN linked.account_count = 1 AND linked.telegram_user_id > 0
+               THEN 'tg:' || linked.telegram_user_id::text
+             WHEN linked.account_count = 1
+               THEN 'site:' || linked.account_id::text
+             WHEN linked.account_count = 0
+               THEN 'billing:' || l.telegram_user_id::text
+             ELSE NULL
+           END AS customer_key
+      FROM public.bot_balance_ledger l
+      LEFT JOIN LATERAL (
+          SELECT wa.id, wa.telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.id = l.telegram_user_id
+      ) exact_account ON true
+      LEFT JOIN LATERAL (
+          SELECT count(*) AS account_count, min(wa.id) AS account_id,
+                 min(wa.telegram_user_id) AS telegram_user_id
+            FROM public.workspace_accounts wa
+           WHERE wa.telegram_user_id = l.telegram_user_id
+      ) linked ON exact_account.id IS NULL
+     WHERE l.telegram_user_id > 0
+), owners AS (
+    SELECT id, min(customer_key) AS customer_key
+      FROM owner_candidates
+     GROUP BY id
+    HAVING count(DISTINCT customer_key) = 1
+       AND count(customer_key) = count(*)
+), usage_owners AS (
+    SELECT u.usage_evidence_id,
+           min(o.customer_key) AS customer_key,
+           count(l.id) AS matching_ledger_rows,
+           count(o.customer_key) AS owned_ledger_rows,
+           count(DISTINCT o.customer_key) AS customer_keys
+      FROM nabex_analytics.provider_generation_usage_evidence u
+      JOIN nabex_analytics.provider_generation_evidence e
+        USING (provider, provider_task_id)
+      LEFT JOIN public.bot_balance_ledger l
+        ON l.reason = e.charge_reason
+       AND (l.ref_id::text = e.charge_ref OR l.meta->>'ref_tag' = e.charge_ref)
+      LEFT JOIN owners o ON o.id = l.id AND l.delta_tokens < 0
+     GROUP BY u.usage_evidence_id
+), resolved_usage AS (
+    SELECT u.observed_at, e.source_recorded_at, u.provider, u.model,
+           u.usage_unit, u.resolution, u.usage_quantity,
+           CASE WHEN o.matching_ledger_rows = 1
+                      AND o.owned_ledger_rows = 1
+                      AND o.customer_keys = 1
+                THEN o.customer_key END AS customer_key
+      FROM nabex_analytics.provider_generation_usage_evidence u
+      JOIN nabex_analytics.provider_generation_evidence e
+        USING (provider, provider_task_id)
+      LEFT JOIN usage_owners o USING (usage_evidence_id)
+)
+SELECT (source_recorded_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
+       provider,
+       model,
+       usage_unit,
+       resolution,
+       count(*) AS task_count,
+       sum(usage_quantity) AS total_usage,
+       count(DISTINCT customer_key) AS distinct_customers
+  FROM resolved_usage
+ GROUP BY 1, 2, 3, 4, 5;
 
 COMMENT ON VIEW nabex_analytics.daily_provider_usage IS
     'Aggregate provider-reported usage units by Moscow day/provider/model/unit/resolution; no task identifiers or prompts.';
