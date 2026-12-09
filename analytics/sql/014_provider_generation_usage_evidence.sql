@@ -191,7 +191,7 @@ CREATE OR REPLACE FUNCTION nabex_analytics.consume_query_budget(
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, nabex_analytics
-AS $
+AS $budget$
 DECLARE
     v_now timestamptz := clock_timestamp();
     v_recent_count integer;
@@ -249,7 +249,7 @@ BEGIN
         (p_subject_fingerprint, p_metric, p_start_date, p_end_date, v_now);
     RETURN true;
 END;
-$;
+$budget$;
 
 REVOKE ALL ON FUNCTION nabex_analytics.consume_query_budget(bytea, text, date, date)
     FROM PUBLIC;
