@@ -12540,10 +12540,12 @@ function handleAction(action, dataset = {}) {
     case 'toggle-theme':
       setInterfaceTheme(state.profilePreferences.theme === 'light' ? 'dark' : 'light');
       render();
+      applyProfilePreferences();
       break;
     case 'set-theme':
       setInterfaceTheme(dataset.theme === 'light' ? 'light' : 'dark');
       render();
+      applyProfilePreferences();
       break;
     case 'save-profile-preferences':
       saveProfilePreferences().catch(() => {});
