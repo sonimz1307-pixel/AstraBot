@@ -8,6 +8,7 @@ from uuid import NAMESPACE_URL, uuid5
 from analytics.financial_reconciliation import reconcile_selected_cash_statement
 from analytics.mcp_server import query
 from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
+from analytics.tbank_receipts import reconcile_tbank_receipts
 from analytics.token_revenue_reconciliation import reconcile_yookassa_token_revenue
 from analytics.yookassa_cash_reconciliation import reconcile_yookassa_cash
 
@@ -336,6 +337,64 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(row["ledger_entries"], 5)
         self.assertEqual(row["recorded_rub"], Decimal("100"))
         self.assertEqual(row["unknown_amount_entries"], 2)
+
+    def test_tbank_receipts_validate_orders_and_exact_kopecks(self):
+        topup, subscription, pending = [f"00000000-0000-4000-8000-00000000000{i}" for i in (1, 2, 3)]
+        with self.connect() as c:
+            c.execute("""
+                CREATE TABLE public.nabex_tbank_orders (
+                    id uuid PRIMARY KEY, terminal_key text NOT NULL, bank_payment_id text NOT NULL,
+                    user_id bigint NOT NULL, amount_kopecks bigint NOT NULL, tokens integer NOT NULL,
+                    plan_code text, state text NOT NULL, applied_at timestamptz,
+                    UNIQUE (terminal_key, bank_payment_id)
+                );
+                """)
+            c.execute("""
+                INSERT INTO public.nabex_tbank_orders VALUES
+                    (%s, 'test-terminal-a', '41001', 19401, 12501, 10, NULL, 'applied', now()),
+                    (%s, 'test-terminal-b', '41001', 19402, 24999, 20, 'spark', 'applied', now()),
+                    (%s, 'test-terminal-a', '41002', 19401, 12501, 10, NULL, 'pending', NULL)
+                """, (topup, subscription, pending))
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                SELECT ledger_id, '2026-06-04 10:00Z'::timestamptz, sale.tokens, reason,
+                       jsonb_build_object('provider', 'tbank', 'order_id', sale.id,
+                                          'payment_id', sale.bank_payment_id,
+                                          'amount_rub', sale.amount_kopecks / 100.0),
+                       sale.id::text, sale.user_id
+                  FROM (VALUES (%s::uuid, 194001, 'tbank_topup'),
+                               (%s::uuid, 194002, 'tbank_subscription')) fixture(order_id, ledger_id, reason)
+                  JOIN public.nabex_tbank_orders sale ON sale.id = fixture.order_id
+                """, (topup, subscription))
+            c.commit()
+            result = reconcile_tbank_receipts(c, order_ids=["tb-" + topup, subscription])
+            self.assertEqual(result, {
+                "payment_count": 2, "topup_count": 1, "subscription_count": 1,
+                "gross_receipts_rub": Decimal("375.00"),
+            })
+            self.assertEqual(reconcile_tbank_receipts(c, order_ids=[topup])["gross_receipts_rub"],
+                             Decimal("125.01"))
+            with self.assertRaisesRegex(ValueError, "duplicate T-Bank order ID"):
+                reconcile_tbank_receipts(c, order_ids=[topup, "tb-" + topup])
+            with self.assertRaisesRegex(ValueError, "requires an applied order"):
+                reconcile_tbank_receipts(c, order_ids=[pending])
+
+            c.execute("UPDATE public.bot_balance_ledger SET delta_tokens = 11 WHERE id = 194001")
+            c.commit()
+            with self.assertRaisesRegex(ValueError, "token credit evidence disagree"):
+                reconcile_tbank_receipts(c, order_ids=[topup])
+
+            c.execute("UPDATE public.bot_balance_ledger SET delta_tokens = 10 WHERE id = 194001")
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                SELECT 194003, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id
+                  FROM public.bot_balance_ledger WHERE id = 194001
+                """)
+            c.commit()
+            with self.assertRaisesRegex(ValueError, "ambiguous token credits"):
+                reconcile_tbank_receipts(c, order_ids=[topup])
 
     def test_yookassa_attribution_isolated_by_billing_user(self):
         payment_id = "fifo-payment"

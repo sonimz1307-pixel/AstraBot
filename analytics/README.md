@@ -37,6 +37,8 @@ An unambiguous linked Telegram ID with a zero closing balance can be included wh
 
 For YooKassa top-ups, the source connection must also be able to read the monetary refund ledger. Any recorded successful cash refund, including a partial one, leaves the selected token-revenue reconciliation unresolved. Confirming completeness of refunds against YooKassa data is part of the separate cash reconciliation.
 
+`analytics.tbank_receipts.reconcile_tbank_receipts` reads applied T-Bank top-ups and subscriptions for an explicit list of order IDs. Under one read-only source snapshot it matches `nabex_tbank_orders` to the corresponding token credit and converts the original kopeck amount to exact RUB. The internal result provides gross receipts for the selection. Net receipts and model profitability require separately reconciled T-Bank refunds and fees.
+
 Before using the output for booked reporting, verify complete balance history including opening balances, free and promotional credits, token expiry, reversals, chargebacks and cash refunds. Account merges require historical ownership evidence. Reconcile cash refunds separately through the monetary-refund ledger.
 
 ## YooKassa refund handling
