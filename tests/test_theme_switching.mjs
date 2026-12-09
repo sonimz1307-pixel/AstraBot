@@ -43,6 +43,22 @@ try {
   assert.match(await toggle.getAttribute('title'), /dark|тёмн/i);
   const lightThemeSurface = await page.locator('html').evaluate((element) => getComputedStyle(element).getPropertyValue('--bg').trim());
   assert.notEqual(lightThemeSurface, initialThemeSurface, 'Light theme must apply its own design token surface color.');
+  const placeholderDiagnostics = await page.locator('input, textarea').evaluateAll((elements) => elements.slice(0, 10).map((element) => {
+    const rect = element.getBoundingClientRect();
+    return {
+      tag: element.tagName,
+      type: element.getAttribute('type'),
+      id: element.id,
+      className: element.className,
+      placeholder: element.getAttribute('placeholder'),
+      foreground: getComputedStyle(element, '::placeholder').color,
+      opacity: getComputedStyle(element, '::placeholder').opacity,
+      background: getComputedStyle(element).backgroundColor,
+      visible: rect.width > 0 && rect.height > 0,
+      parent: element.parentElement?.className || element.parentElement?.id || '',
+    };
+  }));
+  console.log('Placeholder contrast diagnostics:', JSON.stringify(placeholderDiagnostics));
   const placeholderColors = await page.locator('input, textarea').first().evaluate((element) => ({
     foreground: getComputedStyle(element, '::placeholder').color,
     background: getComputedStyle(element).backgroundColor,
