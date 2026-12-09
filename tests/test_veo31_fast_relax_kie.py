@@ -26,7 +26,9 @@ class Veo31FastRelaxRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, "https://storage.example/video.mp4")
         callback.assert_awaited_once_with("veo-task")
         self.assertEqual(create.await_args.args[2], "/api/v1/jobs/createTask")
-        poll.assert_awaited_once_with(poll.await_args.args[0], "veo-task")
+        self.assertEqual(poll.await_args.args[1], "veo-task")
+        self.assertEqual(poll.await_args.kwargs["model"], "veo3_lite")
+        self.assertEqual(poll.await_args.kwargs["resolution"], "720p")
 
     async def test_resume_polls_existing_task_without_creating_another(self):
         with (
@@ -167,9 +169,11 @@ class Veo31ResolutionAndModelTierTests(unittest.IsolatedAsyncioTestCase):
                 "data": {
                     "state": "success",
                     "resultJson": "{\"resultUrls\":[\"https://cdn.fixture.test/veo-1080.mp4\"]}",
+                    "creditsConsumed": 35,
                 },
             }),
         ])
+        usage_callback = AsyncMock()
         with (
             patch.object(veo, "KIE_API_BASE", "https://api.kie.ai"),
             patch.object(veo, "KIE_API_TOKEN", "offline-fixture-token"),
@@ -180,6 +184,7 @@ class Veo31ResolutionAndModelTierTests(unittest.IsolatedAsyncioTestCase):
                 prompt="Fixture direct 1080p",
                 resolution="1080p",
                 aspect_ratio="9:16",
+                on_provider_usage=usage_callback,
             )
 
         self.assertEqual(result, "https://cdn.fixture.test/veo-1080.mp4")
@@ -190,6 +195,15 @@ class Veo31ResolutionAndModelTierTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(create["json"]["input"]["aspect_ratio"], "9:16")
         self.assertEqual(create["json"]["input"]["model"], "veo3_lite")
         self.assertEqual(session.calls[1]["url"], "https://api.kie.ai/api/v1/jobs/recordInfo")
+        usage_callback.assert_awaited_once_with({
+            "provider": "kie",
+            "provider_task_id": "veo-1080-task",
+            "model": "veo3_lite",
+            "resolution": "1080p",
+            "credits_consumed": 35,
+            "unit": "kie_credit",
+            "source": "kie_jobs_recordInfo",
+        })
 
     def test_model_tier_normalizer_preserves_supported_legacy_setting(self):
         self.assertEqual(veo.normalize_veo31_fast_relax_model("veo3_lite"), "veo3_lite")
