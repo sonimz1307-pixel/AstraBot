@@ -153,8 +153,8 @@ jobs:
           token = "".join(os.environ["KIE_API_TOKEN"].split())
           if not token:
               raise SystemExit("KIE_API_TOKEN is empty.")
-          # Use KIE's temporary Option B endpoint while kie.ai DNS is unavailable.
-          api_base = (os.getenv("KIE_API_BASE") or "https://kieai.erweima.ai").strip().rstrip("/")
+          # Use KIE official API endpoint now that kie.ai DNS service has been restored.
+          api_base = (os.getenv("KIE_API_BASE") or "https://api.kie.ai").strip().rstrip("/")
           api_host = urlparse(api_base).hostname
           if not api_host:
               raise SystemExit("KIE_API_BASE is not a valid HTTPS URL.")
