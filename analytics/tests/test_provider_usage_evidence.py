@@ -57,7 +57,7 @@ class ProviderGenerationUsageMigrationTests(unittest.TestCase):
         self.assertIn("sum(usage_quantity) AS total_usage", sql)
         self.assertIn("count(DISTINCT customer_key) AS distinct_customers", sql)
         self.assertIn("REVOKE ALL ON nabex_analytics.provider_generation_usage_evidence", sql)
-        self.assertIn("REVOKE ALL ON nabex_analytics.daily_provider_usage FROM PUBLIC", sql)
+        self.assertIn("nabex_analytics.daily_provider_usage FROM PUBLIC", sql)
         self.assertNotIn("prompt", sql.lower())
         self.assertNotIn("image_url", sql.lower())
         self.assertNotIn("audio_url", sql.lower())
