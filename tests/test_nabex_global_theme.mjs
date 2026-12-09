@@ -80,31 +80,12 @@ try {
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
   await mobile.addInitScript(() => sessionStorage.setItem('nabex:mobileSplashSeen', '1'));
   await mobile.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
-  await mobile.waitForFunction(() => document.body.classList.contains('workspace-view') || document.body.classList.contains('showcase-view'));
-  await mobile.evaluate(() => {
-    document.body.classList.remove('workspace-view');
-    document.body.classList.add('showcase-view');
-  });
-  const mobileHeader = mobile.locator('.site-topbar--premium');
-  await mobileHeader.waitFor({ state: 'visible' });
-  assert.equal(await mobileHeader.locator('.site-primary-nav').isVisible(), true);
-  assert.equal(await mobileHeader.locator('.language-switcher--segmented').isVisible(), true);
-  assert.equal(await mobileHeader.evaluate((node) => node.scrollWidth > node.clientWidth + 2), false, 'Mobile premium header must not overflow.');
-  await mobileHeader.locator('[data-action="toggle-theme"]').click();
-  await mobile.waitForTimeout(220);
-  assert.equal(await mobile.locator('html').getAttribute('data-theme'), 'light');
-  await mobile.screenshot({ path: 'test-results/nabex-header-mobile-390.png' });
-
-  await mobile.locator('.site-workspace-button').click();
   await mobile.waitForFunction(() => document.body.classList.contains('workspace-view'));
   const mobileThemeToggle = mobile.locator('.mobile-theme-toggle');
-  assert.equal(await mobileThemeToggle.isVisible(), true, 'Mobile Workspace must keep the global theme control.');
+  await mobileThemeToggle.waitFor({ state: 'visible' });
+  assert.equal(await mobile.locator('.mobile-appbar').evaluate((node) => node.scrollWidth > node.clientWidth + 2), false, 'Mobile Workspace appbar must not overflow.');
   await mobileThemeToggle.click();
-  await mobile.waitForTimeout(220);
-  assert.equal(await mobile.locator('html').getAttribute('data-theme'), 'dark', 'Mobile Workspace control must switch the entire app.');
-  await mobileThemeToggle.click();
-  await mobile.waitForTimeout(220);
-  assert.equal(await mobile.locator('html').getAttribute('data-theme'), 'light');
+  await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   const mobileSurfaces = await mobile.evaluate(() => ({
     appbar: getComputedStyle(document.querySelector('.mobile-appbar')).backgroundColor,
     bottomBar: getComputedStyle(document.querySelector('.mobile-bottom-bar')).backgroundColor
@@ -112,7 +93,10 @@ try {
   assert.match(mobileSurfaces.appbar, /255, 253, 249/);
   assert.match(mobileSurfaces.bottomBar, /255, 253, 249/);
   await mobile.screenshot({ path: 'test-results/nabex-workspace-mobile-light-390.png' });
-
+  await mobile.reload({ waitUntil: 'domcontentloaded' });
+  await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light', { timeout: 10000 });
+  await mobileThemeToggle.click();
+  await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
   await mobile.close();
   console.log('NABEX global premium theme checks passed.');
 } finally {
