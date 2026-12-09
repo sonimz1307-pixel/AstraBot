@@ -364,6 +364,10 @@ try {
   assert.equal(await partnerCta.getAttribute('href'), './index.html?studio=partner#workspace', 'Ambassadors CTA must deep-link to the partner workspace.');
   const languageToggle = standalone.locator('[data-language-toggle]');
   await languageToggle.waitFor({ state: 'visible' });
+  assert.equal(await standalone.locator('html').getAttribute('data-language'), 'en', 'Ambassadors page must initially reuse the saved English preference.');
+  await languageToggle.click();
+  await standalone.waitForFunction(() => document.documentElement.dataset.language === 'ru');
+  assert.match(await standalone.locator('.ambassadors-hero h1').innerText(), /Делитесь/);
   await languageToggle.click();
   await standalone.waitForFunction(() => document.documentElement.dataset.language === 'en');
   assert.match(await standalone.locator('.ambassadors-hero h1').innerText(), /Share what/);
