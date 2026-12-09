@@ -644,6 +644,9 @@ test('approved amber-glass header exposes working profile, theme and RU EN contr
   assert.match(header, /data-action="set-language"[^>]*data-language="en"/);
   assert.match(header, /data-action="open-workspace"[^>]*data-studio="video"/);
   assert.match(header, /class="site-topbar__brand" href="#showcaseView"/);
+  assert.match(header, /data-label-ru="Студии" data-label-en="Studios"/);
+  assert.match(header, /data-label-ru="Открыть Workspace" data-label-en="Open Workspace"/);
+  assert.match(app, /document\.querySelectorAll\('\[data-label-ru\]\[data-label-en\]'\)/);
   assert.match(css, /site-topbar--premium::before/);
   assert.match(css, /language-switcher--segmented/);
   assert.match(css, /site-workspace-button/);
