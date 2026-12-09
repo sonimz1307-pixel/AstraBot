@@ -349,7 +349,65 @@ try {
   await standalone.goto(new URL('kling4/index.html', baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 15000 });
   await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
   assert.equal(await standalone.locator('html').getAttribute('data-theme'), 'dark', 'Kling 4.0 must reuse a theme selected in Video Editor v2.');
+
+  // The ambassadors page must share NABEX theme/language preferences and link directly to the partner studio.
+  await standalone.setViewportSize({ width: 1440, height: 1000 });
+  await standalone.goto(new URL('ambassadors.html', baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 15000 });
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'dark' || document.documentElement.dataset.theme === 'light');
+  assert.equal(await standalone.locator('html').getAttribute('data-theme'), 'dark', 'Ambassadors page must reuse the shared dark preference.');
+  assert.equal(await standalone.locator('.ambassadors-hero h1').isVisible(), true);
+  assert.equal(await standalone.locator('.ambassadors-reward-card').isVisible(), true);
+  assert.match(await standalone.locator('.ambassadors-facts').innerText(), /30%/);
+  assert.match(await standalone.locator('.ambassadors-facts').innerText(), /1 000/);
+  assert.match(await standalone.locator('.ambassadors-facts').innerText(), /3/);
+  const partnerCta = standalone.locator('.ambassadors-hero-actions .ambassadors-primary');
+  assert.equal(await partnerCta.getAttribute('href'), './index.html?studio=partner#workspace', 'Ambassadors CTA must deep-link to the partner workspace.');
+  const languageToggle = standalone.locator('[data-language-toggle]');
+  await languageToggle.waitFor({ state: 'visible' });
+  await languageToggle.click();
+  await standalone.waitForFunction(() => document.documentElement.dataset.language === 'en');
+  assert.match(await standalone.locator('.ambassadors-hero h1').innerText(), /Share what/);
+  assert.match(await standalone.locator('.ambassadors-facts').innerText(), /Minimum payout amount/);
+  assert.equal(await standalone.evaluate(() => localStorage.getItem('nabex:interfaceLanguage')), 'en');
+  await standalone.locator('[data-theme-toggle]').click();
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  const ambassadorsLight = await standalone.evaluate(() => ({
+    background: getComputedStyle(document.body).backgroundImage,
+    heading: getComputedStyle(document.querySelector('.ambassadors-hero h1')).color,
+    card: getComputedStyle(document.querySelector('.ambassadors-reward-card')).backgroundImage,
+    toggleVisible: getComputedStyle(document.querySelector('[data-theme-toggle]')).display !== 'none'
+  }));
+  assert.match(ambassadorsLight.background, /252, 250, 246/, 'Ambassadors page must use the shared warm light background.');
+  assert.equal(ambassadorsLight.heading, 'rgb(43, 34, 23)', 'Ambassadors hero heading must remain readable in light mode.');
+  assert.match(ambassadorsLight.card, /255, 254, 250/, 'Ambassadors reward card must use a light surface.');
+  assert.equal(ambassadorsLight.toggleVisible, true);
+  await standalone.screenshot({ path: 'test-results/nabex-ambassadors-light-1440.png', fullPage: true });
+
+  await standalone.setViewportSize({ width: 390, height: 844 });
+  const mobileAmbassadors = await standalone.evaluate(() => ({
+    overflow: document.documentElement.scrollWidth > window.innerWidth + 2,
+    toggleVisible: !!document.querySelector('[data-theme-toggle]') && getComputedStyle(document.querySelector('[data-theme-toggle]')).display !== 'none',
+    heroWidth: document.querySelector('.ambassadors-hero')?.getBoundingClientRect().width || 0,
+    ctaWidth: document.querySelector('.ambassadors-hero-actions .ambassadors-primary')?.getBoundingClientRect().width || 0
+  }));
+  assert.equal(mobileAmbassadors.overflow, false, 'Ambassadors page must not overflow horizontally on mobile.');
+  assert.equal(mobileAmbassadors.toggleVisible, true, 'Ambassadors page theme control must remain visible on mobile.');
+  assert.ok(mobileAmbassadors.heroWidth <= 390, 'Ambassadors hero must fit the mobile viewport.');
+  assert.ok(mobileAmbassadors.ctaWidth <= 390, 'Ambassadors CTA must fit the mobile viewport.');
+  await standalone.screenshot({ path: 'test-results/nabex-ambassadors-mobile-light-390.png', fullPage: true });
+
+  await standalone.setViewportSize({ width: 1440, height: 1000 });
+  await standalone.route('https://nabex.ru/api/**', route => route.fulfill({ status: 401, contentType: 'application/json', body: '{"detail":"Not authenticated"}' }));
+  await standalone.goto(new URL('index.html?studio=partner#workspace', baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 15000 });
+  await standalone.waitForFunction(() => document.body.classList.contains('workspace-view'));
+  const partnerNavItem = standalone.locator('.studio-nav [data-action="switch-studio"][data-studio="partner"]');
+  await partnerNavItem.waitFor({ state: 'visible' });
+  assert.equal(await partnerNavItem.getAttribute('aria-current'), 'page', 'Partner deep link must select the Partners workspace section.');
+  assert.match(await standalone.locator('.workspace-main').innerText(), /Партнёрская программа|Partner program/, 'Partner deep link must open the partner workspace, not a generic studio.');
   await standaloneContext.close();
+
+  // Restore the Russian preference after the standalone-page coverage.
+  try { await page.evaluate(() => localStorage.setItem('nabex:interfaceLanguage', 'ru')); } catch {}
 
   console.log('NABEX global premium theme checks passed.');
 } finally {
