@@ -36,31 +36,52 @@
       <div class="mobile-splash-subtitle">AI Workspace</div>
     </div>
   </div>
-  <header class="site-topbar site-topbar--premium">
-    <div class="site-topbar__brand">
-      <div class="site-mark" aria-hidden="true">N</div>
-      <div class="site-brand-copy">
-        <div class="site-title">NABEX</div>
-        <div class="site-subtitle">AI Creative Workspace</div>
-      </div>
-    </div>
+  <header class="site-topbar site-topbar--premium" aria-label="NABEX">
+    <a class="site-topbar__brand" href="#showcaseView" aria-label="NABEX — главная">
+      <span class="site-mark" aria-hidden="true">A</span>
+      <span class="site-brand-copy">
+        <span class="site-title">NABEX</span>
+        <span class="site-subtitle">AI Creative Workspace</span>
+      </span>
+    </a>
     <nav class="site-primary-nav" aria-label="Основная навигация">
-      <a href="#showcaseStudios">Студии</a>
-      <a href="/ai-video-generator/">AI-видео</a>
-      <a href="/blog/">Блог</a>
-      <a href="/trends">Мастерская трендов</a>
-      <a href="./tariffs.html">Тарифы</a>
+      <a href="#showcaseStudios">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></svg>
+        <span>Студии</span><span class="nav-chevron" aria-hidden="true">⌄</span>
+      </a>
+      <a href="/ai-video-generator/">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="3"/><path d="m16 10 5-3v10l-5-3"/></svg>
+        <span>AI-видео</span>
+      </a>
+      <a href="/blog/">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+        <span>Блог</span>
+      </a>
+      <a href="/trends">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 17 6-6 4 3 8-9"/><path d="M15 5h6v6"/></svg>
+        <span>Мастерская трендов</span>
+      </a>
+      <a href="./tariffs.html">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 5.2 5.7.8-4.1 4 .9 5.7-5-2.7-5 2.7.9-5.7-4.1-4 5.7-.8L12 3Z"/></svg>
+        <span>Тарифы</span>
+      </a>
     </nav>
     <div class="site-topbar__actions">
-      <button class="theme-toggle" type="button" data-action="toggle-theme" aria-label="Переключить тему" title="Переключить тему"><span class="theme-toggle-icon" aria-hidden="true">☾</span><span class="theme-toggle-label">Тёмная</span></button>
-      <label class="language-switcher" aria-label="Interface language">
-        <span aria-hidden="true">◎</span>
-        <select class="global-language-select" aria-label="Язык интерфейса">
-          <option value="ru">RU</option>
-          <option value="en">EN</option>
-        </select>
-      </label>
-      <button class="btn primary" data-action="open-workspace" data-studio="video">Открыть Workspace <span aria-hidden="true">↗</span></button>
+      <button class="theme-toggle site-icon-button" type="button" data-action="toggle-theme" aria-label="Переключить тему" title="Переключить тему">
+        <span class="theme-toggle-icon" aria-hidden="true">☀</span>
+        <span class="theme-toggle-label">Тёмная</span>
+      </button>
+      <div class="language-switcher language-switcher--segmented" role="group" aria-label="Язык интерфейса">
+        <button type="button" class="language-option is-active" data-action="set-language" data-language="ru" aria-pressed="true">RU</button>
+        <button type="button" class="language-option" data-action="set-language" data-language="en" aria-pressed="false">EN</button>
+      </div>
+      <button class="site-icon-button site-profile-button" type="button" data-action="switch-studio" data-studio="profile" aria-label="Профиль" title="Профиль">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/></svg>
+      </button>
+      <button class="btn primary site-workspace-button" type="button" data-action="open-workspace" data-studio="video">
+        <span class="workspace-button-icon" aria-hidden="true">↗</span>
+        <span class="workspace-button-label">Открыть Workspace</span>
+      </button>
     </div>
   </header>
 
