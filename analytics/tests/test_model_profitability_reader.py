@@ -6,6 +6,50 @@ from analytics.model_profitability_reader import read_selected_model_profitabili
 
 
 class ModelProfitabilityReaderTests(unittest.TestCase):
+    def run_with_payment_fees(self, *, allocations=None, history_verified=True, **fee_inputs):
+        fifo = {
+            "policy": "fifo_paid_token_consumption", "full_history_verified": history_verified,
+            "unattributed_tokens": 0,
+            "models": [{"model": "Seedance", "unattributed_tokens": 0,
+                        "attributed_revenue_rub": Decimal("500")}],
+            "allocations": allocations if allocations is not None else [
+                {"payment_id": "tb-order-1", "charge_id": "charge-1", "model": "Seedance"},
+            ],
+        }
+        with patch("analytics.model_profitability_reader.reconcile_token_revenue", return_value=fifo):
+            return read_selected_model_profitability(
+                None, None, generation_entries=[{"charge_ref": "charge-1"}], **fee_inputs,
+            )["models"][0]
+
+    def test_reads_independently_verified_fee_for_exact_fifo_payment_and_charge(self):
+        entry = dict(fee_id="fee-1", payment_id="tb-order-1", charge_ref="charge-1", model="Seedance",
+                     source_ref="verified:fee-record-1", amount_rub="7.23")
+        row = self.run_with_payment_fees(payment_fee_entries=[entry], expected_payment_fee_ids=["fee-1"])
+        self.assertEqual(row["payment_fees_rub"], Decimal("7.23"))
+        self.assertNotIn("model_payment_fee_attribution", row["missing_evidence"])
+        self.assertIsNone(row["contribution_rub"])
+        self.assertIn("verified_reporting_scope", row["missing_evidence"])
+
+    def test_requires_fee_coverage_and_complete_fifo_history(self):
+        row = self.run_with_payment_fees(payment_fee_entries=[])
+        self.assertIsNone(row["payment_fees_rub"])
+        row = self.run_with_payment_fees(payment_fee_entries=[], expected_payment_fee_ids=[])
+        self.assertEqual(row["payment_fees_rub"], Decimal("0.00"))
+        row = self.run_with_payment_fees(payment_fee_entries=[], expected_payment_fee_ids=[], history_verified=False)
+        self.assertIsNone(row["payment_fees_rub"])
+
+    def test_rejects_mismatched_fee_evidence(self):
+        entry = dict(fee_id="fee-1", payment_id="tb-order-1", charge_ref="charge-1", model="Seedance",
+                     source_ref="verified:fee-record-1", amount_rub="7.23")
+        for field in ("payment_id", "charge_ref", "model", "source_ref"):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "Model payment fee"):
+                self.run_with_payment_fees(payment_fee_entries=[dict(entry, **{field: None if field == "source_ref" else "unexpected"})],
+                                          expected_payment_fee_ids=["fee-1"])
+        with self.assertRaisesRegex(ValueError, "does not match the independently verified IDs"):
+            self.run_with_payment_fees(payment_fee_entries=[], expected_payment_fee_ids=["fee-1"])
+        with self.assertRaisesRegex(ValueError, "Duplicate model payment fee ID"):
+            self.run_with_payment_fees(payment_fee_entries=[entry, entry], expected_payment_fee_ids=["fee-1"])
+
     def test_reads_sources_without_certifying_unverified_scope(self):
         billing, staging = object(), object()
         fifo = {

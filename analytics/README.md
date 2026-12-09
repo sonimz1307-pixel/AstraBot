@@ -174,6 +174,8 @@ python -m analytics.calendar_cash_import --manifest other-sources.json --yookass
 
 The calculation returns contribution and margin only when all three sources are supplied and the model has attributable revenue and provider cost, with no missing amounts. A verified empty fee export contributes zero; an unavailable fee source keeps the result incomplete. Shared payment fees must not be allocated to models without source evidence.
 
+The internal `read_selected_model_profitability` reader accepts `payment_fee_entries` with `fee_id`, `payment_id`, `charge_ref`, `model`, `source_ref` and `amount_rub`. Supply `expected_payment_fee_ids` from independent evidence covering the same selection. Each fee needs a matching payment, charge and model in a complete FIFO replay. T-Bank payment IDs use the `tb-<order UUID>` form. A documented empty fee selection requires both empty lists. Verified fees appear as a component of the result, while contribution still requires independent verification of the full reporting scope.
+
 This is a tested calculation module, not yet a production admin API or dashboard integration. Existing aggregate payment and generation views do not prove a payment-to-generation/model relationship, so current aggregate revenue must not be presented as actual model revenue. Until that linkage exists, per-model profitability remains unavailable rather than estimated as fact.
 
 

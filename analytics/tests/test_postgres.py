@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import NAMESPACE_URL, uuid5
 from analytics.financial_reconciliation import reconcile_selected_cash_statement
+from analytics.model_profitability_reader import read_selected_model_profitability
 from analytics.mcp_server import query
 from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
 from analytics.tbank_receipts import reconcile_tbank_receipts
@@ -429,14 +430,23 @@ class PostgresTests(unittest.TestCase):
                     """, (legacy_id, legacy_ref))
                 c.commit()
                 manifest.write_text(json.dumps({"order_ids": [topup], "expected_refund_ids": []}), encoding="utf-8")
-                fifo = reconcile_token_revenue(
-                    c, payment_ids=[legacy_id], replay_full_history=True, tbank_manifest_path=manifest,
-                    generation_entries=[dict(charge_ref="tbank-mixed-charge", charge_reason="seedance25_video",
-                                             status="success", model="Seedance")],
-                )
+                selection = dict(payment_ids=[legacy_id], tbank_manifest_path=manifest, generation_entries=[dict(
+                    charge_ref="tbank-mixed-charge", charge_reason="seedance25_video", status="success", model="Seedance",
+                )])
+                fifo = reconcile_token_revenue(c, replay_full_history=True, **selection)
                 self.assertTrue(fifo["full_history_verified"])
                 self.assertEqual([(row["payment_id"], row["attributed_revenue_rub"]) for row in fifo["allocations"]],
                                  [(legacy_id, Decimal("25.00")), ("tb-" + topup, Decimal("125.01"))])
+                fee = dict(
+                    fee_id="tbank-fee-1", payment_id="tb-" + topup, charge_ref="tbank-mixed-charge",
+                    model="Seedance", source_ref="test-model-fees", amount_rub="5.00",
+                )
+                model = read_selected_model_profitability(
+                    c, c, **selection, expected_payment_fee_ids=["tbank-fee-1"], payment_fee_entries=[fee],
+                )["models"][0]
+                self.assertEqual(model["revenue_rub"], Decimal("150.01"))
+                self.assertEqual(model["payment_fees_rub"], Decimal("5.00"))
+                self.assertIsNone(model["contribution_rub"])
             self.assertEqual(result["receipts"], Decimal("375.00"))
             self.assertEqual(result["cash_refunds"], Decimal("25.01"))
             self.assertEqual(result["payment_fees"], Decimal("5.00"))
