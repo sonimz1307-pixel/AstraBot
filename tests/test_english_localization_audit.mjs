@@ -20,8 +20,11 @@ try {
     return route.abort();
   });
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
-  await page.locator('.language-switcher:visible').first().locator('.ab-select-trigger').click();
-  await page.locator('.language-switcher:visible').first().locator('.ab-select-option[data-value="en"]').click();
+  const languageSwitcher = page.locator('.language-switcher--segmented:visible').first();
+  const englishLanguageButton = languageSwitcher.locator('[data-action="set-language"][data-language="en"]');
+  await englishLanguageButton.waitFor({ state: 'visible' });
+  await englishLanguageButton.click();
+  await page.waitForFunction(() => document.querySelector('.language-switcher--segmented [data-language="en"]')?.getAttribute('aria-pressed') === 'true');
   await page.waitForFunction(() => document.documentElement.lang === 'en'
     && localStorage.getItem('nabex:interfaceLanguage') === 'en');
   await page.reload({ waitUntil: 'domcontentloaded' });
