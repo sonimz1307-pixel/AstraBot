@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
@@ -263,6 +264,96 @@ try {
   assert.equal(mobileTerms.toggleVisible, true, 'Terms theme control must remain visible on mobile.');
   assert.ok(mobileTerms.cardWidth <= 390, 'Terms document card must fit the mobile viewport.');
   await standalone.screenshot({ path: 'test-results/nabex-terms-mobile-light-390.png' });
+  await standaloneContext.close();
+
+
+  // Kling 4.0 and Video Editor v2 are separate applications but share the same saved NABEX theme.
+  const klingCss = await readFile(new URL('../web_workspace_frontend/kling4/style.css', import.meta.url), 'utf8');
+  const editorCss = await readFile(new URL('../web_workspace_frontend/video_editor_v2/styles.css', import.meta.url), 'utf8');
+  const sharedThemeScript = await readFile(new URL('../web_workspace_frontend/theme-preferences.js', import.meta.url), 'utf8');
+  await standalone.setViewportSize({ width: 1440, height: 1000 });
+
+  await standalone.route('**/api/kling4/ui/style.css*', route => route.fulfill({ status: 200, contentType: 'text/css', body: klingCss }));
+  await standalone.route('**/api/kling4/ui/app.js*', route => route.fulfill({ status: 200, contentType: 'application/javascript', body: 'window.__kling4PreviewStub = true;' }));
+  await standalone.route('**/api/kling4/ui/theme-preferences.js*', route => route.fulfill({ status: 200, contentType: 'application/javascript', body: sharedThemeScript }));
+  await standalone.goto(new URL('kling4/index.html', baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 15000 });
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  const klingToggle = standalone.locator('[data-theme-toggle]');
+  await klingToggle.waitFor({ state: 'visible' });
+  const klingLight = await standalone.evaluate(() => ({
+    text: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),
+    background: getComputedStyle(document.body).backgroundImage,
+    card: getComputedStyle(document.querySelector('.card')).backgroundImage,
+    field: getComputedStyle(document.querySelector('#prompt')).backgroundColor,
+    toggle: getComputedStyle(document.querySelector('[data-theme-toggle]')).display
+  }));
+  assert.equal(klingLight.text, '#2b2217', 'Kling 4.0 must use the shared NABEX graphite text in light mode.');
+  assert.match(klingLight.background, /239, 152, 39/, 'Kling 4.0 must use the shared warm light canvas.');
+  assert.match(klingLight.card, /255, 255, 255/, 'Kling 4.0 parameter cards must use light surfaces.');
+  assert.equal(klingLight.field, 'rgb(255, 254, 250)', 'Kling 4.0 form fields must remain readable in light mode.');
+  assert.notEqual(klingLight.toggle, 'none');
+  await standalone.screenshot({ path: 'test-results/nabex-kling4-light-1440.png', fullPage: true });
+  await klingToggle.click();
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  assert.equal(await standalone.evaluate(() => localStorage.getItem('nabex:interfaceTheme')), 'dark', 'Kling 4.0 must persist the shared dark preference.');
+  await klingToggle.click();
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+
+  await standalone.setViewportSize({ width: 390, height: 844 });
+  const mobileKling = await standalone.evaluate(() => ({
+    overflow: document.documentElement.scrollWidth > window.innerWidth + 2,
+    toggleVisible: !!document.querySelector('[data-theme-toggle]') && getComputedStyle(document.querySelector('[data-theme-toggle]')).display !== 'none',
+    cardWidth: document.querySelector('.card')?.getBoundingClientRect().width || 0
+  }));
+  assert.equal(mobileKling.overflow, false, 'Kling 4.0 must not overflow horizontally on mobile.');
+  assert.equal(mobileKling.toggleVisible, true, 'Kling 4.0 theme control must remain visible on mobile.');
+  assert.ok(mobileKling.cardWidth <= 390, 'Kling 4.0 cards must fit the mobile viewport.');
+  await standalone.screenshot({ path: 'test-results/nabex-kling4-mobile-light-390.png', fullPage: true });
+
+  await standalone.route('**/workspace/video-editor-v2/styles.css*', route => route.fulfill({ status: 200, contentType: 'text/css', body: editorCss }));
+  await standalone.route('**/workspace/video-editor-v2/app.js*', route => route.fulfill({ status: 200, contentType: 'application/javascript', body: 'window.__videoEditorPreviewStub = true;' }));
+  await standalone.route('**/workspace/video-editor-v2/theme-preferences.js*', route => route.fulfill({ status: 200, contentType: 'application/javascript', body: sharedThemeScript }));
+  await standalone.setViewportSize({ width: 1440, height: 1000 });
+  await standalone.goto(new URL('video_editor_v2/index.html', baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 15000 });
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  const editorToggle = standalone.locator('[data-theme-toggle]');
+  await editorToggle.waitFor({ state: 'visible' });
+  const editorLight = await standalone.evaluate(() => ({
+    text: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),
+    panel: getComputedStyle(document.querySelector('.panel')).backgroundColor,
+    timeline: getComputedStyle(document.querySelector('.timeline-stage-wrap')).backgroundImage,
+    trackTitle: getComputedStyle(document.querySelector('.track-title')).color,
+    toggle: getComputedStyle(document.querySelector('[data-theme-toggle]')).display
+  }));
+  assert.equal(editorLight.text, '#2b2217', 'Video Editor v2 must use the shared NABEX graphite text in light mode.');
+  assert.match(editorLight.panel, /255, 253, 249/, 'Video Editor v2 panels must use the shared light surface.');
+  assert.match(editorLight.timeline, /255, 254, 250/, 'Video Editor v2 timeline must use a light editing surface.');
+  assert.equal(editorLight.trackTitle, 'rgb(81, 67, 50)', 'Video Editor v2 track labels must remain readable in light mode.');
+  assert.notEqual(editorLight.toggle, 'none');
+  await standalone.screenshot({ path: 'test-results/nabex-video-editor-v2-light-1440.png', fullPage: true });
+  await editorToggle.click();
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  assert.equal(await standalone.evaluate(() => localStorage.getItem('nabex:interfaceTheme')), 'dark', 'Video Editor v2 must persist the shared dark preference.');
+  await editorToggle.click();
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+
+  await standalone.setViewportSize({ width: 390, height: 844 });
+  const mobileEditor = await standalone.evaluate(() => ({
+    overflow: document.documentElement.scrollWidth > window.innerWidth + 2,
+    toggleVisible: !!document.querySelector('[data-theme-toggle]') && getComputedStyle(document.querySelector('[data-theme-toggle]')).display !== 'none',
+    panelWidth: document.querySelector('.panel')?.getBoundingClientRect().width || 0
+  }));
+  assert.equal(mobileEditor.overflow, false, 'Video Editor v2 must not overflow horizontally on mobile.');
+  assert.equal(mobileEditor.toggleVisible, true, 'Video Editor v2 theme control must remain visible on mobile.');
+  assert.ok(mobileEditor.panelWidth <= 390, 'Video Editor v2 panels must fit the mobile viewport.');
+  await standalone.screenshot({ path: 'test-results/nabex-video-editor-v2-mobile-light-390.png', fullPage: true });
+
+  // A preference changed in one standalone app is read by the other on its next visit.
+  await editorToggle.click();
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  await standalone.goto(new URL('kling4/index.html', baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 15000 });
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  assert.equal(await standalone.locator('html').getAttribute('data-theme'), 'dark', 'Kling 4.0 must reuse a theme selected in Video Editor v2.');
   await standaloneContext.close();
 
   console.log('NABEX global premium theme checks passed.');
