@@ -1545,6 +1545,74 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(source_time, datetime(2026, 1, 1, 10, tzinfo=timezone.utc))
         self.assertEqual(privileges, (True, False, False))
 
+    def test_veo_usage_pipeline_works_with_execute_only_ingest_role(self):
+        import json
+        from analytics.provider_evidence_pipeline import (
+            ingest_veo31_fast_relax_provider_usage_evidence,
+        )
+
+        suffix = self._testMethodName
+        task_id = f"veo-task-{suffix}"
+        charge_tag = f"veo-charge-{suffix}"
+        charge_uuid = str(uuid5(NAMESPACE_URL, suffix))
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id)
+                VALUES (9002, '2026-01-02T10:00:00Z', -4,
+                        'veo31_fast_relax_video', %s, %s)
+            """, (json.dumps({
+                "ref_tag": charge_tag,
+                "origin": "workspace_video",
+                "provider": "veo",
+                "model": "Veo 3.1 Fast Relax",
+                "resolution": "1080p",
+            }), charge_uuid))
+
+        ledger_conn = self.connect()
+        ledger_conn.execute("SET ROLE analytics_ledger_reader")
+        ledger_conn.commit()
+        analytics_conn = self.connect()
+        analytics_conn.execute("SET ROLE analytics_evidence_ingest")
+        analytics_conn.commit()
+        try:
+            result = ingest_veo31_fast_relax_provider_usage_evidence(
+                analytics_conn,
+                ledger_conn,
+                charge_ref_id=charge_tag,
+                internal_job_id=f"job-{suffix}",
+                provider_task_id=task_id,
+                model="veo3_lite",
+                credits_consumed=35,
+                resolution="1080p",
+                observed_at="2026-01-02T10:05:00Z",
+            )
+            self.assertTrue(result["inserted"])
+            self.assertTrue(result["usage_inserted"])
+        finally:
+            ledger_conn.close()
+            analytics_conn.close()
+
+        with self.connect() as c:
+            usage_count, usage = c.execute("""
+                SELECT count(*), max(usage_quantity)
+                  FROM nabex_analytics.provider_generation_usage_evidence
+                 WHERE provider = 'kie' AND provider_task_id = %s
+            """, (task_id,)).fetchone()
+            privileges = c.execute("""
+                SELECT
+                    has_table_privilege('analytics_evidence_ingest',
+                        'nabex_analytics.provider_generation_usage_evidence', 'SELECT'),
+                    has_table_privilege('analytics_evidence_ingest',
+                        'nabex_analytics.provider_generation_usage_evidence', 'INSERT'),
+                    has_function_privilege('analytics_evidence_ingest',
+                        'nabex_analytics.persist_provider_generation_usage_evidence(text,text,text,numeric,text,text,timestamptz,text)',
+                        'EXECUTE')
+            """).fetchone()
+        self.assertEqual((usage_count, usage), (1, Decimal("35.000000")))
+        self.assertEqual(privileges, (False, False, True))
+
+
     def test_provider_evidence_store_rejects_unmatched_ledger_row(self):
         from analytics.provider_evidence_store import persist_generation_evidence
         suffix = self._testMethodName
