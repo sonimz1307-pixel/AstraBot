@@ -398,6 +398,23 @@ try {
   assert.equal(mobileAmbassadors.toggleVisible, true, 'Ambassadors page theme control must remain visible on mobile.');
   assert.ok(mobileAmbassadors.heroWidth <= 390, 'Ambassadors hero must fit the mobile viewport.');
   assert.ok(mobileAmbassadors.ctaWidth <= 390, 'Ambassadors CTA must fit the mobile viewport.');
+  const rewardLabel = standalone.locator('.reward-value-terms');
+  const rewardLabelMetrics = await rewardLabel.evaluate(node => ({
+    clientWidth: node.clientWidth,
+    scrollWidth: node.scrollWidth,
+    text: node.innerText
+  }));
+  assert.ok(rewardLabelMetrics.scrollWidth <= rewardLabelMetrics.clientWidth + 1, 'The partner reward label must fit on mobile.');
+  const stepCards = standalone.locator('.step-card');
+  assert.equal(await stepCards.count(), 3, 'All three partner onboarding steps must be present.');
+  assert.deepEqual(
+    (await stepCards.locator('h3').allTextContents()).map(value => value.trim()),
+    ['Sign in to NABEX', 'Share your link', 'Track your results'],
+    'All onboarding step headings must remain visible in English.'
+  );
+  for (let index = 0; index < 3; index += 1) {
+    assert.equal(await stepCards.nth(index).isVisible(), true, 'Every onboarding card must remain visible on mobile.');
+  }
   await standalone.screenshot({ path: 'test-results/nabex-ambassadors-mobile-light-390.png', fullPage: true });
 
   await standalone.setViewportSize({ width: 1440, height: 1000 });
