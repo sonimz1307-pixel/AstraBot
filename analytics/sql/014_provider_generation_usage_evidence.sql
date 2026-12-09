@@ -169,7 +169,98 @@ SELECT (source_recorded_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
  GROUP BY 1, 2, 3, 4, 5;
 
 COMMENT ON VIEW nabex_analytics.daily_provider_usage IS
-    'Aggregate provider-reported usage units by Moscow day/provider/model/unit/resolution; no task identifiers or prompts.';
+    'Aggregate provider-reported usage units by Moscow day/provider/model/unit/resolution; no task identifiers or media payloads.';
+
+-- Extend the persistent query budget and MCP view grant for this new
+-- aggregate. Existing readers still cannot query the usage journal directly.
+ALTER TABLE nabex_analytics.query_access_budget
+    DROP CONSTRAINT IF EXISTS query_access_budget_metric_check;
+ALTER TABLE nabex_analytics.query_access_budget
+    ADD CONSTRAINT query_access_budget_metric_check CHECK (metric IN (
+        'clients', 'payments', 'free_usage', 'payment_reconciliation',
+        'token_refunds', 'provider_estimates', 'paid_generations',
+        'provider_evidence', 'provider_usage', 'cash_refunds', 'revenue'
+    ));
+
+CREATE OR REPLACE FUNCTION nabex_analytics.consume_query_budget(
+    p_subject_fingerprint bytea,
+    p_metric text,
+    p_start_date date DEFAULT NULL,
+    p_end_date date DEFAULT NULL
+) RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, nabex_analytics
+AS $
+DECLARE
+    v_now timestamptz := clock_timestamp();
+    v_recent_count integer;
+BEGIN
+    IF p_subject_fingerprint IS NULL OR octet_length(p_subject_fingerprint) <> 32
+       OR p_metric IS NULL OR p_metric NOT IN (
+           'clients', 'payments', 'free_usage', 'payment_reconciliation',
+           'token_refunds', 'provider_estimates', 'paid_generations',
+           'provider_evidence', 'provider_usage', 'cash_refunds', 'revenue'
+       )
+       OR (p_metric = 'clients' AND (p_start_date IS NOT NULL OR p_end_date IS NOT NULL))
+       OR (p_metric <> 'clients' AND (
+           p_start_date IS NULL OR p_end_date IS NULL
+           OR p_end_date <= p_start_date
+           OR p_end_date - p_start_date > 366
+       )) THEN
+        RAISE EXCEPTION 'invalid analytics query budget request';
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(
+        hashtextextended(encode(p_subject_fingerprint, 'hex'), 0)
+    );
+
+    DELETE FROM nabex_analytics.query_access_budget
+     WHERE requested_at < v_now - interval '30 days';
+
+    SELECT count(*) INTO v_recent_count
+      FROM nabex_analytics.query_access_budget
+     WHERE subject_fingerprint = p_subject_fingerprint
+       AND requested_at >= v_now - interval '24 hours';
+    IF v_recent_count >= 20 THEN
+        RETURN false;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+          FROM nabex_analytics.query_access_budget q
+         WHERE q.subject_fingerprint = p_subject_fingerprint
+           AND q.requested_at >= v_now - interval '24 hours'
+           AND (
+               (p_metric = 'clients' AND q.metric = 'clients')
+               OR (p_metric <> 'clients'
+                   AND q.start_date IS NOT NULL
+                   AND q.end_date IS NOT NULL
+                   AND daterange(q.start_date, q.end_date, '[)')
+                       && daterange(p_start_date, p_end_date, '[)'))
+           )
+    ) THEN
+        RETURN false;
+    END IF;
+
+    INSERT INTO nabex_analytics.query_access_budget
+        (subject_fingerprint, metric, start_date, end_date, requested_at)
+    VALUES
+        (p_subject_fingerprint, p_metric, p_start_date, p_end_date, v_now);
+    RETURN true;
+END;
+$;
+
+REVOKE ALL ON FUNCTION nabex_analytics.consume_query_budget(bytea, text, date, date)
+    FROM PUBLIC;
+
+DO $provider_usage_grants$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nabex_analytics_mcp') THEN
+        GRANT SELECT ON nabex_analytics.daily_provider_usage TO nabex_analytics_mcp;
+    END IF;
+END;
+$provider_usage_grants$;
 
 REVOKE ALL ON nabex_analytics.provider_generation_usage_evidence,
               nabex_analytics.daily_provider_usage FROM PUBLIC;
