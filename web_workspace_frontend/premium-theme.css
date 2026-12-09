@@ -1,0 +1,546 @@
+/* NABEX global light theme.
+   The same data-theme attribute drives the landing page and the full workspace. */
+html[data-theme="light"] {
+  color-scheme: light;
+  --theme-ink-rgb: 43, 34, 23;
+  --bg: #f7f4ee;
+  --bg-2: #eee8dd;
+  --panel: rgba(255, 253, 249, 0.96);
+  --panel-2: rgba(255, 255, 255, 0.72);
+  --panel-3: rgba(247, 242, 233, 0.92);
+  --stroke: rgba(72, 53, 31, 0.13);
+  --stroke-strong: rgba(190, 119, 33, 0.38);
+  --text: #2b2217;
+  --muted: #766b5d;
+  --primary: #ef9827;
+  --primary-2: #ffbd55;
+  --success: #18764b;
+  --danger: #bd3f49;
+  --warning: #9a650f;
+  --shadow: 0 18px 56px rgba(65, 45, 22, 0.11);
+  --line: rgba(72, 53, 31, 0.14);
+}
+
+html[data-theme="light"] body,
+html[data-theme="light"] body.showcase-view,
+html[data-theme="light"] body.workspace-view {
+  color: var(--text) !important;
+  background:
+    radial-gradient(circle at 0% 0%, rgba(255, 180, 75, 0.14), transparent 28%),
+    radial-gradient(circle at 100% 0%, rgba(232, 174, 89, 0.10), transparent 24%),
+    linear-gradient(180deg, #fcfaf6 0%, #f6f1e8 52%, #efe8dc 100%) !important;
+}
+
+html[data-theme="light"] body::before {
+  background:
+    linear-gradient(rgba(73, 52, 27, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(73, 52, 27, 0.025) 1px, transparent 1px) !important;
+}
+
+html[data-theme="light"] .site-main,
+html[data-theme="light"] #workspaceSection,
+html[data-theme="light"] .shell,
+html[data-theme="light"] .stage,
+html[data-theme="light"] .workspace-body {
+  color: var(--text);
+  background: transparent;
+}
+
+html[data-theme="light"] .panel,
+html[data-theme="light"] .sidebar.panel,
+html[data-theme="light"] .inspector.panel,
+html[data-theme="light"] .workspace-shell.panel {
+  color: var(--text) !important;
+  background: rgba(255, 253, 249, 0.88) !important;
+  border-color: var(--stroke) !important;
+  box-shadow: var(--shadow) !important;
+}
+
+html[data-theme="light"] .soft-panel,
+html[data-theme="light"] .workspace-main,
+html[data-theme="light"] .workspace-side,
+html[data-theme="light"] .inspector-card,
+html[data-theme="light"] .preview-card,
+html[data-theme="light"] .planner-card,
+html[data-theme="light"] .asset-card,
+html[data-theme="light"] .result-card,
+html[data-theme="light"] .history-card,
+html[data-theme="light"] .library-card,
+html[data-theme="light"] .billing-card,
+html[data-theme="light"] .profile-card,
+html[data-theme="light"] .voice-editor-card,
+html[data-theme="light"] .voice-result-card,
+html[data-theme="light"] .video-editor-block,
+html[data-theme="light"] .video-editor-card,
+html[data-theme="light"] .video-editor-subcard,
+html[data-theme="light"] .history-preview-panel,
+html[data-theme="light"] .history-library-panel,
+html[data-theme="light"] .music-panel,
+html[data-theme="light"] .music-live-card,
+html[data-theme="light"] .music-live-status,
+html[data-theme="light"] .music-mini-card,
+html[data-theme="light"] .music-empty-card,
+html[data-theme="light"] .music-status-strip,
+html[data-theme="light"] .music-history-item,
+html[data-theme="light"] .music-track-card,
+html[data-theme="light"] .music-editor-card--stage,
+html[data-theme="light"] .music-advanced-card,
+html[data-theme="light"] .music-tool-card,
+html[data-theme="light"] .music-tool-selected-card,
+html[data-theme="light"] .music-tool-step-card,
+html[data-theme="light"] .voice-card-btn,
+html[data-theme="light"] .voice-range-row,
+html[data-theme="light"] .voice-history-empty {
+  color: var(--text) !important;
+  background: linear-gradient(180deg, #fffefa 0%, #f8f3ea 100%) !important;
+  border-color: var(--stroke) !important;
+  box-shadow: 0 10px 28px rgba(66, 45, 20, 0.055);
+}
+
+html[data-theme="light"] .showcase-hero,
+html[data-theme="light"] .spotlight-banner,
+html[data-theme="light"] .showcase-final-cta,
+html[data-theme="light"] .workspace-portal-head,
+html[data-theme="light"] .site-footer-panel {
+  color: var(--text) !important;
+  background:
+    radial-gradient(circle at 92% 8%, rgba(255, 180, 75, 0.18), transparent 32%),
+    linear-gradient(145deg, #fffefa 0%, #f5eee2 100%) !important;
+  border-color: rgba(126, 87, 42, 0.14) !important;
+  box-shadow: var(--shadow) !important;
+}
+
+html[data-theme="light"] .showcase-hero__copy,
+html[data-theme="light"] .metric-card,
+html[data-theme="light"] .value-card,
+html[data-theme="light"] .site-builder-hero-card {
+  color: var(--text) !important;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.94), rgba(246, 239, 227, 0.92)) !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] .showcase-hero h1,
+html[data-theme="light"] .showcase-hero h2,
+html[data-theme="light"] .showcase-hero__copy h1,
+html[data-theme="light"] .showcase-block h2,
+html[data-theme="light"] .showcase-block h3,
+html[data-theme="light"] .workspace-portal-head h2,
+html[data-theme="light"] .site-footer-panel h2,
+html[data-theme="light"] .site-footer-panel h3,
+html[data-theme="light"] .site-footer-panel strong,
+html[data-theme="light"] .brand-title,
+html[data-theme="light"] .brand-subtitle,
+html[data-theme="light"] .topbar h1,
+html[data-theme="light"] .inspector h2,
+html[data-theme="light"] .section-title {
+  color: var(--text) !important;
+}
+
+html[data-theme="light"] .showcase-hero__lead,
+html[data-theme="light"] .showcase-hero__copy p,
+html[data-theme="light"] .showcase-block p,
+html[data-theme="light"] .workspace-portal-head p,
+html[data-theme="light"] .site-footer-panel__intro,
+html[data-theme="light"] .site-footer-link span,
+html[data-theme="light"] .site-footer-social-link__label,
+html[data-theme="light"] .topbar p,
+html[data-theme="light"] .brand-subtitle,
+html[data-theme="light"] .muted,
+html[data-theme="light"] .helper,
+html[data-theme="light"] .help-text,
+html[data-theme="light"] .empty-copy,
+html[data-theme="light"] .meta-copy,
+html[data-theme="light"] .label,
+html[data-theme="light"] .field label,
+html[data-theme="light"] .field-head,
+html[data-theme="light"] .workspace-prompt-counter {
+  color: var(--muted) !important;
+}
+
+html[data-theme="light"] .showcase-kicker,
+html[data-theme="light"] .section-kicker {
+  color: #8d510e !important;
+  background: rgba(255, 174, 62, 0.13) !important;
+  border-color: rgba(184, 116, 35, 0.22) !important;
+}
+
+html[data-theme="light"] .site-footer-link,
+html[data-theme="light"] .run-item,
+html[data-theme="light"] .prompt-item,
+html[data-theme="light"] .history-item,
+html[data-theme="light"] .plan-item,
+html[data-theme="light"] .toggle-row,
+html[data-theme="light"] .toggle-panel,
+html[data-theme="light"] .table-row,
+html[data-theme="light"] .metric,
+html[data-theme="light"] .kbd,
+html[data-theme="light"] .balance-block,
+html[data-theme="light"] .chat-file-pill,
+html[data-theme="light"] .chat-file-card,
+html[data-theme="light"] .chat-file-thumb,
+html[data-theme="light"] .music-segmented,
+html[data-theme="light"] .music-slider-row,
+html[data-theme="light"] .music-upload-box,
+html[data-theme="light"] .music-generated-lyrics-card,
+html[data-theme="light"] .music-lyrics-snippet,
+html[data-theme="light"] .music-advanced-card--center,
+html[data-theme="light"] .music-history-compact,
+html[data-theme="light"] .music-ai-pill,
+html[data-theme="light"] .music-tab,
+html[data-theme="light"] .music-tool-step-card {
+  color: var(--text) !important;
+  background-color: rgba(255, 255, 255, 0.72) !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] .nav-item {
+  color: var(--text) !important;
+  background: rgba(74, 53, 28, 0.035) !important;
+  border-color: transparent !important;
+}
+
+html[data-theme="light"] .nav-item.active,
+html[data-theme="light"] .voice-card-btn.active,
+html[data-theme="light"] .music-history-compact.active,
+html[data-theme="light"] .music-ai-pill.active,
+html[data-theme="light"] .music-tab.active,
+html[data-theme="light"] .music-segment.active {
+  color: #55320e !important;
+  background: linear-gradient(135deg, rgba(255, 183, 83, 0.23), rgba(255, 222, 169, 0.28)) !important;
+  border-color: rgba(190, 119, 33, 0.30) !important;
+  box-shadow: inset 0 0 0 1px rgba(190, 119, 33, 0.06);
+}
+
+html[data-theme="light"] input,
+html[data-theme="light"] select,
+html[data-theme="light"] textarea,
+html[data-theme="light"] .workspace-prompt-textarea {
+  color: var(--text) !important;
+  background: #fffefa !important;
+  border-color: rgba(87, 65, 38, 0.18) !important;
+  box-shadow: inset 0 1px 2px rgba(62, 43, 20, 0.035);
+}
+
+html[data-theme="light"] input::placeholder,
+html[data-theme="light"] textarea::placeholder {
+  color: #9a8d7c !important;
+}
+
+html[data-theme="light"] input:focus,
+html[data-theme="light"] select:focus,
+html[data-theme="light"] textarea:focus {
+  border-color: rgba(210, 137, 45, 0.58) !important;
+  box-shadow: 0 0 0 3px rgba(238, 152, 39, 0.12) !important;
+}
+
+html[data-theme="light"] select option,
+html[data-theme="light"] select optgroup,
+html[data-theme="light"] body.workspace-view .inspector select,
+html[data-theme="light"] body.workspace-view .inspector select:focus,
+html[data-theme="light"] body.workspace-view .inspector select:active {
+  color: var(--text) !important;
+  background: #fffefa !important;
+  border-color: var(--stroke) !important;
+  box-shadow: none !important;
+}
+
+html[data-theme="light"] .btn,
+html[data-theme="light"] .btn.ghost,
+html[data-theme="light"] .btn.outline,
+html[data-theme="light"] .chip,
+html[data-theme="light"] .meta-pill,
+html[data-theme="light"] .status-pill {
+  color: var(--text) !important;
+  background: rgba(255, 255, 255, 0.76) !important;
+  border: 1px solid var(--stroke) !important;
+}
+
+html[data-theme="light"] .btn.primary,
+html[data-theme="light"] .site-workspace-button,
+html[data-theme="light"] .workspace-theme-toggle.is-accent {
+  color: #2b1b0a !important;
+  background: linear-gradient(135deg, #ffc36d, #f49a2a) !important;
+  border-color: rgba(190, 119, 33, 0.24) !important;
+  box-shadow: 0 10px 26px rgba(204, 127, 34, 0.18) !important;
+}
+
+html[data-theme="light"] .btn.secondary {
+  color: #173a43 !important;
+}
+
+html[data-theme="light"] .chat-topbar,
+html[data-theme="light"] .chat-composer,
+html[data-theme="light"] .chat-shell,
+html[data-theme="light"] .chat-bubble.assistant,
+html[data-theme="light"] .chat-file-card,
+html[data-theme="light"] .chat-file-thumb {
+  color: var(--text) !important;
+  background: #fffefa !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] .chat-bubble.user {
+  color: #53320f !important;
+  background: linear-gradient(135deg, rgba(255, 189, 101, 0.32), rgba(255, 227, 184, 0.48)) !important;
+  border-color: rgba(190, 119, 33, 0.18) !important;
+}
+
+html[data-theme="light"] .chat-bubble.system {
+  color: #15566b !important;
+  background: rgba(53, 174, 209, 0.10) !important;
+  border-color: rgba(53, 174, 209, 0.18) !important;
+}
+
+html[data-theme="light"] .chat-composer {
+  border-top-color: var(--stroke) !important;
+  box-shadow: 0 -12px 30px rgba(66, 45, 20, 0.045);
+}
+
+html[data-theme="light"] .placeholder-stage,
+html[data-theme="light"] .video-editor-empty,
+html[data-theme="light"] .video-editor-empty-list,
+html[data-theme="light"] .voice-result-empty,
+html[data-theme="light"] .voice-history-empty {
+  color: var(--muted) !important;
+  background: linear-gradient(145deg, #fffefa, #f6f0e6) !important;
+  border-color: rgba(91, 67, 38, 0.20) !important;
+}
+
+html[data-theme="light"] .video-editor-block {
+  background: linear-gradient(145deg, #fffefa, #f3ece0) !important;
+}
+
+html[data-theme="light"] .video-editor-empty strong,
+html[data-theme="light"] .auth-copy,
+html[data-theme="light"] .auth-modal-subtitle,
+html[data-theme="light"] .auth-switch-row {
+  color: var(--text) !important;
+}
+
+html[data-theme="light"] .auth-modal-backdrop {
+  background: rgba(43, 34, 23, 0.38) !important;
+}
+
+html[data-theme="light"] .auth-modal-card {
+  color: var(--text) !important;
+  background: linear-gradient(145deg, #fffefa, #f3ece0) !important;
+  border-color: var(--stroke) !important;
+  box-shadow: 0 28px 80px rgba(57, 39, 18, 0.20) !important;
+}
+
+html[data-theme="light"] .auth-social-btn {
+  color: var(--text) !important;
+  background: #fffefa !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] .auth-modal-close {
+  color: var(--text) !important;
+  background: rgba(80, 57, 29, 0.06) !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] .auth-divider span {
+  color: var(--muted) !important;
+  background: #fffefa !important;
+}
+
+html[data-theme="light"] .toast {
+  color: var(--text) !important;
+  background: rgba(255, 253, 249, 0.98) !important;
+  border-color: var(--stroke) !important;
+  box-shadow: var(--shadow) !important;
+}
+
+/* Workspace chrome, including mobile navigation and the mobile bottom bar. */
+html[data-theme="light"] body.workspace-view .mobile-appbar,
+html[data-theme="light"] body.workspace-view .mobile-bottom-bar,
+html[data-theme="light"] body.workspace-view .mobile-nav-drawer,
+html[data-theme="light"] body.workspace-view .inspector {
+  color: var(--text) !important;
+  background: rgba(255, 253, 249, 0.97) !important;
+  border-color: var(--stroke) !important;
+  box-shadow: 0 18px 48px rgba(62, 43, 20, 0.12) !important;
+}
+
+html[data-theme="light"] body.workspace-view .mobile-appbar__title strong,
+html[data-theme="light"] body.workspace-view .mobile-drawer-head strong,
+html[data-theme="light"] body.workspace-view .mobile-studio-item strong,
+html[data-theme="light"] body.workspace-view .inspector-head h2 {
+  color: var(--text) !important;
+}
+
+html[data-theme="light"] body.workspace-view .mobile-appbar__title span,
+html[data-theme="light"] body.workspace-view .mobile-drawer-head span,
+html[data-theme="light"] body.workspace-view .mobile-studio-item small {
+  color: var(--muted) !important;
+}
+
+html[data-theme="light"] body.workspace-view .mobile-icon-btn,
+html[data-theme="light"] body.workspace-view .mobile-sheet-close {
+  color: var(--text) !important;
+  background: #fffefa !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] body.workspace-view .mobile-studio-item {
+  color: var(--text) !important;
+  background: rgba(73, 52, 27, 0.035) !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] body.workspace-view .mobile-studio-item.active,
+html[data-theme="light"] body.workspace-view .mobile-bottom-item.active {
+  color: #55320e !important;
+  background: linear-gradient(135deg, #ffdda9, #ffc36d) !important;
+}
+
+html[data-theme="light"] body.workspace-view .mobile-bottom-item {
+  color: #655746 !important;
+}
+
+html[data-theme="light"] body.workspace-view .mobile-balance-pill {
+  color: #56340f !important;
+  background: #ffedcf !important;
+  border-color: rgba(190, 119, 33, 0.24) !important;
+}
+
+html[data-theme="light"] body.workspace-view .workspace-prompt-card {
+  color: var(--text) !important;
+  background: #fffefa !important;
+  border-color: var(--stroke) !important;
+  box-shadow: 0 12px 28px rgba(62, 43, 20, 0.07) !important;
+}
+
+html[data-theme="light"] body.workspace-view .workspace-prompt-head .label,
+html[data-theme="light"] body.workspace-view .workspace-prompt-counter,
+html[data-theme="light"] body.workspace-view .empty-copy {
+  color: var(--muted) !important;
+}
+
+html[data-theme="light"] body.workspace-view .workspace-prompt-textarea {
+  color: var(--text) !important;
+  background: #fffefa !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] body.workspace-view .chat-shell {
+  background: rgba(255, 253, 249, 0.90) !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] body.workspace-view .chat-composer {
+  background: rgba(255, 253, 249, 0.98) !important;
+}
+
+html[data-theme="light"] body.workspace-view .inspector-head {
+  border-bottom-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] body.workspace-view .inspector-head::before {
+  background: rgba(73, 52, 27, 0.18) !important;
+}
+
+html[data-theme="light"] body.workspace-view .shell:has(.studio-nav .nav-item:nth-child(1).active) .inspector-card {
+  color: var(--text) !important;
+  background: #fffefa !important;
+  border-color: var(--stroke) !important;
+}
+
+/* Dynamic panels rendered by app.js with legacy dark inline backgrounds. */
+html[data-theme="light"] body.workspace-view #switchxMaskEditorCard,
+html[data-theme="light"] body.workspace-view .media-card,
+html[data-theme="light"] body.workspace-view .media-card-preview,
+html[data-theme="light"] body.workspace-view .video-editor-launch-card,
+html[data-theme="light"] body.workspace-view .site-builder-card,
+html[data-theme="light"] body.workspace-view .site-builder-hero-card {
+  color: var(--text) !important;
+  background: linear-gradient(145deg, #fffefa, #f4ede2) !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] body.workspace-view [style*="rgba(15,18,31"],
+html[data-theme="light"] body.workspace-view [style*="rgba(8,11,22"],
+html[data-theme="light"] body.workspace-view [style*="rgba(4,7,18"],
+html[data-theme="light"] body.workspace-view [style*="rgba(2,4,12"],
+html[data-theme="light"] body.workspace-view [style*="rgba(16,20,34"] {
+  color: var(--text) !important;
+  background: linear-gradient(145deg, #fffefa, #f4ede2) !important;
+  border-color: var(--stroke) !important;
+}
+
+/* Preserve dark media canvases and white labels over video/image previews. */
+html[data-theme="light"] .hero-media__label,
+html[data-theme="light"] .featured-card__eyebrow,
+html[data-theme="light"] .showcase-card__tag,
+html[data-theme="light"] .hero-stack-card span,
+html[data-theme="light"] .model-poster span,
+html[data-theme="light"] .result-tile span {
+  color: #fff7eb !important;
+  background: rgba(15, 13, 11, 0.58) !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+
+html[data-theme="light"] .preview-media,
+html[data-theme="light"] .image-compare,
+html[data-theme="light"] .video-stage-result,
+html[data-theme="light"] .video-scan-stage,
+html[data-theme="light"] .music-stage {
+  color: #f7f4ef;
+  background-color: #171512;
+}
+
+html[data-theme="light"] .site-topbar--premium {
+  color: var(--text);
+}
+
+html[data-theme="light"] .site-topbar--premium .site-subtitle {
+  color: var(--muted) !important;
+}
+
+html[data-theme="light"] .workspace-theme-toggle,
+html[data-theme="light"] .mobile-theme-toggle {
+  color: var(--text) !important;
+  background: rgba(255, 255, 255, 0.82) !important;
+  border: 1px solid var(--stroke) !important;
+  box-shadow: 0 6px 18px rgba(63, 43, 20, 0.07);
+}
+
+html[data-theme="light"] .workspace-theme-toggle:hover,
+html[data-theme="light"] .mobile-theme-toggle:hover {
+  border-color: rgba(190, 119, 33, 0.38) !important;
+  background: #fffefa !important;
+}
+
+html[data-theme="light"] ::selection {
+  color: #38230b;
+  background: rgba(255, 184, 87, 0.38);
+}
+
+html[data-theme="light"] :focus-visible {
+  outline-color: rgba(205, 132, 43, 0.72);
+}
+
+@media (max-width: 900px) {
+  html[data-theme="light"] body.workspace-view .mobile-appbar {
+    grid-template-columns: 40px minmax(0, 1fr) auto auto !important;
+  }
+
+  html[data-theme="light"] body.workspace-view .mobile-theme-toggle {
+    display: inline-flex !important;
+    width: 40px;
+    height: 40px;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border-radius: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="light"] *,
+  html[data-theme="light"] *::before,
+  html[data-theme="light"] *::after {
+    transition-duration: 0.01ms !important;
+  }
+}
