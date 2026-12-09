@@ -2460,3 +2460,34 @@ html[data-theme="light"] body.showcase-view .site-topbar--premium .language-swit
 html[data-theme="light"] body.showcase-view .site-topbar--premium .language-option { color: #594b3b; }
 html[data-theme="light"] body.showcase-view .site-topbar--premium .language-option.is-active,
 html[data-theme="light"] body.showcase-view .site-topbar--premium .language-option[aria-pressed="true"] { color: #211306; }
+
+
+/* Keep the final Workspace CTA rules above legacy premium button specificity. */
+body.showcase-view .site-topbar--premium .site-topbar__actions > button.site-workspace-button.btn.primary {
+  min-height: 49px;
+  padding: 0 21px;
+  border: 1px solid rgba(255, 208, 142, .46);
+  border-radius: 999px;
+  color: #211306;
+  background: linear-gradient(110deg, #ffc15a 0%, #ff9b1d 68%, #ffad2e 100%);
+  box-shadow: 0 7px 23px rgba(255, 139, 14, .23), inset 0 1px 0 rgba(255,255,255,.46);
+  font-size: 13px;
+  font-weight: 800;
+}
+body.showcase-view .site-topbar--premium .site-topbar__actions > button.site-workspace-button.btn.primary:hover {
+  filter: brightness(1.05);
+  transform: translateY(-2px);
+  box-shadow: 0 11px 29px rgba(255, 139, 14, .32), inset 0 1px 0 rgba(255,255,255,.5);
+}
+@media (max-width: 640px) {
+  body.showcase-view .site-topbar--premium .site-topbar__actions > button.site-workspace-button.btn.primary {
+    min-height: 40px;
+    padding-inline: 12px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 390px) {
+  body.showcase-view .site-topbar--premium .site-topbar__actions > button.site-workspace-button.btn.primary {
+    font-size: 11px;
+  }
+}
