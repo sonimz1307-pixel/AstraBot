@@ -173,7 +173,11 @@ try {
   await mobile.close();
 
   // Standalone pages must reuse the same saved theme preference as the main NABEX app.
-  const standalone = await page.context().newPage();
+  const standaloneContext = await browser.newContext({
+    viewport: { width: 1440, height: 1000 },
+    storageState: await page.context().storageState()
+  });
+  const standalone = await standaloneContext.newPage();
   await standalone.goto(new URL('tariffs.html', baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 15000 });
   await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'dark' || document.documentElement.dataset.theme === 'light');
   assert.equal(await standalone.locator('html').getAttribute('data-theme'), 'dark', 'Tariffs page must read the shared theme preference.');
@@ -219,7 +223,7 @@ try {
   assert.match(termsLight.cardBackground, /255, 254, 250/);
   assert.equal(termsLight.heading, 'rgb(43, 34, 23)');
   await standalone.screenshot({ path: 'test-results/nabex-terms-light-1440.png' });
-  await standalone.close();
+  await standaloneContext.close();
 
   console.log('NABEX global premium theme checks passed.');
 } finally {
