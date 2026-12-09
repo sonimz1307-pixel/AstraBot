@@ -7,8 +7,8 @@
   const header = document.querySelector('.site-topbar--premium');
   if (!header) return;
 
-  const THEME_KEY = 'nabex:premiumHeaderTheme';
-  const LANGUAGE_KEY = 'nabex:premiumHeaderLanguage';
+  const THEME_KEY = 'nabex:interfaceTheme';
+  const LANGUAGE_KEY = 'nabex:interfaceLanguage';
 
   const readPreference = (key, fallback, allowed) => {
     try {
