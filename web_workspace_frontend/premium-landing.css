@@ -2449,9 +2449,9 @@ html[data-theme="light"] body.showcase-view .site-topbar--premium .site-subtitle
 html[data-theme="light"] body.showcase-view .site-topbar--premium .site-primary-nav a { color: #4c4031; }
 html[data-theme="light"] body.showcase-view .site-topbar--premium .site-primary-nav a:hover { color: #9a570b; }
 html[data-theme="light"] body.showcase-view .site-topbar--premium .site-icon-button {
-  color: #4c3822;
-  border-color: rgba(105, 78, 45, .16);
-  background: rgba(74, 48, 18, .055);
+  color: #332416;
+  border-color: rgba(105, 78, 45, .22);
+  background: #fff1dc;
 }
 html[data-theme="light"] body.showcase-view .site-topbar--premium .language-switcher--segmented {
   border-color: rgba(145, 94, 37, .3);
