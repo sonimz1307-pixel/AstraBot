@@ -1,4 +1,5 @@
 import unittest
+from decimal import Decimal
 from unittest.mock import Mock
 
 from analytics.provider_evidence_store import (
