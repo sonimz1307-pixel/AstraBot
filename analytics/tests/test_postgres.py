@@ -1811,6 +1811,7 @@ class PostgresTests(unittest.TestCase):
         self.assertIn("MCP_MISSING_ANALYTICS_SCHEMA_USAGE", finding_codes)
         self.assertFalse(views["daily_free_usage"])
         self.assertTrue(views["daily_payment_ledger"])
+        self.assertTrue(views["daily_provider_usage"])
 
     def test_analytics_reader_has_select_only_on_approved_views(self):
         with self.connect() as c:
@@ -1822,9 +1823,10 @@ class PostgresTests(unittest.TestCase):
                     has_table_privilege('analytics_test_reader', 'nabex_analytics.daily_revenue', 'UPDATE'),
                     has_table_privilege('analytics_test_reader', 'nabex_analytics.daily_revenue', 'DELETE'),
                     has_table_privilege('analytics_test_reader', 'public.bot_balance_ledger', 'SELECT'),
-                    has_table_privilege('analytics_test_reader', 'nabex_analytics.provider_generation_evidence', 'SELECT')
+                    has_table_privilege('analytics_test_reader', 'nabex_analytics.provider_generation_evidence', 'SELECT'),
+                    has_table_privilege('analytics_test_reader', 'nabex_analytics.daily_provider_usage', 'SELECT')
             """).fetchone()
-        self.assertEqual(privileges, (True, True, False, False, False, False, False))
+        self.assertEqual(privileges, (True, True, False, False, False, False, False, True))
 
     def test_paid_generation_view_counts_canonical_customers_and_merges_linked_accounts(self):
         with self.connect() as c:
