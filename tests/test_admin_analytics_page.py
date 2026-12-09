@@ -91,8 +91,18 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertIn("'token_refunds'", html)
         self.assertIn("Сверка платежей", html)
         self.assertIn("Возвраты токенов", html)
-        self.assertIn("из 7 источников доступны", html)
+        self.assertIn("из 8 источников доступны", html)
         self.assertIn("Реестр токенов не является подтверждением денежных поступлений", html)
+
+    def test_dashboard_surfaces_provider_usage_as_native_units_not_money(self):
+        html = Path("admin_analytics.html").read_text(encoding="utf-8")
+        self.assertIn("'provider_usage'", html)
+        self.assertIn('id="provider-credits"', html)
+        self.assertIn('id="provider-usage"', html)
+        self.assertIn("Кредиты KIE по завершённым заданиям", html)
+        self.assertIn("не USD/RUB", html)
+        self.assertIn("Нативные единицы из ответов провайдера", html)
+        self.assertIn("total_usage", html)
 
     def test_dashboard_surfaces_duplicate_and_unresolved_payment_kpis(self):
         html = Path("admin_analytics.html").read_text(encoding="utf-8")
@@ -104,7 +114,7 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertIn("refunded_tokens", html)
         self.assertIn("'provider_evidence'", html)
         self.assertIn('id="provider-evidence"', html)
-        self.assertIn("из 7 источников доступны", html)
+        self.assertIn("из 8 источников доступны", html)
         self.assertIn("Сохранённые доказательства заданий", html)
 
 
