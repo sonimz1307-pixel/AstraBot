@@ -257,6 +257,8 @@ html[data-theme="light"] .ambassadors-page .footer-links a:hover { color: #8d510
   .ambassadors-hero-note { font-size: 10px; }
   .ambassadors-reward-card { min-height: 0; padding: 21px; border-radius: 19px; }
   .reward-value { margin-top: 17px; font-size: 78px; }
+  .reward-value-terms { font-size: clamp(23px, 7vw, 28px); white-space: normal; overflow-wrap: anywhere; }
+  .fact-card .fact-text { max-width: 130px; font-size: 15px; letter-spacing: -.02em; text-align: right; }
   .ambassadors-facts { grid-template-columns: 1fr; gap: 9px; margin-top: 10px; }
   .fact-card { display: grid; grid-template-columns: 1fr auto; align-items: center; min-height: 0; padding: 13px 16px; }
   .fact-index { grid-column: 1 / -1; }
@@ -292,5 +294,7 @@ html[data-theme="light"] .ambassadors-page .footer-links a:hover { color: #8d510
   .ambassadors-actions { gap: 4px; }
   .ambassadors-back { padding: 0 7px; }
   .ambassadors-hero { padding: 21px 15px 16px; }
+  .reward-value-terms { font-size: 24px; }
+  .fact-card .fact-text { max-width: 112px; font-size: 13px; }
   .preview-link-row { gap: 7px; padding: 9px; }
 }
