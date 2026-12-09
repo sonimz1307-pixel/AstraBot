@@ -256,6 +256,22 @@ class Veo31FastRelaxRedisUsageDispatchTests(unittest.TestCase):
                     )
                 adapter.assert_not_called()
 
+    def test_rejects_wrong_native_unit_or_usage_source_before_dispatch(self):
+        for usage in (
+            {**self.state["provider_usage"], "unit": "USD"},
+            {**self.state["provider_usage"], "source": "caller_assertion"},
+        ):
+            state = {**self.state, "provider_usage": usage}
+            with self.subTest(usage=usage):
+                with patch(
+                    "analytics.provider_evidence_pipeline.ingest_veo31_fast_relax_provider_usage_evidence"
+                ) as adapter, self.assertRaises(ValueError):
+                    self.ingest(
+                        self.analytics, self.ledger, job=self.job, redis_state=state,
+                        observed_at="2026-12-09T08:10:00Z",
+                    )
+                adapter.assert_not_called()
+
     def test_rejects_missing_or_conflicting_charge_reference(self):
         for job, state in (
             ({**self.job, "charge_ref_id": ""}, {**self.state, "charge_ref_id": ""}),
