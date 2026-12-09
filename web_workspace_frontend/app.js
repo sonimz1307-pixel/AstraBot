@@ -5921,7 +5921,7 @@ function ensureMusicCompatibility(options = {}) {
     if (state.music.lastEditorTab === 'songwriter') state.music.lastEditorTab = 'idea';
   } else {
     state.music.backend = 'sunoapi';
-    if (!['V4_5', 'V5'].includes(state.music.model)) state.music.model = 'V4_5';
+    if (!['V4_5', 'V5', 'V6', 'V6_WILD', 'V6_MINI'].includes(state.music.model)) state.music.model = 'V4_5';
   }
 
   if (!['idea', 'lyrics', 'songwriter', 'tools', 'results'].includes(state.music.activeTab)) state.music.activeTab = 'idea';
@@ -6368,6 +6368,9 @@ function renderMusicAdvancedSettingsPanel({ advancedSummary = '', centered = fal
         <div class="${gridClass}">
           <label>Модель Suno
             <select id="music_model">
+              <option value="V6" ${state.music.model === 'V6' ? 'selected' : ''}>V6</option>
+              <option value="V6_MINI" ${state.music.model === 'V6_MINI' ? 'selected' : ''}>V6_MINI</option>
+              <option value="V6_WILD" ${state.music.model === 'V6_WILD' ? 'selected' : ''}>V6_WILD</option>
               <option value="V4_5" ${state.music.model === 'V4_5' ? 'selected' : ''}>V4_5</option>
               <option value="V5" ${state.music.model === 'V5' ? 'selected' : ''}>V5</option>
             </select>
