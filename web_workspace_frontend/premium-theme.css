@@ -585,3 +585,17 @@ html[data-theme="light"] :focus-visible {
     border-radius: 14px;
   }
 }
+
+/* Light-theme surfaces also cover isolated editor panels rendered before a studio is opened. */
+html[data-theme="light"] .workspace-prompt-card {
+  color: var(--text) !important;
+  background: #fffefa !important;
+  border-color: var(--stroke) !important;
+  box-shadow: 0 12px 28px rgba(62, 43, 20, 0.07) !important;
+}
+
+html[data-theme="light"] .video-stage-clean {
+  color: var(--text) !important;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.98), #f4ede2) !important;
+  border-color: var(--stroke) !important;
+}
