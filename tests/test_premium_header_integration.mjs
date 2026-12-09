@@ -6,7 +6,7 @@ const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
 
 try {
-  await page.goto(baseUrl, { waitUntil: 'networkidle', timeout: 45000 });
+  await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
   const header = page.locator('.site-topbar--premium');
   await header.waitFor({ state: 'visible' });
 
@@ -38,13 +38,13 @@ try {
   assert.deepEqual(navLabels, ['Studios', 'AI Video', 'Blog', 'Pricing']);
   assert.equal(await header.locator('.workspace-button-label').innerText(), 'Open Workspace');
   assert.equal(await header.locator('[data-language="en"]').getAttribute('aria-pressed'), 'true');
-  await page.reload({ waitUntil: 'networkidle', timeout: 45000 });
+  await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light', 'Theme preference must persist after reload.');
   const persistedNavLabels = await page.locator('.site-primary-nav a span[data-label-en]').allInnerTexts();
   assert.deepEqual(persistedNavLabels, ['Studios', 'AI Video', 'Blog', 'Pricing'], 'Header language must persist after reload.');
 
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
-  await mobile.goto(baseUrl, { waitUntil: 'networkidle', timeout: 45000 });
+  await mobile.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
   const mobileHeader = mobile.locator('.site-topbar--premium');
   await mobileHeader.waitFor({ state: 'visible' });
   assert.equal(await mobileHeader.locator('.site-workspace-button').isVisible(), true);
