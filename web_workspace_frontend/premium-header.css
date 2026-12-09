@@ -414,3 +414,18 @@ body.showcase-view .site-topbar--premium .site-topbar__actions > button.site-wor
     font-size: 11px;
   }
 }
+
+/* Explicit high-contrast foregrounds for the light header surface. */
+html[data-theme="light"] body.showcase-view .site-topbar--premium .site-primary-nav a {
+  color: #403322 !important;
+  opacity: 1;
+}
+html[data-theme="light"] body.showcase-view .site-topbar--premium .nav-chevron {
+  color: #9a570b;
+}
+html[data-theme="light"] body.showcase-view .site-topbar--premium .site-icon-button {
+  color: #332416 !important;
+}
+html[data-theme="light"] body.showcase-view .site-topbar--premium .language-option:not(.is-active) {
+  color: #594b3b !important;
+}
