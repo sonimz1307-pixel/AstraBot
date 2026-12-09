@@ -2068,9 +2068,9 @@ html[data-theme="light"] body.showcase-view .site-topbar--premium .site-primary-
 }
 html[data-theme="light"] body.showcase-view .site-topbar--premium .theme-toggle,
 html[data-theme="light"] body.showcase-view .site-topbar--premium .language-switcher {
-  color: #4a3b2b;
-  border-color: rgba(105, 78, 45, .16);
-  background: rgba(67, 47, 22, .045);
+  color: #332416;
+  border-color: rgba(105, 78, 45, .22);
+  background: #fff1dc;
 }
 html[data-theme="light"] body.showcase-view .site-topbar--premium .language-switcher select,
 html[data-theme="light"] body.showcase-view .site-topbar--premium .global-language-select { color: #332416; }
