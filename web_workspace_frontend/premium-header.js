@@ -24,9 +24,21 @@
 
   const applyTheme = () => {
     document.documentElement.dataset.theme = theme;
+    const light = theme === 'light';
+    header.querySelectorAll('.site-primary-nav a').forEach((link) => {
+      if (light) link.style.setProperty('color', '#403322', 'important');
+      else link.style.removeProperty('color');
+    });
+    header.querySelectorAll('.site-icon-button').forEach((control) => {
+      if (light) control.style.setProperty('color', '#332416', 'important');
+      else control.style.removeProperty('color');
+    });
+    header.querySelectorAll('.language-option:not(.is-active)').forEach((control) => {
+      if (light) control.style.setProperty('color', '#594b3b', 'important');
+      else control.style.removeProperty('color');
+    });
     const button = header.querySelector('[data-header-action="toggle-theme"]');
     if (!button) return;
-    const light = theme === 'light';
     const label = language === 'en'
       ? (light ? 'Switch header to dark theme' : 'Switch header to light theme')
       : (light ? 'Включить тёмную тему шапки' : 'Включить светлую тему шапки');
