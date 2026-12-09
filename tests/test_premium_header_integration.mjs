@@ -46,6 +46,14 @@ try {
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
   await mobile.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
   const mobileHeader = mobile.locator('.site-topbar--premium');
+  await mobileHeader.waitFor({ state: 'attached' });
+  await mobile.waitForFunction(() => document.body.classList.contains('workspace-view') || document.body.classList.contains('showcase-view'));
+  // Mobile NABEX intentionally opens the workspace by default. Switch to the
+  // public showcase state to exercise the responsive header layout itself.
+  await mobile.evaluate(() => {
+    document.body.classList.remove('workspace-view');
+    document.body.classList.add('showcase-view');
+  });
   await mobileHeader.waitFor({ state: 'visible' });
   assert.equal(await mobileHeader.locator('.site-workspace-button').isVisible(), true);
   assert.equal(await mobileHeader.locator('.language-switcher--segmented').isVisible(), true);
