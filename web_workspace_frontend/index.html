@@ -8,7 +8,18 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      try {
+        const savedTheme = window.localStorage.getItem('nabex:interfaceTheme');
+        document.documentElement.dataset.theme = savedTheme === 'light' ? 'light' : 'dark';
+      } catch (_) {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./premium-theme.css?v=1" />
   <link rel="stylesheet" href="./premium-header.css?v=1" />
   <script>
     (function () {
@@ -333,6 +344,9 @@
             <span id="mobileStudioSubtitle">Workspace</span>
           </div>
           <button id="mobileTopBalance" class="mobile-balance-pill" type="button" data-action="mobile-auth-entry" aria-label="Баланс">Войти</button>
+          <button class="mobile-icon-btn mobile-theme-toggle" type="button" data-header-action="toggle-theme" aria-label="Включить светлую тему" title="Включить светлую тему" aria-pressed="false">
+            <span class="theme-toggle-icon" aria-hidden="true">☀</span>
+          </button>
         </header>
 
         <div id="mobileNavBackdrop" class="mobile-overlay-backdrop" data-action="mobile-close-overlays"></div>
@@ -413,6 +427,9 @@
               </div>
               <div class="workspace-meta-right">
                 <span class="meta-pill subtle" id="metaMode">Mode</span>
+                <button class="site-icon-button theme-toggle workspace-theme-toggle" type="button" data-header-action="toggle-theme" aria-label="Включить светлую тему" title="Включить светлую тему" aria-pressed="false">
+                  <span class="theme-toggle-icon" aria-hidden="true">☀</span>
+                </button>
               </div>
             </div>
 
