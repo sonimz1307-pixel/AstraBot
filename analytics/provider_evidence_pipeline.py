@@ -8,7 +8,10 @@ This module is deliberately not imported by production workers and does not
 create connections, read environment secrets, or enable any live ingestion.
 """
 from analytics.ledger_lookup import fetch_persisted_ledger_evidence
-from analytics.provider_evidence_store import persist_generation_evidence
+from analytics.provider_evidence_store import (
+    persist_generation_evidence,
+    persist_generation_usage_evidence,
+)
 
 
 def ingest_provider_generation_evidence(
@@ -59,6 +62,116 @@ def ingest_provider_generation_evidence(
             observed_at=observed_at,
             source=source,
         )
+
+def ingest_veo31_fast_relax_provider_usage_evidence(
+    analytics_connection,
+    ledger_connection,
+    *,
+    charge_ref_id,
+    internal_job_id,
+    provider_task_id,
+    model,
+    credits_consumed,
+    resolution,
+    observed_at,
+    source="kie_jobs_recordInfo",
+):
+    """Persist KIE-reported Veo usage after verifying its original token debit.
+
+    The caller supplies the task/usage tuple from the reliable Redis state.
+    The original ledger is read-only and independently verifies that the task
+    belongs to a Veo 3.1 Fast Relax debit. Native KIE credits are stored as
+    credits; this adapter never guesses a USD/RUB exchange rate.
+    """
+    required = {
+        "charge_ref_id": charge_ref_id,
+        "internal_job_id": internal_job_id,
+        "provider_task_id": provider_task_id,
+        "model": model,
+        "resolution": resolution,
+    }
+    for field, value in required.items():
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Veo 3.1 usage evidence requires {field}")
+    if isinstance(credits_consumed, bool) or not isinstance(credits_consumed, int) or credits_consumed < 0:
+        raise ValueError("Veo 3.1 KIE credits_consumed must be a nonnegative integer")
+    if resolution not in {"720p", "1080p"}:
+        raise ValueError("Veo 3.1 usage resolution is unsupported")
+    if model not in {"veo3_lite", "veo3_fast", "veo3"}:
+        raise ValueError("Veo 3.1 KIE model tier is unsupported")
+    if source != "kie_jobs_recordInfo":
+        raise ValueError("Veo 3.1 usage source must be KIE task details")
+    if analytics_connection is None or not callable(
+        getattr(analytics_connection, "transaction", None)
+    ):
+        raise ValueError("An analytics transaction connection is required")
+    if ledger_connection is None or not callable(
+        getattr(ledger_connection, "cursor", None)
+    ):
+        raise ValueError("A separate read-only ledger connection is required")
+    if analytics_connection is ledger_connection:
+        raise ValueError("Ledger and analytics connections must be separate")
+    if observed_at is None:
+        raise ValueError("observed_at is required")
+
+    charge_ref = charge_ref_id.strip()
+    normalized_model = model.strip()
+    ledger_row = fetch_persisted_ledger_evidence(
+        ledger_connection, charge_ref, "veo31_fast_relax_video"
+    )
+    meta = ledger_row.get("meta")
+    if not isinstance(meta, dict):
+        raise ValueError("Veo 3.1 ledger metadata is invalid")
+    if str(meta.get("origin") or "").strip().casefold() != "workspace_video":
+        raise ValueError("Veo 3.1 ledger origin metadata does not match")
+    if str(meta.get("provider") or "").strip().casefold() != "veo":
+        raise ValueError("Veo 3.1 ledger provider metadata does not match")
+    if str(meta.get("model") or "").strip().casefold() != "veo 3.1 fast relax":
+        raise ValueError("Veo 3.1 ledger model metadata does not match")
+    if str(meta.get("resolution") or "").strip().lower() != resolution:
+        raise ValueError("Veo 3.1 ledger resolution does not match usage evidence")
+
+    provider_task = {
+        "provider": "kie",
+        "model": normalized_model,
+        "status": "success",
+        "provider_task_id": provider_task_id.strip(),
+    }
+    submission = {
+        "provider": "kie",
+        "model": normalized_model,
+        "job_id": internal_job_id.strip(),
+        "charge_ref_id": charge_ref,
+        "charge_reason": "veo31_fast_relax_video",
+    }
+    with analytics_connection.transaction():
+        generation_result = persist_generation_evidence(
+            analytics_connection,
+            provider_task,
+            submission,
+            ledger_row=ledger_row,
+            observed_at=observed_at,
+            source=source,
+        )
+        usage_result = persist_generation_usage_evidence(
+            analytics_connection,
+            provider="kie",
+            model=normalized_model,
+            provider_task_id=provider_task_id.strip(),
+            usage_quantity=credits_consumed,
+            usage_unit="kie_credit",
+            resolution=resolution,
+            observed_at=observed_at,
+            source=source,
+        )
+    return {
+        "evidence": generation_result["evidence"],
+        "status": generation_result["status"],
+        "inserted": generation_result["inserted"],
+        "usage_evidence": usage_result["usage_evidence"],
+        "usage_inserted": usage_result["inserted"],
+    }
+
 
 def ingest_wan3_provider_generation_evidence(
     analytics_connection,
