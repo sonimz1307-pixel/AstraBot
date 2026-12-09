@@ -104,38 +104,30 @@ try {
   await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   const mobileLanguageDebug = await mobile.evaluate(() => {
     const select = document.querySelector('.mobile-appbar .global-language-select');
-    const trigger = document.querySelector('.mobile-appbar .ab-select-trigger');
     const container = select?.closest('.language-switcher--mobile');
     return {
       theme: document.documentElement.dataset.theme,
       bodyClass: document.body.className,
       selectClass: select?.className,
-      triggerClass: trigger?.className,
-      triggerMatches: trigger?.matches('html[data-theme="light"] body.workspace-view .ab-select-trigger'),
-      triggerInlineStyle: trigger?.getAttribute('style'),
-      triggerBackground: trigger ? getComputedStyle(trigger).backgroundColor : null,
-      triggerBackgroundImage: trigger ? getComputedStyle(trigger).backgroundImage : null,
-      triggerText: trigger ? getComputedStyle(trigger).color : null,
-      containerBackground: getComputedStyle(container).backgroundColor,
-      matchingRules: trigger ? [...document.styleSheets].flatMap(sheet => {
-        try {
-          return [...sheet.cssRules].filter(rule => rule.selectorText && trigger.matches(rule.selectorText) && rule.selectorText.includes('ab-select-trigger')).map(rule => ({ href: sheet.href, selector: rule.selectorText, style: rule.style.cssText }));
-        } catch (_) { return []; }
-      }) : [],
-      themeStylesheet: [...document.styleSheets].map(sheet => sheet.href).filter(Boolean).find(url => url.includes('premium-theme.css')) || null
+      nativePickerVisible: !select?.classList.contains('native-select-hidden'),
+      selectBackground: select ? getComputedStyle(select).backgroundColor : null,
+      selectText: select ? getComputedStyle(select).color : null,
+      containerBackground: getComputedStyle(container).backgroundColor
     };
   });
   console.log('Mobile language selector diagnostics:', JSON.stringify(mobileLanguageDebug));
   const mobileSurfaces = await mobile.evaluate(() => ({
     appbar: getComputedStyle(document.querySelector('.mobile-appbar')).backgroundColor,
     bottomBar: getComputedStyle(document.querySelector('.mobile-bottom-bar')).backgroundColor,
-    languageBackground: getComputedStyle(document.querySelector('.mobile-appbar .ab-select-trigger')).backgroundColor,
-    languageText: getComputedStyle(document.querySelector('.mobile-appbar .ab-select-trigger')).color
+    languageBackground: getComputedStyle(document.querySelector('.mobile-appbar .global-language-select')).backgroundColor,
+    languageText: getComputedStyle(document.querySelector('.mobile-appbar .global-language-select')).color,
+    languagePickerVisible: !document.querySelector('.mobile-appbar .global-language-select').classList.contains('native-select-hidden')
   }));
   assert.match(mobileSurfaces.appbar, /255, 253, 249/);
   assert.match(mobileSurfaces.bottomBar, /255, 253, 249/);
-  assert.equal(mobileSurfaces.languageBackground, 'rgb(255, 254, 250)', 'Mobile language selector must not retain its dark background in light mode.');
+  assert.equal(mobileSurfaces.languageBackground, 'rgb(255, 254, 250)', 'Mobile language selector must use a light surface.');
   assert.equal(mobileSurfaces.languageText, 'rgb(43, 34, 23)', 'Mobile language selector text must use graphite in light mode.');
+  assert.equal(mobileSurfaces.languagePickerVisible, true, 'Mobile language selector must remain a visible native control.');
   await mobile.screenshot({ path: 'test-results/nabex-workspace-mobile-light-390.png' });
   await mobile.reload({ waitUntil: 'domcontentloaded' });
   await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light', { timeout: 10000 });
