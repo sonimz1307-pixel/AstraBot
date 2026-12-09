@@ -51,10 +51,15 @@ try {
       const setLanguage = async (language) => {
         if (mobile) {
           const languageSwitcher = page.locator('.language-switcher--mobile:visible').first();
-          const languageTrigger = languageSwitcher.locator('.ab-select-trigger');
-          await languageTrigger.waitFor({ state: 'visible' });
-          await languageTrigger.click();
-          await languageSwitcher.locator(`.ab-select-option[data-value="${language}"]`).click();
+          const nativeLanguageSelect = languageSwitcher.locator('select.global-language-select');
+          if (await nativeLanguageSelect.count()) {
+            await nativeLanguageSelect.selectOption(language);
+          } else {
+            const languageTrigger = languageSwitcher.locator('.ab-select-trigger');
+            await languageTrigger.waitFor({ state: 'visible' });
+            await languageTrigger.click();
+            await languageSwitcher.locator(`.ab-select-option[data-value="${language}"]`).click();
+          }
         } else {
           const languageSwitcher = page.locator('.language-switcher--segmented:visible');
           const languageButton = languageSwitcher.locator(`[data-action="set-language"][data-language="${language}"]`);
