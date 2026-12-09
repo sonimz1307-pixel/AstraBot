@@ -48,14 +48,28 @@ try {
       await page.locator(mobile ? '#workspaceSection' : '#showcaseView').waitFor({ state: 'visible' });
 
       // Verify that the visible RU/EN selector works on mobile and desktop, and synchronizes every header.
-      const languageSwitcher = page.locator('.language-switcher:visible').first();
-      const languageTrigger = languageSwitcher.locator('.ab-select-trigger');
-      await languageTrigger.waitFor({ state: 'visible' });
-      await languageTrigger.click();
-      await languageSwitcher.locator('.ab-select-option[data-value="en"]').click();
-      await page.waitForFunction(() => document.documentElement.lang === 'en'
-        && localStorage.getItem('nabex:interfaceLanguage') === 'en'
-        && Array.from(document.querySelectorAll('.global-language-select')).every((select) => select.value === 'en'));
+      const setLanguage = async (language) => {
+        if (mobile) {
+          const languageSwitcher = page.locator('.language-switcher--mobile:visible').first();
+          const languageTrigger = languageSwitcher.locator('.ab-select-trigger');
+          await languageTrigger.waitFor({ state: 'visible' });
+          await languageTrigger.click();
+          await languageSwitcher.locator(`.ab-select-option[data-value="${language}"]`).click();
+        } else {
+          const languageSwitcher = page.locator('.language-switcher--segmented:visible');
+          const languageButton = languageSwitcher.locator(`[data-action="set-language"][data-language="${language}"]`);
+          await languageButton.waitFor({ state: 'visible' });
+          await languageButton.click();
+          await page.waitForFunction((expected) => {
+            const active = document.querySelector('.language-switcher--segmented .language-option[aria-pressed="true"]');
+            return active?.dataset.language === expected;
+          }, language);
+        }
+        await page.waitForFunction((expected) => document.documentElement.lang === expected
+          && localStorage.getItem('nabex:interfaceLanguage') === expected
+          && Array.from(document.querySelectorAll('.global-language-select')).every((select) => select.value === expected), language);
+      };
+      await setLanguage('en');
       if (mobile) {
         await page.locator('[data-action="mobile-open-menu"]').click();
         for (const [studio, expected] of [['image', 'Image'], ['video', 'Video'], ['voice', 'Voice'], ['music', 'Audio / Music']]) {
@@ -67,11 +81,7 @@ try {
         }
         await page.locator('#mobileNavDrawer [data-action="mobile-close-overlays"]').click();
       }
-      await languageTrigger.click();
-      await languageSwitcher.locator('.ab-select-option[data-value="ru"]').click();
-      await page.waitForFunction(() => document.documentElement.lang === 'ru'
-        && localStorage.getItem('nabex:interfaceLanguage') === 'ru'
-        && Array.from(document.querySelectorAll('.global-language-select')).every((select) => select.value === 'ru'));
+      await setLanguage('ru');
       console.log(`RU/EN selector persistence passed at ${width}px`);
 
       // Exercise the mobile studio drawer and verify that each creative workspace can be selected.
