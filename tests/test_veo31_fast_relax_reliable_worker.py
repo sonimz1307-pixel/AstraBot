@@ -128,6 +128,7 @@ class Veo31FastRelaxProcessorTests(unittest.IsolatedAsyncioTestCase):
             "credits_consumed": 35,
             "unit": "kie_credit",
             "source": "kie_jobs_recordInfo",
+            "observed_at": "2026-12-09T08:05:00+00:00",
         }
         try:
             with patch.object(worker, "VEO31_FAST_RELAX_QUEUE_NAME", queue_name):
