@@ -101,6 +101,98 @@ class ProviderEvidencePipelineTests(unittest.TestCase):
         self.analytics.execute.assert_not_called()
 
 
+class Veo31FastRelaxUsageEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        from analytics.provider_evidence_pipeline import (
+            ingest_veo31_fast_relax_provider_usage_evidence,
+        )
+        self.ingest = ingest_veo31_fast_relax_provider_usage_evidence
+        self.ledger = MagicMock()
+        self.ledger_cursor = self.ledger.cursor.return_value.__enter__.return_value
+        self.ledger_cursor.fetchall.return_value = [(
+            "persisted-veo-uuid",
+            "veo31_fast_relax_video",
+            -4,
+            {
+                "ref_tag": "veo-charge-tag",
+                "origin": "workspace_video",
+                "provider": "veo",
+                "model": "Veo 3.1 Fast Relax",
+                "resolution": "1080p",
+            },
+            "2026-12-09T08:00:00Z",
+        )]
+        self.analytics = MagicMock()
+        self.analytics.execute.return_value.fetchone.return_value = (True,)
+
+    def call_adapter(self, **overrides):
+        args = {
+            "analytics_connection": self.analytics,
+            "ledger_connection": self.ledger,
+            "charge_ref_id": "veo-charge-tag",
+            "internal_job_id": "veo-job-123",
+            "provider_task_id": "kie-veo-task-456",
+            "model": "veo3_lite",
+            "credits_consumed": 35,
+            "resolution": "1080p",
+            "observed_at": "2026-12-09T08:05:00Z",
+        }
+        args.update(overrides)
+        return self.ingest(**args)
+
+    def test_imports_provider_success_and_exact_kie_credit_usage(self):
+        result = self.call_adapter()
+        self.assertTrue(result["inserted"])
+        self.assertTrue(result["usage_inserted"])
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["evidence"]["provider_task_id"], "kie-veo-task-456")
+        self.assertEqual(result["usage_evidence"]["usage_quantity"], 35)
+        self.assertEqual(result["usage_evidence"]["usage_unit"], "kie_credit")
+        self.assertEqual(result["usage_evidence"]["resolution"], "1080p")
+        self.analytics.transaction.assert_called_once_with()
+        self.assertEqual(self.analytics.execute.call_count, 2)
+        generation_sql, generation_params = self.analytics.execute.call_args_list[0].args
+        usage_sql, usage_params = self.analytics.execute.call_args_list[1].args
+        self.assertIn("persist_provider_generation_evidence", generation_sql)
+        self.assertIn("persist_provider_generation_usage_evidence", usage_sql)
+        self.assertEqual(generation_params[0:3], ("kie", "veo3_lite", "kie-veo-task-456"))
+        self.assertEqual(usage_params[0:5], ("kie", "veo3_lite", "kie-veo-task-456", 35, "kie_credit"))
+        ledger_statements = [call.args[0] for call in self.ledger_cursor.execute.call_args_list]
+        self.assertEqual(ledger_statements[0], "SET TRANSACTION READ ONLY")
+        self.assertFalse(any(
+            token in " ".join(ledger_statements).upper()
+            for token in ("INSERT ", "UPDATE ", "DELETE ")
+        ))
+
+    def test_rejects_mismatched_ledger_provider_or_resolution_before_write(self):
+        for field, value in (("provider", "sunoapi"), ("resolution", "720p")):
+            with self.subTest(field=field):
+                meta = {
+                    "ref_tag": "veo-charge-tag", "origin": "workspace_video",
+                    "provider": "veo", "model": "Veo 3.1 Fast Relax", "resolution": "1080p",
+                }
+                meta[field] = value
+                self.ledger_cursor.fetchall.return_value = [(
+                    "persisted-veo-uuid", "veo31_fast_relax_video", -4, meta,
+                    "2026-12-09T08:00:00Z",
+                )]
+                with self.assertRaises(ValueError):
+                    self.call_adapter()
+                self.analytics.execute.assert_not_called()
+
+    def test_rejects_invalid_usage_before_ledger_or_analytics_access(self):
+        for credits in (-1, True, "35"):
+            with self.subTest(credits=credits), self.assertRaises(ValueError):
+                self.call_adapter(credits_consumed=credits)
+        self.ledger.cursor.assert_not_called()
+        self.analytics.execute.assert_not_called()
+
+    def test_rejects_shared_database_connection(self):
+        with self.assertRaisesRegex(ValueError, "must be separate"):
+            self.call_adapter(ledger_connection=self.analytics)
+        self.analytics.execute.assert_not_called()
+
+
 class Wan3LedgerAdapterTests(unittest.TestCase):
     def setUp(self):
         from analytics.provider_evidence_pipeline import ingest_wan3_provider_generation_evidence
