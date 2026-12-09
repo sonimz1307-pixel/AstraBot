@@ -87,7 +87,7 @@ try {
     text: getComputedStyle(document.body).getPropertyValue('--premium-text').trim(),
     accent: getComputedStyle(document.body).getPropertyValue('--premium-accent').trim()
   }));
-  assert.match(workspaceLight.shellBackground, /255, 254, 250/);
+  assert.match(workspaceLight.shellBackground, /255, 253, 249/);
   assert.equal(workspaceLight.inputBackground, 'rgb(255, 254, 250)');
   assert.equal(workspaceLight.text, '#2b2217', 'Workspace light theme must use the shared graphite text palette.');
   assert.equal(workspaceLight.accent, '#a65c0c', 'Workspace light theme must use the shared amber accent palette.');
