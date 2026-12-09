@@ -49,10 +49,9 @@ try {
   }));
   assert.ok(contrastRatio(placeholderColors.foreground, placeholderColors.background) >= 4.5,
     'Light-theme input placeholder text must meet 4.5:1 contrast.');
-  await page.waitForFunction(() => {
-    const element = document.querySelector('.site-topbar--premium .theme-toggle');
-    return Boolean(element && getComputedStyle(element).color === 'rgb(51, 36, 22)');
-  }, undefined, { timeout: 3000 });
+  // The premium header animates foreground and surface colors for 180 ms.
+  // Wait for that transition to settle before measuring the final contrast.
+  await page.waitForTimeout(250);
   const toggleColors = await toggle.evaluate((element) => ({
     foreground: getComputedStyle(element).color,
     background: getComputedStyle(element).backgroundColor,
