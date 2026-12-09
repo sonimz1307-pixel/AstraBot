@@ -103,6 +103,16 @@ class PostgresTests(unittest.TestCase):
         self.assertTrue(client_snapshot)
         self.assertFalse(repeated_snapshot)
 
+    def test_query_budget_accepts_provider_usage_metric(self):
+        import hashlib
+        fingerprint = hashlib.sha256(b"query-budget-provider-usage").digest()
+        with self.connect() as c:
+            allowed = c.execute(
+                "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
+                (fingerprint, "provider_usage", "2026-02-01", "2026-02-02"),
+            ).fetchone()[0]
+        self.assertTrue(allowed)
+
     def test_query_budget_is_isolated_between_administrators(self):
         import hashlib
         admin_a = hashlib.sha256(b"admin-a-subject").digest()
