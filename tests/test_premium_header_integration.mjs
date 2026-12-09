@@ -35,6 +35,16 @@ try {
   const lightNavColor = await header.locator('.site-primary-nav a').first().evaluate((node) => getComputedStyle(node).color);
   assert.equal(lightTitleColor, 'rgb(33, 24, 14)', 'Light theme must use dark, readable brand text.');
   assert.equal(lightNavColor, 'rgb(64, 51, 34)', 'Light theme navigation must maintain strong text contrast.');
+  const lightPageTokens = await page.evaluate(() => ({
+    text: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),
+    ink: getComputedStyle(document.documentElement).getPropertyValue('--theme-ink-rgb').trim(),
+    bodyBackground: getComputedStyle(document.body).backgroundImage,
+    heroBackground: getComputedStyle(document.querySelector('.showcase-hero')).backgroundImage
+  }));
+  assert.equal(lightPageTokens.text, '#2b2217', 'Global text token must switch to the light palette.');
+  assert.equal(lightPageTokens.ink, '43, 34, 23', 'Dynamic neutral surfaces must use the light ink token.');
+  assert.match(lightPageTokens.bodyBackground, /252, 250, 246/, 'The page background must switch, not just the header.');
+  assert.match(lightPageTokens.heroBackground, /255, 254, 250/, 'The main landing hero must use the light surface.');
   await page.screenshot({ path: 'test-results/premium-header-light-1440.png' });
 
   await header.locator('[data-header-action="set-language"][data-language="en"]').click();
@@ -69,7 +79,35 @@ try {
 
   await page.locator('.site-workspace-button').click();
   await page.waitForFunction(() => document.body.classList.contains('workspace-view'));
-  console.log('Premium header integration browser checks passed.');
+  const workspaceThemeToggle = page.locator('.workspace-theme-toggle');
+  assert.equal(await workspaceThemeToggle.isVisible(), true, 'Desktop workspace must keep a global theme control.');
+  await workspaceThemeToggle.click();
+  await page.waitForTimeout(220);
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark', 'Workspace theme control must switch the entire app to dark.');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--text').trim()), '#f7f4ef');
+  await workspaceThemeToggle.click();
+  await page.waitForTimeout(220);
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light', 'Workspace theme control must switch the entire app to light.');
+  const workspaceLight = await page.evaluate(() => ({
+    bodyBackground: getComputedStyle(document.body).backgroundImage,
+    shellBackground: getComputedStyle(document.querySelector('.workspace-shell')).backgroundImage,
+    inputBackground: getComputedStyle(document.querySelector('.workspace-shell input, .workspace-shell textarea') || document.body).backgroundColor
+  }));
+  assert.match(workspaceLight.bodyBackground, /252, 250, 246/, 'Workspace background must follow the global light theme.');
+  await page.screenshot({ path: 'test-results/premium-workspace-light-1440.png' });
+
+  await mobile.locator('.site-workspace-button').click();
+  await mobile.waitForFunction(() => document.body.classList.contains('workspace-view'));
+  const mobileThemeToggle = mobile.locator('.mobile-theme-toggle');
+  assert.equal(await mobileThemeToggle.isVisible(), true, 'Mobile workspace must keep a global theme control.');
+  await mobileThemeToggle.click();
+  await mobile.waitForTimeout(220);
+  assert.equal(await mobile.locator('html').getAttribute('data-theme'), 'light', 'Mobile workspace control must switch the whole app to light.');
+  const mobileTextToken = await mobile.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--text').trim());
+  assert.equal(mobileTextToken, '#2b2217');
+  await mobile.screenshot({ path: 'test-results/premium-workspace-mobile-light-390.png' });
+
+  console.log('Global premium theme browser checks passed.');
   await mobile.close();
 } finally {
   await browser.close();
