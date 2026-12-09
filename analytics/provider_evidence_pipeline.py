@@ -210,6 +210,10 @@ def ingest_veo31_fast_relax_provider_usage_from_redis_state(
         raise ValueError("Veo Redis job ID is required")
     if usage.get("provider") != "kie":
         raise ValueError("Veo Redis usage provider is not KIE")
+    if usage.get("unit") != "kie_credit":
+        raise ValueError("Veo Redis usage unit is not a KIE credit")
+    if usage.get("source") != source:
+        raise ValueError("Veo Redis usage source does not match the ingestion source")
 
     return ingest_veo31_fast_relax_provider_usage_evidence(
         analytics_connection,
