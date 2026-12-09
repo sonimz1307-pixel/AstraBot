@@ -54,6 +54,7 @@ class Veo31FastRelaxReliableWorkerTests(unittest.TestCase):
         self.assertIn("set_reliable_job_state", _calls(persist))
         self.assertIn("get_reliable_job_state", _calls(persist))
         self.assertIn("touch_reliable_job", _calls(_function(tree, "_veo31_fast_relax_lease_heartbeat")))
+        self.assertIn("_veo31_fast_relax_persist_usage", _calls(_function(tree, "_veo31_fast_relax_worker_slot")))
 
     def test_legacy_dispatch_migrates_veo31_fast_relax_to_reliable_queue(self):
         tree = _tree("worker_workspace_media.py")
@@ -82,13 +83,16 @@ class Veo31FastRelaxProcessorTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(patch.stopall)
 
     async def test_known_task_resumes_without_new_submission(self):
+        usage_callback = AsyncMock()
         with patch.object(jobs, "run_veo31_fast_relax", new=AsyncMock(return_value="https://cdn.example/video.mp4")) as runner:
             ok = await jobs.process_tg_veo_relax_video_job(
                 {**self.job, "resume_task_id": "veo-task-existing"},
                 on_provider_task_id=AsyncMock(),
+                on_provider_usage=usage_callback,
             )
         self.assertTrue(ok)
         self.assertEqual(runner.await_args.kwargs["resume_task_id"], "veo-task-existing")
+        self.assertIs(runner.await_args.kwargs["on_provider_usage"], usage_callback)
 
     async def test_pending_known_task_is_not_refunded(self):
         with patch.object(jobs, "run_veo31_fast_relax", new=AsyncMock(
@@ -110,6 +114,29 @@ class Veo31FastRelaxProcessorTests(unittest.IsolatedAsyncioTestCase):
             ok = await jobs.process_tg_veo_relax_video_job(self.job)
         self.assertFalse(ok)
         refund.assert_called_once()
+
+    async def test_redis_persists_veo31_fast_relax_provider_usage(self):
+        queue_name = "veo31_fast_relax_usage_test_" + uuid4().hex
+        job_id = "job_" + uuid4().hex
+        task_id = "kie_" + uuid4().hex
+        job = {"job_id": job_id, "provider_task_id": task_id}
+        usage = {
+            "provider": "kie",
+            "provider_task_id": task_id,
+            "model": "veo3_lite",
+            "resolution": "1080p",
+            "credits_consumed": 35,
+            "unit": "kie_credit",
+            "source": "kie_jobs_recordInfo",
+        }
+        try:
+            with patch.object(worker, "VEO31_FAST_RELAX_QUEUE_NAME", queue_name):
+                await worker._veo31_fast_relax_persist_usage(job=job, usage=usage)
+                state = await get_reliable_job_state(queue_name=queue_name, job_id=job_id)
+            self.assertEqual(state.get("provider_usage"), usage)
+            self.assertEqual(job.get("provider_usage"), usage)
+        finally:
+            await delete_reliable_job_state(queue_name=queue_name, job_id=job_id)
 
     async def test_redis_persists_veo31_fast_relax_task_id(self):
         queue_name = "veo31_fast_relax_test_" + uuid4().hex
