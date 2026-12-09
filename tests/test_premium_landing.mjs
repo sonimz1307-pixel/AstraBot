@@ -575,9 +575,12 @@ test('dark studio secondary text and placeholders meet the contrast styling cont
 });
 
 
-test('client language selector is visible in desktop, workspace and mobile headers', () => {
+test('client language selector is visible as a desktop segmented control, workspace and mobile headers', () => {
   const selectors = html.match(/class="global-language-select"/g) || [];
-  assert.equal(selectors.length, 3);
+  assert.equal(selectors.length, 2);
+  assert.match(html, /class="language-switcher language-switcher--segmented"/);
+  assert.match(html, /class="language-option is-active"[^>]*data-language="ru"/);
+  assert.match(html, /class="language-option"[^>]*data-language="en"/);
   assert.match(html, /<option value="ru">RU<\/option>/);
   assert.match(html, /<option value="en">EN<\/option>/);
   assert.match(html, /mobile-appbar__tools/);
