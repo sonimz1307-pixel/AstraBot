@@ -1,0 +1,113 @@
+/* Isolated controls for the NABEX premium public header.
+ * Theme and language choices are intentionally scoped to the header on this integration branch.
+ */
+(() => {
+  'use strict';
+
+  const header = document.querySelector('.site-topbar--premium');
+  if (!header) return;
+
+  const THEME_KEY = 'nabex:premiumHeaderTheme';
+  const LANGUAGE_KEY = 'nabex:premiumHeaderLanguage';
+
+  const readPreference = (key, fallback, allowed) => {
+    try {
+      const value = window.localStorage.getItem(key);
+      return allowed.includes(value) ? value : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  };
+
+  let theme = readPreference(THEME_KEY, 'dark', ['dark', 'light']);
+  let language = readPreference(LANGUAGE_KEY, 'ru', ['ru', 'en']);
+
+  const applyTheme = () => {
+    document.documentElement.dataset.theme = theme;
+    const button = header.querySelector('[data-header-action="toggle-theme"]');
+    if (!button) return;
+    const light = theme === 'light';
+    const label = language === 'en'
+      ? (light ? 'Switch header to dark theme' : 'Switch header to light theme')
+      : (light ? 'Включить тёмную тему шапки' : 'Включить светлую тему шапки');
+    button.setAttribute('aria-label', label);
+    button.setAttribute('title', label);
+    button.setAttribute('aria-pressed', String(light));
+    const icon = button.querySelector('.theme-toggle-icon');
+    if (icon) icon.textContent = light ? '☾' : '☀';
+  };
+
+  const applyLanguage = () => {
+    header.querySelectorAll('[data-label-ru][data-label-en]').forEach((element) => {
+      element.textContent = language === 'en' ? element.dataset.labelEn : element.dataset.labelRu;
+    });
+    header.querySelectorAll('[data-header-label-ru][data-header-label-en]').forEach((element) => {
+      element.textContent = language === 'en' ? element.dataset.headerLabelEn : element.dataset.headerLabelRu;
+    });
+
+    const labels = language === 'en'
+      ? {
+          brand: 'NABEX — Home',
+          nav: 'Main navigation',
+          language: 'Navigation language',
+          profile: 'Profile'
+        }
+      : {
+          brand: 'NABEX — главная',
+          nav: 'Основная навигация',
+          language: 'Язык навигации',
+          profile: 'Профиль'
+        };
+
+    header.querySelector('.site-topbar__brand')?.setAttribute('aria-label', labels.brand);
+    header.querySelector('.site-primary-nav')?.setAttribute('aria-label', labels.nav);
+    header.querySelector('.language-switcher--segmented')?.setAttribute('aria-label', labels.language);
+    const profile = header.querySelector('.site-profile-button');
+    if (profile) {
+      profile.setAttribute('aria-label', labels.profile);
+      profile.setAttribute('title', labels.profile);
+    }
+
+    header.querySelectorAll('.language-option').forEach((button) => {
+      const active = button.dataset.language === language;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+    applyTheme();
+  };
+
+  const persist = (key, value) => {
+    try { window.localStorage.setItem(key, value); } catch (_) {}
+  };
+
+  header.addEventListener('click', (event) => {
+    const control = event.target.closest('[data-header-action]');
+    if (!control || !header.contains(control)) return;
+
+    if (control.dataset.headerAction === 'toggle-theme') {
+      theme = theme === 'light' ? 'dark' : 'light';
+      persist(THEME_KEY, theme);
+      applyTheme();
+      return;
+    }
+
+    if (control.dataset.headerAction === 'set-language') {
+      language = control.dataset.language === 'en' ? 'en' : 'ru';
+      persist(LANGUAGE_KEY, language);
+      applyLanguage();
+    }
+  });
+
+  window.addEventListener('storage', (event) => {
+    if (event.key === THEME_KEY && ['dark', 'light'].includes(event.newValue)) {
+      theme = event.newValue;
+      applyTheme();
+    }
+    if (event.key === LANGUAGE_KEY && ['ru', 'en'].includes(event.newValue)) {
+      language = event.newValue;
+      applyLanguage();
+    }
+  });
+
+  applyLanguage();
+})();
