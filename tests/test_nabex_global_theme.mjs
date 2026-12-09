@@ -104,15 +104,16 @@ try {
   await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   const mobileLanguageDebug = await mobile.evaluate(() => {
     const select = document.querySelector('.mobile-appbar .global-language-select');
+    const trigger = document.querySelector('.mobile-appbar .ab-select-trigger');
     const container = select?.closest('.language-switcher--mobile');
     return {
       theme: document.documentElement.dataset.theme,
       bodyClass: document.body.className,
       selectClass: select?.className,
-      selectorMatches: select?.matches('html[data-theme="light"] body.workspace-view .mobile-appbar .global-language-select'),
-      selectBackground: getComputedStyle(select).backgroundColor,
+      triggerClass: trigger?.className,
+      triggerBackground: trigger ? getComputedStyle(trigger).backgroundColor : null,
+      triggerText: trigger ? getComputedStyle(trigger).color : null,
       containerBackground: getComputedStyle(container).backgroundColor,
-      selectAppearance: getComputedStyle(select).appearance,
       themeStylesheet: [...document.styleSheets].map(sheet => sheet.href).filter(Boolean).find(url => url.includes('premium-theme.css')) || null
     };
   });
@@ -120,8 +121,8 @@ try {
   const mobileSurfaces = await mobile.evaluate(() => ({
     appbar: getComputedStyle(document.querySelector('.mobile-appbar')).backgroundColor,
     bottomBar: getComputedStyle(document.querySelector('.mobile-bottom-bar')).backgroundColor,
-    languageBackground: getComputedStyle(document.querySelector('.mobile-appbar .global-language-select')).backgroundColor,
-    languageText: getComputedStyle(document.querySelector('.mobile-appbar .global-language-select')).color
+    languageBackground: getComputedStyle(document.querySelector('.mobile-appbar .ab-select-trigger')).backgroundColor,
+    languageText: getComputedStyle(document.querySelector('.mobile-appbar .ab-select-trigger')).color
   }));
   assert.match(mobileSurfaces.appbar, /255, 253, 249/);
   assert.match(mobileSurfaces.bottomBar, /255, 253, 249/);
