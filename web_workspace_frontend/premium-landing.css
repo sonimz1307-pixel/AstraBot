@@ -2448,8 +2448,8 @@ html[data-theme="light"] body.showcase-view .site-topbar--premium .site-title { 
 html[data-theme="light"] body.showcase-view .site-topbar--premium .site-subtitle { color: #766b5e; }
 html[data-theme="light"] body.showcase-view .site-topbar--premium .site-primary-nav a { color: #4c4031; }
 html[data-theme="light"] body.showcase-view .site-topbar--premium .site-primary-nav a:hover { color: #9a570b; }
-html[data-theme="light"] .site-topbar--premium .site-icon-button,
-html[data-theme="light"] .site-topbar--premium .site-icon-button.theme-toggle {
+html[data-theme="light"] body.showcase-view .site-topbar--premium .site-icon-button,
+html[data-theme="light"] body.showcase-view .site-topbar--premium .site-icon-button.theme-toggle {
   color: #332416;
   border-color: rgba(105, 78, 45, .22);
   background: #fff1dc;
