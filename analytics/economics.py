@@ -42,6 +42,7 @@ def read_financial_metrics(connection, metric, start, end):
         "revenue": "SELECT * FROM nabex_analytics.daily_revenue WHERE day_msk >= %s AND day_msk < %s ORDER BY day_msk, reason",
         "paid_generations": "SELECT * FROM nabex_analytics.daily_paid_generations WHERE day_msk >= %s AND day_msk < %s ORDER BY day_msk, model",
         "provider_evidence": "SELECT * FROM nabex_analytics.daily_provider_evidence WHERE day_msk >= %s AND day_msk < %s ORDER BY day_msk, provider, model, status",
+        "provider_usage": "SELECT * FROM nabex_analytics.daily_provider_usage WHERE day_msk >= %s AND day_msk < %s ORDER BY day_msk, provider, model, resolution, usage_unit",
     }
     if metric not in queries or type(start) is not date or type(end) is not date:
         raise ValueError("Invalid metric or dates")
