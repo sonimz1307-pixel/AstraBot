@@ -628,10 +628,14 @@ html[data-theme="light"] .panel {
   border-color: var(--line);
   box-shadow: var(--shadow);
 }
-html[data-theme="light"] .preview-frame,
+html[data-theme="light"] .preview-frame {
+  background: #fffefa;
+  border-color: var(--line);
+}
 html[data-theme="light"] #previewVideo { background: #171513; }
 html[data-theme="light"] .preview-empty {
-  background: radial-gradient(circle at center, rgba(255, 255, 255, .10), rgba(0, 0, 0, .08));
+  color: #2b2217;
+  background: radial-gradient(circle at center, rgba(255, 255, 255, .94), rgba(247, 242, 233, .98));
 }
 html[data-theme="light"] .summary-chip,
 html[data-theme="light"] .library-item,
