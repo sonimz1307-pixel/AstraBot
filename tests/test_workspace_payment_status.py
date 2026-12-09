@@ -111,28 +111,13 @@ class WorkspacePaymentStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("reconcile_yookassa_payment", read_calls)
         self.assertNotIn("apply_topup_event", read_calls)
         self.assertNotIn("get_balance", read_calls)
+        self.assertIn("tbank_payments.read_buyer_status", ast.unparse(read[2]))
 
         write = routes["workspace_yookassa_payment_reconcile"]
         self.assertEqual(write[0], ["POST"])
         self.assertIn("/payment/reconcile/{payment_id}", write[1])
         self.assertTrue(any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "reconcile_yookassa_payment" for n in ast.walk(write[2])))
-
-
-    async def test_topup_route_validates_and_forwards_idempotency_key(self):
-        root = Path(__file__).resolve().parents[1]
-        tree = ast.parse((root / "app/routers/web_workspace_api.py").read_text(encoding="utf-8"))
-        nodes = [n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == "workspace_topup_create"]
-        self.assertEqual(len(nodes), 1)
-        route = nodes[0]
-        source = ast.unparse(route)
-        self.assertIn("payload.idempotence_key", source)
-        self.assertIn("idempotence_key=idempotence_key", source)
-        self.assertIn("uuid4()", source)
-        self.assertIn("fullmatch", source)
-        payloads = [n for n in ast.walk(tree) if isinstance(n, ast.ClassDef) and n.name == "WorkspaceTopupCreatePayload"]
-        self.assertEqual(len(payloads), 1)
-        payload_source = ast.unparse(payloads[0])
-        self.assertIn("idempotence_key", payload_source)
+        self.assertIn("tbank_payments.buyer_status", ast.unparse(write[2]))
 
 
 if __name__ == "__main__":

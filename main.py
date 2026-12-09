@@ -115,8 +115,9 @@ from topaz_pricing import (
     calc_video_retail_tokens,
     get_video_preset_settings,
 )
-from yookassa_flow import create_yookassa_payment
-from yookassa_accounts import any_shop_configured, checkout_shop, payment_methods
+from app.services import tbank_chat, tbank_payments
+from app.services.checkout_options import checkout_options, select_checkout_account
+from yookassa_accounts import any_shop_configured
 from fastapi.responses import JSONResponse
 from yookassa_recovery import reconcile_yookassa_payment, reconcile_yookassa_refund
 from yookassa_store import list_recoverable_yookassa_payments
@@ -2061,7 +2062,7 @@ async def tg_account_info(request: Request):
             "payout_bot_url": _partner_payout_bot_url(),
             "site_url": NABEX_PUBLIC_SITE_URL,
             "ref_cabinet_url": f"{NABEX_PUBLIC_SITE_URL}/#workspace",
-            "topup_url": f"{NABEX_PUBLIC_SITE_URL}/tariffs.html",
+            "topup_url": f"{NABEX_PUBLIC_SITE_URL}/tariffs.html?v=20261208-tbank",
             "account_webapp_url": WEBAPP_ACCOUNT_URL,
             "topup_webapp_url": WEBAPP_TOPUP_URL,
             "support_url": NABEX_SUPPORT_URL,
@@ -2100,7 +2101,7 @@ async def tg_account_info(request: Request):
         "payout_bot_url": _partner_payout_bot_url(),
         "site_url": NABEX_PUBLIC_SITE_URL,
         "ref_cabinet_url": f"{NABEX_PUBLIC_SITE_URL}/#workspace",
-        "topup_url": f"{NABEX_PUBLIC_SITE_URL}/tariffs.html",
+        "topup_url": f"{NABEX_PUBLIC_SITE_URL}/tariffs.html?v=20261208-tbank",
         "account_webapp_url": _with_uid(WEBAPP_ACCOUNT_URL, user_id),
         "topup_webapp_url": _with_uid(WEBAPP_TOPUP_URL, user_id),
         "support_url": NABEX_SUPPORT_URL,
@@ -2149,7 +2150,7 @@ async def tg_balance_history(request: Request, limit: int = 50):
 
 
 def _tg_payment_authenticated(request: Request, user_id: int) -> bool:
-    # A browser-supplied uid must never grant access to the new shop/tester list.
+    # Require a fresh, signed Telegram identity before allowing checkout.
     raw = request.headers.get("X-Telegram-Init-Data", "")
     user = _verify_telegram_webapp_init_data(raw)
     try:
@@ -2160,11 +2161,50 @@ def _tg_payment_authenticated(request: Request, user_id: int) -> bool:
         return False
 
 
+async def _tg_create_payment(*, payment_account, **fields):
+    return await tbank_payments.create_payment(
+        payment_account=payment_account, telegram_checkout=True, return_url=None, **fields,
+    )
+
+
+async def _tg_create_cabinet_payment(*, payment_account, **fields):
+    payment_id, url = await _tg_create_payment(payment_account=payment_account, return_to_chat=True, **fields)
+    # The T-Bank checkout has already verified the signed Telegram identity.
+    chat_id = fields["user_id"]
+    text = f"💳 Т-Банк · {fields['amount_rub']} ₽\n{fields['description']}\nОжидаем оплату."
+    try:
+        # The Mini App opens the bank link itself. This message becomes the receipt.
+        message_id = await asyncio.wait_for(tg_send_message(chat_id, text), timeout=5)
+        await asyncio.wait_for(tbank_chat.register_message(payment_id, chat_id, message_id), timeout=3)
+    except Exception as exc:
+        logging.warning("T-Bank cabinet receipt unavailable for order %s (%s)", payment_id, type(exc).__name__)
+    return payment_id, url
+
+
+async def _tg_send_pack_payment(chat_id, user_id, pack, email, account):
+    tokens, amount = int(pack["tokens"]), int(pack["rub"])
+    private_chat = chat_id == user_id and chat_id > 0
+    payment_id, url = await _tg_create_payment(
+        payment_account=account, authenticated_user=True, user_id=user_id, tokens=tokens,
+        amount_rub=amount, description=f"Пополнение баланса: {tokens} токенов", customer_email=email,
+        return_to_chat=private_chat,
+    )
+    if not url:
+        raise RuntimeError("Не удалось получить ссылку на оплату.")
+    text = f"💳 Оплата через Т-Банк\nСумма: {amount}₽\nПакет: {tokens} токенов"
+    buttons = [[{"text": f"Оплатить {amount}₽", "url": url}]]
+    if private_chat:
+        message_id = await tg_send_message(chat_id, text)
+        await tbank_chat.attach_button(payment_id, chat_id, message_id, text, buttons)
+    else:
+        await tg_send_message(chat_id, text, reply_markup={"inline_keyboard": buttons})
+
+
 @app.get("/api/tg/payment/methods")
 async def tg_payment_methods(request: Request):
     uid = _tg_user_id_from_request(request)
     return JSONResponse(
-        payment_methods(uid, authenticated=_tg_payment_authenticated(request, uid)),
+        checkout_options(uid, authenticated=_tg_payment_authenticated(request, uid)),
         headers={"Cache-Control": "no-store"},
     )
 
@@ -2201,12 +2241,9 @@ async def tg_subscription_create(request: Request):
             "subscription": _subscription_public_payload_for_tg(user_id),
         }
 
-    if not _yookassa_enabled():
-        return {"ok": False, "error": "yookassa_disabled", "message": "Оплата тарифов через ЮKassa сейчас не настроена."}
-
     authenticated = _tg_payment_authenticated(request, user_id)
     try:
-        selected_account = checkout_shop(payload.get("payment_account"), user_id, authenticated=authenticated).account
+        selected_account = select_checkout_account(payload.get("payment_account"), user_id, authenticated=authenticated)
     except (ValueError, RuntimeError) as exc:
         return {
             "ok": False,
@@ -2240,12 +2277,8 @@ async def tg_subscription_create(request: Request):
     if price_rub <= 0 or tokens < 0 or duration_days <= 0:
         return {"ok": False, "error": "bad_plan", "message": "Тариф настроен некорректно."}
 
-    return_url = str(payload.get("return_url") or WEBAPP_ACCOUNT_URL or "https://t.me").strip()
-    if not (return_url.startswith("https://") or return_url.startswith("http://")):
-        return_url = WEBAPP_ACCOUNT_URL or "https://t.me"
-
     try:
-        payment_id, url = await create_yookassa_payment(
+        payment_id, url = await _tg_create_cabinet_payment(
             payment_account=selected_account,
             authenticated_user=authenticated,
             amount_rub=price_rub,
@@ -2253,7 +2286,6 @@ async def tg_subscription_create(request: Request):
             user_id=user_id,
             tokens=tokens,
             customer_email=stored_email,
-            return_url=return_url,
             payment_metadata={
                 "payment_type": "subscription",
                 "plan_code": plan_code,
@@ -2267,7 +2299,7 @@ async def tg_subscription_create(request: Request):
 
     return {
         "ok": True,
-        "method": "yookassa",
+        "method": "tbank",
         "payment_id": payment_id,
         "confirmation_url": url,
         "plan_code": plan_code,
@@ -2337,111 +2369,72 @@ async def tg_topup_create(request: Request):
         }
 
     amount_rub = int(pack.get("rub") or 0)
-    stars = int(pack.get("stars") or 0)
     title = f"Пополнение баланса: {tokens} токенов"
 
-    # Main path: YooKassa card/SBP payment. It requires receipt email.
-    if _yookassa_enabled():
-        # Check access before reading/writing customer details, including for a
-        # stale tester selection or an unsigned browser-supplied user id.
-        authenticated = _tg_payment_authenticated(request, user_id)
-        try:
-            selected_account = checkout_shop(payload.get("payment_account"), user_id, authenticated=authenticated).account
-        except (ValueError, RuntimeError) as exc:
-            return {
-                "ok": False,
-                "error": "payment_create_failed" if authenticated else "telegram_auth_required",
-                "message": str(exc) if authenticated else
-                    "Для оплаты отправьте /cabinet в личный чат с ботом и нажмите «Открыть кабинет».",
-            }
+    authenticated = _tg_payment_authenticated(request, user_id)
+    try:
+        selected_account = select_checkout_account(payload.get("payment_account"), user_id, authenticated=authenticated)
+    except (ValueError, RuntimeError) as exc:
+        return {
+            "ok": False,
+            "error": "payment_create_failed" if authenticated else "telegram_auth_required",
+            "message": str(exc) if authenticated else
+                "Для оплаты отправьте /cabinet в личный чат с ботом и нажмите «Открыть кабинет».",
+        }
 
-        email = str(payload.get("email") or "").strip().lower()
+    email = str(payload.get("email") or "").strip().lower()
+    stored_email = ""
+    try:
+        stored_email = sb_get_user_email(user_id)
+    except Exception:
         stored_email = ""
-        try:
-            stored_email = sb_get_user_email(user_id)
-        except Exception:
-            stored_email = ""
 
-        if email:
-            if not _EMAIL_RE.match(email):
-                return {
-                    "ok": False,
-                    "need_email": True,
-                    "message": "Введите корректный email для чека.",
-                }
-            # Payment can still be created if Supabase temporarily fails; storing email is a convenience.
-            try:
-                sb_set_user_email(user_id, email)
-            except Exception:
-                pass
-            stored_email = email
-
-        if not stored_email:
+    if email:
+        if not _EMAIL_RE.match(email):
             return {
                 "ok": False,
                 "need_email": True,
-                "message": "Для оплаты картой или СБП нужен email для чека.",
+                "message": "Введите корректный email для чека.",
             }
-
-        return_url = str(payload.get("return_url") or WEBAPP_ACCOUNT_URL or "https://t.me").strip()
-        if not (return_url.startswith("https://") or return_url.startswith("http://")):
-            return_url = WEBAPP_ACCOUNT_URL or "https://t.me"
-
+        # Payment can still be created if Supabase temporarily fails; storing email is a convenience.
         try:
-            payment_id, url = await create_yookassa_payment(
-                payment_account=selected_account,
-                authenticated_user=authenticated,
-                amount_rub=amount_rub,
-                description=title,
-                user_id=user_id,
-                tokens=tokens,
-                customer_email=stored_email,
-                return_url=return_url,
-            )
-        except Exception as exc:
-            return {
-                "ok": False,
-                "error": "payment_create_failed",
-                "message": f"Не удалось создать платёж: {exc}",
-            }
+            sb_set_user_email(user_id, email)
+        except Exception:
+            pass
+        stored_email = email
 
+    if not stored_email:
         return {
-            "ok": True,
-            "method": "yookassa",
-            "payment_id": payment_id,
-            "confirmation_url": url,
-            "tokens": tokens,
-            "amount_rub": amount_rub,
-            "customer_email": stored_email,
+            "ok": False,
+            "need_email": True,
+            "message": "Для оплаты картой или СБП нужен email для чека.",
         }
 
-    # Stars prices and their accounting RUB basis are independent of card/SBP prices.
-    amount_rub = int(pack.get("stars_rub") or pack.get("rub") or 0)
-    # Fallback: Telegram Stars invoice is sent into the bot chat.
     try:
-        payload_str = f"stars_topup:{tokens}:{user_id}"
-        await tg_send_stars_invoice(
-            user_id,
-            title,
-            f"{tokens} токенов • {stars}⭐ (≈{amount_rub}₽)",
-            payload_str,
-            stars,
+        payment_id, url = await _tg_create_cabinet_payment(
+            payment_account=selected_account,
+            authenticated_user=authenticated,
+            amount_rub=amount_rub,
+            description=title,
+            user_id=user_id,
+            tokens=tokens,
+            customer_email=stored_email,
         )
     except Exception as exc:
         return {
             "ok": False,
-            "error": "stars_invoice_failed",
-            "message": f"Не удалось отправить инвойс Stars: {exc}",
+            "error": "payment_create_failed",
+            "message": f"Не удалось создать платёж: {exc}",
         }
 
     return {
         "ok": True,
-        "method": "telegram_stars",
-        "sent_to_bot": True,
+        "method": "tbank",
+        "payment_id": payment_id,
+        "confirmation_url": url,
         "tokens": tokens,
         "amount_rub": amount_rub,
-        "stars": stars,
-        "message": "Инвойс Telegram Stars отправлен в чат с ботом.",
+        "customer_email": stored_email,
     }
 
 
@@ -2807,9 +2800,8 @@ def _topup_packs_kb() -> dict:
         title = str(p.get("title") or "").strip()
         prefix = f"{badge} " if badge else ""
         suffix = f" • {title}" if title else ""
-        price_label = f"{rub}₽" if _yookassa_enabled() else f"{int(p['stars'])}⭐"
         btns.append({
-            "text": f"{prefix}{price_label} • {tokens} токенов{suffix}",
+            "text": f"{prefix}{rub}₽ • {tokens} токенов{suffix}",
             "callback_data": f"topup:pack:{tokens}"
         })
 
@@ -3697,28 +3689,36 @@ async def tg_yookassa_payment_status(request: Request):
     if not payment_id:
         return {"ok": False, "error": "payment_id_required"}
 
+    is_tbank = payment_id.startswith("tb-")
     try:
-        result = await reconcile_yookassa_payment(
-            payment_id,
-            expected_user_id=user_id,
-            source="tg_client_status",
-        )
+        if is_tbank:
+            if not _tg_payment_authenticated(request, user_id):
+                raise PermissionError("Требуется вход через Telegram.")
+            result = await tbank_payments.buyer_status(payment_id, user_id)
+        else:
+            result = await reconcile_yookassa_payment(
+                payment_id, expected_user_id=user_id, source="tg_client_status",
+            )
     except PermissionError:
         return Response(status_code=403, content="forbidden")
     except Exception as exc:
         try:
-            print(f"[yookassa] tg status reconcile failed payment_id={payment_id}: {exc}", flush=True)
+            print(f"[payments] tg status reconcile failed payment_id={payment_id}: {exc}", flush=True)
         except Exception:
             pass
         return {"ok": False, "error": "reconcile_failed", "message": "Не удалось проверить оплату. Попробуйте обновить баланс ещё раз."}
 
-    if str(result.get("status") or "") == "applied":
+    if not is_tbank and result.get("status") == "applied":
         try:
             await _yookassa_post_apply_side_effects(result, event="client.status")
         except Exception:
             pass
     try:
-        result["balance_tokens"] = int((await asyncio.to_thread(get_balance, user_id)) or result.get("balance_tokens") or 0)
+        balance = await asyncio.to_thread(get_balance, user_id)
+        if balance is not None:
+            result["balance_tokens"] = int(balance)
+            if is_tbank and result.get("status") == "applied":
+                result["credit_message"] = tbank_chat.credit_message(result["tokens"], int(balance))
     except Exception:
         pass
     return result
@@ -11388,7 +11388,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             )
             return {"ok": True}
             
-        # --- Balance topup (Stars) ---
+        # --- Balance topup ---
         if chat_id and user_id and data.startswith("topup:"):
             # topup:menu
             if data == "topup:menu":
@@ -11412,64 +11412,26 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     await tg_send_message(chat_id, "Пакет не найден. Нажми «Баланс» → «Пополнить» ещё раз.")
                     return {"ok": True}
 
-                stars = int(pack["stars"])
-                amount_rub = int(pack.get("rub") or 0)
-                title = f"Пополнение баланса: {tokens} токенов"
-                description = f"{tokens} токенов • {amount_rub}₽ (оплата картой/СБП)"
+                selected_account = parts[3] if len(parts) >= 4 else None
 
-                if _yookassa_enabled():
-                    try:
-                        available = payment_methods(user_id, authenticated=True)
-                        selected_account = parts[3] if len(parts) >= 4 else None
-                        if not selected_account and len(available["methods"]) > 1:
-                            await tg_send_message(
-                                chat_id,
-                                f"Выберите способ оплаты: {tokens} токенов, {amount_rub}₽",
-                                reply_markup={"inline_keyboard": [
-                                    [{"text": method["label"], "callback_data": f"topup:pack:{tokens}:{method['id']}"}]
-                                    for method in available["methods"]
-                                ]},
-                            )
-                            return {"ok": True}
-                        selected_account = checkout_shop(selected_account, user_id, authenticated=True).account
-                        # Для сервиса «Чеки от ЮKassa» часто обязателен email покупателя.
-                        email = sb_get_user_email(user_id)
-                        if not email:
-                            # Запоминаем выбранный пакет и просим email (переживает рестарт Render)
-                            sb_set_user_state(user_id, "yk_wait_email", {"tokens": int(tokens), "amount_rub": int(amount_rub), "title": title, "payment_account": selected_account})
-                            await tg_send_message(
-                                chat_id,
-                                "📧 Для оплаты мне нужен email для чека.\n"
-                                "Пришли email одним сообщением (пример: name@gmail.com).\n\n"
-                                "После этого я сразу пришлю кнопку оплаты.",
-                                reply_markup=_help_menu_for(user_id),
-                            )
-                            return {"ok": True}
-
-                        payment_id, url = await create_yookassa_payment(
-                            payment_account=selected_account,
-                            authenticated_user=True,
-                            amount_rub=amount_rub,
-                            description=title,
-                            user_id=user_id,
-                            tokens=tokens,
-                            customer_email=email,
-                        )
-                        if not url:
-                            raise RuntimeError("no confirmation_url from YooKassa")
+                try:
+                    selected_account = select_checkout_account(selected_account, user_id, authenticated=True)
+                    email = sb_get_user_email(user_id)
+                    if not email:
+                        # Запоминаем выбранный пакет и просим email (переживает рестарт Render)
+                        sb_set_user_state(user_id, "yk_wait_email", {"tokens": tokens})
                         await tg_send_message(
                             chat_id,
-                            f"💳 Оплата через ЮKassa\nСумма: {amount_rub}₽\nПакет: {tokens} токенов\n\nНажми кнопку ниже, чтобы оплатить (карта / СБП):",
-                            reply_markup={"inline_keyboard": [[{"text": f"Оплатить {amount_rub}₽", "url": url}]]},
+                            "📧 Для оплаты мне нужен email для чека.\n"
+                            "Пришли email одним сообщением (пример: name@gmail.com).\n\n"
+                            "После этого я сразу пришлю кнопку оплаты.",
+                            reply_markup=_help_menu_for(user_id),
                         )
-                    except Exception as e:
-                        await tg_send_message(chat_id, f"Не смог создать платёж ЮKassa: {e}\nПопробуй ещё раз.", reply_markup=_topup_packs_kb())
-                    return {"ok": True}
+                        return {"ok": True}
 
-                # fallback (Telegram Stars): retain the original RUB equivalent.
-                amount_rub = int(pack.get("stars_rub") or pack.get("rub") or 0)
-                payload = f"stars_topup:{tokens}:{user_id}"
-                await tg_send_stars_invoice(chat_id, title, f"{tokens} токенов • {stars}⭐ (≈{amount_rub}₽)", payload, stars)
+                    await _tg_send_pack_payment(chat_id, user_id, pack, email, selected_account)
+                except Exception as e:
+                    await tg_send_message(chat_id, f"Не удалось создать платёж: {e}\nПопробуй ещё раз.", reply_markup=_topup_packs_kb())
                 return {"ok": True}
 
             # Unknown topup callback: ignore silently
@@ -12158,29 +12120,16 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         if sb_state == "yk_wait_email" and isinstance(sb_payload, dict):
             email = (incoming_text or "").strip().lower()
             if sb_set_user_email(user_id, email):
-                # очищаем state и создаём платёж сразу
                 try:
-                    tokens = int(sb_payload.get("tokens") or 0)
-                    amount_rub = int(sb_payload.get("amount_rub") or 0)
-                    title = str(sb_payload.get("title") or f"Пополнение баланса: {tokens} токенов")
+                    pack = _find_pack_by_tokens(int(sb_payload.get("tokens") or 0))
+                    if not pack:
+                        raise ValueError("Пакет больше недоступен.")
+                    # No bank order exists yet. The new link identifies T-Bank before the buyer pays.
+                    account = select_checkout_account(None, user_id, authenticated=True)
+                    await _tg_send_pack_payment(chat_id, user_id, pack, email, account)
                     sb_clear_user_state(user_id)
-
-                    payment_id, url = await create_yookassa_payment(
-                        payment_account=sb_payload.get("payment_account"),
-                        authenticated_user=True,
-                        amount_rub=amount_rub,
-                        description=title,
-                        user_id=user_id,
-                        tokens=tokens,
-                        customer_email=email,
-                    )
-                    await tg_send_message(
-                        chat_id,
-                        f"💳 Оплата через ЮKassa\nСумма: {amount_rub}₽\nПакет: {tokens} токенов\n\nНажми кнопку ниже, чтобы оплатить (карта / СБП):",
-                        reply_markup={"inline_keyboard": [[{"text": f"Оплатить {amount_rub}₽", "url": url}]]},
-                    )
                 except Exception as e:
-                    await tg_send_message(chat_id, f"Не смог создать платёж ЮKassa: {e}\nПопробуй ещё раз: «Баланс» → «Пополнить».", reply_markup=_help_menu_for(user_id))
+                    await tg_send_message(chat_id, f"Не удалось создать платёж: {e}\nПопробуй ещё раз: «Баланс» → «Пополнить».", reply_markup=_help_menu_for(user_id))
                 return {"ok": True}
             else:
                 await tg_send_message(chat_id, "Не похоже на email 😅\nПришли корректный email одним сообщением (пример: name@gmail.com).")

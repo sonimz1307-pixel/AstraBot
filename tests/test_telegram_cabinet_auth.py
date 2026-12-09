@@ -1,8 +1,10 @@
-"""Regression: reply-keyboard -> inline launch -> signed new-shop checkout.
+"""Regression: reply-keyboard -> inline launch -> signed T-Bank checkout.
 
 All Telegram, database and payment calls are local stubs. No money is charged.
 """
 import ast
+import asyncio
+import logging
 import hashlib
 import hmac
 import json
@@ -15,7 +17,7 @@ import urllib.parse
 from typing import Any, Dict, Optional
 from unittest.mock import AsyncMock, Mock, patch
 
-from test_yookassa_dual_shop import ROOT, ENV, accounts, extract_functions
+from test_yookassa_dual_shop import ROOT, ENV, accounts, extract_functions, with_tg_payments
 
 
 TOKEN = 'offline-cabinet-bot-token'
@@ -43,7 +45,7 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
             'tg_topup_create', 'tg_subscription_create', '_handle_account_entry_message',
             '_main_menu_keyboard',
         }, dict(
-            Any=Any, Dict=Dict, Optional=Optional, Request=object,
+            Any=Any, Dict=Dict, Optional=Optional, Request=object, asyncio=asyncio, logging=logging,
             urllib=urllib, json=json, time=time, hmac=hmac, hashlib=hashlib,
             TELEGRAM_BOT_TOKEN=TOKEN, WEBAPP_ACCOUNT_URL='https://app.example.invalid/webapp/account',
             WEBAPP_KLING_URL='https://app.example.invalid/webapp/kling',
@@ -60,6 +62,7 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
             get_current_subscription=lambda uid: {'is_active': False},
             _subscription_public_payload_for_tg=lambda uid: {},
         ))
+        with_tg_payments(self.scope)
 
     @staticmethod
     def message(text='', data=None, *, private=True):
@@ -69,7 +72,7 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
             msg['web_app_data'] = {'data': json.dumps(data)}
         return msg
 
-    def request(self, raw, *, selected='new'):
+    def request(self, raw, *, selected=None):
         return types.SimpleNamespace(headers={'X-Telegram-Init-Data': raw}, query_params={'uid': '777'},
             json=AsyncMock(return_value={'uid': 777, 'tokens': 5, 'plan_code': 'pulse',
                 'payment_account': selected, 'email': 'buyer@example.invalid'}))
@@ -115,15 +118,25 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
         self.create.assert_not_awaited()
         self.save_email.assert_not_called()
 
-    async def test_fresh_inline_session_can_buy_tokens_and_subscription_after_legacy_is_off(self):
+    async def test_signed_cabinet_defaults_to_bank_and_rejects_all_stale_selections(self):
+        bank = self.scope['tbank_payments']
         for route in ['tg_topup_create', 'tg_subscription_create']:
-            with self.subTest(route=route):
+            result = await self.scope[route](self.request(signed_data()))
+            self.assertTrue(result['ok'], result)
+            fields = bank.create_payment.await_args.kwargs
+            self.assertEqual((fields['payment_account'], fields['user_id']), ('tbank', 42))
+            bank.create_payment.reset_mock()
+            self.save_email.reset_mock()
+            for stale in ['legacy', 'new']:
+                result = await self.scope[route](self.request(signed_data(), selected=stale))
+                self.assertFalse(result['ok'])
+            with patch.object(bank, 'checkout_available', return_value=False):
                 result = await self.scope[route](self.request(signed_data()))
-                self.assertTrue(result['ok'], result)
-                args = self.create.call_args.kwargs
-                self.assertEqual(args['payment_account'], 'new')
-                self.assertEqual(args['user_id'], 42)  # ignores spoofed uid=777
-                self.assertTrue(args['authenticated_user'])
+                self.assertFalse(result['ok'])
+                self.assertIn('недоступна', result['message'])
+            self.save_email.assert_not_called()
+            bank.create_payment.assert_not_awaited()
+        self.create.assert_not_awaited()
 
     async def test_expired_forged_and_other_bot_sessions_still_fail_closed(self):
         for raw in [signed_data(age=90000), signed_data().replace('offline-session', 'forged'),
@@ -139,6 +152,63 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result['ok'])
         self.assertEqual(result['error'], 'payment_create_failed')
         self.create.assert_not_awaited()
+
+    async def test_tbank_requires_signed_session_and_uses_server_catalog(self):
+        bank = self.scope['tbank_payments']
+        bank.checkout_available = lambda: True
+        bank.create_payment = AsyncMock(return_value=('tb-id', 'https://pay.tbank.ru/unit'))
+        for route in ['tg_topup_create', 'tg_subscription_create']:
+            for raw in ['', signed_data(age=90000), signed_data(token='wrong-token')]:
+                result = await self.scope[route](self.request(raw, selected='tbank'))
+                self.assertEqual(result['error'], 'telegram_auth_required')
+        self.save_email.assert_not_called()
+        bank.create_payment.assert_not_awaited()
+        for route, expected in [('tg_topup_create', (65, 5)), ('tg_subscription_create', (210, 20))]:
+            result = await self.scope[route](self.request(signed_data(), selected='tbank'))
+            self.assertEqual((result['method'], result['payment_id']), ('tbank', 'tb-id'))
+            fields = bank.create_payment.await_args.kwargs
+            self.assertEqual((fields['amount_rub'], fields['tokens']), expected)
+            self.assertEqual(fields['user_id'], 42)
+            self.assertTrue(fields['telegram_checkout'])
+            self.assertTrue(fields['return_to_chat'])
+            self.assertIsNone(fields['return_url'])
+            self.assertEqual(self.send.await_args.args[0], 42)
+            self.scope['tbank_chat'].register_message.assert_awaited_with('tb-id', 42, self.send.return_value)
+        self.assertEqual(fields['payment_metadata']['plan_code'], 'pulse')
+        self.create.assert_not_awaited()
+
+    async def test_bank_form_still_opens_when_chat_receipt_is_unavailable(self):
+        bank = self.scope['tbank_payments']
+        bank.checkout_available = lambda: True
+        bank.create_payment = AsyncMock(return_value=('tb-id', 'https://pay.tbank.ru/unit'))
+        self.send.side_effect = TimeoutError()
+        result = await self.scope['tg_topup_create'](self.request(signed_data(), selected='tbank'))
+        self.assertEqual(result['confirmation_url'], 'https://pay.tbank.ru/unit')
+        self.scope['tbank_chat'].register_message.assert_not_awaited()
+
+    async def test_tbank_status_owner_and_no_yookassa_side_effects(self):
+        from app.services.tbank_chat import credit_message
+        from types import SimpleNamespace
+        scope = extract_functions({'tg_yookassa_payment_status'}, self.scope)
+        bank = scope['tbank_payments']
+        bank.buyer_status = AsyncMock(return_value={'status': 'applied', 'ok': True, 'tokens': 5})
+        scope['tbank_chat'].credit_message = credit_message
+        scope.update(asyncio=asyncio, Response=lambda **kw: SimpleNamespace(**kw),
+                     get_balance=lambda uid: 15, _yookassa_post_apply_side_effects=AsyncMock(),
+                     reconcile_yookassa_payment=AsyncMock())
+        for raw in ['', signed_data()]:
+            request = self.request(raw)
+            request.json = AsyncMock(return_value={'uid': 777, 'payment_id': 'tb-id'})
+            result = await scope['tg_yookassa_payment_status'](request)
+            if raw:
+                self.assertEqual(result['balance_tokens'], 15)
+                self.assertEqual(result['credit_message'], '✅ Зачислено 5 токенов.\nТеперь на балансе 15 токенов.')
+                bank.buyer_status.assert_awaited_once_with('tb-id', 42)
+            else:
+                self.assertEqual(result.status_code, 403)
+                bank.buyer_status.assert_not_awaited()
+        scope['_yookassa_post_apply_side_effects'].assert_not_awaited()
+        scope['reconcile_yookassa_payment'].assert_not_awaited()
 
     def test_entry_dispatch_precedes_existing_webapp_and_state_handlers(self):
         source = (ROOT / 'main.py').read_text()

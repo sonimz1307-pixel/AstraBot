@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AstraBot — Тарифы</title>
+  <title>Nabex — Токены и тарифы</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
@@ -13,14 +13,17 @@
       --panel:#121317;
       --panel-2:#15171d;
       --border:rgba(255,255,255,.08);
-      --muted:rgba(255,255,255,.62);
+      --border-2:rgba(255,255,255,.14);
+      --muted:rgba(255,255,255,.64);
       --muted-2:rgba(255,255,255,.62);
       --white:#f5f7fb;
-      --lite:#39d88b;
-      --plus:#fc642d;
-      --pro:#7b67ff;
-      --ultra:#C9A84C;
-      --shadow:0 16px 50px rgba(0,0,0,.32);
+      --orange:#fc642d;
+      --orange-2:#ffb13f;
+      --green:#39d88b;
+      --purple:#7b67ff;
+      --gold:#d7b859;
+      --blue:#33c9ff;
+      --shadow:0 18px 56px rgba(0,0,0,.34);
       --radius:28px;
     }
     *{box-sizing:border-box}
@@ -28,393 +31,950 @@
     body{
       font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;
       background:
-        radial-gradient(1100px 520px at 22% 0%, rgba(252,100,45,.16), transparent 52%),
-        radial-gradient(900px 520px at 78% 8%, rgba(123,103,255,.18), transparent 48%),
-        radial-gradient(820px 420px at 76% 64%, rgba(201,168,76,.10), transparent 45%),
+        radial-gradient(1100px 520px at 18% 0%, rgba(252,100,45,.16), transparent 52%),
+        radial-gradient(900px 520px at 82% 6%, rgba(123,103,255,.18), transparent 48%),
+        radial-gradient(820px 420px at 78% 66%, rgba(201,168,76,.10), transparent 45%),
         linear-gradient(180deg,#06070b 0%,#090b11 100%);
       color:var(--white);
       min-height:100vh;
     }
     a{text-decoration:none;color:inherit}
-    .page{max-width:1380px;margin:0 auto;padding:24px 22px 64px}
+    button{font:inherit}
+    .page{max-width:1500px;margin:0 auto;padding:22px 24px 56px}
 
     .topbar{
       display:flex;align-items:center;justify-content:space-between;gap:16px;
-      padding:14px 16px;
-      background:linear-gradient(180deg, rgba(17,19,25,.9), rgba(12,14,20,.82));
-      border:1px solid rgba(255,255,255,.07);
-      border-radius:26px;
-      box-shadow:var(--shadow);
+      padding:12px 18px;
+      background:linear-gradient(180deg, rgba(64,39,14,.72), rgba(18,17,18,.88));
+      border:1px solid rgba(255,150,62,.20);
+      border-radius:16px;
+      box-shadow:0 14px 34px rgba(0,0,0,.34), inset 0 1px 0 rgba(255,255,255,.05);
       backdrop-filter: blur(18px);
-      margin-bottom:34px;
+      margin-bottom:24px;
     }
-    .brand{display:flex;align-items:center;gap:14px;min-width:0}
-    .brand-mark{
-      width:52px;height:52px;border-radius:18px;position:relative;flex:0 0 auto;
-      background:
-        radial-gradient(circle at 35% 35%, rgba(255,255,255,.28), transparent 42%),
-        linear-gradient(145deg, rgba(255,255,255,.16), rgba(255,255,255,.04));
-      border:1px solid rgba(255,255,255,.10);
-      box-shadow: inset 0 1px 12px rgba(255,255,255,.06), 0 10px 26px rgba(0,0,0,.25);
+    .brand{min-width:0;max-width:780px}
+    .brand-kicker{
+      font-size:11px;font-weight:900;letter-spacing:.18em;text-transform:uppercase;
+      color:#ffbd68;line-height:1;margin-bottom:10px;
     }
-    .brand-mark::before,
-    .brand-mark::after{
-      content:"";position:absolute;top:50%;width:12px;height:12px;border-radius:50%;background:#fff;transform:translateY(-50%);
-      filter:drop-shadow(0 0 12px rgba(255,255,255,.36));opacity:.95;
-    }
-    .brand-mark::before{left:14px}
-    .brand-mark::after{right:14px}
-    .brand-title{font-size:18px;font-weight:800;line-height:1.1}
-    .brand-subtitle{font-size:13px;color:var(--muted);line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:520px}
-    .nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}
-    .pill,
-    .btn{
-      height:48px;padding:0 22px;border-radius:18px;border:1px solid rgba(255,255,255,.07);
+    .brand-subtitle{font-size:13px;color:rgba(255,255,255,.66);line-height:1.32;max-width:780px;letter-spacing:-.01em}
+    .nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end;flex:0 0 auto}
+    .pill,.btn{
+      height:40px;padding:0 16px;border-radius:12px;border:1px solid rgba(255,255,255,.08);
       display:inline-flex;align-items:center;justify-content:center;gap:10px;
-      font-weight:700;letter-spacing:-.01em;cursor:pointer;transition:.22s ease;
+      font-size:14px;font-weight:850;letter-spacing:-.01em;cursor:pointer;transition:.22s ease;white-space:nowrap;
     }
-    .pill{background:rgba(255,255,255,.04);color:rgba(255,255,255,.84)}
-    .pill.active{background:rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
-    .btn{background:linear-gradient(180deg,#ff893f 0%, #fc642d 100%);color:#111;border-color:rgba(255,160,97,.32);box-shadow:0 10px 26px rgba(252,100,45,.28)}
-    .btn:hover{transform:translateY(-1px)}
+    .pill{background:rgba(255,255,255,.045);color:rgba(255,255,255,.86)}
+    .btn{background:linear-gradient(180deg,#ffb13f 0%, #ff8e25 100%);color:#1b0d02;border-color:rgba(255,180,76,.32);box-shadow:0 12px 28px rgba(255,142,37,.25)}
+    .pill:hover,.btn:hover,.tab-btn:hover,.select:hover{transform:translateY(-1px)}
 
-    .hero{padding:30px 0 6px;text-align:center}
-    .hero h1{
-      margin:0;
-      font-size:clamp(44px,6.4vw,84px);
-      line-height:.98;
-      letter-spacing:-.06em;
-      font-weight:900;
-    }
-    .hero p{max-width:900px;margin:18px auto 0;color:var(--muted);font-size:clamp(17px,1.8vw,24px);line-height:1.36}
-    .hero-chips{display:flex;justify-content:center;gap:14px;flex-wrap:wrap;margin-top:28px}
-    .hero-chip{
-      height:58px;padding:0 22px;border-radius:21px;
-      background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);
-      color:#f0f2f8;font-weight:800;font-size:15px;letter-spacing:-.02em;
-      display:flex;align-items:center;justify-content:center;
-      box-shadow:inset 0 1px 0 rgba(255,255,255,.04);
-    }
+    .hero{padding:22px 0 12px;text-align:center}
+    .hero h1{margin:0;font-size:clamp(38px,5.4vw,68px);line-height:.98;letter-spacing:-.06em;font-weight:950}
+    .hero p{max-width:930px;margin:18px auto 0;color:var(--muted);font-size:clamp(17px,1.8vw,24px);line-height:1.36}
 
-    .pricing-wrap{margin-top:34px}
-    .pricing-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:stretch}
+    .mode-switch{
+      width:min(100%, 760px);
+      margin:30px auto 0;
+      padding:6px;
+      display:grid;
+      grid-template-columns:1fr 1fr;
+      gap:6px;
+      border-radius:22px;
+      background:rgba(255,255,255,.045);
+      border:1px solid rgba(255,255,255,.09);
+      box-shadow:inset 0 1px 0 rgba(255,255,255,.04), 0 16px 40px rgba(0,0,0,.22);
+    }
+    .tab-btn{
+      min-height:58px;
+      border:0;
+      border-radius:17px;
+      cursor:pointer;
+      background:transparent;
+      color:rgba(255,255,255,.68);
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      gap:10px;
+      font-size:16px;
+      font-weight:950;
+      letter-spacing:-.02em;
+      transition:.22s ease;
+    }
+    .tab-btn.active{
+      color:#170d03;
+      background:linear-gradient(180deg,#ffb13f 0%, #ff8e25 100%);
+      box-shadow:0 12px 30px rgba(255,142,37,.22), inset 0 1px 0 rgba(255,255,255,.20);
+    }
+    .tab-panel[hidden]{display:none!important}
+
+    .explain-grid{
+      max-width:1000px;
+      margin:22px auto 0;
+      display:grid;
+      grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:12px;
+    }
+    .explain-card{
+      border-radius:20px;
+      border:1px solid rgba(255,255,255,.08);
+      background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.025));
+      padding:16px 18px;
+      text-align:left;
+    }
+    .explain-title{font-weight:950;font-size:15px;margin-bottom:6px;color:#fff}
+    .explain-text{font-size:13px;line-height:1.42;color:var(--muted)}
+
+    .pricing-wrap{max-width:1460px;margin:30px auto 0}
+    .pricing-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px;align-items:stretch}
 
     .card-shell{
       position:relative;border-radius:30px;padding:1px;
       background:linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.03));
-      min-height:100%;
-      box-shadow:var(--shadow);
-      overflow:hidden;
+      min-height:100%;box-shadow:var(--shadow);overflow:hidden;
     }
-    .card-shell::before{
-      content:"";position:absolute;inset:0;pointer-events:none;opacity:.75;
-      background:radial-gradient(520px 220px at 50% -8%, rgba(255,255,255,.08), transparent 50%);
-    }
-    .card-shell.lite{box-shadow:0 22px 54px rgba(0,0,0,.28), 0 0 0 1px rgba(57,216,139,.05)}
-    .card-shell.plus{box-shadow:0 24px 58px rgba(252,100,45,.12), 0 0 0 1px rgba(252,100,45,.06)}
-    .card-shell.pro{box-shadow:0 24px 58px rgba(123,103,255,.12), 0 0 0 1px rgba(123,103,255,.06)}
-    .card-shell.ultra{box-shadow:0 24px 60px rgba(201,168,76,.14), 0 0 0 1px rgba(201,168,76,.08)}
+    .card-shell::before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.75;background:radial-gradient(520px 220px at 50% -8%, rgba(255,255,255,.08), transparent 50%)}
+    .lite{--accent:var(--green)}
+    .plus{--accent:var(--orange)}
+    .pro{--accent:var(--purple)}
+    .ultra{--accent:var(--gold)}
+    .mega{--accent:var(--blue)}
+    .free{--accent:rgba(255,255,255,.65)}
+    .spark{--accent:var(--orange)}
+    .pulse{--accent:var(--purple)}
+    .nexus{--accent:var(--gold)}
 
     .card-badge{
       position:absolute;left:1px;right:1px;top:1px;height:36px;border-radius:29px 29px 0 0;
-      display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:900;letter-spacing:.04em;text-transform:uppercase;z-index:2;
+      display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:950;letter-spacing:.04em;text-transform:uppercase;z-index:2;
+      background:linear-gradient(180deg,var(--badge-from),var(--badge-to));color:var(--badge-color);
     }
-    .card-badge.plus{background:linear-gradient(180deg,#fc7c3d 0%, #fc642d 100%);color:#120b08}
-    .card-badge.ultra{background:linear-gradient(180deg,#eed171 0%, #d7b859 100%);color:#1c1405}
+    .badge-orange{--badge-from:#fc7c3d;--badge-to:#fc642d;--badge-color:#120b08}
+    .badge-gold{--badge-from:#eed171;--badge-to:#d7b859;--badge-color:#1c1405}
+    .badge-blue{--badge-from:#72e7ff;--badge-to:#2aa8ff;--badge-color:#07131e}
+    .badge-purple{--badge-from:#9a8cff;--badge-to:#7b67ff;--badge-color:#100b25}
 
     .card{
-      position:relative;display:flex;flex-direction:column;height:100%;min-height:690px;
-      border-radius:29px;padding:56px 22px 22px;
-      background:
-        radial-gradient(340px 180px at 50% -8%, rgba(255,255,255,.05), transparent 55%),
-        linear-gradient(180deg, rgba(18,20,27,.98), rgba(12,14,20,.98));
+      position:relative;display:flex;flex-direction:column;height:100%;min-height:360px;
+      border-radius:29px;padding:50px 18px 18px;
+      background:radial-gradient(340px 180px at 50% -8%, rgba(255,255,255,.05), transparent 55%),linear-gradient(180deg, rgba(18,20,27,.98), rgba(12,14,20,.98));
       overflow:hidden;
     }
-    .card.has-badge{padding-top:60px}
-    .card.plus{background:linear-gradient(180deg, #161210 0%, #12141b 38%, #0f1118 100%)}
-    .card.pro{background:linear-gradient(180deg, #13141d 0%, #11131b 40%, #0d1017 100%)}
-    .card.ultra{background:linear-gradient(180deg, #141208 0%, #111218 42%, #0f1016 100%)}
+    .card.has-badge{padding-top:56px}
+    .card::after{content:"";position:absolute;inset:auto -12% -24% -12%;height:54%;pointer-events:none;opacity:.45;background:radial-gradient(circle at 50% 0%, var(--accent), transparent 48%);filter:blur(22px)}
+    .plus .card,.spark .card{background:linear-gradient(180deg, #161210 0%, #12141b 38%, #0f1118 100%)}
+    .pro .card,.pulse .card{background:linear-gradient(180deg, #13141d 0%, #11131b 40%, #0d1017 100%)}
+    .ultra .card,.nexus .card{background:linear-gradient(180deg, #151308 0%, #111218 42%, #0f1016 100%)}
+    .mega .card{background:linear-gradient(180deg, #081521 0%, #111722 42%, #0f1016 100%)}
 
-    .card::after{
-      content:"";position:absolute;inset:auto -12% -24% -12%;height:54%;pointer-events:none;opacity:.45;
-      background:radial-gradient(circle at 50% 0%, var(--glow), transparent 48%);
-    }
-    .lite .card{--glow:rgba(57,216,139,.10)}
-    .plus .card{--glow:rgba(252,100,45,.18)}
-    .pro .card{--glow:rgba(123,103,255,.16)}
-    .ultra .card{--glow:rgba(201,168,76,.18)}
-
-    .top{position:relative;z-index:1;display:grid;grid-template-rows:auto minmax(70px,auto) auto minmax(96px,auto);row-gap:10px}
-    .eyebrow{display:flex;align-items:center;gap:12px;font-size:19px;font-weight:800;letter-spacing:-.03em;margin-bottom:0;min-height:34px}
+    .top{position:relative;z-index:1;display:grid;grid-template-rows:auto auto auto auto;row-gap:9px}
+    .eyebrow{display:flex;align-items:center;gap:12px;font-size:18px;font-weight:850;letter-spacing:-.03em;min-height:34px;color:#fff}
     .plan-badge{
       width:34px;height:34px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;
-      font-size:15px;font-weight:900;line-height:1;flex:0 0 auto;
-      border:1px solid rgba(255,255,255,.10);
+      font-size:15px;font-weight:950;line-height:1;flex:0 0 auto;
+      border:1px solid rgba(255,255,255,.10);background:rgba(255,255,255,.055);color:var(--accent);
       box-shadow:inset 0 1px 0 rgba(255,255,255,.10), 0 10px 24px rgba(0,0,0,.22);
     }
-    .plan-badge.lite{background:linear-gradient(180deg, rgba(57,216,139,.32), rgba(57,216,139,.12)); color:#eafff3}
-    .plan-badge.plus{background:linear-gradient(180deg, rgba(252,100,45,.34), rgba(252,100,45,.12)); color:#fff0e8}
-    .plan-badge.pro{background:linear-gradient(180deg, rgba(123,103,255,.34), rgba(123,103,255,.12)); color:#f4efff}
-    .plan-badge.ultra{background:linear-gradient(180deg, rgba(201,168,76,.36), rgba(201,168,76,.14)); color:#fff6db}
-    .plan-name{display:inline-block;transform:translateY(1px)}
-    .eyebrow.lite{color:#f1fff8}
-    .eyebrow.plus{color:#fff4ef}
-    .eyebrow.pro{color:#f4f0ff}
-    .eyebrow.ultra{color:#fff6de}
+    .subtitle{font-size:14px;line-height:1.5;color:var(--muted);min-height:0;margin:0}
+    .price-row{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;margin:2px 0 0;flex-wrap:nowrap}
+    .price{font-size:48px;line-height:.9;font-weight:950;letter-spacing:-.06em;flex:0 1 auto;min-width:0}
+    .per{font-size:15px;color:var(--muted);font-weight:650;padding-bottom:8px;white-space:nowrap;flex:0 0 auto;text-align:right}
 
-    .subtitle{font-size:16px;line-height:1.5;color:var(--muted);min-height:0;margin:0}
-
-    .price-row{display:flex;align-items:flex-end;gap:10px;margin:2px 0 0}
-    .price{font-size:66px;line-height:.9;font-weight:900;letter-spacing:-.06em}
-    .per{font-size:18px;color:var(--muted);font-weight:600;padding-bottom:8px}
-
-    .token-box{padding:16px 0 18px;border-top:1px solid rgba(255,255,255,.05);border-bottom:1px solid rgba(255,255,255,.05);margin:0}
-    .token-title{font-size:20px;font-weight:900;letter-spacing:-.03em;display:flex;align-items:center;gap:10px}
-    .token-desc{margin-top:8px;font-size:15px;line-height:1.5;color:var(--muted)}
-
-    .action{margin:18px 0}
-    .action .select{
-      width:100%;height:62px;border:none;border-radius:18px;font-size:18px;font-weight:900;letter-spacing:-.02em;cursor:pointer;transition:.22s ease;
+    .token-box,.plan-core{
+      padding:16px 0 18px;border-top:1px solid rgba(255,255,255,.05);border-bottom:1px solid rgba(255,255,255,.05);margin:0;
     }
-    .lite .select,.pro .select{
-      background:linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.04));
-      color:#fff;border:1px solid rgba(255,255,255,.08);
-      box-shadow:inset 0 1px 0 rgba(255,255,255,.04);
-    }
-    .plus .select{background:linear-gradient(180deg,#ff8a40 0%, #fc642d 100%);color:#130c08;box-shadow:0 10px 26px rgba(252,100,45,.3)}
-    .ultra .select{background:linear-gradient(180deg,#e8cd77 0%, #cfaf51 100%);color:#1b1307;box-shadow:0 10px 26px rgba(201,168,76,.28)}
-    .action .select:hover{transform:translateY(-1px)}
+    .token-title,.core-title{font-size:18px;font-weight:950;letter-spacing:-.03em;display:flex;align-items:center;gap:10px}
+    .token-desc,.core-desc{margin-top:7px;font-size:14px;line-height:1.5;color:var(--muted)}
 
-    .section-label{font-size:14px;font-weight:900;letter-spacing:.12em;text-transform:uppercase;color:var(--muted-2);margin-bottom:12px}
-    .list{list-style:none;padding:0;margin:0 0 18px;display:flex;flex-direction:column;gap:14px}
-    .list li{display:flex;gap:12px;font-size:16px;line-height:1.5;color:#e9edf7}
-    .dot{width:7px;height:7px;border-radius:50%;margin-top:10px;flex:0 0 auto;background:var(--accent)}
-    .lite{--accent:var(--lite)}
-    .plus{--accent:var(--plus)}
-    .pro{--accent:var(--pro)}
-    .ultra{--accent:var(--ultra)}
+    .action{margin:14px 0}
+    .select{
+      width:100%;height:54px;border:none;border-radius:16px;font-size:16px;font-weight:950;letter-spacing:-.02em;cursor:pointer;transition:.22s ease;
+    }
+    .lite .select,.pro .select,.free .select{
+      background:linear-gradient(180deg, rgba(255,255,255,.07), rgba(255,255,255,.04));
+      color:#fff;border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.04);
+    }
+    .plus .select,.spark .select{background:linear-gradient(180deg,#ff8a40 0%, #fc642d 100%);color:#130c08;box-shadow:0 10px 26px rgba(252,100,45,.3)}
+    .ultra .select,.nexus .select{background:linear-gradient(180deg,#e8cd77 0%, #cfaf51 100%);color:#1b1307;box-shadow:0 10px 26px rgba(201,168,76,.28)}
+    .mega .select{background:linear-gradient(180deg,#72e7ff 0%, #2aa8ff 100%);color:#07131e;box-shadow:0 10px 26px rgba(51,201,255,.28)}
+    .pulse .select{background:linear-gradient(180deg,#9a8cff 0%, #7b67ff 100%);color:#100b25;box-shadow:0 10px 26px rgba(123,103,255,.28)}
+    .select[disabled]{cursor:not-allowed;opacity:.56;filter:grayscale(.18);transform:none!important;box-shadow:none!important}
+    .plan-card.is-current .select[disabled]{opacity:1;filter:none;background:linear-gradient(180deg,#39d88b 0%,#24b874 100%);color:#05140d;box-shadow:0 10px 26px rgba(57,216,139,.22)!important}
+    .plan-card.is-current{outline:1px solid rgba(57,216,139,.38);box-shadow:0 18px 56px rgba(0,0,0,.34),0 0 0 1px rgba(57,216,139,.12)}
 
-    .bonus{
-      margin-top:auto;position:relative;z-index:1;
-      border-radius:18px;padding:16px 16px 14px;
-      background:rgba(9,10,14,.72);
-      border:1px solid rgba(255,255,255,.06);
-    }
-    .ultra .bonus{background:rgba(17,14,7,.78);border-color:rgba(201,168,76,.14)}
-    .plus .bonus{border-color:rgba(252,100,45,.12)}
-    .pro .bonus{border-color:rgba(123,103,255,.14)}
-    .bonus-title{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:900;letter-spacing:.11em;text-transform:uppercase;color:#f1f3f7;margin-bottom:12px}
-    .bonus-items{display:flex;flex-direction:column;gap:10px}
-    .bonus-row{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:16px;color:#f0f2f8}
-    .bonus-tag{
-      flex:0 0 auto;padding:5px 10px;border-radius:10px;font-size:11px;font-weight:900;letter-spacing:.08em;
-      background:#4dff8d;color:#0b160e;
-    }
-    .ultra .bonus-tag{background:#d6ff65;color:#121704}
+    .section-label{font-size:12px;font-weight:950;letter-spacing:.12em;text-transform:uppercase;color:var(--muted-2);margin-bottom:12px}
+    .list{list-style:none;padding:0;margin:0 0 14px;display:flex;flex-direction:column;gap:10px}
+    .list li{display:flex;gap:10px;font-size:14px;line-height:1.5;color:#e9edf7}
+    .dot{width:6px;height:6px;border-radius:50%;margin-top:8px;flex:0 0 auto;background:var(--accent)}
+    .bonus{margin-top:auto;position:relative;z-index:1;border-radius:16px;padding:13px 13px 12px;background:rgba(9,10,14,.72);border:1px solid rgba(255,255,255,.06)}
+    .bonus-title{display:flex;align-items:center;gap:9px;font-size:12px;font-weight:950;letter-spacing:.11em;text-transform:uppercase;color:#f1f3f7;margin-bottom:12px}
+    .bonus-items{display:flex;flex-direction:column;gap:8px}
+    .bonus-row{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:#f0f2f8}
+    .bonus-tag{flex:0 0 auto;padding:5px 10px;border-radius:10px;font-size:11px;font-weight:950;letter-spacing:.08em;background:var(--accent);color:#07100a}
     .muted-note{font-size:12px;color:var(--muted-2);margin-top:10px;line-height:1.45}
 
-    @media (max-width: 1300px){
+    .plans-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:stretch}
+    .plan-card .card{min-height:520px}
+    .benefit-list{list-style:none;padding:0;margin:14px 0 0;display:flex;flex-direction:column;gap:9px}
+    .benefit-list li{display:flex;gap:10px;font-size:13px;line-height:1.45;color:#edf0f7}
+    .benefit-list li::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);margin-top:7px;flex:0 0 auto}
+    .exclude{color:rgba(255,255,255,.56)!important}
+
+    .rules-strip{
+      max-width:1180px;margin:18px auto 0;
+      display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;
+    }
+    .rule-pill{
+      border:1px solid rgba(255,255,255,.08);
+      border-radius:18px;
+      background:rgba(255,255,255,.045);
+      padding:14px 16px;
+      color:rgba(255,255,255,.72);
+      font-size:13px;
+      line-height:1.38;
+    }
+    .rule-pill strong{color:#fff}
+
+    @media (max-width: 1320px){
+      .page{max-width:1120px}
+      .pricing-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+      .plans-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+    }
+    @media (max-width: 980px){
       .pricing-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
-      .card{min-height:660px}
+      .rules-strip{grid-template-columns:1fr}
     }
     @media (max-width: 860px){
-      .page{padding:18px 14px 40px}
-      .topbar{padding:12px 12px;border-radius:22px}
-      .brand-subtitle{max-width:280px;white-space:normal}
-      .nav{width:100%;justify-content:stretch}
-      .pill,.btn{flex:1 1 auto;height:46px}
-      .hero{padding-top:22px}
-      .hero p{font-size:17px}
-      .hero-chip{height:52px;font-size:14px;padding:0 16px}
-      .pricing-grid{grid-template-columns:1fr}
-      .card{min-height:auto;padding:56px 18px 20px}
-      .top{grid-template-rows:auto auto auto auto;row-gap:10px}
-      .subtitle{min-height:0}
-      .price{font-size:58px}
+      .page{padding:12px 10px 28px}
+      .topbar{flex-direction:column;align-items:stretch;gap:10px;padding:11px;border-radius:16px;margin-bottom:14px}
+      .brand{max-width:none}.brand-kicker{font-size:10px;margin-bottom:8px}
+      .brand-subtitle{max-width:none;font-size:12px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+      .nav{width:100%;display:grid;grid-template-columns:1fr 1fr;gap:8px;justify-content:stretch}
+      .pill,.btn{width:100%;height:42px;padding:0 12px;border-radius:14px;font-size:13px}
+      .hero{padding:6px 0 0}.hero h1{font-size:clamp(28px,8.8vw,36px);line-height:.98;letter-spacing:-.05em}.hero p{max-width:100%;margin-top:10px;font-size:13px;line-height:1.38}
+      .mode-switch{margin-top:18px;border-radius:18px}.tab-btn{min-height:48px;border-radius:14px;font-size:14px}.explain-grid{grid-template-columns:1fr;margin-top:14px}
+      .pricing-wrap{margin-top:18px}.pricing-grid,.plans-grid{grid-template-columns:1fr;gap:12px}
+      .card-shell{border-radius:22px}.card{min-height:auto;padding:16px;border-radius:21px}.card.has-badge{padding-top:48px}.card-badge{height:30px;font-size:11px;border-radius:21px 21px 0 0}
+      .plan-card .card{min-height:0}.top{row-gap:7px}.eyebrow{font-size:16px;min-height:28px;gap:9px}.plan-badge{width:28px;height:28px;border-radius:10px;font-size:13px}
+      .subtitle{font-size:13px;line-height:1.35}.price-row{align-items:center;margin-top:0}.price{font-size:40px}.per{font-size:13px;padding-bottom:4px}
+      .token-box,.plan-core{padding:10px 0 11px}.token-title,.core-title{font-size:16px}.token-desc,.core-desc{margin-top:4px;font-size:13px;line-height:1.35}.action{margin:11px 0}.select{height:48px;font-size:15px;border-radius:15px}
+      .section-label,.list{display:none}.bonus{padding:11px 12px 10px;border-radius:15px}.bonus-title{font-size:11px;margin-bottom:8px}.bonus-items{gap:7px}.bonus-row{font-size:12px}.bonus-tag{padding:4px 8px;font-size:10px}
     }
+    @media (max-width: 480px){
+      .page{padding:10px 8px 24px}.topbar{padding:10px;gap:9px}.brand-kicker{font-size:9px;margin-bottom:7px}.brand-subtitle{font-size:11px}.nav{gap:7px}.pill,.btn{height:40px;font-size:12px;padding:0 9px}.hero h1{font-size:clamp(26px,8.8vw,34px)}.hero p{font-size:12px}.card{padding:14px}.card.has-badge{padding-top:46px}.price-row{gap:8px}.price{font-size:36px}.per{font-size:12px}.token-title,.core-title{font-size:15px}.token-desc,.core-desc,.bonus-row{font-size:12px}.select{height:46px;font-size:14px}.tab-btn{font-size:13px}.mode-switch{grid-template-columns:1fr}.explain-card{padding:14px}
+    }
+
+
+    /* Mobile tariff page polish — only mobile overrides, desktop stays unchanged */
+    @media (max-width: 860px){
+      html,body{width:100%;-webkit-text-size-adjust:100%;overscroll-behavior-x:none}
+      body{
+        background:
+          radial-gradient(520px 260px at 15% 0%, rgba(252,100,45,.18), transparent 58%),
+          radial-gradient(520px 280px at 90% 8%, rgba(123,103,255,.18), transparent 55%),
+          linear-gradient(180deg,#06070b 0%,#090b11 100%);
+      }
+      .page{width:100%;max-width:none;margin:0;padding:10px 12px 30px}
+      .topbar{
+        margin:0 0 12px;
+        padding:10px;
+        gap:8px;
+        border-radius:18px;
+        background:linear-gradient(180deg, rgba(64,39,14,.74), rgba(18,17,18,.92));
+      }
+      .brand-kicker{font-size:9px;margin-bottom:6px;letter-spacing:.16em}
+      .brand-subtitle{
+        font-size:11.5px;
+        line-height:1.35;
+        -webkit-line-clamp:2;
+      }
+      .nav{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%}
+      .pill,.btn{height:38px;width:100%;padding:0 10px;border-radius:13px;font-size:12px}
+
+      .hero{padding:2px 0 0;text-align:left}
+      .hero h1{
+        max-width:330px;
+        margin:0;
+        font-size:30px;
+        line-height:1.03;
+        letter-spacing:-.048em;
+      }
+      .hero p{display:none}
+      .mode-switch{
+        position:sticky;
+        top:8px;
+        z-index:30;
+        width:100%;
+        margin:14px 0 0;
+        padding:4px;
+        grid-template-columns:1fr 1fr;
+        border-radius:17px;
+        background:rgba(16,17,24,.88);
+        border-color:rgba(255,255,255,.11);
+        box-shadow:0 14px 36px rgba(0,0,0,.32), inset 0 1px 0 rgba(255,255,255,.05);
+        backdrop-filter:blur(18px);
+      }
+      .tab-btn{min-height:44px;border-radius:14px;font-size:13px;gap:7px;padding:0 8px}
+      .explain-grid{display:none}
+
+      .pricing-wrap{max-width:none;margin-top:14px}
+      .pricing-grid,
+      .plans-grid{
+        display:flex!important;
+        grid-template-columns:none!important;
+        align-items:stretch;
+        gap:12px;
+        margin:0 -12px;
+        padding:2px 12px 16px;
+        overflow-x:auto;
+        overflow-y:hidden;
+        scroll-snap-type:x mandatory;
+        scroll-padding-left:12px;
+        -webkit-overflow-scrolling:touch;
+        scrollbar-width:none;
+      }
+      .pricing-grid::-webkit-scrollbar,
+      .plans-grid::-webkit-scrollbar{display:none}
+      .pricing-grid > .card-shell,
+      .plans-grid > .card-shell{
+        flex:0 0 min(86vw, 360px);
+        scroll-snap-align:start;
+        min-width:0;
+      }
+
+      .card-shell{border-radius:24px;box-shadow:0 14px 36px rgba(0,0,0,.34)}
+      .card-shell::before{background:radial-gradient(420px 180px at 50% -8%, rgba(255,255,255,.08), transparent 52%)}
+      .card{height:100%;min-height:0;padding:15px;border-radius:23px}
+      .card.has-badge{padding-top:47px}
+      .card-badge{height:31px;border-radius:23px 23px 0 0;font-size:10.5px;letter-spacing:.055em}
+      .plan-card .card{min-height:438px}
+
+      .top{row-gap:6px}
+      .eyebrow{min-height:28px;font-size:16px;gap:9px;letter-spacing:-.025em}
+      .plan-badge{width:28px;height:28px;border-radius:10px;font-size:13px}
+      .subtitle{
+        min-height:48px;
+        font-size:12px;
+        line-height:1.34;
+        display:-webkit-box;
+        -webkit-line-clamp:3;
+        -webkit-box-orient:vertical;
+        overflow:hidden;
+      }
+      .price-row{align-items:flex-end;gap:8px;margin-top:1px}
+      .price{font-size:34px;line-height:.95;white-space:nowrap;letter-spacing:-.055em}
+      .per{font-size:11px;padding-bottom:3px;color:rgba(255,255,255,.58)}
+
+      .token-box,.plan-core{padding:10px 0 11px}
+      .token-title,.core-title{font-size:15px;line-height:1.18}
+      .token-desc,.core-desc{margin-top:5px;font-size:12px;line-height:1.34}
+      .action{margin:11px 0 12px}
+      .select{height:46px;border-radius:14px;font-size:14px;letter-spacing:-.015em}
+
+      .section-label{display:block;font-size:10.5px;margin:2px 0 8px;letter-spacing:.11em}
+      .list{display:none!important}
+      .benefit-list{gap:7px;margin-top:8px}
+      .benefit-list li{font-size:12px;line-height:1.32;gap:8px}
+      .benefit-list li::before{width:5px;height:5px;margin-top:6px}
+      .bonus{padding:10px 11px;border-radius:15px}
+      .bonus-title{font-size:10.5px;margin-bottom:8px}
+      .bonus-row{font-size:11.5px;line-height:1.25}
+      .bonus-tag{padding:4px 8px;border-radius:9px;font-size:9.5px}
+
+      .rules-strip{display:flex;gap:10px;margin:0 -12px;padding:0 12px 4px;overflow-x:auto;scrollbar-width:none}
+      .rules-strip::-webkit-scrollbar{display:none}
+      .rule-pill{flex:0 0 78vw;border-radius:16px;padding:12px 13px;font-size:12px;line-height:1.34}
+    }
+
+    @media (max-width: 480px){
+      .page{padding:8px 10px 26px}
+      .topbar{padding:9px;border-radius:16px}
+      .brand-subtitle{font-size:11px}
+      .nav{gap:7px}
+      .pill,.btn{height:38px;font-size:11.5px;padding:0 8px}
+      .hero h1{max-width:310px;font-size:28px}
+      .mode-switch{grid-template-columns:1fr 1fr!important;margin-top:12px;border-radius:16px}
+      .tab-btn{min-height:42px;border-radius:13px;font-size:12px;gap:6px;padding:0 6px}
+      .pricing-grid,
+      .plans-grid{margin:0 -10px;padding:2px 10px 14px;gap:10px;scroll-padding-left:10px}
+      .pricing-grid > .card-shell,
+      .plans-grid > .card-shell{flex-basis:calc(100vw - 46px)}
+      .card{padding:14px}
+      .card.has-badge{padding-top:45px}
+      .plan-card .card{min-height:426px}
+      .subtitle{min-height:44px;font-size:11.5px}
+      .price{font-size:32px}
+      .per{font-size:10.5px}
+      .token-title,.core-title{font-size:14.5px}
+      .token-desc,.core-desc,.benefit-list li{font-size:11.5px}
+      .select{height:44px;font-size:13.5px}
+      .rules-strip{margin:0 -10px;padding:0 10px 4px}
+      .rule-pill{flex-basis:82vw;font-size:11.5px}
+    }
+
+    @media (max-width: 360px){
+      .hero h1{font-size:25px}
+      .tab-btn{font-size:11px;min-height:40px}
+      .pricing-grid > .card-shell,
+      .plans-grid > .card-shell{flex-basis:calc(100vw - 34px)}
+      .price{font-size:29px}
+      .plan-card .card{min-height:414px}
+    }
+
   </style>
+  <script src="./nabex-payments.js?v=premium-tbank-20261209"></script>
 </head>
 <body>
   <div class="page">
     <header class="topbar">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true"></div>
-        <div>
-          <div class="brand-title">AstraBot</div>
-          <div class="brand-subtitle">Пакеты токенов для фото, видео, музыки, озвучки, 3D и создания сайтов</div>
-        </div>
+        <div class="brand-kicker">NABEX WORKSPACE</div>
+        <div class="brand-subtitle">Одна страница для пополнения токенов и выбора подписки. Токены — для разовых генераций, тарифы — для ежемесячных бонусов и безлимитов.</div>
       </div>
       <div class="nav">
-        <a class="pill active" href="./tariffs.html">Тарифы</a>
-        <a class="pill" href="./index.html">На главную</a>
-        <button class="btn" type="button" data-action="login-placeholder">Войти</button>
+        <a class="pill" href="./index.html">Вернуться к витрине</a>
+        <button class="btn" type="button" data-action="open-workspace-auth">Профиль</button>
       </div>
     </header>
 
     <section class="hero">
-      <h1>Выберите пакет токенов</h1>
-      <p>Токены для изображений, видео, музыки, озвучки, 3D и создания сайтов — в одной платформе. Чем больше пакет, тем выгоднее цена и сильнее бонусы.</p>
-      <div class="hero-chips">
-        <div class="hero-chip">+3 токена новым пользователям</div>
-        <div class="hero-chip">Бонусы в пакетах от 20 токенов</div>
-        <div class="hero-chip">1 баланс для всех AI-инструментов</div>
+      <h1>Токены и тарифы NABEX</h1>
+
+
+      <div class="mode-switch" role="tablist" aria-label="Выбор раздела">
+        <button class="tab-btn active" type="button" data-tab="tokens" role="tab" aria-selected="true">✦ Купить токены</button>
+        <button class="tab-btn" type="button" data-tab="plans" role="tab" aria-selected="false">◆ Тарифные планы</button>
+      </div>
+
+      <div class="explain-grid">
+        <div class="explain-card">
+          <div class="explain-title">Токены</div>
+          <div class="explain-text">Разовое пополнение баланса. Подходит, если нужно оплатить конкретные фото, видео, музыку, озвучку или создание сайта.</div>
+        </div>
+        <div class="explain-card">
+          <div class="explain-title">Тариф</div>
+          <div class="explain-text">Ежемесячный план с токенами, доступом к промтам и безлимитами. Покупка тарифов пока выключена до подключения оплаты.</div>
+        </div>
       </div>
     </section>
 
-    <section class="pricing-wrap">
+    <section class="pricing-wrap tab-panel" data-panel="tokens">
       <div class="pricing-grid">
         <article class="card-shell lite">
           <div class="card lite">
             <div class="top">
-              <div class="eyebrow lite"><span class="plan-badge lite">✦</span><span class="plan-name">Lite</span></div>
+              <div class="eyebrow"><span class="plan-badge">✦</span><span>Lite</span></div>
               <p class="subtitle">Для первого знакомства с платформой и первых тестов генераций.</p>
-              <div class="price-row">
-                <div class="price">60 ₽</div>
-                <div class="per">/ пакет</div>
-              </div>
-              <div class="token-box">
-                <div class="token-title">✦ 5 токенов</div>
-                <div class="token-desc">Небольшой пакет, чтобы спокойно попробовать фото, музыку и первые видео-сценарии.</div>
-              </div>
+              <div class="price-row"><div class="price">65 ₽</div><div class="per">/ пакет</div></div>
+              <div class="token-box"><div class="token-title">✦ 5 токенов</div><div class="token-desc">Небольшой пакет, чтобы спокойно попробовать фото, музыку и первые видео.</div></div>
             </div>
-
-            <div class="action"><button class="select" type="button" data-action="login-placeholder">Купить пакет</button></div>
-
-            <div class="section-label">Что входит</div>
-            <ul class="list">
-              <li><span class="dot"></span><span>Первые генерации без больших затрат</span></li>
-              <li><span class="dot"></span><span>Подходит для теста фото, музыки и видео</span></li>
-              <li><span class="dot"></span><span>Единый баланс для всех AI-инструментов</span></li>
-              <li><span class="dot"></span><span>Быстрый старт без лишних пополнений</span></li>
-            </ul>
+            <div class="action"><button class="select" type="button" data-action="buy-pack" data-tokens="5">Купить токены</button></div>
           </div>
         </article>
 
         <article class="card-shell plus">
-          <div class="card-badge plus">Популярный</div>
+          <div class="card-badge badge-orange">Популярный</div>
           <div class="card plus has-badge">
             <div class="top">
-              <div class="eyebrow plus"><span class="plan-badge plus">⚡</span><span class="plan-name">Plus</span></div>
+              <div class="eyebrow"><span class="plan-badge">⚡</span><span>Plus</span></div>
               <p class="subtitle">Оптимальный пакет для старта, когда хочется уже нормально поработать с платформой.</p>
-              <div class="price-row">
-                <div class="price">180 ₽</div>
-                <div class="per">/ пакет</div>
-              </div>
-              <div class="token-box">
-                <div class="token-title">✦ 20 токенов</div>
-                <div class="token-desc">Лучший баланс между ценой, количеством токенов и стартовыми бонусами.</div>
-              </div>
+              <div class="price-row"><div class="price">210 ₽</div><div class="per">/ пакет</div></div>
+              <div class="token-box"><div class="token-title">✦ 20 токенов</div><div class="token-desc">Лучший баланс между ценой и стартовым количеством токенов. Подходит для начинающих</div></div>
             </div>
-
-            <div class="action"><button class="select" type="button" data-action="login-placeholder">Выбрать тариф</button></div>
-
-            <div class="section-label">Что входит</div>
-            <ul class="list">
-              <li><span class="dot"></span><span>Хороший запас для фото, видео и музыки</span></li>
-              <li><span class="dot"></span><span>Оптимальный пакет для знакомства с платформой</span></li>
-              <li><span class="dot"></span><span>Хватает на серию первых генераций</span></li>
-              <li><span class="dot"></span><span>Один баланс для основных AI-режимов</span></li>
-            </ul>
-
-            <div class="bonus">
-              <div class="bonus-title">☼ Бонусы</div>
-              <div class="bonus-items">
-                <div class="bonus-row"><span>3 токена новым пользователям</span><span class="bonus-tag">FREE</span></div>
-                <div class="bonus-row"><span>Бесплатный ChatGPT</span><span class="bonus-tag">FREE</span></div>
-                <div class="bonus-row"><span>Бесплатный text-to-image</span><span class="bonus-tag">FREE</span></div>
-                <div class="bonus-row"><span>Бесплатные posters</span><span class="bonus-tag">FREE</span></div>
-              </div>
-            </div>
+            <div class="action"><button class="select" type="button" data-action="buy-pack" data-tokens="20">Купить токены</button></div>
           </div>
         </article>
 
         <article class="card-shell pro">
           <div class="card pro">
             <div class="top">
-              <div class="eyebrow pro"><span class="plan-badge pro">◆</span><span class="plan-name">Pro</span></div>
+              <div class="eyebrow"><span class="plan-badge">◆</span><span>Pro</span></div>
               <p class="subtitle">Для тех, кто генерирует регулярно и не хочет постоянно докупать баланс.</p>
-              <div class="price-row">
-                <div class="price">450 ₽</div>
-                <div class="per">/ пакет</div>
-              </div>
-              <div class="token-box">
-                <div class="token-title">✦ 50 токенов</div>
-                <div class="token-desc">Комфортный объём токенов для активной работы с несколькими режимами платформы.</div>
-              </div>
+              <div class="price-row"><div class="price">580 ₽</div><div class="per">/ пакет</div></div>
+              <div class="token-box"><div class="token-title">✦ 60 токенов</div><div class="token-desc">Комфортный объём токенов для активной работы с несколькими режимами платформы.</div></div>
             </div>
-
-            <div class="action"><button class="select" type="button" data-action="login-placeholder">Выбрать тариф</button></div>
-
-            <div class="section-label">Что входит</div>
-            <ul class="list">
-              <li><span class="dot"></span><span>Большой запас на регулярные генерации</span></li>
-              <li><span class="dot"></span><span>Удобно для фото, музыки и видео</span></li>
-              <li><span class="dot"></span><span>Подходит для активного использования платформы</span></li>
-              <li><span class="dot"></span><span>Меньше пополнений, больше свободы в работе</span></li>
-            </ul>
-
-            <div class="bonus">
-              <div class="bonus-title">☼ Бонусы</div>
-              <div class="bonus-items">
-                <div class="bonus-row"><span>Бесплатный ChatGPT</span><span class="bonus-tag">FREE</span></div>
-                <div class="bonus-row"><span>Бесплатный text-to-image</span><span class="bonus-tag">FREE</span></div>
-                <div class="bonus-row"><span>Бесплатные posters</span><span class="bonus-tag">FREE</span></div>
-                <div class="bonus-row"><span>Бесплатный Udio</span><span class="bonus-tag">FREE</span></div>
-                <div class="bonus-row"><span>Бесплатная озвучка текста</span><span class="bonus-tag">FREE</span></div>
-              </div>
-            </div>
+            <div class="action"><button class="select" type="button" data-action="buy-pack" data-tokens="60">Купить токены</button></div>
           </div>
         </article>
 
         <article class="card-shell ultra">
-          <div class="card-badge ultra">Максимальная выгода</div>
+          <div class="card-badge badge-gold">Максимальная выгода</div>
           <div class="card ultra has-badge">
             <div class="top">
-              <div class="eyebrow ultra"><span class="plan-badge ultra">✦</span><span class="plan-name">Ultra</span></div>
-              <p class="subtitle">Максимальный пакет для частой генерации, тестов и постоянной работы с контентом.</p>
-              <div class="price-row">
-                <div class="price">850 ₽</div>
-                <div class="per">/ пакет</div>
-              </div>
-              <div class="token-box">
-                <div class="token-title">✦ 100 токенов</div>
-                <div class="token-desc">Самая выгодная цена за токен и максимальный запас для сложных сценариев.</div>
-              </div>
+              <div class="eyebrow"><span class="plan-badge">✦</span><span>Ultra</span></div>
+              <p class="subtitle">Максимальный пакет для частой генерации, тестов и постоянной работы.</p>
+              <div class="price-row"><div class="price">940 ₽</div><div class="per">/ пакет</div></div>
+              <div class="token-box"><div class="token-title">✦ 100 токенов</div><div class="token-desc">Выгодный запас токенов для сложных сценариев и регулярной работы.</div></div>
             </div>
-
-            <div class="action"><button class="select" type="button" data-action="login-placeholder">Выбрать тариф</button></div>
-
-            <div class="section-label">Что входит</div>
-            <ul class="list">
-              <li><span class="dot"></span><span>Максимальный запас для постоянной работы</span></li>
-              <li><span class="dot"></span><span>Подходит для сложных сценариев: фото, видео и музыка</span></li>
-              <li><span class="dot"></span><span>Удобно для создателей контента и тестов моделей</span></li>
-              <li><span class="dot"></span><span>Лучшая цена за 1 токен</span></li>
-            </ul>
-
-            <div class="bonus">
-              <div class="bonus-title">☼ Бонусы</div>
-              <div class="bonus-items">
-                <div class="bonus-row"><span>Бесплатный ChatGPT</span><span class="bonus-tag">FREE</span></div>
-                <div class="bonus-row"><span>Бесплатный text-to-image</span><span class="bonus-tag">FREE</span></div>
-                <div class="bonus-row"><span>Бесплатные posters</span><span class="bonus-tag">FREE</span></div>
-                <div class="bonus-row"><span>Бесплатный Udio</span><span class="bonus-tag">FREE</span></div>
-                <div class="bonus-row"><span>Бесплатная озвучка текста</span><span class="bonus-tag">FREE</span></div>
-                <div class="bonus-row"><span>Лучшая цена за токен</span><span class="bonus-tag">-35%</span></div>
-              </div>
-            </div>
+            <div class="action"><button class="select" type="button" data-action="buy-pack" data-tokens="100">Купить токены</button></div>
           </div>
         </article>
+
+        <article class="card-shell mega">
+          <div class="card-badge badge-blue">9 ₽ за токен</div>
+          <div class="card mega has-badge">
+            <div class="top">
+              <div class="eyebrow"><span class="plan-badge">★</span><span>Max</span></div>
+              <p class="subtitle">Для постоянной генерации, тестов моделей, контента и работы без частых пополнений.</p>
+              <div class="price-row"><div class="price">1800 ₽</div><div class="per">/ пакет</div></div>
+              <div class="token-box"><div class="token-title">✦ 200 токенов</div><div class="token-desc">Самый большой запас токенов для активной работы со всеми AI-инструментами.</div></div>
+            </div>
+            <div class="action"><button class="select" type="button" data-action="buy-pack" data-tokens="200">Купить токены</button></div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="pricing-wrap tab-panel" data-panel="plans" hidden>
+      <div class="plans-grid">
+        <article class="card-shell plan-card free">
+          <div class="card free">
+            <div class="top">
+              <div class="eyebrow"><span class="plan-badge">0</span><span>Free</span></div>
+              <p class="subtitle">Базовый доступ без бонусов и бесплатных генераций.</p>
+              <div class="price-row"><div class="price">0 ₽</div><div class="per">/ месяц</div></div>
+              <div class="plan-core"><div class="core-title">0 токенов</div><div class="core-desc">Докупать токены и пользоваться Nabex.</div></div>
+            </div>
+            <div class="action"><button class="select" type="button" disabled>Текущий базовый</button></div>
+            <div class="section-label">Включено</div>
+            <ul class="benefit-list">
+              <li>Доступ к платформе</li>
+              <li>Покупка токенов по обычной цене</li>
+
+            </ul>
+          </div>
+        </article>
+
+        <article class="card-shell plan-card spark">
+          <div class="card-badge badge-orange">Стартовый тариф</div>
+          <div class="card spark has-badge">
+            <div class="top">
+              <div class="eyebrow"><span class="plan-badge">⚡</span><span>Spark</span></div>
+              <p class="subtitle">Тариф для старта: токены + промты + чаты + голоса.</p>
+              <div class="price-row"><div class="price">1 140 ₽</div><div class="per">/ месяц</div></div>
+              <div class="plan-core"><div class="core-title">120 токенов / мес</div><div class="core-desc">Эффективно 9.5 ₽ за токен внутри тарифа.</div></div>
+            </div>
+            <div class="action"><button class="select" type="button" data-action="buy-plan" data-plan-code="spark">Подключить Spark</button></div>
+            <div class="section-label">Включено</div>
+            <ul class="benefit-list">
+              <li>Раздел «Промты»</li>
+              <li>Безлимитные GPT/Claude-чаты</li>
+              <li>Безлимитные TTS/голоса</li>
+              <li>Seedream 4.5 Text-to-Image — бесплатно</li>
+
+            </ul>
+          </div>
+        </article>
+
+        <article class="card-shell plan-card pulse">
+          <div class="card-badge badge-purple">Для изображений</div>
+          <div class="card pulse has-badge">
+            <div class="top">
+              <div class="eyebrow"><span class="plan-badge">◆</span><span>Pulse</span></div>
+              <p class="subtitle">Для активной генерации изображений без дорогих Pro/4K/видео режимов.</p>
+              <div class="price-row"><div class="price">2 225 ₽</div><div class="per">/ месяц</div></div>
+              <div class="plan-core"><div class="core-title">250 токенов / мес</div><div class="core-desc">Эффективно 8.9 ₽ за токен внутри тарифа.</div></div>
+            </div>
+            <div class="action"><button class="select" type="button" data-action="buy-plan" data-plan-code="pulse">Подключить Pulse</button></div>
+            <div class="section-label">Включено</div>
+            <ul class="benefit-list">
+              <li>Раздел «Промты» - безлимит</li>
+              <li>Seedream 4.5 Text-to-Image — бесплатно</li>
+              <li>Nano Banana basic — безлимит</li>
+              <li>Midjourney V7/V8.1 без Turbo/4K — безлимит</li>
+              <li>GPT/Claude чаты - безлимит </li>
+              <li>TTS/голоса — безлимит</li>
+
+            </ul>
+          </div>
+        </article>
+
+        <article class="card-shell plan-card nexus">
+          <div class="card-badge badge-gold">Максимальный</div>
+          <div class="card nexus has-badge">
+            <div class="top">
+              <div class="eyebrow"><span class="plan-badge">★</span><span>Nexus</span></div>
+              <p class="subtitle">Максимальный тариф с сильным ощущением безлимита.</p>
+              <div class="price-row"><div class="price">5 250 ₽</div><div class="per">/ месяц</div></div>
+              <div class="plan-core"><div class="core-title">620 токенов / мес</div><div class="core-desc">Эффективно ≈8.47 ₽ за токен внутри тарифа.</div></div>
+            </div>
+            <div class="action"><button class="select" type="button" data-action="buy-plan" data-plan-code="nexus">Подключить Nexus</button></div>
+            <div class="section-label">Включено</div>
+            <ul class="benefit-list">
+              <li>Раздел «Промты» - безлимит</li>
+              <li>GPT Image 2.0 2K — безлимит</li>
+              <li>Veo 3.1 Fast Relax — безлимит</li>
+              <li>Seedream 4.5 Text-to-Image — бесплатно</li>
+              <li>Nano Banana basic — безлимит</li>
+              <li>Midjourney V7/V8.1 без Turbo/4K — безлимит</li>
+              <li>GPT/Claude чаты - безлимит</li>
+              <li>TTS/голоса — безлимит</li>
+            </ul>
+          </div>
+        </article>
+      </div>
+
+      <div class="rules-strip">
+        <div class="rule-pill"><strong>Токены не сгорают</strong><br>после окончания месяца и остаются на балансе.</div>
+        <div class="rule-pill"><strong>Безлимиты работают</strong><br>только при активной подписке.</div>
+        <div class="rule-pill"><strong>Тарифный план</strong><br>Будет расширяться с появлением новых безлимитов.</div>
       </div>
     </section>
   </div>
 
   <script>
-    document.addEventListener('click', function (event) {
-      const target = event.target.closest('[data-action="login-placeholder"]');
-      if (!target) return;
-      alert('Вход и покупка пока в режиме заглушки. Дальше сюда можно подключить твою реальную логику.');
-    });
+    (function () {
+      const API_BASE = 'https://nabex.ru';
+      const AUTH_TOKEN_KEY = 'astrabot:authToken';
+      const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
+      const PENDING_TOPUP_RETURN_KEY = 'astrabot:pendingTopupReturnUrl';
+      const PENDING_YOOKASSA_PAYMENT_KEY = 'astrabot:yookassaPendingPaymentId';
+      let yookassaReconcileInFlight = false;
+      const PACK_LABELS = { 5: 'Lite', 20: 'Plus', 60: 'Pro', 100: 'Ultra', 200: 'Max' };
+
+      function getAuthToken() {
+        try { return localStorage.getItem(AUTH_TOKEN_KEY) || localStorage.getItem('nabex:authToken') || ''; } catch (_) { return ''; }
+      }
+
+      function buildHeaders(extraHeaders, authToken) {
+        const headers = new Headers(extraHeaders || {});
+        const token = String(authToken || '').trim();
+        if (token && !headers.has('Authorization')) {
+          headers.set('Authorization', `Bearer ${token}`);
+        }
+        return headers;
+      }
+
+      async function fetchWithCookieThenLegacy(url, options) {
+        const baseOptions = options || {};
+        const response = await fetch(url, {
+          ...baseOptions,
+          credentials: 'include',
+          headers: buildHeaders(baseOptions.headers)
+        });
+        if (response.status !== 401 && response.status !== 403) return response;
+
+        const legacyToken = String(getAuthToken() || '').trim();
+        if (!legacyToken) return response;
+
+        return fetch(url, {
+          ...baseOptions,
+          credentials: 'include',
+          headers: buildHeaders(baseOptions.headers, legacyToken)
+        });
+      }
+
+      function updateLoginButton(isAuthenticated) {
+        const loginButton = document.querySelector('[data-action="open-workspace-auth"]');
+        if (loginButton) loginButton.textContent = isAuthenticated ? 'Профиль' : 'Войти';
+      }
+
+      function savePendingTopup(tokens) {
+        try {
+          localStorage.setItem(PENDING_TOPUP_KEY, String(tokens));
+          localStorage.setItem(PENDING_TOPUP_RETURN_KEY, window.location.href);
+        } catch (_) {}
+      }
+
+      function redirectToWorkspaceAuth(tokens) {
+        if (tokens) savePendingTopup(tokens);
+        const url = new URL('./index.html', window.location.href);
+        url.searchParams.set('auth', 'login');
+        if (tokens) url.searchParams.set('topup', String(tokens));
+        url.hash = '#workspace';
+        window.location.href = url.toString();
+      }
+
+      function setButtonBusy(button, busy) {
+        if (!button) return;
+        if (busy) {
+          if (!button.dataset.originalText) button.dataset.originalText = button.textContent || '';
+          button.disabled = true;
+          button.textContent = 'Переход к оплате…';
+        } else {
+          button.disabled = false;
+          if (button.dataset.originalText) button.textContent = button.dataset.originalText;
+        }
+      }
+
+      async function createTopup(tokens, button) {
+        setButtonBusy(button, true);
+        try {
+          const paymentAccount = await window.NabexPayments.choose(() =>
+            fetchWithCookieThenLegacy(`${API_BASE}/api/workspace/payment/methods`, {}));
+          if (paymentAccount === null) return;
+          const response = await fetchWithCookieThenLegacy(`${API_BASE}/api/workspace/topup/create`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              payment_account: paymentAccount || null,
+              tokens: Number(tokens),
+              return_url: window.location.href
+            })
+          });
+
+          let data = null;
+          try { data = await response.json(); } catch (_) {}
+
+          if (!response.ok) {
+            const detail = (data && (data.detail || data.error)) || 'Не удалось создать платёж.';
+            if (response.status === 401 || response.status === 403) {
+              redirectToWorkspaceAuth(tokens);
+              return;
+            }
+            if (String(detail).toLowerCase().includes('email')) {
+              alert('Для оплаты картой/СБП сначала добавь email в профиле на сайте, затем повтори попытку.');
+              window.location.href = './index.html#workspace';
+              return;
+            }
+            throw new Error(detail);
+          }
+
+          if (!data || !data.confirmation_url) {
+            throw new Error('Сервис оплаты не вернул ссылку на оплату.');
+          }
+
+          try {
+            if (data.payment_id) localStorage.setItem(PENDING_YOOKASSA_PAYMENT_KEY, String(data.payment_id));
+            localStorage.removeItem(PENDING_TOPUP_KEY);
+            localStorage.removeItem(PENDING_TOPUP_RETURN_KEY);
+          } catch (_) {}
+
+          window.location.href = data.confirmation_url;
+        } catch (error) {
+          alert(error && error.message ? error.message : 'Не удалось перейти к оплате.');
+        } finally {
+          setButtonBusy(button, false);
+        }
+      }
+
+      async function reconcilePendingYookassaPayment() {
+        if (yookassaReconcileInFlight) return;
+        let paymentId = '';
+        try { paymentId = String(localStorage.getItem(PENDING_YOOKASSA_PAYMENT_KEY) || '').trim(); } catch (_) {}
+        if (!paymentId) return;
+
+        yookassaReconcileInFlight = true;
+        try {
+          const isTbank = paymentId.startsWith('tb-');
+          const route = isTbank ? 'reconcile' : 'status';
+          const response = await fetchWithCookieThenLegacy(`${API_BASE}/api/workspace/payment/${route}/${encodeURIComponent(paymentId)}`, {
+            method: isTbank ? 'POST' : 'GET',
+            cache: 'no-store'
+          });
+          let data = null;
+          try { data = await response.json(); } catch (_) {}
+          if (!response.ok || !data || !data.ok) return;
+          const status = String(data.status || '').toLowerCase();
+          if (status === 'applied' || status === 'canceled') {
+            try { localStorage.removeItem(PENDING_YOOKASSA_PAYMENT_KEY); } catch (_) {}
+          }
+          if (status === 'applied') {
+            await loadCurrentSubscription();
+            alert('Оплата успешно зачислена.');
+          }
+        } catch (_) {
+          // Webhook and server reconciliation continue independently.
+        } finally {
+          yookassaReconcileInFlight = false;
+        }
+      }
+
+      let currentSubscription = null;
+
+      function activeSubscriptionPlanCode(subscription) {
+        const sub = subscription || currentSubscription || {};
+        const plan = sub.plan || {};
+        const code = String(sub.plan_code || plan.code || 'free').trim().toLowerCase();
+        return sub.is_active ? (code || 'free') : 'free';
+      }
+
+      function applyCurrentSubscription(subscription) {
+        currentSubscription = subscription || null;
+        const activeCode = activeSubscriptionPlanCode(currentSubscription);
+
+        document.querySelectorAll('.plan-card').forEach((card) => {
+          const isCurrent = card.classList.contains(activeCode);
+          card.classList.toggle('is-current', isCurrent);
+        });
+
+        const freeButton = document.querySelector('.plan-card.free .select');
+        if (freeButton) {
+          freeButton.disabled = true;
+          freeButton.textContent = activeCode === 'free' ? 'Текущий базовый' : 'Базовый';
+        }
+
+        document.querySelectorAll('[data-action="buy-plan"]').forEach((button) => {
+          const planCode = String(button.dataset.planCode || '').trim().toLowerCase();
+          if (!button.dataset.defaultText) button.dataset.defaultText = button.textContent || '';
+          if (planCode && planCode === activeCode) {
+            button.disabled = true;
+            button.dataset.currentPlan = '1';
+            button.textContent = 'Активен';
+            button.setAttribute('aria-disabled', 'true');
+          } else {
+            button.disabled = false;
+            delete button.dataset.currentPlan;
+            button.textContent = button.dataset.defaultText || 'Подключить';
+            button.setAttribute('aria-disabled', 'false');
+          }
+        });
+      }
+
+      async function loadCurrentSubscription() {
+        try {
+          const response = await fetchWithCookieThenLegacy(`${API_BASE}/api/workspace/me`, {
+            method: 'GET'
+          });
+          let data = null;
+          try { data = await response.json(); } catch (_) {}
+          if (response.status === 401 || response.status === 403) {
+            updateLoginButton(false);
+            applyCurrentSubscription(null);
+            return false;
+          }
+          if (response.ok && data && data.user) {
+            updateLoginButton(true);
+            applyCurrentSubscription(data.subscription || null);
+            return true;
+          }
+          updateLoginButton(false);
+          applyCurrentSubscription(null);
+          return false;
+        } catch (_) {
+          // Временная ошибка сети не должна ломать страницу тарифов.
+          applyCurrentSubscription(null);
+          return false;
+        }
+      }
+
+      async function createSubscription(planCode, button) {
+        const requestedPlan = String(planCode || '').trim().toLowerCase();
+        if (button && (button.disabled || button.dataset.currentPlan === '1' || requestedPlan === activeSubscriptionPlanCode(currentSubscription))) {
+          alert('Этот тариф уже активен. Повторная покупка этого же тарифа отключена.');
+          return;
+        }
+
+        setButtonBusy(button, true);
+        try {
+          const paymentAccount = await window.NabexPayments.choose(() =>
+            fetchWithCookieThenLegacy(`${API_BASE}/api/workspace/payment/methods`, {}));
+          if (paymentAccount === null) return;
+          const response = await fetchWithCookieThenLegacy(`${API_BASE}/api/workspace/subscription/create`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              payment_account: paymentAccount || null,
+              plan_code: String(planCode || '').toLowerCase(),
+              return_url: window.location.href
+            })
+          });
+
+          let data = null;
+          try { data = await response.json(); } catch (_) {}
+
+          if (!response.ok) {
+            const detail = (data && (data.detail || data.error)) || 'Не удалось создать оплату тарифа.';
+            if (response.status === 401 || response.status === 403) {
+              redirectToWorkspaceAuth();
+              return;
+            }
+            if (String(detail).toLowerCase().includes('email')) {
+              alert('Для оплаты тарифа сначала добавь email в профиле на сайте, затем повтори попытку.');
+              window.location.href = './index.html#workspace';
+              return;
+            }
+            throw new Error(detail);
+          }
+
+          if (!data || !data.confirmation_url) {
+            throw new Error('Сервис оплаты не вернул ссылку на оплату.');
+          }
+
+          try {
+            if (data.payment_id) localStorage.setItem(PENDING_YOOKASSA_PAYMENT_KEY, String(data.payment_id));
+          } catch (_) {}
+          window.location.href = data.confirmation_url;
+        } catch (error) {
+          alert(error && error.message ? error.message : 'Не удалось перейти к оплате тарифа.');
+        } finally {
+          setButtonBusy(button, false);
+          loadCurrentSubscription();
+        }
+      }
+
+      function setActiveTab(tab, push) {
+        const normalized = tab === 'plans' ? 'plans' : 'tokens';
+        document.querySelectorAll('[data-tab]').forEach((button) => {
+          const active = button.dataset.tab === normalized;
+          button.classList.toggle('active', active);
+          button.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        document.querySelectorAll('[data-panel]').forEach((panel) => {
+          panel.hidden = panel.dataset.panel !== normalized;
+        });
+        if (push) {
+          const url = new URL(window.location.href);
+          url.searchParams.set('tab', normalized);
+          history.replaceState(null, '', url.toString());
+        }
+      }
+
+      document.addEventListener('click', function (event) {
+        const tabBtn = event.target.closest('[data-tab]');
+        if (tabBtn) {
+          event.preventDefault();
+          setActiveTab(tabBtn.dataset.tab, true);
+          return;
+        }
+
+        const authBtn = event.target.closest('[data-action="open-workspace-auth"]');
+        if (authBtn) {
+          event.preventDefault();
+          redirectToWorkspaceAuth();
+          return;
+        }
+
+        const planBtn = event.target.closest('[data-action="buy-plan"]');
+        if (planBtn) {
+          event.preventDefault();
+          if (planBtn.disabled || planBtn.dataset.currentPlan === '1') {
+            alert('Этот тариф уже активен.');
+            return;
+          }
+          createSubscription(planBtn.dataset.planCode || '', planBtn);
+          return;
+        }
+
+        const packBtn = event.target.closest('[data-action="buy-pack"]');
+        if (!packBtn) return;
+        event.preventDefault();
+        const tokens = Number(packBtn.dataset.tokens || '0');
+        if (!tokens) {
+          alert('Не удалось определить пакет оплаты.');
+          return;
+        }
+        createTopup(tokens, packBtn);
+      });
+
+      updateLoginButton(false);
+
+      document.querySelectorAll('[data-action="buy-pack"]').forEach((button) => {
+        const tokens = Number(button.dataset.tokens || '0');
+        const label = PACK_LABELS[tokens];
+        if (!tokens || !label) return;
+        button.setAttribute('aria-label', `Оплатить пакет ${label} на ${tokens} токенов`);
+      });
+
+      applyCurrentSubscription(null);
+      loadCurrentSubscription().finally(() => reconcilePendingYookassaPayment());
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) reconcilePendingYookassaPayment();
+      });
+      window.addEventListener('focus', () => reconcilePendingYookassaPayment());
+
+      const params = new URLSearchParams(window.location.search);
+      setActiveTab(params.get('tab') || 'tokens', false);
+    })();
   </script>
 </body>
 </html>

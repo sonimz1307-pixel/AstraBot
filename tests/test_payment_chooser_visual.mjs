@@ -1,123 +1,76 @@
-// Real Chromium coverage for the payment-method dialog at narrow mobile widths.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tariffs = await readFile(new URL('../web_workspace_frontend/tariffs.html', import.meta.url), 'utf8');
+const chooser = await readFile(new URL('../web_workspace_frontend/nabex-payments.js', import.meta.url), 'utf8');
 const browser = await chromium.launch({ headless: true });
-const widths = [320, 375, 390, 430];
+const checkoutUrl = 'https://pay.tbank-online.com/offline-fixture';
 
 try {
-  for (const width of widths) {
-    const page = await browser.newPage({ viewport: { width, height: 760 } });
-    await page.setContent(`
-      <!doctype html>
-      <html lang="ru">
-        <head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
-        <body>
-          <button id="open-checkout" type="button">Пополнить баланс</button>
-        </body>
-      </html>
-    `);
-    await page.addScriptTag({ path: path.join(root, 'static/nabex-payments.js') });
-
-    await page.locator('#open-checkout').focus();
-    await page.evaluate(() => {
-      window.checkoutResult = window.NabexPayments.choose(async () => ({
-        status: 200,
-        ok: true,
-        json: async () => ({
-          ok: true,
-          default: 'legacy',
-          methods: [
-            { id: 'legacy', label: 'Карта / СБП' },
-            { id: 'new', label: 'Карта / СБП — NABEX' },
-          ],
-        }),
-      }));
+  for (const width of [320, 375, 390, 430, 1440]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    const purchases = [];
+    let tbankAvailable = true;
+    const respond = (route, json) => route.fulfill({ json });
+    await page.route('**/*', async route => {
+      const request = route.request();
+      switch (new URL(request.url()).pathname) {
+        case '/tariffs.html':
+          return route.fulfill({ body: tariffs, contentType: 'text/html; charset=utf-8' });
+        case '/nabex-payments.js':
+          return route.fulfill({ body: chooser, contentType: 'text/javascript; charset=utf-8' });
+        case '/api/workspace/me':
+          return respond(route, { user: { id: 42 } });
+        case '/api/workspace/payment/methods':
+          return respond(route, { ok: true, methods: tbankAvailable ? [{ id: 'tbank' }] : [{ id: 'legacy' }] });
+        case '/api/workspace/topup/create':
+        case '/api/workspace/subscription/create':
+          assert.equal(request.method(), 'POST');
+          purchases.push(request.postDataJSON());
+          return respond(route, { ok: true, payment_id: 'tb-fixture', confirmation_url: checkoutUrl });
+        case '/api/workspace/payment/reconcile/tb-fixture':
+          assert.equal(request.method(), 'POST');
+          return respond(route, { ok: true, status: 'pending' });
+        case '/offline-fixture':
+          return route.fulfill({ body: 'Test checkout', contentType: 'text/plain' });
+        default:
+          return route.abort();
+      }
+    });
+    const alerts = [];
+    page.on('dialog', async dialog => {
+      alerts.push(dialog.message());
+      await dialog.accept();
     });
 
-    const dialog = page.locator('dialog[aria-label="Способ оплаты"]');
-    await dialog.waitFor({ state: 'visible' });
-    const geometry = await dialog.evaluate(element => {
-      const rect = element.getBoundingClientRect();
-      return {
-        left: rect.left,
-        right: rect.right,
-        width: rect.width,
-        clientWidth: element.clientWidth,
-        scrollWidth: element.scrollWidth,
-        buttonCount: element.querySelectorAll('button').length,
-      };
-    });
-    assert.ok(geometry.left >= 0, `dialog left edge clipped at ${width}px: ${JSON.stringify(geometry)}`);
-    assert.ok(geometry.right <= width, `dialog right edge clipped at ${width}px: ${JSON.stringify(geometry)}`);
-    assert.ok(geometry.width <= width - 39, `dialog exceeds mobile width at ${width}px`);
-    assert.equal(geometry.buttonCount, 3);
-    assert.ok(geometry.scrollWidth <= geometry.clientWidth, `dialog content overflows at ${width}px`);
+    await page.goto('https://nabex.ru/tariffs.html');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      `Tariffs overflow at ${width}px`);
+    await Promise.all([
+      page.waitForURL(checkoutUrl),
+      page.locator('[data-action="buy-pack"][data-tokens="5"]').click(),
+    ]);
+    assert.deepEqual(purchases.map(({ payment_account, tokens }) => [payment_account, tokens]), [['tbank', 5]]);
 
-    await dialog.locator('button').filter({ hasText: 'Карта / СБП — NABEX' }).click();
-    assert.equal(await page.evaluate(() => window.checkoutResult), 'new');
-    assert.equal(await dialog.count(), 0);
-    assert.equal(await page.evaluate(() => document.activeElement.id), 'open-checkout');
+    await page.goto('https://nabex.ru/tariffs.html?tab=plans');
+    await Promise.all([
+      page.waitForURL(checkoutUrl),
+      page.locator('[data-action="buy-plan"][data-plan-code="spark"]').click(),
+    ]);
+    assert.deepEqual(purchases.map(({ payment_account, plan_code }) => [payment_account, plan_code]),
+      [['tbank', undefined], ['tbank', 'spark']]);
 
-    // Escape must cancel without selecting a payment account.
-    await page.evaluate(() => {
-      window.checkoutResult = window.NabexPayments.choose(async () => ({
-        status: 200,
-        ok: true,
-        json: async () => ({
-          ok: true,
-          default: 'legacy',
-          methods: [{ id: 'legacy', label: 'Карта / СБП' }, { id: 'new', label: 'Карта / СБП — NABEX' }],
-        }),
-      }));
-    });
-    await dialog.waitFor({ state: 'visible' });
-    await page.keyboard.press('Escape');
-    assert.equal(await page.evaluate(() => window.checkoutResult), null);
-    assert.equal(await dialog.count(), 0);
+    tbankAvailable = false;
+    await page.goto('https://nabex.ru/tariffs.html');
+    const unavailable = page.waitForEvent('dialog');
+    await page.locator('[data-action="buy-pack"][data-tokens="5"]').click();
+    await unavailable;
+    assert.equal(purchases.length, 2);
+    assert.match(alerts.at(-1), /Т-Банк/);
     await page.close();
-
-    // English UI must localize the dialog title, hint, method labels and cancel action.
-    const englishPage = await browser.newPage({ viewport: { width, height: 760 } });
-    await englishPage.setContent(`
-      <!doctype html>
-      <html lang="en">
-        <head><meta name="viewport" content="width=device-width, initial-scale=1"></head>
-        <body><button id="open-checkout" type="button">Top up</button></body>
-      </html>
-    `);
-    await englishPage.addScriptTag({ path: path.join(root, 'static/nabex-payments.js') });
-    await englishPage.evaluate(() => {
-      window.checkoutResult = window.NabexPayments.choose(async () => ({
-        status: 200,
-        ok: true,
-        json: async () => ({
-          ok: true,
-          default: 'legacy',
-          methods: [
-            { id: 'legacy', label: 'Карта / СБП' },
-            { id: 'new', label: 'Карта / СБП — NABEX' },
-          ],
-        }),
-      }));
-    });
-    const englishDialog = englishPage.locator('dialog[aria-label="Payment method"]');
-    await englishDialog.waitFor({ state: 'visible' });
-    const englishText = await englishDialog.innerText();
-    assert.match(englishText, /Payment method/);
-    assert.match(englishText, /Choose how you want to continue to checkout/);
-    assert.match(englishText, /Card \/ SBP/);
-    assert.match(englishText, /Cancel/);
-    assert.doesNotMatch(englishText, /[А-Яа-яЁё]/);
-    await englishDialog.locator('button').filter({ hasText: 'Cancel' }).click();
-    assert.equal(await englishPage.evaluate(() => window.checkoutResult), null);
-    await englishPage.close();
   }
-
-  console.log(`Payment chooser Chromium visual checks: ${widths.length} RU + EN viewport pairs passed`);
+  console.log('Tariff checkout passed at 320, 375, 390, 430 and 1440 px with simulated T-Bank responses.');
 } finally {
   await browser.close();
 }

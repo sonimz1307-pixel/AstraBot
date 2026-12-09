@@ -20,8 +20,9 @@ const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
 const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
 const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
 const PENDING_TOPUP_RETURN_KEY = 'astrabot:pendingTopupReturnUrl';
-const PENDING_YOOKASSA_PAYMENT_KEY = 'astrabot:pendingYookassaPaymentId';
-const PENDING_TOPUP_IDEMPOTENCY_KEY = 'astrabot:pendingTopupIdempotency';
+const PENDING_YOOKASSA_PAYMENT_KEY = 'astrabot:yookassaPendingPaymentId';
+const LEGACY_PENDING_PAYMENT_KEY = 'astrabot:pendingYookassaPaymentId';
+let yookassaReconcileInFlight = false;
 const SITE_BUILDER_BRIEF_SAMPLE_URL = 'https://storage.yandexcloud.net/astrabot-media-andre/brief.txt?response-content-disposition=attachment%3B%20filename%3Dbrief.txt&response-content-type=application%2Foctet-stream';
 
 const CHAT_WELCOME_TEXT = 'Новый диалог открыт. Выбери модель, задай вопрос или прикрепи файл.';
@@ -187,6 +188,7 @@ const runtime = {
   saveStateTimer: null,
   saveStatePending: false,
   pendingTopupInFlight: false,
+  topupCreationInFlight: false,
   mobileUi: {
     navOpen: false,
     sheetOpen: false,
@@ -1914,13 +1916,13 @@ async function apiFetch(path, options = {}) {
 function readPendingTopupTokens() {
   const fromQuery = Number(BOOT_QUERY.get('topup') || '0');
   if (Number.isFinite(fromQuery) && fromQuery > 0) return fromQuery;
-  const fromStorage = Number(localStorage.getItem(PENDING_TOPUP_KEY) || '0');
+  const fromStorage = Number(safeStorageGet(PENDING_TOPUP_KEY, '0') || '0');
   return Number.isFinite(fromStorage) && fromStorage > 0 ? fromStorage : 0;
 }
 
 function readPendingTopupReturnUrl() {
   try {
-    return localStorage.getItem(PENDING_TOPUP_RETURN_KEY) || '';
+    return safeStorageGet(PENDING_TOPUP_RETURN_KEY, '') || '';
   } catch (_) {
     return '';
   }
@@ -1928,12 +1930,14 @@ function readPendingTopupReturnUrl() {
 
 function clearPendingTopup() {
   try {
-    localStorage.removeItem(PENDING_TOPUP_KEY);
-    localStorage.removeItem(PENDING_TOPUP_RETURN_KEY);
+    safeStorageRemove(PENDING_TOPUP_KEY);
+    safeStorageRemove(PENDING_TOPUP_RETURN_KEY);
   } catch (_) {}
 }
 
 function clearBootAuthParams() {
+  BOOT_QUERY.delete('auth');
+  BOOT_QUERY.delete('topup');
   try {
     const url = new URL(window.location.href);
     url.searchParams.delete('auth');
@@ -1953,25 +1957,10 @@ async function startWorkspaceTopup(tokens, options = {}) {
     if (!Number.isSafeInteger(numericTokens) || numericTokens <= 0) throw new Error('Неизвестный пакет пополнения.');
     if (!requireAuth()) return null;
     const returnUrl = String(options.returnUrl || readPendingTopupReturnUrl() || window.location.href);
-    let paymentAccount = null;
-    if (window.NabexPayments && typeof window.NabexPayments.choose === 'function') {
-      paymentAccount = await window.NabexPayments.choose(
-        () => apiFetch('/api/workspace/payment/methods', { cache: 'no-store' })
-      );
-      if (paymentAccount === null) return null;
-    }
-    const previousAttempt = safeJsonParse(safeStorageGet(PENDING_TOPUP_IDEMPOTENCY_KEY, ''), null);
-    const sameAttempt = previousAttempt
-      && Number(previousAttempt.tokens) === numericTokens
-      && String(previousAttempt.payment_account || '') === String(paymentAccount || '')
-      && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(previousAttempt.key || ''));
-    const idempotenceKey = sameAttempt ? previousAttempt.key : crypto.randomUUID();
-    const savedAttempt = safeStorageSet(PENDING_TOPUP_IDEMPOTENCY_KEY, JSON.stringify({
-      key: idempotenceKey,
-      tokens: numericTokens,
-      payment_account: paymentAccount || null,
-    }));
-    if (!savedAttempt) throw new Error('Не удалось безопасно сохранить попытку оплаты. Разреши локальное хранилище и повтори попытку.');
+    const paymentAccount = await window.NabexPayments.choose(
+      () => apiFetch('/api/workspace/payment/methods', { cache: 'no-store' })
+    );
+    if (paymentAccount === null) return null;
     const res = await apiFetch('/api/workspace/topup/create', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1979,7 +1968,6 @@ async function startWorkspaceTopup(tokens, options = {}) {
         tokens: numericTokens,
         return_url: returnUrl,
         payment_account: paymentAccount || null,
-        idempotence_key: idempotenceKey,
       }),
     });
     const data = await res.json();
@@ -1989,7 +1977,6 @@ async function startWorkspaceTopup(tokens, options = {}) {
     if (!safeStorageSet(PENDING_YOOKASSA_PAYMENT_KEY, String(data.payment_id))) {
       throw new Error('Платёж создан, но не удалось сохранить его номер. Не начинай новую оплату; обнови страницу и проверь статус.');
     }
-    safeStorageRemove(PENDING_TOPUP_IDEMPOTENCY_KEY);
     clearPendingTopup();
     clearBootAuthParams();
     if (options.redirect !== false) window.location.href = data.confirmation_url;
@@ -1999,30 +1986,42 @@ async function startWorkspaceTopup(tokens, options = {}) {
   }
 }
 
-let pendingYookassaCheckInFlight = false;
+function readPendingPaymentId() {
+  return String(safeStorageGet(PENDING_YOOKASSA_PAYMENT_KEY, '')
+    || safeStorageGet(LEGACY_PENDING_PAYMENT_KEY, '') || '').trim();
+}
+
+function clearPendingPaymentId(paymentId) {
+  for (const key of [PENDING_YOOKASSA_PAYMENT_KEY, LEGACY_PENDING_PAYMENT_KEY]) {
+    if (safeStorageGet(key, '') === paymentId) safeStorageRemove(key);
+  }
+}
 
 async function checkPendingYookassaPayment() {
   if (!requireAuth()) return false;
-  if (pendingYookassaCheckInFlight) return false;
-  const paymentId = String(safeStorageGet(PENDING_YOOKASSA_PAYMENT_KEY, '') || '').trim();
+  if (yookassaReconcileInFlight) return false;
+  const paymentId = readPendingPaymentId();
   if (!paymentId) {
     toast('info', 'Нет ожидающей оплаты', 'Сначала выбери пакет пополнения.');
     return false;
   }
 
-  pendingYookassaCheckInFlight = true;
+  yookassaReconcileInFlight = true;
   try {
+    const isTbank = paymentId.startsWith('tb-');
+    const route = isTbank ? 'reconcile' : 'status';
     const statusResponse = await apiFetch(
-      `/api/workspace/payment/status/${encodeURIComponent(paymentId)}`,
-      { cache: 'no-store' }
+      `/api/workspace/payment/${route}/${encodeURIComponent(paymentId)}`,
+      { method: isTbank ? 'POST' : 'GET', cache: 'no-store' }
     );
     const status = await statusResponse.json();
+    if (readPendingPaymentId() !== paymentId) return false;
     if (!status || status.ok !== true) {
       throw new Error('Не удалось подтвердить статус платежа.');
     }
 
     if (status.status === 'applied') {
-      safeStorageRemove(PENDING_YOOKASSA_PAYMENT_KEY);
+      clearPendingPaymentId(paymentId);
       await Promise.all([
         loadBalance({ silent: true }),
         loadBalanceHistory({ silent: true, force: true }),
@@ -2037,11 +2036,12 @@ async function checkPendingYookassaPayment() {
         { method: 'POST' }
       );
       const reconciled = await reconcileResponse.json();
+      if (readPendingPaymentId() !== paymentId) return false;
       if (!reconciled || reconciled.ok !== true) {
         throw new Error('Платёж подтверждён, но начисление пока не удалось завершить.');
       }
       if (reconciled.status === 'applied') {
-        safeStorageRemove(PENDING_YOOKASSA_PAYMENT_KEY);
+        clearPendingPaymentId(paymentId);
         await Promise.all([
           loadBalance({ silent: true }),
           loadBalanceHistory({ silent: true, force: true }),
@@ -2053,8 +2053,9 @@ async function checkPendingYookassaPayment() {
       return false;
     }
 
+    if (status.status === 'canceled') clearPendingPaymentId(paymentId);
     const labels = {
-      pending: 'Платёж ожидает подтверждения YooKassa.',
+      pending: 'Платёж ожидает подтверждения.',
       waiting_for_capture: 'Платёж ожидает завершения обработки.',
       canceled: 'Платёж отменён. Токены не начислены.',
       succeeded: 'YooKassa ещё не подтвердила оплату окончательно.',
@@ -2065,7 +2066,38 @@ async function checkPendingYookassaPayment() {
     toast('error', 'Не удалось проверить оплату', String(error.message || error));
     return false;
   } finally {
-    pendingYookassaCheckInFlight = false;
+    yookassaReconcileInFlight = false;
+  }
+}
+
+async function reconcilePendingYookassaPayment() {
+  if (yookassaReconcileInFlight || !state.authToken || !state.me) return false;
+  const paymentId = readPendingPaymentId();
+  if (!paymentId) return false;
+
+  yookassaReconcileInFlight = true;
+  try {
+    const isTbank = paymentId.startsWith('tb-');
+    const route = isTbank ? 'reconcile' : 'status';
+    const res = await apiFetch(`/api/workspace/payment/${route}/${encodeURIComponent(paymentId)}`, {
+      method: isTbank ? 'POST' : 'GET', cache: 'no-store',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.ok || readPendingPaymentId() !== paymentId) return false;
+    const status = String(data.status || '').toLowerCase();
+    if (status === 'applied' || status === 'canceled') clearPendingPaymentId(paymentId);
+    if (status === 'applied') {
+      await loadBalance({ silent: true, renderNow: true }).catch(() => {});
+      await loadMe().catch(() => {});
+      toast('success', 'Оплата зачислена', `Баланс: ${Number(data.balance_tokens || state.balance || 0)} токенов`);
+      render();
+      return true;
+    }
+    return false;
+  } catch (_) {
+    return false;
+  } finally {
+    yookassaReconcileInFlight = false;
   }
 }
 
@@ -2083,8 +2115,7 @@ async function resumePendingTopup() {
     }
     return true;
   } catch (e) {
-    // Keep the selected pack and persisted idempotency key so a retry after
-    // a transient network/provider failure reuses the same checkout attempt.
+    // Keep the selected pack available when checkout fails before redirect.
     clearBootAuthParams();
     toast('error', 'Не удалось создать оплату', String(e.message || e));
     return false;
@@ -7538,11 +7569,11 @@ function renderBillingWorkspace() {
       <button class="btn primary full" type="button" data-action="start-topup" data-tokens="${escapeHtml(String(pack.tokens || 0))}" ${state.billingCatalog.loading ? 'disabled' : ''}>${english ? 'Top up' : 'Пополнить'}</button>
     </div>
   `).join('');
-  const pendingPaymentId = String(safeStorageGet(PENDING_YOOKASSA_PAYMENT_KEY, '') || '').trim();
+  const pendingPaymentId = readPendingPaymentId();
   const pendingPaymentBlock = pendingPaymentId ? `
     <div class="profile-card pending-payment-card" style="margin-top:16px;">
       <div class="section-title">${english ? 'Payment confirmation' : 'Подтверждение оплаты'}</div>
-      <p class="muted">${english ? 'If you have returned from the payment page, check the provider status and token credit. The balance changes only after verified confirmation.' : 'Если ты уже вернулся со страницы оплаты, проверь статус платежа и начисление токенов. Баланс изменится только после подтверждения YooKassa.'}</p>
+      <p class="muted">${english ? 'If you have returned from the payment page, check the provider status and token credit. The balance changes only after verified confirmation.' : 'Если ты уже вернулся со страницы оплаты, проверь статус платежа и начисление токенов. Баланс изменится после подтверждения платёжной системы.'}</p>
       <button class="btn primary" type="button" data-action="check-pending-payment">${english ? 'Check payment and credit' : 'Проверить оплату и начисление'}</button>
     </div>
   ` : '';
@@ -13339,6 +13370,7 @@ async function init() {
       loadBalanceHistory({ silent: true, force: state.studio === 'profile', renderNow: state.studio === 'profile' }).catch(() => {});
       if (state.studio === 'partner') loadPartnerDashboard({ silent: true, force: true, renderNow: true }).catch(() => {});
     }
+    await reconcilePendingYookassaPayment();
     await resumePendingTopup();
     loadVideoHistory({ silent: true }).catch(() => {});
     loadVoiceHistory({ silent: true, keepSelection: true }).catch(() => {});

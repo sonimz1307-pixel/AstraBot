@@ -177,8 +177,8 @@ test('tariff page keeps muted labels readable and responsive', () => {
   assert.match(tariffs, /--muted-2:\s*rgba\(255,255,255,\.62\)/);
   assert.match(tariffs, /\.muted-note\s*\{[^}]*color:\s*var\(--muted-2\)/);
   assert.match(tariffs, /@media\s*\(max-width:\s*860px\)/);
-  assert.match(tariffs, /\.pricing-grid\s*\{[^}]*grid-template-columns:\s*1fr/);
-  assert.equal((tariffs.match(/class="card-shell (?:lite|plus|pro|ultra)"/g) || []).length, 4);
+  assert.match(tariffs, /\.pricing-grid,\s*\.plans-grid\s*\{[^}]*overflow-x:\s*auto/);
+  assert.equal((tariffs.match(/class="card-shell (?:lite|plus|pro|ultra|mega)"/g) || []).length, 5);
 });
 
 test('showcase provides a working route to the existing tariff page', () => {

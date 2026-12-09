@@ -497,7 +497,8 @@
     }
 
   </style>
-  <script src="/static/nabex-payments.js?v=20261006-r2"></script>
+  <script src="/static/nabex-payments.js?v=accd2e34cba3"></script>
+  <script src="/static/nabex-tg-payment-status.js?v=1"></script>
   <script src="/static/nabex-telegram-auth.js?v=20261006-r3"></script>
 </head>
 <body>
@@ -694,11 +695,11 @@
       }
     }
 
-    function showToast(text) {
+    function showToast(text, duration = 1800) {
       toast.textContent = text || "Готово";
       toast.classList.add("show");
       clearTimeout(showToast.timer);
-      showToast.timer = setTimeout(() => toast.classList.remove("show"), 1800);
+      showToast.timer = setTimeout(() => toast.classList.remove("show"), duration);
     }
 
     function openUrl(url) {
@@ -786,8 +787,7 @@
       const paymentAccount = await window.NabexPayments.choose(() => fetch("/api/tg/payment/methods", {
         headers: { "X-Telegram-Init-Data": tg && tg.initData ? tg.initData : "" }
       }));
-      if (paymentAccount === null) return { ok: false, canceled: true };
-      payload.payment_account = paymentAccount || null;
+      payload.payment_account = paymentAccount;
       const response = await fetch("/api/tg/topup/create", {
         method: "POST",
         headers: {
@@ -796,7 +796,8 @@
         },
         body: JSON.stringify(payload)
       });
-      return await response.json();
+      const data = await response.json();
+      return data;
     }
 
     async function handleBuy(tokens, emailOverride) {
@@ -823,30 +824,20 @@
         closeEmailModal();
         if (emailOverride) state.customerEmail = String(emailOverride).trim();
 
-        if (data.method === "yookassa" && data.confirmation_url) {
+        if (data.method === "tbank" && data.confirmation_url) {
           try {
             if (data.payment_id) localStorage.setItem(YOOKASSA_PENDING_PAYMENT_KEY, String(data.payment_id));
           } catch (e) {}
           openUrl(data.confirmation_url);
+          setTimeout(checkPendingPayment, 3000);
           return;
         }
 
-        if (data.method === "telegram_stars") {
-          const message = data.message || "Инвойс отправлен в чат с ботом.";
-          showToast("Инвойс отправлен");
-          if (tg && typeof tg.showAlert === "function") {
-            tg.showAlert(message);
-          } else {
-            alert(message);
-          }
-          return;
-        }
-
-        showToast("Оплата создана");
+        showToast("Не удалось получить ссылку на оплату через Т-Банк.");
       } catch (error) {
         const message = window.location.protocol === "file:"
           ? "Локальный HTML не может создать оплату без backend. В проекте после подключения маршрута /webapp/topup всё будет работать."
-          : "Не удалось создать оплату";
+          : (error.message || "Не удалось создать оплату");
         if (tg && typeof tg.showAlert === "function") {
           tg.showAlert(message);
         } else {
@@ -892,7 +883,13 @@
       }
     });
 
-    loadAccountMeta();
+    const checkPendingPayment = window.NabexTelegramPaymentStatus({
+      storageKey: YOOKASSA_PENDING_PAYMENT_KEY, tg,
+      uid: query.get("uid") || query.get("tg_user_id") || query.get("user_id") || "",
+      tbankOnly: true,
+      onApplied: data => showToast(data.credit_message, 6500)
+    });
+    loadAccountMeta().finally(checkPendingPayment);
   </script>
 </body>
 </html>
