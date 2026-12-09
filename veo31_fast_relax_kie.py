@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import time
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Sequence
 
 import aiohttp
@@ -232,6 +233,7 @@ async def _poll_task(
                     "credits_consumed": credits_consumed,
                     "unit": "kie_credit",
                     "source": "kie_jobs_recordInfo",
+                    "observed_at": datetime.now(timezone.utc).isoformat(),
                 }
                 try:
                     persisted = on_provider_usage(usage)
