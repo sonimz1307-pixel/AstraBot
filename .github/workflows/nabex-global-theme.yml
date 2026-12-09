@@ -34,6 +34,7 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check web_workspace_frontend/app.js
+          node --check web_workspace_frontend/theme-preferences.js
           node --check tests/test_nabex_global_theme.mjs
       - name: Run global theme browser checks
         run: |
