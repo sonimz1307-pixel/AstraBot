@@ -722,3 +722,19 @@ html[data-theme="light"] body.workspace-view .mobile-appbar .global-language-sel
   padding-right: 22px !important;
   color-scheme: light !important;
 }
+
+/* High-specificity fallback for the mobile language control in any Workspace shell state. */
+html[data-theme="light"] select.global-language-select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  color: #2b2217 !important;
+  background-color: #fffefa !important;
+  border: 1px solid rgba(72, 53, 31, 0.16) !important;
+  border-radius: 9px !important;
+  color-scheme: light !important;
+}
+html[data-theme="light"] label.language-switcher--mobile {
+  color: #2b2217 !important;
+  background-color: #fffefa !important;
+  border-color: rgba(72, 53, 31, 0.16) !important;
+}
