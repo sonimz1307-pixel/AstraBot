@@ -1651,6 +1651,55 @@ async def _veo31_fast_relax_persist_task_id(*, job: Dict[str, Any], task_id: str
         await asyncio.sleep(min(5.0, 0.5 * attempt))
 
 
+async def _veo31_fast_relax_persist_usage(
+    *, job: Dict[str, Any], usage: Dict[str, Any]
+) -> None:
+    if not isinstance(usage, dict):
+        raise RuntimeError("Veo provider usage evidence must be a mapping")
+    job_id = str(job.get("job_id") or "").strip()
+    task_id = str(usage.get("provider_task_id") or "").strip()
+    expected_task_id = str(job.get("provider_task_id") or job.get("resume_task_id") or "").strip()
+    credits = usage.get("credits_consumed")
+    if not job_id or not task_id or task_id != expected_task_id:
+        raise RuntimeError("Veo provider usage evidence task identity does not match the job")
+    if usage.get("provider") != "kie" or usage.get("unit") != "kie_credit":
+        raise RuntimeError("Veo provider usage evidence has an unsupported provider or unit")
+    if isinstance(credits, bool) or not isinstance(credits, int) or credits < 0:
+        raise RuntimeError("Veo provider usage credits must be a nonnegative integer")
+    model = str(usage.get("model") or "").strip()
+    resolution = str(usage.get("resolution") or "").strip()
+    source = str(usage.get("source") or "").strip()
+    if not model or resolution not in {"720p", "1080p"} or source != "kie_jobs_recordInfo":
+        raise RuntimeError("Veo provider usage evidence is missing its model, resolution or source")
+    normalized = {
+        "provider": "kie",
+        "provider_task_id": task_id,
+        "model": model,
+        "resolution": resolution,
+        "credits_consumed": credits,
+        "unit": "kie_credit",
+        "source": source,
+    }
+    job["provider_usage"] = normalized
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            await set_reliable_job_state(
+                queue_name=VEO31_FAST_RELAX_QUEUE_NAME,
+                job_id=job_id,
+                updates={"provider_usage": normalized, "phase": "provider_succeeded"},
+                ttl_sec=30 * 24 * 3600,
+            )
+            state = await get_reliable_job_state(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id)
+            if (state or {}).get("provider_usage") == normalized:
+                return
+        except Exception as exc:
+            if attempt == 1 or attempt % 12 == 0:
+                print(f"[workspace_media/veo31_fast_relax] usage evidence persistence retry job={job_id}: {exc}", flush=True)
+        await asyncio.sleep(min(5.0, 0.5 * attempt))
+
+
 async def _veo31_fast_relax_lease_heartbeat(job: Dict[str, Any]) -> None:
     while True:
         await asyncio.sleep(float(VEO31_FAST_RELAX_RELIABLE_TOUCH_SEC))
@@ -1680,7 +1729,8 @@ async def _veo31_fast_relax_worker_slot(slot: int) -> None:
             terminal = str((state or {}).get("terminal") or "").strip().lower()
             if terminal in {"completed", "failed", "review_required"}:
                 acked = await ack_reliable_job(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job=job)
-                if acked and job_id and terminal != "review_required":
+                has_usage = isinstance((state or {}).get("provider_usage"), dict)
+                if acked and job_id and terminal != "review_required" and not has_usage:
                     await delete_reliable_job_state(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id)
                 job = None
                 continue
@@ -1690,9 +1740,16 @@ async def _veo31_fast_relax_worker_slot(slot: int) -> None:
             async def _persist(task_id: str) -> None:
                 await _veo31_fast_relax_persist_task_id(job=job, task_id=task_id)
 
+            async def _persist_usage(usage: Dict[str, Any]) -> None:
+                await _veo31_fast_relax_persist_usage(job=job, usage=usage)
+
             async def _run_job() -> bool:
                 async with veo31_fast_relax_reliable_sem:
-                    return bool(await process_tg_veo_relax_video_job(job, on_provider_task_id=_persist))
+                    return bool(await process_tg_veo_relax_video_job(
+                        job,
+                        on_provider_task_id=_persist,
+                        on_provider_usage=_persist_usage,
+                    ))
 
             if resume_task_id:
                 job["resume_task_id"] = resume_task_id
@@ -1744,7 +1801,9 @@ async def _veo31_fast_relax_worker_slot(slot: int) -> None:
                     },
                 )
             acked = await ack_reliable_job(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job=job)
-            if acked and job_id:
+            final_state = await get_reliable_job_state(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id) if job_id else {}
+            has_usage = isinstance((final_state or {}).get("provider_usage"), dict)
+            if acked and job_id and not has_usage:
                 await delete_reliable_job_state(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id)
             print(f"[workspace_media] grok {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
             job = None
