@@ -111,9 +111,17 @@ try {
       bodyClass: document.body.className,
       selectClass: select?.className,
       triggerClass: trigger?.className,
+      triggerMatches: trigger?.matches('html[data-theme="light"] body.workspace-view .ab-select-trigger'),
+      triggerInlineStyle: trigger?.getAttribute('style'),
       triggerBackground: trigger ? getComputedStyle(trigger).backgroundColor : null,
+      triggerBackgroundImage: trigger ? getComputedStyle(trigger).backgroundImage : null,
       triggerText: trigger ? getComputedStyle(trigger).color : null,
       containerBackground: getComputedStyle(container).backgroundColor,
+      matchingRules: trigger ? [...document.styleSheets].flatMap(sheet => {
+        try {
+          return [...sheet.cssRules].filter(rule => rule.selectorText && trigger.matches(rule.selectorText) && rule.selectorText.includes('ab-select-trigger')).map(rule => ({ href: sheet.href, selector: rule.selectorText, style: rule.style.cssText }));
+        } catch (_) { return []; }
+      }) : [],
       themeStylesheet: [...document.styleSheets].map(sheet => sheet.href).filter(Boolean).find(url => url.includes('premium-theme.css')) || null
     };
   });
