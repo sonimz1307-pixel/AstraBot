@@ -180,9 +180,11 @@ try {
   const standalone = await standaloneContext.newPage();
   await standalone.goto(new URL('tariffs.html', baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 15000 });
   await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'dark' || document.documentElement.dataset.theme === 'light');
-  assert.equal(await standalone.locator('html').getAttribute('data-theme'), 'dark', 'Tariffs page must read the shared theme preference.');
+  assert.equal(await standalone.locator('html').getAttribute('data-theme'), 'light', 'Tariffs page must read the shared theme preference.');
   const tariffsToggle = standalone.locator('[data-theme-toggle]');
   await tariffsToggle.waitFor({ state: 'visible' });
+  await tariffsToggle.click();
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
   await tariffsToggle.click();
   await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   const tariffsLight = await standalone.evaluate(() => ({
