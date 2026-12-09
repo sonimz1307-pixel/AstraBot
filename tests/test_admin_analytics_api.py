@@ -87,6 +87,17 @@ class AdminAnalyticsApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         query_mock.assert_not_called()
 
+    @patch("analytics.admin_api.query", return_value=[{"provider":"kie","model":"veo3_lite","usage_unit":"kie_credit","total_usage":35}])
+    def test_authorized_provider_usage_metric_is_read_only(self, query_mock):
+        response = self.client.get(
+            "/api/admin/analytics/metrics",
+            params={"metric": "provider_usage", "start": "2026-01-01", "end": "2026-01-02"},
+            headers={"X-Admin-Token": "analytics-test-token"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"][0]["total_usage"], 35)
+        query_mock.assert_called_once_with("provider_usage", "2026-01-01", "2026-01-02")
+
     @patch("analytics.admin_api.query", side_effect=RuntimeError("database detail must not leak"))
     def test_backend_error_does_not_leak_details(self, query_mock):
         response = self.client.get(
