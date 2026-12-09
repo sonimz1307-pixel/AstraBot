@@ -83,10 +83,14 @@ try {
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
   const workspaceLight = await page.evaluate(() => ({
     shellBackground: getComputedStyle(document.querySelector('.workspace-shell')).backgroundColor,
-    inputBackground: getComputedStyle(document.querySelector('.workspace-shell input, .workspace-shell textarea') || document.body).backgroundColor
+    inputBackground: getComputedStyle(document.querySelector('.workspace-shell input, .workspace-shell textarea') || document.body).backgroundColor,
+    text: getComputedStyle(document.body).getPropertyValue('--premium-text').trim(),
+    accent: getComputedStyle(document.body).getPropertyValue('--premium-accent').trim()
   }));
-  assert.match(workspaceLight.shellBackground, /255, 253, 249/);
+  assert.match(workspaceLight.shellBackground, /255, 254, 250/);
   assert.equal(workspaceLight.inputBackground, 'rgb(255, 254, 250)');
+  assert.equal(workspaceLight.text, '#2b2217', 'Workspace light theme must use the shared graphite text palette.');
+  assert.equal(workspaceLight.accent, '#a65c0c', 'Workspace light theme must use the shared amber accent palette.');
   await page.screenshot({ path: 'test-results/nabex-workspace-light-1440.png' });
 
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
@@ -100,10 +104,14 @@ try {
   await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light');
   const mobileSurfaces = await mobile.evaluate(() => ({
     appbar: getComputedStyle(document.querySelector('.mobile-appbar')).backgroundColor,
-    bottomBar: getComputedStyle(document.querySelector('.mobile-bottom-bar')).backgroundColor
+    bottomBar: getComputedStyle(document.querySelector('.mobile-bottom-bar')).backgroundColor,
+    languageBackground: getComputedStyle(document.querySelector('.mobile-appbar .global-language-select')).backgroundColor,
+    languageText: getComputedStyle(document.querySelector('.mobile-appbar .global-language-select')).color
   }));
   assert.match(mobileSurfaces.appbar, /255, 253, 249/);
   assert.match(mobileSurfaces.bottomBar, /255, 253, 249/);
+  assert.equal(mobileSurfaces.languageBackground, 'rgb(255, 254, 250)', 'Mobile language selector must not retain its dark background in light mode.');
+  assert.equal(mobileSurfaces.languageText, 'rgb(43, 34, 23)', 'Mobile language selector text must use graphite in light mode.');
   await mobile.screenshot({ path: 'test-results/nabex-workspace-mobile-light-390.png' });
   await mobile.reload({ waitUntil: 'domcontentloaded' });
   await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light', { timeout: 10000 });
