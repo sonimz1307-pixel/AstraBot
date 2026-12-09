@@ -225,6 +225,44 @@ try {
   assert.match(termsLight.cardBackground, /255, 254, 250/);
   assert.equal(termsLight.heading, 'rgb(43, 34, 23)');
   await standalone.screenshot({ path: 'test-results/nabex-terms-light-1440.png' });
+
+  // Mobile layouts on the separate pages must retain the shared toggle and avoid horizontal overflow.
+  await standalone.setViewportSize({ width: 390, height: 844 });
+  await standalone.goto(new URL('tariffs.html', baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 15000 });
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  const mobileTariffs = await standalone.evaluate(() => ({
+    overflow: document.documentElement.scrollWidth > window.innerWidth + 2,
+    toggleVisible: !!document.querySelector('[data-theme-toggle]') && getComputedStyle(document.querySelector('[data-theme-toggle]')).display !== 'none',
+    cardWidth: document.querySelector('.card')?.getBoundingClientRect().width || 0
+  }));
+  assert.equal(mobileTariffs.overflow, false, 'Tariffs page must not overflow horizontally on mobile.');
+  assert.equal(mobileTariffs.toggleVisible, true, 'Tariffs theme control must remain visible on mobile.');
+  assert.ok(mobileTariffs.cardWidth <= 390, 'Tariff cards must fit the mobile viewport.');
+  await standalone.screenshot({ path: 'test-results/nabex-tariffs-mobile-light-390.png' });
+
+  await standalone.goto(new URL('privacy.html', baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 15000 });
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  const mobilePrivacy = await standalone.evaluate(() => ({
+    overflow: document.documentElement.scrollWidth > window.innerWidth + 2,
+    toggleVisible: !!document.querySelector('[data-theme-toggle]') && getComputedStyle(document.querySelector('[data-theme-toggle]')).display !== 'none',
+    cardWidth: document.querySelector('.legal-card')?.getBoundingClientRect().width || 0
+  }));
+  assert.equal(mobilePrivacy.overflow, false, 'Privacy page must not overflow horizontally on mobile.');
+  assert.equal(mobilePrivacy.toggleVisible, true, 'Privacy theme control must remain visible on mobile.');
+  assert.ok(mobilePrivacy.cardWidth <= 390, 'Privacy document card must fit the mobile viewport.');
+  await standalone.screenshot({ path: 'test-results/nabex-privacy-mobile-light-390.png' });
+
+  await standalone.goto(new URL('terms.html', baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 15000 });
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  const mobileTerms = await standalone.evaluate(() => ({
+    overflow: document.documentElement.scrollWidth > window.innerWidth + 2,
+    toggleVisible: !!document.querySelector('[data-theme-toggle]') && getComputedStyle(document.querySelector('[data-theme-toggle]')).display !== 'none',
+    cardWidth: document.querySelector('.legal-card')?.getBoundingClientRect().width || 0
+  }));
+  assert.equal(mobileTerms.overflow, false, 'Terms page must not overflow horizontally on mobile.');
+  assert.equal(mobileTerms.toggleVisible, true, 'Terms theme control must remain visible on mobile.');
+  assert.ok(mobileTerms.cardWidth <= 390, 'Terms document card must fit the mobile viewport.');
+  await standalone.screenshot({ path: 'test-results/nabex-terms-mobile-light-390.png' });
   await standaloneContext.close();
 
   console.log('NABEX global premium theme checks passed.');
