@@ -1627,7 +1627,7 @@ class WorkspaceMusicTerminalFailureError(RuntimeError):
     """Provider explicitly reported a terminal failure for a known task."""
 
 
-_MUSIC_ALLOWED_SUNO_MODELS = {"V4", "V4_5", "V4_5PLUS", "V4_5ALL", "V5"}
+_MUSIC_ALLOWED_SUNO_MODELS = {"V4", "V4_5", "V4_5PLUS", "V4_5ALL", "V5", "V6", "V6_WILD", "V6_MINI"}
 _MUSIC_ALLOWED_PERSONA_MODELS = {"style_persona", "voice_persona"}
 
 
