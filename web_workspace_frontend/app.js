@@ -7787,18 +7787,6 @@ function applyProfilePreferences() {
     if (icon) icon.textContent = light ? '☾' : '☀';
     if (label) label.textContent = light ? (language === 'en' ? 'Light' : 'Светлая') : (language === 'en' ? 'Dark' : 'Тёмная');
   });
-  const showcaseThemeToggle = document.querySelector('.site-topbar--premium .theme-toggle');
-  if (showcaseThemeToggle) {
-    if (theme === 'light') {
-      showcaseThemeToggle.style.setProperty('color', '#332416');
-      showcaseThemeToggle.style.setProperty('background-color', '#fff1dc');
-      showcaseThemeToggle.style.setProperty('border-color', 'rgba(105, 78, 45, .22)');
-    } else {
-      showcaseThemeToggle.style.removeProperty('color');
-      showcaseThemeToggle.style.removeProperty('background-color');
-      showcaseThemeToggle.style.removeProperty('border-color');
-    }
-  }
   document.documentElement.lang = language;
   safeStorageSet('nabex:interfaceLanguage', language);
   document.querySelectorAll('[data-label-ru][data-label-en]').forEach((element) => {
@@ -12540,12 +12528,10 @@ function handleAction(action, dataset = {}) {
     case 'toggle-theme':
       setInterfaceTheme(state.profilePreferences.theme === 'light' ? 'dark' : 'light');
       render();
-      applyProfilePreferences();
       break;
     case 'set-theme':
       setInterfaceTheme(dataset.theme === 'light' ? 'light' : 'dark');
       render();
-      applyProfilePreferences();
       break;
     case 'save-profile-preferences':
       saveProfilePreferences().catch(() => {});
