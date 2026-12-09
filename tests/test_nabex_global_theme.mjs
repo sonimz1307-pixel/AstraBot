@@ -171,6 +171,56 @@ try {
   await mobileThemeToggle.click();
   await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
   await mobile.close();
+
+  // Standalone pages must reuse the same saved theme preference as the main NABEX app.
+  const standalone = await page.context().newPage({ viewport: { width: 1440, height: 1000 } });
+  await standalone.goto(new URL('tariffs.html', baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 15000 });
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'dark' || document.documentElement.dataset.theme === 'light');
+  assert.equal(await standalone.locator('html').getAttribute('data-theme'), 'dark', 'Tariffs page must read the shared theme preference.');
+  const tariffsToggle = standalone.locator('[data-theme-toggle]');
+  await tariffsToggle.waitFor({ state: 'visible' });
+  await tariffsToggle.click();
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  const tariffsLight = await standalone.evaluate(() => ({
+    bodyBackground: getComputedStyle(document.body).backgroundImage,
+    cardBackground: getComputedStyle(document.querySelector('.card')).backgroundImage,
+    cardText: getComputedStyle(document.querySelector('.eyebrow')).color,
+    toggleVisible: !!document.querySelector('[data-theme-toggle]')
+  }));
+  assert.match(tariffsLight.bodyBackground, /252, 250, 246/, 'Tariffs page background must switch to the warm light palette.');
+  assert.match(tariffsLight.cardBackground, /255, 254, 250/, 'Tariff cards must switch to light surfaces.');
+  assert.equal(tariffsLight.cardText, 'rgb(43, 34, 23)', 'Tariff card headings must use graphite text.');
+  assert.equal(tariffsLight.toggleVisible, true);
+  await standalone.screenshot({ path: 'test-results/nabex-tariffs-light-1440.png' });
+
+  await standalone.goto(new URL('privacy.html', baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 15000 });
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  const privacyLight = await standalone.evaluate(() => ({
+    cardBackground: getComputedStyle(document.querySelector('.legal-card')).backgroundImage,
+    heading: getComputedStyle(document.querySelector('.legal-card h1')).color,
+    paragraph: getComputedStyle(document.querySelector('.legal-card p')).color
+  }));
+  assert.match(privacyLight.cardBackground, /255, 254, 250/, 'Privacy document must use the shared light surface.');
+  assert.equal(privacyLight.heading, 'rgb(43, 34, 23)');
+  assert.equal(privacyLight.paragraph, 'rgb(81, 67, 50)');
+  await standalone.screenshot({ path: 'test-results/nabex-privacy-light-1440.png' });
+
+  await standalone.locator('[data-theme-toggle]').click();
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  await standalone.goto(new URL('terms.html', baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 15000 });
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  assert.equal(await standalone.locator('html').getAttribute('data-theme'), 'dark', 'Terms page must reuse the dark preference selected on the previous page.');
+  await standalone.locator('[data-theme-toggle]').click();
+  await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+  const termsLight = await standalone.evaluate(() => ({
+    cardBackground: getComputedStyle(document.querySelector('.legal-card')).backgroundImage,
+    heading: getComputedStyle(document.querySelector('.legal-card h1')).color
+  }));
+  assert.match(termsLight.cardBackground, /255, 254, 250/);
+  assert.equal(termsLight.heading, 'rgb(43, 34, 23)');
+  await standalone.screenshot({ path: 'test-results/nabex-terms-light-1440.png' });
+  await standalone.close();
+
   console.log('NABEX global premium theme checks passed.');
 } finally {
   await browser.close();
