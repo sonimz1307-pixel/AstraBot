@@ -173,7 +173,7 @@ try {
   await mobile.close();
 
   // Standalone pages must reuse the same saved theme preference as the main NABEX app.
-  const standalone = await page.context().newPage({ viewport: { width: 1440, height: 1000 } });
+  const standalone = await page.context().newPage();
   await standalone.goto(new URL('tariffs.html', baseUrl).toString(), { waitUntil: 'domcontentloaded', timeout: 15000 });
   await standalone.waitForFunction(() => document.documentElement.dataset.theme === 'dark' || document.documentElement.dataset.theme === 'light');
   assert.equal(await standalone.locator('html').getAttribute('data-theme'), 'dark', 'Tariffs page must read the shared theme preference.');
