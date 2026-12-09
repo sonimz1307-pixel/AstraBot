@@ -213,6 +213,7 @@ class Veo31FastRelaxRedisUsageDispatchTests(unittest.TestCase):
                 "credits_consumed": 35,
                 "unit": "kie_credit",
                 "source": "kie_jobs_recordInfo",
+                "observed_at": "2026-12-09T08:05:00+00:00",
             },
         }
         self.analytics = MagicMock()
@@ -223,7 +224,7 @@ class Veo31FastRelaxRedisUsageDispatchTests(unittest.TestCase):
         adapter.return_value = {"inserted": True, "usage_inserted": True}
         result = self.ingest(
             self.analytics, self.ledger, job=self.job, redis_state=self.state,
-            observed_at="2026-12-09T08:10:00Z",
+            observed_at="2026-12-09T08:05:00+00:00",
         )
         self.assertTrue(result["usage_inserted"])
         adapter.assert_called_once_with(
