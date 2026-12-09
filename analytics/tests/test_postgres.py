@@ -1150,12 +1150,12 @@ class PostgresTests(unittest.TestCase):
                 INSERT INTO nabex_analytics.provider_generation_evidence
                     (provider, model, provider_task_id, internal_job_id,
                      charge_ref, charge_reason, source_recorded_at)
-                VALUES ('kie', 'veo3_lite', %s, %s, %s,
+                VALUES ('kie', 'veo3_fast', %s, %s, %s,
                         'veo31_fast_relax_video', '2026-01-02T10:00:00Z')
             """, (task_id, f"job-{suffix}", f"charge-{suffix}"))
             inserted = c.execute("""
                 SELECT nabex_analytics.persist_provider_generation_usage_evidence(
-                    'kie', 'veo3_lite', %s, 35, 'kie_credit', '1080p',
+                    'kie', 'veo3_fast', %s, 35, 'kie_credit', '720p',
                     '2026-01-02T10:05:00Z', 'kie_jobs_recordInfo'
                 )
             """, (task_id,)).fetchone()[0]
@@ -1163,9 +1163,9 @@ class PostgresTests(unittest.TestCase):
         self.assertTrue(inserted)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["provider"], "kie")
-        self.assertEqual(rows[0]["model"], "veo3_lite")
+        self.assertEqual(rows[0]["model"], "veo3_fast")
         self.assertEqual(rows[0]["usage_unit"], "kie_credit")
-        self.assertEqual(rows[0]["resolution"], "1080p")
+        self.assertEqual(rows[0]["resolution"], "720p")
         self.assertEqual(rows[0]["task_count"], 1)
         self.assertEqual(rows[0]["total_usage"], Decimal("35.000000"))
         self.assertNotIn("provider_task_id", rows[0])
