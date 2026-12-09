@@ -28,6 +28,8 @@ try {
   await page.screenshot({ path: 'test-results/premium-header-dark-1440.png' });
 
   await header.locator('[data-header-action="toggle-theme"]').click();
+  // Let the header's 180 ms color transition finish before checking contrast or capturing.
+  await page.waitForTimeout(250);
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
   const lightTitleColor = await header.locator('.site-title').evaluate((node) => getComputedStyle(node).color);
   const lightNavColor = await header.locator('.site-primary-nav a').first().evaluate((node) => getComputedStyle(node).color);
