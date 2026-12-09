@@ -4,6 +4,7 @@ from unittest.mock import Mock
 from analytics.provider_evidence_store import (
     EvidenceConflictError,
     persist_generation_evidence,
+    persist_generation_usage_evidence,
 )
 
 
@@ -78,6 +79,50 @@ class ProviderEvidenceStoreTests(unittest.TestCase):
             with self.subTest(observed_at=observed_at, source=source):
                 with self.assertRaises(ValueError):
                     self.call_store(observed_at=observed_at, source=source)
+        self.conn.execute.assert_not_called()
+
+
+class ProviderUsageEvidenceStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.conn = Mock()
+        self.conn.execute.return_value.fetchone.return_value = (True,)
+
+    def call_store(self, **overrides):
+        args = {
+            "provider": "kie",
+            "model": "veo3_lite",
+            "provider_task_id": "kie-task-123",
+            "usage_quantity": 35,
+            "usage_unit": "kie_credit",
+            "resolution": "1080p",
+            "observed_at": "2026-12-09T08:05:00Z",
+            "source": "kie_jobs_recordInfo",
+        }
+        args.update(overrides)
+        return persist_generation_usage_evidence(self.conn, **args)
+
+    def test_calls_only_guarded_provider_usage_function(self):
+        result = self.call_store()
+        self.assertTrue(result["inserted"])
+        self.assertEqual(result["usage_evidence"]["usage_quantity"], Decimal("35"))
+        self.conn.execute.assert_called_once()
+        sql, params = self.conn.execute.call_args.args
+        self.assertIn("persist_provider_generation_usage_evidence", sql)
+        self.assertEqual(params[0:5], ("kie", "veo3_lite", "kie-task-123", Decimal("35"), "kie_credit"))
+        self.assertEqual(params[5], "1080p")
+
+    def test_identical_replay_is_idempotent(self):
+        self.conn.execute.return_value.fetchone.return_value = (False,)
+        result = self.call_store()
+        self.assertFalse(result["inserted"])
+
+    def test_rejects_invalid_quantity_and_normalization_before_write(self):
+        for quantity in (-1, True, "NaN", "Infinity"):
+            with self.subTest(quantity=quantity), self.assertRaises(ValueError):
+                self.call_store(usage_quantity=quantity)
+        for provider, unit in (("KIE", "kie_credit"), ("kie", "KIE_CREDIT")):
+            with self.subTest(provider=provider, unit=unit), self.assertRaises(ValueError):
+                self.call_store(provider=provider, usage_unit=unit)
         self.conn.execute.assert_not_called()
 
 
