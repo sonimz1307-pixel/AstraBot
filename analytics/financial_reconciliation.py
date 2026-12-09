@@ -5,16 +5,20 @@ from decimal import Decimal, InvalidOperation
 from analytics.financial_statement import statement
 from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
 from analytics.tbank_cash_import import load_tbank_cash_statement
+from analytics.tbank_settlement_export import load_tbank_settlement_debits
 from analytics.yookassa_cash_reconciliation import reconcile_yookassa_cash
 
 
 def reconcile_selected_cash_statement(
-    billing, staging, *, payment_ids=None, expected_refunds=None, expected_fee_ids=None, tbank_manifest_path=None,
+    billing, staging, *, payment_ids=None, expected_refunds=None, expected_fee_ids=None,
+    tbank_manifest_path=None, tbank_settlement_paths=None,
     provider_invoices=None, operating_expense_entries=None, tax_entries=None, verified_scope_ref=None,
 ):
     """Build a statement for an explicit selection on idle read-only connections.
 
-    Select YooKassa payment IDs, a T-Bank settlement manifest, or both.
+    Select YooKassa payment IDs, a T-Bank source, or both processors.
+    Original T-Bank registers provide debit receipts and fees; refund coverage
+    comes from the normalized settlement manifest.
     A scope reference attests that the caller independently verified coverage
     and timing for the same cash reporting scope, including settlement of the
     selected provider invoices. Without it, components are visible but the
@@ -26,13 +30,16 @@ def reconcile_selected_cash_statement(
         raise ValueError("Provider invoice selections must be a mapping")
     if payment_ids is None and (expected_refunds is not None or expected_fee_ids is not None):
         raise ValueError("YooKassa evidence requires a YooKassa payment selection")
-    if payment_ids is None and tbank_manifest_path is None:
-        raise ValueError("Select YooKassa payments or a T-Bank settlement manifest")
+    if tbank_manifest_path is not None and tbank_settlement_paths is not None:
+        raise ValueError("Select either the T-Bank settlement manifest or original registers")
+    if payment_ids is None and tbank_manifest_path is None and tbank_settlement_paths is None:
+        raise ValueError("Select YooKassa payments or a T-Bank settlement source")
 
     expense_ids = set()
     operating_expenses = _verified_outflow_total(operating_expense_entries, expense_ids)
     taxes = _verified_outflow_total(tax_entries, expense_ids)
     cash_reports = {}
+    tbank_register = None
     if payment_ids is not None:
         cash_reports["yookassa"] = reconcile_yookassa_cash(
             billing, payment_ids=payment_ids, expected_refunds=expected_refunds,
@@ -40,6 +47,13 @@ def reconcile_selected_cash_statement(
         )
     if tbank_manifest_path is not None:
         cash_reports["tbank"] = load_tbank_cash_statement(billing, tbank_manifest_path)
+    elif tbank_settlement_paths is not None:
+        tbank_register = load_tbank_settlement_debits(billing, tbank_settlement_paths)
+        cash_reports["tbank"] = {
+            "gross_receipts_rub": tbank_register["gross_receipts_rub"],
+            "cash_refunds_rub": None,
+            "payment_fees_rub": tbank_register["bank_fees_rub"] + tbank_register["fiscalization_agent_fees_rub"],
+        }
 
     cash_fields = {"receipts": "gross_receipts_rub", "cash_refunds": "cash_refunds_rub",
                    "payment_fees": "payment_fees_rub"}
@@ -72,6 +86,8 @@ def reconcile_selected_cash_statement(
                        operating_expenses=operating_expenses, taxes=taxes)
     if verified_scope_ref is None:
         result.update(cash_surplus_after_tax=None, cash_margin_pct=None)
+    if tbank_register is not None:
+        result["tbank_register"] = tbank_register
     return dict(**result, verified_scope_ref=verified_scope_ref, provider_costs_by_provider=costs_by_provider,
                 cash_by_processor=cash_by_processor)
 

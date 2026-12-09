@@ -398,6 +398,11 @@ class PostgresTests(unittest.TestCase):
                 self.assertEqual(registered["bank_fees_rub"], Decimal("3.75"))
                 self.assertEqual(registered["fiscalization_agent_fees_rub"], Decimal("0.25"))
                 self.assertEqual(registered["listed_transfer_rub"], Decimal("121.01"))
+                raw_report = reconcile_selected_cash_statement(c, c, tbank_settlement_paths=[register])
+                self.assertEqual(raw_report["receipts"], Decimal("125.01"))
+                self.assertEqual(raw_report["payment_fees"], Decimal("4.00"))
+                self.assertEqual(raw_report["tbank_register"], registered)
+                self.assertIsNone(raw_report["net_receipts"])
                 (root / "refunds.csv").write_text(
                     header + f"refund-1,{bank_order},41001,test-tbank-settlement,RUB,2501\n", encoding="utf-8-sig",
                 )

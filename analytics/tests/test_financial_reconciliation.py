@@ -106,11 +106,36 @@ class FinancialReconciliationTests(unittest.TestCase):
             self.assertIsNone(result["cash_surplus_after_tax"])
 
     def test_requires_an_explicit_processor_selection(self):
-        with self.assertRaisesRegex(ValueError, "Select YooKassa payments or a T-Bank settlement manifest"):
+        with self.assertRaisesRegex(ValueError, "Select YooKassa payments or a T-Bank settlement source"):
             reconcile_selected_cash_statement(self.billing, self.staging)
         with self.assertRaisesRegex(ValueError, "YooKassa evidence requires"):
             reconcile_selected_cash_statement(self.billing, self.staging, tbank_manifest_path="tbank.json",
                                               expected_refunds=[])
+
+    def test_original_tbank_register_combines_fees_but_leaves_refunds_unknown(self):
+        register = dict(gross_receipts_rub=Decimal("125.01"), bank_fees_rub=Decimal("3.75"),
+                        fiscalization_agent_fees_rub=Decimal("0.25"), listed_transfer_rub=Decimal("121.01"))
+        with patch("analytics.financial_reconciliation.load_tbank_settlement_debits", return_value=register) as load:
+            result = self.run_statement(tbank_settlement_paths=["register.csv"], verified_scope_ref="verified:combined")
+        load.assert_called_once_with(self.billing, ["register.csv"])
+        self.assertEqual(result["receipts"], Decimal("1125.01"))
+        self.assertEqual(result["payment_fees"], Decimal("34.00"))
+        self.assertEqual(result["tbank_register"], register)
+        self.assertEqual(result["cash_by_processor"]["yookassa"]["cash_refunds"], Decimal("100.00"))
+        self.assertIsNone(result["cash_by_processor"]["tbank"]["cash_refunds"])
+        self.assertIsNone(result["cash_refunds"])
+        self.assertIsNone(result["net_receipts"])
+        self.assertIsNone(result["cash_surplus_after_tax"])
+
+    def test_rejects_both_tbank_input_forms_before_reading_sources(self):
+        with patch("analytics.financial_reconciliation.load_tbank_cash_statement") as manifest, patch(
+            "analytics.financial_reconciliation.load_tbank_settlement_debits",
+        ) as register, self.assertRaisesRegex(ValueError, "Select either the T-Bank"):
+            reconcile_selected_cash_statement(
+                self.billing, self.staging, tbank_manifest_path="tbank.json", tbank_settlement_paths=["register.csv"],
+            )
+        manifest.assert_not_called()
+        register.assert_not_called()
 
     def test_unreconciled_provider_invoice_keeps_total_and_profit_unknown(self):
         with patch("analytics.financial_reconciliation.reconcile_yookassa_cash",
