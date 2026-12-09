@@ -11,6 +11,15 @@ Scope: staging branch `feature/nabex-analytics` only. This document does not aut
 - `financial_import_documents` and `financial_import_entries` are append-only staging storage for provider-cost and payment-fee source documents.
 - The admin page intentionally displays a not-ready state for model profitability. The admin API does not expose a `model_profitability` metric.
 
+## Runtime usage evidence (2026-12-09)
+
+- KIE's unified `GET /api/v1/jobs/recordInfo` response includes `creditsConsumed`. The Veo 3.1 adapter now captures that exact task-level integer after success and passes it to the reliable worker.
+- The Veo reliable worker persists the usage tuple (provider task ID, model tier, requested resolution, credits consumed, unit and source) in its Redis recovery state for 30 days. It preserves this state after queue acknowledgement when usage evidence exists. No prompt, image, video or audio payload is stored in this usage record.
+- KIE credits are not converted to USD or RUB by this path. A separate account purchase/credit-pack record is required to establish the effective cash price per credit, including any top-up bonus. The public price list is only a reference price, not proof of the account's paid unit rate.
+- Veo 1080p may be selected in the original createTask request. The separate `veo/get-1080p-video` task is for upgrading an already-created successful video. Runtime `creditsConsumed`, rather than a hard-coded price, is the usage evidence to retain.
+- SunoAPI.org documents credit-pack balances and a read-only `GET /api/v1/generate/credit` balance endpoint, but the reviewed public generation/status docs do not expose a per-task consumed-credit field or a fixed V6 unit debit. The account-level balance must not be assigned to an individual task when requests may run concurrently. Per-task Suno cost remains unknown until a provider usage export or an isolated, attributable balance record is available.
+- SunoAPI.org (`api.sunoapi.org`) is distinct from SunoAPI.com and KIE's own Music API. Their public tariffs and credit rules must not be interchanged.
+
 ## Provider-specific cost evidence
 
 - The workspace Suno connector defaults to `https://api.sunoapi.org/api/v1`; its documented V6 generation route is `POST /api/v1/generate`. This is SunoAPI.org, not KIE's separate Music API.
