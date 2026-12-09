@@ -223,7 +223,7 @@ html[data-theme="light"] .workspace-prompt-textarea {
 
 html[data-theme="light"] input::placeholder,
 html[data-theme="light"] textarea::placeholder {
-  color: #9a8d7c !important;
+  color: var(--muted) !important;
 }
 
 html[data-theme="light"] input:focus,
