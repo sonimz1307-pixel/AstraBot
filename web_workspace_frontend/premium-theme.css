@@ -697,3 +697,17 @@ html[data-theme="light"] body.showcase-view .use-case-card__icon {
 }
 
 /* Media previews intentionally stay dark so video content and white labels retain contrast. */
+
+/* Mobile language selector must follow the same light palette as the appbar. */
+html[data-theme="light"] body.workspace-view .mobile-appbar .language-switcher--mobile {
+  color: #2b2217 !important;
+  background: #fffefa !important;
+  border-color: rgba(72, 53, 31, 0.16) !important;
+}
+
+html[data-theme="light"] body.workspace-view .mobile-appbar .language-switcher--mobile select,
+html[data-theme="light"] body.workspace-view .mobile-appbar .global-language-select {
+  color: #2b2217 !important;
+  background: #fffefa !important;
+  color-scheme: light !important;
+}
