@@ -1,0 +1,119 @@
+-- Append-only provider-reported usage units tied to a verified provider task.
+-- Staging only. No Supabase migration or deployment is performed by this change.
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS nabex_analytics.provider_generation_usage_evidence (
+    usage_evidence_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    provider text NOT NULL CHECK (provider = lower(trim(provider)) AND provider <> ''),
+    model text NOT NULL CHECK (trim(model) <> ''),
+    provider_task_id text NOT NULL CHECK (trim(provider_task_id) <> ''),
+    usage_quantity numeric(18,6) NOT NULL CHECK (
+        usage_quantity >= 0 AND usage_quantity::text NOT IN ('NaN', 'Infinity', '-Infinity')
+    ),
+    usage_unit text NOT NULL CHECK (usage_unit = lower(trim(usage_unit)) AND usage_unit <> ''),
+    resolution text CHECK (resolution IS NULL OR trim(resolution) <> ''),
+    observed_at timestamptz NOT NULL,
+    source text NOT NULL CHECK (trim(source) <> ''),
+    ingested_at timestamptz NOT NULL DEFAULT now(),
+    FOREIGN KEY (provider, provider_task_id)
+        REFERENCES nabex_analytics.provider_generation_evidence(provider, provider_task_id),
+    UNIQUE (provider, provider_task_id, source)
+);
+
+CREATE INDEX IF NOT EXISTS provider_generation_usage_observed_idx
+    ON nabex_analytics.provider_generation_usage_evidence (observed_at);
+
+DROP TRIGGER IF EXISTS provider_generation_usage_immutable
+    ON nabex_analytics.provider_generation_usage_evidence;
+CREATE TRIGGER provider_generation_usage_immutable
+BEFORE UPDATE OR DELETE ON nabex_analytics.provider_generation_usage_evidence
+FOR EACH ROW EXECUTE FUNCTION nabex_analytics.reject_evidence_mutation();
+
+CREATE OR REPLACE FUNCTION nabex_analytics.persist_provider_generation_usage_evidence(
+    p_provider text,
+    p_model text,
+    p_provider_task_id text,
+    p_usage_quantity numeric,
+    p_usage_unit text,
+    p_resolution text,
+    p_observed_at timestamptz,
+    p_source text
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, nabex_analytics
+AS $$
+DECLARE
+    v_parent_model text;
+    v_inserted boolean := false;
+    v_existing record;
+BEGIN
+    IF p_provider IS NULL OR p_provider <> lower(trim(p_provider)) OR p_provider = ''
+       OR p_model IS NULL OR trim(p_model) = ''
+       OR p_provider_task_id IS NULL OR trim(p_provider_task_id) = ''
+       OR p_usage_quantity IS NULL OR p_usage_quantity < 0
+       OR p_usage_quantity::text IN ('NaN', 'Infinity', '-Infinity')
+       OR p_usage_unit IS NULL OR p_usage_unit <> lower(trim(p_usage_unit)) OR p_usage_unit = ''
+       OR (p_resolution IS NOT NULL AND trim(p_resolution) = '')
+       OR p_observed_at IS NULL
+       OR p_source IS NULL OR trim(p_source) = '' THEN
+        RAISE EXCEPTION 'Invalid provider generation usage evidence input';
+    END IF;
+
+    SELECT model INTO v_parent_model
+      FROM nabex_analytics.provider_generation_evidence
+     WHERE provider = p_provider AND provider_task_id = p_provider_task_id;
+    IF NOT FOUND OR v_parent_model IS DISTINCT FROM p_model THEN
+        RAISE EXCEPTION 'Provider usage evidence has no matching verified task/model';
+    END IF;
+
+    INSERT INTO nabex_analytics.provider_generation_usage_evidence
+        (provider, model, provider_task_id, usage_quantity, usage_unit,
+         resolution, observed_at, source)
+    VALUES
+        (p_provider, p_model, p_provider_task_id, p_usage_quantity, p_usage_unit,
+         p_resolution, p_observed_at, p_source)
+    ON CONFLICT (provider, provider_task_id, source) DO NOTHING
+    RETURNING true INTO v_inserted;
+
+    IF NOT coalesce(v_inserted, false) THEN
+        SELECT model, usage_quantity, usage_unit, resolution, observed_at
+          INTO v_existing
+          FROM nabex_analytics.provider_generation_usage_evidence
+         WHERE provider = p_provider
+           AND provider_task_id = p_provider_task_id
+           AND source = p_source;
+        IF (v_existing.model, v_existing.usage_quantity, v_existing.usage_unit,
+            v_existing.resolution, v_existing.observed_at)
+           IS DISTINCT FROM
+           (p_model, p_usage_quantity, p_usage_unit, p_resolution, p_observed_at) THEN
+            RAISE EXCEPTION 'Provider usage evidence conflicts with stored task usage';
+        END IF;
+    END IF;
+
+    RETURN coalesce(v_inserted, false);
+END;
+$$;
+
+CREATE OR REPLACE VIEW nabex_analytics.daily_provider_usage AS
+SELECT
+    (observed_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
+    provider,
+    model,
+    usage_unit,
+    resolution,
+    count(*) AS task_count,
+    sum(usage_quantity) AS total_usage
+FROM nabex_analytics.provider_generation_usage_evidence
+GROUP BY 1, 2, 3, 4, 5;
+
+COMMENT ON VIEW nabex_analytics.daily_provider_usage IS
+    'Aggregate provider-reported usage units by Moscow day/provider/model/unit/resolution; no task identifiers or prompts.';
+
+REVOKE ALL ON nabex_analytics.provider_generation_usage_evidence,
+              nabex_analytics.daily_provider_usage FROM PUBLIC;
+REVOKE ALL ON FUNCTION nabex_analytics.persist_provider_generation_usage_evidence(
+    text, text, text, numeric, text, text, timestamptz, text
+) FROM PUBLIC;
+COMMIT;
