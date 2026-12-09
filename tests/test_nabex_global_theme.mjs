@@ -315,12 +315,14 @@ try {
     text: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),
     panel: getComputedStyle(document.querySelector('.panel')).backgroundColor,
     timeline: getComputedStyle(document.querySelector('.timeline-stage-wrap')).backgroundImage,
+    previewEmpty: getComputedStyle(document.querySelector('.preview-empty')).color,
     trackTitle: getComputedStyle(document.querySelector('.track-title')).color,
     toggle: getComputedStyle(document.querySelector('[data-theme-toggle]')).display
   }));
   assert.equal(editorLight.text, '#2b2217', 'Video Editor v2 must use the shared NABEX graphite text in light mode.');
   assert.match(editorLight.panel, /255, 253, 249/, 'Video Editor v2 panels must use the shared light surface.');
   assert.match(editorLight.timeline, /255, 254, 250/, 'Video Editor v2 timeline must use a light editing surface.');
+  assert.equal(editorLight.previewEmpty, 'rgb(43, 34, 23)', 'The empty preview placeholder must remain readable on its light canvas.');
   assert.equal(editorLight.trackTitle, 'rgb(81, 67, 50)', 'Video Editor v2 track labels must remain readable in light mode.');
   assert.notEqual(editorLight.toggle, 'none');
   await standalone.screenshot({ path: 'test-results/nabex-video-editor-v2-light-1440.png', fullPage: true });
