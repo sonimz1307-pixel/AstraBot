@@ -357,7 +357,7 @@ try {
   assert.equal(await standalone.locator('html').getAttribute('data-theme'), 'dark', 'Ambassadors page must reuse the shared dark preference.');
   assert.equal(await standalone.locator('.ambassadors-hero h1').isVisible(), true);
   assert.equal(await standalone.locator('.ambassadors-reward-card').isVisible(), true);
-  assert.match(await standalone.locator('.ambassadors-facts').innerText(), /30%/);
+  assert.match(await standalone.locator('.ambassadors-facts').innerText(), /In dashboard|В кабинете/);
   assert.match(await standalone.locator('.ambassadors-facts').innerText(), /1 000/);
   assert.match(await standalone.locator('.ambassadors-facts').innerText(), /3/);
   const partnerCta = standalone.locator('.ambassadors-hero-actions .ambassadors-primary');
