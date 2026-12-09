@@ -21,6 +21,13 @@ html[data-theme="light"] {
   --line: rgba(72, 53, 31, 0.14);
 }
 
+html[data-theme="light"] body.showcase-view,
+html[data-theme="light"] body.workspace-view {
+  --muted: #766b5d !important;
+  --premium-muted: #766b5d !important;
+  color-scheme: light !important;
+}
+
 html[data-theme="light"] body,
 html[data-theme="light"] body.showcase-view,
 html[data-theme="light"] body.workspace-view {
