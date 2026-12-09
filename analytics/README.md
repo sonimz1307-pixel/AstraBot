@@ -16,6 +16,7 @@ The analytics reader uses a dedicated PostgreSQL login and fixed, aggregate-only
 - Daily token refunds, kept separate from monetary refunds.
 - Daily confirmed cash refunds from the dedicated YooKassa refund ledger, in RUB and grouped by shop.
 - Daily provider-cost estimates only where an explicit provider-cost field was recorded; these are not provider invoices.
+- Daily provider-reported native usage units (for example, KIE credits) tied to verified task/charge evidence; these are not USD/RUB costs.
 - Revenue view separates recorded amounts, tariff-based estimates and unknown amounts. Estimated values must never be presented as booked receipts.
 
 Dates are Moscow calendar dates, with an exclusive end. The database views assume source `created_at` columns are `timestamptz`; verify actual source schema and semantics before staging use.
@@ -454,6 +455,16 @@ ingestion connection. It is not imported by or wired into production workers;
 it is an explicit reconciliation boundary, with tests for both provider
 routes and rejected/incomplete Redis states.
 
+
+### Provider-reported usage evidence (migration 014; staging only)
+
+KIE Veo 3.1 task details include the provider-reported `creditsConsumed` value. The reliable worker stores that exact native credit count with its provider task ID, model tier and requested resolution in Redis reliable state for 30 days. The operator-invoked `veo31_fast_relax` reconciliation route validates the completed Redis snapshot against the original `veo31_fast_relax_video` ledger debit and appends the usage to `provider_generation_usage_evidence` through a guarded database function.
+
+Migration `014_provider_generation_usage_evidence.sql` creates an immutable usage journal and `daily_provider_usage` aggregate view. The view contains provider/model/resolution/unit, task count, native usage total and canonical distinct-customer count; it does not expose task IDs, job IDs, charge references or prompts. The read-only `provider_usage` metric is available to the admin analytics API and MCP only after the staging migration and least-privilege view grant.
+
+KIE credits are not automatically converted to USD/RUB. That requires an independently verified account credit purchase/top-up record to determine the effective cash price per credit. SunoAPI.org account balance is available through a read-only probe, but its reviewed generation/status API does not expose per-task consumed credits; account-wide balance changes are not allocated to concurrent jobs.
+
+This is an explicit staging reconciliation adapter, not an always-on worker integration. It does not scan Redis, write to Redis, modify the billing ledger, change Supabase or deploy anything.
 
 ### Aggregate provider evidence dashboard metric
 
