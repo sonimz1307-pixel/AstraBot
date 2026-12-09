@@ -65,7 +65,7 @@ try {
   await workspaceThemeToggle.click();
   await page.waitForTimeout(220);
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
-  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--text').trim()), '#edf2ff');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--text').trim()), '#f7f4ef');
   await workspaceThemeToggle.click();
   await page.waitForTimeout(220);
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
