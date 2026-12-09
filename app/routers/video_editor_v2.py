@@ -30,6 +30,7 @@ from queue_redis import enqueue_job
 router = APIRouter(prefix="/api/video-editor-v2", tags=["video-editor-v2"])
 page_router = APIRouter(tags=["video-editor-v2-page"])
 BASE_DIR = Path(__file__).resolve().parents[2] / "web_workspace_frontend" / "video_editor_v2"
+THEME_PREFERENCES = BASE_DIR.parent / "theme-preferences.js"
 
 
 class ProjectPayload(BaseModel):
@@ -54,6 +55,10 @@ async def video_editor_v2_js() -> Response:
 @page_router.get("/workspace/video-editor-v2/styles.css")
 async def video_editor_v2_css() -> Response:
     return FileResponse(BASE_DIR / "styles.css", media_type="text/css")
+
+@page_router.get("/workspace/video-editor-v2/theme-preferences.js")
+async def video_editor_v2_theme_preferences() -> Response:
+    return FileResponse(THEME_PREFERENCES, media_type="application/javascript")
 
 
 @router.get("/projects")
