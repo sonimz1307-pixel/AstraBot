@@ -28,7 +28,9 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:4173/ > /dev/null
       - name: Check JavaScript syntax
-        run: node --check web_workspace_frontend/premium-header.js
+        run: node --check web_workspace_frontend/app.js
+          node --check web_workspace_frontend/premium-header.js
+          node --check tests/test_premium_header_integration.mjs
       - name: Run premium header browser checks
         run: |
           mkdir -p test-results
