@@ -259,6 +259,12 @@ BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nabex_analytics_mcp') THEN
         GRANT SELECT ON nabex_analytics.daily_provider_usage TO nabex_analytics_mcp;
     END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'analytics_evidence_ingest') THEN
+        GRANT USAGE ON SCHEMA nabex_analytics TO analytics_evidence_ingest;
+        GRANT EXECUTE ON FUNCTION nabex_analytics.persist_provider_generation_usage_evidence(
+            text, text, text, numeric, text, text, timestamptz, text
+        ) TO analytics_evidence_ingest;
+    END IF;
 END;
 $provider_usage_grants$;
 
