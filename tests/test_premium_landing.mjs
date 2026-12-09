@@ -607,15 +607,21 @@ test('global language selector handles change events before the empty-id guard',
 });
 
 
-test('approved premium homepage navigation and copy remain present', () => {
+test('premium homepage navigation preserves the live NABEX destinations', () => {
   const navStart = html.indexOf('class="site-primary-nav"');
   const navEnd = html.indexOf('</nav>', navStart);
   assert.ok(navStart >= 0 && navEnd > navStart);
   const nav = html.slice(navStart, navEnd);
-  for (const label of ['Главная', 'Студии', 'Мои проекты', 'Тарифы', 'Поддержка']) {
+  for (const [label, href] of [
+    ['Студии', '#showcaseStudios'],
+    ['AI-видео', '/ai-video-generator/'],
+    ['Блог', '/blog/'],
+    ['Мастерская трендов', '/trends'],
+  ]) {
     assert.ok(nav.includes(label), label);
+    assert.ok(nav.includes('href="' + href + '"'), href);
   }
-  assert.match(nav, /data-action="open-workspace"[^>]*data-studio="history"/);
+  assert.match(html, /data-action="open-workspace"[^>]*data-studio="video"/);
   assert.match(html, /Создавайте Image, Video, Music и Voice в одном месте/);
   assert.match(css, /site-primary-nav/);
   assert.match(css, /#7657f6/i);
