@@ -1142,6 +1142,105 @@ class PostgresTests(unittest.TestCase):
         self.assertEqual(revenue, (5, 5, 5, Decimal("300"), Decimal("1000"), 7, 1, 1, 5))
         self.assertEqual(reconciliation, (5, Decimal("300"), 7, 1))
 
+    def test_provider_usage_metric_exposes_only_aggregate_native_units(self):
+        suffix = self._testMethodName
+        task_id = f"usage-task-{suffix}"
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO nabex_analytics.provider_generation_evidence
+                    (provider, model, provider_task_id, internal_job_id,
+                     charge_ref, charge_reason, source_recorded_at)
+                VALUES ('kie', 'veo3_lite', %s, %s, %s,
+                        'veo31_fast_relax_video', '2026-01-02T10:00:00Z')
+            """, (task_id, f"job-{suffix}", f"charge-{suffix}"))
+            inserted = c.execute("""
+                SELECT nabex_analytics.persist_provider_generation_usage_evidence(
+                    'kie', 'veo3_lite', %s, 35, 'kie_credit', '1080p',
+                    '2026-01-02T10:05:00Z', 'kie_jobs_recordInfo'
+                )
+            """, (task_id,)).fetchone()[0]
+        rows = query("provider_usage", "2026-01-02", "2026-01-03", connect=self.reader)
+        self.assertTrue(inserted)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["provider"], "kie")
+        self.assertEqual(rows[0]["model"], "veo3_lite")
+        self.assertEqual(rows[0]["usage_unit"], "kie_credit")
+        self.assertEqual(rows[0]["resolution"], "1080p")
+        self.assertEqual(rows[0]["task_count"], 1)
+        self.assertEqual(rows[0]["total_usage"], Decimal("35.000000"))
+        self.assertNotIn("provider_task_id", rows[0])
+        self.assertNotIn("internal_job_id", rows[0])
+        self.assertNotIn("charge_ref", rows[0])
+
+    def test_provider_usage_evidence_is_idempotent_and_conflicts_are_rejected(self):
+        import psycopg
+        suffix = self._testMethodName
+        task_id = f"usage-task-{suffix}"
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO nabex_analytics.provider_generation_evidence
+                    (provider, model, provider_task_id, internal_job_id,
+                     charge_ref, charge_reason, source_recorded_at)
+                VALUES ('kie', 'veo3_lite', %s, %s, %s,
+                        'veo31_fast_relax_video', '2026-01-02T10:00:00Z')
+            """, (task_id, f"job-{suffix}", f"charge-{suffix}"))
+        with self.connect() as c:
+            first = c.execute("""
+                SELECT nabex_analytics.persist_provider_generation_usage_evidence(
+                    'kie', 'veo3_lite', %s, 35, 'kie_credit', '1080p',
+                    '2026-01-02T10:05:00Z', 'kie_jobs_recordInfo'
+                )
+            """, (task_id,)).fetchone()[0]
+        with self.connect() as c:
+            replay = c.execute("""
+                SELECT nabex_analytics.persist_provider_generation_usage_evidence(
+                    'kie', 'veo3_lite', %s, 35, 'kie_credit', '1080p',
+                    '2026-01-02T10:05:00Z', 'kie_jobs_recordInfo'
+                )
+            """, (task_id,)).fetchone()[0]
+        self.assertTrue(first)
+        self.assertFalse(replay)
+        with self.connect() as c:
+            with self.assertRaises(psycopg.errors.RaiseException):
+                c.execute("""
+                    SELECT nabex_analytics.persist_provider_generation_usage_evidence(
+                        'kie', 'veo3_lite', %s, 36, 'kie_credit', '1080p',
+                        '2026-01-02T10:05:00Z', 'kie_jobs_recordInfo'
+                    )
+                """, (task_id,))
+
+    def test_provider_usage_evidence_cannot_be_updated_or_deleted(self):
+        import psycopg
+        suffix = self._testMethodName
+        task_id = f"usage-task-{suffix}"
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO nabex_analytics.provider_generation_evidence
+                    (provider, model, provider_task_id, internal_job_id,
+                     charge_ref, charge_reason, source_recorded_at)
+                VALUES ('kie', 'veo3_lite', %s, %s, %s,
+                        'veo31_fast_relax_video', '2026-01-02T10:00:00Z')
+            """, (task_id, f"job-{suffix}", f"charge-{suffix}"))
+            c.execute("""
+                SELECT nabex_analytics.persist_provider_generation_usage_evidence(
+                    'kie', 'veo3_lite', %s, 35, 'kie_credit', '1080p',
+                    '2026-01-02T10:05:00Z', 'kie_jobs_recordInfo'
+                )
+            """, (task_id,))
+        with self.connect() as c:
+            with self.assertRaises(psycopg.errors.RaiseException):
+                c.execute("""
+                    UPDATE nabex_analytics.provider_generation_usage_evidence
+                       SET usage_quantity = 0
+                     WHERE provider = 'kie' AND provider_task_id = %s
+                """, (task_id,))
+        with self.connect() as c:
+            with self.assertRaises(psycopg.errors.RaiseException):
+                c.execute("""
+                    DELETE FROM nabex_analytics.provider_generation_usage_evidence
+                     WHERE provider = 'kie' AND provider_task_id = %s
+                """, (task_id,))
+
     def test_provider_evidence_metric_exposes_only_aggregate_latest_status(self):
         suffix = self._testMethodName
         task_success = f"task-{suffix}-success"
