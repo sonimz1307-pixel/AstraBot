@@ -7789,6 +7789,20 @@ function applyProfilePreferences() {
   });
   document.documentElement.lang = language;
   safeStorageSet('nabex:interfaceLanguage', language);
+  document.querySelectorAll('[data-label-ru][data-label-en]').forEach((element) => {
+    element.textContent = language === 'en' ? element.dataset.labelEn : element.dataset.labelRu;
+  });
+  const showcaseBrand = document.querySelector('.site-topbar__brand');
+  if (showcaseBrand) showcaseBrand.setAttribute('aria-label', language === 'en' ? 'NABEX — Home' : 'NABEX — главная');
+  const showcaseNav = document.querySelector('.site-primary-nav');
+  if (showcaseNav) showcaseNav.setAttribute('aria-label', language === 'en' ? 'Main navigation' : 'Основная навигация');
+  const showcaseLanguage = document.querySelector('.language-switcher--segmented');
+  if (showcaseLanguage) showcaseLanguage.setAttribute('aria-label', language === 'en' ? 'Interface language' : 'Язык интерфейса');
+  const showcaseProfile = document.querySelector('.site-profile-button');
+  if (showcaseProfile) {
+    showcaseProfile.setAttribute('aria-label', language === 'en' ? 'Profile' : 'Профиль');
+    showcaseProfile.setAttribute('title', language === 'en' ? 'Profile' : 'Профиль');
+  }
   document.querySelectorAll('.global-language-select').forEach((select) => {
     select.value = language;
   });
