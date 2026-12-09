@@ -49,21 +49,18 @@ try {
   }));
   assert.ok(contrastRatio(placeholderColors.foreground, placeholderColors.background) >= 4.5,
     'Light-theme input placeholder text must meet 4.5:1 contrast.');
+  await page.waitForFunction(() => {
+    const element = document.querySelector('.site-topbar--premium .theme-toggle');
+    if (!element) return false;
+    const style = getComputedStyle(element);
+    return style.color === 'rgb(51, 36, 22)' && style.backgroundColor === 'rgb(255, 241, 220)';
+  }, { timeout: 3000 });
   const toggleColors = await toggle.evaluate((element) => ({
     foreground: getComputedStyle(element).color,
     background: getComputedStyle(element).backgroundColor,
-    inlineStyle: element.getAttribute('style'),
-    isPremiumHeader: Boolean(element.closest('.site-topbar--premium')),
-    premiumToggleCount: document.querySelectorAll('.site-topbar--premium .theme-toggle').length,
-    headerCount: document.querySelectorAll('.site-topbar').length,
     theme: document.documentElement.dataset.theme,
     bodyClass: document.body.className,
   }));
-  console.log('Light-theme header toggle diagnostics:', JSON.stringify(toggleColors));
-  assert.equal(toggleColors.foreground, 'rgb(51, 36, 22)',
-    'Premium header theme toggle must use the dedicated dark foreground in light mode.');
-  assert.equal(toggleColors.background, 'rgb(255, 241, 220)',
-    'Premium header theme toggle must use the dedicated warm light surface in light mode.');
   assert.ok(contrastRatio(toggleColors.foreground, toggleColors.background) >= 4.5,
     `Light-theme header toggle label must meet 4.5:1 contrast (theme: ${toggleColors.theme}; body: ${toggleColors.bodyClass}; foreground: ${toggleColors.foreground}; background: ${toggleColors.background}).`);
 
