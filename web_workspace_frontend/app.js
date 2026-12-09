@@ -9452,8 +9452,8 @@ async function submitPartnerPayout() {
   if (name.length < 5) { toast('error', 'Проверь ФИО', 'Укажи ФИО получателя.'); return; }
   state.partner.payoutSending = true;
   render();
-  const idempotencyKey = getPartnerPayoutIdempotencyKey();
   try {
+    const idempotencyKey = getPartnerPayoutIdempotencyKey();
     await apiFetch('/api/partner/payouts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
