@@ -32,9 +32,10 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
     The caller supplies payment IDs and independently verified generation
     evidence with persisted charge_ref, charge_reason and model. The default
     accepts successful jobs and stops on a linked refund. Full-history replay
-    verifies all ledger rows and current balances for the selected owners, and
-    requires a full refund for any failed or cancelled generation. Verified
-    bonus evidence must come from an independently checked non-sale source.
+    verifies all ledger rows and current balances for the selected owners and
+    their zero-balance Telegram aliases. It replays each historical balance
+    separately and requires a full refund for any failed or cancelled generation.
+    Verified bonus evidence must come from an independently checked non-sale source.
     This staging entry point requires an idle source connection.
     """
     if type(replay_full_history) is not bool:
@@ -109,61 +110,25 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
                  [_GENERATION_REFUND_REASONS.get(reason) for reason, _, _ in generations.values()]),
             )
             charge_rows = cursor.fetchall()
-            payment_rows, charge_rows, linked_owner_ids = _canonicalize_billing_owners(
-                cursor, payment_rows, charge_rows,
+            canonical_owners = _resolve_billing_owners(
+                cursor, payment_rows, charge_rows, bonus_by_id,
             )
-            if replay_full_history and linked_owner_ids:
-                raise ValueError(
-                    "Full-history replay for linked accounts requires complete alias-ledger verification"
-                )
-            paid_topups, credit_ids = _confirmed_topups(payment_rows, payment_refs)
+            paid_topups, credit_ids = _confirmed_topups(
+                payment_rows, payment_refs, canonical_owners, replay_full_history,
+            )
             token_debits, debit_ids, refunds_by_id = _confirmed_debits(
                 charge_rows, generations, replay_full_history,
             )
+            if not replay_full_history:
+                for debit in token_debits:
+                    debit["user_id"] = canonical_owners[debit["user_id"]]
             token_refunds = []
             bonus_credits = []
             if replay_full_history:
-                owners = {item["user_id"] for item in [*paid_topups, *token_debits, *bonus_by_id.values()]}
-                # A Telegram link can predate billing. Verify that every alias
-                # is unambiguous and has no separate financial history.
-                cursor.execute(
-                    """
-                    WITH selected_owners AS (
-                        SELECT unnest(%s::bigint[]) AS id
-                    ), linked_aliases AS (
-                        SELECT account.id AS owner_id, account.telegram_user_id AS alias_id
-                          FROM public.workspace_accounts account
-                          JOIN selected_owners owner ON owner.id = account.id
-                         WHERE account.telegram_user_id > 0
-                           AND account.telegram_user_id <> account.id
-                    )
-                    SELECT 1 FROM linked_aliases linked
-                     WHERE EXISTS (
-                         SELECT 1 FROM public.workspace_accounts other
-                          WHERE other.id <> linked.owner_id
-                            AND (other.id = linked.alias_id OR other.telegram_user_id = linked.alias_id)
-                     ) OR EXISTS (
-                         SELECT 1 FROM public.bot_balance_ledger ledger
-                          WHERE ledger.telegram_user_id = linked.alias_id
-                     ) OR EXISTS (
-                         SELECT 1 FROM public.bot_user_balance balance
-                          WHERE balance.telegram_user_id = linked.alias_id
-                            AND balance.balance_tokens IS DISTINCT FROM 0
-                     )
-                    UNION ALL
-                    SELECT 1 FROM public.workspace_accounts account
-                      JOIN selected_owners owner ON owner.id = account.telegram_user_id
-                     WHERE account.telegram_user_id <> account.id
-                     LIMIT 1
-                    """,
-                    (list(owners),),
-                )
-                if cursor.fetchone() is not None:
-                    raise ValueError(
-                        "Full-history replay for linked accounts requires complete alias-ledger verification"
-                    )
+                owners = set(canonical_owners.values())
+                aliases = _verified_history_aliases(cursor, owners)
                 token_refunds, bonus_credits = _verify_full_history(
-                    cursor, owners, credit_ids | debit_ids, refunds_by_id, bonus_by_id,
+                    cursor, owners, aliases, credit_ids | debit_ids, refunds_by_id, bonus_by_id,
                 )
 
     result = attribute_paid_token_revenue(paid_topups=paid_topups, token_debits=token_debits,
@@ -179,14 +144,14 @@ def reconcile_yookassa_token_revenue(connection, *, payment_ids, generation_entr
 
 
 
-def _canonicalize_billing_owners(cursor, payment_rows, charge_rows):
+def _resolve_billing_owners(cursor, payment_rows, charge_rows, bonus_by_id):
     """Resolve raw billing IDs using the same exact-account-first rule as billing_db.
 
     Exact workspace account IDs take precedence. Otherwise a Telegram ID must
     map to exactly one workspace account. Unmapped IDs retain legacy identity;
     ambiguous Telegram links are rejected rather than arbitrarily selecting one.
     """
-    raw_ids = set()
+    raw_ids = {bonus["user_id"] for bonus in bonus_by_id.values()}
     for row in payment_rows:
         for index in (1, 7):
             if type(row[index]) is not int or row[index] <= 0:
@@ -197,7 +162,7 @@ def _canonicalize_billing_owners(cursor, payment_rows, charge_rows):
             raise ValueError("Generation evidence requires positive billing owner IDs")
         raw_ids.add(row[1])
     if not raw_ids:
-        return payment_rows, charge_rows, set()
+        return {}
 
     cursor.execute(
         """
@@ -224,21 +189,38 @@ def _canonicalize_billing_owners(cursor, payment_rows, charge_rows):
             raise ValueError("Telegram billing owner maps to multiple workspace accounts")
         return next(iter(candidates)) if candidates else raw_id
 
-    canonicalized_payments = [list(row) for row in payment_rows]
-    canonicalized_charges = [list(row) for row in charge_rows]
-    changed = set()
-    for row in canonicalized_payments:
-        for index in (1, 7):
-            canonical = resolve(row[index])
-            if canonical != row[index]:
-                changed.add(row[index])
-                row[index] = canonical
-    for row in canonicalized_charges:
-        canonical = resolve(row[1])
-        if canonical != row[1]:
-            changed.add(row[1])
-            row[1] = canonical
-    return canonicalized_payments, canonicalized_charges, changed
+    return {raw_id: resolve(raw_id) for raw_id in raw_ids}
+
+
+def _verified_history_aliases(cursor, owners):
+    """Find unambiguous aliases whose balances can be replayed independently."""
+    owner_ids = list(owners)
+    cursor.execute(
+        """
+        SELECT account.telegram_user_id,
+               EXISTS (
+                   SELECT 1 FROM public.workspace_accounts other
+                    WHERE other.id <> account.id
+                      AND (other.id = account.telegram_user_id
+                           OR other.telegram_user_id = account.telegram_user_id)
+               ),
+               EXISTS (
+                   SELECT 1 FROM public.bot_user_balance balance
+                    WHERE balance.telegram_user_id = account.telegram_user_id
+                      AND balance.balance_tokens IS DISTINCT FROM 0
+               ), account.telegram_user_id = ANY(%s::bigint[])
+          FROM public.workspace_accounts account
+         WHERE (account.id = ANY(%s::bigint[]) OR account.telegram_user_id = ANY(%s::bigint[]))
+           AND account.telegram_user_id > 0 AND account.telegram_user_id <> account.id
+        """,
+        (owner_ids, owner_ids, owner_ids),
+    )
+    aliases = set()
+    for alias_id, ambiguous, has_balance, is_owner in cursor.fetchall():
+        if ambiguous or has_balance or is_owner:
+            raise ValueError("Full-history replay for linked accounts requires complete alias-ledger verification")
+        aliases.add(alias_id)
+    return aliases
 
 
 def _indexed_bonus_evidence(credits):
@@ -262,7 +244,7 @@ def _indexed_bonus_evidence(credits):
     return indexed
 
 
-def _confirmed_topups(payment_rows, payment_refs):
+def _confirmed_topups(payment_rows, payment_refs, canonical_owners, replay_full_history):
     paid_topups = {}
     credit_ids = set()
     for row in payment_rows:
@@ -272,10 +254,12 @@ def _confirmed_topups(payment_rows, payment_refs):
             raise ValueError("Payment credit is ambiguous")
         if (state, status, payment_type) != ("applied", "succeeded", "topup"):
             raise ValueError("Payment requires an applied, successful YooKassa top-up")
-        if (user_id != credit_user or tokens != credit_tokens or reason != "yookassa_topup"
+        if (canonical_owners[user_id] != canonical_owners[credit_user]
+                or tokens != credit_tokens or reason != "yookassa_topup"
                 or ref_id != payment_refs[payment_id] or ledger_payment_id != payment_id):
             raise ValueError("Payment and token credit evidence disagree")
-        paid_topups[payment_id] = dict(payment_id=payment_id, user_id=user_id, tokens=tokens,
+        billing_owner = credit_user if replay_full_history else canonical_owners[credit_user]
+        paid_topups[payment_id] = dict(payment_id=payment_id, user_id=billing_owner, tokens=tokens,
                                        amount_rub=amount_rub, credited_at=credited_at)
         credit_ids.add(ledger_id)
     if paid_topups.keys() != payment_refs.keys():
@@ -314,9 +298,8 @@ def _confirmed_debits(charge_rows, generations, replay_full_history):
     return list(token_debits.values()), debit_ids, refunds_by_id
 
 
-def _verify_full_history(cursor, owners, debit_and_credit_ids, refunds_by_id, bonus_by_id):
-    if any(type(user_id) is not int or user_id <= 0 for user_id in owners):
-        raise ValueError("Full history requires canonical billing owners")
+def _verify_full_history(cursor, owners, aliases, debit_and_credit_ids, refunds_by_id, bonus_by_id):
+    history_owners = owners | aliases
     ordinary_ids = debit_and_credit_ids | refunds_by_id.keys()
     if ordinary_ids & bonus_by_id.keys():
         raise ValueError("Bonus credit overlaps another classified ledger event")
@@ -328,13 +311,13 @@ def _verify_full_history(cursor, owners, debit_and_credit_ids, refunds_by_id, bo
          WHERE telegram_user_id = ANY(%s::bigint[])
          ORDER BY created_at, delta_tokens DESC
         """,
-        (list(owners),),
+        (list(history_owners),),
     )
     history = cursor.fetchall()
     if {row[0] for row in history} != ordinary_ids | bonus_by_id.keys():
         raise ValueError("Full balance history has missing or unclassified ledger entries")
 
-    totals = dict.fromkeys(owners, 0)
+    totals = dict.fromkeys(history_owners, 0)
     refunds = []
     bonuses = []
     for ledger_id, user_id, delta, created_at, reason, payment_id in history:
@@ -359,9 +342,12 @@ def _verify_full_history(cursor, owners, debit_and_credit_ids, refunds_by_id, bo
         SELECT telegram_user_id, balance_tokens FROM public.bot_user_balance
          WHERE telegram_user_id = ANY(%s::bigint[])
         """,
-        (list(owners),),
+        (list(history_owners),),
     )
-    balances = cursor.fetchall()
-    if len(balances) != len(owners) or dict(balances) != totals:
+    balance_rows = cursor.fetchall()
+    balances = dict(balance_rows)
+    required_balances = owners | {row[1] for row in history}
+    if (len(balances) != len(balance_rows) or not required_balances <= balances.keys()
+            or any(totals[user_id] != balances.get(user_id, 0) for user_id in history_owners)):
         raise ValueError("Full ledger history does not match the recorded balance")
     return refunds, bonuses

@@ -33,6 +33,8 @@ For generation paths with verified refund reasons, the lookup checks the origina
 
 For full-history replay, `verified_bonus_credits` accepts independently verified non-sale grants with `ledger_id`, `user_id`, `tokens`, `reason`, and `credited_at`. Every field must match the ledger. Bonus tokens follow the same chronological FIFO policy, contribute zero cash revenue, and are reported separately from paid and unknown tokens. A paid and bonus credit with identical timestamps for the same owner requires source ordering. The repository confirms that AstraBot calls `grant_welcome_bonus`, but the deployed RPC's ledger write and reason need verification before selecting real welcome credits.
 
+An unambiguous linked Telegram ID with a zero closing balance can be included when every event on both balances is classified. Each balance replays its own credits and debits, in the order they were recorded. A balance transfer remains unresolved until its source, destination, amount and timing can be verified from the ledger.
+
 Before using the output for booked reporting, verify complete balance history including opening balances, free and promotional credits, token expiry, reversals, chargebacks and cash refunds. Account merges require historical ownership evidence. Reconcile cash refunds separately through the monetary-refund ledger.
 
 ## YooKassa refund handling

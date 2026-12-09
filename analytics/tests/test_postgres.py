@@ -469,10 +469,35 @@ class PostgresTests(unittest.TestCase):
                     (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
                 VALUES
                     (191003, '2026-06-02 09:00Z', 2, 'welcome_bonus', '{}', 'alias-bonus', 29101),
-                    (191004, '2026-06-02 09:01Z', -2, 'seedance25_video', '{}', 'alias-debit', 29101)
+                    (191004, '2026-06-02 10:02Z', -2, 'seedance25_video', '{}', 'alias-debit', 29101)
                 """)
             c.commit()
-            with self.assertRaisesRegex(ValueError, "complete alias-ledger verification"):
+            with self.assertRaisesRegex(ValueError, "missing or unclassified ledger entries"):
+                reconcile_yookassa_token_revenue(c, **args)
+
+            alias_generation = dict(generation, charge_ref="alias-debit", model="Legacy Seedance")
+            bonus = {
+                "ledger_id": "191003", "user_id": 29101, "tokens": 2, "reason": "welcome_bonus",
+                "credited_at": datetime(2026, 6, 2, 9, tzinfo=timezone.utc),
+            }
+            args.update(generation_entries=[generation, alias_generation], verified_bonus_credits=[bonus])
+            result = reconcile_yookassa_token_revenue(c, **args)
+            self.assertTrue(result["full_history_verified"])
+            self.assertEqual(result["bonus_tokens_used"], 2)
+            self.assertEqual(result["allocations"], [{
+                "charge_id": generation["charge_ref"], "payment_id": payment_id, "model": "Seedance",
+                "tokens": 5, "attributed_revenue_rub": Decimal("25"),
+            }])
+
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                VALUES
+                    (191005, '2026-06-02 09:30Z', -2, 'account_balance_merge', '{}', 'alias-transfer', 29101),
+                    (191006, '2026-06-02 09:30Z', 2, 'account_balance_merge', '{}', 'alias-transfer', 19101)
+                """)
+            c.commit()
+            with self.assertRaisesRegex(ValueError, "missing or unclassified ledger entries"):
                 reconcile_yookassa_token_revenue(c, **args)
 
     def test_yookassa_attribution_detects_generation_refunds_by_ref_and_original_tag(self):
