@@ -12,6 +12,7 @@ from analytics.provider_evidence_pipeline import (
     ingest_kling3_kie_provider_generation_evidence,
     ingest_kling3_turbo_provider_generation_evidence,
     ingest_seedance25_provider_generation_evidence,
+    ingest_veo31_fast_relax_provider_usage_from_redis_state,
     ingest_wan3_provider_generation_evidence,
     ingest_workspace_music_redis_state,
 )
@@ -22,6 +23,7 @@ _SUPPORTED_ROUTES = {
     "kling3_turbo",
     "workspace_music",
     "wan3",
+    "veo31_fast_relax",
 }
 
 
@@ -52,6 +54,15 @@ def ingest_provider_snapshot(
 
     job_id = str(job.get("job_id") or "").strip()
     charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+
+    if normalized_route == "veo31_fast_relax":
+        return ingest_veo31_fast_relax_provider_usage_from_redis_state(
+            analytics_connection,
+            ledger_connection,
+            job=job,
+            redis_state=redis_state,
+            observed_at=observed_at,
+        )
 
     if normalized_route == "wan3":
         if not charge_ref_id:
