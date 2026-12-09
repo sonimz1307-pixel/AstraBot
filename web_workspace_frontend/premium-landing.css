@@ -2499,3 +2499,16 @@ html[data-theme="light"] body.showcase-view .site-topbar--premium .site-icon-but
   border-color: rgba(166, 100, 25, .42);
   background: #ffe6c2;
 }
+
+
+/* Accessibility override: the theme toggle remains legible even while hovered. */
+html[data-theme="light"] .site-topbar--premium .site-icon-button {
+  color: #332416 !important;
+  border-color: rgba(105, 78, 45, .22) !important;
+  background: #fff1dc !important;
+}
+html[data-theme="light"] .site-topbar--premium .site-icon-button:hover {
+  color: #6b3b0a !important;
+  border-color: rgba(166, 100, 25, .42) !important;
+  background: #ffe6c2 !important;
+}
