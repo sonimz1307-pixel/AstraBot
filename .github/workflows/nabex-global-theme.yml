@@ -8,6 +8,7 @@ on:
       - 'app/routers/kling4.py'
       - 'app/routers/video_editor_v2.py'
       - 'tests/test_nabex_global_theme.mjs'
+      - 'tests/test_partner_program_frontend.mjs'
       - '.github/workflows/nabex-global-theme.yml'
   workflow_dispatch:
 permissions:
@@ -40,11 +41,13 @@ jobs:
           node --check web_workspace_frontend/kling4/app.js
           node --check web_workspace_frontend/video_editor_v2/app.js
           node --check tests/test_nabex_global_theme.mjs
+          node --check tests/test_partner_program_frontend.mjs
           python -m py_compile app/routers/kling4.py app/routers/video_editor_v2.py
       - name: Run global theme browser checks
         run: |
           mkdir -p test-results
           node tests/test_nabex_global_theme.mjs
+          node --test tests/test_partner_program_frontend.mjs
       - name: Upload theme screenshots
         if: always()
         uses: actions/upload-artifact@v4
