@@ -1151,15 +1151,15 @@ class PostgresTests(unittest.TestCase):
                     (provider, model, provider_task_id, internal_job_id,
                      charge_ref, charge_reason, source_recorded_at)
                 VALUES ('kie', 'veo3_fast', %s, %s, %s,
-                        'veo31_fast_relax_video', '2026-01-02T10:00:00Z')
+                        'veo31_fast_relax_video', '2099-12-30T10:00:00Z')
             """, (task_id, f"job-{suffix}", f"charge-{suffix}"))
             inserted = c.execute("""
                 SELECT nabex_analytics.persist_provider_generation_usage_evidence(
                     'kie', 'veo3_fast', %s, 35, 'kie_credit', '720p',
-                    '2026-01-02T10:05:00Z', 'kie_jobs_recordInfo'
+                    '2099-12-30T10:05:00Z', 'kie_jobs_recordInfo'
                 )
             """, (task_id,)).fetchone()[0]
-        rows = query("provider_usage", "2026-01-02", "2026-01-03", connect=self.reader)
+        rows = query("provider_usage", "2099-12-30", "2099-12-31", connect=self.reader)
         self.assertTrue(inserted)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["provider"], "kie")
