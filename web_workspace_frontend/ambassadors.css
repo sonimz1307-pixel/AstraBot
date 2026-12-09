@@ -55,6 +55,8 @@ html[data-language="en"] .lang-en { display: initial; }
 .reward-label { color: #c9a77d; font-size: 9px; letter-spacing: .16em; font-weight: 850; }
 .reward-value { margin-top: 22px; color: #fff3e1; font-size: clamp(74px, 8vw, 104px); line-height: .9; letter-spacing: -.08em; font-weight: 850; }
 .reward-value span { margin-left: 5px; color: #eeb36c; font-size: .53em; vertical-align: 16px; }
+.reward-value-terms { font-size: clamp(32px, 4vw, 46px); letter-spacing: -.055em; line-height: 1.05; white-space: nowrap; }
+.reward-value-terms span { display: inline; margin: 0; color: inherit; font-size: inherit; vertical-align: baseline; }
 .reward-caption { margin: 12px 0 23px; color: #d7c3a9; font-size: 13px; font-weight: 700; }
 .reward-divider { height: 1px; background: linear-gradient(90deg, rgba(241,182,111,.35), rgba(255,255,255,.04)); }
 .reward-meta { display: flex; align-items: center; gap: 12px; margin-top: 18px; }
