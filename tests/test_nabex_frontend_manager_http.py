@@ -1,0 +1,79 @@
+"""Exercise the actual ASGI Streamable HTTP endpoint without external services."""
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from starlette.testclient import TestClient
+from mcp.server.auth.provider import AccessToken
+from nabex_frontend_manager.stage import Stage
+from nabex_frontend_manager.tool_boundary import FrontendTools
+from nabex_frontend_manager.mcp_adapter import build_server
+
+class FakeVerifier:
+    async def verify_token(self, token):
+        if token not in ("reader", "writer"):
+            return None
+        scopes = ["frontend:read"]
+        if token == "writer":
+            scopes.append("frontend:write")
+        return AccessToken(token=token, client_id="test-user", scopes=scopes,
+                           expires_at=int(time.time())+60,
+                           resource="https://frontend.example.com/mcp")
+
+class MCPHTTPTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        (self.root / "index.html").write_text("original")
+        self.stage = Stage(self.root)
+        server = build_server(FrontendTools(self.stage), FakeVerifier(),
+                              "https://auth.example.com", "https://frontend.example.com/mcp")
+        self.client = TestClient(server.streamable_http_app(), base_url="http://localhost")
+        self.client.__enter__()
+        self.addCleanup(self.client.__exit__, None, None, None)
+
+    def request(self, method, params=None, token=None):
+        headers = {"Accept":"application/json, text/event-stream",
+                   "MCP-Protocol-Version":"2025-03-26"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        return self.client.post("/mcp", headers=headers, json={
+            "jsonrpc":"2.0","id":1,"method":method,"params":params or {}})
+
+    def test_missing_token(self):
+        self.assertEqual(self.request("tools/list").status_code, 401)
+
+    def test_invalid_token(self):
+        self.assertEqual(self.request("tools/list", token="invalid").status_code, 401)
+
+    def test_initialize(self):
+        response = self.request("initialize", {"protocolVersion":"2025-03-26",
+            "capabilities":{}, "clientInfo":{"name":"test","version":"1"}}, "reader")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["result"]["serverInfo"]["name"], "NABEX Frontend Manager")
+
+    def test_list_tools(self):
+        response = self.request("tools/list", token="reader")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual({t["name"] for t in response.json()["result"]["tools"]},
+                         {"list_frontend_files","read_frontend_file","stage_frontend_file"})
+
+    def test_reader_cannot_stage(self):
+        response = self.request("tools/call", {"name":"stage_frontend_file","arguments":{
+            "name":"index.html","content":"modified","expected_sha256":self.stage.read("index.html")["sha256"]}}, "reader")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["result"]["isError"])
+        self.assertEqual((self.root / "index.html").read_text(), "original")
+
+    def test_writer_can_stage(self):
+        response = self.request("tools/call", {"name":"stage_frontend_file","arguments":{
+            "name":"index.html","content":"modified","expected_sha256":self.stage.read("index.html")["sha256"]}}, "writer")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["result"].get("isError", False))
+        self.assertEqual((self.root / "index.html").read_text(), "modified")
+
+    def test_invalid_filename(self):
+        response = self.request("tools/call", {"name":"read_frontend_file","arguments":{"name":"../admin.html"}}, "reader")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["result"]["isError"])
