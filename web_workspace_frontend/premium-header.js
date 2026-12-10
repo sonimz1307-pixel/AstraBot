@@ -6,6 +6,9 @@
 
   const header = document.querySelector('.site-topbar--premium');
   if (!header) return;
+  // Header labels are managed here, not by the legacy V3 DOM translator.
+  header.setAttribute('translate', 'no');
+  const legacySelector = 'select[data-nabex-language]';
 
   const THEME_KEY = 'nabex:interfaceTheme';
   const LANGUAGE_KEY = 'nabex:interfaceLanguage';
@@ -110,7 +113,19 @@
       language = control.dataset.language === 'en' ? 'en' : 'ru';
       persist(LANGUAGE_KEY, language);
       applyLanguage();
+      const legacy = document.querySelector(legacySelector);
+      if (legacy) {
+        legacy.value = language;
+        legacy.dispatchEvent(new Event('change', { bubbles: true }));
+      }
     }
+  });
+
+  document.addEventListener('change', (event) => {
+    if (!event.target.matches?.(legacySelector)) return;
+    language = event.target.value === 'en' ? 'en' : 'ru';
+    persist(LANGUAGE_KEY, language);
+    applyLanguage();
   });
 
   window.addEventListener('storage', (event) => {
