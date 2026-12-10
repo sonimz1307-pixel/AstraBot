@@ -52,6 +52,26 @@ try {
   assert.deepEqual(navLabels, ['Studios', 'AI Video', 'Blog', 'Pricing']);
   assert.equal(await header.locator('.workspace-button-label').innerText(), 'Open Workspace');
   assert.equal(await header.locator('[data-language="en"]').getAttribute('aria-pressed'), 'true');
+  // Model the existing V3 selector contract: change is consumed by a direct listener.
+  await page.evaluate(() => {
+    const select = document.createElement('select');
+    select.dataset.nabexLanguage = '';
+    select.innerHTML = '<option value="ru">RU</option><option value="en">EN</option>';
+    select.value = 'en';
+    select.addEventListener('change', () => {
+      document.documentElement.lang = select.value;
+      localStorage.setItem('nabex:interfaceLanguage', select.value);
+    });
+    document.body.append(select);
+  });
+  await header.locator('[data-language="ru"]').click();
+  assert.equal(await page.locator('select[data-nabex-language]').inputValue(), 'ru');
+  assert.equal(await page.locator('html').getAttribute('lang'), 'ru');
+  await page.locator('select[data-nabex-language]').selectOption('en');
+  assert.equal(await header.locator('[data-language="en"]').getAttribute('aria-pressed'), 'true');
+  await header.locator('[data-language="ru"]').click();
+  await header.locator('[data-language="en"]').click();
+  assert.equal(await page.locator('html').getAttribute('lang'), 'en');
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light', 'Theme preference must persist after reload.');
   const persistedNavLabels = await page.locator('.site-primary-nav a span[data-label-en]').allInnerTexts();
