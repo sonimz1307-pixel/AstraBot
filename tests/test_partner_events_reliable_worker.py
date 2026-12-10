@@ -81,5 +81,95 @@ class PartnerEventsReliableWorkerTests(unittest.TestCase):
         self.assertIn("task.result", ast.get_source_segment(self.source, observer))
 
 
+
+class PartnerEventsBehaviorTests(unittest.IsolatedAsyncioTestCase):
+    def make_worker(self, jobs, handler, max_attempts=5):
+        import asyncio
+        import os
+        import uuid
+        from datetime import datetime, timezone
+        from unittest.mock import AsyncMock
+        source = (ROOT / "worker_chat.py").read_text(encoding="utf-8")
+        node = _function(ast.parse(source), "_partner_events_worker_slot")
+        module = ast.Module(body=[node], type_ignores=[])
+        pending = iter(jobs)
+        async def dequeue(**kwargs):
+            try:
+                return next(pending)
+            except StopIteration:
+                raise asyncio.CancelledError
+        async def heartbeat(job):
+            await asyncio.Event().wait()
+        env = dict(asyncio=asyncio, os=os, uuid=uuid, datetime=datetime, timezone=timezone,
+                   PARTNER_EVENTS_QUEUE_NAME="test_partner",
+                   PARTNER_EVENTS_DEAD_LETTER_QUEUE_NAME="test_dead",
+                   PARTNER_EVENTS_RELIABLE_STALE_SEC=300,
+                   PARTNER_EVENTS_MAX_ATTEMPTS=max_attempts,
+                   PARTNER_EVENTS_RETRY_BASE_SEC=0,
+                   PARTNER_EVENTS_RETRY_MAX_SEC=0,
+                   dequeue_reliable_job=dequeue,
+                   get_reliable_job_state=AsyncMock(return_value={}),
+                   set_reliable_job_state=AsyncMock(),
+                   ack_reliable_job=AsyncMock(return_value=True),
+                   requeue_reliable_job=AsyncMock(return_value=True),
+                   enqueue_reliable_job=AsyncMock(),
+                   _partner_events_lease_heartbeat=heartbeat,
+                   _handle=handler)
+        exec(compile(module, "worker_chat.py", "exec"), env)
+        return env
+
+    async def test_success_ack_follows_handler_and_state(self):
+        from unittest.mock import AsyncMock
+        import asyncio
+        order = []
+        async def handle(job):
+            order.append("handle")
+        env = self.make_worker([{"job_id": "test-1"}], handle)
+        async def state(**kwargs):
+            order.append("state")
+        async def ack(**kwargs):
+            order.append("ack")
+            return True
+        env["set_reliable_job_state"] = AsyncMock(side_effect=state)
+        env["ack_reliable_job"] = AsyncMock(side_effect=ack)
+        with self.assertRaises(asyncio.CancelledError):
+            await env["_partner_events_worker_slot"](0)
+        self.assertEqual(order, ["handle", "state", "ack"])
+
+    async def test_timeout_requeues_without_ack(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        job = {"job_id": "test-2", "source_payment_id": "synthetic-payment"}
+        env = self.make_worker([job], AsyncMock(side_effect=TimeoutError()))
+        with self.assertRaises(asyncio.CancelledError):
+            await env["_partner_events_worker_slot"](0)
+        env["ack_reliable_job"].assert_not_awaited()
+        env["requeue_reliable_job"].assert_awaited_once()
+        self.assertEqual(job["_partner_event_attempts"], 1)
+        self.assertEqual(job["source_payment_id"], "synthetic-payment")
+
+    async def test_terminal_failure_is_preserved_before_ack(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        job = {"job_id": "test-3", "_partner_event_attempts": 4}
+        env = self.make_worker([job], AsyncMock(side_effect=TimeoutError()))
+        with self.assertRaises(asyncio.CancelledError):
+            await env["_partner_events_worker_slot"](0)
+        env["enqueue_reliable_job"].assert_awaited_once()
+        env["ack_reliable_job"].assert_awaited_once()
+        self.assertEqual(env["set_reliable_job_state"].call_args.kwargs["updates"]["terminal"], "dead_lettered")
+
+    async def test_completed_replay_does_not_invoke_handler(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        handler = AsyncMock()
+        env = self.make_worker([{"job_id": "test-4"}], handler)
+        env["get_reliable_job_state"].return_value = {"terminal": "completed"}
+        with self.assertRaises(asyncio.CancelledError):
+            await env["_partner_events_worker_slot"](0)
+        handler.assert_not_awaited()
+        env["ack_reliable_job"].assert_awaited_once()
+
+
 if __name__ == "__main__":
     unittest.main()
