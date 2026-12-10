@@ -2,6 +2,7 @@
 # Read-only host preflight. Does not install, start or expose services.
 set -euo pipefail
 fail=0
+PYTHON=/opt/nabex-runtime/python/cpython-3.12-linux-x86_64-gnu/bin/python3.12
 check() {
     if "$@" >/dev/null 2>&1; then
         printf 'PASS: %s\n' "$1"
@@ -18,7 +19,7 @@ for cmd in python3 systemctl nginx ss; do
         fail=1
     fi
 done
-check python3 -c 'import sys; assert sys.version_info >= (3,12)'
+check "$PYTHON" -c 'import sys; assert sys.version_info >= (3,12)'
 if [[ -d /var/www/nabex-site ]]; then
     printf 'PASS: production directory exists (not modified)\n'
 else
