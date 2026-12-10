@@ -171,5 +171,60 @@ class PartnerEventsBehaviorTests(unittest.IsolatedAsyncioTestCase):
         env["ack_reliable_job"].assert_awaited_once()
 
 
+class PartnerTopupDispatchTests(unittest.IsolatedAsyncioTestCase):
+    def _process_partner_event(self, apply_topup_event):
+        import asyncio
+        source = (ROOT / "worker_chat.py").read_text(encoding="utf-8")
+        node = _function(ast.parse(source), "process_partner_event")
+        module = ast.Module(body=[node], type_ignores=[])
+        env = {
+            "asyncio": asyncio,
+            "apply_topup_event": apply_topup_event,
+            "bind_referral": lambda **kwargs: {"ok": True},
+            "print": lambda *args, **kwargs: None,
+        }
+        exec(compile(module, "worker_chat.py", "exec"), env)
+        return env["process_partner_event"]
+
+    async def test_partner_topup_dispatch_preserves_source_payment_identity(self):
+        from unittest.mock import Mock
+
+        apply_topup_event = Mock(return_value={"ok": True, "created": True})
+        process = self._process_partner_event(apply_topup_event)
+        await process({
+            "kind": "partner_topup",
+            "referred_user_id": 70001,
+            "source_payment_id": "synthetic-payment-retry-001",
+            "payment_amount_rub": 1250,
+            "purchased_tokens": 125,
+            "payment_provider": "yookassa",
+            "meta": {"event": "payment.succeeded"},
+        })
+
+        apply_topup_event.assert_called_once_with(
+            referred_user_id=70001,
+            source_payment_id="synthetic-payment-retry-001",
+            payment_amount_rub=1250.0,
+            purchased_tokens=125,
+            payment_provider="yookassa",
+            meta={"event": "payment.succeeded"},
+        )
+
+    async def test_partner_topup_rpc_exception_propagates_for_queue_retry(self):
+        from unittest.mock import Mock
+
+        apply_topup_event = Mock(side_effect=TimeoutError("synthetic RPC timeout"))
+        process = self._process_partner_event(apply_topup_event)
+        with self.assertRaisesRegex(TimeoutError, "synthetic RPC timeout"):
+            await process({
+                "kind": "partner_topup",
+                "referred_user_id": 70001,
+                "source_payment_id": "synthetic-payment-retry-002",
+                "payment_amount_rub": 1250,
+                "purchased_tokens": 125,
+                "payment_provider": "yookassa",
+            })
+
+
 if __name__ == "__main__":
     unittest.main()
