@@ -1,0 +1,28 @@
+"""Local-only launch entrypoint. Deployment behind HTTPS is a separate step."""
+import os
+from pathlib import Path
+from .stage import Stage
+from .tool_boundary import FrontendTools
+from .workos_verifier import WorkOSVerifier
+from .mcp_adapter import build_server
+
+STAGING_ROOT = Path("/srv/nabex-frontend-manager/staging")
+
+def build_app():
+    if os.geteuid() == 0:
+        raise RuntimeError("Frontend Manager must not run as root")
+    issuer = os.environ["NABEX_FRONTEND_ISSUER"]
+    resource = os.environ["NABEX_FRONTEND_RESOURCE"]
+    organization = os.environ["NABEX_FRONTEND_ORGANIZATION"]
+    subjects = {s.strip() for s in os.environ["NABEX_FRONTEND_SUBJECTS"].split(",") if s.strip()}
+    verifier = WorkOSVerifier(issuer, resource, organization, subjects)
+    stage = Stage(STAGING_ROOT)
+    # Verify directory ownership, permissions and readability at startup.
+    with stage._directory():
+        pass
+    return build_server(FrontendTools(stage), verifier, issuer, resource).streamable_http_app()
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(build_app(), host="127.0.0.1", port=8876,
+                proxy_headers=False, access_log=False)
