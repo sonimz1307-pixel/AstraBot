@@ -50,7 +50,9 @@ def main():
     parser.add_argument("snapshot")
     parser.add_argument("preview")
     args = parser.parse_args()
-    print(json.dumps(manifest(args.snapshot, args.preview), indent=2, sort_keys=True))
+    report = manifest(args.snapshot, args.preview)
+    canonical = json.dumps(report, sort_keys=True, separators=(",",":")).encode()
+    print(json.dumps({"manifest": report, "approval_sha256": hashlib.sha256(canonical).hexdigest()}, indent=2, sort_keys=True))
 
 if __name__ == "__main__":
     main()
