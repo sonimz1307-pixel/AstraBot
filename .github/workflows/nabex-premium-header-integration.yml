@@ -15,6 +15,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Check isolated overlay builder
+        run: python -m unittest discover -s tests -p test_premium_header_overlay.py -v
       - name: Install Playwright Chromium
         run: |
           npm install --no-save playwright
