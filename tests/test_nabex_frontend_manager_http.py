@@ -29,7 +29,7 @@ class MCPHTTPTests(unittest.TestCase):
         self.stage = Stage(self.root)
         server = build_server(FrontendTools(self.stage), FakeVerifier(),
                               "https://auth.example.com", "https://frontend.example.com/mcp")
-        self.client = TestClient(server.streamable_http_app(), base_url="http://localhost")
+        self.client = TestClient(server.streamable_http_app(), base_url="http://localhost:8000")
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
 
@@ -77,3 +77,10 @@ class MCPHTTPTests(unittest.TestCase):
         response = self.request("tools/call", {"name":"read_frontend_file","arguments":{"name":"../admin.html"}}, "reader")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["result"]["isError"])
+
+    def test_untrusted_host(self):
+        response = self.client.post("/mcp", headers={
+            "Host":"untrusted.example.com", "Authorization":"Bearer reader",
+            "Accept":"application/json, text/event-stream"
+        }, json={"jsonrpc":"2.0","id":1,"method":"tools/list"})
+        self.assertEqual(response.status_code, 421)
