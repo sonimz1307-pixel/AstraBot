@@ -179,6 +179,7 @@ class PartnerTopupDispatchTests(unittest.IsolatedAsyncioTestCase):
         module = ast.Module(body=[node], type_ignores=[])
         env = {
             "asyncio": asyncio,
+            "_job_kind": lambda job: str(job.get("kind") or ""),
             "apply_topup_event": apply_topup_event,
             "bind_referral": lambda **kwargs: {"ok": True},
             "print": lambda *args, **kwargs: None,
