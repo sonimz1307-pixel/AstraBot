@@ -1,9 +1,10 @@
 """Transport-independent tool boundary. No network listener or production writes."""
 from dataclasses import dataclass
 import hashlib
+import difflib
 import json
 import logging
-from .stage import Stage, ALLOWED
+from .stage import Stage, ALLOWED, MAX_BYTES
 
 audit = logging.getLogger("nabex.frontend.audit")
 
@@ -43,6 +44,27 @@ class FrontendTools:
 
     def read_file(self, principal, name):
         return self._execute(principal, "frontend:read", "read", name, lambda: self.stage.read(name))
+
+    def preview_file(self, principal, name, content, expected_sha256):
+        def preview():
+            data = content.encode("utf-8")
+            if len(data) > MAX_BYTES:
+                raise ValueError("replacement too large")
+            old = self.stage.read(name)
+            if old["sha256"] != expected_sha256:
+                raise ValueError("stale hash")
+            # Bound comparison work and response size for untrusted input.
+            before = old["content"].splitlines(keepends=True)
+            after = content.splitlines(keepends=True)
+            if len(before) + len(after) > 4000:
+                raise ValueError("too many lines for diff")
+            diff = "".join(difflib.unified_diff(before, after,
+                           fromfile=name + ":current", tofile=name + ":proposed"))
+            if len(diff.encode("utf-8")) > 256 * 1024:
+                raise ValueError("diff too large")
+            return {"diff": diff, "current_sha256": old["sha256"],
+                    "proposed_sha256": hashlib.sha256(data).hexdigest()}
+        return self._execute(principal, "frontend:read", "preview", name, preview)
 
     def stage_file(self, principal, name, content, expected_sha256):
         return self._execute(principal, "frontend:write", "stage", name,
