@@ -20,9 +20,9 @@ try {
     '.site-primary-nav a[href="/blog/"]',
     '.site-primary-nav a[href="/trends"]',
     '.site-primary-nav a[href="./tariffs.html"]',
-    '[data-action="toggle-theme"]',
-    '[data-action="set-language"][data-language="ru"]',
-    '[data-action="set-language"][data-language="en"]',
+    '[data-header-action="toggle-theme"], [data-action="toggle-theme"]',
+    '[data-header-action="set-language"][data-language="ru"], [data-action="set-language"][data-language="ru"]',
+    '[data-header-action="set-language"][data-language="en"], [data-action="set-language"][data-language="en"]',
     '.site-profile-button[data-action="switch-studio"]',
     '.site-workspace-button[data-action="open-workspace"]'
   ]) {
