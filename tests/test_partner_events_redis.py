@@ -47,7 +47,12 @@ class PartnerEventsRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 self.dead_letter_queue, f"partner_dead_letter_{self.job_id}"
             ),
         ]
-        await self.redis.delete(*keys)
+        try:
+            await self.redis.delete(*keys)
+        finally:
+            # IsolatedAsyncioTestCase uses a fresh loop per test; do not keep
+            # the module-level Redis pool bound to a closed event loop.
+            await queue_redis._reset_redis_client()
 
     async def _mark_pending_as_abandoned(self, job):
         # Redis 7 XCLAIM IDLE lets the test model a process that disappeared
