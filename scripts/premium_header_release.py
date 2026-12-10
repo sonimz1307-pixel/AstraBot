@@ -6,7 +6,7 @@ import os
 import stat
 import tempfile
 from pathlib import Path
-from premium_header_manifest import TARGETS, manifest
+from .premium_header_manifest import TARGETS, manifest
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
