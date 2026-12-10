@@ -47,10 +47,14 @@ jobs:
           test -s index.html
           test -s premium-header.css
           test -s premium-theme.css
-          grep -q 'premium-header.css' index.html
-          grep -q 'premium-theme.css' index.html
-          echo "Validated payload: index.html, premium-header.css, premium-theme.css."
-          echo "premium-header.js is intentionally not sourced from GitHub or overwritten."
+          test -s premium-header.js
+          grep -Fq 'premium-theme.css?v=21' index.html
+          grep -Fq 'premium-header.css?v=21' index.html
+          grep -Fq 'premium-header.js?v=21' index.html
+          grep -Fq 'data-header-action="toggle-theme"' index.html
+          grep -Fq 'data-header-action="set-language"' index.html
+          echo "Approved version-21 preview bundle is present."
+          echo "premium-header.js will be verified against staging and will not be overwritten."
 
       - name: Run desktop, mobile, language and global-theme browser checks
         run: |
@@ -129,6 +133,31 @@ jobs:
           [ "$(stat -c '%U' "$STAGING_DIR")" = "nabex-frontend" ]
           [ -s "$STAGING_DIR/premium-header.js" ]
           echo "Remote boundary verified: restricted user and staging directory only."
+          REMOTE
+
+      - name: Verify the tested header JavaScript matches staging
+        env:
+          TIMEWEB_STAGING_HOST: ${{ secrets.TIMEWEB_STAGING_HOST }}
+          TIMEWEB_STAGING_USER: ${{ secrets.TIMEWEB_STAGING_USER }}
+        run: |
+          set -euo pipefail
+          expected_sha="$(sha256sum web_workspace_frontend/premium-header.js | awk '{print $1}')"
+          target="$TIMEWEB_STAGING_USER@$TIMEWEB_STAGING_HOST"
+          ssh -i "$HOME/.ssh/id_ed25519" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            "$target" "EXPECTED_HEADER_JS_SHA='$expected_sha' sh -s" <<'REMOTE'
+          set -eu
+          STAGING_DIR=/srv/nabex-frontend-manager/staging
+          [ -s "$STAGING_DIR/premium-header.js" ]
+          actual_sha="$(sha256sum "$STAGING_DIR/premium-header.js" | awk '{print $1}')"
+          [ "$actual_sha" = "$EXPECTED_HEADER_JS_SHA" ] || {
+            echo "Refusing deployment: staged premium-header.js does not match the tested approved bundle."
+            exit 1
+          }
+          echo "The existing staging premium-header.js exactly matches the tested bundle and will be preserved."
           REMOTE
 
       - name: Upload the three approved header files to staging temp names
