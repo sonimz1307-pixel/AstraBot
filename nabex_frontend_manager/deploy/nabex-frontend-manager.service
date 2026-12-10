@@ -1,0 +1,34 @@
+[Unit]
+Description=NABEX Frontend Manager (staging only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nabex-frontend
+Group=nabex-frontend
+WorkingDirectory=/opt/nabex-frontend-manager
+EnvironmentFile=/etc/nabex-frontend-manager/config.env
+ExecStart=/opt/nabex-frontend-manager/.venv/bin/python -m nabex_frontend_manager.launch
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+ReadWritePaths=/srv/nabex-frontend-manager/staging
+InaccessiblePaths=-/var/www/nabex-site
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target
