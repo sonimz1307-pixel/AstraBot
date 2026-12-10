@@ -16,4 +16,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m compileall -q nabex_frontend_manager
-      - run: python -m unittest discover -s tests -p test_nabex_frontend_manager.py -v
+      - run: python -m unittest discover -s tests -p 'test_nabex_frontend_manager*.py' -v
