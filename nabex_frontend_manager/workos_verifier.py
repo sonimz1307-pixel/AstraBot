@@ -1,0 +1,50 @@
+"""WorkOS Connect access-token validation; never accepts ordinary session tokens."""
+import asyncio
+from urllib.parse import urlsplit
+import jwt
+from mcp.server.auth.provider import AccessToken
+
+class WorkOSVerifier:
+    def __init__(self, issuer, resource, organization, subjects):
+        for value in (issuer, resource):
+            u = urlsplit(value)
+            if u.scheme != "https" or not u.hostname or u.username or u.password or u.query or u.fragment:
+                raise ValueError("fixed HTTPS URLs required")
+        if urlsplit(issuer).path not in ("", "/"):
+            raise ValueError("issuer must be an origin")
+        if not organization or not subjects or any(not isinstance(s, str) or not s for s in subjects):
+            raise ValueError("explicit organization and subject allowlist required")
+        self.issuer = issuer.rstrip("/")
+        self.resource = resource
+        self.organization = organization
+        self.subjects = frozenset(subjects)
+        self.keys = jwt.PyJWKClient(self.issuer + "/oauth2/jwks", timeout=5)
+
+    async def verify_token(self, token: str):
+        if not isinstance(token, str) or len(token) > 16384:
+            return None
+        try:
+            return await asyncio.to_thread(self._verify, token)
+        except Exception:
+            # Fail closed, including key retrieval errors. Never log the token.
+            return None
+
+    def _verify(self, token):
+        header = jwt.get_unverified_header(token)
+        if header.get("alg") != "RS256" or header.get("typ") != "at+jwt":
+            return None
+        key = self.keys.get_signing_key_from_jwt(token).key
+        claims = jwt.decode(token, key, algorithms=["RS256"],
+                            issuer=self.issuer, audience=self.resource,
+                            options={"require": ["iss", "aud", "exp", "sub", "iat"]})
+        subject = claims["sub"]
+        if subject not in self.subjects or claims.get("org_id") != self.organization:
+            return None
+        raw = claims.get("scope")
+        if not isinstance(raw, str):
+            return None
+        scopes = sorted(set(raw.split()) & {"frontend:read", "frontend:write"})
+        if "frontend:read" not in scopes:
+            return None
+        return AccessToken(token=token, client_id=subject, scopes=scopes,
+                           expires_at=int(claims["exp"]), resource=self.resource)
