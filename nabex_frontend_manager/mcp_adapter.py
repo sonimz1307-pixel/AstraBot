@@ -35,6 +35,11 @@ def build_server(tools: FrontendTools, verifier, issuer: str, resource: str):
         return tools.read_file(principal(), name)
 
     @server.tool()
+    def preview_frontend_file(name: str, content: str, expected_sha256: str) -> dict:
+        """Compare a proposed staging replacement without writing any files."""
+        return tools.preview_file(principal(), name, content, expected_sha256)
+
+    @server.tool()
     def stage_frontend_file(name: str, content: str, expected_sha256: str) -> dict:
         """Replace an allowed staging file only if its previous digest matches."""
         return tools.stage_file(principal(), name, content, expected_sha256)
