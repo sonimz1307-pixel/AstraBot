@@ -29,7 +29,7 @@ done
 for name in index.html premium-header.css premium-header.js premium-theme.css; do
     install -o nabex-frontend -g nabex-frontend -m 0600 "$preview/$name" "$state/staging/$name"
 done
-python3 -m venv "$base/.venv"
+/opt/nabex-runtime/python/cpython-3.12-linux-x86_64-gnu/bin/python3.12 -m venv "$base/.venv"
 "$base/.venv/bin/python" -m pip install -r "$src/nabex_frontend_manager/deploy/requirements.txt"
 "$base/.venv/bin/python" -m pip check
 install -m 0644 "$src/nabex_frontend_manager/deploy/nabex-frontend-manager.service" "$unit"
