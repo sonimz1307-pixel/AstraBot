@@ -57,7 +57,7 @@ class MCPHTTPTests(unittest.TestCase):
         response = self.request("tools/list", token="reader")
         self.assertEqual(response.status_code, 200)
         self.assertEqual({t["name"] for t in response.json()["result"]["tools"]},
-                         {"list_frontend_files","read_frontend_file","stage_frontend_file"})
+                         {"list_frontend_files","read_frontend_file","preview_frontend_file","stage_frontend_file"})
 
     def test_reader_cannot_stage(self):
         response = self.request("tools/call", {"name":"stage_frontend_file","arguments":{
@@ -84,3 +84,20 @@ class MCPHTTPTests(unittest.TestCase):
             "Accept":"application/json, text/event-stream"
         }, json={"jsonrpc":"2.0","id":1,"method":"tools/list"})
         self.assertEqual(response.status_code, 421)
+
+    def test_preview_no_write(self):
+        old = self.stage.read("index.html")
+        response = self.request("tools/call", {"name":"preview_frontend_file","arguments":{
+            "name":"index.html","content":"modified","expected_sha256":old["sha256"]}}, "reader")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["result"].get("isError", False))
+        self.assertIn("modified", str(response.json()["result"]))
+        self.assertEqual(self.stage.read("index.html"), old)
+
+    def test_preview_stale_hash(self):
+        old = self.stage.read("index.html")
+        response = self.request("tools/call", {"name":"preview_frontend_file","arguments":{
+            "name":"index.html","content":"modified","expected_sha256":"0"*64}}, "reader")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["result"]["isError"])
+        self.assertEqual(self.stage.read("index.html"), old)
