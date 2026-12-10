@@ -1,0 +1,220 @@
+name: NABEX header staging deploy (manual only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_staging:
+        description: "Type DEPLOY-STAGING to update the Timeweb staging preview only"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nabex-timeweb-header-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy-staging:
+    if: github.ref == 'refs/heads/feature/nabex-analytics'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: nabex-timeweb-staging
+    steps:
+      - name: Require explicit staging confirmation
+        env:
+          CONFIRM_STAGING: ${{ inputs.confirm_staging }}
+        run: |
+          set -euo pipefail
+          if [ "$CONFIRM_STAGING" != "DEPLOY-STAGING" ]; then
+            echo "Refusing to continue: confirmation must be exactly DEPLOY-STAGING."
+            exit 1
+          fi
+          echo "Confirmed: staging preview only."
+
+      - name: Check out the approved feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/nabex-analytics
+          persist-credentials: false
+
+      - name: Validate the header-only payload
+        run: |
+          set -euo pipefail
+          cd web_workspace_frontend
+          test -s index.html
+          test -s premium-header.css
+          test -s premium-theme.css
+          grep -q 'premium-header.css' index.html
+          grep -q 'premium-theme.css' index.html
+          echo "Validated payload: index.html, premium-header.css, premium-theme.css."
+          echo "premium-header.js is intentionally not sourced from GitHub or overwritten."
+
+      - name: Run desktop, mobile, language and global-theme browser checks
+        run: |
+          set -euo pipefail
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          mkdir -p test-results
+          python -m http.server 4173 --directory web_workspace_frontend > /tmp/nabex-preview.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:4173/ > /dev/null
+          node tests/test_nabex_global_theme.mjs
+          node tests/test_theme_switching.mjs
+
+      - name: Preserve browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nabex-header-staging-preflight
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Configure strict SSH access
+        env:
+          TIMEWEB_STAGING_HOST: ${{ secrets.TIMEWEB_STAGING_HOST }}
+          TIMEWEB_STAGING_USER: ${{ secrets.TIMEWEB_STAGING_USER }}
+          TIMEWEB_STAGING_SSH_PRIVATE_KEY: ${{ secrets.TIMEWEB_STAGING_SSH_PRIVATE_KEY }}
+          TIMEWEB_STAGING_KNOWN_HOSTS: ${{ secrets.TIMEWEB_STAGING_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${TIMEWEB_STAGING_HOST:?Missing environment secret TIMEWEB_STAGING_HOST}"
+          : "${TIMEWEB_STAGING_USER:?Missing environment secret TIMEWEB_STAGING_USER}"
+          : "${TIMEWEB_STAGING_SSH_PRIVATE_KEY:?Missing environment secret TIMEWEB_STAGING_SSH_PRIVATE_KEY}"
+          : "${TIMEWEB_STAGING_KNOWN_HOSTS:?Missing environment secret TIMEWEB_STAGING_KNOWN_HOSTS}"
+          if [ "$TIMEWEB_STAGING_USER" != "nabex-frontend" ]; then
+            echo "Refusing SSH user other than the restricted staging account nabex-frontend."
+            exit 1
+          fi
+          if ! [[ "$TIMEWEB_STAGING_HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "Invalid staging host format."
+            exit 1
+          fi
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$TIMEWEB_STAGING_SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$TIMEWEB_STAGING_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/id_ed25519" "$HOME/.ssh/known_hosts"
+          ssh-keygen -F "$TIMEWEB_STAGING_HOST" -f "$HOME/.ssh/known_hosts" > /dev/null
+          {
+            echo "TIMEWEB_STAGING_HOST=$TIMEWEB_STAGING_HOST"
+            echo "TIMEWEB_STAGING_USER=$TIMEWEB_STAGING_USER"
+          } >> "$GITHUB_ENV"
+
+      - name: Verify the remote staging boundary
+        env:
+          TIMEWEB_STAGING_HOST: ${{ secrets.TIMEWEB_STAGING_HOST }}
+          TIMEWEB_STAGING_USER: ${{ secrets.TIMEWEB_STAGING_USER }}
+        run: |
+          set -euo pipefail
+          target="$TIMEWEB_STAGING_USER@$TIMEWEB_STAGING_HOST"
+          ssh -i "$HOME/.ssh/id_ed25519" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            "$target" 'sh -s' <<'REMOTE'
+          set -eu
+          STAGING_DIR=/srv/nabex-frontend-manager/staging
+          [ "$(id -un)" = "nabex-frontend" ]
+          [ -d "$STAGING_DIR" ]
+          [ ! -L "$STAGING_DIR" ]
+          [ "$(realpath -e "$STAGING_DIR")" = "$STAGING_DIR" ]
+          [ -w "$STAGING_DIR" ]
+          [ "$(stat -c '%U' "$STAGING_DIR")" = "nabex-frontend" ]
+          [ -s "$STAGING_DIR/premium-header.js" ]
+          echo "Remote boundary verified: restricted user and staging directory only."
+          REMOTE
+
+      - name: Upload the three approved header files to staging temp names
+        env:
+          TIMEWEB_STAGING_HOST: ${{ secrets.TIMEWEB_STAGING_HOST }}
+          TIMEWEB_STAGING_USER: ${{ secrets.TIMEWEB_STAGING_USER }}
+        run: |
+          set -euo pipefail
+          target="$TIMEWEB_STAGING_USER@$TIMEWEB_STAGING_HOST"
+          scp -i "$HOME/.ssh/id_ed25519" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            web_workspace_frontend/index.html \
+            "$target:/srv/nabex-frontend-manager/staging/.index.html.$GITHUB_RUN_ID.tmp"
+          scp -i "$HOME/.ssh/id_ed25519" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            web_workspace_frontend/premium-header.css \
+            "$target:/srv/nabex-frontend-manager/staging/.premium-header.css.$GITHUB_RUN_ID.tmp"
+          scp -i "$HOME/.ssh/id_ed25519" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            web_workspace_frontend/premium-theme.css \
+            "$target:/srv/nabex-frontend-manager/staging/.premium-theme.css.$GITHUB_RUN_ID.tmp"
+
+      - name: Back up and atomically replace staging files
+        env:
+          TIMEWEB_STAGING_HOST: ${{ secrets.TIMEWEB_STAGING_HOST }}
+          TIMEWEB_STAGING_USER: ${{ secrets.TIMEWEB_STAGING_USER }}
+        run: |
+          set -euo pipefail
+          target="$TIMEWEB_STAGING_USER@$TIMEWEB_STAGING_HOST"
+          ssh -i "$HOME/.ssh/id_ed25519" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            "$target" "GITHUB_RUN_ID='$GITHUB_RUN_ID' sh -s" <<'REMOTE'
+          set -eu
+          STAGING_DIR=/srv/nabex-frontend-manager/staging
+          BACKUP_DIR="$STAGING_DIR/.backups"
+          RUN_ID="$GITHUB_RUN_ID"
+          [ "$(id -un)" = "nabex-frontend" ]
+          [ -d "$STAGING_DIR" ] && [ ! -L "$STAGING_DIR" ]
+          [ -w "$STAGING_DIR" ]
+          for file in index.html premium-header.css premium-theme.css premium-header.js; do
+            [ -s "$STAGING_DIR/$file" ]
+          done
+          for file in index.html premium-header.css premium-theme.css; do
+            [ -s "$STAGING_DIR/.$file.$RUN_ID.tmp" ]
+          done
+
+          mkdir -p "$BACKUP_DIR"
+          chmod 700 "$BACKUP_DIR"
+          BACKUP_FILE="$BACKUP_DIR/nabex-header-$RUN_ID-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
+          tar -czf "$BACKUP_FILE" -C "$STAGING_DIR" index.html premium-header.css premium-theme.css premium-header.js
+          chmod 600 "$BACKUP_FILE"
+
+          HEADER_JS_BEFORE="$(sha256sum "$STAGING_DIR/premium-header.js" | cut -d ' ' -f 1)"
+          committed=0
+          restore_on_error() {
+            if [ "$committed" -ne 1 ]; then
+              tar -xzf "$BACKUP_FILE" -C "$STAGING_DIR"
+            fi
+          }
+          trap restore_on_error EXIT HUP INT TERM
+
+          for file in index.html premium-header.css premium-theme.css; do
+            chmod 600 "$STAGING_DIR/.$file.$RUN_ID.tmp"
+            mv -f "$STAGING_DIR/.$file.$RUN_ID.tmp" "$STAGING_DIR/$file"
+          done
+
+          [ -s "$STAGING_DIR/index.html" ]
+          [ -s "$STAGING_DIR/premium-header.css" ]
+          [ -s "$STAGING_DIR/premium-theme.css" ]
+          HEADER_JS_AFTER="$(sha256sum "$STAGING_DIR/premium-header.js" | cut -d ' ' -f 1)"
+          [ "$HEADER_JS_BEFORE" = "$HEADER_JS_AFTER" ]
+
+          committed=1
+          trap - EXIT HUP INT TERM
+          echo "Staging files updated. Backup: $BACKUP_FILE"
+          echo "No production directory, service restart, database, or Supabase operation was performed."
+          REMOTE
