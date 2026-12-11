@@ -78,3 +78,9 @@ test('invalid tariff blocks generation', async()=>{
   await h.run();
   assert.equal(h.posts.length,0);
 });
+
+test('Render GPT Image 2.6 staging preview uses only the isolated staging API',()=>{
+  assert.match(source, /const PRODUCTION_API_BASE = 'https:\/\/nabex\.ru'/);
+  assert.match(source, /const GPT_IMAGE26_STAGING_API_BASE = 'https:\/\/nabex-gpt-image26-backend-staging\.onrender\.com'/);
+  assert.match(source, /window\.location\.hostname === 'nabex-gpt-image26-staging\.onrender\.com'/);
+});
