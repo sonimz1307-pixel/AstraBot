@@ -1,5 +1,7 @@
 
-const FIXED_API_BASE = 'https://nabex.ru';
+const FIXED_API_BASE = window.location.hostname === 'nabex-gpt-image26-staging-fqw8.onrender.com'
+  ? 'https://nabex-gpt-image26-backend-staging-fqw8.onrender.com'
+  : 'https://nabex.ru';
 const DEFAULT_API_BASE = FIXED_API_BASE;
 try { localStorage.removeItem('astrabot:apiBaseUrl'); } catch {}
 const DEFAULT_AUTH_TOKEN = localStorage.getItem('astrabot:authToken') || '';

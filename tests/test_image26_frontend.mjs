@@ -31,6 +31,10 @@ function harness({refs = 0, mode = 'text_to_image', prices = [2,4], model = 'gpt
   return {state, posts, run:()=>ctx.runImage(), load:()=>ctx.loadImage26Tariffs(), cost:()=>ctx.imageRunCost(), setPrices:p=>{current=p;}};
 }
 
+test('isolated GPT Image 2.6 staging frontend never targets production API',()=>{
+  assert.match(source, /const FIXED_API_BASE = window\\.location\\.hostname === 'nabex-gpt-image26-staging-fqw8\\.onrender\\.com'[\\s\\S]*?'https:\\/\\/nabex-gpt-image26-backend-staging-fqw8\\.onrender\\.com'[\\s\\S]*?'https:\\/\\/nabex\\.ru'/);
+});
+
 test('server tariffs replace fixed values for both models', async()=>{
   const h=harness({prices:[7,11]});
   assert.equal(h.cost(),null);
