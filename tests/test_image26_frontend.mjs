@@ -84,7 +84,7 @@ test('Render GPT Image 2.6 staging preview derives its matching API and leaves p
   const end = source.indexOf('const DEFAULT_API_BASE', start);
   assert.ok(start >= 0 && end > start);
   const bootstrap = source.slice(start, end);
-  const resolve = hostname => vm.runInNewContext(bootstrap + '\\nFIXED_API_BASE', {
+  const resolve = hostname => vm.runInNewContext(bootstrap + '\nFIXED_API_BASE', {
     window: { location: { hostname } },
   });
   assert.equal(resolve('nabex-gpt-image26-staging-0a4c.onrender.com'), 'https://nabex-gpt-image26-backend-staging-0a4c.onrender.com');
