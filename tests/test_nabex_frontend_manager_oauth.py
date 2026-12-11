@@ -43,6 +43,12 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
     async def test_wrong_type(self):
         self.assertIsNone(await self.verifier.verify_token(self.token(typ="JWT")))
 
+    async def test_missing_type_header(self):
+        token = self.token(typ=None)
+        self.assertIsNone(jwt.get_unverified_header(token).get("typ"))
+        result = await self.verifier.verify_token(token)
+        self.assertIsNotNone(result)
+
     async def test_read_only(self):
         result = await self.verifier.verify_token(self.token({"scope":"frontend:read unknown"}))
         self.assertIsNotNone(result)
