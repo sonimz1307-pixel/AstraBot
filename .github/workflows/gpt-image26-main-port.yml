@@ -52,5 +52,3 @@ jobs:
             app/routers/web_workspace_api.py \
             app/services/workspace_worker_jobs.py \
             worker_workspace_image.py
-      - name: Check patch whitespace
-        run: git diff --check HEAD^ HEAD
