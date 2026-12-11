@@ -9200,6 +9200,8 @@ async def workspace_image_run(
     request: Request,
     user: Dict[str, Any] = Depends(get_current_workspace_user),
 ) -> Dict[str, Any]:
+    if os.getenv("NABEX_STAGING_GENERATION_DISABLED") == "1":
+        raise HTTPException(status_code=503, detail="Image generation is disabled in this staging environment.")
     uid = int(user["telegram_user_id"])
     form = await request.form()
 
