@@ -16,8 +16,9 @@ def build_app():
     issuer = os.environ["NABEX_FRONTEND_ISSUER"]
     resource = os.environ["NABEX_FRONTEND_RESOURCE"]
     organization = os.environ["NABEX_FRONTEND_ORGANIZATION"]
+    client_id = os.environ["NABEX_FRONTEND_CLIENT_ID"]
     subjects = {s.strip() for s in os.environ["NABEX_FRONTEND_SUBJECTS"].split(",") if s.strip()}
-    verifier = WorkOSVerifier(issuer, resource, organization, subjects)
+    verifier = WorkOSVerifier(issuer, resource, organization, client_id, subjects)
     stage = Stage(STAGING_ROOT)
     # Verify directory ownership, permissions and readability at startup.
     with stage._directory():
