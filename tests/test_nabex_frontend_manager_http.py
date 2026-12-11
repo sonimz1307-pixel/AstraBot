@@ -3,11 +3,14 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+
 from starlette.testclient import TestClient
 from mcp.server.auth.provider import AccessToken
+
 from nabex_frontend_manager.stage import Stage
 from nabex_frontend_manager.tool_boundary import FrontendTools
-from nabex_frontend_manager.mcp_adapter import build_server
+from nabex_frontend_manager.mcp_adapter import build_server, build_streamable_http_app
+
 
 class FakeVerifier:
     async def verify_token(self, token):
@@ -20,6 +23,7 @@ class FakeVerifier:
                            expires_at=int(time.time())+60,
                            resource="https://frontend.example.com/mcp")
 
+
 class MCPHTTPTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -27,9 +31,11 @@ class MCPHTTPTests(unittest.TestCase):
         self.root = Path(temp.name).resolve()
         (self.root / "index.html").write_text("original")
         self.stage = Stage(self.root)
-        server = build_server(FrontendTools(self.stage), FakeVerifier(),
-                              "https://auth.example.com", "https://frontend.example.com/mcp")
-        self.client = TestClient(server.streamable_http_app(), base_url="http://localhost:8000")
+        issuer = "https://auth.example.com"
+        resource = "https://frontend.example.com/mcp"
+        server = build_server(FrontendTools(self.stage), FakeVerifier(), issuer, resource)
+        app = build_streamable_http_app(server, issuer, resource)
+        self.client = TestClient(app, base_url="http://localhost:8000")
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
 
@@ -40,6 +46,15 @@ class MCPHTTPTests(unittest.TestCase):
             headers["Authorization"] = "Bearer " + token
         return self.client.post("/mcp", headers=headers, json={
             "jsonrpc":"2.0","id":1,"method":method,"params":params or {}})
+
+    def test_protected_resource_metadata_advertises_optional_write_scope(self):
+        response = self.client.get("/.well-known/oauth-protected-resource/mcp")
+        self.assertEqual(response.status_code, 200)
+        metadata = response.json()
+        self.assertEqual(metadata["resource"], "https://frontend.example.com/mcp")
+        self.assertEqual(metadata["authorization_servers"], ["https://auth.example.com/"])
+        self.assertEqual(metadata["scopes_supported"], ["frontend:read", "frontend:write"])
+        self.assertEqual(metadata["bearer_methods_supported"], ["header"])
 
     def test_missing_token(self):
         self.assertEqual(self.request("tools/list").status_code, 401)
