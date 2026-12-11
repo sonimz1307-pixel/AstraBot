@@ -1,8 +1,10 @@
 """WorkOS Connect access-token validation; never accepts ordinary session tokens."""
 import asyncio
 from urllib.parse import urlsplit
+
 import jwt
 from mcp.server.auth.provider import AccessToken
+
 
 class WorkOSVerifier:
     def __init__(self, issuer, resource, organization, subjects):
@@ -14,9 +16,10 @@ class WorkOSVerifier:
             raise ValueError("issuer must be an origin")
         if not organization or not subjects or any(not isinstance(s, str) or not s for s in subjects):
             raise ValueError("explicit organization and subject allowlist required")
-        # WorkOS AuthKit publishes its OIDC issuer with a trailing slash.
-        # OIDC issuer comparison is exact, so preserve that canonical form.
-        self.issuer = issuer.rstrip("/") + "/"
+
+        # Preserve the exact issuer advertised by WorkOS discovery. OIDC/JWT issuer
+        # comparison is exact: adding a trailing slash changes the issuer identifier.
+        self.issuer = issuer
         self.resource = resource
         self.organization = organization
         self.subjects = frozenset(subjects)
@@ -39,9 +42,14 @@ class WorkOSVerifier:
         if header.get("alg") != "RS256" or header.get("typ") not in (None, "at+jwt"):
             return None
         key = self.keys.get_signing_key_from_jwt(token).key
-        claims = jwt.decode(token, key, algorithms=["RS256"],
-                            issuer=self.issuer, audience=self.resource,
-                            options={"require": ["iss", "aud", "exp", "sub", "iat"]})
+        claims = jwt.decode(
+            token,
+            key,
+            algorithms=["RS256"],
+            issuer=self.issuer,
+            audience=self.resource,
+            options={"require": ["iss", "aud", "exp", "sub", "iat"]},
+        )
         subject = claims["sub"]
         if subject not in self.subjects or claims.get("org_id") != self.organization:
             return None
@@ -51,5 +59,10 @@ class WorkOSVerifier:
         scopes = sorted(set(raw.split()) & {"frontend:read", "frontend:write"})
         if "frontend:read" not in scopes:
             return None
-        return AccessToken(token=token, client_id=subject, scopes=scopes,
-                           expires_at=int(claims["exp"]), resource=self.resource)
+        return AccessToken(
+            token=token,
+            client_id=subject,
+            scopes=scopes,
+            expires_at=int(claims["exp"]),
+            resource=self.resource,
+        )
