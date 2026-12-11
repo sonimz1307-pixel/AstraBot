@@ -45,6 +45,7 @@ trap 'rm -rf "$tmp"' EXIT
 changed=0
 
 rollback() {
+    trap - ERR
     status=$?
     if [[ "$changed" == "1" ]]; then
         for name in "${FILES[@]}"; do cp -a "$backup/$name" "$APP_DIR/$name"; done
@@ -63,6 +64,7 @@ done
 
 # Canonicalize the WorkOS issuer and replace only the explicit user subject allowlist.
 # Keep the resource URL, organization, and every unrelated setting unchanged.
+changed=1
 "$BASE/.venv/bin/python" - "$CONFIG" "$subject" <<'PY'
 import os
 import sys
@@ -139,7 +141,6 @@ finally:
         pass
 PY
 
-changed=1
 for name in "${FILES[@]}"; do
     install -o root -g root -m 0644 "$tmp/$name" "$APP_DIR/$name"
 done
