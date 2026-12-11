@@ -33,7 +33,7 @@ try {
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
   const lightTitleColor = await header.locator('.site-title').evaluate((node) => getComputedStyle(node).color);
   const lightNavContrast = await header.locator('.site-primary-nav a').first().evaluate((node) => {
-    const channels = getComputedStyle(node).color.match(/[\\d.]+/g).slice(0, 3).map(Number);
+    const channels = getComputedStyle(node).color.match(/[0-9.]+/g).slice(0, 3).map(Number);
     const background = [249, 242, 231]; // darkest cream stop in the premium header gradient
     const luminance = (rgb) => rgb.map((channel) => {
       const value = channel / 255;
