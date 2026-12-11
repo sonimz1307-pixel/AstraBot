@@ -1,0 +1,56 @@
+name: GPT Image 2.6 main-port checks
+
+on:
+  push:
+    branches:
+      - feature/gpt-image26-main-port
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  gpt-image26:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      NABEX_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Check JavaScript syntax
+        run: node --check web_workspace_frontend/app.js
+      - name: Run six frontend contract tests
+        run: node --test tests/test_image26_frontend.mjs
+      - name: Run mocked KIE and reliable-queue tests with Redis integration
+        run: python -m unittest discover -s tests -p 'test_gpt_image_26_*.py' -v
+      - name: Compile changed Python modules
+        run: |
+          python -m compileall -q \
+            gpt_image_26_kie.py \
+            gpt_image_26_queue.py \
+            app/routers/web_workspace_api.py \
+            app/services/workspace_worker_jobs.py \
+            worker_workspace_image.py
+      - name: Check patch whitespace
+        run: git diff --check HEAD^ HEAD

@@ -335,6 +335,9 @@ video: {
     aspectRatio: DEFAULT_IMAGE_STATE.aspectRatio || 'match_input_image',
     resolution: DEFAULT_IMAGE_STATE.resolution || '2K',
     safetyLevel: DEFAULT_IMAGE_STATE.safetyLevel || 'high',
+    image26Quality: DEFAULT_IMAGE_STATE.image26Quality || 'medium',
+    image26Background: DEFAULT_IMAGE_STATE.image26Background || 'auto',
+    image26Format: DEFAULT_IMAGE_STATE.image26Format || 'png',
     posterStyle: DEFAULT_IMAGE_STATE.posterStyle || 'cinematic',
     stylePreset: DEFAULT_IMAGE_STATE.stylePreset || 'editorial',
     moodPreset: DEFAULT_IMAGE_STATE.moodPreset || 'premium',
@@ -826,6 +829,27 @@ const IMAGE_REGISTRY = {
         modes: {
           text_to_image: { name: 'Text → Image', fields: ['prompt', 'aspectRatioImageText'] },
           image_to_image: { name: 'Image → Image', fields: ['sourceImage', 'prompt', 'aspectRatioImage'] },
+        },
+      },
+    },
+  },
+  gpt_image_26: {
+    name: 'GPT Image 2.6',
+    models: {
+      'gpt-image-2.6-flare': {
+        name: 'GPT Image 2.6 Flare · Fast',
+        backend: 'live',
+        modes: {
+          text_to_image: { name: 'Generate · Flare', fields: ['prompt', 'aspectRatioImageText'] },
+          image_to_image: { name: 'Edit · Flare', fields: ['sourceImage', 'prompt', 'aspectRatioImage'] },
+        },
+      },
+      'gpt-image-2.6-sunburst': {
+        name: 'GPT Image 2.6 Sunburst · Premium',
+        backend: 'live',
+        modes: {
+          text_to_image: { name: 'Generate · Sunburst', fields: ['prompt', 'aspectRatioImageText'] },
+          image_to_image: { name: 'Edit · Sunburst', fields: ['sourceImage', 'prompt', 'aspectRatioImage'] },
         },
       },
     },
@@ -1406,6 +1430,9 @@ function writeStateSnapshot() {
     aspectRatio: state.image.aspectRatio,
     resolution: state.image.resolution,
     safetyLevel: state.image.safetyLevel,
+    image26Quality: state.image.image26Quality,
+    image26Background: state.image.image26Background,
+    image26Format: state.image.image26Format,
     posterStyle: state.image.posterStyle,
     stylePreset: state.image.stylePreset,
     moodPreset: state.image.moodPreset,
@@ -2009,7 +2036,7 @@ function getFile(key) {
 
 function isImageSourceMultipleMode() {
   return (state.image.provider === 'nano_banana_pro_new' && state.image.mode === 'image_to_image')
-    || (state.image.provider === 'gpt_image_2' && state.image.mode === 'image_to_image');
+    || (['gpt_image_2', 'gpt_image_26'].includes(state.image.provider) && state.image.mode === 'image_to_image');
 }
 
 function removeUploadFile(inputId, index = null) {
@@ -2273,6 +2300,17 @@ function syncImageSelection() {
     }
   }
 
+  if (state.image.provider === 'gpt_image_26') {
+    const allowed = ['auto', '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16'];
+    if (state.image.mode === 'image_to_image') allowed.push('match_input_image');
+    if (!allowed.includes(state.image.aspectRatio)) state.image.aspectRatio = 'auto';
+    state.image.resolution = '1K';
+    if (!['low', 'medium', 'high'].includes(state.image.image26Quality)) state.image.image26Quality = 'medium';
+    if (!['auto', 'opaque', 'transparent'].includes(state.image.image26Background)) state.image.image26Background = 'auto';
+    if (!['png', 'jpeg', 'webp'].includes(state.image.image26Format)) state.image.image26Format = 'png';
+    if (state.image.image26Background === 'transparent' && state.image.image26Format === 'jpeg') state.image.image26Format = 'png';
+  }
+
   if (state.image.provider === 'gpt_image_2') {
     const allowedAspect = state.image.mode === 'image_to_image'
       ? ['match_input_image', '16:9', '9:16', '1:1', '4:5']
@@ -2311,7 +2349,7 @@ function imageNeedsSourceImage() {
   if (state.image.provider === 'nano_banana_pro' && state.image.mode === 'image_to_image') return true;
   if (state.image.provider === 'nano_banana_pro_new' && state.image.mode === 'image_to_image') return true;
   if (state.image.provider === 'photosession') return true;
-  if (state.image.provider === 'gpt_image_2' && state.image.mode === 'image_to_image') return true;
+  if (['gpt_image_2', 'gpt_image_26'].includes(state.image.provider) && state.image.mode === 'image_to_image') return true;
   if (state.image.provider === 'posters' && state.image.mode === 'photo_edit') return true;
   if (state.image.provider === 'seedream' && ['single', 'i2i'].includes(state.image.mode)) return true;
   if (state.image.provider === 'topaz_photo') return true;
@@ -2322,6 +2360,34 @@ function imageNeedsSourceImage() {
 function imageNeedsBaseImage() {
   syncImageSelection();
   return state.image.provider === 'seedream' && state.image.mode === 'i2i';
+}
+
+let image26Tariffs = null;
+let image26TariffsPending = null;
+
+function image26Tariff(model) {
+  const value = image26Tariffs?.[model];
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+async function loadImage26Tariffs() {
+  if (image26TariffsPending) return image26TariffsPending;
+  image26TariffsPending = (async () => {
+    try {
+      const res = await apiFetch('/api/workspace/image/gpt-image-26/tariffs', { cache: 'no-store' });
+      const data = await res.json();
+      const tokens = data.tokens;
+      if (!['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'].every(model =>
+        Number.isSafeInteger(tokens?.[model]) && tokens[model] > 0)) throw new Error('Invalid tariff');
+      image26Tariffs = tokens;
+      return true;
+    } catch (_) {
+      image26Tariffs = null;
+      return false;
+    }
+  })();
+  try { return await image26TariffsPending; }
+  finally { image26TariffsPending = null; }
 }
 
 function imageRunCost() {
@@ -2341,6 +2407,8 @@ function imageRunCost() {
       return 1;
     case 'gpt_image_2':
       return 0;
+    case 'gpt_image_26':
+      return image26Tariff(state.image.model);
     case 'midjourney':
       return String(state.image.mjSpeedMode || 'fast') === 'turbo' ? 2 : 1;
     case 'topaz_photo': {
@@ -2359,6 +2427,7 @@ function imageRunCost() {
 function imageRunButtonLabel() {
   if (state.image.isGenerating) return 'Генерация...';
   const cost = imageRunCost();
+  if (state.image.provider === 'gpt_image_26' && cost === null) return 'Получить тариф';
   return cost > 0 ? `Сгенерировать · ${cost} ток.` : 'Сгенерировать';
 }
 
@@ -8012,15 +8081,18 @@ function renderImageModeFields() {
   if (imageNeedsSourceImage() || (state.image.provider === 'posters' && state.image.mode === 'poster')) {
     const isProNewRefs = state.image.provider === 'nano_banana_pro_new' && state.image.mode === 'image_to_image';
     const isGptRefs = state.image.provider === 'gpt_image_2' && state.image.mode === 'image_to_image';
+    const isGpt26Refs = state.image.provider === 'gpt_image_26' && state.image.mode === 'image_to_image';
     addUpload(
-      (isProNewRefs || isGptRefs) ? 'Reference images' : 'Source image',
+      (isProNewRefs || isGptRefs || isGpt26Refs) ? 'Reference images' : 'Source image',
       'image_sourceImage',
       isProNewRefs
         ? 'Можно добавить до 8 reference images для Nano Banana Pro - NEW.'
-        : (isGptRefs
-          ? 'Можно добавить до 4 reference images для GPT Image 2.0.'
-          : (state.image.provider === 'posters' && state.image.mode === 'poster' ? 'Опционально: фото, которое нужно встроить в афишу.' : 'Основное изображение для редактирования или фотосессии.')),
-      (isProNewRefs || isGptRefs),
+        : (isGpt26Refs
+          ? 'Можно добавить до 16 reference images для GPT Image 2.6.'
+          : (isGptRefs
+            ? 'Можно добавить до 4 reference images для GPT Image 2.0.'
+            : (state.image.provider === 'posters' && state.image.mode === 'poster' ? 'Опционально: фото, которое нужно встроить в афишу.' : 'Основное изображение для редактирования или фотосессии.'))),
+      (isProNewRefs || isGptRefs || isGpt26Refs),
       'image/*'
     );
   }
@@ -8038,6 +8110,19 @@ function renderImageModeFields() {
   if (state.image.provider === 'posters' && state.image.mode === 'poster') {
     addPrompt('Опиши афишу: заголовок, стиль, композицию, фон, типографику, настроение.');
     addFields(`${fieldSelect('Poster style', 'image_posterStyle', state.image.posterStyle || 'cinematic', [['cinematic','Cinematic'],['minimal','Minimal'],['neon','Neon'],['luxury','Luxury'],['editorial','Editorial']])}`);
+    return parts.join('');
+  }
+
+  if (state.image.provider === 'gpt_image_26') {
+    const editing = state.image.mode === 'image_to_image';
+    const aspects = [['auto','Авто'], ...['1:1','3:2','2:3','4:3','3:4','5:4','4:5','16:9','9:16'].map(value => [value,value])];
+    if (editing) aspects.unshift(['match_input_image','Как у исходника']);
+    addFields(`${fieldSelect('Пропорции', editing ? 'image_aspectRatio' : 'image_aspectRatioText', state.image.aspectRatio, aspects)}${fieldSelect('Разрешение', 'image_resolution', '1K', [['1K','1K']])}`);
+    addFields(`${fieldSelect('Качество', 'image_image26Quality', state.image.image26Quality, [['low','Низкое'],['medium','Среднее'],['high','Высокое']])}${fieldSelect('Фон', 'image_image26Background', state.image.image26Background, [['auto','Авто'],['opaque','Непрозрачный'],['transparent','Прозрачный']])}`);
+    const formats = [['png','PNG'],['webp','WebP']];
+    if (state.image.image26Background !== 'transparent') formats.push(['jpeg','JPEG']);
+    addFields(fieldSelect('Формат файла', 'image_image26Format', state.image.image26Format, formats));
+    parts.push(`<div class="inspector-card"><div class="help-text">${state.image.model.endsWith('flare') ? 'Flare — быстрые итерации.' : 'Sunburst — детализированное создание и редактирование.'} ${editing ? 'Добавь референсы и опиши изменения.' : 'Опиши изображение в промпте.'} Сейчас доступно 1K. ${imageRunCost() === null ? 'Тариф ещё не получен. Нажми «Получить тариф».' : 'Стоимость NABEX — ' + imageRunCost() + ' ток. по данным сервера.'}</div></div>`);
     return parts.join('');
   }
 
@@ -9647,6 +9732,11 @@ async function runImage() {
   const sourceInputValue = getFile('image.sourceImage');
   const sourceItems = Array.isArray(sourceInputValue) ? sourceInputValue.filter((item) => item?.file) : (sourceInputValue?.file ? [sourceInputValue] : []);
 
+  if (state.image.provider === 'gpt_image_26' && sourceItems.length > 16) {
+    toast('error', 'Слишком много изображений', 'Можно отправить не более 16 референсов.');
+    return;
+  }
+
   if (imageNeedsSourceImage() && !sourceItems.length) {
     const sourceHint = state.image.provider === 'nano_banana_pro_new'
       ? 'Для Nano Banana Pro - NEW сначала загрузи хотя бы один reference image.'
@@ -9661,6 +9751,23 @@ async function runImage() {
     return;
   }
 
+  const image26 = state.image.provider === 'gpt_image_26';
+  const quotedModel = state.image.model;
+  const shownPrice = image26 ? image26Tariff(quotedModel) : null;
+  if (image26) {
+    state.image.isGenerating = true;
+    try {
+      const loaded = await loadImage26Tariffs();
+      if (!loaded || state.image.provider !== 'gpt_image_26' || state.image.model !== quotedModel || shownPrice !== image26Tariff(quotedModel)) {
+        toast('error', 'Проверь тариф', loaded ? 'Актуальная цена обновлена. Подтверди запуск повторным нажатием.' : 'Не удалось получить стоимость. Генерация не запущена.');
+        return;
+      }
+    } finally {
+      state.image.isGenerating = false;
+      render();
+    }
+  }
+
   const form = new FormData();
   form.append('provider', state.image.provider);
   form.append('model', state.image.model);
@@ -9669,6 +9776,12 @@ async function runImage() {
   form.append('resolution', String(state.image.resolution || '2K'));
   form.append('aspect_ratio', String(state.image.aspectRatio || ''));
   form.append('safety_level', String(state.image.safetyLevel || 'high'));
+  if (state.image.provider === 'gpt_image_26') {
+    form.append('expected_tokens', String(shownPrice));
+    form.append('quality', state.image.image26Quality);
+    form.append('background', state.image.image26Background);
+    form.append('output_format', state.image.image26Format);
+  }
   form.append('poster_style', String(state.image.posterStyle || ''));
   form.append('style_preset', String(state.image.stylePreset || ''));
   form.append('mood_preset', String(state.image.moodPreset || ''));
@@ -9686,6 +9799,10 @@ async function runImage() {
   if (imageNeedsSourceImage()) {
     if (state.image.provider === 'nano_banana_pro_new') {
       sourceItems.slice(0, 8).forEach((item, index) => {
+        form.append('source_image', item.file, item.name || item.file?.name || `reference_${index + 1}.png`);
+      });
+    } else if (state.image.provider === 'gpt_image_26') {
+      sourceItems.slice(0, 16).forEach((item, index) => {
         form.append('source_image', item.file, item.name || item.file?.name || `reference_${index + 1}.png`);
       });
     } else if (state.image.provider === 'gpt_image_2') {
@@ -9748,6 +9865,7 @@ async function runImage() {
   } catch (e) {
     state.image.requestStartedAt = '';
     state.image.errorText = String(e.message || e);
+    if (image26) await loadImage26Tariffs();
     state.image.statusText = 'Не удалось выполнить генерацию.';
     loadBalance({ silent: true, renderNow: true }).catch(() => {});
     toast('error', 'Ошибка генерации', state.image.errorText);
@@ -10740,6 +10858,15 @@ function handleInputChange(target, eventType = 'change') {
       normalizedFiles = valid;
     }
     setFile(key, normalizedFiles, effectiveMultiple);
+    if (id === 'image_sourceImage' && state.image.provider === 'gpt_image_26' && state.image.mode === 'image_to_image') {
+      const refs = getFile('image.sourceImage');
+      if (Array.isArray(refs) && refs.length > 16) {
+        const trimmed = refs.slice(0, 16);
+        refs.slice(16).forEach((entry) => revokeRuntimeFileEntry(entry));
+        runtime.files['image.sourceImage'] = trimmed;
+        toast('info', 'Ограничение GPT Image 2.6', 'Оставил только первые 16 reference images.');
+      }
+    }
     if (id === 'image_sourceImage' && state.image.provider === 'gpt_image_2' && state.image.mode === 'image_to_image') {
       const refs = getFile('image.sourceImage');
       if (Array.isArray(refs) && refs.length > 4) {
@@ -11012,6 +11139,9 @@ function handleInputChange(target, eventType = 'change') {
     case 'image_mjRaw': state.image.mjRaw = !!target.checked; break;
     case 'image_mjSpeedMode': state.image.mjSpeedMode = value; break;
     case 'image_mjSeed': state.image.mjSeed = value; break;
+    case 'image_image26Quality': state.image.image26Quality = value; break;
+    case 'image_image26Background': state.image.image26Background = value; break;
+    case 'image_image26Format': state.image.image26Format = value; break;
     case 'image_safetyLevel': state.image.safetyLevel = value; break;
     case 'image_posterStyle': state.image.posterStyle = value; break;
     case 'image_stylePreset': state.image.stylePreset = value; break;
@@ -12185,6 +12315,7 @@ async function init() {
   render();
   await loadBootstrap();
   await checkApi();
+  await loadImage26Tariffs();
   if (state.authToken) {
     await loadMe();
     if (state.authToken && state.me) {

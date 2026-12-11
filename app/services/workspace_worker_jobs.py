@@ -11,6 +11,7 @@ from nano_banana_2_piapi import handle_nano_banana_2
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
 from nano_banana_2_lite_kie import handle_nano_banana_2_lite
 from gpt_image_2_kie import handle_gpt_image_2_kie
+from gpt_image_26_kie import GPTImage26KIEPendingError, handle_gpt_image_26_kie
 from seedream_5_pro_kie import handle_seedream_5_pro_kie
 from billing_db import add_tokens
 from wan3_billing import refund_wan3_once
@@ -1054,7 +1055,86 @@ async def _process_midjourney_workspace_image_job(job: Dict[str, Any]) -> Dict[s
 
 
 
-async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: Optional[Callable[[str], Any]] = None) -> None:
+def _image26_generation_row(generation_id, user_id):
+    if ww.supabase is None or not generation_id:
+        raise RuntimeError("Image26 generation storage unavailable")
+    response = (
+        ww.supabase.table(ww._WORKSPACE_IMAGE_GENERATIONS_TABLE)
+        .select("id,status,image_url")
+        .eq("id", str(generation_id))
+        .eq("user_id", str(user_id))
+        .limit(1)
+        .execute()
+    )
+    rows = getattr(response, "data", None) or []
+    if not rows:
+        raise RuntimeError("Image26 generation row unavailable")
+    return rows[0]
+
+
+async def settle_image26_failure(job):
+    """Refund only a confirmed terminal KIE failure, verifying the original charge."""
+    from billing_db import resolve_billing_user_id, supabase
+    from seedance25_billing import refund_seedance25_once
+    import uuid
+
+    def settle():
+        generation_id = str(job["generation_id"])
+        user_id = int(job["user_id"])
+        row = _image26_generation_row(generation_id, user_id)
+        if row.get("status") == "completed" or row.get("image_url"):
+            raise RuntimeError("Refusing refund of completed image")
+        amount = int(job.get("charge_tokens") or 0)
+        if amount < 0:
+            raise RuntimeError("Invalid refund amount")
+        if amount:
+            if supabase is None:
+                raise RuntimeError("Billing database unavailable for Image26 refund")
+            reason = str(job.get("refund_reason") or "")
+            if reason not in {"gpt_image_26_flare_refund", "gpt_image_26_sunburst_refund"}:
+                raise RuntimeError("Invalid Image26 refund reason")
+            ref = str(uuid.UUID(str(job["charge_ref_id"])))
+            uid = int(resolve_billing_user_id(user_id))
+
+            def ledger_rows(ledger_reason):
+                return (
+                    supabase.table("bot_balance_ledger")
+                    .select("delta_tokens")
+                    .eq("telegram_user_id", uid)
+                    .eq("reason", ledger_reason)
+                    .eq("ref_id", ref)
+                    .limit(2)
+                    .execute()
+                    .data or []
+                )
+
+            charges = ledger_rows(reason.removesuffix("_refund"))
+            if len(charges) != 1 or int(charges[0]["delta_tokens"]) != -amount:
+                raise RuntimeError("Image26 charge not verified")
+            existing = ledger_rows(reason)
+            if not existing:
+                refund_seedance25_once(
+                    user_id,
+                    amount,
+                    reason=reason,
+                    ref_id=ref,
+                    meta={"origin": "workspace_image", "generation_id": generation_id, "stage": "confirmed_provider_failure"},
+                )
+                existing = ledger_rows(reason)
+            if len(existing) != 1 or int(existing[0]["delta_tokens"]) != amount:
+                raise RuntimeError("Image26 refund not verified")
+
+        ww._update_workspace_image_generation(
+            generation_id,
+            {"status": "failed", "error_code": "provider_error", "error_message": "Ошибка генерации", "completed_at": ww._utc_now_iso()},
+        )
+        if _image26_generation_row(generation_id, user_id).get("status") != "failed":
+            raise RuntimeError("Image26 failure status not persisted")
+
+    await asyncio.to_thread(settle)
+
+
+async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: Optional[Callable[[str], Any]] = None, before_provider_submit: Optional[Callable[[], Any]] = None) -> None:
     generation_id = str(job.get("generation_id") or "").strip()
     is_trend = job.get("origin") == "trend_marketplace"
 
@@ -1080,8 +1160,15 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
     charge_tokens = int(job.get("charge_tokens") or 0)
     charge_ref_id = str(job.get("charge_ref_id") or "")
 
+    if provider == "gpt_image_26" and before_provider_submit is not None:
+        row = await asyncio.to_thread(_image26_generation_row, generation_id, user_id)
+        if row.get("status") == "completed" and row.get("image_url"):
+            return
+        if row.get("status") in {"completed", "failed"}:
+            raise RuntimeError("Image26 terminal generation requires reconciliation")
+
     source_image_urls = [str(item or "").strip() for item in (job.get("source_image_urls") or []) if str(item or "").strip()]
-    source_image = None if (provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_2_kie", "seedream_5_pro"} and source_image_urls) else await _download_optional_bytes(job.get("source_image_url"))
+    source_image = None if (provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_26", "gpt_image_2_kie", "seedream_5_pro"} and source_image_urls) else await _download_optional_bytes(job.get("source_image_url"))
     base_image = await _download_optional_bytes(job.get("base_image_url"))
 
     ww._update_workspace_image_generation(
@@ -1230,6 +1317,30 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
             else:
                 out_bytes = await openai_generate_image_v2(prompt=run_prompt, size=size)
             ext = ww._workspace_detect_image_ext(out_bytes, default="png")
+        elif provider == "gpt_image_26":
+            async def _save_gpt_image_26_task_id(task_id: str) -> None:
+                if on_provider_task_id is not None:
+                    await on_provider_task_id(task_id)
+                job["resume_task_id"] = task_id
+                ww._update_workspace_image_generation(
+                    generation_id,
+                    {"provider_task_id": str(task_id), "status": "processing", "updated_at": ww._utc_now_iso()},
+                )
+
+            out_bytes, ext = await handle_gpt_image_26_kie(
+                run_prompt,
+                model=model,
+                mode=str(job.get("mode") or "text_to_image"),
+                source_image_urls=source_image_urls[:16],
+                aspect_ratio=aspect_ratio,
+                resolution="1K",
+                quality=str(job.get("quality") or "medium"),
+                background=str(job.get("background") or "auto"),
+                output_format=str(job.get("output_format") or "png"),
+                before_submit=before_provider_submit,
+                on_task_id=_save_gpt_image_26_task_id,
+                resume_task_id=str(job.get("resume_task_id") or ""),
+            )
         elif provider == "gpt_image_2_kie":
             gpt_mode = str(job.get("mode") or "text_to_image").strip().lower()
             if gpt_mode == "image_to_image" and not source_image_urls:
@@ -1338,6 +1449,10 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 "completed_at": now_iso,
             },
         )
+        if provider == "gpt_image_26" and before_provider_submit is not None:
+            row = await asyncio.to_thread(_image26_generation_row, generation_id, user_id)
+            if row.get("status") != "completed" or not row.get("image_url"):
+                raise RuntimeError("Image26 completion not persisted")
     except Exception as e:
         if is_trend:
             # The combined marketplace operation owns refunds. Keep raw provider
@@ -1349,6 +1464,17 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 "status": "failed" if terminal else "processing",
                 "error_code": "provider_error" if terminal else "provider_pending",
                 "error_message": "Ошибка генерации" if terminal else "Проверяется статус генерации",
+            })
+            raise
+        if provider == "gpt_image_26" and before_provider_submit is not None:
+            # The reliable queue owns settlement. Ambiguous failures never refund.
+            raise
+        if isinstance(e, GPTImage26KIEPendingError):
+            ww._update_workspace_image_generation(generation_id, {
+                "status": "processing",
+                "error_code": "provider_pending",
+                "error_message": "Проверяется статус генерации",
+                "updated_at": ww._utc_now_iso(),
             })
             raise
         if charge_tokens > 0:
