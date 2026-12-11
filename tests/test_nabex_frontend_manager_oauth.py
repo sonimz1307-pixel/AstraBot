@@ -20,6 +20,7 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
             "https://auth.example.com",
             "https://frontend.example.com/mcp",
             "org_test",
+            "client_test",
             {"user_test"},
         )
         self.verifier.keys = Mock()
@@ -32,6 +33,7 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
             "iss": "https://auth.example.com",
             "aud": "https://frontend.example.com/mcp",
             "sub": "user_test",
+            "client_id": "client_test",
             "org_id": "org_test",
             "scope": "frontend:read frontend:write",
             "iat": int(time.time()) - 10,
@@ -67,12 +69,24 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
             {"iss": "https://other.example.com"},
             {"org_id": "org_other"},
             {"sub": "user_other"},
+            {"client_id": "client_other"},
             {"scope": "openid"},
             {"scope": None},
             {"iat": int(time.time()) + 3600},
         ):
             with self.subTest(changes=changes):
                 self.assertIsNone(await self.verifier.verify_token(self.token(changes)))
+
+    async def test_missing_client_id(self):
+        claims = jwt.decode(self.token(), options={"verify_signature": False})
+        claims.pop("client_id")
+        token = jwt.encode(
+            claims,
+            self.key,
+            algorithm="RS256",
+            headers={"typ": "at+jwt", "kid": "test"},
+        )
+        self.assertIsNone(await self.verifier.verify_token(token))
 
     async def test_wrong_signature(self):
         self.assertIsNone(await self.verifier.verify_token(self.token(key=self.other)))
