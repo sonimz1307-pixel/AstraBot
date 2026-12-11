@@ -12,7 +12,7 @@ BASE=/opt/nabex-frontend-manager
 APP_DIR="$BASE/nabex_frontend_manager"
 CONFIG=/etc/nabex-frontend-manager/config.env
 SERVICE=nabex-frontend-manager
-COMMIT=ffea86929fdef045a190794b578cd0642144dac7
+COMMIT=3ead3f2e12722d8d58289bb79be31eba6436c405
 RAW="https://raw.githubusercontent.com/sonimz1307-pixel/AstraBot/$COMMIT/nabex_frontend_manager"
 
 [[ -d "$APP_DIR" && ! -L "$APP_DIR" ]] || { echo "Manager installation not found."; exit 2; }
