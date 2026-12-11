@@ -45,8 +45,8 @@ trap 'rm -rf "$tmp"' EXIT
 changed=0
 
 rollback() {
-    trap - ERR
     status=$?
+    trap - ERR
     if [[ "$changed" == "1" ]]; then
         for name in "${FILES[@]}"; do cp -a "$backup/$name" "$APP_DIR/$name"; done
         cp -a "$backup/config.env" "$CONFIG"
