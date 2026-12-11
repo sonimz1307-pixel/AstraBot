@@ -1,6 +1,6 @@
 # Timeweb staging deployment checklist
 
-Do not execute until the owner approves installation. No production publish in this release.
+Do not execute initial installation until the owner approves it. No production publish in this release.
 
 1. Review the exact release commit, dependency lock, CI and security findings. Verify the archive checksum through an independent trusted channel.
 2. Create dedicated system identity nabex-frontend with no interactive login and no sudo. Confirm it has no other group memberships or write access to production.
@@ -13,4 +13,24 @@ Do not execute until the owner approves installation. No production publish in t
 9. Connect the approved ChatGPT client, test read-only first, then test scoped staging edits on a disposable file and restore it.
 10. Stop and disable the service if verification fails. Remove only the new proxy configuration after nginx -t. Do not modify the live website during rollback.
 
-Current blockers: real WorkOS token compatibility, pinned dependency review, audit log and diff/validation tools, deployment integration tests, DNS/TLS and host access. This checklist is not an executable installer.
+## Updating an already-installed staging manager
+
+After confirming the one authorized WorkOS AuthKit user ID (the sub claim), run the guarded updater as root from the Timeweb console:
+
+```bash
+bash update-local.sh --approved-local-update user_<verified-id>
+```
+
+The updater downloads only the three reviewed Python modules from pinned commit `dfeeb0a94a308e70763d20ae45ff91cba1c1c2ac`, backs up the current modules and config, canonicalizes the staging issuer, replaces only `NABEX_FRONTEND_SUBJECTS`, restarts the manager, and verifies:
+- the resource URL and canonical WorkOS issuer in protected-resource metadata;
+- both `frontend:read` and optional `frontend:write` scopes are advertised;
+- unauthenticated MCP requests still receive HTTP 401.
+
+If any post-update check fails, the updater restores the prior modules and config and restarts the prior service. It does not modify production files, Nginx routes, Render services, or the live site's content.
+
+## Remaining verification
+
+- Complete the real ChatGPT OAuth login with the exact allowlisted AuthKit subject.
+- Confirm ChatGPT exposes the four Frontend Manager tools.
+- Test read-only listing/preview and a disposable staging write with `frontend:write`.
+- Production publication remains disabled and requires a separate explicit approval.
