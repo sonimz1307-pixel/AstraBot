@@ -424,7 +424,8 @@ try {
   const partnerNavItem = standalone.locator('.studio-nav [data-action="switch-studio"][data-studio="partner"]');
   await partnerNavItem.waitFor({ state: 'visible' });
   assert.equal(await partnerNavItem.getAttribute('aria-current'), 'page', 'Partner deep link must select the Partners workspace section.');
-  assert.match(await standalone.locator('.workspace-main').innerText(), /Партнёрская программа|Partner program/, 'Partner deep link must open the partner workspace, not a generic studio.');
+  const partnerHeading = standalone.getByRole('heading', { name: /^(Партнёрская программа|Partner program)$/ });
+  await partnerHeading.waitFor({ state: 'visible' });
   await standaloneContext.close();
 
   // Restore the Russian preference after the standalone-page coverage.
