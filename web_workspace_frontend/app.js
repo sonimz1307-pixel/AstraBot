@@ -3534,7 +3534,7 @@ async function initSwitchxMaskEditor() {
     const badge = document.getElementById('switchxMaskReadyBadge');
     if (!badge) return;
     badge.textContent = hasMask ? 'Mask ready' : 'Mask draft';
-    badge.style.background = hasMask ? 'rgba(64, 196, 144, 0.18)' : 'rgba(255,255,255,0.08)';
+    badge.style.background = hasMask ? 'rgba(64, 196, 144, 0.18)' : 'rgba(var(--theme-ink-rgb), 0.08)';
   };
 
   const saveMask = async (message) => {
@@ -3671,20 +3671,20 @@ function renderSwitchxMaskWorkspace() {
   const sourceVideo = getFile('video.sourceVideo');
   const editor = runtime.switchxMaskEditor || {};
   const badgeText = getFile('video.switchxSelectMask') ? 'Mask ready' : 'Mask draft';
-  const statusTone = getFile('video.switchxSelectMask') ? 'rgba(64, 196, 144, 0.18)' : 'rgba(255,255,255,0.08)';
+  const statusTone = getFile('video.switchxSelectMask') ? 'rgba(64, 196, 144, 0.18)' : 'rgba(var(--theme-ink-rgb), 0.08)';
   const statusText = !sourceVideo?.url && !editor.frameDataUrl
     ? (state.video.switchxSourceUploadId
         ? 'Source video уже загружен на сервер, но для рисования нужно снова прикрепить файл в браузере.'
         : 'Сначала загрузи source video, потом здесь откроется 1-й кадр.')
     : (editor.loading ? 'Достаю 1-й кадр source video...' : (editor.errorText || 'Отмечай сам объект, который нужно заменить. Маска сохраняется автоматически после каждого штриха.'));
   return `
-    <div id="switchxMaskEditorCard" class="inspector-card" style="margin-top:16px; padding:18px; border:1px solid rgba(255,255,255,0.08); background:linear-gradient(180deg, rgba(15,18,31,0.96) 0%, rgba(8,11,22,0.96) 100%); box-shadow:0 18px 40px rgba(0,0,0,0.24);">
+    <div id="switchxMaskEditorCard" class="inspector-card" style="margin-top:16px; padding:18px; border:1px solid rgba(var(--theme-ink-rgb), 0.08); background:linear-gradient(180deg, rgba(15,18,31,0.96) 0%, rgba(8,11,22,0.96) 100%); box-shadow:0 18px 40px rgba(0,0,0,0.24);">
       <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:14px;">
         <div>
           <div class="section-title" style="margin:0;">Select mask workspace</div>
           <div class="help-text" style="margin-top:6px;">1-й кадр видео. Отмечай сам объект: только он будет заменён в SwitchX Select.</div>
         </div>
-        <span id="switchxMaskReadyBadge" style="display:inline-flex; align-items:center; min-height:34px; padding:0 12px; border-radius:999px; background:${statusTone}; border:1px solid rgba(255,255,255,0.08); color:rgba(255,255,255,0.92); font-size:12px; font-weight:700; letter-spacing:0.01em;">${escapeHtml(badgeText)}</span>
+        <span id="switchxMaskReadyBadge" style="display:inline-flex; align-items:center; min-height:34px; padding:0 12px; border-radius:999px; background:${statusTone}; border:1px solid rgba(var(--theme-ink-rgb), 0.08); color:rgba(var(--theme-ink-rgb), 0.92); font-size:12px; font-weight:700; letter-spacing:0.01em;">${escapeHtml(badgeText)}</span>
       </div>
       <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
         <button type="button" class="btn ${editor.tool === 'eraser' ? 'ghost' : 'primary'} small" data-switchx-mask-tool="brush">Кисть</button>
@@ -3694,10 +3694,10 @@ function renderSwitchxMaskWorkspace() {
         <label style="display:inline-flex; align-items:center; gap:10px; min-width:220px; flex:1 1 220px;">
           <span class="help-text" style="margin:0; white-space:nowrap;">Размер кисти</span>
           <input id="switchxMaskBrushSize" type="range" min="8" max="120" step="1" value="${Number(editor.brushSize || 28)}" style="flex:1 1 auto;">
-          <strong id="switchxMaskBrushSizeValue" style="font-size:12px; color:rgba(255,255,255,0.92); white-space:nowrap;">${Number(editor.brushSize || 28)} px</strong>
+          <strong id="switchxMaskBrushSizeValue" style="font-size:12px; color:rgba(var(--theme-ink-rgb), 0.92); white-space:nowrap;">${Number(editor.brushSize || 28)} px</strong>
         </label>
       </div>
-      <div style="position:relative; border-radius:18px; overflow:hidden; border:1px solid rgba(255,255,255,0.08); background:linear-gradient(180deg, rgba(4,7,18,0.96) 0%, rgba(2,4,12,0.98) 100%); min-height:260px; display:flex; align-items:center; justify-content:center;">
+      <div style="position:relative; border-radius:18px; overflow:hidden; border:1px solid rgba(var(--theme-ink-rgb), 0.08); background:linear-gradient(180deg, rgba(4,7,18,0.96) 0%, rgba(2,4,12,0.98) 100%); min-height:260px; display:flex; align-items:center; justify-content:center;">
         ${sourceVideo?.url || editor.frameDataUrl ? `<canvas id="switchxMaskEditorCanvas" style="display:block; width:100%; max-height:540px; touch-action:none; cursor:crosshair;"></canvas>` : `<div class="empty-copy" style="padding:32px 22px;"><strong>Нет source video</strong><div>Прикрепи исходное видео, чтобы открыть рабочую область для Select.</div></div>`}
       </div>
       <div id="switchxMaskEditorStatus" class="help-text" style="margin-top:12px;">${escapeHtml(statusText)}</div>
@@ -5177,15 +5177,15 @@ function renderVideoWorkspace() {
   const loadingHeadline = getVideoLoadingHeadline(state.video.percent, state.video.lastStatus);
   const loadingSubline = getVideoLoadingSubline(state.video.percent, state.video.lastStatus);
   const switchxRefCard = (state.video.provider === 'switchx' && state.video.switchxReferenceImageUrl) ? `
-    <article class="media-card" style="position:relative; overflow:hidden; border:1px solid rgba(255,255,255,0.08); background:linear-gradient(180deg, rgba(16,20,34,0.96) 0%, rgba(7,10,20,0.96) 100%); box-shadow:0 18px 40px rgba(0,0,0,0.28);">
+    <article class="media-card" style="position:relative; overflow:hidden; border:1px solid rgba(var(--theme-ink-rgb), 0.08); background:linear-gradient(180deg, rgba(16,20,34,0.96) 0%, rgba(7,10,20,0.96) 100%); box-shadow:0 18px 40px rgba(0,0,0,0.28);">
       <div class="media-card-head" style="display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px;">
         <span style="display:inline-flex; align-items:center; gap:8px; min-height:36px; padding:0 14px; border-radius:999px; border:1px solid rgba(255,177,66,0.22); background:linear-gradient(180deg, rgba(255,186,92,0.18) 0%, rgba(255,132,48,0.10) 100%); color:rgba(255,244,225,0.96); font-size:13px; font-weight:700; letter-spacing:0.01em; box-shadow:0 10px 24px rgba(255,140,40,0.10);">
           <span style="width:8px; height:8px; border-radius:50%; background:#ffb142; box-shadow:0 0 12px rgba(255,177,66,0.7);"></span>
           AI reference
         </span>
-        <button type="button" data-action="remove-switchx-ai-reference" title="Убрать AI-референс" aria-label="Убрать AI-референс" style="width:36px; height:36px; border:none; border-radius:12px; display:inline-flex; align-items:center; justify-content:center; background:linear-gradient(180deg, rgba(255,255,255,0.10) 0%, rgba(255,255,255,0.05) 100%); box-shadow:0 10px 24px rgba(0,0,0,0.22), inset 0 0 0 1px rgba(255,255,255,0.08); color:rgba(255,255,255,0.92); font-size:17px; font-weight:700; line-height:1; cursor:pointer; flex:0 0 auto;">✕</button>
+        <button type="button" data-action="remove-switchx-ai-reference" title="Убрать AI-референс" aria-label="Убрать AI-референс" style="width:36px; height:36px; border:none; border-radius:12px; display:inline-flex; align-items:center; justify-content:center; background:linear-gradient(180deg, rgba(var(--theme-ink-rgb), 0.10) 0%, rgba(var(--theme-ink-rgb), 0.05) 100%); box-shadow:0 10px 24px rgba(0,0,0,0.22), inset 0 0 0 1px rgba(var(--theme-ink-rgb), 0.08); color:rgba(var(--theme-ink-rgb), 0.92); font-size:17px; font-weight:700; line-height:1; cursor:pointer; flex:0 0 auto;">✕</button>
       </div>
-      <div class="media-card-preview" style="display:flex; align-items:center; justify-content:center; min-height:188px; padding:14px; border-radius:18px; background:radial-gradient(circle at top, rgba(255,177,66,0.10), transparent 38%), linear-gradient(180deg, rgba(8,12,26,0.96) 0%, rgba(4,7,18,0.92) 100%); box-shadow:inset 0 0 0 1px rgba(255,255,255,0.04);">
+      <div class="media-card-preview" style="display:flex; align-items:center; justify-content:center; min-height:188px; padding:14px; border-radius:18px; background:radial-gradient(circle at top, rgba(255,177,66,0.10), transparent 38%), linear-gradient(180deg, rgba(8,12,26,0.96) 0%, rgba(4,7,18,0.92) 100%); box-shadow:inset 0 0 0 1px rgba(var(--theme-ink-rgb), 0.04);">
         <img class="preview-media" style="display:block; width:100%; height:100%; max-width:220px; max-height:160px; object-fit:contain; object-position:center; border-radius:16px; box-shadow:0 14px 32px rgba(0,0,0,0.34); margin:0 auto;" src="${escapeHtml(state.video.switchxReferenceImageUrl)}" alt="AI reference" />
       </div>
       <div class="help-text">Сгенерирован из 1-го кадра через Nano Banana Pro.</div>
@@ -5355,7 +5355,7 @@ function renderImageWorkspace() {
         <img class="preview-media image-preview-media" src="${escapeHtml(selectedStageUrl)}" alt="Midjourney result">
         <div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:12px;">
           ${stageImageUrls.map((url, index) => `
-            <article style="border:1px solid ${safeIndex === index ? 'rgba(255,178,66,0.65)' : 'rgba(255,255,255,0.08)'}; border-radius:18px; padding:10px; background:rgba(9,14,28,0.88); box-shadow:${safeIndex === index ? '0 0 0 1px rgba(255,178,66,0.15)' : 'none'};">
+            <article style="border:1px solid ${safeIndex === index ? 'rgba(255,178,66,0.65)' : 'rgba(var(--theme-ink-rgb), 0.08)'}; border-radius:18px; padding:10px; background:rgba(9,14,28,0.88); box-shadow:${safeIndex === index ? '0 0 0 1px rgba(255,178,66,0.15)' : 'none'};">
               <button type="button" data-action="select-mj-image" data-image-index="${index}" style="display:block; width:100%; padding:0; border:none; background:none; cursor:pointer;">
                 <img src="${escapeHtml(url)}" alt="Midjourney ${index + 1}" style="display:block; width:100%; aspect-ratio:1/1; object-fit:cover; border-radius:14px;">
               </button>
@@ -6614,20 +6614,20 @@ function renderPromptItemModal() {
   const openItemVideoUrl = promptLibraryVideoUrl(openItem);
   const useVideoPreview = String(state.prompts.selectedCategory || '').toLowerCase() === 'video' && !!openItemVideoUrl;
   const mediaMarkup = useVideoPreview
-    ? `<div style="margin-bottom:14px; border-radius:22px; overflow:hidden; border:1px solid rgba(255,255,255,0.08); background:rgba(6,10,20,0.92); padding:10px;"><video src="${escapeHtml(openItemVideoUrl)}" ${openItemPreview ? `poster="${escapeHtml(openItemPreview)}"` : ''} controls playsinline preload="metadata" style="width:100%; max-height:360px; object-fit:contain; object-position:center top; display:block; border-radius:16px; background:#050811;"></video></div>`
-    : (openItemPreview ? `<div style="margin-bottom:14px; border-radius:22px; overflow:hidden; border:1px solid rgba(255,255,255,0.08); background:rgba(6,10,20,0.92); padding:10px;"><img src="${escapeHtml(openItemPreview)}" alt="${escapeHtml(openItem.title || 'Карточка')}" style="width:100%; max-height:360px; object-fit:contain; object-position:center top; display:block; border-radius:16px;"></div>` : '');
+    ? `<div style="margin-bottom:14px; border-radius:22px; overflow:hidden; border:1px solid rgba(var(--theme-ink-rgb), 0.08); background:rgba(6,10,20,0.92); padding:10px;"><video src="${escapeHtml(openItemVideoUrl)}" ${openItemPreview ? `poster="${escapeHtml(openItemPreview)}"` : ''} controls playsinline preload="metadata" style="width:100%; max-height:360px; object-fit:contain; object-position:center top; display:block; border-radius:16px; background:#050811;"></video></div>`
+    : (openItemPreview ? `<div style="margin-bottom:14px; border-radius:22px; overflow:hidden; border:1px solid rgba(var(--theme-ink-rgb), 0.08); background:rgba(6,10,20,0.92); padding:10px;"><img src="${escapeHtml(openItemPreview)}" alt="${escapeHtml(openItem.title || 'Карточка')}" style="width:100%; max-height:360px; object-fit:contain; object-position:center top; display:block; border-radius:16px;"></div>` : '');
   root.innerHTML = `
     <div class="auth-modal-backdrop" id="promptLibraryModalBackdrop" style="z-index:1200; padding:56px 20px 20px;">
-      <div class="prompt-library-modal-card" role="dialog" aria-modal="true" aria-label="Карточка промпта" style="position:relative; width:min(100%, 620px); max-height:calc(100dvh - 76px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; border-radius:28px; padding:18px; border:1px solid rgba(255,255,255,0.1); background:linear-gradient(180deg, rgba(7,11,28,0.985), rgba(8,12,24,0.985)); box-shadow:0 32px 80px rgba(0,0,0,0.45);">
+      <div class="prompt-library-modal-card" role="dialog" aria-modal="true" aria-label="Карточка промпта" style="position:relative; width:min(100%, 620px); max-height:calc(100dvh - 76px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; border-radius:28px; padding:18px; border:1px solid rgba(var(--theme-ink-rgb), 0.1); background:linear-gradient(180deg, rgba(7,11,28,0.985), rgba(8,12,24,0.985)); box-shadow:0 32px 80px rgba(0,0,0,0.45);">
         <div class="field-head" style="margin-bottom:14px; align-items:flex-start; gap:12px;">
           <div style="min-width:0;">
             <div style="font-size:22px; font-weight:800; line-height:1.2;">${escapeHtml(openItem.title || 'Карточка')}</div>
-            <div style="margin-top:6px; color:rgba(255,255,255,0.62); font-size:13px;">${escapeHtml(openItem.model_hint || 'Без model hint')}</div>
+            <div style="margin-top:6px; color:rgba(var(--theme-ink-rgb), 0.62); font-size:13px;">${escapeHtml(openItem.model_hint || 'Без model hint')}</div>
           </div>
           <button class="btn ghost small" data-action="close-prompt-item">Закрыть</button>
         </div>
         ${mediaMarkup}
-        <div style="border:1px solid rgba(255,255,255,0.08); background:rgba(255,255,255,0.03); border-radius:20px; padding:16px; color:rgba(255,255,255,0.92); font-size:14px; line-height:1.65; white-space:pre-wrap;">${escapeHtml(openItem.prompt_text || '')}</div>
+        <div style="border:1px solid rgba(var(--theme-ink-rgb), 0.08); background:rgba(var(--theme-ink-rgb), 0.03); border-radius:20px; padding:16px; color:rgba(var(--theme-ink-rgb), 0.92); font-size:14px; line-height:1.65; white-space:pre-wrap;">${escapeHtml(openItem.prompt_text || '')}</div>
         <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:14px;">
           <button class="btn primary" data-action="copy-prompt" data-prompt="${encodeURIComponent(openItem.prompt_text || '')}">Скопировать</button>
           <button class="btn outline" data-action="send-prompt-to-chat" data-prompt="${encodeURIComponent(openItem.prompt_text || '')}">В ChatGPT</button>
@@ -6663,13 +6663,13 @@ function renderLibraryWorkspace() {
     return `
       <article
         class="prompt-group-card ${isActive ? 'active' : ''}"
-        style="border:1px solid ${isActive ? 'rgba(255,177,66,0.38)' : 'rgba(255,255,255,0.08)'}; background:linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.025)); border-radius:24px; padding:14px; display:flex; flex-direction:column; gap:10px; box-shadow:${isActive ? '0 16px 40px rgba(255,177,66,0.12)' : 'none'};"
+        style="border:1px solid ${isActive ? 'rgba(255,177,66,0.38)' : 'rgba(var(--theme-ink-rgb), 0.08)'}; background:linear-gradient(180deg, rgba(var(--theme-ink-rgb), 0.05), rgba(var(--theme-ink-rgb), 0.025)); border-radius:24px; padding:14px; display:flex; flex-direction:column; gap:10px; box-shadow:${isActive ? '0 16px 40px rgba(255,177,66,0.12)' : 'none'};"
       >
         <button data-action="select-group" data-group-id="${escapeHtml(g.id)}" style="all:unset; cursor:pointer; display:block;">
-          ${coverUrl ? `<div style="width:100%; aspect-ratio: 1.28 / 1; border-radius:18px; overflow:hidden; border:1px solid rgba(255,255,255,0.07); background:rgba(255,255,255,0.03);"><img src="${escapeHtml(coverUrl)}" alt="${escapeHtml(g.title)}" style="width:100%; height:100%; object-fit:cover; display:block;"></div>` : `<div style="width:100%; aspect-ratio: 1.28 / 1; border-radius:18px; border:1px solid rgba(255,255,255,0.07); background:rgba(255,255,255,0.03); display:grid; place-items:center; color:rgba(255,255,255,0.42); font-size:12px;">Нет cover</div>`}
+          ${coverUrl ? `<div style="width:100%; aspect-ratio: 1.28 / 1; border-radius:18px; overflow:hidden; border:1px solid rgba(var(--theme-ink-rgb), 0.07); background:rgba(var(--theme-ink-rgb), 0.03);"><img src="${escapeHtml(coverUrl)}" alt="${escapeHtml(g.title)}" style="width:100%; height:100%; object-fit:cover; display:block;"></div>` : `<div style="width:100%; aspect-ratio: 1.28 / 1; border-radius:18px; border:1px solid rgba(var(--theme-ink-rgb), 0.07); background:rgba(var(--theme-ink-rgb), 0.03); display:grid; place-items:center; color:rgba(var(--theme-ink-rgb), 0.42); font-size:12px;">Нет cover</div>`}
           <div style="margin-top:10px;">
             <div style="font-size:15px; font-weight:700; line-height:1.3;">${escapeHtml(g.title || 'Группа')}</div>
-            <div style="margin-top:6px; color:rgba(255,255,255,0.64); font-size:12px;">${isActive ? 'Открыта подборка' : 'Нажми, чтобы открыть карточки'}</div>
+            <div style="margin-top:6px; color:rgba(var(--theme-ink-rgb), 0.64); font-size:12px;">${isActive ? 'Открыта подборка' : 'Нажми, чтобы открыть карточки'}</div>
           </div>
         </button>
       </article>
@@ -6680,13 +6680,13 @@ function renderLibraryWorkspace() {
     const previewUrl = promptLibraryMediaUrl(item, promptLibraryMediaUrl(selectedGroup));
     const previewText = (item.prompt_text || '').trim();
     return `
-      <article style="border:1px solid rgba(255,255,255,0.08); background:linear-gradient(180deg, rgba(255,255,255,0.045), rgba(255,255,255,0.02)); border-radius:22px; padding:12px; display:flex; flex-direction:column; gap:10px;">
+      <article style="border:1px solid rgba(var(--theme-ink-rgb), 0.08); background:linear-gradient(180deg, rgba(var(--theme-ink-rgb), 0.045), rgba(var(--theme-ink-rgb), 0.02)); border-radius:22px; padding:12px; display:flex; flex-direction:column; gap:10px;">
         <button data-action="open-prompt-item" data-item-id="${escapeHtml(item.id)}" style="all:unset; cursor:pointer; display:block;">
-          ${previewUrl ? `<div style="width:100%; aspect-ratio: 1 / 1; border-radius:18px; overflow:hidden; border:1px solid rgba(255,255,255,0.07); background:rgba(6,10,20,0.92); padding:8px;"><img src="${escapeHtml(previewUrl)}" alt="${escapeHtml(item.title || 'Prompt')}" style="width:100%; height:100%; object-fit:contain; object-position:center top; display:block; border-radius:12px;"></div>` : ''}
+          ${previewUrl ? `<div style="width:100%; aspect-ratio: 1 / 1; border-radius:18px; overflow:hidden; border:1px solid rgba(var(--theme-ink-rgb), 0.07); background:rgba(6,10,20,0.92); padding:8px;"><img src="${escapeHtml(previewUrl)}" alt="${escapeHtml(item.title || 'Prompt')}" style="width:100%; height:100%; object-fit:contain; object-position:center top; display:block; border-radius:12px;"></div>` : ''}
           <div style="margin-top:${previewUrl ? '10px' : '0'};">
             <div style="font-size:15px; font-weight:700; line-height:1.3;">${escapeHtml(item.title || 'Prompt')}</div>
-            <div style="margin-top:4px; color:rgba(255,255,255,0.62); font-size:12px;">${escapeHtml(item.model_hint || 'Без model hint')}</div>
-            <div style="margin-top:8px; color:rgba(255,255,255,0.8); font-size:13px; line-height:1.5;">${escapeHtml(previewText.slice(0, 140))}${previewText.length > 140 ? '…' : ''}</div>
+            <div style="margin-top:4px; color:rgba(var(--theme-ink-rgb), 0.62); font-size:12px;">${escapeHtml(item.model_hint || 'Без model hint')}</div>
+            <div style="margin-top:8px; color:rgba(var(--theme-ink-rgb), 0.8); font-size:13px; line-height:1.5;">${escapeHtml(previewText.slice(0, 140))}${previewText.length > 140 ? '…' : ''}</div>
           </div>
         </button>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -7481,15 +7481,15 @@ function renderPartnerInspector() {
       <div class="section-title">Партнёрская программа</div>
       <div class="help-text" style="margin-top:10px;">Ссылки для сайта и Telegram-бота находятся в центральном блоке. Здесь только краткий баланс.</div>
       <div style="margin-top:14px; display:grid; gap:10px;">
-        <div style="padding:12px; border:1px solid rgba(255,255,255,.08); border-radius:14px; background:rgba(255,255,255,.035);">
+        <div style="padding:12px; border:1px solid rgba(var(--theme-ink-rgb), .08); border-radius:14px; background:rgba(var(--theme-ink-rgb), .035);">
           <div class="muted" style="font-size:12px;">Доступно к выводу</div>
           <div style="margin-top:4px; font-weight:800; font-size:20px;">${escapeHtml(formatRub(stats.available_balance_rub))}</div>
         </div>
-        <div style="padding:12px; border:1px solid rgba(255,255,255,.08); border-radius:14px; background:rgba(255,255,255,.035);">
+        <div style="padding:12px; border:1px solid rgba(var(--theme-ink-rgb), .08); border-radius:14px; background:rgba(var(--theme-ink-rgb), .035);">
           <div class="muted" style="font-size:12px;">Минимум вывода</div>
           <div style="margin-top:4px; font-weight:800; font-size:20px;">${escapeHtml(formatRub(stats.min_payout_rub || 1000))}</div>
         </div>
-        <div style="padding:12px; border:1px solid rgba(255,255,255,.08); border-radius:14px; background:rgba(255,255,255,.035);">
+        <div style="padding:12px; border:1px solid rgba(var(--theme-ink-rgb), .08); border-radius:14px; background:rgba(var(--theme-ink-rgb), .035);">
           <div class="muted" style="font-size:12px;">Рефералов всего</div>
           <div style="margin-top:4px; font-weight:800; font-size:20px;">${escapeHtml(String(stats.total_referrals ?? 0))}</div>
         </div>
@@ -7613,7 +7613,7 @@ function mediaCard(title, asset, isVideo = false, multiple = false, fit = 'cover
   const normalizedTitle = String(title || '').trim().toLowerCase();
   const isReferenceCard = normalizedTitle === 'reference images' || normalizedTitle === 'reference image';
   const singleReferenceStyle = isReferenceCard
-    ? 'display:flex;align-items:center;justify-content:center;min-height:188px;padding:14px;border-radius:18px;background:linear-gradient(180deg, rgba(8,12,26,0.96) 0%, rgba(4,7,18,0.92) 100%);box-shadow:inset 0 0 0 1px rgba(255,255,255,0.04);'
+    ? 'display:flex;align-items:center;justify-content:center;min-height:188px;padding:14px;border-radius:18px;background:linear-gradient(180deg, rgba(8,12,26,0.96) 0%, rgba(4,7,18,0.92) 100%);box-shadow:inset 0 0 0 1px rgba(var(--theme-ink-rgb), 0.04);'
     : '';
   const singleReferenceImageStyle = isReferenceCard
     ? 'display:block;width:100%;height:100%;max-width:220px;max-height:160px;object-fit:contain;object-position:center;border-radius:14px;box-shadow:0 10px 26px rgba(0,0,0,0.28);margin:0 auto;'
@@ -7769,11 +7769,11 @@ function renderKling3NewWorkspaceMultiShotBlock() {
                 const label = meta.name || kling3NewImageFileLabel(url) || `Фото ${refIndex + 1}`;
                 const dims = meta.width && meta.height ? `${meta.width}×${meta.height}px` : '';
                 const size = kling3NewFormatFileSize(meta.size);
-                return `<div style="position:relative; border:1px solid rgba(255,255,255,.12); border-radius:14px; overflow:hidden; background:rgba(255,255,255,.045);">
+                return `<div style="position:relative; border:1px solid rgba(var(--theme-ink-rgb), .12); border-radius:14px; overflow:hidden; background:rgba(var(--theme-ink-rgb), .045);">
                   <button type="button" data-action="kling3-new-preview-element-image" data-url="${escapeHtml(url)}" title="Открыть фото" style="display:block; width:100%; padding:0; border:0; background:transparent; cursor:pointer;">
                     <img src="${escapeHtml(url)}" loading="lazy" alt="${escapeHtml(label)}" style="display:block; width:100%; height:72px; object-fit:cover; background:#111;">
                   </button>
-                  <button class="btn ghost small" type="button" data-action="kling3-new-remove-element-image" data-index="${index}" data-element-name="${escapeHtml(el.name)}" data-ref-index="${refIndex}" title="Удалить фото" style="position:absolute; top:5px; right:5px; min-width:26px; height:26px; padding:0; border-radius:999px; background:rgba(0,0,0,.62); border:1px solid rgba(255,255,255,.2);">×</button>
+                  <button class="btn ghost small" type="button" data-action="kling3-new-remove-element-image" data-index="${index}" data-element-name="${escapeHtml(el.name)}" data-ref-index="${refIndex}" title="Удалить фото" style="position:absolute; top:5px; right:5px; min-width:26px; height:26px; padding:0; border-radius:999px; background:rgba(0,0,0,.62); border:1px solid rgba(var(--theme-ink-rgb), .2);">×</button>
                   <div style="padding:7px 8px 8px;">
                     <div style="font-size:11px; font-weight:700; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(label)}">${refIndex + 1}. ${escapeHtml(label)}</div>
                     <div class="help-text" style="font-size:10px; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml([dims, size].filter(Boolean).join(' · ') || 'загружено')}</div>
@@ -7954,7 +7954,7 @@ function renderImageInspector() {
             return `
             <div class="history-item compact ${state.imageHistory.selectedId === item.id ? 'active' : ''}">
               <button class="history-delete-btn" data-action="delete-image-history-item" data-generation-id="${escapeHtml(item.id || '')}" title="Удалить из истории" aria-label="Удалить из истории">×</button>
-              ${previewUrl ? `<div style="margin-bottom:10px;"><img src="${escapeHtml(previewUrl)}" alt="preview" style="width:100%; height:132px; object-fit:cover; border-radius:14px; border:1px solid rgba(255,255,255,0.08);"></div>` : ''}
+              ${previewUrl ? `<div style="margin-bottom:10px;"><img src="${escapeHtml(previewUrl)}" alt="preview" style="width:100%; height:132px; object-fit:cover; border-radius:14px; border:1px solid rgba(var(--theme-ink-rgb), 0.08);"></div>` : ''}
               <div class="history-item-row"><strong>${escapeHtml(imageHistoryTitle(item))}</strong><span class="badge ${historyStatusTone(item.status)}">${escapeHtml(historyStatusLabel(item.status))}</span></div>
               <small>${escapeHtml(formatDate(item.completed_at || item.created_at))}</small>
               <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;">
@@ -8421,19 +8421,19 @@ function ensureCustomSelectStyles() {
       gap: 12px;
       padding: 14px 16px;
       border-radius: 16px;
-      border: 1px solid rgba(255,255,255,0.08);
-      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(var(--theme-ink-rgb), 0.08);
+      background: rgba(var(--theme-ink-rgb), 0.04);
       color: var(--text);
       text-align: left;
       font: inherit;
-      box-shadow: inset 0 1px 0 rgba(255,255,255,0.02);
+      box-shadow: inset 0 1px 0 rgba(var(--theme-ink-rgb), 0.02);
       transition: border-color .18s ease, background .18s ease, transform .18s ease, box-shadow .18s ease;
     }
     .ab-select:hover .ab-select-trigger,
     .ab-select.is-open .ab-select-trigger,
     .ab-select-trigger:focus-visible {
       border-color: rgba(124,92,255,0.55);
-      background: rgba(255,255,255,0.055);
+      background: rgba(var(--theme-ink-rgb), 0.055);
       box-shadow: 0 0 0 3px rgba(124,92,255,0.14);
       outline: none;
     }
@@ -8452,8 +8452,8 @@ function ensureCustomSelectStyles() {
       width: 10px;
       height: 10px;
       flex: 0 0 auto;
-      border-right: 2px solid rgba(255,255,255,0.72);
-      border-bottom: 2px solid rgba(255,255,255,0.72);
+      border-right: 2px solid rgba(var(--theme-ink-rgb), 0.72);
+      border-bottom: 2px solid rgba(var(--theme-ink-rgb), 0.72);
       transform: rotate(45deg) translateY(-1px);
       transition: transform .18s ease;
       margin-right: 4px;
@@ -8469,7 +8469,7 @@ function ensureCustomSelectStyles() {
       z-index: 70;
       padding: 8px;
       border-radius: 18px;
-      border: 1px solid rgba(255,255,255,0.08);
+      border: 1px solid rgba(var(--theme-ink-rgb), 0.08);
       background: rgba(10,14,25,0.98);
       box-shadow: 0 26px 60px rgba(2,6,23,0.58);
       display: none;
@@ -8498,7 +8498,7 @@ function ensureCustomSelectStyles() {
     }
     .ab-select-option:hover,
     .ab-select-option:focus-visible {
-      background: rgba(255,255,255,0.06);
+      background: rgba(var(--theme-ink-rgb), 0.06);
       border-color: rgba(124,92,255,0.32);
       outline: none;
     }
