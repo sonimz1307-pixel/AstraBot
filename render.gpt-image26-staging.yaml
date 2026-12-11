@@ -13,6 +13,8 @@ services:
     envVars:
       - key: WORKSPACE_ALLOWED_ORIGIN_REGEX
         value: '^https://nabex-gpt-image26-staging-0a4c\.onrender\.com$'
+      - key: NABEX_STAGING_GENERATION_DISABLED
+        value: "1"
 
   - type: web
     name: nabex-gpt-image26-staging
