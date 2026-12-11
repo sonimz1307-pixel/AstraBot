@@ -2,9 +2,12 @@ import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
+
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
+
 from nabex_frontend_manager.workos_verifier import WorkOSVerifier
+
 
 class OAuthTests(unittest.IsolatedAsyncioTestCase):
     @classmethod
@@ -13,34 +16,61 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
         cls.other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
     def setUp(self):
-        self.verifier = WorkOSVerifier("https://auth.example.com", "https://frontend.example.com/mcp", "org_test", {"user_test"})
+        self.verifier = WorkOSVerifier(
+            "https://auth.example.com",
+            "https://frontend.example.com/mcp",
+            "org_test",
+            {"user_test"},
+        )
         self.verifier.keys = Mock()
-        self.verifier.keys.get_signing_key_from_jwt.return_value = SimpleNamespace(key=self.key.public_key())
+        self.verifier.keys.get_signing_key_from_jwt.return_value = SimpleNamespace(
+            key=self.key.public_key()
+        )
 
     def token(self, changes=None, key=None, typ="at+jwt"):
-        claims = {"iss":"https://auth.example.com/","aud":"https://frontend.example.com/mcp",
-                  "sub":"user_test","org_id":"org_test","scope":"frontend:read frontend:write",
-                  "iat":int(time.time())-10,"exp":int(time.time())+60}
+        claims = {
+            "iss": "https://auth.example.com",
+            "aud": "https://frontend.example.com/mcp",
+            "sub": "user_test",
+            "org_id": "org_test",
+            "scope": "frontend:read frontend:write",
+            "iat": int(time.time()) - 10,
+            "exp": int(time.time()) + 60,
+        }
         claims.update(changes or {})
-        return jwt.encode(claims, key or self.key, algorithm="RS256", headers={"typ":typ,"kid":"test"})
+        return jwt.encode(
+            claims,
+            key or self.key,
+            algorithm="RS256",
+            headers={"typ": typ, "kid": "test"},
+        )
 
     async def test_valid(self):
         result = await self.verifier.verify_token(self.token())
         self.assertIsNotNone(result)
-        self.assertEqual(set(result.scopes), {"frontend:read","frontend:write"})
+        self.assertEqual(set(result.scopes), {"frontend:read", "frontend:write"})
 
-    async def test_canonical_issuer_matches_workos_metadata(self):
-        self.assertEqual(self.verifier.issuer, "https://auth.example.com/")
+    async def test_issuer_matches_exact_workos_metadata_identifier(self):
+        self.assertEqual(self.verifier.issuer, "https://auth.example.com")
 
-    async def test_issuer_without_canonical_trailing_slash_is_rejected(self):
-        self.assertIsNone(await self.verifier.verify_token(
-            self.token({"iss":"https://auth.example.com"})))
+    async def test_issuer_with_unadvertised_trailing_slash_is_rejected(self):
+        self.assertIsNone(
+            await self.verifier.verify_token(
+                self.token({"iss": "https://auth.example.com/"})
+            )
+        )
 
     async def test_invalid_claims(self):
-        for changes in ({"exp":int(time.time())-1}, {"aud":"https://other.example.com"},
-                        {"iss":"https://other.example.com/"}, {"org_id":"org_other"},
-                        {"sub":"user_other"}, {"scope":"openid"}, {"scope":None},
-                        {"iat":int(time.time())+3600}):
+        for changes in (
+            {"exp": int(time.time()) - 1},
+            {"aud": "https://other.example.com"},
+            {"iss": "https://other.example.com"},
+            {"org_id": "org_other"},
+            {"sub": "user_other"},
+            {"scope": "openid"},
+            {"scope": None},
+            {"iat": int(time.time()) + 3600},
+        ):
             with self.subTest(changes=changes):
                 self.assertIsNone(await self.verifier.verify_token(self.token(changes)))
 
@@ -57,7 +87,9 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(result)
 
     async def test_read_only(self):
-        result = await self.verifier.verify_token(self.token({"scope":"frontend:read unknown"}))
+        result = await self.verifier.verify_token(
+            self.token({"scope": "frontend:read unknown"})
+        )
         self.assertIsNotNone(result)
         self.assertEqual(result.scopes, ["frontend:read"])
 
@@ -66,5 +98,5 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.verifier.verify_token(self.token()))
 
     async def test_malformed(self):
-        for token in ("", "broken", "x"*16385):
+        for token in ("", "broken", "x" * 16385):
             self.assertIsNone(await self.verifier.verify_token(token))
