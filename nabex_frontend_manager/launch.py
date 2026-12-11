@@ -1,12 +1,14 @@
 """Local-only launch entrypoint. Deployment behind HTTPS is a separate step."""
 import os
 from pathlib import Path
+
 from .stage import Stage
 from .tool_boundary import FrontendTools
 from .workos_verifier import WorkOSVerifier
-from .mcp_adapter import build_server
+from .mcp_adapter import build_server, build_streamable_http_app
 
 STAGING_ROOT = Path("/srv/nabex-frontend-manager/staging")
+
 
 def build_app():
     if os.geteuid() == 0:
@@ -20,7 +22,9 @@ def build_app():
     # Verify directory ownership, permissions and readability at startup.
     with stage._directory():
         pass
-    return build_server(FrontendTools(stage), verifier, issuer, resource).streamable_http_app()
+    server = build_server(FrontendTools(stage), verifier, issuer, resource)
+    return build_streamable_http_app(server, issuer, resource)
+
 
 if __name__ == "__main__":
     import uvicorn
