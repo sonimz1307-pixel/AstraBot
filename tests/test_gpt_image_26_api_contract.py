@@ -50,7 +50,7 @@ class GPTImage26ApiContractTests(unittest.IsolatedAsyncioTestCase):
                     )
 
         self.assertEqual(raised.exception.status_code, 409)
-        self.assertIn("changed", raised.exception.detail.lower())
+        self.assertIn("изменился", raised.exception.detail.lower())
         ensure_user.assert_called_once_with(123)
         add_tokens.assert_not_called()
         insert_generation.assert_not_called()
