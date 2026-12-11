@@ -1,9 +1,17 @@
 """WorkOS Connect access-token validation; never accepts ordinary session tokens."""
 import asyncio
+import logging
 from urllib.parse import urlsplit
 
 import jwt
 from mcp.server.auth.provider import AccessToken
+
+logger = logging.getLogger("uvicorn.error")
+
+
+def _reject(reason):
+    logger.info("NABEX frontend OAuth rejected: %s", reason)
+    return None
 
 
 class WorkOSVerifier:
@@ -30,12 +38,24 @@ class WorkOSVerifier:
 
     async def verify_token(self, token: str):
         if not isinstance(token, str) or len(token) > 16384:
-            return None
+            return _reject("token-format")
         try:
             return await asyncio.to_thread(self._verify, token)
+        except jwt.InvalidAudienceError:
+            return _reject("audience")
+        except jwt.InvalidIssuerError:
+            return _reject("issuer")
+        except jwt.ExpiredSignatureError:
+            return _reject("expired")
+        except jwt.MissingRequiredClaimError:
+            return _reject("required-claim")
+        except jwt.PyJWKClientError:
+            return _reject("signing-key")
+        except jwt.InvalidTokenError:
+            return _reject("invalid-token")
         except Exception:
-            # Fail closed, including key retrieval errors. Never log the token.
-            return None
+            # Keep unexpected failures closed, without logging exception details.
+            return _reject("verification-error")
 
     def _verify(self, token):
         header = jwt.get_unverified_header(token)
@@ -43,7 +63,7 @@ class WorkOSVerifier:
         # The exact issuer, audience, RS256 signature, organization, client, subject
         # and scope checks below still distinguish the resource access token.
         if header.get("alg") != "RS256" or header.get("typ") not in (None, "at+jwt"):
-            return None
+            return _reject("token-header")
         key = self.keys.get_signing_key_from_jwt(token).key
         claims = jwt.decode(
             token,
@@ -54,16 +74,18 @@ class WorkOSVerifier:
             options={"require": ["iss", "aud", "exp", "sub", "iat", "client_id"]},
         )
         if claims["client_id"] != self.client_id:
-            return None
+            return _reject("oauth-client")
         subject = claims["sub"]
-        if subject not in self.subjects or claims.get("org_id") != self.organization:
-            return None
+        if subject not in self.subjects:
+            return _reject("subject")
+        if claims.get("org_id") != self.organization:
+            return _reject("organization")
         raw = claims.get("scope")
         if not isinstance(raw, str):
-            return None
+            return _reject("scope-format")
         scopes = sorted(set(raw.split()) & {"frontend:read", "frontend:write"})
         if "frontend:read" not in scopes:
-            return None
+            return _reject("read-scope")
         return AccessToken(
             token=token,
             client_id=subject,

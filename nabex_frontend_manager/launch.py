@@ -1,4 +1,5 @@
 """Local-only launch entrypoint. Deployment behind HTTPS is a separate step."""
+import logging
 import os
 from pathlib import Path
 
@@ -27,7 +28,22 @@ def build_app():
     return build_streamable_http_app(server, issuer, resource)
 
 
+def log_missing_bearer(app):
+    logger = logging.getLogger("uvicorn.error")
+
+    async def wrapped(scope, receive, send):
+        if scope["type"] == "http" and scope["path"] == "/mcp" and scope["method"] == "POST":
+            if not any(
+                name == b"authorization" and value.lower().startswith(b"bearer ")
+                for name, value in scope["headers"]
+            ):
+                logger.info("NABEX frontend OAuth rejected: bearer-missing")
+        await app(scope, receive, send)
+
+    return wrapped
+
+
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(build_app(), host="127.0.0.1", port=8876,
+    uvicorn.run(log_missing_bearer(build_app()), host="127.0.0.1", port=8876,
                 proxy_headers=False, access_log=False)

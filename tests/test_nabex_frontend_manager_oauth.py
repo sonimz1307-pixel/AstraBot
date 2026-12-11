@@ -47,6 +47,12 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
             headers={"typ": typ, "kid": "test"},
         )
 
+    async def test_rejection_logs_reason_without_token_or_claim_value(self):
+        token = self.token({"aud": "https://private.example.com/mcp"})
+        with self.assertLogs("uvicorn.error", level="INFO") as logs:
+            self.assertIsNone(await self.verifier.verify_token(token))
+        self.assertEqual(logs.output, ["INFO:uvicorn.error:NABEX frontend OAuth rejected: audience"])
+
     async def test_valid(self):
         result = await self.verifier.verify_token(self.token())
         self.assertIsNotNone(result)
