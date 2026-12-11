@@ -1,7 +1,7 @@
 
 const PRODUCTION_API_BASE = 'https://nabex.ru';
-const GPT_IMAGE26_STAGING_API_BASE = 'https://nabex-gpt-image26-backend-staging.onrender.com';
-const FIXED_API_BASE = window.location.hostname === 'nabex-gpt-image26-staging.onrender.com'
+const GPT_IMAGE26_STAGING_API_BASE = 'https://nabex-gpt-image26-backend-staging-0a4c.onrender.com';
+const FIXED_API_BASE = window.location.hostname === 'nabex-gpt-image26-staging-0a4c.onrender.com'
   ? GPT_IMAGE26_STAGING_API_BASE
   : PRODUCTION_API_BASE;
 const DEFAULT_API_BASE = FIXED_API_BASE;
