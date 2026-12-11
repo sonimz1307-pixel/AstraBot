@@ -1,0 +1,581 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NABEX — AI Workspace для видео, фото, музыки и промтов</title>
+  <meta name="description" content="NABEX — AI workspace для генерации видео, изображений, музыки, озвучки, промтов и сайтов. Создавайте контент в одном сервисе через сайт и Telegram-бота." />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <link rel="canonical" href="https://nabex.ru/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="NABEX" />
+  <meta property="og:title" content="NABEX — AI Workspace для видео, фото, музыки и промтов" />
+  <meta property="og:description" content="Генерация AI-видео, изображений, музыки, озвучки, промтов и сайтов в одном рабочем пространстве." />
+  <meta property="og:url" content="https://nabex.ru/" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css?v=wan3-video-v6-20260825" />
+  <script>
+    (function () {
+      try {
+        if (window.matchMedia && window.matchMedia('(max-width: 900px)').matches) {
+          document.documentElement.classList.add('mobile-device-boot');
+          if (sessionStorage.getItem('nabex:mobileSplashSeen') === '1') {
+            document.documentElement.classList.add('mobile-splash-seen');
+          }
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <script src="./nabex-payments.js?v=accd2e34cba3"></script>
+  <link rel="stylesheet" href="./nabex-language.css?v=1" />
+  <script src="./nabex-language-v3.js?v=3" defer></script>
+<link rel="stylesheet" href="./premium-theme.css?v=21">
+<link rel="stylesheet" href="./premium-header.css?v=21">
+</head>
+<body class="showcase-view">
+  <div id="mobileSplashScreen" class="mobile-splash-screen" aria-hidden="true">
+    <div class="mobile-splash-glow"></div>
+    <div class="mobile-splash-card">
+      <picture>
+        <source srcset="./nabex-splash-logo.webp" type="image/webp" />
+        <img class="mobile-splash-logo" src="./favicon.png" alt="Nabex" decoding="async" />
+      </picture>
+      <div class="mobile-splash-title">NABEX</div>
+      <div class="mobile-splash-subtitle">AI Workspace</div>
+    </div>
+  </div>
+  <header class="site-topbar site-topbar--premium" aria-label="NABEX">
+    <a class="site-topbar__brand" href="#showcaseView" aria-label="NABEX — главная">
+      <span class="site-mark" aria-hidden="true">A</span>
+      <span class="site-brand-copy">
+        <span class="site-title">NABEX</span>
+        <span class="site-subtitle" data-label-ru="Фото, видео, музыка, озвучка и сайты в одной системе" data-label-en="AI Creative Workspace">Фото, видео, музыка, озвучка и сайты в одной системе</span>
+      </span>
+    </a>
+    <nav class="site-primary-nav" aria-label="Основная навигация">
+      <a href="#showcaseStudios">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></svg>
+        <span data-label-ru="Студии" data-label-en="Studios">Студии</span><span class="nav-chevron" aria-hidden="true">⌄</span>
+      </a>
+      <a href="/ai-video-generator/">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="3"/><path d="m16 10 5-3v10l-5-3"/></svg>
+        <span data-label-ru="AI-видео" data-label-en="AI Video">AI-видео</span>
+      </a>
+      <a href="/blog/">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+        <span data-label-ru="Блог" data-label-en="Blog">Блог</span>
+      </a>
+      <a href="/trends" data-trend-marketplace-link hidden style="display:none"><span data-label-ru="Мастерская трендов" data-label-en="Trend Studio">Мастерская трендов</span></a>
+      <a href="./tariffs.html">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 5.2 5.7.8-4.1 4 .9 5.7-5-2.7-5 2.7.9-5.7-4.1-4 5.7-.8L12 3Z"/></svg>
+        <span data-label-ru="Тарифы" data-label-en="Pricing">Тарифы</span>
+      </a>
+    </nav>
+    <div class="site-topbar__actions">
+      <button class="theme-toggle site-icon-button" type="button" data-header-action="toggle-theme" aria-label="Включить светлую тему шапки" title="Включить светлую тему шапки" aria-pressed="false">
+        <span class="theme-toggle-icon" aria-hidden="true">☀</span>
+      </button>
+      <div class="language-switcher language-switcher--segmented" role="group" aria-label="Язык навигации">
+        <button type="button" class="language-option is-active" data-header-action="set-language" data-language="ru" aria-pressed="true">RU</button>
+        <button type="button" class="language-option" data-header-action="set-language" data-language="en" aria-pressed="false">EN</button>
+      </div>
+      <button class="site-icon-button site-profile-button" type="button" data-action="switch-studio" data-studio="profile" aria-label="Профиль" title="Профиль">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/></svg>
+      </button>
+      <button class="btn primary site-workspace-button" type="button" data-action="open-workspace" data-studio="video">
+        <span class="workspace-button-icon" aria-hidden="true">↗</span>
+        <span class="workspace-button-label" data-label-ru="Открыть Workspace" data-label-en="Open Workspace">Открыть Workspace</span>
+      </button>
+    </div>
+  <div hidden><select data-nabex-language data-customized="true" aria-label="Язык интерфейса / Interface language">
+          <option value="ru">RU</option>
+          <option value="en">EN</option>
+        </select></div></header>
+
+  <main class="site-main">
+    
+    <section id="showcaseView" class="showcase-shell">
+      <section class="showcase-hero showcase-hero--leadgen">
+        <div class="leadgen-copy">
+          <span class="showcase-kicker">NeiroAstra Creative Platform</span>
+          <h1>Одна система для <span>фото, видео, музыки, озвучки и сайтов</span></h1>
+          <p class="showcase-hero__lead">NABEX собирает AI‑инструменты в одном workspace: без VPN, без зарубежных карт и без переключения между сервисами.</p>
+
+          <div class="showcase-benefits" aria-label="Преимущества NABEX">
+            <span>🛡️ Без VPN</span>
+            <span>💳 Оплата картой РФ</span>
+            <span>🎁 Бесплатный старт</span>
+            <span>✈️ Telegram + сайт</span>
+          </div>
+
+          <div class="showcase-hero__actions showcase-hero__actions--leadgen">
+            <button class="btn primary" data-action="open-auth-modal" data-tab="register">Начать бесплатно</button>
+            <a href="#showcaseStudios" class="btn ghost">Смотреть студии</a>
+          </div>
+
+          <div class="leadgen-mini-proof">
+            <div><strong>Все AI‑студии</strong><span>Видео, фото, музыка, озвучка, промты и сайты в одном кабинете.</span></div>
+            <div><strong>Быстрый старт</strong><span>Регистрация и первые тесты без сложной настройки.</span></div>
+          </div>
+        </div>
+
+        <div class="showcase-hero__visual showcase-hero__visual--leadgen" aria-label="Примеры AI-контента NABEX">
+          <article class="hero-media hero-media--primary media-surface leadgen-video-card">
+            <video class="showcase-video showcase-video--hero" data-autoplay-observe autoplay muted loop playsinline preload="metadata" src="https://storage.yandexcloud.net/astrabot-media-andre/main-video.mp4"></video>
+            <div class="video-scrim"></div>
+            <div class="hero-media__label">AI-видео</div>
+          </article>
+
+          <div class="leadgen-mini-grid">
+            <article class="hero-stack-card hero-stack-card--image media-surface">
+              <video class="showcase-video" data-autoplay-observe muted loop playsinline preload="none" src="https://storage.yandexcloud.net/astrabot-media-andre/Image.mp4"></video>
+              <div class="video-scrim"></div>
+              <span>IMAGE</span>
+              <strong>Фото и изображения</strong>
+            </article>
+            <article class="hero-stack-card hero-stack-card--site media-surface">
+              <video class="showcase-video" data-autoplay-observe muted loop playsinline preload="none" src="https://storage.yandexcloud.net/astrabot-media-andre/upscale.mp4"></video>
+              <div class="video-scrim"></div>
+              <span>SITE</span>
+              <strong>Сайты и лендинги</strong>
+            </article>
+            <article class="hero-stack-card hero-stack-card--audio media-surface leadgen-wide-card">
+              <video class="showcase-video" data-autoplay-observe muted loop playsinline preload="none" src="https://storage.yandexcloud.net/astrabot-media-andre/AUDIO.mp4"></video>
+              <div class="video-scrim"></div>
+              <span>AUDIO</span>
+              <strong>Музыка и озвучка</strong>
+            </article>
+          </div>
+        </div>
+
+        <aside class="landing-auth-card landing-auth-card--leadgen" aria-label="Быстрая регистрация NABEX">
+          <div class="landing-auth-card__head">
+            <h2>Создание аккаунта</h2>
+            <p>Войдите через Telegram / MAX или создайте аккаунт по email. Workspace откроется сразу после входа.</p>
+          </div>
+
+          <div class="landing-auth-socials landing-auth-socials--top">
+            <div class="auth-provider-shell auth-provider-shell--telegram auth-social-locked landing-auth-provider" data-landing-auth-provider="telegram">
+              <div class="auth-provider-button" aria-hidden="true">
+                <span class="auth-provider-icon">✈</span>
+                <span>Telegram</span>
+              </div>
+              <div id="landingTelegramLoginMount" class="telegram-login-mount auth-provider-native-layer"></div>
+              <button class="auth-agreement-blocker landing-auth-social-blocker" type="button" data-action="auth-agreement-required" aria-label="Нужно согласие"></button>
+            </div>
+            <div class="auth-provider-shell auth-provider-shell--max auth-social-locked landing-auth-provider" data-landing-auth-provider="max">
+              <div class="auth-provider-button" aria-hidden="true">
+                <span class="auth-provider-icon">M</span>
+                <span>MAX</span>
+              </div>
+              <div id="landingMaxLoginMount" class="max-login-mount auth-provider-native-layer"></div>
+              <button class="auth-agreement-blocker landing-auth-social-blocker" type="button" data-action="auth-agreement-required" aria-label="Нужно согласие"></button>
+            </div>
+          </div>
+
+          <div class="landing-auth-divider"><span>или по email</span></div>
+
+          <div class="landing-auth-form">
+            <label>Email
+              <input id="landing_register_email" type="email" autocomplete="email" placeholder="you@example.com" />
+            </label>
+            <label>Пароль
+              <input id="landing_register_password" type="password" autocomplete="new-password" placeholder="Минимум 6 символов" />
+            </label>
+
+            <label class="landing-auth-check">
+              <input id="landing_auth_terms" type="checkbox" data-auth-terms-agreement="1" />
+              <span>Принимаю <a href="./terms.html" target="_blank" rel="noopener noreferrer">Публичную оферту</a> и подтверждаю, что ознакомлен(а) с <a href="./privacy.html" target="_blank" rel="noopener noreferrer">Политикой конфиденциальности</a>.</span>
+            </label>
+
+            <label class="landing-auth-check">
+              <input id="landing_auth_personal_data" type="checkbox" data-auth-personal-data-agreement="1" />
+              <span>Отдельно даю <a href="./consent-personal-data.html" target="_blank" rel="noopener noreferrer">Согласие на обработку персональных данных</a>.</span>
+            </label>
+
+            <button id="landingRegisterStartBtn" class="btn primary full" type="button">Начать бесплатно</button>
+            <div class="landing-auth-login">Уже есть аккаунт? <button class="link-btn" type="button" data-action="open-auth-modal" data-tab="login">Войти</button></div>
+            <div class="landing-auth-login landing-auth-google-note">Раньше входили через Google? Восстановите пароль по тому же email через окно входа.</div>
+          </div>
+        </aside>
+      </section>
+
+      <section class="featured-strip">
+        <button class="featured-card media-surface" data-action="open-workspace" data-studio="video">
+          <video class="showcase-video" data-autoplay-observe muted loop playsinline preload="metadata" src="https://storage.yandexcloud.net/astrabot-media-andre/wizzgen-seedance-2-0-sound.mp4"></video>
+          <div class="video-scrim"></div>
+          
+          <strong></strong>
+          <small></small>
+        </button>
+        <button class="featured-card media-surface" data-action="open-workspace" data-studio="image">
+          <video class="showcase-video" data-autoplay-observe muted loop playsinline preload="metadata" src="https://storage.yandexcloud.net/astrabot-media-andre/Nano%20Banana%202-6.mp4"></video>
+          <div class="video-scrim"></div>
+          
+          <strong></strong>
+          <small></small>
+        </button>
+        <button class="featured-card media-surface" data-action="open-workspace" data-studio="video">
+          <video class="showcase-video" data-autoplay-observe muted loop playsinline preload="metadata" src="https://storage.yandexcloud.net/astrabot-media-andre/Kling%203.0-1.mp4"></video>
+          <div class="video-scrim"></div>
+          
+          <strong></strong>
+          <small></small>
+        </button>
+      </section>
+
+      <section class="trust-strip">
+        <span>Видео</span>
+        <span>Изображения</span>
+        <span>Музыка</span>
+        <span>Motion Control</span>
+        <span>Upscale</span>
+        <span>Image Edit</span>
+        <span>Сайты</span>
+        <span>Workspace</span>
+      </section>
+
+      <section id="showcaseStudios" class="showcase-block">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">Студии</span>
+            <h2>Самые популярные модели для креаторов</h2>
+          </div>
+          <p></p>
+        </div>
+        <div class="showcase-studio-grid showcase-studio-grid--media">
+          <button class="showcase-card showcase-card--video media-surface" data-action="open-workspace" data-studio="video">
+            <video class="showcase-video" data-autoplay-observe muted loop playsinline preload="metadata" src="https://storage.yandexcloud.net/astrabot-media-andre/VIDEO.mp4"></video>
+            <div class="video-scrim"></div>
+            <span class="showcase-card__tag">VIDEO</span>
+            <strong>Video Studio</strong>
+            <small>Kling, Veo, Seedance, Sora и генерация роликов из текста или референса</small>
+          </button>
+          <button class="showcase-card showcase-card--image media-surface" data-action="open-workspace" data-studio="image">
+            <video class="showcase-video" data-autoplay-observe muted loop playsinline preload="metadata" src="https://storage.yandexcloud.net/astrabot-media-andre/Image.mp4"></video>
+            <div class="video-scrim"></div>
+            <span class="showcase-card__tag">IMAGE</span>
+            <strong>Image Studio</strong>
+            <small>Нейрофотосессии, постеры, image-to-image и визуальные продукты</small>
+          </button>
+          <button class="showcase-card showcase-card--music media-surface" data-action="open-workspace" data-studio="music">
+            <video class="showcase-video" data-autoplay-observe muted loop playsinline preload="metadata" src="https://storage.yandexcloud.net/astrabot-media-andre/AUDIO.mp4"></video>
+            <div class="video-scrim"></div>
+            <span class="showcase-card__tag">AUDIO</span>
+            <strong>Music Studio</strong>
+            <small>Suno, Udio, songwriter и выдача готовых треков прямо в рабочей зоне</small>
+          </button>
+          <button class="showcase-card showcase-card--voice media-surface" data-action="open-workspace" data-studio="voice">
+            <video class="showcase-video" data-autoplay-observe muted loop playsinline preload="metadata" src="https://storage.yandexcloud.net/astrabot-media-andre/Motion-control.mp4"></video>
+            <div class="video-scrim"></div>
+            <span class="showcase-card__tag">MOTION</span>
+            <strong>Motion Control</strong>
+            <small>Управление движением, motion refs и усиление сцен в video pipeline</small>
+          </button>
+          <button class="showcase-card showcase-card--sites media-surface" data-action="open-workspace" data-studio="image">
+            <video class="showcase-video" data-autoplay-observe muted loop playsinline preload="metadata" src="https://storage.yandexcloud.net/astrabot-media-andre/upscale.mp4"></video>
+            <div class="video-scrim"></div>
+            <span class="showcase-card__tag">UPSCALE</span>
+            <strong>Upscale / Restore</strong>
+            <small>Улучшение качества, before/after и быстрый визуальный вау-эффект</small>
+          </button>
+          <button class="showcase-card showcase-card--prompts media-surface" data-action="open-workspace" data-studio="image">
+            <video class="showcase-video" data-autoplay-observe muted loop playsinline preload="metadata" src="https://storage.yandexcloud.net/astrabot-media-andre/image-edit-1.mp4"></video>
+            <div class="video-scrim"></div>
+            <span class="showcase-card__tag">EDIT</span>
+            <strong>Image Edit</strong>
+            <small>Локальные правки, product fixes, poster retouch и image transformation</small>
+          </button>
+          <button class="showcase-card showcase-card--history" data-action="open-workspace" data-studio="history">
+            <span class="showcase-card__tag">SITE</span>
+            <strong>Site Creator</strong>
+            <small>Создание сайтов, версии, правки и скачивание готового ZIP прямо в workspace</small>
+          </button>
+          <button class="showcase-card showcase-card--billing" data-action="open-workspace" data-studio="billing">
+            <span class="showcase-card__tag">TOKENS</span>
+            <strong>Billing</strong>
+            <small>Баланс, токены и логика стоимости без путаницы и лишних экранов</small>
+          </button>
+        </div>
+      </section>
+
+      <section class="spotlight-banner media-surface">
+        <video class="showcase-video" data-autoplay-observe muted loop playsinline preload="metadata" src="https://storage.yandexcloud.net/astrabot-media-andre/Kling%203.0-1.mp4"></video>
+        <div class="video-scrim"></div>
+        <div>
+          
+          <h2>Что создадим сегодня?</h2>
+          <p>Изображение, видео, музыку, озвучку или первый AI-проект — начни с идеи, а NeiroAstra поможет превратить её в результат.                             </p>
+        </div>
+        <button class="btn primary" data-action="open-workspace" data-studio="chat">Перейти к созданию</button>
+      </section>
+
+      <section class="showcase-block blog-preview" id="blogPreview">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">Блог</span>
+            <h2>Полезные статьи про AI-видео, промты и нейросети</h2>
+          </div>
+          
+        </div>
+        <div class="blog-preview-grid">
+          <a class="blog-preview-card" href="/blog/gde-sgenerirovat-video-neirosetyu-s-oplatoy-kartoy-rf/">
+            <span>AI-видео</span>
+            <strong>Где сгенерировать видео нейросетью с оплатой картой РФ</strong>
+            <small>Практический вход в генерацию видео через NABEX.</small>
+          </a>
+          <a class="blog-preview-card" href="/blog/veo-31-s-oplatoy-rossiyskoy-kartoy-kak-sozdat-ai-video-online/">
+            <span>Veo 3.1</span>
+            <strong>Veo 3.1 с оплатой российской картой</strong>
+            <small>Как создать AI-видео онлайн без сложной настройки.</small>
+          </a>
+          <a class="blog-preview-card" href="/blog/kak-pravilno-pisat-prompty-dlya-neirosetey-prostaya-formula/">
+            <span>Промты</span>
+            <strong>Как правильно писать промты для нейросетей</strong>
+            <small>Простая формула для текста, фото и видео.</small>
+          </a>
+        </div>
+        <div class="blog-preview-actions">
+          <a class="btn ghost" href="/blog/">Открыть блог</a>
+        </div>
+      </section>
+
+      <section class="site-footer-panel">
+        <div class="site-footer-panel__grid">
+          <div class="site-footer-panel__intro">
+            <span class="section-kicker">Contacts & legal</span>
+            <h2>Связь и важные страницы</h2>
+            <p></p>
+            <div class="site-footer-socials" aria-label="Социальные ссылки">
+              <a class="site-social-link" href="https://t.me/NeiroAstraBot" target="_blank" rel="noopener noreferrer" aria-label="Telegram">
+                <span class="site-social-link__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M21.2 4.8L18.1 19.35C17.87 20.38 17.28 20.63 16.41 20.16L11.71 16.69L9.44 18.88C9.19 19.13 8.99 19.33 8.51 19.33L8.85 14.56L17.53 6.71C17.91 6.37 17.45 6.18 16.94 6.52L6.2 13.28L1.57 11.83C0.57 11.52 0.55 10.83 1.78 10.35L19.87 3.38C20.71 3.07 21.45 3.58 21.2 4.8Z" fill="currentColor"/>
+                  </svg>
+                </span>
+                <span class="site-social-link__meta">
+                  <span class="site-social-link__label">Telegram</span>
+                  <strong>@NeiroAstraBot</strong>
+                </span>
+              </a>
+              <a class="site-social-link" href="https://max.ru/" target="_blank" rel="noopener noreferrer" aria-label="MAX">
+                <span class="site-social-link__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M4 5.25C4 4.56 4.56 4 5.25 4H8.1C8.59 4 9.04 4.29 9.24 4.73L12 10.75L14.76 4.73C14.96 4.29 15.41 4 15.9 4H18.75C19.44 4 20 4.56 20 5.25V18.75C20 19.44 19.44 20 18.75 20H16.8C16.11 20 15.55 19.44 15.55 18.75V11.61L13.33 16.3C13.12 16.74 12.68 17.02 12.2 17.02H11.8C11.32 17.02 10.88 16.74 10.67 16.3L8.45 11.61V18.75C8.45 19.44 7.89 20 7.2 20H5.25C4.56 20 4 19.44 4 18.75V5.25Z" fill="currentColor"/>
+                  </svg>
+                </span>
+                <span class="site-social-link__meta">
+                  <span class="site-social-link__label">MAX</span>
+                  <strong>Открыть профиль</strong>
+                </span>
+              </a>
+            </div>
+          </div>
+
+          <div class="site-footer-panel__group">
+            <h3>Контакты</h3>
+            <div class="site-footer-links">
+              <a class="site-footer-link" href="https://t.me/NeiroAstra" target="_blank" rel="noopener noreferrer">
+                <span>Тг-канал</span>
+                <strong>@NeiroAstra</strong>
+              </a>
+              
+              <a class="site-footer-link" href="mailto:Sport-02@mail.ru">
+                <span>Почта для связи</span>
+                <strong>Sport-02@mail.ru</strong>
+              </a>
+            </div>
+          </div>
+
+          <div class="site-footer-panel__group site-footer-panel__group--wide">
+            <h3>Страницы и документы</h3>
+            <div class="site-footer-docs">
+              <div class="site-footer-docs__section">
+                <span class="site-footer-docs__eyebrow">Навигация</span>
+                <div class="site-footer-docs__grid site-footer-docs__grid--main">
+                  <a class="site-footer-link site-footer-link--featured" href="/ai-video-generator/">
+                    <span>AI-видео</span>
+                    <strong>Генерация видео</strong>
+                  </a>
+                  <a class="site-footer-link site-footer-link--featured" href="/blog/">
+                    <span>Блог</span>
+                    <strong>Статьи и промты</strong>
+                  </a>
+                </div>
+              </div>
+
+              <div class="site-footer-docs__section">
+                <span class="site-footer-docs__eyebrow">Документы</span>
+                <div class="site-footer-docs__grid site-footer-docs__grid--compact">
+                  <a class="site-footer-link site-footer-link--compact" href="./privacy.html">
+                    <span>Политика</span>
+                    <strong>Конфиденциальность</strong>
+                  </a>
+                  <a class="site-footer-link site-footer-link--compact" href="./terms.html">
+                    <span>Правила</span>
+                    <strong>Условия</strong>
+                  </a>
+                  <a class="site-footer-link site-footer-link--compact" href="./consent-personal-data.html">
+                    <span>ПДн</span>
+                    <strong>Согласие</strong>
+                  </a>
+                  <a class="site-footer-link site-footer-link--compact" href="./ambassadors.html">
+                    <span>Партнёрам</span>
+                    <strong>Амбассадоры</strong>
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </section>
+
+
+    <section id="workspaceSection" class="workspace-section">
+      <div id="mobileWorkspaceChrome" class="mobile-workspace-chrome" aria-hidden="true">
+        <header class="mobile-appbar">
+          <button class="mobile-icon-btn" type="button" data-action="mobile-open-menu" aria-label="Открыть меню">☰</button>
+          <div class="mobile-appbar__title">
+            <strong id="mobileStudioTitle">Nabex</strong>
+            <span id="mobileStudioSubtitle">Workspace</span>
+          </div>
+          <button id="mobileTopBalance" class="mobile-balance-pill" type="button" data-action="mobile-auth-entry" aria-label="Баланс">Войти</button>
+<button class="mobile-icon-btn mobile-theme-toggle" type="button" data-header-action="toggle-theme" aria-label="Включить светлую тему" title="Включить светлую тему" aria-pressed="false">
+            <span class="theme-toggle-icon" aria-hidden="true">☀</span>
+          </button>
+        </header>
+
+        <div id="mobileNavBackdrop" class="mobile-overlay-backdrop" data-action="mobile-close-overlays"></div>
+        <aside id="mobileNavDrawer" class="mobile-nav-drawer" aria-label="Мобильное меню">
+          <div class="mobile-drawer-head">
+            <div>
+              <strong>Nabex</strong>
+              <span id="mobileDrawerBalance">Баланс: —</span>
+            </div>
+            <button class="mobile-icon-btn" type="button" data-action="mobile-close-overlays" aria-label="Закрыть меню">×</button>
+          </div>
+          <label class="nabex-language-switch">
+        <select data-nabex-language data-customized="true" aria-label="Язык интерфейса / Interface language">
+          <option value="ru">RU</option>
+          <option value="en">EN</option>
+        </select>
+      </label>
+          <nav id="mobileStudioMenu" class="mobile-studio-menu"></nav>
+          <div class="mobile-drawer-actions">
+            <a class="btn ghost full" href="/trends" data-trend-marketplace-link hidden style="display:none">Мастерская трендов</a>
+            <button class="btn ghost full" type="button" data-action="switch-studio" data-studio="profile">Профиль</button>
+            <a class="btn outline full" href="./tariffs.html">Тарифы</a>
+          </div>
+        </aside>
+
+        <div id="mobileSheetBackdrop" class="mobile-sheet-backdrop" data-action="mobile-close-sheet"></div>
+
+        <nav class="mobile-bottom-bar" aria-label="Быстрые действия">
+          <button class="mobile-bottom-item active" type="button" data-action="mobile-show-create">
+            <span id="mobileCreateIcon">✦</span><strong id="mobileCreateLabel">— ток.</strong><small id="mobileCreateHint" class="mobile-create-hint">Start</small>
+          </button>
+          <button class="mobile-bottom-item" type="button" data-action="mobile-show-result">
+            <span>▣</span><strong>Результат</strong>
+          </button>
+          <button class="mobile-bottom-item" type="button" data-action="mobile-open-history">
+            <span>◷</span><strong>История</strong>
+          </button>
+          <button class="mobile-bottom-item" type="button" data-action="mobile-open-settings">
+            <span>☰</span><strong>Настройки</strong>
+          </button>
+        </nav>
+      </div>
+
+      <div class="workspace-portal-head">
+        <div>
+          <span class="section-kicker">Nabex Workspace</span>
+          <h2></h2>
+          <p>Не нужно разбираться в десятках сервисов — в Nabex уже собраны инструменты для фото, видео, музыки и контента в одном месте. Реферальное вознаграждение — 10% с покупок токенов и подписок. Вывод на карты РФ.</p>
+        </div>
+        <div class="workspace-portal-actions">
+      <label class="nabex-language-switch">
+        <select data-nabex-language data-customized="true" aria-label="Язык интерфейса / Interface language">
+          <option value="ru">RU</option>
+          <option value="en">EN</option>
+        </select>
+      </label>
+          <button class="btn ghost" data-action="show-showcase">Вернуться к витрине</button>
+          <a class="btn outline" href="./tariffs.html">Тарифы</a>
+          <button class="btn primary" type="button" data-action="login-placeholder">Войти</button>
+        </div>
+      </div>
+
+      <div class="shell">
+        <aside class="sidebar panel">
+          <div class="brand">
+            <div class="brand-mark">A</div>
+            <div>
+              <div class="brand-title">Nabex Workspace</div>
+              <div class="brand-subtitle">Unified AI operating system</div>
+            </div>
+          </div>
+
+          <nav class="studio-nav" id="studioNav"></nav>
+          <a class="btn ghost full" href="/trends" data-trend-marketplace-link hidden style="display:none">Мастерская трендов</a>
+
+          <div class="soft-panel sidebar-settings-card sidebar-balance-only-card">
+            <div class="balance-block account-summary-block">
+              <div class="account-summary-row">
+                <small>Баланс</small>
+                <strong id="balanceValue">—</strong>
+                <span id="balanceHint">вход через Telegram или по почте</span>
+              </div>
+              <div class="account-summary-divider"></div>
+              <div class="account-summary-row account-summary-row-subscription">
+                <small>Тариф</small>
+                <strong id="subscriptionPlanValue">—</strong>
+                <span id="subscriptionStatusHint">войдите, чтобы видеть тариф</span>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        <main class="stage">
+          <section class="workspace-shell panel">
+            <div class="workspace-topline">
+              <div class="workspace-meta">
+                <span class="meta-pill" id="metaStudio">Studio</span>
+                <span class="meta-pill" id="metaProvider">Provider</span>
+                <span class="meta-pill" id="metaModel">Model</span>
+              </div>
+              <div class="workspace-meta-right">
+                <span class="meta-pill subtle" id="metaMode">Mode</span>
+<button class="site-icon-button theme-toggle workspace-theme-toggle" type="button" data-header-action="toggle-theme" aria-label="Включить светлую тему" title="Включить светлую тему" aria-pressed="false">
+                  <span class="theme-toggle-icon" aria-hidden="true">☀</span>
+                </button>
+              </div>
+            </div>
+
+            <div id="workspaceBody" class="workspace-body"></div>
+          </section>
+        </main>
+
+        <aside class="inspector panel">
+          <div class="inspector-head">
+            <div>
+              <small class="eyebrow">Inspector</small>
+              <h2>Параметры</h2>
+            </div>
+            <button id="resetStudioBtn" class="btn ghost small">Reset</button>
+          </div>
+          <div id="inspectorBody" class="inspector-body"></div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <div id="toastStack" class="toast-stack"></div>
+  <script src="./app.js?v=tbank-20261206"></script>
+  <script src="./trends-nav.js?v=1" defer></script>
+<script src="./premium-header.js?v=21"></script>
+</body>
+</html>

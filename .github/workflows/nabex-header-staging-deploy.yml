@@ -37,13 +37,14 @@ jobs:
       - name: Check out the approved feature branch
         uses: actions/checkout@v4
         with:
-          ref: feature/nabex-analytics
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Validate the header-only payload
         run: |
           set -euo pipefail
-          cd web_workspace_frontend
+          cd staging/premium-header
+          sha256sum --check SHA256SUMS
           test -s index.html
           test -s premium-header.css
           test -s premium-theme.css
@@ -141,7 +142,7 @@ jobs:
           TIMEWEB_STAGING_USER: ${{ secrets.TIMEWEB_STAGING_USER }}
         run: |
           set -euo pipefail
-          expected_sha="$(sha256sum web_workspace_frontend/premium-header.js | awk '{print $1}')"
+          expected_sha="$(sha256sum staging/premium-header/premium-header.js | awk '{print $1}')"
           target="$TIMEWEB_STAGING_USER@$TIMEWEB_STAGING_HOST"
           ssh -i "$HOME/.ssh/id_ed25519" \
             -o IdentitiesOnly=yes \
@@ -172,21 +173,21 @@ jobs:
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            web_workspace_frontend/index.html \
+            staging/premium-header/index.html \
             "$target:/srv/nabex-frontend-manager/staging/.index.html.$GITHUB_RUN_ID.tmp"
           scp -i "$HOME/.ssh/id_ed25519" \
             -o IdentitiesOnly=yes \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            web_workspace_frontend/premium-header.css \
+            staging/premium-header/premium-header.css \
             "$target:/srv/nabex-frontend-manager/staging/.premium-header.css.$GITHUB_RUN_ID.tmp"
           scp -i "$HOME/.ssh/id_ed25519" \
             -o IdentitiesOnly=yes \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            web_workspace_frontend/premium-theme.css \
+            staging/premium-header/premium-theme.css \
             "$target:/srv/nabex-frontend-manager/staging/.premium-theme.css.$GITHUB_RUN_ID.tmp"
 
       - name: Back up and atomically replace staging files
