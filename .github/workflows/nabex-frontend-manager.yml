@@ -17,7 +17,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r nabex_frontend_manager/deploy/requirements.txt
       - run: python -m pip check
-      - run: python -c 'from nabex_frontend_manager.mcp_adapter import build_server'
+      - run: python -c 'from nabex_frontend_manager.mcp_adapter import build_server, build_streamable_http_app'
       - run: bash -n nabex_frontend_manager/deploy/preflight.sh nabex_frontend_manager/deploy/install-local.sh
       - run: bash -n nabex_frontend_manager/deploy/install-local.sh
       - run: |
