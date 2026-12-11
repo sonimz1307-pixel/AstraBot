@@ -18,7 +18,7 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
         self.verifier.keys.get_signing_key_from_jwt.return_value = SimpleNamespace(key=self.key.public_key())
 
     def token(self, changes=None, key=None, typ="at+jwt"):
-        claims = {"iss":"https://auth.example.com","aud":"https://frontend.example.com/mcp",
+        claims = {"iss":"https://auth.example.com/","aud":"https://frontend.example.com/mcp",
                   "sub":"user_test","org_id":"org_test","scope":"frontend:read frontend:write",
                   "iat":int(time.time())-10,"exp":int(time.time())+60}
         claims.update(changes or {})
@@ -29,9 +29,16 @@ class OAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(result)
         self.assertEqual(set(result.scopes), {"frontend:read","frontend:write"})
 
+    async def test_canonical_issuer_matches_workos_metadata(self):
+        self.assertEqual(self.verifier.issuer, "https://auth.example.com/")
+
+    async def test_issuer_without_canonical_trailing_slash_is_rejected(self):
+        self.assertIsNone(await self.verifier.verify_token(
+            self.token({"iss":"https://auth.example.com"})))
+
     async def test_invalid_claims(self):
         for changes in ({"exp":int(time.time())-1}, {"aud":"https://other.example.com"},
-                        {"iss":"https://other.example.com"}, {"org_id":"org_other"},
+                        {"iss":"https://other.example.com/"}, {"org_id":"org_other"},
                         {"sub":"user_other"}, {"scope":"openid"}, {"scope":None},
                         {"iat":int(time.time())+3600}):
             with self.subTest(changes=changes):
