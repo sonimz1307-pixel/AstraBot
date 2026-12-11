@@ -31,7 +31,10 @@ class WorkOSVerifier:
 
     def _verify(self, token):
         header = jwt.get_unverified_header(token)
-        if header.get("alg") != "RS256" or header.get("typ") != "at+jwt":
+        # WorkOS Connect tokens from older environments may omit the optional typ header.
+        # The exact issuer, audience, RS256 signature, organization, subject and scope
+        # checks below still distinguish the resource access token from other JWTs.
+        if header.get("alg") != "RS256" or header.get("typ") not in (None, "at+jwt"):
             return None
         key = self.keys.get_signing_key_from_jwt(token).key
         claims = jwt.decode(token, key, algorithms=["RS256"],
