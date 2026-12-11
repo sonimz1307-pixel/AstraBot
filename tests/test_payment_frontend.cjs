@@ -18,25 +18,29 @@ function extract(name, next) {
 function response(status, data) {
   return { status, ok: status < 300, text: async () => JSON.stringify(data), json: async () => data };
 }
-function setup(fetch) {
-  const state = { storage: new Map([['pending_topup', '10']]), clears: 0, bootClears: 0, saved: [] };
+function setup(fetch, initialStorage = new Map([['pending_topup', '10']])) {
+  const state = { storage: new Map(initialStorage), clears: 0, bootClears: 0, saved: [] };
   const location = { href: 'https://example.invalid/account?auth=login&topup=10&ref=keep#workspace' };
   const context = {
-    Headers, URL, fetch, window: { location }, BOOT_QUERY: new URL(location.href).searchParams,
+    Headers, URL, fetch, crypto: { randomUUID: () => '123e4567-e89b-42d3-a456-426614174000' }, window: { location }, BOOT_QUERY: new URL(location.href).searchParams,
     history: { replaceState(_state, _title, value) { location.href = new URL(value, location.href).href; state.bootClears++; } },
     getApiBaseUrl: () => 'https://api.example.invalid', shouldUseLegacyMigrationAuth: () => false,
     isLegalConsentRequiredError: () => false, requireAuth: () => true,
-    PENDING_TOPUP_KEY: 'pending_topup', PENDING_TOPUP_RETURN_KEY: 'pending_return',
-    safeStorageGet: (key, fallback) => state.storage.get(key) || fallback,
+    PENDING_TOPUP_KEY: 'pending_topup', PENDING_TOPUP_RETURN_KEY: 'pending_return', PENDING_TOPUP_IDEMPOTENCY_KEY: 'astrabot:pendingTopupIdempotency',
+    localStorage: { getItem: key => state.storage.has(key) ? state.storage.get(key) : null, setItem: (key, value) => state.storage.set(key, String(value)), removeItem: key => { state.storage.delete(key); if (key === 'pending_topup') state.clears++; } },
+    safeStorageGet: (key, fallback) => state.storage.has(key) ? state.storage.get(key) : fallback,
     safeStorageRemove: key => { state.storage.delete(key); if (key === 'pending_topup') state.clears++; },
-    safeStorageSet: (...args) => state.saved.push(args), PENDING_YOOKASSA_PAYMENT_KEY: 'pending_payment',
-    runtime: { pendingTopupInFlight: false }, state: { authToken: 'offline', me: { id: 42 } }, toast() {},
+    safeJsonParse: (value, fallback) => { try { return JSON.parse(value); } catch { return fallback; } },
+    safeStorageSet: (key, value) => { state.saved.push([key, value]); state.storage.set(key, String(value)); return true; }, PENDING_YOOKASSA_PAYMENT_KEY: 'pending_payment',
+    LEGACY_PENDING_PAYMENT_KEY: 'legacy_pending_payment', yookassaReconcileInFlight: false,
+    loadBalance: async () => {}, loadBalanceHistory: async () => {}, loadMe: async () => {}, render() {},
+    runtime: { pendingTopupInFlight: false, topupCreationInFlight: false }, state: { authToken: 'offline', me: { id: 42 } }, toast() {},
   };
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(root, 'static/nabex-payments.js'), 'utf8'), context);
   vm.runInContext(extract('apiFetch', 'function readPendingTopupTokens'), context);
   vm.runInContext(source.slice(source.indexOf('function readPendingTopupTokens('), source.indexOf('async function startWorkspaceTopup(')), context);
-  vm.runInContext(extract('startWorkspaceTopup', 'async function reconcilePendingYookassaPayment'), context);
+  vm.runInContext(extract('startWorkspaceTopup', 'async function resumePendingTopup'), context);
   vm.runInContext(extract('resumePendingTopup', 'function pushRun'), context);
   return { context, state };
 }
@@ -135,5 +139,30 @@ async function checkTariffs() {
     assert.deepEqual(newBackend.state.saved, [['pending_payment', 'new-payment']]);
     checks++;
   }
+  let releaseMethods;
+  let requests = 0;
+  const concurrent = setup(async (url) => {
+    requests++;
+    if (url.endsWith('/methods')) {
+      await new Promise(resolve => { releaseMethods = resolve; });
+      return response(200, { ok: true, methods: [{ id: 'tbank' }] });
+    }
+    return response(200, { ok: true, payment_id: 'tb-unit', confirmation_url: 'https://checkout.example.invalid/new' });
+  });
+  const first = concurrent.context.startWorkspaceTopup(10, { redirect: false });
+  assert.equal(await concurrent.context.startWorkspaceTopup(10, { redirect: false }), null);
+  releaseMethods();
+  assert.equal((await first).payment_id, 'tb-unit');
+  assert.equal(requests, 2);
+  checks++;
+
+  const returned = setup(async (url, options) => {
+    assert.ok(url.endsWith('/payment/reconcile/tb-unit'));
+    assert.equal(options.method, 'POST');
+    return response(200, { ok: true, status: 'applied', tokens: 10 });
+  }, new Map([['legacy_pending_payment', 'tb-unit']]));
+  assert.equal(await returned.context.checkPendingYookassaPayment(), true);
+  assert.equal(returned.state.storage.has('legacy_pending_payment'), false);
+  checks++;
   console.log(`Workspace payment integration: ${checks} offline checks passed`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

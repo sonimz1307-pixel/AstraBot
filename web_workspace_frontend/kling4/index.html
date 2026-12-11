@@ -4,16 +4,29 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="robots" content="noindex">
-  <meta name="theme-color" content="#050505">
+  <meta name="theme-color" content="#08090c">
   <title>Kling 4.0 — NABEX</title>
-  <link rel="stylesheet" href="/api/kling4/ui/style.css?v=20261023-ui1">
+  <script>
+    (() => {
+      try {
+        const theme = localStorage.getItem('nabex:interfaceTheme') === 'light' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+      } catch (_) {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/api/kling4/ui/style.css?v=20261210-theme1">
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script defer src="/api/kling4/ui/app.js?v=20261022-v2"></script>
+  <script defer src="/api/kling4/ui/theme-preferences.js?v=20261210-theme1"></script>
 </head>
 <body>
 <main class="studio">
   <header class="topbar">
     <a class="back" href="/#workspace" id="back">← Видеостудия</a>
+    <button class="theme-toggle" type="button" data-theme-toggle aria-label="Включить светлую тему" title="Включить светлую тему" aria-pressed="false">☀</button>
     <span class="balance" id="balance">Баланс…</span>
   </header>
 

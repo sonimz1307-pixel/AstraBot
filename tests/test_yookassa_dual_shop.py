@@ -174,6 +174,52 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(base64.b64decode(auth.split()[1]).decode().startswith(accounts.get_shop(name).shop_id + ':'))
 
 
+    async def test_fetch_refund_uses_originating_shop_and_validates_identity(self):
+        for name in ['legacy', 'new']:
+            shop = accounts.get_shop(name)
+            refund_response = Mock(status_code=200)
+            refund_response.json.return_value = {
+                'id': 'refund-1', 'payment_id': 'payment-1',
+                'status': 'succeeded', 'amount': {'value': '25.00', 'currency': 'RUB'},
+            }
+            payment_response = Mock(status_code=200)
+            payment_response.json.return_value = {
+                'id': 'payment-1', 'test': False, 'paid': True, 'status': 'succeeded',
+                'recipient': {'account_id': shop.shop_id},
+                'amount': {'value': '100.00', 'currency': 'RUB'},
+                'metadata': shop.metadata(),
+            }
+            client = AsyncMock(); client.__aenter__.return_value = client
+            async def get_side_effect(url, **kwargs):
+                return payment_response if "/payments/" in url else refund_response
+            client.get.side_effect = get_side_effect
+            with patch.object(flow.httpx, 'AsyncClient', return_value=client):
+                result = await flow.fetch_yookassa_refund('refund-1', account=name)
+            self.assertEqual(result['id'], 'refund-1')
+            self.assertIn('/refunds/refund-1', client.get.call_args_list[0].args[0])
+            self.assertIn('/payments/payment-1', client.get.call_args_list[1].args[0])
+            auth = client.get.call_args.kwargs['headers']['Authorization']
+            self.assertTrue(base64.b64decode(auth.split()[1]).decode().startswith(shop.shop_id + ':'))
+
+    async def test_fetch_refund_rejects_provider_id_mismatch(self):
+        response = Mock(status_code=200)
+        response.json.return_value = {'id': 'another-refund', 'payment_id': 'payment-1'}
+        client = AsyncMock(); client.__aenter__.return_value = client; client.get.return_value = response
+        with patch.object(flow.httpx, 'AsyncClient', return_value=client):
+            with self.assertRaisesRegex(RuntimeError, 'refund id mismatch'):
+                await flow.fetch_yookassa_refund('refund-1', account='new')
+        client.get.assert_awaited_once()
+
+    async def test_fetch_refund_rejects_missing_origin_payment(self):
+        response = Mock(status_code=200)
+        response.json.return_value = {'id': 'refund-1'}
+        client = AsyncMock(); client.__aenter__.return_value = client; client.get.return_value = response
+        with patch.object(flow.httpx, 'AsyncClient', return_value=client):
+            with self.assertRaisesRegex(RuntimeError, 'no payment_id'):
+                await flow.fetch_yookassa_refund('refund-1', account='new')
+        client.get.assert_awaited_once()
+
+
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.env = patch.dict(os.environ, ENV, clear=True); self.env.start(); self.addCleanup(self.env.stop)
@@ -240,9 +286,16 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fetch.call_args.kwargs['account'], 'new')
 
     async def test_duplicate_and_concurrent_notifications_credit_once(self):
-        await asyncio.gather(*(self.run_payment() for _ in range(8)))
-        result = await self.run_payment()
+        # Simulate webhook, browser return, WebApp and periodic recovery racing
+        # for the same payment across independent entry points.
+        sources = ['webhook', 'browser_return', 'telegram_webapp', 'reconciler'] * 2
+        results = await asyncio.gather(*(
+            self.run_payment(source=source) for source in sources
+        ))
+        result = await self.run_payment(source='browser_return')
         self.assertEqual(sum(self.credits.values()), 10)
+        self.assertEqual(len(self.credits), 1)
+        self.assertEqual(sum(1 for item in results if item.get('newly_applied')), 1)
         self.assertFalse(result['newly_applied'])
 
     async def test_wrong_webhook_account_rejected_before_fetch(self):
@@ -323,6 +376,67 @@ class StoreTests(unittest.TestCase):
                         store.record_yookassa_payment_intent(**dict(values, **{key: bad}))
 
 
+    def test_refund_rpc_is_idempotent_and_does_not_touch_balance(self):
+        fake = Mock()
+        fake.rpc.return_value.execute.return_value = Mock(data={
+            "refund_id": "refund-1", "inserted": True, "status": "succeeded"
+        })
+        with patch.object(store, "supabase", fake):
+            result = store.record_yookassa_refund(
+                refund_id="refund-1", payment_id="payment-1",
+                shop_account="new", shop_id="1485446", status="succeeded",
+                amount="12.50", payment_amount="100.00", currency="RUB",
+            )
+        self.assertTrue(result["inserted"])
+        self.assertEqual(fake.rpc.call_args.args[0], "nabex_upsert_yookassa_refund")
+        self.assertEqual(fake.rpc.call_args.args[1]["p_amount"], "12.50")
+        self.assertEqual(fake.method_calls[0][0], "rpc")
+
+    def test_refund_rpc_rejects_invalid_amount_and_account(self):
+        with patch.object(store, "supabase", Mock()):
+            for changes in ({"amount": "-1.00"}, {"amount": "1.001"}, {"shop_account": "other"}):
+                values = dict(
+                    refund_id="refund-1", payment_id="payment-1", shop_account="legacy",
+                    shop_id="10001", status="succeeded", amount="12.50", payment_amount="100.00", currency="RUB",
+                )
+                values.update(changes)
+                with self.subTest(changes=changes), self.assertRaises(ValueError):
+                    store.record_yookassa_refund(**values)
+
+
+class RefundReconciliationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_verified_refund_is_recorded_without_token_balance_mutation(self):
+        refund = {
+            "id": "refund-1", "payment_id": "payment-1", "status": "succeeded",
+            "amount": {"value": "25.00", "currency": "RUB"},
+            "created_at": "2026-12-05T10:00:00Z",
+        }
+        with patch.dict(os.environ, ENV, clear=True), \
+             patch.object(recovery, "fetch_yookassa_refund", new=AsyncMock(return_value=refund)), \
+             patch.object(recovery, "record_yookassa_refund", return_value={
+                 "refund_id": "refund-1", "inserted": True, "status": "succeeded"
+             }) as record, \
+             patch.object(recovery, "credit_tokens_once") as credit:
+            result = await recovery.reconcile_yookassa_refund("refund-1", expected_account="new")
+        self.assertTrue(result["ok"])
+        self.assertFalse(result["token_balance_changed"])
+        self.assertEqual(result["shop_account"], "new")
+        self.assertEqual(record.call_args.kwargs["shop_id"], "1485446")
+        credit.assert_not_called()
+
+    async def test_refund_reconciliation_rejects_non_rub_or_unknown_status(self):
+        base = {
+            "id": "refund-1", "payment_id": "payment-1", "status": "succeeded",
+            "amount": {"value": "25.00", "currency": "USD"},
+        }
+        with patch.dict(os.environ, ENV, clear=True), \
+             patch.object(recovery, "fetch_yookassa_refund", new=AsyncMock(return_value=base)), \
+             patch.object(recovery, "record_yookassa_refund") as record:
+            with self.assertRaisesRegex(RuntimeError, "currency mismatch"):
+                await recovery.reconcile_yookassa_refund("refund-1", expected_account="new")
+        record.assert_not_called()
+
+
 def extract_functions(names, scope, filename='main.py'):
     tree = ast.parse((ROOT / filename).read_text())
     selected = []
@@ -349,7 +463,7 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
         class HTTPException(Exception):
             def __init__(self, status_code, detail): self.status_code = status_code; super().__init__(detail)
         scope = extract_functions({'workspace_topup_create', 'workspace_subscription_create'}, dict(
-            WorkspaceTopupCreatePayload=object, WorkspaceSubscriptionCreatePayload=object, Dict=Dict, Any=Any,
+            WorkspaceTopupCreatePayload=object, WorkspaceSubscriptionCreatePayload=object, Dict=Dict, Any=Any, re=__import__('re'), uuid4=lambda: '123e4567-e89b-42d3-a456-426614174000',
             Depends=lambda f: None, get_current_workspace_user=lambda: None, HTTPException=HTTPException,
             ensure_workspace_account_from_claims=lambda user: {'id': 42, 'email': 'test@example.invalid'},
             _workspace_find_topup_pack=lambda tokens: {'tokens': 10, 'rub': 100},
@@ -399,9 +513,11 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
         class Response:
             def __init__(self, status_code, content): self.status_code = status_code
         reconcile = AsyncMock(return_value={'status': 'pending'})
+        reconcile_refund = AsyncMock(return_value={'ok': True})
         scope = extract_functions({'yookassa_webhook'}, dict(Request=object, os=os, hmac=hmac, Response=Response,
             YOOKASSA_WEBHOOK_REQUIRE_SECRET=True, YOOKASSA_WEBHOOK_SECRET='old-token', ADMIN_IDS=set(),
-            reconcile_yookassa_payment=reconcile, _yookassa_post_apply_side_effects=AsyncMock()))
+            reconcile_yookassa_payment=reconcile, reconcile_yookassa_refund=reconcile_refund,
+            _yookassa_post_apply_side_effects=AsyncMock()))
         req = types.SimpleNamespace(url=types.SimpleNamespace(path='/api/yookassa/new/webhook'), headers={}, query_params={},
             json=AsyncMock(return_value={'event': 'payment.succeeded', 'object': {'id': 'payment-1'}}))
         with patch.dict(os.environ, ENV, clear=True):
@@ -410,7 +526,16 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
             req.json.return_value['event'] = 'payment.canceled'
             await scope['yookassa_webhook'](req); self.assertEqual(reconcile.await_count, 2)
             req.json.return_value['event'] = 'refund.succeeded'
-            await scope['yookassa_webhook'](req); self.assertEqual(reconcile.await_count, 2)
+            # Disabled by default: do not acknowledge and lose provider retries
+            # before the dedicated refund migration has been applied.
+            disabled = await scope['yookassa_webhook'](req)
+            self.assertEqual(disabled.status_code, 503)
+            reconcile_refund.assert_not_called()
+            os.environ['YOOKASSA_REFUNDS_WEBHOOK_ENABLED'] = 'true'
+            enabled = await scope['yookassa_webhook'](req)
+            self.assertTrue(enabled['ok'])
+            reconcile_refund.assert_awaited_once_with('payment-1', expected_account='new')
+            self.assertEqual(reconcile.await_count, 2)
             req.url.path = '/api/yookassa/webhook'
             self.assertEqual((await scope['yookassa_webhook'](req)).status_code, 401)
             req.query_params = {'token': 'old-token'}; req.json.return_value['event'] = 'payment.succeeded'

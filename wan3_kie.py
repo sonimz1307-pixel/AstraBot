@@ -304,10 +304,24 @@ async def _run_task(*, input_payload: Dict[str, Any], on_task_id: Optional[Calla
             body["callBackUrl"] = WAN3_CALLBACK_URL
         timeout = httpx.Timeout(max(60.0, WAN3_TIMEOUT_SECONDS + 120.0), connect=60.0)
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-            created = await _request_json(client, "POST", "/api/v1/jobs/createTask", payload=body)
+            try:
+                created = await _request_json(client, "POST", "/api/v1/jobs/createTask", payload=body)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                # The provider may have accepted the paid task even when the
+                # response was lost. Never classify this as a safe pre-create
+                # failure: preserve the charge and require task reconciliation.
+                raise Wan3TaskPendingError(
+                    f"Wan 3.0 createTask outcome is unknown; do not refund or resubmit: {exc}"
+                ) from exc
         task_id = _extract_task_id(created)
         if not task_id:
-            raise Wan3KieError(f"KIE Wan 3.0 createTask did not return taskId: {created}")
+            # A malformed/partial create response is also ambiguous: KIE may
+            # already have started work, but we have no taskId to resume yet.
+            raise Wan3TaskPendingError(
+                f"Wan 3.0 createTask response did not confirm taskId: {created}"
+            )
         await _notify_task_id(on_task_id, task_id)
     return await wait_wan3_task(task_id)
 

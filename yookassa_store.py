@@ -368,3 +368,61 @@ def credit_tokens_once(
             if attempt < max_attempts:
                 time.sleep(min(2.0, 0.4 * attempt))
     raise RuntimeError(f"atomic YooKassa credit failed after {max_attempts} attempts: {last_exc}") from last_exc
+
+
+YOOKASSA_REFUND_UPSERT_RPC = "nabex_upsert_yookassa_refund"
+
+
+def record_yookassa_refund(
+    *, refund_id: str, payment_id: str, shop_account: str, shop_id: str,
+    status: str, amount: str, payment_amount: str, currency: str,
+    provider_created_at: Optional[str] = None,
+    provider_updated_at: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Persist a provider-verified monetary refund via the idempotent SQL RPC.
+
+    The database migration must be applied before enabling callers in the live webhook.
+    This function never changes customer token balances.
+    """
+    sb = _require_client()
+    rid = str(refund_id or "").strip()
+    pid = str(payment_id or "").strip()
+    account = str(shop_account or "").strip().lower()
+    sid = str(shop_id or "").strip()
+    state = str(status or "").strip().lower()
+    money = str(amount or "").strip()
+    curr = str(currency or "").strip().upper()
+    if not rid or not pid or not sid or account not in {"legacy", "new"}:
+        raise ValueError("invalid YooKassa refund identity")
+    if state not in {"pending", "succeeded", "canceled"} or not curr or len(curr) != 3:
+        raise ValueError("invalid YooKassa refund status or currency")
+    try:
+        from decimal import Decimal, InvalidOperation
+        value = Decimal(money)
+    except (InvalidOperation, ValueError):
+        raise ValueError("invalid YooKassa refund amount")
+    if not value.is_finite() or value <= 0 or value.as_tuple().exponent < -2:
+        raise ValueError("invalid YooKassa refund amount")
+    try:
+        original_value = Decimal(str(payment_amount or "").strip())
+    except (InvalidOperation, ValueError):
+        raise ValueError("invalid YooKassa original payment amount") from None
+    if (not original_value.is_finite() or original_value <= 0
+            or original_value.as_tuple().exponent < -2 or value > original_value):
+        raise ValueError("invalid YooKassa original payment amount")
+    response = sb.rpc(YOOKASSA_REFUND_UPSERT_RPC, {
+        "p_refund_id": rid,
+        "p_payment_id": pid,
+        "p_shop_account": account,
+        "p_shop_id": sid,
+        "p_status": state,
+        "p_amount": format(value, ".2f"),
+        "p_payment_amount": format(original_value, ".2f"),
+        "p_currency": curr,
+        "p_provider_created_at": provider_created_at,
+        "p_provider_updated_at": provider_updated_at,
+    }).execute()
+    payload = _rpc_payload(response)
+    if not payload or str(payload.get("refund_id") or "") != rid:
+        raise RuntimeError(f"{YOOKASSA_REFUND_UPSERT_RPC} returned invalid response")
+    return payload

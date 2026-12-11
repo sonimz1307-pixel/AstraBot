@@ -19,7 +19,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote, urlparse
-from uuid import NAMESPACE_URL, uuid4, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import httpx
 
@@ -96,6 +96,7 @@ from app.services.legal_consent_service import (
     revoke_personal_data_consent,
 )
 from billing_db import add_tokens, ensure_user_row, get_balance, get_balance_history, ledger_ref_exists
+from queue_redis import get_redis
 from seedance25_billing import refund_seedance25_once
 from wan3_billing import (
     Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending, refund_wan3_once,
@@ -365,6 +366,8 @@ from veo_flow import VeoFlowError, run_veo_image_to_video, run_veo_text_to_video
 from veo_billing import calc_veo_charge
 from veo31_fast_relax_kie import (
     Veo31FastRelaxError,
+    Veo31FastRelaxPendingError,
+    Veo31FastRelaxTaskFailedError,
     normalize_veo31_fast_relax_aspect_ratio,
     normalize_veo31_fast_relax_duration,
     normalize_veo31_fast_relax_resolution,
@@ -375,6 +378,8 @@ from grok_video_replicate import (
     GROK15_MODEL,
     GROK_LEGACY_MODEL,
     GrokVideoError,
+    GrokTaskPendingError,
+    GrokTaskFailedError,
     grok15_tokens_for_duration,
     grok_tokens_for_duration,
     is_grok15_model,
@@ -462,11 +467,13 @@ from kling3_turbo_kie import (
 )
 from songwriter_prompt import SONGWRITER_SYSTEM_PROMPT
 from queue_redis import enqueue_job, enqueue_job_delayed, enqueue_reliable_job
+from gpt_image_26_queue import enqueue_image26_job, Image26EnqueueUnknown
 from chat_job_store import create_chat_job_status, get_chat_job_status, set_chat_job_status
 from nano_banana import run_nano_banana
 from nano_banana_pro import handle_nano_banana_pro
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new, normalize_nano_banana_pro_new_aspect_ratio, normalize_nano_banana_pro_new_resolution
 from nano_banana_2_lite_kie import handle_nano_banana_2_lite, normalize_nano_banana_2_lite_aspect_ratio
+from app.services.openai_gpt_image_26 import normalize_model as normalize_gpt_image_26_model
 from gpt_image_2_kie import (
     KIE_GPT_IMAGE_2_MAX_INPUT_MB,
     gpt_image_2_kie_cost,
@@ -487,6 +494,7 @@ from app.services import tbank_payments
 from app.services.checkout_options import checkout_options, log_checkout_configuration, select_checkout_account
 from fastapi.responses import JSONResponse
 from yookassa_recovery import reconcile_yookassa_payment
+from workspace_payment_status import read_workspace_payment_status
 from app.services.partner_program import apply_topup_event
 from app.services.legnext_midjourney import (
     MIDJOURNEY_ALLOWED_ASPECT_RATIOS,
@@ -526,6 +534,7 @@ TOPAZ_IMAGE_CREATE_RETRIES = max(1, int(os.getenv("TOPAZ_IMAGE_CREATE_RETRIES", 
 TOPAZ_IMAGE_RETRY_DELAY_SEC = max(0.25, float(os.getenv("TOPAZ_IMAGE_RETRY_DELAY_SEC", "1.5") or "1.5"))
 
 WORKSPACE_MEDIA_QUEUE_NAME = (os.getenv("WORKSPACE_MEDIA_QUEUE_NAME", "workspace_media") or "workspace_media").strip() or "workspace_media"
+WORKSPACE_MUSIC_QUEUE_NAME = (os.getenv("WORKSPACE_MUSIC_QUEUE_NAME", "workspace_music") or "workspace_music").strip() or "workspace_music"
 WORKSPACE_GROK15_QUEUE_NAME = (os.getenv("WORKSPACE_GROK15_QUEUE_NAME", "workspace_grok15") or "workspace_grok15").strip() or "workspace_grok15"
 KLING3_KIE_QUEUE_NAME = (os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
 WORKSPACE_VEO_RELAX_QUEUE_NAME = (os.getenv("WORKSPACE_VEO_RELAX_QUEUE_NAME", "workspace_veo_relax") or "workspace_veo_relax").strip() or "workspace_veo_relax"
@@ -1601,7 +1610,24 @@ PIAPI_POLL_TIMEOUT_SEC = int(os.getenv("PIAPI_POLL_TIMEOUT_SEC", "300"))
 WORKSPACE_MUSIC_COST_TOKENS = max(0, int(os.getenv("WORKSPACE_MUSIC_COST_TOKENS", "2") or "2"))
 WORKSPACE_UDIO_COST_TOKENS = max(0, int(os.getenv("WORKSPACE_UDIO_COST_TOKENS", "0") or "0"))
 WORKSPACE_MUSIC_UPLOAD_SIGNED_TTL_SEC = max(3600, int(os.getenv("WORKSPACE_MUSIC_UPLOAD_SIGNED_TTL_SEC", "86400") or "86400"))
-_MUSIC_ALLOWED_SUNO_MODELS = {"V4", "V4_5", "V4_5PLUS", "V4_5ALL", "V5"}
+class WorkspaceMusicSubmissionUnknownError(RuntimeError):
+    """Provider may have accepted createTask but did not return a usable taskId."""
+
+
+class WorkspaceMusicTaskPendingError(RuntimeError):
+    """A known provider task is still recoverable; never create a replacement task."""
+
+    def __init__(self, message: str, *, task_id: str, backend: str):
+        super().__init__(message)
+        self.task_id = str(task_id or "")
+        self.backend = str(backend or "")
+
+
+class WorkspaceMusicTerminalFailureError(RuntimeError):
+    """Provider explicitly reported a terminal failure for a known task."""
+
+
+_MUSIC_ALLOWED_SUNO_MODELS = {"V4", "V4_5", "V4_5PLUS", "V4_5ALL", "V5", "V6", "V6_WILD", "V6_MINI"}
 _MUSIC_ALLOWED_PERSONA_MODELS = {"style_persona", "voice_persona"}
 
 
@@ -2835,7 +2861,7 @@ async def _run_workspace_video_job(
     resume_task_id: str = "",
     provider_task_id_callback: Optional[Any] = None,
 ) -> bool:
-    if provider in {"seedance25", "wan3"} and supabase is not None:
+    if provider in {"seedance25", "wan3", "grok", "veo"} and supabase is not None:
         row = {}
         try:
             existing = (
@@ -2860,7 +2886,7 @@ async def _run_workspace_video_job(
             return True
         if not str(resume_task_id or "").strip():
             resume_task_id = str(row.get("task_id") or "").strip()
-    seedance25_task_id = str(resume_task_id or "").strip() if provider in {"seedance25", "wan3"} else ""
+    seedance25_task_id = str(resume_task_id or "").strip() if provider in {"seedance25", "wan3", "grok", "veo"} else ""
     try:
         provider_mode = normalize_grok_provider_mode(provider_mode or "normal")
         provider_video_url: Optional[str] = None
@@ -3011,6 +3037,8 @@ async def _run_workspace_video_job(
                     aspect_ratio=aspect_ratio,
                     image_bytes=start_frame if mode == "image_to_video" else None,
                     last_frame_bytes=last_frame if mode == "image_to_video" else None,
+                    on_task_id=_persist_seedance_kie_task_id,
+                    resume_task_id=resume_task_id,
                 )
             elif mode == "text_to_video":
                 provider_video_url = await run_veo_text_to_video(
@@ -3055,6 +3083,8 @@ async def _run_workspace_video_job(
                     duration=duration,
                     resolution=resolution,
                     aspect_ratio=aspect_ratio,
+                    on_task_id=_persist_seedance_kie_task_id,
+                    resume_task_id=resume_task_id,
                 )
             elif mode == "image_to_video":
                 if not (start_frame_url or start_frame):
@@ -3068,6 +3098,8 @@ async def _run_workspace_video_job(
                     resolution=resolution,
                     aspect_ratio=aspect_ratio,
                     provider_mode=provider_mode,
+                    on_task_id=_persist_seedance_kie_task_id,
+                    resume_task_id=resume_task_id,
                 )
             else:
                 provider_video_url = await run_grok_text_to_video(
@@ -3076,6 +3108,8 @@ async def _run_workspace_video_job(
                     resolution=resolution,
                     aspect_ratio=aspect_ratio,
                     provider_mode=provider_mode,
+                    on_task_id=_persist_seedance_kie_task_id,
+                    resume_task_id=resume_task_id,
                 )
 
         elif provider == "google":
@@ -3507,8 +3541,61 @@ async def _run_workspace_video_job(
             except Exception:
                 pass
         return False
+    except (GrokTaskPendingError, Veo31FastRelaxPendingError) as e:
+        # A KIE task may already exist. Keep the original charge and persist its
+        # recovery handle; never convert an uncertain provider outcome to a refund.
+        try:
+            patch = {
+                "status": "processing",
+                "error_code": "provider_pending",
+                "error_message": str(e)[:1000],
+            }
+            if seedance25_task_id:
+                patch["task_id"] = seedance25_task_id
+            _update_workspace_generation(generation_id, patch)
+        except Exception:
+            pass
+        raise
+    except (GrokTaskFailedError, Veo31FastRelaxTaskFailedError) as e:
+        # Provider explicitly confirmed a terminal failure. Refund once against
+        # the original charge reference; if refund persistence fails, keep the
+        # reliable job retryable rather than silently losing the refund.
+        _mark_workspace_generation_failed(generation_id, str(e), error_code="provider_error")
+        if int(charge_tokens or 0) > 0:
+            try:
+                if not str(charge_ref_id or "").strip():
+                    raise RuntimeError("Terminal provider refund requires the original charge_ref_id")
+                await asyncio.to_thread(
+                    refund_seedance25_once,
+                    int(user_id),
+                    int(charge_tokens),
+                    reason=str(refund_reason or "workspace_video_refund"),
+                    ref_id=str(charge_ref_id),
+                    meta={
+                        "origin": "workspace_video",
+                        "generation_id": generation_id,
+                        "stage": "provider_terminal_fail",
+                        "provider": provider,
+                        "error": str(e)[:300],
+                    },
+                )
+            except Exception as refund_exc:
+                try:
+                    _update_workspace_generation(
+                        generation_id,
+                        {
+                            "status": "failed",
+                            "error_code": "refund_pending",
+                            "error_message": f"{str(e)[:650]} | token refund pending: {str(refund_exc)[:250]}",
+                        },
+                    )
+                except Exception:
+                    pass
+                pending_cls = GrokTaskPendingError if provider == "grok" else Veo31FastRelaxPendingError
+                raise pending_cls(f"{provider} terminal failure refund is pending: {refund_exc}") from refund_exc
+        return False
     except (Kling3Error, KlingFlowError, VeoFlowError, Veo31FastRelaxError, GrokVideoError, PixVerseC1Error, SwitchXError, ValueError, RuntimeError, TimeoutError) as e:
-        if provider in {"seedance25", "wan3"} and (seedance25_task_id or str(provider_video_url or "").strip()):
+        if provider in {"seedance25", "wan3", "grok", "veo"} and (seedance25_task_id or str(provider_video_url or "").strip()):
             # Unknown/local error after createTask or after provider success. KIE may
             # already have charged us; preserve processing state and retry/resume.
             try:
@@ -3520,8 +3607,13 @@ async def _run_workspace_video_job(
                 _update_workspace_generation(generation_id, patch)
             except Exception:
                 pass
-            pending_cls = Wan3TaskPendingError if provider == "wan3" else Seedance25TaskPendingError
-            raise pending_cls(f"{'Wan 3.0' if provider == 'wan3' else 'Seedance 2.5'} task/result needs retry without refund: {e}") from e
+            pending_cls = (
+                Wan3TaskPendingError if provider == "wan3" else
+                GrokTaskPendingError if provider == "grok" else
+                Veo31FastRelaxPendingError if provider == "veo" else
+                Seedance25TaskPendingError
+            )
+            raise pending_cls(f"{provider} task/result needs retry without refund: {e}") from e
         _mark_workspace_generation_failed(generation_id, str(e), error_code="provider_error")
         if int(charge_tokens or 0) > 0:
             if provider == "wan3":
@@ -3549,7 +3641,7 @@ async def _run_workspace_video_job(
                     pass
         return False
     except Exception as e:
-        if provider in {"seedance25", "wan3"} and (seedance25_task_id or str(provider_video_url or "").strip()):
+        if provider in {"seedance25", "wan3", "grok", "veo"} and (seedance25_task_id or str(provider_video_url or "").strip()):
             try:
                 patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
                 if seedance25_task_id:
@@ -3559,8 +3651,13 @@ async def _run_workspace_video_job(
                 _update_workspace_generation(generation_id, patch)
             except Exception:
                 pass
-            pending_cls = Wan3TaskPendingError if provider == "wan3" else Seedance25TaskPendingError
-            raise pending_cls(f"{'Wan 3.0' if provider == 'wan3' else 'Seedance 2.5'} internal post-task error needs retry without refund: {e}") from e
+            pending_cls = (
+                Wan3TaskPendingError if provider == "wan3" else
+                GrokTaskPendingError if provider == "grok" else
+                Veo31FastRelaxPendingError if provider == "veo" else
+                Seedance25TaskPendingError
+            )
+            raise pending_cls(f"{provider} internal post-task error needs retry without refund: {e}") from e
         _mark_workspace_generation_failed(generation_id, f"Internal run error: {e}", error_code="internal_error")
         if int(charge_tokens or 0) > 0:
             if provider == "wan3":
@@ -4389,6 +4486,8 @@ def _workspace_image_cost(provider: str, mode: str, preset_slug: str = "", resol
         return 0
     if provider_key == "text_to_image":
         return 0
+    if provider_key == "gpt_image_26":
+        return max(1, int(os.getenv("GPT_IMAGE_26_FLARE_TOKENS" if str(model).endswith("flare") else "GPT_IMAGE_26_SUNBURST_TOKENS", "2" if str(model).endswith("flare") else "4")))
     if provider_key == "gpt_image_2":
         return 1
     if provider_key == "gpt_image_2_kie":
@@ -4401,7 +4500,15 @@ def _workspace_image_cost(provider: str, mode: str, preset_slug: str = "", resol
     raise HTTPException(status_code=400, detail=f"Unsupported image provider: {provider_key} / {mode_key}")
 
 
-def _workspace_image_charge_reason(provider: str, mode: str, action_type: str = "generate") -> Optional[str]:
+@router.get("/image/gpt-image-26/tariffs")
+def workspace_image26_tariffs() -> Dict[str, Any]:
+    return {"tokens": {
+        model: _workspace_image_cost("gpt_image_26", "text_to_image", resolution="1K", model=model)
+        for model in ("gpt-image-2.6-flare", "gpt-image-2.6-sunburst")
+    }}
+
+
+def _workspace_image_charge_reason(provider: str, mode: str, action_type: str = "generate", model: Any = None) -> Optional[str]:
     provider_key = str(provider or "").strip().lower()
     mode_key = str(mode or "").strip().lower()
 
@@ -4429,6 +4536,8 @@ def _workspace_image_charge_reason(provider: str, mode: str, action_type: str = 
         return "two_photos"
     if provider_key == "topaz_photo":
         return "workspace_topaz_photo"
+    if provider_key == "gpt_image_26":
+        return "gpt_image_26_" + ("flare" if str(model or "").endswith("flare") else "sunburst")
     if provider_key == "gpt_image_2":
         return "gpt_image_2"
     if provider_key == "gpt_image_2_kie":
@@ -4900,6 +5009,89 @@ async def workspace_logout(response: Response) -> Dict[str, Any]:
     return {"ok": True}
 
 
+
+WORKSPACE_PROFILE_PREFERENCES_KEY_PREFIX = "nabex:profile-preferences:v1"
+
+
+def _workspace_profile_preferences_key(account_id: int) -> str:
+    uid = int(account_id or 0)
+    if uid <= 0:
+        raise HTTPException(status_code=401, detail="Auth required")
+    return f"{WORKSPACE_PROFILE_PREFERENCES_KEY_PREFIX}:{uid}"
+
+
+def _normalize_workspace_profile_preferences(payload: Dict[str, Any]) -> Dict[str, Any]:
+    raw = payload if isinstance(payload, dict) else {}
+    start_page = str(raw.get("start_page") or "showcase").strip().lower()
+    density = str(raw.get("density") or "comfortable").strip().lower()
+    language = str(raw.get("language") or "ru").strip().lower()
+    theme = str(raw.get("theme") or "dark").strip().lower()
+    if start_page not in {"showcase", "workspace"}:
+        raise HTTPException(status_code=422, detail="start_page must be showcase or workspace")
+    if density not in {"comfortable", "compact"}:
+        raise HTTPException(status_code=422, detail="density must be comfortable or compact")
+    if language not in {"ru", "en"}:
+        raise HTTPException(status_code=422, detail="language must be ru or en")
+    if theme not in {"dark", "light"}:
+        raise HTTPException(status_code=422, detail="theme must be dark or light")
+    return {
+        "start_page": start_page,
+        "density": density,
+        "language": language,
+        "theme": theme,
+        "notify_generation": raw.get("notify_generation", True) is True,
+        "product_updates": raw.get("product_updates") is True,
+    }
+
+
+@router.get("/profile/preferences")
+async def workspace_profile_preferences_get(
+    user: Dict[str, Any] = Depends(get_current_workspace_user),
+) -> Dict[str, Any]:
+    account_id = int(user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
+    key = _workspace_profile_preferences_key(account_id)
+    defaults = {
+        "start_page": "showcase",
+        "density": "comfortable",
+        "language": "ru",
+        "theme": "dark",
+        "notify_generation": True,
+        "product_updates": False,
+    }
+    try:
+        redis_client = await get_redis()
+        raw = await redis_client.get(key)
+        if not raw:
+            return {"ok": True, "preferences": defaults}
+        try:
+            stored = json.loads(raw)
+        except (TypeError, ValueError):
+            stored = {}
+        return {"ok": True, "preferences": _normalize_workspace_profile_preferences(stored)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Profile preferences storage is temporarily unavailable") from exc
+
+
+@router.put("/profile/preferences")
+async def workspace_profile_preferences_update(
+    payload: Dict[str, Any],
+    user: Dict[str, Any] = Depends(get_current_workspace_user),
+) -> Dict[str, Any]:
+    account_id = int(user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
+    key = _workspace_profile_preferences_key(account_id)
+    preferences = _normalize_workspace_profile_preferences(payload)
+    try:
+        redis_client = await get_redis()
+        await redis_client.set(key, json.dumps(preferences, ensure_ascii=False, separators=(",", ":")))
+        return {"ok": True, "preferences": preferences}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Profile preferences storage is temporarily unavailable") from exc
+
+
 @router.get("/me")
 async def workspace_me(response: Response, user: Dict[str, Any] = Depends(get_authenticated_workspace_user)) -> Dict[str, Any]:
     # /me — recovery endpoint. Он обязан вернуть личность даже когда текущая
@@ -5045,6 +5237,33 @@ async def workspace_yookassa_payment_status(
     payment_id: str,
     user: Dict[str, Any] = Depends(get_current_workspace_user),
 ) -> Dict[str, Any]:
+    """Read-only payment status. Never reconciles or writes financial state."""
+    account = ensure_workspace_account_from_claims(user)
+    uid = int(account.get("id") or user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
+    if uid <= 0:
+        raise HTTPException(status_code=400, detail="Не удалось определить пользователя.")
+    try:
+        if str(payment_id).strip().startswith("tb-"):
+            result = await tbank_payments.read_buyer_status(payment_id, uid)
+        else:
+            result = await read_workspace_payment_status(payment_id, expected_user_id=uid)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Платёж принадлежит другому аккаунту.")
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Платёж не найден.")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Не удалось прочитать статус оплаты: {exc}")
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/payment/reconcile/{payment_id}")
+async def workspace_yookassa_payment_reconcile(
+    payment_id: str,
+    user: Dict[str, Any] = Depends(get_current_workspace_user),
+) -> Dict[str, Any]:
+    """Explicit authenticated recovery path; reconciliation may apply financial writes."""
     account = ensure_workspace_account_from_claims(user)
     uid = int(account.get("id") or user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
     if uid <= 0:
@@ -5056,7 +5275,7 @@ async def workspace_yookassa_payment_status(
         if pid.startswith("tb-"):
             result = await tbank_payments.buyer_status(pid, uid)
         else:
-            result = await reconcile_yookassa_payment(pid, expected_user_id=uid, source="workspace_client_status")
+            result = await reconcile_yookassa_payment(pid, expected_user_id=uid, source="workspace_explicit_reconcile")
     except PermissionError:
         raise HTTPException(status_code=403, detail="Платёж принадлежит другому аккаунту.")
     except Exception as exc:
@@ -5074,7 +5293,7 @@ async def workspace_yookassa_payment_status(
                 purchased_tokens=int(result.get("tokens") or 0),
                 payment_provider="yookassa",
                 meta={
-                    "event": "workspace_client_status",
+                    "event": "workspace_explicit_reconcile",
                     "status": "succeeded",
                     "payment_type": str(result.get("payment_type") or "topup"),
                 },
@@ -5084,7 +5303,6 @@ async def workspace_yookassa_payment_status(
                 print(f"[yookassa] workspace partner reconcile failed payment_id={pid}: {exc}", flush=True)
             except Exception:
                 pass
-
     try:
         result["balance_tokens"] = int((await asyncio.to_thread(get_balance, uid)) or result.get("balance_tokens") or 0)
     except Exception:
@@ -7126,6 +7344,10 @@ async def workspace_switchx_reference_run(
     form = await request.form()
     ref_prompt = str(form.get("ref_prompt") or form.get("prompt") or "").strip()
     safety_level = str(form.get("safety_level") or "high").strip().lower() or "high"
+    quality = str(form.get("quality") or "auto").strip().lower()
+    complexity = str(form.get("complexity") or "high").strip().lower()
+    background = str(form.get("background") or "opaque").strip().lower()
+    output_format = str(form.get("output_format") or "png").strip().lower()
     source_video_upload_id = str(form.get("source_video_upload_id") or "").strip()
     source_video_file = form.get("source_video")
     if not ref_prompt:
@@ -7158,7 +7380,7 @@ async def workspace_switchx_reference_run(
     if cost > 0 and balance < cost:
         raise HTTPException(status_code=402, detail=f"Недостаточно токенов. Нужно: {cost} ток.")
 
-    ref_id = uuid4().hex if cost > 0 else ""
+    ref_id = str(uuid4()) if cost > 0 else ""
     if cost > 0:
         try:
             add_tokens(uid, -cost, reason="nano_banana_pro", ref_id=ref_id, meta={"origin": "workspace_switchx_ref", "source_video_upload_id": source_video_upload_id})
@@ -7651,10 +7873,26 @@ async def _workspace_piapi_create_task(payload: Dict[str, Any]) -> Dict[str, Any
         raise RuntimeError("PIAPI_API_KEY is empty")
     url = f"{PIAPI_BASE_URL}/api/v1/task"
     headers = {"X-API-Key": PIAPI_API_KEY, "Content-Type": "application/json"}
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        response = await client.post(url, headers=headers, json=payload)
-    response.raise_for_status()
-    return response.json()
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(url, headers=headers, json=payload)
+    except httpx.TransportError as exc:
+        raise WorkspaceMusicSubmissionUnknownError("PiAPI createTask transport outcome is unknown") from exc
+    if response.status_code >= 500:
+        raise WorkspaceMusicSubmissionUnknownError(
+            f"PiAPI createTask returned HTTP {response.status_code}; acceptance is unknown"
+        )
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError:
+        raise
+    try:
+        result = response.json()
+    except Exception as exc:
+        raise WorkspaceMusicSubmissionUnknownError("PiAPI createTask response could not be decoded") from exc
+    if not isinstance(result, dict):
+        raise WorkspaceMusicSubmissionUnknownError("PiAPI createTask response had an unexpected shape")
+    return result
 
 
 async def _workspace_piapi_get_task(task_id: str) -> Dict[str, Any]:
@@ -7942,10 +8180,21 @@ async def _workspace_sunoapi_get(path: str, params: Optional[Dict[str, Any]] = N
 async def _workspace_sunoapi_create_task(path: str, payload: Dict[str, Any]) -> str:
     payload = dict(payload or {})
     payload["callBackUrl"] = _workspace_suno_callback_url()
-    js = await _workspace_sunoapi_post(path, payload)
+    try:
+        js = await _workspace_sunoapi_post(path, payload)
+    except httpx.TransportError as exc:
+        raise WorkspaceMusicSubmissionUnknownError("SunoAPI createTask transport outcome is unknown") from exc
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise WorkspaceMusicSubmissionUnknownError("SunoAPI createTask response could not be decoded") from exc
+    except httpx.HTTPStatusError as exc:
+        if int(getattr(exc.response, "status_code", 0) or 0) >= 500:
+            raise WorkspaceMusicSubmissionUnknownError(
+                f"SunoAPI createTask returned HTTP {exc.response.status_code}; acceptance is unknown"
+            ) from exc
+        raise
     task_id = str(((js.get("data") or {}).get("taskId")) or "").strip()
     if not task_id:
-        raise RuntimeError(f"SunoAPI did not return taskId: {js}")
+        raise WorkspaceMusicSubmissionUnknownError("SunoAPI createTask response did not contain taskId")
     return task_id
 
 
@@ -8205,30 +8454,58 @@ def _workspace_build_piapi_music_payload(payload: MusicGenerateIn, ai: str, mode
     }
 
 
-async def _run_workspace_music_provider(payload: MusicGenerateIn, ai: str, backend: str) -> Dict[str, Any]:
+async def _run_workspace_music_provider(
+    payload: MusicGenerateIn,
+    ai: str,
+    backend: str,
+    *,
+    resume_task_id: str = "",
+    on_provider_task_id: Optional[Any] = None,
+) -> Dict[str, Any]:
     mode_value = _normalize_music_mode_value(ai, payload.mode)
+    task_id = str(resume_task_id or "").strip()
+
+    async def _persist(task: str) -> None:
+        if on_provider_task_id is None:
+            return
+        maybe = on_provider_task_id(str(task), backend)
+        if hasattr(maybe, "__await__"):
+            await maybe
+
     if backend == "sunoapi":
-        prompt_text = _workspace_music_prompt_text(payload, ai, mode_value) or "A modern catchy song with clear structure and strong hook"
-        task_id = await _workspace_sunoapi_generate_task(
-            prompt=prompt_text,
-            custom_mode=bool(mode_value == "lyrics"),
-            instrumental=bool(payload.instrumental),
-            model=_normalize_suno_model(getattr(payload, "model", "V4_5")),
-            title=str(payload.title or "").strip(),
-            style=str(payload.tags or "").strip(),
-            negative_tags=str(getattr(payload, "negative_tags", "") or "").strip(),
-            vocal_gender=_normalize_vocal_gender(getattr(payload, "vocal_gender", None)),
-            style_weight=getattr(payload, "style_weight", 0.65),
-            weirdness_constraint=getattr(payload, "weirdness_constraint", 0.65),
-            audio_weight=getattr(payload, "audio_weight", 0.65),
-            persona_id=str(getattr(payload, "persona_id", "") or "").strip(),
-            persona_model=str(getattr(payload, "persona_model", "style_persona") or "style_persona").strip(),
-        )
-        done = await _workspace_sunoapi_poll_task(task_id, timeout_sec=SUNOAPI_POLL_TIMEOUT_SEC, sleep_sec=2.0)
+        if not task_id:
+            prompt_text = _workspace_music_prompt_text(payload, ai, mode_value) or "A modern catchy song with clear structure and strong hook"
+            task_id = await _workspace_sunoapi_generate_task(
+                prompt=prompt_text,
+                custom_mode=bool(mode_value == "lyrics"),
+                instrumental=bool(payload.instrumental),
+                model=_normalize_suno_model(getattr(payload, "model", "V4_5")),
+                title=str(payload.title or "").strip(),
+                style=str(payload.tags or "").strip(),
+                negative_tags=str(getattr(payload, "negative_tags", "") or "").strip(),
+                vocal_gender=_normalize_vocal_gender(getattr(payload, "vocal_gender", None)),
+                style_weight=getattr(payload, "style_weight", 0.65),
+                weirdness_constraint=getattr(payload, "weirdness_constraint", 0.65),
+                audio_weight=getattr(payload, "audio_weight", 0.65),
+                persona_id=str(getattr(payload, "persona_id", "") or "").strip(),
+                persona_model=str(getattr(payload, "persona_model", "style_persona") or "style_persona").strip(),
+            )
+            await _persist(task_id)
+        try:
+            done = await _workspace_sunoapi_poll_task(task_id, timeout_sec=SUNOAPI_POLL_TIMEOUT_SEC, sleep_sec=2.0)
+        except Exception as exc:
+            raise WorkspaceMusicTaskPendingError(
+                f"SunoAPI task remains recoverable: {exc}", task_id=task_id, backend=backend
+            ) from exc
         data = done.get("data") or {}
         status = str(data.get("status") or "").upper().strip()
         if status != "SUCCESS":
-            raise RuntimeError(f"SunoAPI status: {status}")
+            if status in {"FAILED", "ERROR", "CREATE_TASK_FAILED", "GENERATE_LYRICS_FAILED",
+                          "CALLBACK_EXCEPTION", "SENSITIVE_WORD_ERROR"}:
+                raise WorkspaceMusicTerminalFailureError(f"SunoAPI terminal status: {status}")
+            raise WorkspaceMusicTaskPendingError(
+                f"SunoAPI task is not terminal: {status or 'unknown'}", task_id=task_id, backend=backend
+            )
         tracks_raw = _workspace_sunoapi_extract_tracks(done)
         tracks = []
         for idx, item in enumerate(tracks_raw[:2], start=1):
@@ -8242,20 +8519,34 @@ async def _run_workspace_music_provider(payload: MusicGenerateIn, ai: str, backe
                 "payload_json": item,
             })
         if not tracks:
-            raise RuntimeError("SunoAPI completed but returned no tracks")
+            raise WorkspaceMusicTaskPendingError(
+                "SunoAPI completed but track metadata is not available yet", task_id=task_id, backend=backend
+            )
         return {"provider_task_id": task_id, "tracks": tracks}
 
-    task_payload = _workspace_build_piapi_music_payload(payload, ai, mode_value)
-    created = await _workspace_piapi_create_task(task_payload)
-    task_id = str(((created.get("data") or {}).get("task_id")) or "").strip()
+    task_id = task_id or ""
     if not task_id:
-        raise RuntimeError(f"PiAPI did not return task_id: {created}")
-    done = await _workspace_piapi_poll_task(task_id, timeout_sec=PIAPI_POLL_TIMEOUT_SEC, sleep_sec=2.0)
+        task_payload = _workspace_build_piapi_music_payload(payload, ai, mode_value)
+        created = await _workspace_piapi_create_task(task_payload)
+        task_id = str(((created.get("data") or {}).get("task_id")) or "").strip()
+        if not task_id:
+            raise WorkspaceMusicSubmissionUnknownError("PiAPI createTask response did not contain task_id")
+        await _persist(task_id)
+    try:
+        done = await _workspace_piapi_poll_task(task_id, timeout_sec=PIAPI_POLL_TIMEOUT_SEC, sleep_sec=2.0)
+    except Exception as exc:
+        raise WorkspaceMusicTaskPendingError(
+            f"PiAPI task remains recoverable: {exc}", task_id=task_id, backend=backend
+        ) from exc
     data = done.get("data") or {}
     status = str(data.get("status") or "").lower()
     if status != "completed":
-        err = ((data.get("error") or {}).get("message")) or "unknown error"
-        raise RuntimeError(f"PiAPI status: {status}. {err}")
+        if status == "failed":
+            err = ((data.get("error") or {}).get("message")) or "unknown error"
+            raise WorkspaceMusicTerminalFailureError(f"PiAPI terminal status: {status}. {err}")
+        raise WorkspaceMusicTaskPendingError(
+            f"PiAPI task is not terminal: {status or 'unknown'}", task_id=task_id, backend=backend
+        )
     tracks_raw = _workspace_sunoapi_extract_tracks(done)
     tracks = []
     for idx, item in enumerate(tracks_raw[:2], start=1):
@@ -8271,7 +8562,9 @@ async def _run_workspace_music_provider(payload: MusicGenerateIn, ai: str, backe
             "payload_json": item,
         })
     if not tracks:
-        raise RuntimeError("PiAPI completed but returned no tracks")
+        raise WorkspaceMusicTaskPendingError(
+            "PiAPI completed but track metadata is not available yet", task_id=task_id, backend=backend
+        )
     return {"provider_task_id": task_id, "tracks": tracks}
 
 
@@ -8434,19 +8727,73 @@ def _workspace_normalize_suno_task_status(task_json: Dict[str, Any]) -> Dict[str
         "tracks": tracks,
         "raw": data,
     }
-async def _run_workspace_music_job(*, generation_id: str, user_id: int, payload: MusicGenerateIn, charge_tokens: int = 0, charge_ref_id: str = "") -> None:
+async def _run_workspace_music_job(
+    *,
+    generation_id: str,
+    user_id: int,
+    payload: MusicGenerateIn,
+    charge_tokens: int = 0,
+    charge_ref_id: str = "",
+    resume_task_id: str = "",
+    resume_backend: str = "",
+    on_provider_task_id: Optional[Any] = None,
+) -> bool:
     ai = _normalize_music_ai_value(payload.ai)
     backend = _normalize_music_backend_value(ai, payload.backend)
     mode = _normalize_music_mode_value(ai, payload.mode)
     provider_order = [backend] if backend != "auto" else ["piapi", "sunoapi"]
     if ai == "udio":
         provider_order = ["piapi"]
+    resume_task_id = str(resume_task_id or "").strip()
+    resume_backend = str(resume_backend or "").strip().lower()
+    if resume_task_id and resume_backend in {"piapi", "sunoapi"}:
+        provider_order = [resume_backend] + [item for item in provider_order if item != resume_backend]
 
+    active_task_id = resume_task_id
+    active_backend = resume_backend if resume_backend in {"piapi", "sunoapi"} else ""
     last_error: Optional[Exception] = None
+
+    async def _persist_task_id(task_id: str, provider: str) -> None:
+        nonlocal active_task_id, active_backend
+        active_task_id = str(task_id or "").strip()
+        active_backend = str(provider or "").strip().lower()
+        if not active_task_id:
+            raise RuntimeError("Music provider returned an empty task ID")
+        if on_provider_task_id is not None:
+            maybe = on_provider_task_id(active_task_id, active_backend)
+            if hasattr(maybe, "__await__"):
+                await maybe
+        # The table already has these columns; this is an update to the existing
+        # generation row, not a schema change. Redis remains the worker recovery source.
+        try:
+            _update_workspace_music_generation(generation_id, {
+                "status": "processing",
+                "backend": active_backend,
+                "provider_task_id": active_task_id,
+                "error_code": None,
+                "error_message": None,
+            })
+        except Exception as exc:
+            print(f"[workspace_music] provider task row update deferred generation={generation_id}: {exc}", flush=True)
+
     for provider in provider_order:
         try:
-            _update_workspace_music_generation(generation_id, {"status": "processing", "backend": provider, "mode": mode})
-            result = await _run_workspace_music_provider(payload, ai, provider)
+            _update_workspace_music_generation(
+                generation_id,
+                {
+                    "status": "processing",
+                    "backend": provider,
+                    "mode": mode,
+                    "provider_task_id": active_task_id or None,
+                },
+            )
+            result = await _run_workspace_music_provider(
+                payload,
+                ai,
+                provider,
+                resume_task_id=active_task_id if provider == active_backend else "",
+                on_provider_task_id=_persist_task_id,
+            )
             tracks = result.get("tracks") or []
             _replace_workspace_music_tracks(generation_id, tracks)
             _update_workspace_music_generation(generation_id, {
@@ -8459,22 +8806,79 @@ async def _run_workspace_music_job(*, generation_id: str, user_id: int, payload:
                 "error_message": None,
                 "error_code": None,
             })
-            return
-        except Exception as e:
-            last_error = e
+            return True
+        except WorkspaceMusicSubmissionUnknownError as exc:
             _update_workspace_music_generation(generation_id, {
-                "provider_task_id": None,
-                "error_message": str(e)[:4000],
+                "status": "processing",
+                "backend": provider,
+                "error_code": "provider_submission_unknown",
+                "error_message": str(exc)[:4000],
             })
+            raise
+        except WorkspaceMusicTaskPendingError as exc:
+            active_task_id = exc.task_id
+            active_backend = exc.backend
+            _update_workspace_music_generation(generation_id, {
+                "status": "processing",
+                "backend": active_backend,
+                "provider_task_id": active_task_id,
+                "error_code": "provider_task_pending",
+                "error_message": str(exc)[:4000],
+            })
+            raise
+        except WorkspaceMusicTerminalFailureError as exc:
+            last_error = exc
+            active_task_id = ""
+            active_backend = ""
+            if provider != provider_order[-1]:
+                continue
+        except Exception as exc:
+            if active_task_id and active_backend == provider:
+                pending = WorkspaceMusicTaskPendingError(
+                    f"Known {provider} music task requires retry without creating a replacement: {exc}",
+                    task_id=active_task_id,
+                    backend=provider,
+                )
+                _update_workspace_music_generation(generation_id, {
+                    "status": "processing",
+                    "backend": provider,
+                    "provider_task_id": active_task_id,
+                    "error_code": "provider_task_pending",
+                    "error_message": str(pending)[:4000],
+                })
+                raise pending from exc
+            last_error = exc
             if provider != provider_order[-1]:
                 continue
 
-    if charge_tokens > 0:
+    if charge_tokens > 0 and charge_ref_id:
         try:
-            add_tokens(int(user_id), int(charge_tokens), reason="workspace_music_refund", ref_id=charge_ref_id or uuid4().hex, meta={"error": str(last_error)[:300], "origin": "workspace_music"})
-        except TypeError:
-            add_tokens(int(user_id), int(charge_tokens), reason="workspace_music_refund")
+            normalized_ref = str(UUID(str(charge_ref_id)))
+            charge_reason = _workspace_music_charge_reason(ai, backend)
+            original_exists = await asyncio.to_thread(
+                ledger_ref_exists, reason=charge_reason, ref_id=normalized_ref
+            )
+            already_refunded = await asyncio.to_thread(
+                ledger_ref_exists, reason="workspace_music_refund", ref_id=normalized_ref
+            )
+            if original_exists and not already_refunded:
+                await asyncio.to_thread(
+                    add_tokens,
+                    int(user_id),
+                    int(charge_tokens),
+                    reason="workspace_music_refund",
+                    ref_id=normalized_ref,
+                    meta={"error": str(last_error or "Provider terminal failure")[:300], "origin": "workspace_music"},
+                )
+        except Exception as refund_error:
+            _update_workspace_music_generation(generation_id, {
+                "status": "failed",
+                "error_code": "refund_reconciliation_required",
+                "error_message": f"{str(last_error or 'Provider terminal failure')[:2500]}; refund: {str(refund_error)[:1000]}",
+            })
+            return False
     _mark_workspace_music_failed(generation_id, str(last_error or "Unknown music error"), error_code="provider_error")
+    return False
 
 
 @router.get("/tts/voices")
@@ -8827,7 +9231,7 @@ async def workspace_image_run(
     if provider != "topaz_photo" and not prompt:
         raise HTTPException(status_code=400, detail="Missing prompt")
 
-    supported = {"nano_banana", "nano_banana_2_lite", "nano_banana_2", "nano_banana_pro", "nano_banana_pro_new", "seedream", "posters", "photosession", "two_images", "text_to_image", "gpt_image_2", "gpt_image_2_kie", "seedream_5_pro", "topaz_photo", "midjourney"}
+    supported = {"nano_banana", "nano_banana_2_lite", "nano_banana_2", "nano_banana_pro", "nano_banana_pro_new", "seedream", "posters", "photosession", "two_images", "text_to_image", "gpt_image_2", "gpt_image_26", "gpt_image_2_kie", "seedream_5_pro", "topaz_photo", "midjourney"}
     if provider not in supported:
         raise HTTPException(status_code=400, detail=f"Provider {provider} is not supported in /image/run")
 
@@ -8837,9 +9241,9 @@ async def workspace_image_run(
     source_upload = source_uploads_raw[0] if source_uploads_raw else None
     source_image: Optional[bytes] = None
 
-    if provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_2_kie", "seedream_5_pro"}:
-        source_limit = 10 if provider in {"nano_banana_2_lite", "seedream_5_pro"} else (8 if provider == "nano_banana_pro_new" else (16 if provider == "gpt_image_2_kie" else 4))
-        if provider == "gpt_image_2_kie" and len(source_uploads_raw) > source_limit:
+    if provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_26", "gpt_image_2_kie", "seedream_5_pro"}:
+        source_limit = 10 if provider in {"nano_banana_2_lite", "seedream_5_pro"} else (8 if provider == "nano_banana_pro_new" else (16 if provider in {"gpt_image_2_kie", "gpt_image_26"} else 4))
+        if provider in {"gpt_image_2_kie", "gpt_image_26"} and len(source_uploads_raw) > source_limit:
             raise HTTPException(status_code=400, detail=f"Для Gpt Image 2 можно загрузить максимум {source_limit} reference images.")
         if provider == "seedream_5_pro" and len(source_uploads_raw) > source_limit:
             raise HTTPException(status_code=400, detail=f"Для Seedream 5.0 Pro можно загрузить максимум {source_limit} reference images.")
@@ -8848,7 +9252,7 @@ async def workspace_image_run(
             if not raw:
                 continue
             upload_name = getattr(upload, "filename", None)
-            if provider == "gpt_image_2_kie":
+            if provider in {"gpt_image_2_kie", "gpt_image_26"}:
                 try:
                     safe_ext, _safe_mime = validate_gpt_image_2_kie_reference_bytes(
                         raw,
@@ -8907,7 +9311,7 @@ async def workspace_image_run(
         raise HTTPException(status_code=400, detail="Для Photo Edit нужен source image.")
     if provider == "photosession" and not source_image:
         raise HTTPException(status_code=400, detail="Для нейро фотосессии нужен source image.")
-    if provider == "gpt_image_2" and mode == "image_to_image" and not source_image_uploads:
+    if provider in {"gpt_image_2", "gpt_image_26"} and mode == "image_to_image" and not source_image_uploads:
         raise HTTPException(status_code=400, detail="Для GPT Image 2.0 Image→Image нужен хотя бы 1 source/reference image.")
     if provider == "gpt_image_2_kie" and mode == "image_to_image" and not source_image_uploads:
         raise HTTPException(status_code=400, detail="Для Gpt Image 2 Image→Image нужен хотя бы 1 reference image.")
@@ -8940,6 +9344,20 @@ async def workspace_image_run(
         aspect_ratio = "auto"
     if provider == "gpt_image_2_kie":
         resolution, aspect_ratio = _workspace_gpt_image_2_kie_options(resolution, aspect_ratio)
+    if provider == "gpt_image_26":
+        quality = str(form.get("quality") or "medium").strip().lower()
+        background = str(form.get("background") or "auto").strip().lower()
+        output_format = str(form.get("output_format") or "png").strip().lower()
+        complexity = None
+        if quality not in {"low", "medium", "high"} or background not in {"auto", "opaque", "transparent"} or output_format not in {"png", "jpeg", "webp"} or (background == "transparent" and output_format == "jpeg"):
+            raise HTTPException(status_code=400, detail="Invalid GPT Image 2.6 options")
+        if mode not in {"text_to_image", "image_to_image"}:
+            raise HTTPException(status_code=400, detail="Invalid GPT Image 2.6 mode")
+        resolution = "1K"
+        try:
+            model = normalize_gpt_image_26_model(model)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     if provider == "seedream_5_pro":
         resolution, aspect_ratio = _workspace_seedream_5_pro_options(resolution, aspect_ratio)
 
@@ -8993,7 +9411,14 @@ async def workspace_image_run(
         bal = float(get_balance(uid) or 0)
     except Exception:
         bal = 0
-    cost = int(_workspace_image_cost(provider, mode, preset_slug, resolution, speed_mode=mj_speed_mode, action_type="generate", model=model if provider == "midjourney" else None))
+    cost = int(_workspace_image_cost(provider, mode, preset_slug, resolution, speed_mode=mj_speed_mode, action_type="generate", model=model))
+    if provider == "gpt_image_26":
+        try:
+            expected = int(str(form.get("expected_tokens") or ""))
+        except ValueError:
+            raise HTTPException(status_code=409, detail="Обновите тариф GPT Image 2.6 перед запуском")
+        if expected != cost:
+            raise HTTPException(status_code=409, detail="Тариф GPT Image 2.6 изменился. Проверьте новую стоимость.")
     if provider == "seedream" and mode in {"text_to_image", "t2i"} and _workspace_has_seedream_t2i_included(uid):
         cost = 0
     if _workspace_has_nano_banana_basic_included(uid, provider, resolution):
@@ -9006,7 +9431,7 @@ async def workspace_image_run(
         raise HTTPException(status_code=402, detail=f"Недостаточно токенов. Нужно: {cost} ток.")
 
     charged = False
-    reason = _workspace_image_charge_reason(provider, mode, action_type="generate")
+    reason = _workspace_image_charge_reason(provider, mode, action_type="generate", model=model)
     ref_id = uuid4().hex if cost > 0 and reason else ""
     generation_id = _insert_workspace_image_generation(
         {
@@ -9045,16 +9470,16 @@ async def workspace_image_run(
             charged = True
 
         source_image_urls = []
-        if provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_2_kie", "seedream_5_pro"}:
-            source_limit = 10 if provider in {"nano_banana_2_lite", "seedream_5_pro"} else (8 if provider == "nano_banana_pro_new" else (16 if provider == "gpt_image_2_kie" else 4))
+        if provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_26", "gpt_image_2_kie", "seedream_5_pro"}:
+            source_limit = 10 if provider in {"nano_banana_2_lite", "seedream_5_pro"} else (8 if provider == "nano_banana_pro_new" else (16 if provider in {"gpt_image_2_kie", "gpt_image_26"} else 4))
             for index, (_upload_obj, raw_bytes, upload_name) in enumerate(source_image_uploads[:source_limit], start=1):
                 source_image_urls.append(_upload_workspace_input_image(uid, raw_bytes, filename=upload_name, slot=f"workspace_image_source_{index}"))
         source_image_url = source_image_urls[0] if source_image_urls else (_upload_workspace_input_image(uid, source_image, filename=getattr(source_upload, "filename", None), slot="workspace_image_source") if source_image else None)
         base_image_url = _upload_workspace_input_image(uid, base_image, filename=getattr(base_upload, "filename", None), slot="workspace_image_base") if base_image else None
 
-        await enqueue_job(
+        await (enqueue_image26_job if provider == "gpt_image_26" else enqueue_job)(
             {
-                "job_id": uuid4().hex,
+                "job_id": generation_id if provider == "gpt_image_26" else uuid4().hex,
                 "kind": "workspace_image_run",
                 "generation_id": generation_id,
                 "user_id": uid,
@@ -9066,6 +9491,10 @@ async def workspace_image_run(
                 "resolution": resolution,
                 "aspect_ratio": aspect_ratio,
                 "safety_level": safety_level,
+                "quality": quality if provider == "gpt_image_26" else None,
+                "complexity": complexity if provider == "gpt_image_26" else None,
+                "background": background if provider == "gpt_image_26" else None,
+                "output_format": output_format if provider == "gpt_image_26" else None,
                 "poster_style": poster_style,
                 "style_preset": style_preset,
                 "mood_preset": mood_preset,
@@ -9112,6 +9541,9 @@ async def workspace_image_run(
             "status_text": "Изображение поставлено в очередь. Результат появится в рабочей зоне автоматически.",
             "balance_tokens": balance_tokens,
         }
+    except Image26EnqueueUnknown:
+        # Redis may have committed the job. Preserve the charge for reconciliation.
+        return {"ok": True, "generation_id": generation_id, "status": "processing", "status_text": "Проверяется постановка задачи в очередь", "tokens_required": cost}
     except HTTPException:
         if charged:
             try:
@@ -9423,7 +9855,7 @@ async def workspace_music_run(payload: MusicGenerateIn, user: Dict[str, Any] = D
     })
 
     try:
-        await enqueue_job(
+        await enqueue_reliable_job(
             {
                 "job_id": uuid4().hex,
                 "kind": "workspace_music_run",
@@ -9434,12 +9866,15 @@ async def workspace_music_run(payload: MusicGenerateIn, user: Dict[str, Any] = D
                 "charge_ref_id": ref_id,
                 "origin": "workspace",
             },
-            queue_name=WORKSPACE_MEDIA_QUEUE_NAME,
+            queue_name=WORKSPACE_MUSIC_QUEUE_NAME,
         )
     except Exception as e:
         if charged:
             try:
-                add_tokens(uid, int(cost), reason="workspace_music_refund", ref_id=ref_id or uuid4().hex, meta={"origin": "workspace_music", "error": str(e)[:300], "stage": "enqueue"})
+                original_exists = ledger_ref_exists(reason=_workspace_music_charge_reason(ai, backend), ref_id=ref_id)
+                already_refunded = ledger_ref_exists(reason="workspace_music_refund", ref_id=ref_id)
+                if original_exists and not already_refunded:
+                    add_tokens(uid, int(cost), reason="workspace_music_refund", ref_id=ref_id, meta={"origin": "workspace_music", "error": str(e)[:300], "stage": "enqueue"})
             except Exception:
                 pass
         _mark_workspace_music_failed(generation_id, str(e), error_code="queue_error")

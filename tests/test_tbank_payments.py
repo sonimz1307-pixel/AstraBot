@@ -57,6 +57,13 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bank.return_page("https://nabex.ru.bad.test/"), "https://nabex.ru/tariffs.html")
         self.assertFalse(bank.payment_page("https://pay.tbank.ru@other.test/pay"))
 
+    async def test_read_status_checks_owner_and_does_not_reconcile(self):
+        with patch.object(bank, "reconcile", new_callable=AsyncMock) as reconcile:
+            self.assertEqual((await bank.read_buyer_status("tb-" + OID, 42))["status"], "pending")
+            with self.assertRaises(PermissionError):
+                await bank.read_buyer_status("tb-" + OID, 99)
+        reconcile.assert_not_awaited()
+
     def test_checkout_host_returned_by_production_terminal(self):
         for host in ("pay.tbank-online.com", "pay.tbank.ru", "securepayments.tinkoff.ru"):
             self.assertTrue(bank.payment_page(f"https://{host}/session"))

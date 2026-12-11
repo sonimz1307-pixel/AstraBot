@@ -26,11 +26,12 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from ai_chat import openai_chat_answer
 from songwriter_prompt import SONGWRITER_SYSTEM_PROMPT
+from app.services.workspace_auth import get_current_workspace_user
 
 
 router = APIRouter(prefix="/api", tags=["songwriter"])
@@ -68,7 +69,7 @@ def _system_prompt_with_context(p: SongwriterPayload) -> str:
 
 
 @router.post("/songwriter_lyrics")
-async def songwriter_lyrics(payload: SongwriterPayload, request: Request) -> Dict[str, Any]:
+async def songwriter_lyrics(payload: SongwriterPayload, request: Request, user: Dict[str, Any] = Depends(get_current_workspace_user)) -> Dict[str, Any]:
     user_text = (payload.text or "").strip()
     if not user_text:
         raise HTTPException(status_code=400, detail="Missing 'text'")

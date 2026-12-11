@@ -1,0 +1,61 @@
+name: NABEX global premium theme
+on:
+  push:
+    branches:
+      - feature/nabex-analytics
+    paths:
+      - 'web_workspace_frontend/**'
+      - 'app/routers/kling4.py'
+      - 'app/routers/video_editor_v2.py'
+      - 'tests/test_nabex_global_theme.mjs'
+      - 'tests/test_theme_switching.mjs'
+      - 'tests/test_partner_program_frontend.mjs'
+      - '.github/workflows/nabex-global-theme.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Start preview server
+        run: |
+          python -m http.server 4173 --directory web_workspace_frontend > /tmp/nabex-preview.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:4173/ > /dev/null
+      - name: Check JavaScript syntax
+        run: |
+          node --check web_workspace_frontend/app.js
+          node --check web_workspace_frontend/theme-preferences.js
+          node --check web_workspace_frontend/kling4/app.js
+          node --check web_workspace_frontend/video_editor_v2/app.js
+          node --check tests/test_nabex_global_theme.mjs
+          node --check tests/test_theme_switching.mjs
+          node --check tests/test_partner_program_frontend.mjs
+          python -m py_compile app/routers/kling4.py app/routers/video_editor_v2.py
+      - name: Run global theme browser checks
+        run: |
+          mkdir -p test-results
+          node tests/test_nabex_global_theme.mjs
+          node tests/test_theme_switching.mjs
+          node --test tests/test_partner_program_frontend.mjs
+      - name: Upload theme screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nabex-global-theme-preview
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7

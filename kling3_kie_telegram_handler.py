@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import os
 import re
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from uuid import uuid4
 
-from billing_db import add_tokens, ensure_user_row, get_balance
+from billing_db import add_tokens, ensure_user_row, get_balance, ledger_ref_exists
 from kling3_kie_flow import Kling3KieError, normalize_kling3_kie_elements, upload_kling3_kie_input_bytes
 from kling3_kie_pricing import (
     calculate_kling3_kie_price,
@@ -16,7 +17,7 @@ from kling3_kie_pricing import (
     normalize_kling3_kie_mode,
     normalize_kling3_kie_shots,
 )
-from queue_redis import enqueue_job
+from queue_redis import enqueue_reliable_job
 
 
 def _parse_multishot_prompt(text: str) -> List[Dict[str, Any]]:
@@ -143,7 +144,7 @@ async def handle_kling3_kie_wait_prompt(
         )
         return True
 
-    ref_id = f"kling3_kie_{user_id}_{int(time.time() * 1000)}"
+    ref_id = str(uuid4())
     try:
         if start_image_bytes and not start_image_url:
             start_image_url = upload_kling3_kie_input_bytes(
@@ -201,8 +202,34 @@ async def handle_kling3_kie_wait_prompt(
         "refund_reason": "kling3_kie_refund",
         "origin": "telegram",
     }
-    queue_name = str(deps.get("queue_name") or "kling3_kie")
-    await enqueue_job(job, queue_name=queue_name)
+    queue_name = str(deps.get("queue_name") or os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
+    try:
+        await enqueue_reliable_job(job, queue_name=queue_name)
+    except Exception as exc:
+        try:
+            if not ledger_ref_exists(reason="kling3_kie_refund", ref_id=ref_id):
+                add_tokens(
+                    user_id,
+                    int(tokens_required),
+                    reason="kling3_kie_refund",
+                    ref_id=ref_id,
+                    meta={"stage": "queue_enqueue_failed", "error": str(exc)[:300]},
+                )
+        except Exception as refund_exc:
+            await tg_send_message(
+                chat_id,
+                f"⚠️ Kling 3.0 - New не удалось поставить в очередь, возврат требует проверки. "
+                f"Код обращения: {ref_id[-8:]}",
+                reply_markup=_main_menu_for(user_id),
+            )
+            print(f"[kling3_kie] enqueue refund pending ref={ref_id}: {refund_exc}", flush=True)
+            return True
+        await tg_send_message(
+            chat_id,
+            "❌ Не удалось поставить Kling 3.0 - New в очередь. Токены возвращены.",
+            reply_markup=_main_menu_for(user_id),
+        )
+        return True
 
     await tg_send_message(
         chat_id,

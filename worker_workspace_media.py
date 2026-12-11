@@ -8,15 +8,23 @@ from billing_db import supabase as billing_supabase
 from wan3_billing import (
     list_wan3_recovery_charges, mark_wan3_refund_reconciled, refund_wan3_once, wan3_refund_exists,
 )
-from wan3_queue_guard import assert_wan3_queue_isolated
+from wan3_queue_guard import assert_wan3_queue_isolated, wan3_reserved_queues
+from kling3_turbo_kie import Kling3TurboSubmissionUnknownError
 from wan3_reliable import wan3_reliable_enqueue_known, wan3_release_enqueue_marker
 from queue_redis import (
-    ack_reliable_job, delete_reliable_job_state, dequeue_job, dequeue_reliable_job,
+    ack_reliable_job, delete_reliable_job_state, dequeue_job, dequeue_reliable_job, enqueue_reliable_job,
     get_reliable_job_state, promote_due_delayed_jobs, requeue_reliable_job,
     set_reliable_job_state, touch_reliable_job,
 )
 from app.services.workspace_worker_jobs import (
+    Seedance25SubmissionUnknownError,
+    GrokTaskPendingError,
+    Veo31FastRelaxPendingError,
+    process_tg_seedance25_video_job,
+    WorkspaceMusicSubmissionUnknownError,
     process_tg_grok_video_job,
+    process_tg_kling3_kie_video_job,
+    Kling3KieSubmissionUnknownError,
     process_tg_kling3_turbo_video_job,
     process_tg_omni_flash_video_job,
     process_tg_tts_job,
@@ -33,8 +41,12 @@ WORKSPACE_VEO_RELAX_QUEUE_NAME = (os.getenv("WORKSPACE_VEO_RELAX_QUEUE_NAME", "w
 WORKSPACE_GROK15_QUEUE_NAME = (os.getenv("WORKSPACE_GROK15_QUEUE_NAME", "workspace_grok15") or "workspace_grok15").strip() or "workspace_grok15"
 TG_TTS_QUEUE_NAME = (os.getenv("TG_TTS_QUEUE_NAME", "workspace_tg_tts") or "workspace_tg_tts").strip() or "workspace_tg_tts"
 SEEDANCE25_QUEUE_NAME = (os.getenv("SEEDANCE25_QUEUE_NAME", "seedance25") or "seedance25").strip() or "seedance25"
+WORKSPACE_MUSIC_QUEUE_NAME = (os.getenv("WORKSPACE_MUSIC_QUEUE_NAME", "workspace_music") or "workspace_music").strip() or "workspace_music"
 WAN3_QUEUE_NAME = (os.getenv("WAN3_QUEUE_NAME", "wan3") or "wan3").strip() or "wan3"
 KLING3_KIE_QUEUE_NAME = (os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
+KLING3_TURBO_QUEUE_NAME = (os.getenv("KLING3_TURBO_QUEUE_NAME", "kling3_turbo") or "kling3_turbo").strip() or "kling3_turbo"
+GROK_RELIABLE_QUEUE_NAME = (os.getenv("GROK_RELIABLE_QUEUE_NAME", "grok_reliable") or "grok_reliable").strip() or "grok_reliable"
+VEO31_FAST_RELAX_QUEUE_NAME = (os.getenv("VEO31_FAST_RELAX_QUEUE_NAME", "veo31_fast_relax") or "veo31_fast_relax").strip() or "veo31_fast_relax"
 VIDEO_CONCURRENCY = int(os.getenv("WORKSPACE_VIDEO_CONCURRENCY", "3"))
 OMNI_CONCURRENCY = int(os.getenv("WORKSPACE_OMNI_CONCURRENCY", "3"))
 MUSIC_CONCURRENCY = int(os.getenv("WORKSPACE_MUSIC_CONCURRENCY", "2"))
@@ -48,6 +60,24 @@ WAN3_RELIABLE_TOUCH_SEC = max(15, int(os.getenv("WAN3_RELIABLE_TOUCH_SEC", "60")
 WAN3_REFUND_RECONCILE_SEC = max(15, int(os.getenv("WAN3_REFUND_RECONCILE_SEC", "60") or "60"))
 WAN3_ORPHAN_REFUND_GRACE_SEC = max(120, int(os.getenv("WAN3_ORPHAN_REFUND_GRACE_SEC", "900") or "900"))
 WAN3_REFUND_SCAN_BATCH_SIZE = max(25, min(1000, int(os.getenv("WAN3_REFUND_SCAN_BATCH_SIZE", "250") or "250")))
+SEEDANCE25_RELIABLE_STALE_SEC = max(120, int(os.getenv("SEEDANCE25_RELIABLE_STALE_SEC", "300") or "300"))
+SEEDANCE25_RELIABLE_TOUCH_SEC = max(15, int(os.getenv("SEEDANCE25_RELIABLE_TOUCH_SEC", "60") or "60"))
+SEEDANCE25_CONCURRENCY = max(1, int(os.getenv("SEEDANCE25_CONCURRENCY", "2") or "2"))
+KLING3_KIE_RELIABLE_STALE_SEC = max(120, int(os.getenv("KLING3_KIE_RELIABLE_STALE_SEC", "300") or "300"))
+KLING3_KIE_RELIABLE_TOUCH_SEC = max(15, int(os.getenv("KLING3_KIE_RELIABLE_TOUCH_SEC", "60") or "60"))
+KLING3_KIE_CONCURRENCY = max(1, int(os.getenv("KLING3_KIE_CONCURRENCY", "2") or "2"))
+WORKSPACE_MUSIC_RELIABLE_STALE_SEC = max(120, int(os.getenv("WORKSPACE_MUSIC_RELIABLE_STALE_SEC", "300") or "300"))
+WORKSPACE_MUSIC_RELIABLE_TOUCH_SEC = max(15, int(os.getenv("WORKSPACE_MUSIC_RELIABLE_TOUCH_SEC", "60") or "60"))
+WORKSPACE_MUSIC_RELIABLE_CONCURRENCY = max(1, int(os.getenv("WORKSPACE_MUSIC_RELIABLE_CONCURRENCY", "2") or "2"))
+KLING3_TURBO_RELIABLE_STALE_SEC = max(120, int(os.getenv("KLING3_TURBO_RELIABLE_STALE_SEC", "300") or "300"))
+KLING3_TURBO_RELIABLE_TOUCH_SEC = max(15, int(os.getenv("KLING3_TURBO_RELIABLE_TOUCH_SEC", "60") or "60"))
+KLING3_TURBO_RELIABLE_CONCURRENCY = max(1, int(os.getenv("KLING3_TURBO_RELIABLE_CONCURRENCY", "2") or "2"))
+GROK_RELIABLE_CONCURRENCY = max(1, int(os.getenv("GROK_RELIABLE_CONCURRENCY", "2") or "2"))
+GROK_RELIABLE_STALE_SEC = max(120, int(os.getenv("GROK_RELIABLE_STALE_SEC", "300") or "300"))
+GROK_RELIABLE_TOUCH_SEC = max(15, int(os.getenv("GROK_RELIABLE_TOUCH_SEC", "60") or "60"))
+VEO31_FAST_RELAX_RELIABLE_CONCURRENCY = max(1, int(os.getenv("VEO31_FAST_RELAX_RELIABLE_CONCURRENCY", "2") or "2"))
+VEO31_FAST_RELAX_RELIABLE_STALE_SEC = max(120, int(os.getenv("VEO31_FAST_RELAX_RELIABLE_STALE_SEC", "300") or "300"))
+VEO31_FAST_RELAX_RELIABLE_TOUCH_SEC = max(15, int(os.getenv("VEO31_FAST_RELAX_RELIABLE_TOUCH_SEC", "60") or "60"))
 DELAYED_PROMOTE_BATCH_SIZE = max(1, int(os.getenv("WORKSPACE_DELAYED_PROMOTE_BATCH_SIZE", "50") or "50"))
 
 video_sem = asyncio.Semaphore(VIDEO_CONCURRENCY)
@@ -55,6 +85,12 @@ omni_sem = asyncio.Semaphore(OMNI_CONCURRENCY)
 veo_relax_sem = asyncio.Semaphore(VEO_RELAX_CONCURRENCY)
 grok15_sem = asyncio.Semaphore(GROK15_CONCURRENCY)
 wan3_sem = asyncio.Semaphore(WAN3_CONCURRENCY)
+seedance25_sem = asyncio.Semaphore(SEEDANCE25_CONCURRENCY)
+kling3_kie_sem = asyncio.Semaphore(KLING3_KIE_CONCURRENCY)
+workspace_music_reliable_sem = asyncio.Semaphore(WORKSPACE_MUSIC_RELIABLE_CONCURRENCY)
+kling3_turbo_reliable_sem = asyncio.Semaphore(KLING3_TURBO_RELIABLE_CONCURRENCY)
+grok_reliable_sem = asyncio.Semaphore(GROK_RELIABLE_CONCURRENCY)
+veo31_fast_relax_reliable_sem = asyncio.Semaphore(VEO31_FAST_RELAX_RELIABLE_CONCURRENCY)
 music_sem = asyncio.Semaphore(MUSIC_CONCURRENCY)
 tts_sem = asyncio.Semaphore(TTS_CONCURRENCY)
 tg_tts_sem = asyncio.Semaphore(TG_TTS_CONCURRENCY)
@@ -96,24 +132,26 @@ async def _handle(job: Dict[str, Any]) -> None:
             print(f"[workspace_media] completed switchx_ref job={job.get('job_id')}", flush=True)
             return
         if kind == "tg_grok_video_run":
-            await process_tg_grok_video_job(job)
-            print(f"[workspace_media] completed tg_grok job={job.get('job_id')}", flush=True)
-            return
-        if kind == "tg_kling3_turbo_video_run":
-            await process_tg_kling3_turbo_video_job(job)
-            print(f"[workspace_media] completed tg_kling3_turbo job={job.get('job_id')}", flush=True)
+            await enqueue_reliable_job(job, queue_name=GROK_RELIABLE_QUEUE_NAME)
+            print("[workspace_media] migrated legacy Grok job to reliable queue job=" + str(job.get("job_id")), flush=True)
             return
         if kind == "tg_omni_flash_video_run":
             await process_tg_omni_flash_video_job(job)
             print(f"[workspace_media] completed tg_omni_flash job={job.get('job_id')}", flush=True)
             return
         if kind == "tg_veo_relax_video_run":
-            await process_tg_veo_relax_video_job(job)
-            print(f"[workspace_media] completed tg_veo_relax job={job.get('job_id')}", flush=True)
+            await enqueue_reliable_job(job, queue_name=VEO31_FAST_RELAX_QUEUE_NAME)
+            print(f"[workspace_media] migrated legacy Veo job to reliable queue job={job.get('job_id')}", flush=True)
             return
         if kind == "workspace_music_run":
-            await process_workspace_music_job(job)
-            print(f"[workspace_media] completed music job={job.get('job_id')}", flush=True)
+            # Drain legacy list-queue entries into the reliable stream before
+            # processing so they receive the same taskId recovery guarantees.
+            await enqueue_reliable_job(job, queue_name=WORKSPACE_MUSIC_QUEUE_NAME)
+            print(f"[workspace_media] migrated legacy music job to reliable queue job={job.get('job_id')}", flush=True)
+            return
+        if kind == "tg_kling3_turbo_video_run":
+            await enqueue_reliable_job(job, queue_name=KLING3_TURBO_QUEUE_NAME)
+            print(f"[workspace_media] migrated legacy Kling Turbo job to reliable queue job={job.get('job_id')}", flush=True)
             return
         if kind == "tg_tts_run":
             await process_tg_tts_job(job)
@@ -251,7 +289,11 @@ async def _wan3_persist_task_id_reliably(*, job: Dict[str, Any], task_id: str) -
                     job_id=job_id,
                     updates={"task_id": task, "phase": "provider_running"},
                 )
-                redis_ok = True
+                redis_state = await get_reliable_job_state(
+                    queue_name=WAN3_QUEUE_NAME,
+                    job_id=job_id,
+                )
+                redis_ok = str((redis_state or {}).get("task_id") or "").strip() == task
             except Exception as exc:
                 print(
                     f"[workspace_media/wan3] Redis taskId persist retry job={job_id} attempt={attempt}: {exc}",
@@ -400,6 +442,29 @@ async def _wan3_refund_reconciler_loop() -> None:
         await asyncio.sleep(WAN3_REFUND_RECONCILE_SEC)
 
 
+async def _wan3_quarantine_unknown_submission(job: Dict[str, Any]) -> None:
+    """Stop replaying a paid submission whose KIE response/taskId was lost.
+
+    Keep the durable state and enqueue marker for manual reconciliation. The
+    charge remains open; this path must never refund or submit another task.
+    """
+    job_id = str(job.get("job_id") or "").strip()
+    if not job_id:
+        raise RuntimeError("Wan 3.0 manual-review quarantine requires job_id")
+    await set_reliable_job_state(
+        queue_name=WAN3_QUEUE_NAME,
+        job_id=job_id,
+        updates={
+            "terminal": "manual_review",
+            "phase": "manual_review",
+            "manual_review_reason": "provider_submission_outcome_unknown_without_task_id",
+        },
+        ttl_sec=30 * 24 * 3600,
+    )
+    print(f"[workspace_media] wan3 submission outcome unknown; quarantined job={job_id}", flush=True)
+    await ack_reliable_job(queue_name=WAN3_QUEUE_NAME, job=job)
+
+
 async def _wan3_worker_slot(slot: int) -> None:
     consumer = f"workspace_media:wan3:{os.getpid()}:{slot}"
     print(f"[workspace_media] wan3 reliable slot={slot} queue={WAN3_QUEUE_NAME}", flush=True)
@@ -420,11 +485,19 @@ async def _wan3_worker_slot(slot: int) -> None:
             job_id = str(job.get("job_id") or "").strip()
             state = await get_reliable_job_state(queue_name=WAN3_QUEUE_NAME, job_id=job_id) if job_id else {}
             terminal = str((state or {}).get("terminal") or "").strip().lower()
+            if terminal == "manual_review":
+                # Keep the durable state and enqueue marker: this job had an
+                # ambiguous provider submission with no recoverable taskId.
+                # ACK only the stream entry so no worker can submit it again.
+                print(f"[workspace_media] wan3 quarantined for manual review job={job_id}", flush=True)
+                await ack_reliable_job(queue_name=WAN3_QUEUE_NAME, job=job)
+                job = None
+                continue
             if terminal in {"completed", "failed"}:
                 print(f"[workspace_media] wan3 skip terminal replay job={job_id} terminal={terminal}", flush=True)
                 acked = await ack_reliable_job(queue_name=WAN3_QUEUE_NAME, job=job)
+                # Preserve terminal state; release only the enqueue dedupe marker.
                 if acked and job_id:
-                    await delete_reliable_job_state(queue_name=WAN3_QUEUE_NAME, job_id=job_id)
                     try:
                         await wan3_release_enqueue_marker(queue_name=WAN3_QUEUE_NAME, job_id=job_id)
                     except Exception:
@@ -433,6 +506,13 @@ async def _wan3_worker_slot(slot: int) -> None:
                 continue
 
             resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+            phase = str((state or {}).get("phase") or "").strip().lower()
+            if not resume_task_id and phase == "provider_submission_started":
+                # The prior worker may have lost the KIE createTask response.
+                # Without taskId it is unsafe to retry or refund automatically.
+                await _wan3_quarantine_unknown_submission(job)
+                job = None
+                continue
             charge_ref_id = str(job.get("charge_ref_id") or "").strip()
             if not resume_task_id and charge_ref_id:
                 resume_task_id = await asyncio.to_thread(_wan3_load_task_id_from_ledger, charge_ref_id)
@@ -454,6 +534,20 @@ async def _wan3_worker_slot(slot: int) -> None:
 
             async def _persist_task_id(task_id: str) -> None:
                 await _wan3_persist_task_id_reliably(job=job, task_id=task_id)
+
+            if not resume_task_id and job_id:
+                # Persist the submission boundary BEFORE calling KIE. If this
+                # worker dies or loses the createTask response, the next lease
+                # holder quarantines the job instead of issuing another charge.
+                await set_reliable_job_state(
+                    queue_name=WAN3_QUEUE_NAME,
+                    job_id=job_id,
+                    updates={
+                        "phase": "provider_submission_started",
+                        "charge_ref_id": charge_ref_id,
+                    },
+                    ttl_sec=30 * 24 * 3600,
+                )
 
             async def _run_job() -> bool:
                 async with wan3_sem:
@@ -503,10 +597,11 @@ async def _wan3_worker_slot(slot: int) -> None:
                         "terminal": "completed" if ok else "failed",
                         "phase": "completed" if ok else "failed",
                     },
+                    ttl_sec=30 * 24 * 3600,
                 )
             acked = await ack_reliable_job(queue_name=WAN3_QUEUE_NAME, job=job)
+            # Keep terminal reliable state for analytics reconciliation (30-day TTL).
             if acked and job_id:
-                await delete_reliable_job_state(queue_name=WAN3_QUEUE_NAME, job_id=job_id)
                 try:
                     await wan3_release_enqueue_marker(queue_name=WAN3_QUEUE_NAME, job_id=job_id)
                 except Exception:
@@ -532,6 +627,10 @@ async def _wan3_worker_slot(slot: int) -> None:
         except Exception as exc:
             if heartbeat:
                 heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
             if handler_task and not handler_task.done():
                 handler_task.cancel()
             # Leave an ordinary retryable failure unacked. A stale reclaim resumes
@@ -540,13 +639,1268 @@ async def _wan3_worker_slot(slot: int) -> None:
             await asyncio.sleep(2.0)
 
 
+
+async def _seedance25_persist_task_id_reliably(*, job: Dict[str, Any], task_id: str) -> None:
+    """Persist the KIE taskId in Redis before any provider polling begins.
+
+    The Redis reliable stream and state store are the recovery boundary for this
+    worker. This deliberately does not write to Supabase or alter the billing ledger.
+    """
+    task = str(task_id or "").strip()
+    job_id = str(job.get("job_id") or "").strip()
+    if not task or not job_id:
+        raise RuntimeError("Seedance 2.5 taskId persistence requires task_id and job_id")
+    job["resume_task_id"] = task
+    job["provider_task_id"] = task
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            await set_reliable_job_state(
+                queue_name=SEEDANCE25_QUEUE_NAME,
+                job_id=job_id,
+                updates={"task_id": task, "phase": "provider_running"},
+                ttl_sec=30 * 24 * 3600,
+            )
+            stored = await get_reliable_job_state(queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id)
+            if str((stored or {}).get("task_id") or "").strip() == task:
+                return
+        except Exception as exc:
+            if attempt == 1 or attempt % 12 == 0:
+                print(
+                    f"[workspace_media/seedance25] CRITICAL: Redis taskId persistence pending "
+                    f"job={job_id} attempt={attempt}: {exc}",
+                    flush=True,
+                )
+        if attempt == 1 or attempt % 12 == 0:
+            print(
+                f"[workspace_media/seedance25] CRITICAL: taskId not durable yet; retrying "
+                f"job={job_id} attempt={attempt}",
+                flush=True,
+            )
+        await asyncio.sleep(min(5.0, 0.5 * attempt))
+
+
+async def _seedance25_lease_heartbeat(job: Dict[str, Any]) -> None:
+    while True:
+        await asyncio.sleep(float(SEEDANCE25_RELIABLE_TOUCH_SEC))
+        owned = await touch_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
+        if owned is False:
+            raise RuntimeError(f"Seedance 2.5 reliable lease lost for job={job.get('job_id')}")
+
+
+async def _seedance25_worker_slot(slot: int) -> None:
+    consumer = f"workspace_media:seedance25:{os.getpid()}:{slot}"
+    print(f"[workspace_media] seedance25 reliable slot={slot} queue={SEEDANCE25_QUEUE_NAME}", flush=True)
+    while True:
+        job: Optional[Dict[str, Any]] = None
+        heartbeat: Optional[asyncio.Task] = None
+        handler_task: Optional[asyncio.Task] = None
+        try:
+            job = await dequeue_reliable_job(
+                queue_name=SEEDANCE25_QUEUE_NAME, consumer_name=consumer,
+                timeout_sec=10, stale_after_sec=SEEDANCE25_RELIABLE_STALE_SEC,
+            )
+            if not job:
+                continue
+            job_id = str(job.get("job_id") or "").strip()
+            state = await get_reliable_job_state(queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id) if job_id else {}
+            terminal = str((state or {}).get("terminal") or "").strip().lower()
+            if terminal in {"completed", "failed", "review_required"}:
+                await ack_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
+                # Keep the terminal reliable state for analytics reconciliation.
+                job = None
+                continue
+
+            resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+            if resume_task_id:
+                job["resume_task_id"] = resume_task_id
+                job["provider_task_id"] = resume_task_id
+
+            async def _persist_task_id(task_id: str) -> None:
+                await _seedance25_persist_task_id_reliably(job=job, task_id=task_id)
+
+            async def _run_job() -> bool:
+                async with seedance25_sem:
+                    return bool(await process_tg_seedance25_video_job(job, on_provider_task_id=_persist_task_id))
+
+            heartbeat = asyncio.create_task(_seedance25_lease_heartbeat(job))
+            handler_task = asyncio.create_task(_run_job())
+            done, _pending = await asyncio.wait({handler_task, heartbeat}, return_when=asyncio.FIRST_COMPLETED)
+            if heartbeat in done:
+                lease_exc = heartbeat.exception()
+                if lease_exc is not None:
+                    if handler_task and not handler_task.done():
+                        handler_task.cancel()
+                        try:
+                            await handler_task
+                        except asyncio.CancelledError:
+                            pass
+                    print(f"[workspace_media] seedance25 lease lost; stop old handler job={job_id}", flush=True)
+                    job = None
+                    heartbeat = None
+                    handler_task = None
+                    continue
+
+            ok = bool(await handler_task)
+            handler_task = None
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+                heartbeat = None
+            if job_id:
+                await set_reliable_job_state(
+                    queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
+                    updates={"task_id": str(job.get("resume_task_id") or resume_task_id or ""),
+                             "terminal": "completed" if ok else "failed",
+                             "phase": "completed" if ok else "failed"},
+                    ttl_sec=30 * 24 * 3600,
+                )
+            acked = await ack_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
+            # Keep terminal reliable state for analytics reconciliation (30-day TTL).
+            print(f"[workspace_media] seedance25 {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
+            job = None
+        except asyncio.CancelledError:
+            if heartbeat:
+                heartbeat.cancel()
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+            if job:
+                try:
+                    await asyncio.shield(requeue_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job))
+                    print(f"[workspace_media] seedance25 requeued active job on shutdown job={job.get('job_id')}", flush=True)
+                except Exception as requeue_exc:
+                    print(f"[workspace_media] seedance25 FAILED to requeue shutdown job: {requeue_exc}", flush=True)
+            raise
+        except Seedance25SubmissionUnknownError as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+            job_id = str((job or {}).get("job_id") or "").strip()
+            if job_id:
+                # Do not let this slot process another job until the manual-review
+                # marker is durable in Redis. Replaying createTask after an unknown
+                # provider response could create a second paid generation.
+                while True:
+                    try:
+                        await set_reliable_job_state(
+                            queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
+                            updates={
+                                "terminal": "review_required",
+                                "phase": "review_required",
+                                "error_code": "provider_submission_unknown",
+                                "charge_ref_id": str((job or {}).get("charge_ref_id") or ""),
+                                "user_id": int((job or {}).get("user_id") or 0),
+                                "chat_id": int((job or {}).get("chat_id") or 0),
+                            },
+                            ttl_sec=30 * 24 * 3600,
+                        )
+                        await ack_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
+                        break
+                    except Exception as state_exc:
+                        print(
+                            f"[workspace_media/seedance25] review settlement retry job={job_id}: {state_exc}",
+                            flush=True,
+                        )
+                        await asyncio.sleep(5.0)
+            print(f"[workspace_media/seedance25] manual settlement required job={job_id}: {exc}", flush=True)
+            job = None
+        except Exception as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+            print(f"[workspace_media/seedance25] retryable job={job.get('job_id') if job else None}: {exc}", flush=True)
+            await asyncio.sleep(2.0)
+
+
+
+
+
+async def _kling3_kie_persist_task_id(*, job: Dict[str, Any], task_id: str) -> None:
+    task = str(task_id or "").strip()
+    job_id = str(job.get("job_id") or "").strip()
+    if not task or not job_id:
+        raise RuntimeError("Kling 3.0 - New taskId persistence requires task_id and job_id")
+    job["resume_task_id"] = task
+    job["provider_task_id"] = task
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            await set_reliable_job_state(
+                queue_name=KLING3_KIE_QUEUE_NAME,
+                job_id=job_id,
+                updates={"task_id": task, "phase": "provider_running"},
+                ttl_sec=30 * 24 * 3600,
+            )
+            state = await get_reliable_job_state(queue_name=KLING3_KIE_QUEUE_NAME, job_id=job_id)
+            if str((state or {}).get("task_id") or "").strip() == task:
+                return
+        except Exception as exc:
+            if attempt == 1 or attempt % 12 == 0:
+                print(f"[workspace_media/kling3_kie] taskId persistence retry job={job_id}: {exc}", flush=True)
+        await asyncio.sleep(min(5.0, 0.5 * attempt))
+
+
+async def _kling3_kie_lease_heartbeat(job: Dict[str, Any]) -> None:
+    while True:
+        await asyncio.sleep(float(KLING3_KIE_RELIABLE_TOUCH_SEC))
+        owned = await touch_reliable_job(queue_name=KLING3_KIE_QUEUE_NAME, job=job)
+        if owned is False:
+            raise RuntimeError(f"Kling 3.0 - New reliable lease lost for job={job.get('job_id')}")
+
+
+async def _kling3_kie_worker_slot(slot: int) -> None:
+    consumer = f"workspace_media:kling3_kie:{os.getpid()}:{slot}"
+    print(f"[workspace_media] kling3_kie reliable slot={slot} queue={KLING3_KIE_QUEUE_NAME}", flush=True)
+    while True:
+        job: Optional[Dict[str, Any]] = None
+        heartbeat: Optional[asyncio.Task] = None
+        handler_task: Optional[asyncio.Task] = None
+        try:
+            job = await dequeue_reliable_job(
+                queue_name=KLING3_KIE_QUEUE_NAME,
+                consumer_name=consumer,
+                timeout_sec=10,
+                stale_after_sec=KLING3_KIE_RELIABLE_STALE_SEC,
+            )
+            if not job:
+                continue
+            job_id = str(job.get("job_id") or "").strip()
+            state = await get_reliable_job_state(queue_name=KLING3_KIE_QUEUE_NAME, job_id=job_id) if job_id else {}
+            terminal = str((state or {}).get("terminal") or "").strip().lower()
+            if terminal in {"completed", "failed", "review_required"}:
+                await ack_reliable_job(queue_name=KLING3_KIE_QUEUE_NAME, job=job)
+                # Keep the terminal reliable state for analytics reconciliation.
+                job = None
+                continue
+
+            resume_task_id = str(
+                (state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or ""
+            ).strip()
+            if resume_task_id:
+                job["resume_task_id"] = resume_task_id
+                job["provider_task_id"] = resume_task_id
+
+            async def _persist(task_id: str) -> None:
+                await _kling3_kie_persist_task_id(job=job, task_id=task_id)
+
+            async def _run_job() -> bool:
+                async with kling3_kie_sem:
+                    return bool(await process_tg_kling3_kie_video_job(job, on_provider_task_id=_persist))
+
+            heartbeat = asyncio.create_task(_kling3_kie_lease_heartbeat(job))
+            handler_task = asyncio.create_task(_run_job())
+            done, _pending = await asyncio.wait(
+                {handler_task, heartbeat}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if heartbeat in done:
+                lease_exc = heartbeat.exception()
+                if lease_exc is not None:
+                    if handler_task and not handler_task.done():
+                        handler_task.cancel()
+                        try:
+                            await handler_task
+                        except asyncio.CancelledError:
+                            pass
+                    print(f"[workspace_media/kling3_kie] lease lost; old handler stopped job={job_id}", flush=True)
+                    job = None
+                    heartbeat = None
+                    handler_task = None
+                    continue
+
+            ok = bool(await handler_task)
+            handler_task = None
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+                heartbeat = None
+            if job_id:
+                await set_reliable_job_state(
+                    queue_name=KLING3_KIE_QUEUE_NAME,
+                    job_id=job_id,
+                    updates={
+                        "task_id": str(job.get("resume_task_id") or resume_task_id or ""),
+                        "terminal": "completed" if ok else "failed",
+                        "phase": "completed" if ok else "failed",
+                    },
+                    ttl_sec=30 * 24 * 3600,
+                )
+            acked = await ack_reliable_job(queue_name=KLING3_KIE_QUEUE_NAME, job=job)
+            # Keep terminal reliable state for analytics reconciliation (30-day TTL).
+            print(f"[workspace_media] kling3_kie {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
+            job = None
+        except asyncio.CancelledError:
+            if heartbeat:
+                heartbeat.cancel()
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+            if job:
+                try:
+                    await asyncio.shield(requeue_reliable_job(queue_name=KLING3_KIE_QUEUE_NAME, job=job))
+                except Exception as requeue_exc:
+                    print(f"[workspace_media/kling3_kie] shutdown requeue failed: {requeue_exc}", flush=True)
+            raise
+        except Kling3KieSubmissionUnknownError as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+            job_id = str((job or {}).get("job_id") or "").strip()
+            if job_id:
+                while True:
+                    try:
+                        await set_reliable_job_state(
+                            queue_name=KLING3_KIE_QUEUE_NAME,
+                            job_id=job_id,
+                            updates={
+                                "terminal": "review_required",
+                                "phase": "review_required",
+                                "error_code": "provider_submission_unknown",
+                                "charge_ref_id": str((job or {}).get("charge_ref_id") or ""),
+                                "user_id": int((job or {}).get("user_id") or 0),
+                                "chat_id": int((job or {}).get("chat_id") or 0),
+                            },
+                            ttl_sec=30 * 24 * 3600,
+                        )
+                        await ack_reliable_job(queue_name=KLING3_KIE_QUEUE_NAME, job=job)
+                        break
+                    except Exception as state_exc:
+                        print(f"[workspace_media/kling3_kie] review settlement retry job={job_id}: {state_exc}", flush=True)
+                        await asyncio.sleep(5.0)
+            print(f"[workspace_media/kling3_kie] manual settlement required job={job_id}: {exc}", flush=True)
+            job = None
+        except Exception as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+            print(f"[workspace_media/kling3_kie] retryable job={job.get('job_id') if job else None}: {exc}", flush=True)
+            await asyncio.sleep(2.0)
+
+
+
+
+
+async def _workspace_music_persist_task_id(*, job: Dict[str, Any], task_id: str, backend: str) -> None:
+    task = str(task_id or "").strip()
+    provider = str(backend or "").strip().lower()
+    job_id = str(job.get("job_id") or "").strip()
+    if not task or not provider or not job_id:
+        raise RuntimeError("Workspace music task persistence requires task_id, backend and job_id")
+    job["resume_task_id"] = task
+    job["resume_backend"] = provider
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            await set_reliable_job_state(
+                queue_name=WORKSPACE_MUSIC_QUEUE_NAME,
+                job_id=job_id,
+                updates={"task_id": task, "backend": provider, "phase": "provider_running"},
+                ttl_sec=30 * 24 * 3600,
+            )
+            state = await get_reliable_job_state(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job_id=job_id)
+            if (str((state or {}).get("task_id") or "").strip() == task
+                    and str((state or {}).get("backend") or "").strip().lower() == provider):
+                return
+        except Exception as exc:
+            if attempt == 1 or attempt % 12 == 0:
+                print(f"[workspace_media/music] task state persistence retry job={job_id}: {exc}", flush=True)
+        await asyncio.sleep(min(5.0, 0.5 * attempt))
+
+
+async def _workspace_music_lease_heartbeat(job: Dict[str, Any]) -> None:
+    while True:
+        await asyncio.sleep(float(WORKSPACE_MUSIC_RELIABLE_TOUCH_SEC))
+        owned = await touch_reliable_job(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job=job)
+        if owned is False:
+            raise RuntimeError(f"Workspace music reliable lease lost for job={job.get('job_id')}")
+
+
+async def _workspace_music_worker_slot(slot: int) -> None:
+    consumer = f"workspace_media:music:{os.getpid()}:{slot}"
+    print(f"[workspace_media] workspace music reliable slot={slot} queue={WORKSPACE_MUSIC_QUEUE_NAME}", flush=True)
+    while True:
+        job: Optional[Dict[str, Any]] = None
+        heartbeat: Optional[asyncio.Task] = None
+        handler_task: Optional[asyncio.Task] = None
+        try:
+            job = await dequeue_reliable_job(
+                queue_name=WORKSPACE_MUSIC_QUEUE_NAME,
+                consumer_name=consumer,
+                timeout_sec=10,
+                stale_after_sec=WORKSPACE_MUSIC_RELIABLE_STALE_SEC,
+            )
+            if not job:
+                continue
+            job_id = str(job.get("job_id") or "").strip()
+            state = await get_reliable_job_state(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job_id=job_id) if job_id else {}
+            terminal = str((state or {}).get("terminal") or "").strip().lower()
+            if terminal in {"completed", "failed", "review_required"}:
+                await ack_reliable_job(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job=job)
+                # Keep the terminal reliable state for analytics reconciliation.
+                job = None
+                continue
+
+            resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or "").strip()
+            resume_backend = str((state or {}).get("backend") or job.get("resume_backend") or "").strip().lower()
+            phase = str((state or {}).get("phase") or "").strip().lower()
+            if not resume_task_id and phase == "provider_submission_started":
+                await set_reliable_job_state(
+                    queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job_id=job_id,
+                    updates={"terminal": "review_required", "phase": "review_required",
+                             "error_code": "provider_submission_unknown",
+                             "generation_id": str(job.get("generation_id") or ""),
+                             "charge_ref_id": str(job.get("charge_ref_id") or ""),
+                             "user_id": int(job.get("user_id") or 0)},
+                    ttl_sec=30 * 24 * 3600,
+                )
+                await ack_reliable_job(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job=job)
+                print(f"[workspace_media/music] quarantined ambiguous submission job={job_id}", flush=True)
+                job = None
+                continue
+
+            async def _persist(task_id: str, backend: str) -> None:
+                await _workspace_music_persist_task_id(job=job, task_id=task_id, backend=backend)
+
+            async def _run_job() -> bool:
+                async with workspace_music_reliable_sem:
+                    return bool(await process_workspace_music_job(
+                        job,
+                        on_provider_task_id=_persist,
+                        resume_task_id=resume_task_id,
+                        resume_backend=resume_backend,
+                    ))
+
+            if not resume_task_id:
+                await set_reliable_job_state(
+                    queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job_id=job_id,
+                    updates={"phase": "provider_submission_started",
+                             "generation_id": str(job.get("generation_id") or ""),
+                             "charge_ref_id": str(job.get("charge_ref_id") or "")},
+                    ttl_sec=30 * 24 * 3600,
+                )
+            heartbeat = asyncio.create_task(_workspace_music_lease_heartbeat(job))
+            handler_task = asyncio.create_task(_run_job())
+            done, _pending = await asyncio.wait(
+                {handler_task, heartbeat}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if heartbeat in done:
+                lease_exc = heartbeat.exception()
+                if lease_exc is not None:
+                    if handler_task and not handler_task.done():
+                        handler_task.cancel()
+                        try:
+                            await handler_task
+                        except asyncio.CancelledError:
+                            pass
+                    print(f"[workspace_media/music] lease lost; old handler stopped job={job_id}", flush=True)
+                    job = None
+                    heartbeat = None
+                    handler_task = None
+                    continue
+
+            ok = bool(await handler_task)
+            handler_task = None
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+                heartbeat = None
+            if job_id:
+                await set_reliable_job_state(
+                    queue_name=WORKSPACE_MUSIC_QUEUE_NAME,
+                    job_id=job_id,
+                    updates={
+                        "task_id": str(job.get("resume_task_id") or resume_task_id or ""),
+                        "backend": str(job.get("resume_backend") or resume_backend or ""),
+                        "terminal": "completed" if ok else "failed",
+                        "phase": "completed" if ok else "failed",
+                    },
+                    ttl_sec=30 * 24 * 3600,
+                )
+            acked = await ack_reliable_job(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job=job)
+            # Keep terminal reliable state for analytics reconciliation (30-day TTL).
+            print(f"[workspace_media] music {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
+            job = None
+        except asyncio.CancelledError:
+            if heartbeat:
+                heartbeat.cancel()
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+            if job:
+                try:
+                    await asyncio.shield(requeue_reliable_job(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job=job))
+                except Exception as requeue_exc:
+                    print(f"[workspace_media/music] shutdown requeue failed: {requeue_exc}", flush=True)
+            raise
+        except WorkspaceMusicSubmissionUnknownError as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+            job_id = str((job or {}).get("job_id") or "").strip()
+            if job_id:
+                while True:
+                    try:
+                        await set_reliable_job_state(
+                            queue_name=WORKSPACE_MUSIC_QUEUE_NAME,
+                            job_id=job_id,
+                            updates={
+                                "terminal": "review_required",
+                                "phase": "review_required",
+                                "error_code": "provider_submission_unknown",
+                                "task_id": "",
+                                "backend": "",
+                                "generation_id": str((job or {}).get("generation_id") or ""),
+                                "charge_ref_id": str((job or {}).get("charge_ref_id") or ""),
+                                "user_id": int((job or {}).get("user_id") or 0),
+                            },
+                            ttl_sec=30 * 24 * 3600,
+                        )
+                        await ack_reliable_job(queue_name=WORKSPACE_MUSIC_QUEUE_NAME, job=job)
+                        break
+                    except Exception as state_exc:
+                        print(f"[workspace_media/music] review settlement retry job={job_id}: {state_exc}", flush=True)
+                        await asyncio.sleep(5.0)
+            print(f"[workspace_media/music] manual settlement required job={job_id}: {exc}", flush=True)
+            job = None
+        except Exception as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+            print(f"[workspace_media/music] retryable job={job.get('job_id') if job else None}: {exc}", flush=True)
+            await asyncio.sleep(2.0)
+
+
+
+
+
+async def _kling3_turbo_persist_task_id(*, job: Dict[str, Any], task_id: str) -> None:
+    task = str(task_id or "").strip()
+    job_id = str(job.get("job_id") or "").strip()
+    if not task or not job_id:
+        raise RuntimeError("Grok taskId persistence requires task_id and job_id")
+    job["resume_task_id"] = task
+    job["provider_task_id"] = task
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            await set_reliable_job_state(
+                queue_name=KLING3_TURBO_QUEUE_NAME,
+                job_id=job_id,
+                updates={"task_id": task, "phase": "provider_running"},
+                ttl_sec=30 * 24 * 3600,
+            )
+            state = await get_reliable_job_state(queue_name=KLING3_TURBO_QUEUE_NAME, job_id=job_id)
+            if str((state or {}).get("task_id") or "").strip() == task:
+                return
+        except Exception as exc:
+            if attempt == 1 or attempt % 12 == 0:
+                print(f"[workspace_media/kling3_turbo] taskId persistence retry job={job_id}: {exc}", flush=True)
+        await asyncio.sleep(min(5.0, 0.5 * attempt))
+
+
+async def _kling3_turbo_lease_heartbeat(job: Dict[str, Any]) -> None:
+    while True:
+        await asyncio.sleep(float(KLING3_TURBO_RELIABLE_TOUCH_SEC))
+        owned = await touch_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job)
+        if owned is False:
+            raise RuntimeError(f"Grok reliable lease lost for job={job.get('job_id')}")
+
+
+async def _kling3_turbo_worker_slot(slot: int) -> None:
+    consumer = f"workspace_media:kling3_turbo:{os.getpid()}:{slot}"
+    print(f"[workspace_media] kling3_turbo reliable slot={slot} queue={KLING3_TURBO_QUEUE_NAME}", flush=True)
+    while True:
+        job: Optional[Dict[str, Any]] = None
+        heartbeat: Optional[asyncio.Task] = None
+        handler_task: Optional[asyncio.Task] = None
+        try:
+            job = await dequeue_reliable_job(
+                queue_name=KLING3_TURBO_QUEUE_NAME,
+                consumer_name=consumer,
+                timeout_sec=10,
+                stale_after_sec=KLING3_TURBO_RELIABLE_STALE_SEC,
+            )
+            if not job:
+                continue
+            job_id = str(job.get("job_id") or "").strip()
+            state = await get_reliable_job_state(queue_name=KLING3_TURBO_QUEUE_NAME, job_id=job_id) if job_id else {}
+            terminal = str((state or {}).get("terminal") or "").strip().lower()
+            if terminal in {"completed", "failed", "review_required"}:
+                await ack_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job)
+                # Keep the terminal reliable state for analytics reconciliation.
+                job = None
+                continue
+
+            resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+            phase = str((state or {}).get("phase") or "").strip().lower()
+            if not resume_task_id and phase == "provider_submission_started":
+                await set_reliable_job_state(
+                    queue_name=GROK_RELIABLE_QUEUE_NAME, job_id=job_id,
+                    updates={"terminal": "review_required", "phase": "review_required",
+                             "error_code": "provider_submission_unknown",
+                             "charge_ref_id": str(job.get("charge_ref_id") or ""),
+                             "user_id": int(job.get("user_id") or 0),
+                             "chat_id": int(job.get("chat_id") or 0)},
+                    ttl_sec=30 * 24 * 3600,
+                )
+                await ack_reliable_job(queue_name=GROK_RELIABLE_QUEUE_NAME, job=job)
+                print(f"[workspace_media/grok] quarantined ambiguous submission job={job_id}", flush=True)
+                job = None
+                continue
+
+            async def _persist(task_id: str) -> None:
+                await _kling3_turbo_persist_task_id(job=job, task_id=task_id)
+
+            async def _run_job() -> bool:
+                async with kling3_turbo_reliable_sem:
+                    return bool(await process_tg_kling3_turbo_video_job(job, on_provider_task_id=_persist))
+
+            if resume_task_id:
+                job["resume_task_id"] = resume_task_id
+                job["provider_task_id"] = resume_task_id
+            heartbeat = asyncio.create_task(_kling3_turbo_lease_heartbeat(job))
+            handler_task = asyncio.create_task(_run_job())
+            done, _pending = await asyncio.wait(
+                {handler_task, heartbeat}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if heartbeat in done:
+                lease_exc = heartbeat.exception()
+                if lease_exc is not None:
+                    if handler_task and not handler_task.done():
+                        handler_task.cancel()
+                        try:
+                            await handler_task
+                        except asyncio.CancelledError:
+                            pass
+                    print(f"[workspace_media/kling3_turbo] lease lost; old handler stopped job={job_id}", flush=True)
+                    job = None
+                    heartbeat = None
+                    handler_task = None
+                    continue
+
+            ok = bool(await handler_task)
+            handler_task = None
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+                heartbeat = None
+            if job_id:
+                await set_reliable_job_state(
+                    queue_name=KLING3_TURBO_QUEUE_NAME,
+                    job_id=job_id,
+                    updates={
+                        "task_id": str(job.get("resume_task_id") or resume_task_id or ""),
+                        "terminal": "completed" if ok else "failed",
+                        "phase": "completed" if ok else "failed",
+                    },
+                    ttl_sec=30 * 24 * 3600,
+                )
+            acked = await ack_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job)
+            # Keep terminal reliable state for analytics reconciliation (30-day TTL).
+            print(f"[workspace_media] kling3_turbo {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
+            job = None
+        except asyncio.CancelledError:
+            if heartbeat:
+                heartbeat.cancel()
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+            if job:
+                try:
+                    await asyncio.shield(requeue_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job))
+                except Exception as requeue_exc:
+                    print(f"[workspace_media/kling3_turbo] shutdown requeue failed: {requeue_exc}", flush=True)
+            raise
+        except Kling3TurboSubmissionUnknownError as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+            job_id = str((job or {}).get("job_id") or "").strip()
+            if job_id:
+                while True:
+                    try:
+                        await set_reliable_job_state(
+                            queue_name=KLING3_TURBO_QUEUE_NAME,
+                            job_id=job_id,
+                            updates={
+                                "terminal": "review_required",
+                                "phase": "review_required",
+                                "error_code": "provider_submission_unknown",
+                                "charge_ref_id": str((job or {}).get("charge_ref_id") or ""),
+                                "user_id": int((job or {}).get("user_id") or 0),
+                                "chat_id": int((job or {}).get("chat_id") or 0),
+                            },
+                            ttl_sec=30 * 24 * 3600,
+                        )
+                        await ack_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job)
+                        break
+                    except Exception as state_exc:
+                        print(f"[workspace_media/kling3_turbo] review settlement retry job={job_id}: {state_exc}", flush=True)
+                        await asyncio.sleep(5.0)
+            print(f"[workspace_media/kling3_turbo] manual settlement required job={job_id}: {exc}", flush=True)
+            job = None
+        except Exception as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+            print(f"[workspace_media/kling3_turbo] retryable job={job.get('job_id') if job else None}: {exc}", flush=True)
+            await asyncio.sleep(2.0)
+
+
+
+
+async def _grok_persist_task_id(*, job: Dict[str, Any], task_id: str) -> None:
+    task = str(task_id or "").strip()
+    job_id = str(job.get("job_id") or "").strip()
+    if not task or not job_id:
+        raise RuntimeError("Veo 3.1 Fast Relax taskId persistence requires task_id and job_id")
+    job["resume_task_id"] = task
+    job["provider_task_id"] = task
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            await set_reliable_job_state(
+                queue_name=GROK_RELIABLE_QUEUE_NAME,
+                job_id=job_id,
+                updates={"task_id": task, "phase": "provider_running"},
+                ttl_sec=30 * 24 * 3600,
+            )
+            state = await get_reliable_job_state(queue_name=GROK_RELIABLE_QUEUE_NAME, job_id=job_id)
+            if str((state or {}).get("task_id") or "").strip() == task:
+                return
+        except Exception as exc:
+            if attempt == 1 or attempt % 12 == 0:
+                print(f"[workspace_media/grok] taskId persistence retry job={job_id}: {exc}", flush=True)
+        await asyncio.sleep(min(5.0, 0.5 * attempt))
+
+
+async def _grok_lease_heartbeat(job: Dict[str, Any]) -> None:
+    while True:
+        await asyncio.sleep(float(GROK_RELIABLE_TOUCH_SEC))
+        owned = await touch_reliable_job(queue_name=GROK_RELIABLE_QUEUE_NAME, job=job)
+        if owned is False:
+            raise RuntimeError(f"Veo 3.1 Fast Relax reliable lease lost for job={job.get('job_id')}")
+
+
+async def _grok_worker_slot(slot: int) -> None:
+    consumer = f"workspace_media:veo31_fast_relax:{os.getpid()}:{slot}"
+    print(f"[workspace_media] grok reliable slot={slot} queue={GROK_RELIABLE_QUEUE_NAME}", flush=True)
+    while True:
+        job: Optional[Dict[str, Any]] = None
+        heartbeat: Optional[asyncio.Task] = None
+        handler_task: Optional[asyncio.Task] = None
+        try:
+            job = await dequeue_reliable_job(
+                queue_name=GROK_RELIABLE_QUEUE_NAME,
+                consumer_name=consumer,
+                timeout_sec=10,
+                stale_after_sec=GROK_RELIABLE_STALE_SEC,
+            )
+            if not job:
+                continue
+            job_id = str(job.get("job_id") or "").strip()
+            state = await get_reliable_job_state(queue_name=GROK_RELIABLE_QUEUE_NAME, job_id=job_id) if job_id else {}
+            terminal = str((state or {}).get("terminal") or "").strip().lower()
+            if terminal in {"completed", "failed", "review_required"}:
+                acked = await ack_reliable_job(queue_name=GROK_RELIABLE_QUEUE_NAME, job=job)
+                if acked and job_id and terminal != "review_required":
+                    await delete_reliable_job_state(queue_name=GROK_RELIABLE_QUEUE_NAME, job_id=job_id)
+                job = None
+                continue
+
+            resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+            phase = str((state or {}).get("phase") or "").strip().lower()
+            if not resume_task_id and phase == "provider_submission_started":
+                await set_reliable_job_state(
+                    queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id,
+                    updates={"terminal": "review_required", "phase": "review_required",
+                             "error_code": "provider_submission_unknown",
+                             "charge_ref_id": str(job.get("charge_ref_id") or ""),
+                             "user_id": int(job.get("user_id") or 0),
+                             "chat_id": int(job.get("chat_id") or 0)},
+                    ttl_sec=30 * 24 * 3600,
+                )
+                await ack_reliable_job(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job=job)
+                print(f"[workspace_media/veo31_fast_relax] quarantined ambiguous submission job={job_id}", flush=True)
+                job = None
+                continue
+
+            async def _persist(task_id: str) -> None:
+                await _grok_persist_task_id(job=job, task_id=task_id)
+
+            async def _run_job() -> bool:
+                async with grok_reliable_sem:
+                    return bool(await process_tg_grok_video_job(job, on_provider_task_id=_persist))
+
+            if resume_task_id:
+                job["resume_task_id"] = resume_task_id
+                job["provider_task_id"] = resume_task_id
+            else:
+                await set_reliable_job_state(
+                    queue_name=GROK_RELIABLE_QUEUE_NAME, job_id=job_id,
+                    updates={"phase": "provider_submission_started",
+                             "charge_ref_id": str(job.get("charge_ref_id") or "")},
+                    ttl_sec=30 * 24 * 3600,
+                )
+            heartbeat = asyncio.create_task(_grok_lease_heartbeat(job))
+            handler_task = asyncio.create_task(_run_job())
+            done, _pending = await asyncio.wait(
+                {handler_task, heartbeat}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if heartbeat in done:
+                lease_exc = heartbeat.exception()
+                if lease_exc is not None:
+                    if handler_task and not handler_task.done():
+                        handler_task.cancel()
+                        try:
+                            await handler_task
+                        except asyncio.CancelledError:
+                            pass
+                    print(f"[workspace_media/grok] lease lost; old handler stopped job={job_id}", flush=True)
+                    job = None
+                    heartbeat = None
+                    handler_task = None
+                    continue
+
+            ok = bool(await handler_task)
+            handler_task = None
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+                heartbeat = None
+            if job_id:
+                await set_reliable_job_state(
+                    queue_name=GROK_RELIABLE_QUEUE_NAME,
+                    job_id=job_id,
+                    updates={
+                        "task_id": str(job.get("resume_task_id") or resume_task_id or ""),
+                        "terminal": "completed" if ok else "failed",
+                        "phase": "completed" if ok else "failed",
+                    },
+                )
+            acked = await ack_reliable_job(queue_name=GROK_RELIABLE_QUEUE_NAME, job=job)
+            if acked and job_id:
+                await delete_reliable_job_state(queue_name=GROK_RELIABLE_QUEUE_NAME, job_id=job_id)
+            print(f"[workspace_media] veo31_fast_relax {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
+            job = None
+        except asyncio.CancelledError:
+            if heartbeat:
+                heartbeat.cancel()
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+            if job:
+                try:
+                    await asyncio.shield(requeue_reliable_job(queue_name=GROK_RELIABLE_QUEUE_NAME, job=job))
+                except Exception as requeue_exc:
+                    print(f"[workspace_media/grok] shutdown requeue failed: {requeue_exc}", flush=True)
+            raise
+        except GrokTaskPendingError as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+            job_id = str((job or {}).get("job_id") or "").strip()
+            state = await get_reliable_job_state(queue_name=GROK_RELIABLE_QUEUE_NAME, job_id=job_id) if job_id else {}
+            task_id = str((state or {}).get("task_id") or (job or {}).get("resume_task_id") or "").strip()
+            if task_id and job:
+                await requeue_reliable_job(queue_name=GROK_RELIABLE_QUEUE_NAME, job=job)
+                job = None
+                await asyncio.sleep(2.0)
+                continue
+            if job_id:
+                while True:
+                    try:
+                        await set_reliable_job_state(queue_name=GROK_RELIABLE_QUEUE_NAME, job_id=job_id,
+                            updates={"terminal": "review_required", "phase": "review_required",
+                                     "error_code": "provider_submission_unknown",
+                                     "charge_ref_id": str((job or {}).get("charge_ref_id") or ""),
+                                     "user_id": int((job or {}).get("user_id") or 0),
+                                     "chat_id": int((job or {}).get("chat_id") or 0)},
+                            ttl_sec=30 * 24 * 3600)
+                        await ack_reliable_job(queue_name=GROK_RELIABLE_QUEUE_NAME, job=job)
+                        break
+                    except Exception as state_exc:
+                        print("[workspace_media/grok] review settlement retry job=" + job_id + ": " + str(state_exc), flush=True)
+                        await asyncio.sleep(5.0)
+            print("[workspace_media/grok] manual settlement required job=" + job_id + ": " + str(exc), flush=True)
+            job = None
+        except Exception as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+            print(f"[workspace_media/grok] retryable job={job.get('job_id') if job else None}: {exc}", flush=True)
+            await asyncio.sleep(2.0)
+
+
+
+
+async def _veo31_fast_relax_persist_task_id(*, job: Dict[str, Any], task_id: str) -> None:
+    task = str(task_id or "").strip()
+    job_id = str(job.get("job_id") or "").strip()
+    if not task or not job_id:
+        raise RuntimeError("Kling 3.0 Turbo taskId persistence requires task_id and job_id")
+    job["resume_task_id"] = task
+    job["provider_task_id"] = task
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            await set_reliable_job_state(
+                queue_name=VEO31_FAST_RELAX_QUEUE_NAME,
+                job_id=job_id,
+                updates={"task_id": task, "phase": "provider_running"},
+                ttl_sec=30 * 24 * 3600,
+            )
+            state = await get_reliable_job_state(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id)
+            if str((state or {}).get("task_id") or "").strip() == task:
+                return
+        except Exception as exc:
+            if attempt == 1 or attempt % 12 == 0:
+                print(f"[workspace_media/veo31_fast_relax] taskId persistence retry job={job_id}: {exc}", flush=True)
+        await asyncio.sleep(min(5.0, 0.5 * attempt))
+
+
+async def _veo31_fast_relax_persist_usage(
+    *, job: Dict[str, Any], usage: Dict[str, Any]
+) -> None:
+    if not isinstance(usage, dict):
+        raise RuntimeError("Veo provider usage evidence must be a mapping")
+    job_id = str(job.get("job_id") or "").strip()
+    task_id = str(usage.get("provider_task_id") or "").strip()
+    expected_task_id = str(job.get("provider_task_id") or job.get("resume_task_id") or "").strip()
+    credits = usage.get("credits_consumed")
+    if not job_id or not task_id or task_id != expected_task_id:
+        raise RuntimeError("Veo provider usage evidence task identity does not match the job")
+    if usage.get("provider") != "kie" or usage.get("unit") != "kie_credit":
+        raise RuntimeError("Veo provider usage evidence has an unsupported provider or unit")
+    if isinstance(credits, bool) or not isinstance(credits, int) or credits < 0:
+        raise RuntimeError("Veo provider usage credits must be a nonnegative integer")
+    model = str(usage.get("model") or "").strip()
+    resolution = str(usage.get("resolution") or "").strip()
+    source = str(usage.get("source") or "").strip()
+    observed_at = str(usage.get("observed_at") or "").strip()
+    if (not model or resolution not in {"720p", "1080p"}
+            or source != "kie_jobs_recordInfo" or not observed_at):
+        raise RuntimeError("Veo provider usage evidence is missing its model, resolution, source or observation time")
+    normalized = {
+        "provider": "kie",
+        "provider_task_id": task_id,
+        "model": model,
+        "resolution": resolution,
+        "credits_consumed": credits,
+        "unit": "kie_credit",
+        "source": source,
+        "observed_at": observed_at,
+    }
+    # Reuse the first durable observation timestamp on retries so the
+    # downstream append-only evidence and status event remain idempotent.
+    try:
+        existing_state = await get_reliable_job_state(
+            queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id
+        )
+        existing_usage = (existing_state or {}).get("provider_usage")
+        if isinstance(existing_usage, dict) and all(
+            existing_usage.get(key) == normalized.get(key)
+            for key in ("provider", "provider_task_id", "model", "resolution",
+                        "credits_consumed", "unit", "source")
+        ):
+            previous_observed_at = str(existing_usage.get("observed_at") or "").strip()
+            if previous_observed_at:
+                normalized["observed_at"] = previous_observed_at
+    except Exception:
+        pass
+    job["provider_usage"] = normalized
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            await set_reliable_job_state(
+                queue_name=VEO31_FAST_RELAX_QUEUE_NAME,
+                job_id=job_id,
+                updates={"provider_usage": normalized, "phase": "provider_succeeded"},
+                ttl_sec=30 * 24 * 3600,
+            )
+            state = await get_reliable_job_state(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id)
+            if (state or {}).get("provider_usage") == normalized:
+                return
+        except Exception as exc:
+            if attempt == 1 or attempt % 12 == 0:
+                print(f"[workspace_media/veo31_fast_relax] usage evidence persistence retry job={job_id}: {exc}", flush=True)
+        await asyncio.sleep(min(5.0, 0.5 * attempt))
+
+
+async def _veo31_fast_relax_lease_heartbeat(job: Dict[str, Any]) -> None:
+    while True:
+        await asyncio.sleep(float(VEO31_FAST_RELAX_RELIABLE_TOUCH_SEC))
+        owned = await touch_reliable_job(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job=job)
+        if owned is False:
+            raise RuntimeError(f"Kling 3.0 Turbo reliable lease lost for job={job.get('job_id')}")
+
+
+async def _veo31_fast_relax_worker_slot(slot: int) -> None:
+    consumer = f"workspace_media:grok:{os.getpid()}:{slot}"
+    print(f"[workspace_media] Veo reliable slot={slot} queue={VEO31_FAST_RELAX_QUEUE_NAME}", flush=True)
+    while True:
+        job: Optional[Dict[str, Any]] = None
+        heartbeat: Optional[asyncio.Task] = None
+        handler_task: Optional[asyncio.Task] = None
+        try:
+            job = await dequeue_reliable_job(
+                queue_name=VEO31_FAST_RELAX_QUEUE_NAME,
+                consumer_name=consumer,
+                timeout_sec=10,
+                stale_after_sec=VEO31_FAST_RELAX_RELIABLE_STALE_SEC,
+            )
+            if not job:
+                continue
+            job_id = str(job.get("job_id") or "").strip()
+            state = await get_reliable_job_state(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id) if job_id else {}
+            terminal = str((state or {}).get("terminal") or "").strip().lower()
+            if terminal in {"completed", "failed", "review_required"}:
+                acked = await ack_reliable_job(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job=job)
+                has_usage = isinstance((state or {}).get("provider_usage"), dict)
+                if acked and job_id and terminal != "review_required" and not has_usage:
+                    await delete_reliable_job_state(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id)
+                job = None
+                continue
+
+            resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+
+            async def _persist(task_id: str) -> None:
+                await _veo31_fast_relax_persist_task_id(job=job, task_id=task_id)
+
+            async def _persist_usage(usage: Dict[str, Any]) -> None:
+                await _veo31_fast_relax_persist_usage(job=job, usage=usage)
+
+            async def _run_job() -> bool:
+                async with veo31_fast_relax_reliable_sem:
+                    return bool(await process_tg_veo_relax_video_job(
+                        job,
+                        on_provider_task_id=_persist,
+                        on_provider_usage=_persist_usage,
+                    ))
+
+            if resume_task_id:
+                job["resume_task_id"] = resume_task_id
+                job["provider_task_id"] = resume_task_id
+            else:
+                await set_reliable_job_state(
+                    queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id,
+                    updates={"phase": "provider_submission_started",
+                             "charge_ref_id": str(job.get("charge_ref_id") or "")},
+                    ttl_sec=30 * 24 * 3600,
+                )
+            heartbeat = asyncio.create_task(_veo31_fast_relax_lease_heartbeat(job))
+            handler_task = asyncio.create_task(_run_job())
+            done, _pending = await asyncio.wait(
+                {handler_task, heartbeat}, return_when=asyncio.FIRST_COMPLETED
+            )
+            if heartbeat in done:
+                lease_exc = heartbeat.exception()
+                if lease_exc is not None:
+                    if handler_task and not handler_task.done():
+                        handler_task.cancel()
+                        try:
+                            await handler_task
+                        except asyncio.CancelledError:
+                            pass
+                    print(f"[workspace_media/veo31_fast_relax] lease lost; old handler stopped job={job_id}", flush=True)
+                    job = None
+                    heartbeat = None
+                    handler_task = None
+                    continue
+
+            ok = bool(await handler_task)
+            handler_task = None
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+                heartbeat = None
+            if job_id:
+                await set_reliable_job_state(
+                    queue_name=VEO31_FAST_RELAX_QUEUE_NAME,
+                    job_id=job_id,
+                    updates={
+                        "task_id": str(job.get("resume_task_id") or resume_task_id or ""),
+                        "terminal": "completed" if ok else "failed",
+                        "phase": "completed" if ok else "failed",
+                    },
+                )
+            acked = await ack_reliable_job(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job=job)
+            final_state = await get_reliable_job_state(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id) if job_id else {}
+            has_usage = isinstance((final_state or {}).get("provider_usage"), dict)
+            if acked and job_id and not has_usage:
+                await delete_reliable_job_state(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id)
+            print(f"[workspace_media] grok {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
+            job = None
+        except asyncio.CancelledError:
+            if heartbeat:
+                heartbeat.cancel()
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+            if job:
+                try:
+                    await asyncio.shield(requeue_reliable_job(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job=job))
+                except Exception as requeue_exc:
+                    print(f"[workspace_media/veo31_fast_relax] shutdown requeue failed: {requeue_exc}", flush=True)
+            raise
+        except Veo31FastRelaxPendingError as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+            job_id = str((job or {}).get("job_id") or "").strip()
+            state = await get_reliable_job_state(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id) if job_id else {}
+            task_id = str((state or {}).get("task_id") or (job or {}).get("resume_task_id") or "").strip()
+            if task_id and job:
+                await requeue_reliable_job(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job=job)
+                job = None
+                await asyncio.sleep(2.0)
+                continue
+            if job_id:
+                while True:
+                    try:
+                        await set_reliable_job_state(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id,
+                            updates={"terminal": "review_required", "phase": "review_required",
+                                     "error_code": "provider_submission_unknown",
+                                     "charge_ref_id": str((job or {}).get("charge_ref_id") or ""),
+                                     "user_id": int((job or {}).get("user_id") or 0),
+                                     "chat_id": int((job or {}).get("chat_id") or 0)},
+                            ttl_sec=30 * 24 * 3600)
+                        await ack_reliable_job(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job=job)
+                        break
+                    except Exception as state_exc:
+                        print("[workspace_media/veo31_fast_relax] review settlement retry job=" + job_id + ": " + str(state_exc), flush=True)
+                        await asyncio.sleep(5.0)
+            print("[workspace_media/veo31_fast_relax] manual settlement required job=" + job_id + ": " + str(exc), flush=True)
+            job = None
+        except Exception as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+            print(f"[workspace_media/veo31_fast_relax] retryable job={job.get('job_id') if job else None}: {exc}", flush=True)
+            await asyncio.sleep(2.0)
+
+
+
+
 async def main() -> None:
     assert_wan3_queue_isolated(WAN3_QUEUE_NAME)
     print(
         f"[workspace_media] worker started "
         f"media_queue={WORKSPACE_MEDIA_QUEUE_NAME} "
+        f"music_queue={WORKSPACE_MUSIC_QUEUE_NAME} "
         f"veo_relax_queue={WORKSPACE_VEO_RELAX_QUEUE_NAME} "
-        f"grok15_queue={WORKSPACE_GROK15_QUEUE_NAME} "
+        f"grok15_queue={WORKSPACE_GROK15_QUEUE_NAME} " f"grok_reliable_queue={GROK_RELIABLE_QUEUE_NAME} "
         f"tg_tts_queue={TG_TTS_QUEUE_NAME} seedance25_queue={SEEDANCE25_QUEUE_NAME} wan3_queue={WAN3_QUEUE_NAME} "
         f"video={VIDEO_CONCURRENCY} omni={OMNI_CONCURRENCY} "
         f"veo_relax={VEO_RELAX_CONCURRENCY} grok15={GROK15_CONCURRENCY} "
@@ -585,6 +1939,48 @@ async def main() -> None:
     # this existing worker process. It never consumes regular video/Seedance slots.
     for slot in range(1, WAN3_CONCURRENCY + 1):
         consumers.append(asyncio.create_task(_wan3_worker_slot(slot)))
+    reserved_seedance_queues = wan3_reserved_queues()
+    seedance_conflicts = [
+        label for label, value in reserved_seedance_queues.items()
+        if label != "SEEDANCE25_QUEUE_NAME" and value == SEEDANCE25_QUEUE_NAME
+    ]
+    if SEEDANCE25_QUEUE_NAME == WAN3_QUEUE_NAME or seedance_conflicts:
+        raise RuntimeError(
+            "SEEDANCE25_QUEUE_NAME must be isolated from other queues: "
+            + ", ".join(seedance_conflicts or ["WAN3_QUEUE_NAME"])
+        )
+    for slot in range(1, SEEDANCE25_CONCURRENCY + 1):
+        consumers.append(asyncio.create_task(_seedance25_worker_slot(slot)))
+    reserved_kling_queues = wan3_reserved_queues()
+    kling_conflicts = [label for label, value in reserved_kling_queues.items() if label != "KLING3_KIE_QUEUE_NAME" and value == KLING3_KIE_QUEUE_NAME]
+    if kling_conflicts or KLING3_KIE_QUEUE_NAME in {SEEDANCE25_QUEUE_NAME, WAN3_QUEUE_NAME}:
+        raise RuntimeError("KLING3_KIE_QUEUE_NAME must be isolated from other queues: " + ", ".join(kling_conflicts or ["Seedance/Wan queue overlap"]))
+    for slot in range(1, KLING3_KIE_CONCURRENCY + 1):
+        consumers.append(asyncio.create_task(_kling3_kie_worker_slot(slot)))
+    reserved_music_queues = wan3_reserved_queues()
+    music_conflicts = [label for label, value in reserved_music_queues.items() if label != "WORKSPACE_MUSIC_QUEUE_NAME" and value == WORKSPACE_MUSIC_QUEUE_NAME]
+    if music_conflicts or WORKSPACE_MUSIC_QUEUE_NAME in {SEEDANCE25_QUEUE_NAME, WAN3_QUEUE_NAME, KLING3_KIE_QUEUE_NAME}:
+        raise RuntimeError("WORKSPACE_MUSIC_QUEUE_NAME must be isolated from other queues: " + ", ".join(music_conflicts or ["media queue overlap"]))
+    for slot in range(1, WORKSPACE_MUSIC_RELIABLE_CONCURRENCY + 1):
+        consumers.append(asyncio.create_task(_workspace_music_worker_slot(slot)))
+    reserved_turbo_queues = wan3_reserved_queues()
+    turbo_conflicts = [label for label, value in reserved_turbo_queues.items() if label != "KLING3_TURBO_QUEUE_NAME" and value == KLING3_TURBO_QUEUE_NAME]
+    if turbo_conflicts or KLING3_TURBO_QUEUE_NAME in {SEEDANCE25_QUEUE_NAME, WAN3_QUEUE_NAME, KLING3_KIE_QUEUE_NAME, WORKSPACE_MUSIC_QUEUE_NAME}:
+        raise RuntimeError("KLING3_TURBO_QUEUE_NAME must be isolated from other queues: " + ", ".join(turbo_conflicts or ["queue overlap"]))
+    for slot in range(1, KLING3_TURBO_RELIABLE_CONCURRENCY + 1):
+        consumers.append(asyncio.create_task(_kling3_turbo_worker_slot(slot)))
+    reserved_grok_queues = wan3_reserved_queues()
+    grok_conflicts = [label for label, value in reserved_grok_queues.items() if label != "GROK_RELIABLE_QUEUE_NAME" and value == GROK_RELIABLE_QUEUE_NAME]
+    if grok_conflicts or GROK_RELIABLE_QUEUE_NAME in {SEEDANCE25_QUEUE_NAME, WAN3_QUEUE_NAME, KLING3_KIE_QUEUE_NAME, WORKSPACE_MUSIC_QUEUE_NAME, KLING3_TURBO_QUEUE_NAME}:
+        raise RuntimeError("GROK_RELIABLE_QUEUE_NAME must be isolated: " + ", ".join(grok_conflicts or ["queue overlap"]))
+    for slot in range(1, GROK_RELIABLE_CONCURRENCY + 1):
+        consumers.append(asyncio.create_task(_grok_worker_slot(slot)))
+    reserved_veo_queues = wan3_reserved_queues()
+    veo_conflicts = [label for label, value in reserved_veo_queues.items() if label != "VEO31_FAST_RELAX_QUEUE_NAME" and value == VEO31_FAST_RELAX_QUEUE_NAME]
+    if veo_conflicts or VEO31_FAST_RELAX_QUEUE_NAME in {SEEDANCE25_QUEUE_NAME, WAN3_QUEUE_NAME, KLING3_KIE_QUEUE_NAME, WORKSPACE_MUSIC_QUEUE_NAME, KLING3_TURBO_QUEUE_NAME, GROK_RELIABLE_QUEUE_NAME}:
+        raise RuntimeError("VEO31_FAST_RELAX_QUEUE_NAME must be isolated: " + ", ".join(veo_conflicts or ["queue overlap"]))
+    for slot in range(1, VEO31_FAST_RELAX_RELIABLE_CONCURRENCY + 1):
+        consumers.append(asyncio.create_task(_veo31_fast_relax_worker_slot(slot)))
     # Reconcile the only cross-system uncertainty: charge committed in Supabase
     # while the Redis enqueue response was lost/unavailable. No extra worker is
     # created; this lightweight loop runs inside the existing media process.

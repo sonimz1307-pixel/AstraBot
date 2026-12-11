@@ -13,8 +13,14 @@ from PIL import Image, UnidentifiedImageError
 
 KIE_GPT_MODEL = "gpt-6-2-sol"
 KIE_GPT_TITLE = "GPT-6.2 Sol"
-RESPONSES_URL = "https://api.kie.ai/codex/v1/responses"
 FILE_UPLOAD_URL = "https://kieai.redpandaai.co/api/file-stream-upload"
+
+
+def _responses_url() -> str:
+    """Build the KIE Responses endpoint from the configured API base."""
+    base = (os.getenv("KIE_API_BASE") or "https://api.kie.ai").strip().rstrip("/")
+    override = (os.getenv("KIE_GPT_RESPONSES_URL") or "").strip()
+    return override or f"{base}/codex/v1/responses"
 
 
 class KieGptChatError(RuntimeError):
@@ -100,7 +106,7 @@ async def kie_gpt_chat_answer(
     content = [{"type": "input_text", "text": user_text}]
     content.extend({"type": "input_image", "image_url": url} for url in image_urls)
     messages.append({"role": "user", "content": content})
-    result = await _post(RESPONSES_URL, json={
+    result = await _post(_responses_url(), json={
         "model": KIE_GPT_MODEL,
         "instructions": system_prompt,
         "input": messages,

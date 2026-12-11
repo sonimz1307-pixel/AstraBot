@@ -119,7 +119,7 @@ from app.services import tbank_chat, tbank_payments
 from app.services.checkout_options import checkout_options, select_checkout_account
 from yookassa_accounts import any_shop_configured
 from fastapi.responses import JSONResponse
-from yookassa_recovery import reconcile_yookassa_payment
+from yookassa_recovery import reconcile_yookassa_payment, reconcile_yookassa_refund
 from yookassa_store import list_recoverable_yookassa_payments
 from subscriptions_db import get_current_subscription, get_subscription_plan, set_user_subscription, extend_user_subscription
 from kling3_pricing import calculate_kling3_price
@@ -222,6 +222,7 @@ from app.routers.kling3 import router as kling3_router
 from app.routers.kling3_kie import router as kling3_kie_router
 from app.routers.kling4 import router as kling4_router
 from app.routers.admin_auth import router as admin_auth_router
+from analytics.admin_api import router as admin_analytics_router
 from app.routers.admin_top import router as admin_top_router
 from app.routers.provider_balances_admin import router as provider_balances_admin_router
 from app.routers.prompts import router as prompts_router
@@ -250,6 +251,7 @@ app.include_router(kling3_router, prefix="/api/kling3", tags=["kling3"])
 app.include_router(kling3_kie_router, prefix="/api/kling3-kie", tags=["kling3-kie"])
 app.include_router(kling4_router)
 app.include_router(admin_auth_router)
+app.include_router(admin_analytics_router)
 app.include_router(admin_top_router, prefix="/api/admin", tags=["admin"])
 app.include_router(provider_balances_admin_router, prefix="/api/admin", tags=["admin-balances"])
 app.include_router(prompts_router, prefix="/api/prompts", tags=["prompts"])
@@ -1697,6 +1699,7 @@ async def favicon():
     return Response(status_code=204)
 
 from fastapi.responses import HTMLResponse
+from app.services.admin_auth import require_admin_request
 
 @app.get("/webapp/kling", response_class=HTMLResponse)
 async def webapp_kling():
@@ -1727,6 +1730,16 @@ async def webapp_prompts():
 async def webapp_prompts_admin():
     with open(os.path.join(BASE_DIR, "webapp_prompts_admin.html"), "r", encoding="utf-8") as f:
         return f.read()
+
+
+@app.get("/admin/analytics.html", response_class=HTMLResponse)
+async def admin_analytics_page(request: Request):
+    require_admin_request(request)
+    with open(os.path.join(BASE_DIR, "admin_analytics.html"), "r", encoding="utf-8") as f:
+        return HTMLResponse(
+            content=f.read(),
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+        )
 
 
 @app.get("/webapp/account", response_class=HTMLResponse)
@@ -9701,6 +9714,26 @@ async def yookassa_webhook(request: Request):
     if not isinstance(obj, dict):
         return {"ok": True}
 
+    # Refund notifications carry the refund ID in object.id (not payment_id).
+    # Keep processing disabled until the prepared SQL migration is applied and
+    # verified in the target database; a 503 asks YooKassa to retry later.
+    if event == "refund.succeeded":
+        refund_id = str(obj.get("id") or "").strip()
+        if not refund_id:
+            return {"ok": True}
+        if os.getenv("YOOKASSA_REFUNDS_WEBHOOK_ENABLED", "").strip().lower() not in {"1", "true", "yes", "on"}:
+            return Response(status_code=503, content="refund processing not enabled")
+        try:
+            await reconcile_yookassa_refund(refund_id, expected_account=account)
+        except Exception as exc:
+            if ADMIN_IDS:
+                try:
+                    await tg_send_message(next(iter(ADMIN_IDS)), f"❌ YooKassa refund reconcile failed: {exc}\\nrefund_id={refund_id}")
+                except Exception:
+                    pass
+            return Response(status_code=500, content="refund processing error")
+        return {"ok": True}
+
     payment_id = str(obj.get("id") or "").strip()
     if not payment_id:
         return {"ok": True}
@@ -13662,7 +13695,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 "_set_mode": _set_mode,
                 "_now": _now,
                 "sb_clear_user_state": sb_clear_user_state,
-                "queue_name": WORKSPACE_MEDIA_QUEUE_NAME,
+                "queue_name": os.getenv("KLING3_TURBO_QUEUE_NAME", "kling3_turbo"),
             },
         )
         if handled:

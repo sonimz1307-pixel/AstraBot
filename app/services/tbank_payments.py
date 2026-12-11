@@ -274,7 +274,7 @@ async def reconcile(order, *, confirmed_notice=False):
     return {"ok": True, "payment_id": "tb-" + order["id"], "status": state}
 
 
-async def buyer_status(payment_id, user_id):
+async def _owned_order(payment_id, user_id):
     try:
         order_id = str(UUID(payment_id.removeprefix("tb-")))
     except ValueError:
@@ -282,6 +282,22 @@ async def buyer_status(payment_id, user_id):
     order = await asyncio.to_thread(lookup, order_id)
     if not order or order["user_id"] != await asyncio.to_thread(resolve_billing_user_id, user_id):
         raise PermissionError("Неизвестный заказ.")
+    return order
+
+
+async def read_buyer_status(payment_id, user_id):
+    """Read the authenticated buyer's recorded order state without banking calls."""
+    order = await _owned_order(payment_id, user_id)
+    return {
+        "ok": True,
+        "payment_id": "tb-" + order["id"],
+        "status": order["state"],
+        "tokens": order["tokens"] if order["state"] == "applied" else 0,
+    }
+
+
+async def buyer_status(payment_id, user_id):
+    order = await _owned_order(payment_id, user_id)
     result = await reconcile(order)
     if result["status"] == "applied":
         result["tokens"] = order["tokens"]

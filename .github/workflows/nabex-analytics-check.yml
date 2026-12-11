@@ -1,0 +1,220 @@
+name: NABEX analytics verification
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/nabex-analytics]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: nabex_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nabex_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NABEX_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+      NABEX_TEST_DSN: postgresql://postgres:ci_only_password@127.0.0.1:5432/nabex_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright Chromium
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Run responsive visual smoke tests
+        run: |
+          python -m http.server 4173 --directory web_workspace_frontend > /tmp/nabex-preview.log 2>&1 &
+          echo $! > /tmp/nabex-preview.pid
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:4173/ > /dev/null
+          node tests/test_mobile_visual.mjs
+          node tests/test_theme_switching.mjs
+          node tests/test_admin_analytics_visual.mjs
+          node tests/test_english_localization_audit.mjs
+      - name: Upload English localization audit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nabex-english-localization-audit-${{ github.run_number }}
+          path: test-results/localization/english-localization-audit.json
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Upload admin analytics screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nabex-admin-analytics-${{ github.run_number }}
+          path: test-results/admin-analytics/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload responsive screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nabex-mobile-visual-${{ github.run_number }}
+          path: test-results/mobile/
+          if-no-files-found: ignore
+          retention-days: 7
+      - run: node --check web_workspace_frontend/app.js
+      - run: node --test tests/test_premium_landing.mjs
+      - run: node --test tests/test_partner_program_frontend.mjs
+      - name: Run payment chooser and workspace checkout tests
+        run: |
+          node tests/test_payment_chooser.cjs
+          node tests/test_payment_frontend.cjs
+          node tests/test_payment_chooser_visual.mjs
+          node tests/test_tg_payment_return.cjs
+      - run: python -m unittest discover -s tests -p 'test_profile_preferences.py' -v
+      - run: python -m unittest discover -s tests -p 'test_prompts_admin_auth.py' -v
+      - run: python -m unittest discover -s tests -p 'test_kling3_kie_auth.py' -v
+      - run: python -m unittest discover -s tests -p 'test_seedance25_task_id_persistence.py' -v
+      - run: python -m unittest discover -s tests -p 'test_seedance25_reliable_worker.py' -v
+      - run: python -m unittest discover -s tests -p 'test_legacy_tts_auth.py' -v
+      - run: python -m unittest discover -s tests -p 'test_legacy_songwriter_auth.py' -v
+      - run: python -m unittest discover -s tests -p 'test_yookassa_dual_shop.py' -v
+      - run: python -m unittest discover -s tests -p 'test_workspace_payment_status.py' -v
+      - run: python -m compileall -q workspace_payment_status.py app/routers/web_workspace_api.py tests/test_workspace_payment_status.py
+      - run: node --test tests/test_image26_frontend.mjs
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_partner_program.py' -v
+      - run: python -m unittest discover -s tests -p 'test_partner_events_reliable_worker.py' -v
+      - name: Verify partner event recovery and dead-letter persistence in Redis
+        run: python -m unittest discover -s tests -p 'test_partner_events_redis.py' -v
+      - run: python -m py_compile worker_chat.py tests/test_partner_events_reliable_worker.py
+      - run: python -m py_compile app/services/partner_program.py tests/test_partner_program.py
+      - run: python -m unittest discover -s tests -p 'test_tbank*.py' -v
+      - run: python -m unittest discover -s tests -p 'test_seedance25_worker_processor.py' -v
+      - run: python -m unittest discover -s tests -p 'test_kling3_kie_reliable_worker.py' -v
+      - run: python -m unittest discover -s tests -p 'test_workspace_music_reliable.py' -v
+      - run: python -m unittest discover -s tests -p 'test_workspace_suno_models.py' -v
+      - run: python -m unittest discover -s tests -p 'test_kling3_turbo_reliable_worker.py' -v
+      - run: python -m unittest discover -s tests -p 'test_grok_reliable_worker.py' -v
+      - run: python -m unittest discover -s tests -p 'test_veo31_fast_relax_reliable_worker.py' -v
+      - run: python -m unittest discover -s tests -p 'test_wan3_reliable_worker.py' -v
+      - run: python -m unittest discover -s tests -p 'test_grok_video_kie.py' -v && python -m unittest discover -s tests -p 'test_veo31_fast_relax_kie.py' -v
+      - run: python -m unittest discover -s tests -p 'test_kie_video_transport_contracts.py' -v
+      - name: Verify Seedance 2.5 task recovery state in Redis
+        env:
+          REDIS_URL: redis://127.0.0.1:6379/15
+        run: python -m unittest discover -s tests -p 'test_seedance25_worker_redis.py' -v
+      - run: python -m unittest discover -s tests -p 'test_admin_auth_sessions.py' -v
+      - run: python -m unittest discover -s tests -p 'test_admin_analytics_api.py' -v
+      - run: python -m unittest discover -s tests -p 'test_admin_analytics_page.py' -v
+      - run: python -m unittest discover -s tests -p 'test_yookassa_refund_fetch.py' -v
+      - name: Create isolated analytics environment
+        run: |
+          python -m venv .venv-analytics
+          .venv-analytics/bin/pip install -r analytics/requirements.txt
+      - run: .venv-analytics/bin/python -m unittest discover -s analytics/tests -v
+      - run: .venv-analytics/bin/python -m unittest discover -s analytics/tests -p 'test_yookassa_refund_ledger_migration.py' -v
+      - run: .venv-analytics/bin/python -m compileall -q analytics
+      - run: .venv-analytics/bin/python -c "import psycopg; from mcp.server.fastmcp import FastMCP; import analytics.mcp_server; import analytics.remote_mcp; import analytics.financial_statement"
+      - run: python -m unittest discover -s tests -p 'test_gpt_image_26_kie.py' -v && python -m unittest discover -s tests -p 'test_openai_gpt_image_26.py' -v
+      - run: python -m unittest discover -s tests -p 'test_gpt_image_26_queue.py' -v
+      - run: python -m unittest discover -s tests -p 'test_gpt_image_26_redis.py' -v
+      - run: python -m compileall -q yookassa_flow.py yookassa_recovery.py yookassa_store.py gpt_image_26_kie.py gpt_image_26_queue.py app/services/workspace_worker_jobs.py worker_workspace_media.py app/routers/web_workspace_api.py worker_workspace_image.py tests/test_gpt_image_26_kie.py tests/test_gpt_image_26_queue.py tests/test_seedance25_reliable_worker.py tests/test_seedance25_worker_processor.py tests/test_seedance25_worker_redis.py tests/test_kling3_kie_reliable_worker.py tests/test_workspace_music_reliable.py tests/test_kling3_turbo_reliable_worker.py tests/test_grok_reliable_worker.py tests/test_veo31_fast_relax_reliable_worker.py tests/test_wan3_reliable_worker.py wan3_kie.py grok_video_replicate.py veo31_fast_relax_kie.py tests/test_grok_video_kie.py tests/test_veo31_fast_relax_reliable_worker.py tests/test_veo31_fast_relax_kie.py tests/test_wan3_reliable_worker.py tests/test_kie_video_transport_contracts.py tests/test_workspace_suno_models.py
+      # Re-run this read-only credential check after KIE_API_TOKEN secret updates.
+      # Recheck KIE credentials after key rotation.
+      - name: Test Nano Banana Pro NEW Workspace pipeline without paid provider calls
+        run: |
+          python -m unittest discover -s tests -p 'test_workspace_image_mock_pipeline.py' -v
+          python -m compileall -q nano_banana_pro_new_kie.py app/services/workspace_worker_jobs.py app/routers/web_workspace_api.py tests/test_workspace_image_mock_pipeline.py
+      - name: Verify KIE API key (read-only credit check)
+        env:
+          KIE_API_TOKEN: ${{ secrets.KIE_API_TOKEN }}
+        run: |
+          if [ -z "$KIE_API_TOKEN" ]; then
+            echo "KIE_API_TOKEN repository secret is missing or unavailable to this workflow."
+            exit 1
+          fi
+          python - <<'PY'
+          import json
+          import os
+          import socket
+          import time
+          import urllib.error
+          import urllib.request
+          from urllib.parse import urlparse
+
+          token = "".join(os.environ["KIE_API_TOKEN"].split())
+          if not token:
+              raise SystemExit("KIE_API_TOKEN is empty.")
+          # Use KIE official API endpoint now that kie.ai DNS service has been restored.
+          api_base = (os.getenv("KIE_API_BASE") or "https://api.kie.ai").strip().rstrip("/")
+          api_host = urlparse(api_base).hostname
+          if not api_host:
+              raise SystemExit("KIE_API_BASE is not a valid HTTPS URL.")
+          dns_error = None
+          for attempt in range(1, 4):
+              try:
+                  socket.getaddrinfo(api_host, 443, type=socket.SOCK_STREAM)
+                  print("KIE API system DNS lookup: successful.")
+                  dns_error = None
+                  break
+              except OSError as error:
+                  dns_error = error
+                  if attempt < 3:
+                      time.sleep(3 * attempt)
+          if dns_error is not None:
+              raise SystemExit(
+                  f"KIE API DNS lookup failed for {api_host}: {type(dns_error).__name__}."
+              )
+          request = urllib.request.Request(
+              api_base + "/api/v1/chat/credit",
+              headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+              method="GET",
+          )
+          # Use a direct connection rather than inheriting an unrelated runner proxy.
+          opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+          for attempt in range(1, 4):
+              try:
+                  with opener.open(request, timeout=20) as response:
+                      payload = json.loads(response.read().decode("utf-8"))
+                      if payload.get("code") != 200:
+                          raise SystemExit(
+                              f"KIE authentication failed: API code {payload.get('code')}"
+                          )
+                      print("KIE API authentication: successful (HTTP 200, API code 200).")
+                      print("Credit balance was intentionally not printed.")
+                      break
+              except urllib.error.HTTPError as error:
+                  print(f"KIE API authentication failed: HTTP {error.code}.")
+                  raise
+              except urllib.error.URLError as error:
+                  if attempt == 3:
+                      print(
+                          "KIE API network request failed after 3 attempts: "
+                          f"{type(error.reason).__name__}."
+                      )
+                      raise
+                  time.sleep(3 * attempt)
+          PY

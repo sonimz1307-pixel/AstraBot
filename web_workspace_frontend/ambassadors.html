@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#08090c" />
+  <meta name="description" content="Станьте партнёром NABEX: делитесь ссылкой на AI-платформу, отслеживайте рекомендации и начисления в личном кабинете." />
+  <title>Партнёрская программа NABEX — для амбассадоров</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <script>
+    (() => {
+      try {
+        const theme = localStorage.getItem('nabex:interfaceTheme') === 'light' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+      } catch (_) {
+        document.documentElement.dataset.theme = 'dark';
+      }
+      try {
+        document.documentElement.dataset.language = localStorage.getItem('nabex:interfaceLanguage') === 'en' ? 'en' : 'ru';
+      } catch (_) {
+        document.documentElement.dataset.language = 'ru';
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./premium-theme.css" />
+  <link rel="stylesheet" href="./ambassadors.css?v=1" />
+  <script defer src="./theme-preferences.js"></script>
+</head>
+<body class="ambassadors-page">
+  <main class="ambassadors-shell">
+    <header class="ambassadors-topbar">
+      <a class="ambassadors-brand" href="./index.html" aria-label="NABEX — главная">
+        <span class="ambassadors-mark" aria-hidden="true">A</span>
+        <span class="ambassadors-brand-copy">
+          <strong>NABEX</strong>
+          <small>AI CREATIVE WORKSPACE</small>
+        </span>
+      </a>
+      <nav class="ambassadors-actions" aria-label="Настройки страницы">
+        <button class="ambassadors-language" type="button" data-language-toggle aria-label="Switch language">
+          <span data-language-option="ru" class="is-active">RU</span>
+          <span data-language-option="en">EN</span>
+        </button>
+        <button class="ambassadors-theme" type="button" data-theme-toggle aria-label="Переключить тему" title="Переключить тему">☀</button>
+        <a class="ambassadors-back" href="./index.html">
+          <span class="lang-ru">На главную</span>
+          <span class="lang-en">Home</span>
+        </a>
+      </nav>
+    </header>
+
+    <section class="ambassadors-hero" aria-labelledby="ambassadors-title">
+      <div class="ambassadors-hero-copy">
+        <span class="ambassadors-eyebrow"><span class="eyebrow-dot"></span><span class="lang-ru">ПАРТНЁРСКАЯ ПРОГРАММА NABEX</span><span class="lang-en">NABEX PARTNER PROGRAM</span></span>
+        <h1 id="ambassadors-title">
+          <span class="lang-ru">Делитесь тем,<br /><em>что вдохновляет.</em></span>
+          <span class="lang-en">Share what<br /><em>inspires you.</em></span>
+        </h1>
+        <p class="ambassadors-lead">
+          <span class="lang-ru">Рассказывайте о NABEX своей аудитории, приглашайте новых пользователей и отслеживайте партнёрские начисления в одном личном кабинете.</span>
+          <span class="lang-en">Introduce NABEX to your audience, invite new users, and track your partner commissions in one personal dashboard.</span>
+        </p>
+        <div class="ambassadors-hero-actions">
+          <a class="ambassadors-primary" href="./index.html?studio=partner#workspace">
+            <span class="lang-ru">Стать партнёром</span>
+            <span class="lang-en">Become a partner</span>
+            <span aria-hidden="true">↗</span>
+          </a>
+          <a class="ambassadors-secondary" href="#how-it-works">
+            <span class="lang-ru">Как это работает</span>
+            <span class="lang-en">How it works</span>
+          </a>
+        </div>
+        <p class="ambassadors-hero-note">
+          <span class="lang-ru">Начните с входа в NABEX — партнёрский кабинет доступен в рабочем пространстве.</span>
+          <span class="lang-en">Sign in to NABEX to open your partner dashboard in the workspace.</span>
+        </p>
+      </div>
+
+      <aside class="ambassadors-reward-card" aria-label="Партнёрское вознаграждение">
+        <div class="reward-card-top">
+          <span class="reward-orbit" aria-hidden="true"><span></span></span>
+          <span class="reward-label"><span class="lang-ru">ВОЗНАГРАЖДЕНИЕ</span><span class="lang-en">PARTNER REWARD</span></span>
+        </div>
+        <div class="reward-value reward-value-terms"><span class="lang-ru">По условиям</span><span class="lang-en">Program terms</span></div>
+        <p class="reward-caption">
+          <span class="lang-ru">Актуальный процент начисления отображается в личном кабинете</span>
+          <span class="lang-en">Your current commission rate is shown in the partner dashboard</span>
+        </p>
+        <div class="reward-divider"></div>
+        <div class="reward-meta">
+          <span class="reward-meta-icon" aria-hidden="true">↗</span>
+          <span>
+            <strong><span class="lang-ru">Начисления за рекомендации</span><span class="lang-en">Referral commissions</span></strong>
+            <small><span class="lang-ru">Фактические начисления видны в кабинете</span><span class="lang-en">Actual commissions are shown in your dashboard</span></small>
+          </span>
+        </div>
+        <div class="reward-glow" aria-hidden="true"></div>
+      </aside>
+    </section>
+
+    <section class="ambassadors-facts" aria-label="Условия программы">
+      <article class="fact-card">
+        <span class="fact-index">01 / REWARD</span>
+        <strong class="fact-text"><span class="lang-ru">В кабинете</span><span class="lang-en">In dashboard</span></strong>
+        <p><span class="lang-ru">Актуальная ставка и начисления</span><span class="lang-en">Current rate and commissions</span></p>
+      </article>
+      <article class="fact-card">
+        <span class="fact-index">02 / PAYOUT</span>
+        <strong>1 000 ₽</strong>
+        <p><span class="lang-ru">Минимальная сумма вывода*</span><span class="lang-en">Minimum payout amount*</span></p>
+      </article>
+      <article class="fact-card">
+        <span class="fact-index">03 / TIMING</span>
+        <strong>3 <small><span class="lang-ru">дня</span><span class="lang-en">days</span></small></strong>
+        <p><span class="lang-ru">До 3 рабочих дней на обработку заявки</span><span class="lang-en">Up to 3 business days to process a request</span></p>
+      </article>
+    </section>
+
+    <section class="ambassadors-section" id="how-it-works">
+      <div class="section-heading">
+        <span class="ambassadors-eyebrow"><span class="lang-ru">ПРОСТОЙ СТАРТ</span><span class="lang-en">GETTING STARTED</span></span>
+        <h2><span class="lang-ru">Три шага до первого начисления</span><span class="lang-en">Three steps to your first commission</span></h2>
+        <p><span class="lang-ru">Всё необходимое уже собрано внутри NABEX.</span><span class="lang-en">Everything you need is already built into NABEX.</span></p>
+      </div>
+      <div class="ambassadors-steps">
+        <article class="step-card">
+          <span class="step-number">01</span>
+          <div class="step-icon" aria-hidden="true">◎</div>
+          <h3><span class="lang-ru">Войдите в NABEX</span><span class="lang-en">Sign in to NABEX</span></h3>
+          <p><span class="lang-ru">Откройте рабочее пространство и выберите раздел «Партнёрка». При первом открытии система подготовит ваш партнёрский профиль.</span><span class="lang-en">Open the workspace and choose “Partners”. Your partner profile is created when you first open the section.</span></p>
+        </article>
+        <article class="step-card">
+          <span class="step-number">02</span>
+          <div class="step-icon" aria-hidden="true">↗</div>
+          <h3><span class="lang-ru">Поделитесь ссылкой</span><span class="lang-en">Share your link</span></h3>
+          <p><span class="lang-ru">Скопируйте персональную ссылку на сайт или Telegram-бота и разместите её там, где вашей аудитории будет полезен NABEX.</span><span class="lang-en">Copy your personal website or Telegram bot link and share it where your audience can discover NABEX.</span></p>
+        </article>
+        <article class="step-card">
+          <span class="step-number">03</span>
+          <div class="step-icon" aria-hidden="true">◷</div>
+          <h3><span class="lang-ru">Следите за результатом</span><span class="lang-en">Track your results</span></h3>
+          <p><span class="lang-ru">Отслеживайте приглашённых пользователей, оплаты, начисления и баланс. Когда сумма доступна к выводу, отправьте заявку из кабинета.</span><span class="lang-en">Track referrals, payments, commissions, and your balance. Submit a payout request from the dashboard when funds are available.</span></p>
+        </article>
+      </div>
+    </section>
+
+    <section class="ambassadors-dashboard">
+      <div class="dashboard-copy">
+        <span class="ambassadors-eyebrow"><span class="lang-ru">ЛИЧНЫЙ КАБИНЕТ</span><span class="lang-en">YOUR DASHBOARD</span></span>
+        <h2><span class="lang-ru">Вся партнёрская статистика — в одном месте</span><span class="lang-en">All your partner activity in one place</span></h2>
+        <p><span class="lang-ru">Не нужно вести таблицы вручную: кабинет показывает рефералов, оплаты, фактические начисления и историю выплат.</span><span class="lang-en">No need to maintain spreadsheets manually. Your dashboard shows referrals, payments, actual commissions, and payout history.</span></p>
+        <a class="dashboard-link" href="./index.html?studio=partner#workspace">
+          <span class="lang-ru">Перейти в партнёрский кабинет</span>
+          <span class="lang-en">Open partner dashboard</span>
+          <span aria-hidden="true">→</span>
+        </a>
+      </div>
+      <div class="dashboard-preview" aria-label="Возможности партнёрского кабинета">
+        <div class="preview-topline">
+          <span class="preview-dot"></span><span class="preview-dot"></span><span class="preview-dot"></span>
+          <span class="preview-window-label">NABEX / PARTNERS</span>
+        </div>
+        <div class="preview-heading">
+          <span class="lang-ru">Партнёрская программа</span><span class="lang-en">Partner program</span>
+          <span class="preview-live"><span></span> LIVE</span>
+        </div>
+        <div class="preview-metrics">
+          <div><small><span class="lang-ru">Рефералы</span><span class="lang-en">Referrals</span></small><strong>—</strong></div>
+          <div><small><span class="lang-ru">Оплатили</span><span class="lang-en">Paid</span></small><strong>—</strong></div>
+          <div><small><span class="lang-ru">Доступно</span><span class="lang-en">Available</span></small><strong>— ₽</strong></div>
+        </div>
+        <div class="preview-link-row"><span class="preview-link-icon">↗</span><span><strong><span class="lang-ru">Ссылка на сайт</span><span class="lang-en">Website referral link</span></strong><small>nabex.ru/?ref=••••••</small></span><span class="preview-copy">COPY</span></div>
+        <div class="preview-link-row"><span class="preview-link-icon">✈</span><span><strong><span class="lang-ru">Ссылка на Telegram</span><span class="lang-en">Telegram referral link</span></strong><small>t.me/NeiroAstraBot?start=ref_••••</small></span><span class="preview-copy">COPY</span></div>
+        <p class="preview-disclaimer"><span class="lang-ru">Демонстрация интерфейса. Ваши показатели появятся после входа.</span><span class="lang-en">Interface preview. Your statistics appear after sign-in.</span></p>
+      </div>
+    </section>
+
+    <section class="ambassadors-payout">
+      <div class="payout-symbol" aria-hidden="true">₽</div>
+      <div>
+        <span class="ambassadors-eyebrow"><span class="lang-ru">ВЫПЛАТЫ</span><span class="lang-en">PAYOUTS</span></span>
+        <h2><span class="lang-ru">Понятный путь от начисления до выплаты</span><span class="lang-en">A clear path from commission to payout</span></h2>
+        <p><span class="lang-ru">Заявка на вывод оформляется в личном кабинете. Для неё указываются сумма, номер карты и ФИО получателя. В кабинете также доступна история статусов выплат.</span><span class="lang-en">Submit a payout request in your dashboard with the amount, card number, and recipient’s full name. You can also review payout status history there.</span></p>
+      </div>
+      <div class="payout-note">
+        <strong>от 1 000 ₽</strong>
+        <span><span class="lang-ru">Минимальная сумма вывода*</span><span class="lang-en">Minimum payout amount*</span></span>
+        <small><span class="lang-ru">На карту РФ · до 3 рабочих дней</span><span class="lang-en">Russian bank card · up to 3 business days</span></small>
+      </div>
+    </section>
+
+    <section class="ambassadors-faq">
+      <div class="section-heading">
+        <span class="ambassadors-eyebrow"><span class="lang-ru">ВОПРОСЫ И ОТВЕТЫ</span><span class="lang-en">FAQ</span></span>
+        <h2><span class="lang-ru">Перед началом</span><span class="lang-en">Before you begin</span></h2>
+      </div>
+      <div class="faq-list">
+        <details>
+          <summary><span class="lang-ru">Где получить персональные ссылки?</span><span class="lang-en">Where can I get my referral links?</span><span class="faq-plus">+</span></summary>
+          <p><span class="lang-ru">Войдите в NABEX, откройте рабочее пространство и выберите «Партнёрка». В кабинете появятся отдельные ссылки для сайта и Telegram-бота.</span><span class="lang-en">Sign in to NABEX, open the workspace, and select “Partners”. Your website and Telegram bot links will appear in the dashboard.</span></p>
+        </details>
+        <details>
+          <summary><span class="lang-ru">Где посмотреть процент и начисления?</span><span class="lang-en">Where can I see the rate and commissions?</span><span class="faq-plus">+</span></summary>
+          <p><span class="lang-ru">Процент по конкретной оплате и сумма начисления отображаются в истории начислений партнёрского кабинета. Условия программы могут изменяться.</span><span class="lang-en">The rate applied to each payment and the commission amount are shown in your partner dashboard’s commission history. Program terms may change.</span></p>
+        </details>
+        <details>
+          <summary><span class="lang-ru">Когда можно запросить выплату?</span><span class="lang-en">When can I request a payout?</span><span class="faq-plus">+</span></summary>
+          <p><span class="lang-ru">Когда доступный баланс достигнет минимальной суммы вывода, отправьте заявку в кабинете. Текущий порог отображается там же.</span><span class="lang-en">Once your available balance reaches the minimum payout amount, submit a request in the dashboard. The current threshold is shown there.</span></p>
+        </details>
+        <details>
+          <summary><span class="lang-ru">Нужно ли отдельно регистрироваться?</span><span class="lang-en">Do I need a separate registration?</span><span class="faq-plus">+</span></summary>
+          <p><span class="lang-ru">Нет. Используйте свой аккаунт NABEX. Партнёрский профиль создаётся при первом открытии раздела «Партнёрка».</span><span class="lang-en">No. Use your existing NABEX account. Your partner profile is created when you first open the “Partners” section.</span></p>
+        </details>
+      </div>
+    </section>
+
+    <section class="ambassadors-final">
+      <span class="ambassadors-eyebrow"><span class="lang-ru">ВАША АУДИТОРИЯ. ВАШИ РЕКОМЕНДАЦИИ. NABEX.</span><span class="lang-en">YOUR AUDIENCE. YOUR REFERRALS. NABEX.</span></span>
+      <h2><span class="lang-ru">Начните партнёрство с NABEX</span><span class="lang-en">Start your NABEX partnership</span></h2>
+      <p><span class="lang-ru">Войдите в рабочее пространство и откройте партнёрский кабинет.</span><span class="lang-en">Sign in to the workspace and open your partner dashboard.</span></p>
+      <a class="ambassadors-primary" href="./index.html?studio=partner#workspace">
+        <span class="lang-ru">Открыть кабинет партнёра</span>
+        <span class="lang-en">Open partner dashboard</span>
+        <span aria-hidden="true">↗</span>
+      </a>
+    </section>
+
+    <footer class="ambassadors-footer">
+      <a class="ambassadors-brand" href="./index.html"><span class="ambassadors-mark" aria-hidden="true">A</span><span class="ambassadors-brand-copy"><strong>NABEX</strong><small>AI CREATIVE WORKSPACE</small></span></a>
+      <div class="footer-links">
+        <a href="./terms.html"><span class="lang-ru">Условия использования</span><span class="lang-en">Terms of use</span></a>
+        <a href="./privacy.html"><span class="lang-ru">Конфиденциальность</span><span class="lang-en">Privacy</span></a>
+        <a href="mailto:sonimz1307@gmail.com"><span class="lang-ru">Связаться с нами</span><span class="lang-en">Contact us</span></a>
+      </div>
+      <p class="ambassadors-footnote">
+        <span class="lang-ru">* Минимальный порог и доступный способ выплаты отображаются в партнёрском кабинете и могут зависеть от актуальных настроек программы. Размер начисления по конкретной оплате показывается в истории начислений.</span>
+        <span class="lang-en">* The minimum threshold and available payout method are shown in the partner dashboard and may depend on the current program settings. The commission for each qualifying payment is shown in commission history.</span>
+      </p>
+    </footer>
+  </main>
+
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const languageKey = 'nabex:interfaceLanguage';
+      const applyLanguage = (language) => {
+        const value = language === 'en' ? 'en' : 'ru';
+        root.dataset.language = value;
+        document.documentElement.lang = value;
+        document.querySelectorAll('[data-language-option]').forEach((button) => {
+          const active = button.dataset.languageOption === value;
+          button.classList.toggle('is-active', active);
+          button.setAttribute('aria-pressed', String(active));
+        });
+        document.title = value === 'en'
+          ? 'NABEX Partner Program — Ambassadors'
+          : 'Партнёрская программа NABEX — для амбассадоров';
+        try { localStorage.setItem(languageKey, value); } catch (_) {}
+      };
+      applyLanguage(root.dataset.language || 'ru');
+      document.querySelector('[data-language-toggle]')?.addEventListener('click', () => {
+        applyLanguage(root.dataset.language === 'en' ? 'ru' : 'en');
+      });
+      window.addEventListener('storage', (event) => {
+        if (event.key === languageKey) applyLanguage(event.newValue);
+      });
+    })();
+  </script>
+</body>
+</html>

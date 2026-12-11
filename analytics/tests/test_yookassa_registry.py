@@ -1,0 +1,81 @@
+import unittest
+from decimal import Decimal
+
+from analytics.calendar_cash_statement import calendar_cash_statement
+from analytics.yookassa_registry import build_yookassa_settlement_entries, parse_yookassa_registry
+
+_PAYMENTS = """РЕЕСТР ПЛАТЕЖЕЙ ПО ДОГОВОРУ ТЕСТ.1 (123456)
+Дата платежей: 2026-03-31
+
+Идентификатор платежа;Сумма платежа;Валюта платежа;Сумма за вычетом комиссии и НДС;Время платежа;Описание
+payment-a;100.00;RUB;97,50;31.03.2026 23:55:00;"Тест; касса"
+
+Сумма принятых платежей типа AC: 100.00 RUB
+Сумма принятых платежей: 100.00 RUB
+Сумма принятых платежей за вычетом комиссии и НДС: 97.50 RUB
+Число платежей: 1
+По договору ТЕСТ.1
+"""
+_REFUNDS = """РЕЕСТР ВОЗВРАТОВ ПО ДОГОВОРУ ТЕСТ.1 (123456)
+Дата возвратов: 2026-04-02
+
+Идентификатор возврата;Идентификатор платежа;Сумма возврата;Валюта возврата;Время возврата
+refund-a;payment-a;25.00;RUB;31.03.2026 23:59:00
+
+Сумма возвратов: 25.00 RUB
+Число возвратов: 1
+По договору ТЕСТ.1
+"""
+
+
+class YooKassaRegistryTests(unittest.TestCase):
+    def test_payments_and_refunds_keep_operation_dates_separate_from_postings(self):
+        payments = parse_yookassa_registry("\ufeff" + _PAYMENTS, shop_id="123456", kind="payments")
+        refunds = parse_yookassa_registry(_REFUNDS, shop_id="123456", kind="refunds")
+        self.assertEqual(payments["operations"][0]["withheld_rub"], Decimal("2.50"))
+        self.assertEqual(refunds["operations"][0]["payment_id"], "payment-a")
+        self.assertEqual(refunds["operations"][0]["operation_at"].day, 31)
+        self.assertEqual(refunds["report_period"], "2026-04-02")
+
+        sale_entries = build_yookassa_settlement_entries(payments, {
+            "yookassa:123456:payment:payment-a": dict(amount_rub="100", posted_date_msk="2026-04-01", source_ref="bank:1"),
+            "yookassa:123456:withheld:payment-a": dict(amount_rub="2.50", posted_date_msk="2026-04-01", source_ref="bank:1"),
+        })
+        refund_entries = build_yookassa_settlement_entries(refunds, {
+            "yookassa:123456:refund:refund-a": dict(amount_rub="25", posted_date_msk="2026-04-03", source_ref="bank:2"),
+        })
+        self.assertNotIn("cash_refunds", sale_entries)
+        self.assertEqual(refund_entries["cash_refunds"][0]["posted_date_msk"], "2026-04-03")
+        sources = {category: dict(source_ref="bank:matched", coverage_start="2026-03-01",
+                                  coverage_end="2026-05-01", entries=entries)
+                   for category, entries in {**sale_entries, **refund_entries}.items()}
+        march = calendar_cash_statement(start="2026-03-01", end="2026-04-01", sources=sources)
+        april = calendar_cash_statement(start="2026-04-01", end="2026-05-01", sources=sources)
+        self.assertEqual(march["receipts"], Decimal("0.00"))
+        self.assertEqual(april["net_receipts"], Decimal("75.00"))
+        self.assertEqual(april["payment_fees"], Decimal("2.50"))
+
+    def test_mismatched_store_totals_duplicate_rows_and_missing_dates_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "does not match the requested kind and shop"):
+            parse_yookassa_registry(_PAYMENTS, shop_id="678901", kind="payments")
+        bad_total = _PAYMENTS.replace("Число платежей: 1", "Число платежей: 2")
+        with self.assertRaisesRegex(ValueError, "totals disagree"):
+            parse_yookassa_registry(bad_total, shop_id="123456", kind="payments")
+        bad_net = _PAYMENTS.replace("97.50 RUB", "99.50 RUB")
+        with self.assertRaisesRegex(ValueError, "net total disagrees"):
+            parse_yookassa_registry(bad_net, shop_id="123456", kind="payments")
+        row = next(line for line in _PAYMENTS.splitlines() if line.startswith("payment-a;"))
+        with self.assertRaisesRegex(ValueError, "identifiers are missing or duplicated"):
+            parse_yookassa_registry(_PAYMENTS.replace(row, f"{row}\n{row}"), shop_id="123456", kind="payments")
+
+        refunds = parse_yookassa_registry(_REFUNDS, shop_id="123456", kind="refunds")
+        with self.assertRaisesRegex(ValueError, "does not cover"):
+            build_yookassa_settlement_entries(refunds, {})
+        with self.assertRaisesRegex(ValueError, "amount does not match"):
+            build_yookassa_settlement_entries(refunds, {
+                "yookassa:123456:refund:refund-a": dict(amount_rub="26", posted_date_msk="2026-04-03", source_ref="bank:2"),
+            })
+        with self.assertRaisesRegex(ValueError, "timezone-aware posting timestamp"):
+            build_yookassa_settlement_entries(refunds, {
+                "yookassa:123456:refund:refund-a": dict(amount_rub="25", source_ref="bank:2"),
+            })

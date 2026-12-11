@@ -1,0 +1,419 @@
+"""Read-only staging reconciliation of paid top-ups and generation debits."""
+
+from decimal import Decimal
+from uuid import NAMESPACE_URL, uuid5
+
+from analytics.tbank_cash_import import _load_tbank_cash_inputs
+from analytics.tbank_receipts import _verified_tbank_orders
+from analytics.token_revenue_attribution import (
+    _timestamp,
+    attribute_paid_token_revenue,
+    attribute_paid_token_revenue_for_period,
+)
+
+
+# These billing paths preserve the charge reference when they return tokens.
+_GENERATION_REFUND_REASONS = {
+    "grok_video": "grok_video_refund",
+    "kling_hold": "kling_rollback",
+    "kling3_kie_create": "kling3_kie_refund",
+    "kling3_turbo_create": "kling3_turbo_refund",
+    "seedance25_video": "seedance25_video_refund",
+    "suno_generation": "suno_refund",
+    "veo31_fast_relax_video": "veo31_fast_relax_video_refund",
+    "wan3_video": "wan3_video_refund",
+    "workspace_music": "workspace_music_refund",
+}
+_SUCCESSFUL = {"success", "succeeded", "completed", "done"}
+_ABORTED = {"failed", "cancelled", "canceled"}
+_NON_BONUS_REASON_MARKERS = (
+    "topup", "top_up", "payment", "purchase", "subscription", "stars", "refund", "rollback",
+    "transfer", "merge", "payout",
+)
+
+
+def reconcile_token_revenue(connection, *, payment_ids=(), generation_entries,
+                            replay_full_history=False, verified_bonus_credits=(), tbank_manifest_path=None,
+                            reporting_start_at=None, reporting_end_at=None):
+    """Apply FIFO to an explicitly selected set of confirmed source records.
+
+    The caller supplies payment IDs and independently verified generation
+    evidence with persisted charge_ref, charge_reason and model. The default
+    accepts successful jobs and stops on a linked refund. Full-history replay
+    verifies all ledger rows and current balances for the selected owners and
+    their zero-balance Telegram aliases. It replays each historical balance
+    separately and requires a full refund for any failed or cancelled generation.
+    Recorded successful cash refunds leave the affected top-ups unresolved.
+    T-Bank top-ups require full-history replay and verified absence of cash refunds.
+    Optional timezone-aware reporting bounds select generation debits by ledger time.
+    Verified bonus evidence must come from an independently checked non-sale source.
+    This staging entry point requires an idle source connection.
+    """
+    if type(replay_full_history) is not bool:
+        raise ValueError("Full-history replay must be explicitly enabled")
+    reporting_window = reporting_start_at is not None or reporting_end_at is not None
+    if reporting_window:
+        if not replay_full_history:
+            raise ValueError("A reporting period requires full-history replay")
+        start = _timestamp(reporting_start_at, "reporting start")
+        end = _timestamp(reporting_end_at, "reporting end")
+        if start >= end:
+            raise ValueError("Reporting period start must precede end")
+    if not isinstance(payment_ids, (list, tuple)) or not isinstance(generation_entries, (list, tuple)):
+        raise ValueError("Payment IDs and generation entries must be lists or tuples")
+    bonus_by_id = _indexed_bonus_evidence(verified_bonus_credits)
+    if bonus_by_id and not replay_full_history:
+        raise ValueError("Verified bonus credits require full-history replay")
+    tbank_selection = None
+    if tbank_manifest_path is not None:
+        if not replay_full_history:
+            raise ValueError("T-Bank top-ups require full-history replay")
+        tbank_selection = _load_tbank_cash_inputs(tbank_manifest_path)
+        if tbank_selection["expected_refund_ids"] != [] or tbank_selection["refund_entries"]:
+            raise ValueError("T-Bank token revenue requires verified absence of cash refunds")
+
+    payment_refs = {}
+    for payment_id in payment_ids:
+        if not isinstance(payment_id, str) or not payment_id.strip() or payment_id != payment_id.strip():
+            raise ValueError("Each payment requires a canonical payment ID")
+        if payment_id in payment_refs:
+            raise ValueError("Duplicate payment ID")
+        payment_refs[payment_id] = str(uuid5(NAMESPACE_URL, f"nabex:yookassa:{payment_id}"))
+
+    generations = {}
+    for generation in generation_entries:
+        if not isinstance(generation, dict):
+            raise ValueError("Each generation must be a mapping")
+        status = generation.get("status")
+        if not isinstance(status, str) or (
+            status not in _SUCCESSFUL and (not replay_full_history or status not in _ABORTED)
+        ):
+            raise ValueError("Generation requires independently confirmed success")
+        charge_ref = generation.get("charge_ref")
+        reason = generation.get("charge_reason")
+        model = generation.get("model")
+        if not all(isinstance(value, str) and value.strip() for value in (charge_ref, reason, model)):
+            raise ValueError("Generation requires charge_ref, charge_reason and model")
+        charge_ref = charge_ref.strip()
+        if charge_ref in generations:
+            raise ValueError("Duplicate generation charge reference")
+        generations[charge_ref] = (reason.strip(), model.strip(), status)
+
+    with connection.transaction():
+        with connection.cursor() as cursor:
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            cursor.execute("SET LOCAL statement_timeout = '3s'")
+            payment_rows = []
+            if payment_refs:
+                cursor.execute(
+                    """
+                    SELECT 1 FROM public.yookassa_refunds
+                     WHERE payment_id = ANY(%s::text[]) AND status = 'succeeded'
+                     LIMIT 1
+                    """,
+                    (list(payment_refs),),
+                )
+                if cursor.fetchone() is not None:
+                    raise ValueError("YooKassa top-up has a recorded cash refund; token revenue is unresolved")
+                cursor.execute(
+                    """
+                    SELECT p.payment_id, p.user_id, p.tokens, p.amount_rub,
+                           p.state, p.provider_status, p.payment_type,
+                           l.telegram_user_id, l.delta_tokens, l.reason, l.created_at,
+                           l.ref_id::text, l.meta->>'payment_id', l.id::text
+                      FROM unnest(%s::text[], %s::text[]) AS requested(payment_id, ref_id)
+                      JOIN public.yookassa_payment_intents p ON p.payment_id = requested.payment_id
+                      JOIN public.bot_balance_ledger l
+                        ON l.ref_id::text = requested.ref_id OR (
+                           l.meta->>'payment_id' = p.payment_id
+                           AND l.reason IS DISTINCT FROM 'tbank_topup'
+                           AND l.reason IS DISTINCT FROM 'tbank_subscription')
+                    """,
+                    (list(payment_refs), list(payment_refs.values())),
+                )
+                payment_rows = cursor.fetchall()
+            tbank_topups, tbank_credit_ids = _confirmed_tbank_topups(cursor, tbank_selection)
+            cursor.execute(
+                """
+                SELECT ledger.ref_id::text, ledger.telegram_user_id, ledger.delta_tokens,
+                       ledger.reason, ledger.created_at, ledger.id::text,
+                       ARRAY (
+                           SELECT refund.id::text FROM public.bot_balance_ledger refund
+                            WHERE ledger.reason = requested.charge_reason
+                              AND refund.reason = requested.refund_reason
+                              AND (refund.ref_id = ledger.ref_id OR
+                                   NULLIF(ledger.meta->>'ref_tag', '') = refund.meta->>'ref_tag')
+                       ) AS refund_ids
+                  FROM unnest(%s::text[], %s::text[], %s::text[])
+                       AS requested(charge_ref, charge_reason, refund_reason)
+                  JOIN public.bot_balance_ledger ledger ON ledger.ref_id::text = requested.charge_ref
+                """,
+                (list(generations), [reason for reason, _, _ in generations.values()],
+                 [_GENERATION_REFUND_REASONS.get(reason) for reason, _, _ in generations.values()]),
+            )
+            charge_rows = cursor.fetchall()
+            canonical_owners = _resolve_billing_owners(
+                cursor, payment_rows, charge_rows, bonus_by_id, tbank_topups,
+            )
+            paid_topups, credit_ids = _confirmed_topups(
+                payment_rows, payment_refs, canonical_owners, replay_full_history,
+            )
+            paid_topups.extend(tbank_topups)
+            credit_ids.update(tbank_credit_ids)
+            token_debits, debit_ids, refunds_by_id = _confirmed_debits(
+                charge_rows, generations, replay_full_history,
+            )
+            if not replay_full_history:
+                for debit in token_debits:
+                    debit["user_id"] = canonical_owners[debit["user_id"]]
+            token_refunds = []
+            bonus_credits = []
+            if replay_full_history:
+                owners = set(canonical_owners.values())
+                aliases = _verified_history_aliases(cursor, owners)
+                token_refunds, bonus_credits = _verify_full_history(
+                    cursor, owners, aliases, credit_ids | debit_ids, refunds_by_id, bonus_by_id,
+                )
+
+    events = dict(paid_topups=paid_topups, token_debits=token_debits,
+                  token_refunds=token_refunds, bonus_credits=bonus_credits)
+    history_verified = replay_full_history and bool(paid_topups or token_debits or bonus_credits)
+    if reporting_window:
+        result = attribute_paid_token_revenue_for_period(**events, start_at=start, end_at=end,
+                                                        full_history_verified=history_verified)
+        result["unattributed_tokens"] = result["unattributed_tokens_before_period_end"]
+        selected_debits = [item for item in token_debits if start <= item["charged_at"] < end]
+    else:
+        result = attribute_paid_token_revenue(**events)
+        selected_debits = token_debits
+    result["charge_times"] = {item["charge_id"]: item["charged_at"] for item in selected_debits}
+    result["full_history_verified"] = history_verified
+    return result
+
+
+reconcile_yookassa_token_revenue = reconcile_token_revenue
+
+
+def _confirmed_tbank_topups(cursor, selection):
+    if selection is None:
+        return [], set()
+    orders = _verified_tbank_orders(cursor, selection["order_ids"])
+    paid_topups, credit_ids = [], set()
+    for order_id, order in orders.items():
+        if order["is_subscription"]:
+            raise ValueError("T-Bank subscriptions require separate token revenue evidence")
+        paid_topups.append(dict(payment_id="tb-" + order_id, user_id=order["user_id"],
+                                tokens=order["tokens"], amount_rub=Decimal(order["amount_kopecks"]).scaleb(-2),
+                                credited_at=order["credited_at"]))
+        credit_ids.add(order["ledger_id"])
+    return paid_topups, credit_ids
+
+
+def _resolve_billing_owners(cursor, payment_rows, charge_rows, bonus_by_id, tbank_topups):
+    """Resolve raw billing IDs using the same exact-account-first rule as billing_db.
+
+    Exact workspace account IDs take precedence. Otherwise a Telegram ID must
+    map to exactly one workspace account. Unmapped IDs retain legacy identity;
+    ambiguous Telegram links are rejected rather than arbitrarily selecting one.
+    """
+    raw_ids = {bonus["user_id"] for bonus in bonus_by_id.values()}
+    raw_ids.update(topup["user_id"] for topup in tbank_topups)
+    for row in payment_rows:
+        for index in (1, 7):
+            if type(row[index]) is not int or row[index] <= 0:
+                raise ValueError("Payment evidence requires positive billing owner IDs")
+            raw_ids.add(row[index])
+    for row in charge_rows:
+        if type(row[1]) is not int or row[1] <= 0:
+            raise ValueError("Generation evidence requires positive billing owner IDs")
+        raw_ids.add(row[1])
+    if not raw_ids:
+        return {}
+
+    cursor.execute(
+        """
+        SELECT id, telegram_user_id
+          FROM public.workspace_accounts
+         WHERE id = ANY(%s::bigint[])
+            OR telegram_user_id = ANY(%s::bigint[])
+        """,
+        (list(raw_ids), list(raw_ids)),
+    )
+    exact_ids = set()
+    linked = {}
+    for account_id, telegram_id in cursor.fetchall():
+        if account_id in raw_ids:
+            exact_ids.add(account_id)
+        if telegram_id in raw_ids:
+            linked.setdefault(telegram_id, set()).add(account_id)
+
+    def resolve(raw_id):
+        if raw_id in exact_ids:
+            return raw_id
+        candidates = linked.get(raw_id, set())
+        if len(candidates) > 1:
+            raise ValueError("Telegram billing owner maps to multiple workspace accounts")
+        return next(iter(candidates)) if candidates else raw_id
+
+    return {raw_id: resolve(raw_id) for raw_id in raw_ids}
+
+
+def _verified_history_aliases(cursor, owners):
+    """Find unambiguous aliases whose balances can be replayed independently."""
+    owner_ids = list(owners)
+    cursor.execute(
+        """
+        SELECT account.telegram_user_id,
+               EXISTS (
+                   SELECT 1 FROM public.workspace_accounts other
+                    WHERE other.id <> account.id
+                      AND (other.id = account.telegram_user_id
+                           OR other.telegram_user_id = account.telegram_user_id)
+               ),
+               EXISTS (
+                   SELECT 1 FROM public.bot_user_balance balance
+                    WHERE balance.telegram_user_id = account.telegram_user_id
+                      AND balance.balance_tokens IS DISTINCT FROM 0
+               ), account.telegram_user_id = ANY(%s::bigint[])
+          FROM public.workspace_accounts account
+         WHERE (account.id = ANY(%s::bigint[]) OR account.telegram_user_id = ANY(%s::bigint[]))
+           AND account.telegram_user_id > 0 AND account.telegram_user_id <> account.id
+        """,
+        (owner_ids, owner_ids, owner_ids),
+    )
+    aliases = set()
+    for alias_id, ambiguous, has_balance, is_owner in cursor.fetchall():
+        if ambiguous or has_balance or is_owner:
+            raise ValueError("Full-history replay for linked accounts requires complete alias-ledger verification")
+        aliases.add(alias_id)
+    return aliases
+
+
+def _indexed_bonus_evidence(credits):
+    if not isinstance(credits, (list, tuple)):
+        raise ValueError("Verified bonus credits must be a list or tuple")
+    indexed = {}
+    for credit in credits:
+        if not isinstance(credit, dict):
+            raise ValueError("Each verified bonus credit must be a mapping")
+        ledger_id = credit.get("ledger_id")
+        if not isinstance(ledger_id, str) or not ledger_id.strip() or ledger_id in indexed:
+            raise ValueError("Missing or duplicate bonus ledger ID")
+        reason = credit.get("reason")
+        if (not isinstance(reason, str) or not reason.strip()
+                or any(marker in reason.casefold() for marker in _NON_BONUS_REASON_MARKERS)):
+            raise ValueError("Bonus credit requires a verified non-sale grant reason")
+        user_id, tokens = credit.get("user_id"), credit.get("tokens")
+        if any(type(value) is not int or value <= 0 for value in (user_id, tokens)):
+            raise ValueError("Bonus credit requires a valid owner and positive token count")
+        indexed[ledger_id] = credit
+    return indexed
+
+
+def _confirmed_topups(payment_rows, payment_refs, canonical_owners, replay_full_history):
+    paid_topups = {}
+    credit_ids = set()
+    for row in payment_rows:
+        (payment_id, user_id, tokens, amount_rub, state, status, payment_type,
+         credit_user, credit_tokens, reason, credited_at, ref_id, ledger_payment_id, ledger_id) = row
+        if payment_id in paid_topups:
+            raise ValueError("Payment credit is ambiguous")
+        if (state, status, payment_type) != ("applied", "succeeded", "topup"):
+            raise ValueError("Payment requires an applied, successful YooKassa top-up")
+        if (canonical_owners[user_id] != canonical_owners[credit_user]
+                or tokens != credit_tokens or reason != "yookassa_topup"
+                or ref_id != payment_refs[payment_id] or ledger_payment_id != payment_id):
+            raise ValueError("Payment and token credit evidence disagree")
+        billing_owner = credit_user if replay_full_history else canonical_owners[credit_user]
+        paid_topups[payment_id] = dict(payment_id=payment_id, user_id=billing_owner, tokens=tokens,
+                                       amount_rub=amount_rub, credited_at=credited_at)
+        credit_ids.add(ledger_id)
+    if paid_topups.keys() != payment_refs.keys():
+        raise ValueError("Payment or token credit evidence is missing")
+    return list(paid_topups.values()), credit_ids
+
+
+def _confirmed_debits(charge_rows, generations, replay_full_history):
+    linked_refunds = {refund_id for row in charge_rows for refund_id in row[-1]}
+    if linked_refunds and not replay_full_history:
+        raise ValueError("Generation has linked token refund evidence; attribution is unresolved")
+
+    token_debits = {}
+    debit_ids = set()
+    refunds_by_id = {}
+    for ref_id, user_id, delta_tokens, reason, charged_at, ledger_id, refund_ids in charge_rows:
+        if ledger_id in linked_refunds and not refund_ids:
+            # A same-reference refund can also appear in the debit query.
+            continue
+        if ref_id in token_debits:
+            raise ValueError("Generation charge is ambiguous")
+        expected_reason, model, status = generations[ref_id]
+        if reason != expected_reason or type(delta_tokens) is not int or delta_tokens >= 0:
+            raise ValueError("Generation charge does not match a token debit")
+        if status in _ABORTED and not refund_ids:
+            raise ValueError("Aborted generation requires a linked full token refund")
+        if len(refund_ids) > 1 or any(refund_id in refunds_by_id for refund_id in refund_ids):
+            raise ValueError("Generation token refund is ambiguous")
+        for refund_id in refund_ids:
+            refunds_by_id[refund_id] = ref_id
+        token_debits[ref_id] = dict(charge_id=ref_id, user_id=user_id, tokens=-delta_tokens,
+                                    model=model, charged_at=charged_at)
+        debit_ids.add(ledger_id)
+    if token_debits.keys() != generations.keys():
+        raise ValueError("Generation charge evidence is missing")
+    return list(token_debits.values()), debit_ids, refunds_by_id
+
+
+def _verify_full_history(cursor, owners, aliases, debit_and_credit_ids, refunds_by_id, bonus_by_id):
+    history_owners = owners | aliases
+    ordinary_ids = debit_and_credit_ids | refunds_by_id.keys()
+    if ordinary_ids & bonus_by_id.keys():
+        raise ValueError("Bonus credit overlaps another classified ledger event")
+    cursor.execute(
+        """
+        SELECT id::text, telegram_user_id, delta_tokens, created_at, reason,
+               NULLIF(meta->>'payment_id', '')
+          FROM public.bot_balance_ledger
+         WHERE telegram_user_id = ANY(%s::bigint[])
+         ORDER BY created_at, delta_tokens DESC
+        """,
+        (list(history_owners),),
+    )
+    history = cursor.fetchall()
+    if {row[0] for row in history} != ordinary_ids | bonus_by_id.keys():
+        raise ValueError("Full balance history has missing or unclassified ledger entries")
+
+    totals = dict.fromkeys(history_owners, 0)
+    refunds = []
+    bonuses = []
+    for ledger_id, user_id, delta, created_at, reason, payment_id in history:
+        if type(delta) is not int or created_at is None:
+            raise ValueError("Full balance history contains an invalid entry")
+        totals[user_id] += delta
+        if totals[user_id] < 0:
+            raise ValueError("Full balance history requires a verified zero opening balance")
+        if ledger_id in refunds_by_id:
+            refunds.append(dict(charge_id=refunds_by_id[ledger_id], user_id=user_id,
+                                tokens=delta, refunded_at=created_at))
+        if ledger_id in bonus_by_id:
+            evidence = bonus_by_id[ledger_id]
+            if payment_id is not None or (user_id, delta, created_at, reason) != (
+                evidence["user_id"], evidence["tokens"], evidence.get("credited_at"), evidence["reason"],
+            ):
+                raise ValueError("Verified bonus credit does not match the balance ledger")
+            bonuses.append(dict(bonus_id=ledger_id, user_id=user_id, tokens=delta, credited_at=created_at))
+
+    cursor.execute(
+        """
+        SELECT telegram_user_id, balance_tokens FROM public.bot_user_balance
+         WHERE telegram_user_id = ANY(%s::bigint[])
+        """,
+        (list(history_owners),),
+    )
+    balance_rows = cursor.fetchall()
+    balances = dict(balance_rows)
+    required_balances = owners | {row[1] for row in history}
+    if (len(balances) != len(balance_rows) or not required_balances <= balances.keys()
+            or any(totals[user_id] != balances.get(user_id, 0) for user_id in history_owners)):
+        raise ValueError("Full ledger history does not match the recorded balance")
+    return refunds, bonuses

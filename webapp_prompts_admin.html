@@ -275,7 +275,18 @@
     function getAdminToken(){
       try{
         const u = new URL(window.location.href);
-        return (u.searchParams.get("admin_token") || "").trim();
+        const hashParams = new URLSearchParams((u.hash || "").replace(/^#/, ""));
+        const token = (hashParams.get("admin_token") || u.searchParams.get("admin_token") || "").trim();
+        // Never leave an admin credential in the address bar/history after reading it.
+        if(u.searchParams.has("admin_token")){
+          u.searchParams.delete("admin_token");
+          window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
+        }else if(hashParams.has("admin_token")){
+          hashParams.delete("admin_token");
+          const nextHash = hashParams.toString();
+          window.history.replaceState(window.history.state, "", u.pathname + u.search + (nextHash ? "#" + nextHash : ""));
+        }
+        return token;
       }catch(e){
         return "";
       }
@@ -296,7 +307,7 @@
       const adminToken = getAdminToken();
       const uid = getUid();
 
-      // always pass uid if present (for desktop/edge cases where initData is empty)
+      // UID is contextual metadata only; it is never an authentication credential.
       if(uid){
         h["X-UID"] = uid;
       }
@@ -307,7 +318,7 @@
         // fallback: Desktop doesn't give initData, use server-side ADMIN_TOKEN if configured
         h["X-ADMIN-TOKEN"] = adminToken;
       }else{
-        // nothing else; backend may still allow X-UID if ADMIN_IDS contains uid
+        // No credentials: the backend must reject this request.
       }
       return h;
     }
