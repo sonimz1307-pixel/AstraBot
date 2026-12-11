@@ -32,9 +32,17 @@ try {
   await page.waitForTimeout(250);
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
   const lightTitleColor = await header.locator('.site-title').evaluate((node) => getComputedStyle(node).color);
-  const lightNavColor = await header.locator('.site-primary-nav a').first().evaluate((node) => getComputedStyle(node).color);
+  const lightNavContrast = await header.locator('.site-primary-nav a').first().evaluate((node) => {
+    const channels = getComputedStyle(node).color.match(/[\\d.]+/g).slice(0, 3).map(Number);
+    const background = [249, 242, 231]; // darkest cream stop in the premium header gradient
+    const luminance = (rgb) => rgb.map((channel) => {
+      const value = channel / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+    return (luminance(background) + 0.05) / (luminance(channels) + 0.05);
+  });
   assert.equal(lightTitleColor, 'rgb(33, 24, 14)', 'Light theme must use dark, readable brand text.');
-  assert.equal(lightNavColor, 'rgb(64, 51, 34)', 'Light theme navigation must maintain strong text contrast.');
+  assert.ok(lightNavContrast >= 7, `Light theme navigation contrast must be at least 7:1; got ${lightNavContrast.toFixed(2)}:1.`);
   const lightPageTokens = await page.evaluate(() => ({
     text: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),
     ink: getComputedStyle(document.documentElement).getPropertyValue('--theme-ink-rgb').trim(),
