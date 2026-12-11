@@ -1,9 +1,11 @@
 
 const PRODUCTION_API_BASE = 'https://nabex.ru';
-const GPT_IMAGE26_STAGING_API_BASE = 'https://nabex-gpt-image26-backend-staging-0a4c.onrender.com';
-const FIXED_API_BASE = window.location.hostname === 'nabex-gpt-image26-staging-0a4c.onrender.com'
-  ? GPT_IMAGE26_STAGING_API_BASE
-  : PRODUCTION_API_BASE;
+const STAGING_PREVIEW_HOST = window.location.hostname.toLowerCase();
+const STAGING_PREVIEW_MATCH = STAGING_PREVIEW_HOST.match(/^nabex-gpt-image26-staging-([a-z0-9]+)\\.onrender\\.com$/);
+const GPT_IMAGE26_STAGING_API_BASE = STAGING_PREVIEW_MATCH
+  ? `https://nabex-gpt-image26-backend-staging-${STAGING_PREVIEW_MATCH[1]}.onrender.com`
+  : '';
+const FIXED_API_BASE = GPT_IMAGE26_STAGING_API_BASE || PRODUCTION_API_BASE;
 const DEFAULT_API_BASE = FIXED_API_BASE;
 try { localStorage.removeItem('astrabot:apiBaseUrl'); } catch {}
 const DEFAULT_AUTH_TOKEN = localStorage.getItem('astrabot:authToken') || '';
