@@ -12,7 +12,7 @@ services:
     autoDeployTrigger: off
     envVars:
       - key: WORKSPACE_ALLOWED_ORIGIN_REGEX
-        value: '^https://nabex-gpt-image26-staging-[a-z0-9]+\\.onrender\\.com$'
+        value: '^https://nabex-gpt-image26-staging-[a-z0-9]+\.onrender\.com$'
       - key: NABEX_STAGING_GENERATION_DISABLED
         value: "1"
 
