@@ -12,7 +12,7 @@ BASE=/opt/nabex-frontend-manager
 APP_DIR="$BASE/nabex_frontend_manager"
 CONFIG=/etc/nabex-frontend-manager/config.env
 SERVICE=nabex-frontend-manager
-COMMIT=d58002eccfd69e6f47d8177c2bccbbedbc7b8ee1
+COMMIT=ffea86929fdef045a190794b578cd0642144dac7
 RAW="https://raw.githubusercontent.com/sonimz1307-pixel/AstraBot/$COMMIT/nabex_frontend_manager"
 
 [[ -d "$APP_DIR" && ! -L "$APP_DIR" ]] || { echo "Manager installation not found."; exit 2; }
@@ -76,18 +76,25 @@ if metadata.get("jwks_uri") != issuer + "/oauth2/jwks":
     raise SystemExit("WorkOS JWKS URL mismatch; no config written.")
 if "S256" not in metadata.get("code_challenge_methods_supported", []):
     raise SystemExit("WorkOS PKCE S256 is not advertised; no config written.")
-if "offline_access" not in metadata.get("scopes_supported", []):
-    raise SystemExit("WorkOS offline_access scope is not advertised; no config written.")
+if "authorization_code" not in metadata.get("grant_types_supported", []):
+    raise SystemExit("WorkOS authorization-code grant is not advertised; no config written.")
 if "refresh_token" not in metadata.get("grant_types_supported", []):
     raise SystemExit("WorkOS refresh-token grant is not advertised; no config written.")
+if "none" not in metadata.get("token_endpoint_auth_methods_supported", []):
+    raise SystemExit("WorkOS public-client token authentication is not advertised; no config written.")
+if "offline_access" not in metadata.get("scopes_supported", []):
+    raise SystemExit("WorkOS offline_access scope is not advertised; no config written.")
 for key in ("authorization_endpoint", "token_endpoint"):
     if not str(metadata.get(key, "")).startswith(issuer + "/"):
         raise SystemExit(f"Unexpected WorkOS {key}; no config written.")
-print("WorkOS discovery verified: exact issuer, JWKS endpoint and PKCE S256.")
+print("WorkOS discovery verified: exact issuer, JWKS endpoint, PKCE S256 and public-client grants.")
 PY
 
-# Replace only the explicit user subject allowlist and exact issuer. Keep the resource
-# URL, organization, and every unrelated setting unchanged.
+# Replace only the exact issuer and OAuth client ID. Preserve the existing subject
+# allowlist, resource, organization, and every unrelated setting unchanged.
+# Set the rollback guard before the atomic config replacement, so even a failed
+# fsync/rename path restores the prior config and manager modules.
+changed=1
 "$BASE/.venv/bin/python" - "$CONFIG" <<'PY'
 import os
 import sys
@@ -96,6 +103,7 @@ from pathlib import Path
 
 path = Path(sys.argv[1])
 expected_issuer = "https://seasoned-theory-58-staging.authkit.app"
+expected_client_id = "client_01M9GSS8PV8Y8DG9RMMW412MJ8"
 expected_resource = "https://frontend-mcp.nabex.ru/mcp"
 expected_org = "org_01M993NT06AS8YYEC263A5TG1W"
 
@@ -120,17 +128,21 @@ for line in lines:
         values[key] = value
 
 issuer = values.get("NABEX_FRONTEND_ISSUER", "").rstrip("/")
+client_id = values.get("NABEX_FRONTEND_CLIENT_ID", "")
 resource = values.get("NABEX_FRONTEND_RESOURCE", "")
 organization = values.get("NABEX_FRONTEND_ORGANIZATION", "")
 subjects = [s.strip() for s in values.get("NABEX_FRONTEND_SUBJECTS", "").split(",") if s.strip()]
 if issuer != expected_issuer or resource != expected_resource or organization != expected_org:
     raise SystemExit("Current WorkOS staging configuration does not match the reviewed target; no config written.")
+if client_id and client_id != expected_client_id:
+    raise SystemExit("Existing WorkOS OAuth client ID does not match the reviewed application; no config written.")
 if not subjects or any(not subject.startswith("user_") for subject in subjects):
     raise SystemExit("Existing explicit WorkOS subject allowlist is missing or invalid; no config written.")
 
 # Preserve the existing, previously verified allowlist unchanged.
 replacements = {
     "NABEX_FRONTEND_ISSUER": expected_issuer,
+    "NABEX_FRONTEND_CLIENT_ID": expected_client_id,
 }
 output = []
 seen = set()
@@ -167,7 +179,6 @@ finally:
         pass
 PY
 
-changed=1
 for name in "${FILES[@]}"; do
     install -o root -g root -m 0644 "$tmp/$name" "$APP_DIR/$name"
 done
@@ -210,6 +221,6 @@ status="$(curl -sS --max-time 5 -o "$tmp/mcp-response.json" -w '%{http_code}' \
 [[ "$status" == "401" ]]
 
 trap - ERR
-echo "SUCCESS: staging manager updated; exact WorkOS issuer verified; service ready; read/write scopes advertised; unauthenticated MCP remains 401."
+echo "SUCCESS: staging manager updated; exact WorkOS issuer and OAuth client verified; service ready; read/write scopes advertised; unauthenticated MCP remains 401."
 echo "Backup: $backup"
 echo "Production files, Nginx routes, and Render services were not changed."
