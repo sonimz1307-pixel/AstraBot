@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: nabex-gpt-image26-backend-staging
+    runtime: python
+    plan: free
+    region: frankfurt
+    repo: https://github.com/sonimz1307-pixel/AstraBot
+    branch: feature/nabex-analytics
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/workspace/health
+    autoDeployTrigger: off
+    envVars:
+      - key: WORKSPACE_ALLOWED_ORIGIN_REGEX
+        value: '^https://nabex-gpt-image26-staging\.onrender\.com$'
+
+  - type: web
+    name: nabex-gpt-image26-staging
+    runtime: static
+    repo: https://github.com/sonimz1307-pixel/AstraBot
+    branch: feature/nabex-analytics
+    rootDir: web_workspace_frontend
+    staticPublishPath: .
+    autoDeployTrigger: off
