@@ -2,17 +2,11 @@
 # Update only the staging MCP manager code/config. Never publish site files.
 set -Eeuo pipefail
 
-[[ \${1:-} == --approved-local-update && $# == 2 ]] || {
-    echo "Usage: bash update-local.sh --approved-local-update WORKOS_USER_ID"
+[[ ${1:-} == --approved-local-update && $# == 1 ]] || {
+    echo "Usage: bash update-local.sh --approved-local-update"
     exit 2
 }
 [[ $EUID -eq 0 ]] || { echo "Run as root in the Timeweb console."; exit 2; }
-
-subject="$2"
-[[ "$subject" =~ ^user_[A-Za-z0-9_-]+$ ]] || {
-    echo "Expected one WorkOS AuthKit user ID (user_...)."
-    exit 2
-}
 
 BASE=/opt/nabex-frontend-manager
 APP_DIR="$BASE/nabex_frontend_manager"
@@ -28,7 +22,7 @@ RAW="https://raw.githubusercontent.com/sonimz1307-pixel/AstraBot/$COMMIT/nabex_f
 systemctl is-active --quiet "$SERVICE" || { echo "Manager service must be active before update."; exit 2; }
 
 FILES=(workos_verifier.py mcp_adapter.py launch.py)
-for name in "\${FILES[@]}"; do
+for name in "${FILES[@]}"; do
     [[ -f "$APP_DIR/$name" && ! -L "$APP_DIR/$name" ]] || {
         echo "Expected installed module missing or unsafe: $name"
         exit 2
@@ -38,7 +32,7 @@ done
 backup="$(mktemp -d /root/nabex-frontend-manager-update.XXXXXX)"
 chmod 0700 "$backup"
 cp -a "$CONFIG" "$backup/config.env"
-for name in "\${FILES[@]}"; do cp -a "$APP_DIR/$name" "$backup/$name"; done
+for name in "${FILES[@]}"; do cp -a "$APP_DIR/$name" "$backup/$name"; done
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -48,7 +42,7 @@ rollback() {
     status=$?
     trap - ERR
     if [[ "$changed" == "1" ]]; then
-        for name in "\${FILES[@]}"; do cp -a "$backup/$name" "$APP_DIR/$name"; done
+        for name in "${FILES[@]}"; do cp -a "$backup/$name" "$APP_DIR/$name"; done
         cp -a "$backup/config.env" "$CONFIG"
         systemctl restart "$SERVICE" || true
         echo "Update failed; previous manager files/config restored."
@@ -57,7 +51,7 @@ rollback() {
 }
 trap rollback ERR
 
-for name in "\${FILES[@]}"; do
+for name in "${FILES[@]}"; do
     curl -fsSL "$RAW/$name" -o "$tmp/$name"
     "$BASE/.venv/bin/python" -m py_compile "$tmp/$name"
 done
@@ -94,14 +88,13 @@ PY
 
 # Replace only the explicit user subject allowlist and exact issuer. Keep the resource
 # URL, organization, and every unrelated setting unchanged.
-"$BASE/.venv/bin/python" - "$CONFIG" "$subject" <<'PY'
+"$BASE/.venv/bin/python" - "$CONFIG" <<'PY'
 import os
 import sys
 import tempfile
 from pathlib import Path
 
 path = Path(sys.argv[1])
-subject = sys.argv[2]
 expected_issuer = "https://seasoned-theory-58-staging.authkit.app"
 expected_resource = "https://frontend-mcp.nabex.ru/mcp"
 expected_org = "org_01M993NT06AS8YYEC263A5TG1W"
@@ -129,12 +122,15 @@ for line in lines:
 issuer = values.get("NABEX_FRONTEND_ISSUER", "").rstrip("/")
 resource = values.get("NABEX_FRONTEND_RESOURCE", "")
 organization = values.get("NABEX_FRONTEND_ORGANIZATION", "")
+subjects = [s.strip() for s in values.get("NABEX_FRONTEND_SUBJECTS", "").split(",") if s.strip()]
 if issuer != expected_issuer or resource != expected_resource or organization != expected_org:
     raise SystemExit("Current WorkOS staging configuration does not match the reviewed target; no config written.")
+if not subjects or any(not subject.startswith("user_") for subject in subjects):
+    raise SystemExit("Existing explicit WorkOS subject allowlist is missing or invalid; no config written.")
 
+# Preserve the existing, previously verified allowlist unchanged.
 replacements = {
     "NABEX_FRONTEND_ISSUER": expected_issuer,
-    "NABEX_FRONTEND_SUBJECTS": subject,
 }
 output = []
 seen = set()
@@ -172,7 +168,7 @@ finally:
 PY
 
 changed=1
-for name in "\${FILES[@]}"; do
+for name in "${FILES[@]}"; do
     install -o root -g root -m 0644 "$tmp/$name" "$APP_DIR/$name"
 done
 systemctl restart "$SERVICE"
