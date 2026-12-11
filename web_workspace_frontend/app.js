@@ -1,7 +1,7 @@
 
 const PRODUCTION_API_BASE = 'https://nabex.ru';
 const STAGING_PREVIEW_HOST = window.location.hostname.toLowerCase();
-const STAGING_PREVIEW_MATCH = STAGING_PREVIEW_HOST.match(/^nabex-gpt-image26-staging-([a-z0-9]+)\\.onrender\\.com$/);
+const STAGING_PREVIEW_MATCH = STAGING_PREVIEW_HOST.match(/^nabex-gpt-image26-staging-([a-z0-9]+)\.onrender\.com$/);
 const GPT_IMAGE26_STAGING_API_BASE = STAGING_PREVIEW_MATCH
   ? `https://nabex-gpt-image26-backend-staging-${STAGING_PREVIEW_MATCH[1]}.onrender.com`
   : '';
