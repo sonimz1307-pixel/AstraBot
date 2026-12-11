@@ -14,11 +14,13 @@ class WorkOSVerifier:
             raise ValueError("issuer must be an origin")
         if not organization or not subjects or any(not isinstance(s, str) or not s for s in subjects):
             raise ValueError("explicit organization and subject allowlist required")
-        self.issuer = issuer.rstrip("/")
+        # WorkOS AuthKit publishes its OIDC issuer with a trailing slash.
+        # OIDC issuer comparison is exact, so preserve that canonical form.
+        self.issuer = issuer.rstrip("/") + "/"
         self.resource = resource
         self.organization = organization
         self.subjects = frozenset(subjects)
-        self.keys = jwt.PyJWKClient(self.issuer + "/oauth2/jwks", timeout=5)
+        self.keys = jwt.PyJWKClient(self.issuer.rstrip("/") + "/oauth2/jwks", timeout=5)
 
     async def verify_token(self, token: str):
         if not isinstance(token, str) or len(token) > 16384:
