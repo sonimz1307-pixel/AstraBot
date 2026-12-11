@@ -82,6 +82,10 @@ if metadata.get("jwks_uri") != issuer + "/oauth2/jwks":
     raise SystemExit("WorkOS JWKS URL mismatch; no config written.")
 if "S256" not in metadata.get("code_challenge_methods_supported", []):
     raise SystemExit("WorkOS PKCE S256 is not advertised; no config written.")
+if "offline_access" not in metadata.get("scopes_supported", []):
+    raise SystemExit("WorkOS offline_access scope is not advertised; no config written.")
+if "refresh_token" not in metadata.get("grant_types_supported", []):
+    raise SystemExit("WorkOS refresh-token grant is not advertised; no config written.")
 for key in ("authorization_endpoint", "token_endpoint"):
     if not str(metadata.get(key, "")).startswith(issuer + "/"):
         raise SystemExit(f"Unexpected WorkOS {key}; no config written.")
