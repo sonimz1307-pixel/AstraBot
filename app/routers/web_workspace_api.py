@@ -8816,6 +8816,10 @@ async def workspace_image_run(
     uid = int(user["telegram_user_id"])
     form = await request.form()
 
+    # Staging safety latch: stop before validation, billing, persistence, uploads, or queueing.
+    if os.getenv("NABEX_STAGING_GENERATION_DISABLED", "").strip().lower() in {"1", "true", "yes", "on"}:
+        raise HTTPException(status_code=503, detail="Image generation is disabled in this staging environment.")
+
     provider = str(form.get("provider") or "").strip().lower()
     model = str(form.get("model") or "").strip()
     mode = str(form.get("mode") or "").strip().lower()
