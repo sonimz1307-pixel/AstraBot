@@ -174,11 +174,14 @@ class PartnerEventsBehaviorTests(unittest.IsolatedAsyncioTestCase):
 class PartnerTopupDispatchTests(unittest.IsolatedAsyncioTestCase):
     def _process_partner_event(self, apply_topup_event):
         import asyncio
+        from typing import Any, Dict
         source = (ROOT / "worker_chat.py").read_text(encoding="utf-8")
         node = _function(ast.parse(source), "process_partner_event")
         module = ast.Module(body=[node], type_ignores=[])
         env = {
             "asyncio": asyncio,
+            "Dict": Dict,
+            "Any": Any,
             "_job_kind": lambda job: str(job.get("kind") or ""),
             "apply_topup_event": apply_topup_event,
             "bind_referral": lambda **kwargs: {"ok": True},
