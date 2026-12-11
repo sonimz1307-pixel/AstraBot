@@ -9870,7 +9870,7 @@ async function runImage() {
     loadBalance({ silent: true, renderNow: true }).catch(() => {});
     toast('error', 'Ошибка генерации', state.image.errorText);
   } finally {
-    state.image.isGenerating = false;
+    if (!state.image.generationId) state.image.isGenerating = false;
     saveState();
     render();
   }
