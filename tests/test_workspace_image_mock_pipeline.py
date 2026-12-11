@@ -232,6 +232,13 @@ class WorkspaceImageRouteMockTests(unittest.IsolatedAsyncioTestCase):
             patch.object(ww, "_mark_workspace_image_generation_failed"),
         )
 
+    async def test_staging_generation_disabled_rejects_before_request_or_charge(self):
+        with patch.dict(ww.os.environ, {"NABEX_STAGING_GENERATION_DISABLED": "1"}):
+            with self.assertRaises(HTTPException) as caught:
+                await ww.workspace_image_run(None, user={"telegram_user_id": 123})
+        self.assertEqual(caught.exception.status_code, 503)
+        self.assertIn("disabled", caught.exception.detail.lower())
+
     async def test_site_route_charges_synthetic_one_token_and_queues_workspace_job(self):
         enqueue = AsyncMock()
         patches = self.route_patches(enqueue)
