@@ -79,8 +79,16 @@ test('invalid tariff blocks generation', async()=>{
   assert.equal(h.posts.length,0);
 });
 
-test('Render GPT Image 2.6 staging preview uses only the isolated staging API',()=>{
-  assert.match(source, /const PRODUCTION_API_BASE = 'https:\/\/nabex\.ru'/);
-  assert.match(source, /const GPT_IMAGE26_STAGING_API_BASE = 'https:\/\/nabex-gpt-image26-backend-staging-0a4c\.onrender\.com'/);
-  assert.match(source, /window\.location\.hostname === 'nabex-gpt-image26-staging-0a4c\.onrender\.com'/);
+test('Render GPT Image 2.6 staging preview derives its matching API and leaves production unchanged',()=>{
+  const start = source.indexOf('const PRODUCTION_API_BASE');
+  const end = source.indexOf('const DEFAULT_API_BASE', start);
+  assert.ok(start >= 0 && end > start);
+  const bootstrap = source.slice(start, end);
+  const resolve = hostname => vm.runInNewContext(bootstrap + '\\nFIXED_API_BASE', {
+    window: { location: { hostname } },
+  });
+  assert.equal(resolve('nabex-gpt-image26-staging-0a4c.onrender.com'), 'https://nabex-gpt-image26-backend-staging-0a4c.onrender.com');
+  assert.equal(resolve('nabex-gpt-image26-staging-z91x.onrender.com'), 'https://nabex-gpt-image26-backend-staging-z91x.onrender.com');
+  assert.equal(resolve('nabex.ru'), 'https://nabex.ru');
+  assert.equal(resolve('other.onrender.com'), 'https://nabex.ru');
 });
