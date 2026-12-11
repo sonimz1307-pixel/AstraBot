@@ -51,4 +51,4 @@ jobs:
             gpt_image_26_queue.py \
             app/routers/web_workspace_api.py \
             app/services/workspace_worker_jobs.py \
-            worker_workspace_image.py
+            worker_workspace_image.py \\\n            worker_image26_staging.py
