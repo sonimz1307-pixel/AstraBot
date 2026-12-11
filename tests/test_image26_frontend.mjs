@@ -37,6 +37,31 @@ test('isolated GPT Image 2.6 staging frontend never targets production API',()=>
   assert.ok(source.includes(": 'https://nabex.ru';"));
 });
 
+test('switching Flare and Sunburst preserves edit mode, prompt, and reference files',()=>{
+  const state = {image:{provider:'gpt_image_26',model:'gpt-image-2.6-sunburst',mode:'image_to_image',panel:'params',prompt:'keep this prompt'}};
+  const IMAGE_REGISTRY = {gpt_image_26:{models:{
+    'gpt-image-2.6-flare':{modes:{text_to_image:{},image_to_image:{}}},
+    'gpt-image-2.6-sunburst':{modes:{text_to_image:{},image_to_image:{}}},
+  }}};
+  const references = [{name:'21211.jpg'}];
+  let clearOptions = null;
+  const clearImageRunState = (options) => {
+    clearOptions = options;
+    if (!options.keepFiles) references.length = 0;
+    if (!options.keepPrompt) state.image.prompt = '';
+  };
+  const ctx = vm.createContext({state, IMAGE_REGISTRY, clearImageRunState});
+  vm.runInContext(between('function selectImageModel(', 'function clearImageRunState('), ctx);
+  ctx.selectImageModel('gpt-image-2.6-flare');
+  assert.equal(state.image.mode,'image_to_image');
+  assert.equal(state.image.prompt,'keep this prompt');
+  assert.equal(references[0].name,'21211.jpg');
+  assert.deepEqual(JSON.parse(JSON.stringify(clearOptions)),{keepPrompt:true,keepFiles:true});
+  ctx.selectImageModel('gpt-image-2.6-sunburst');
+  assert.equal(state.image.mode,'image_to_image');
+  assert.equal(references[0].name,'21211.jpg');
+});
+
 test('server tariffs replace fixed values for both models', async()=>{
   const h=harness({prices:[7,11]});
   assert.equal(h.cost(),null);

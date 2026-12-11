@@ -5212,6 +5212,21 @@ function clearImageInputFiles() {
   ]);
 }
 
+function selectImageModel(model) {
+  const preserveGptImage26Inputs = state.image.provider === 'gpt_image_26';
+  const previousMode = state.image.mode;
+  state.image.model = model;
+  const availableModes = Object.keys(IMAGE_REGISTRY[state.image.provider].models[model].modes);
+  state.image.mode = preserveGptImage26Inputs && availableModes.includes(previousMode)
+    ? previousMode
+    : availableModes[0];
+  state.image.panel = 'params';
+  clearImageRunState({
+    keepPrompt: preserveGptImage26Inputs,
+    keepFiles: preserveGptImage26Inputs,
+  });
+}
+
 function clearImageRunState({ keepPrompt = true, keepFiles = true } = {}) {
   state.image.outputUrl = '';
   state.image.downloadUrl = '';
@@ -11121,10 +11136,7 @@ function handleInputChange(target, eventType = 'change') {
       clearImageRunState({ keepPrompt: false, keepFiles: false });
       break;
     case 'image_model':
-      state.image.model = value;
-      state.image.mode = Object.keys(IMAGE_REGISTRY[state.image.provider].models[value].modes)[0];
-      state.image.panel = 'params';
-      clearImageRunState({ keepPrompt: false, keepFiles: false });
+      selectImageModel(value);
       break;
     case 'image_mode':
       state.image.mode = value;

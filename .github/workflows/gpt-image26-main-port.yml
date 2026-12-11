@@ -40,7 +40,7 @@ jobs:
           python -m pip install -r requirements.txt
       - name: Check JavaScript syntax
         run: node --check web_workspace_frontend/app.js
-      - name: Run six frontend contract tests
+      - name: Run eight frontend contract tests
         run: node --test tests/test_image26_frontend.mjs
       - name: Run mocked KIE and reliable-queue tests with Redis integration
         run: python -m unittest discover -s tests -p 'test_gpt_image_26_*.py' -v
