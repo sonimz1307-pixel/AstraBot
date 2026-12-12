@@ -18,5 +18,12 @@ def generation_enabled(env: Mapping[str, str] | None = None) -> bool:
 
 
 def worker_enabled(env: Mapping[str, str] | None = None) -> bool:
-    """The queue consumer shares the exact same fail-closed activation gate."""
-    return generation_enabled(env)
+    """Require the shared opt-ins and the worker's KIE, Redis, and DB wiring."""
+    env = os.environ if env is None else env
+    return (
+        generation_enabled(env)
+        and bool(str(env.get("KIE_API_TOKEN") or env.get("KIE_API_KEY") or "").strip())
+        and bool(str(env.get("REDIS_URL") or "").strip())
+        and bool(str(env.get("SUPABASE_URL") or "").strip())
+        and bool(str(env.get("SUPABASE_SERVICE_ROLE_KEY") or env.get("SUPABASE_SERVICE_KEY") or "").strip())
+    )
