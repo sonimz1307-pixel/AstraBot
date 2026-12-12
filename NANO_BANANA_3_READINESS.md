@@ -6,8 +6,8 @@ Last reviewed: 2026-12-12
 
 - Working branch: `feature/nabex-nano-banana-3`
 - No changes to `main`, production, Supabase, or Render resources.
-- Latest verified CI: 77 Nano Banana 3 Python tests, 28 GPT Image 2.6 Python tests, and 14 frontend Node tests all passed.
-- CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/48990814117
+- Latest verified CI: 82 Nano Banana 3 Python tests, 28 GPT Image 2.6 Python tests, and 14 frontend Node tests all passed.
+- CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/48993968515
 
 ## Implemented
 
@@ -15,6 +15,7 @@ Last reviewed: 2026-12-12
 - Up to 14 reference images, 1K/2K/4K/8K, all 14 documented aspect ratios plus `auto`, transparent/opaque/automatic background, PNG/JPEG/WebP output.
 - Existing AstraBot-SiteImage Worker and isolated Redis reliable queue.
 - Task ID persistence and recovery; no duplicate KIE createTask after an ambiguous submission.
+- Atomic/idempotent NB3 refund adapter on the existing generic refund RPC. It checks the original debit's user, amount, provider, model, resolution and request fingerprint; validates the positive refund ledger row; and reconciles a lost RPC response without a second credit. The existing worker's NB3 failure-settlement path uses this adapter.
 - Server-side tariff quote and request fingerprinting.
 - Read-only capture of KIE `creditsConsumed` into durable Redis evidence at `astrabot:nb3:provider_usage:<generation_id>`.
 - Append-only analytics ingestion adapter using existing staging SQL functions from migrations 005, 006 and 014. The canonical allowlisted collector route is implemented separately on `feature/nabex-analytics` at commit `2aa55f7d08c65935f63cc0f1de9886ed5b415012`; its CI passed 472 analytics tests. It reads exactly the NB3 submission and usage keys, verifies the billing owner and original debit, then stores provider-native `kie_credit` usage. Migration 016 adds an aggregate-only USD list-rate estimate at $0.005 per credit (snapshot 2026-12-12), while clearly excluding top-up bonuses and actual booked cash cost. No RUB conversion is claimed.
@@ -23,7 +24,7 @@ Last reviewed: 2026-12-12
 ## Hard safety gates
 
 1. `_nb3_generation_enabled()` returns false, and `nb3_worker` returns without opening Redis or dequeuing unless explicitly passed `enabled=True`.
-2. `CHARGE_RPC_CONTRACT_VERIFIED` is false. The codebase shows `nabex_wan3_charge_once` as a generic atomic debit RPC reused by Wan 3.0 and Seedance 2.5, but its deployed SQL source is not present in this repository branch. Acceptance of `reason='nano_banana_3'` and the corresponding refund reason is therefore not independently verified. `submit_nb3` fails before Redis, generation persistence, billing, or queue side effects until this contract is independently confirmed.
+2. `CHARGE_RPC_CONTRACT_VERIFIED` is false. The codebase shows `nabex_wan3_charge_once` as a generic atomic debit RPC reused by Wan 3.0 and Seedance 2.5, but its deployed SQL source is not present in this repository branch or the saved SQL export. Acceptance of `reason='nano_banana_3'` is therefore not independently verified. `submit_nb3` fails before Redis, generation persistence, billing, or queue side effects until the deployed charge function is inspected. The refund adapter is implemented, but the saved refund-function export is historical evidence and does not prove the live Supabase definition is unchanged.
 3. No real KIE request, customer debit, refund, or paid generation has been run. The queue consumer is hard-disabled by default as a second independent safety gate.
 4. The analytics adapter is prepared but not scheduled or live-wired.
 
@@ -42,7 +43,7 @@ Last reviewed: 2026-12-12
 
 ## Known follow-up work
 
-- Verify the deployed atomic billing/refund RPC contract without changing Supabase. Until then, keep all generation and charge gates closed.
+- Obtain and inspect the deployed `nabex_wan3_charge_once` definition and compare the live `nabex_seedance25_refund_once` definition with the saved export, using read-only queries only. Until the charge contract is confirmed, keep all generation and charge gates closed.
 - Run a synthetic end-to-end Redis-to-analytics collector round-trip using separate read-only billing-ledger and append-only analytics-ingestion connections.
 - Verify migrations 014 and 016, the provider-usage aggregate, and the dated USD list-rate estimate in the existing synthetic staging database without widening network access. The current Render Postgres external IP allowlist blocks the available read-only query path; do not alter it as a workaround.
 - Add optional KIE video-reference and mask-edit inputs, then separately consider the Layer Decomposition, Upscale, and Segment task models.
