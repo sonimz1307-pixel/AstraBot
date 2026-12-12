@@ -1,0 +1,37 @@
+name: Nano Banana 3 mocked adapter tests
+on:
+  push:
+    branches: [feature/nabex-nano-banana-3]
+permissions:
+  contents: read
+jobs:
+  adapter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: [6379:6379]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      NABEX_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check web_workspace_frontend/app.js
+      - run: node --test tests/test_nb3_frontend.mjs tests/test_image26_frontend.mjs
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_nano_banana_3_*.py' -v
+      - run: python -m unittest discover -s tests -p 'test_gpt_image_26_*.py' -v
+      - run: python -m compileall -q nano_banana_3_usage.py nano_banana_3_request.py nano_banana_3_submission.py nano_banana_3_billing.py nano_banana_3_pricing.py nano_banana_3_kie.py nano_banana_3_queue.py nano_banana_3_feature_flags.py app/services/workspace_worker_jobs.py worker_workspace_image.py

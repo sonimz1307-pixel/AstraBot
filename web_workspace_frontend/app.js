@@ -18,6 +18,10 @@ const DEFAULT_VIDEO_EDITOR_STATE = JSON.parse(localStorage.getItem('astrabot:vid
 const DEFAULT_AUTH_UI_STATE = JSON.parse(localStorage.getItem('astrabot:authUiState') || '{}');
 const DEFAULT_PARTNER_STATE = JSON.parse(localStorage.getItem('astrabot:partnerState') || '{}');
 const BOOT_QUERY = new URLSearchParams(window.location.search || '');
+// Local UI preview only; no generation or credential forwarding.
+const NB3_PREVIEW = (['localhost', '127.0.0.1', '[::1]', 'nabex-gpt-image26-staging-fqw8.onrender.com'].includes(window.location.hostname)
+  && BOOT_QUERY.get('nb3_preview') === '1');
+let nb3LiveAvailable = false;
 const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
 const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
 const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
@@ -340,6 +344,8 @@ video: {
     image26Quality: DEFAULT_IMAGE_STATE.image26Quality || 'medium',
     image26Background: DEFAULT_IMAGE_STATE.image26Background || 'auto',
     image26Format: DEFAULT_IMAGE_STATE.image26Format || 'png',
+    nb3Background: DEFAULT_IMAGE_STATE.nb3Background || 'auto',
+    nb3Format: DEFAULT_IMAGE_STATE.nb3Format || 'png',
     posterStyle: DEFAULT_IMAGE_STATE.posterStyle || 'cinematic',
     stylePreset: DEFAULT_IMAGE_STATE.stylePreset || 'editorial',
     moodPreset: DEFAULT_IMAGE_STATE.moodPreset || 'premium',
@@ -721,6 +727,20 @@ const VIDEO_REGISTRY = {
 };
 
 const IMAGE_REGISTRY = {
+  nano_banana_3: {
+    hidden: !(NB3_PREVIEW || nb3LiveAvailable),
+    name: NB3_PREVIEW ? 'Nano Banana 3 · Preview' : 'Nano Banana 3',
+    models: {
+      'nano-banana-3': {
+        name: 'Nano Banana 3',
+        backend: 'live',
+        modes: {
+          text_to_image: { name: 'Text → Image', fields: ['prompt', 'resolutionImage', 'aspectRatioImageText'] },
+          image_to_image: { name: 'Image → Image', fields: ['sourceImage', 'prompt', 'resolutionImage', 'aspectRatioImage'] },
+        },
+      },
+    },
+  },
   nano_banana: {
     name: 'Nano Banana',
     models: {
@@ -1435,6 +1455,8 @@ function writeStateSnapshot() {
     image26Quality: state.image.image26Quality,
     image26Background: state.image.image26Background,
     image26Format: state.image.image26Format,
+    nb3Background: state.image.nb3Background,
+    nb3Format: state.image.nb3Format,
     posterStyle: state.image.posterStyle,
     stylePreset: state.image.stylePreset,
     moodPreset: state.image.moodPreset,
@@ -2038,7 +2060,7 @@ function getFile(key) {
 
 function isImageSourceMultipleMode() {
   return (state.image.provider === 'nano_banana_pro_new' && state.image.mode === 'image_to_image')
-    || (['gpt_image_2', 'gpt_image_26'].includes(state.image.provider) && state.image.mode === 'image_to_image');
+    || (['gpt_image_2', 'gpt_image_26', 'nano_banana_3'].includes(state.image.provider) && state.image.mode === 'image_to_image');
 }
 
 function removeUploadFile(inputId, index = null) {
@@ -2283,7 +2305,7 @@ function syncImageSelection() {
   }
 
   const fallbackProvider = IMAGE_REGISTRY.nano_banana_pro ? 'nano_banana_pro' : Object.keys(IMAGE_REGISTRY)[0];
-  const provider = IMAGE_REGISTRY[state.image.provider] ? state.image.provider : fallbackProvider;
+  const provider = IMAGE_REGISTRY[state.image.provider] && (state.image.provider !== 'nano_banana_3' || NB3_PREVIEW || nb3LiveAvailable) ? state.image.provider : fallbackProvider;
   state.image.provider = provider;
   const providerConfig = IMAGE_REGISTRY[provider];
   const modelIds = Object.keys(providerConfig.models || {});
@@ -2300,6 +2322,10 @@ function syncImageSelection() {
     if (!allowedAspect.includes(String(state.image.aspectRatio || ''))) {
       state.image.aspectRatio = state.image.mode === 'image_to_image' ? 'match_input_image' : '16:9';
     }
+  }
+
+  if (state.image.provider === 'nano_banana_3') {
+    normalizeNb3Settings(state.image);
   }
 
   if (state.image.provider === 'gpt_image_26') {
@@ -2351,7 +2377,7 @@ function imageNeedsSourceImage() {
   if (state.image.provider === 'nano_banana_pro' && state.image.mode === 'image_to_image') return true;
   if (state.image.provider === 'nano_banana_pro_new' && state.image.mode === 'image_to_image') return true;
   if (state.image.provider === 'photosession') return true;
-  if (['gpt_image_2', 'gpt_image_26'].includes(state.image.provider) && state.image.mode === 'image_to_image') return true;
+  if (['gpt_image_2', 'gpt_image_26', 'nano_banana_3'].includes(state.image.provider) && state.image.mode === 'image_to_image') return true;
   if (state.image.provider === 'posters' && state.image.mode === 'photo_edit') return true;
   if (state.image.provider === 'seedream' && ['single', 'i2i'].includes(state.image.mode)) return true;
   if (state.image.provider === 'topaz_photo') return true;
@@ -2362,6 +2388,187 @@ function imageNeedsSourceImage() {
 function imageNeedsBaseImage() {
   syncImageSelection();
   return state.image.provider === 'seedream' && state.image.mode === 'i2i';
+}
+
+const NB3_RESOLUTIONS = ['1K','2K','4K','8K'];
+const NB3_ASPECTS = ['auto','1:1','2:3','3:2','1:4','4:1','3:4','4:3','4:5','5:4','1:8','8:1','9:16','16:9','21:9'];
+const nb3PreviewBase = typeof window !== 'undefined' && window.location.hostname === 'nabex-gpt-image26-staging-fqw8.onrender.com'
+  ? 'https://nabex-gpt-image26-backend-staging-fqw8.onrender.com' : '';
+let nb3Tariffs = null;
+let nb3ValidationAvailable = false;
+
+function normalizeNb3Settings(image) {
+  if (!NB3_RESOLUTIONS.includes(image.resolution)) image.resolution = '1K';
+  if (!NB3_ASPECTS.includes(image.aspectRatio)) image.aspectRatio = 'auto';
+  if (!['auto','opaque','transparent'].includes(image.nb3Background)) image.nb3Background = 'auto';
+  if (!['png','jpeg','webp'].includes(image.nb3Format)) image.nb3Format = 'png';
+  if (image.nb3Background === 'transparent' && image.nb3Format === 'jpeg') image.nb3Format = 'png';
+}
+
+function nb3Tariff(resolution) {
+  const value = nb3Tariffs?.[resolution];
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+async function loadNb3PreviewTariffs() {
+  if (!NB3_PREVIEW) return false;
+  try {
+    const res = await fetch(nb3PreviewBase + '/api/workspace/image/nano-banana-3/tariffs', { cache:'no-store', credentials:'omit', redirect:'error' });
+    if (!res.ok) throw new Error('Tariff unavailable');
+    const data = await res.json();
+    if (data.available !== true || data.generation_enabled !== false ||
+        !NB3_RESOLUTIONS.every(size => Number.isSafeInteger(data.tokens?.[size]) && data.tokens[size] > 0)) throw new Error('Invalid tariff');
+    nb3ValidationAvailable = data.preview_validation === true;
+    nb3Tariffs = data.tokens;
+    return true;
+  } catch (_) {
+    nb3ValidationAvailable = false;
+    nb3Tariffs = null;
+    return false;
+  }
+}
+
+async function loadNb3LiveTariffs() {
+  if (NB3_PREVIEW) return false;
+  try {
+    const res = await apiFetch('/api/workspace/image/nano-banana-3/tariffs', { cache: 'no-store' });
+    if (!res.ok) throw new Error('Tariff unavailable');
+    const data = await res.json();
+    if (data.available !== true || data.generation_enabled !== true || data.preview_validation === true ||
+        !NB3_RESOLUTIONS.every(size => Number.isSafeInteger(data.tokens?.[size]) && data.tokens[size] > 0)) {
+      throw new Error('Nano Banana 3 is not enabled for live generation');
+    }
+    nb3Tariffs = data.tokens;
+    nb3LiveAvailable = true;
+    if (IMAGE_REGISTRY.nano_banana_3) {
+      IMAGE_REGISTRY.nano_banana_3.hidden = false;
+      IMAGE_REGISTRY.nano_banana_3.name = 'Nano Banana 3';
+    }
+    return true;
+  } catch (_) {
+    nb3LiveAvailable = false;
+    nb3Tariffs = null;
+    if (IMAGE_REGISTRY.nano_banana_3) IMAGE_REGISTRY.nano_banana_3.hidden = true;
+    return false;
+  }
+}
+
+function nb3ReferenceAllowed(file, background) {
+  const mime = String(file?.type || '').toLowerCase();
+  const allowed = background === 'auto' ? ['image/png','image/jpeg','image/webp'] : ['image/png','image/jpeg'];
+  return allowed.includes(mime) && file.size > 0 && file.size <= 50 * 1024 * 1024;
+}
+
+function buildNb3PreviewForm(image, files, requestId) {
+  if (!NB3_PREVIEW) throw new Error('Предпросмотр недоступен.');
+  return buildNb3Form(image, files, requestId);
+}
+
+function buildNb3Form(image, files, requestId) {
+  if (image.provider !== 'nano_banana_3') throw new Error('Nano Banana 3 недоступна.');
+  const prompt = String(image.prompt || '').trim();
+  if (!prompt || Array.from(prompt).length > 20000) throw new Error('Введите описание до 20 000 символов.');
+  const price = nb3Tariff(image.resolution);
+  if (!price) throw new Error('Тариф недоступен. Повторите проверку позже.');
+  if (!['text_to_image', 'image_to_image'].includes(image.mode)) throw new Error('Выберите режим.');
+  const refs = image.mode === 'image_to_image' ? files : [];
+  if (image.mode === 'image_to_image' && !refs.length) throw new Error('Добавьте хотя бы один референс.');
+  if (refs.length > 14 || refs.some(file => !nb3ReferenceAllowed(file, image.nb3Background))) {
+    throw new Error('Проверьте количество, размер и формат файлов. WebP доступен только с автоматическим фоном.');
+  }
+  if (refs.reduce((sum, file) => sum + file.size, 0) > 100 * 1024 * 1024) {
+    throw new Error('Общий размер референсов превышает 100 МБ.');
+  }
+  const form = new FormData();
+  const fields = {
+    provider: image.provider, model: 'nano-banana-3', request_id: requestId,
+    mode: image.mode, prompt, resolution: image.resolution, aspect_ratio: image.aspectRatio,
+    background: image.nb3Background, output_format: image.nb3Format, expected_tokens: String(price),
+  };
+  for (const [key, value] of Object.entries(fields)) form.append(key, value);
+  for (const file of refs) form.append('source_image', file);
+  return form;
+}
+
+async function nb3Digest(value) {
+  const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : value;
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function prepareNb3LiveForm(image, files, owner) {
+  if (NB3_PREVIEW || !nb3LiveAvailable) throw new Error('Реальный запуск Nano Banana 3 отключён.');
+  if (!/^[1-9]\d*$/.test(String(owner || ''))) throw new Error('Не удалось подтвердить аккаунт.');
+  const form = buildNb3Form(image, files, '');
+  // Persist only a digest and UUID, not prompts, files, or credentials.
+  // Exclude the quote: a changed price must not silently create a new charge
+  // for a previous request whose outcome is unknown.
+  const identity = [];
+  for (const [key, value] of form.entries()) {
+    if (key === 'request_id' || key === 'expected_tokens') continue;
+    identity.push([key, typeof value === 'string' ? value : await nb3Digest(await value.arrayBuffer())]);
+  }
+  const key = 'astrabot:nb3:pending:' + owner + ':' + await nb3Digest(JSON.stringify(identity));
+  let requestId = safeStorageGet(key, '');
+  if (!requestId) {
+    requestId = crypto.randomUUID();
+    if (!safeStorageSet(key, requestId)) throw new Error('Не удалось безопасно сохранить идентификатор запроса.');
+  }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) {
+    throw new Error('Сохранённый идентификатор запроса повреждён.');
+  }
+  form.set('request_id', requestId);
+  return {form, key, requestId};
+}
+
+function confirmNb3LiveRequest(pending, data) {
+  if (data?.ok !== true || !data.generation_id || !['queued','processing','completed','failed'].includes(data.status)) {
+    throw new Error('Сервер не подтвердил запуск. Повторите тот же запрос.');
+  }
+  if (safeStorageGet(pending.key, '') === pending.requestId) safeStorageRemove(pending.key);
+}
+
+let nb3Checking = false;
+async function validateNb3Preview(form) {
+  if (!NB3_PREVIEW || !nb3ValidationAvailable) throw new Error('Тестовый сервер недоступен.');
+  const response = await fetch(nb3PreviewBase + '/api/workspace/image/nano-banana-3/validate', {
+    method: 'POST', body: form, credentials: 'omit', redirect: 'error',
+    headers: {'X-NB3-Preview': 'validate'},
+  });
+  if (response.status === 409) throw new Error('Тариф изменился. Проверьте стоимость ещё раз.');
+  if (!response.ok) throw new Error('Проверьте настройки и файлы. Нужны статичные изображения до 64 Мп.');
+  const result = await response.json();
+  if (result.validated !== true || result.request_id !== form.get('request_id') ||
+      result.references !== form.getAll('source_image').length ||
+      result.tokens !== Number(form.get('expected_tokens'))) {
+    throw new Error('Сервер не подтвердил параметры запроса.');
+  }
+}
+
+async function checkNb3Preview(serverCheck = false) {
+  if (!NB3_PREVIEW || nb3Checking || state.image.provider !== 'nano_banana_3') return;
+  nb3Checking = true;
+  try {
+    const displayed = nb3Tariff(state.image.resolution);
+    const resolution = state.image.resolution;
+    await loadNb3PreviewTariffs();
+    if (state.image.provider !== 'nano_banana_3') return;
+    const entries = getFile('image.sourceImage') || [];
+    const files = (Array.isArray(entries) ? entries : [entries]).map(entry => entry.file);
+    const form = buildNb3PreviewForm(state.image, files, crypto.randomUUID());
+    if (serverCheck) {
+      if (state.image.resolution !== resolution || displayed !== Number(form.get('expected_tokens'))) {
+        throw new Error('Тариф или разрешение изменились. Проверьте стоимость ещё раз.');
+      }
+      await validateNb3Preview(form);
+    }
+    toast('info', serverCheck ? 'Сервер подтвердил параметры' : 'Форма проверена', `Референсов: ${form.getAll('source_image').length}. Тариф: ${form.get('expected_tokens')} ток. Генерация отключена.`);
+  } catch (error) {
+    toast('error', 'Nano Banana 3', error.message);
+  } finally {
+    nb3Checking = false;
+    render();
+  }
 }
 
 let image26Tariffs = null;
@@ -2409,6 +2616,8 @@ function imageRunCost() {
       return 1;
     case 'gpt_image_2':
       return 0;
+    case 'nano_banana_3':
+      return nb3Tariff(state.image.resolution);
     case 'gpt_image_26':
       return image26Tariff(state.image.model);
     case 'midjourney':
@@ -2427,6 +2636,11 @@ function imageRunCost() {
 }
 
 function imageRunButtonLabel() {
+  if (state.image.provider === 'nano_banana_3') {
+    if (NB3_PREVIEW) return 'Предпросмотр · запуск отключён';
+    const cost = nb3Tariff(state.image.resolution);
+    return nb3LiveAvailable && cost ? `Сгенерировать · ${cost} ток.` : 'Запуск отключён';
+  }
   if (state.image.isGenerating) return 'Генерация...';
   const cost = imageRunCost();
   if (state.image.provider === 'gpt_image_26' && cost === null) return 'Получить тариф';
@@ -4007,6 +4221,12 @@ function mobilePrimaryRunMeta() {
     return { label, icon: locked ? '⏳' : '✦', disabled: locked, runnable: true };
   }
   if (state.studio === 'image') {
+    if (state.image.provider === 'nano_banana_3') {
+      if (NB3_PREVIEW) return { label: 'Тест', icon: '✓', disabled: !nb3ValidationAvailable || nb3Checking, runnable: false };
+      const cost = nb3Tariff(state.image.resolution);
+      return { label: cost ? `${cost} ток.` : 'Запуск', icon: state.image.isGenerating ? '⏳' : '✦',
+        disabled: !nb3LiveAvailable || !!state.image.isGenerating, runnable: nb3LiveAvailable };
+    }
     const cost = imageRunCost();
     const label = state.image.isGenerating ? 'Идёт…' : (cost > 0 ? `${cost} ток.` : 'Запуск');
     return { label, icon: state.image.isGenerating ? '⏳' : '✦', disabled: !!state.image.isGenerating, runnable: true };
@@ -4033,6 +4253,10 @@ function runMobilePrimaryAction() {
   runtime.mobileUi.navOpen = false;
   runtime.mobileUi.sheetOpen = false;
   renderMobileChrome();
+  if (state.studio === 'image' && state.image.provider === 'nano_banana_3' && NB3_PREVIEW) {
+    checkNb3Preview(true);
+    return;
+  }
   if (meta.runnable) {
     runCurrentStudio();
     return;
@@ -4046,18 +4270,27 @@ function runMobilePrimaryAction() {
   }
 }
 
+function mobileSettingsHint() {
+  if (state.studio === 'image' && state.image.provider === 'nano_banana_3') {
+    return NB3_PREVIEW
+      ? 'Нажмите «Тест» внизу экрана. Токены не списываются.'
+      : 'Проверьте параметры и тариф перед запуском Nano Banana 3.';
+  }
+  return 'Настройки применяются сразу. Генерация запускается нижней кнопкой «Создать».';
+}
+
 function saveMobileSettingsAndClose() {
   saveState();
   runtime.mobileUi.sheetOpen = false;
   renderMobileChrome();
-  toast('success', 'Настройки сохранены', 'Запуск генерации теперь через нижнюю кнопку «Создать».');
+  toast('success', 'Настройки сохранены', mobileSettingsHint());
 }
 
 function renderMobileSettingsSaveCard() {
   return `
     <div class="inspector-card mobile-settings-save-card">
       <button class="btn primary full" type="button" data-action="mobile-save-settings">Сохранить настройки</button>
-      <div class="help-text" style="margin-top:10px;">Настройки применяются сразу. Генерация запускается нижней кнопкой «Создать».</div>
+      <div class="help-text" style="margin-top:10px;">${mobileSettingsHint()}</div>
     </div>
   `;
 }
@@ -4119,6 +4352,7 @@ function renderMobileChrome() {
   const activeBottomAction = runtime.mobileUi.sheetOpen
     ? (runtime.mobileUi.sheetKind === 'history' ? 'mobile-open-history' : 'mobile-open-settings')
     : 'mobile-show-create';
+  document.body.classList.toggle('nb3-preview', NB3_PREVIEW && state.studio === 'image' && state.image.provider === 'nano_banana_3');
   const primaryMeta = mobilePrimaryRunMeta();
   const createLabel = document.getElementById('mobileCreateLabel');
   const createIcon = document.getElementById('mobileCreateIcon');
@@ -5488,6 +5722,11 @@ function renderImageWorkspace() {
           <div>${escapeHtml(state.image.statusText || 'Жди финальный результат в центральной рабочей зоне.')}</div>
         </div>
       </div>
+    </div>
+  ` : state.image.provider === 'nano_banana_3' ? `
+    <div class="empty-copy">
+      <strong>Проверка Nano Banana 3</strong>
+      <div>Введите описание и выберите параметры. Тест проверит форму без создания изображения и списания токенов.</div>
     </div>
   ` : `
     <div class="empty-copy">
@@ -7918,6 +8157,7 @@ function renderVideoModeFields(model) {
   const addFields = (html) => parts.push(`<div class="inspector-card"><div class="field-grid two">${html}</div></div>`);
   const addPrompt = () => {};
 
+
   if (state.video.model === 'motion-control') {
     addUpload('Avatar photo', 'video_avatarImage', 'Фото персонажа, который должен повторять движение.');
     addUpload('Motion video', 'video_motionVideo', 'Референс-видео с движением.', false, 'video/*');
@@ -8079,8 +8319,10 @@ function renderImageInspector() {
     </div>
     ${renderImageModeFields()}
     <div class="inspector-card studio-run-card">
-      <button class="btn primary full ${state.image.isGenerating ? 'loading' : ''}" data-action="run-image" ${state.image.isGenerating ? 'disabled' : ''}>${escapeHtml(imageRunButtonLabel())}</button>
-      <div class="help-text" style="margin-top:10px;">${escapeHtml(state.image.statusText || 'Стоимость и режим генерации зависят от выбранного семейства.')}</div>
+      ${state.image.provider === 'nano_banana_3' && NB3_PREVIEW && nb3ValidationAvailable
+        ? '<button type="button" class="btn primary full" data-action="validate-nb3">Тестовый запуск без списания</button>'
+        : `<button class="btn primary full ${state.image.isGenerating ? 'loading' : ''}" data-action="run-image" ${state.image.isGenerating || (state.image.provider === 'nano_banana_3' && (!nb3LiveAvailable || NB3_PREVIEW)) ? 'disabled' : ''}>${escapeHtml(imageRunButtonLabel())}</button>`}
+      <div class="help-text" style="margin-top:10px;">${state.image.provider === 'nano_banana_3' ? 'Используются тестовые тарифы.' : escapeHtml(state.image.statusText || 'Стоимость и режим генерации зависят от выбранного семейства.')}</div>
     </div>
     ${renderMobileSettingsSaveCard()}
   `;
@@ -8093,6 +8335,26 @@ function renderImageModeFields() {
   };
   const addFields = (html) => parts.push(`<div class="inspector-card"><div class="field-grid two">${html}</div></div>`);
   const addPrompt = () => {};
+
+  if (state.image.provider === 'nano_banana_3') {
+    normalizeNb3Settings(state.image);
+    const editing = state.image.mode === 'image_to_image';
+    if (editing) addUpload('Reference images', 'image_sourceImage', 'До 14 PNG/JPEG/WebP, до 50 МБ на файл и 100 МБ всего. Для прозрачного или непрозрачного фона — только PNG/JPEG.', true, 'image/png,image/jpeg,image/webp');
+    const aspects = NB3_ASPECTS.map(value => [value, value === 'auto' ? 'Авто' : value]);
+    addFields(`${fieldSelect('Разрешение', 'image_resolution', state.image.resolution, NB3_RESOLUTIONS.map(value => [value,value]))}${fieldSelect('Пропорции', 'image_aspectRatio', state.image.aspectRatio, aspects)}`);
+    const formats = [['png','PNG'],['webp','WebP']];
+    if (state.image.nb3Background !== 'transparent') formats.push(['jpeg','JPEG']);
+    addFields(`${fieldSelect('Фон', 'image_nb3Background', state.image.nb3Background, [['auto','Авто'],['opaque','Непрозрачный'],['transparent','Прозрачный']])}${fieldSelect('Формат файла', 'image_nb3Format', state.image.nb3Format, formats)}`);
+    if (NB3_PREVIEW && !nb3ValidationAvailable) {
+      parts.push('<button type="button" class="btn full" data-action="check-nb3">Проверить настройки и тариф</button>');
+    }
+    const cost = nb3Tariff(state.image.resolution);
+    const help = NB3_PREVIEW
+      ? (cost === null ? 'Тестовый интерфейс. Тариф не настроен.' : 'Тестовый интерфейс. Генерации отключены. Тариф предпросмотра: ' + cost + ' ток.')
+      : (nb3LiveAvailable && cost ? 'Тариф NABEX: ' + cost + ' ток. Цена получена с сервера.' : 'Nano Banana 3 пока отключена. Генерация недоступна.');
+    parts.push(`<div class="inspector-card"><div class="help-text">${escapeHtml(help)}</div></div>`);
+    return parts.join('');
+  }
 
   if (imageNeedsBaseImage()) addUpload('Base image', 'image_baseImage', 'Главное фото или база, от которой нужно отталкиваться.');
   if (imageNeedsSourceImage() || (state.image.provider === 'posters' && state.image.mode === 'poster')) {
@@ -9738,6 +10000,14 @@ async function runVideo() {
 
 
 async function runImage() {
+  // Preview mode is validation-only. Live requests require a server-issued
+  // quote and both explicit backend activation gates.
+  if (state.image.provider === 'nano_banana_3' && (NB3_PREVIEW || !nb3LiveAvailable)) {
+    toast('info', 'Nano Banana 3', NB3_PREVIEW
+      ? 'Предпросмотр: генерации пока отключены.'
+      : 'Nano Banana 3 пока не включена для реальной генерации.');
+    return;
+  }
   if (!requireAuth()) return;
   syncImageSelection();
   if (state.image.isGenerating) return;
@@ -9751,6 +10021,10 @@ async function runImage() {
 
   if (state.image.provider === 'gpt_image_26' && sourceItems.length > 16) {
     toast('error', 'Слишком много изображений', 'Можно отправить не более 16 референсов.');
+    return;
+  }
+  if (state.image.provider === 'nano_banana_3' && sourceItems.length > 14) {
+    toast('error', 'Слишком много изображений', 'Для Nano Banana 3 можно отправить не более 14 референсов.');
     return;
   }
 
@@ -9769,8 +10043,18 @@ async function runImage() {
   }
 
   const image26 = state.image.provider === 'gpt_image_26';
+  const nb3 = state.image.provider === 'nano_banana_3';
   const quotedModel = state.image.model;
   const shownPrice = image26 ? image26Tariff(quotedModel) : null;
+  const nb3Resolution = state.image.resolution;
+  const nb3Snapshot = nb3 ? {...state.image} : null;
+  const nb3Owner = nb3 ? String(state.me?.workspace_user_id || state.me?.telegram_user_id || '') : '';
+  const nb3Auth = nb3 ? state.authToken : null;
+  const nb3Unchanged = () => state.authToken === nb3Auth &&
+    String(state.me?.workspace_user_id || state.me?.telegram_user_id || '') === nb3Owner &&
+    ['provider','model','mode','prompt','resolution','aspectRatio','nb3Background','nb3Format'].every(
+      key => state.image[key] === nb3Snapshot[key]) && getFile('image.sourceImage') === sourceInputValue;
+  const shownNb3Price = nb3 ? nb3Tariff(nb3Resolution) : null;
   if (image26) {
     state.image.isGenerating = true;
     try {
@@ -9784,8 +10068,40 @@ async function runImage() {
       render();
     }
   }
+  if (nb3) {
+    state.image.isGenerating = true;
+    try {
+      const loaded = await loadNb3LiveTariffs();
+      if (!loaded || state.image.provider !== 'nano_banana_3' ||
+          (!nb3Unchanged()) || shownNb3Price !== nb3Tariff(nb3Resolution)) {
+        toast('error', 'Проверь тариф', loaded
+          ? 'Актуальная цена Nano Banana 3 обновлена. Подтверди запуск повторным нажатием.'
+          : 'Сервер не разрешил запуск Nano Banana 3. Генерация не отправлена.');
+        return;
+      }
+    } finally {
+      state.image.isGenerating = false;
+      render();
+    }
+  }
 
-  const form = new FormData();
+  let pendingNb3 = null;
+  let form;
+  if (nb3) {
+    state.image.isGenerating = true;
+    try {
+      pendingNb3 = await prepareNb3LiveForm(nb3Snapshot, sourceItems.map(item => item.file), nb3Owner);
+      if (!nb3Unchanged() || shownNb3Price !== nb3Tariff(nb3Resolution)) throw new Error('Настройки изменились. Подтвердите запуск ещё раз.');
+      form = pendingNb3.form;
+    } catch (error) {
+      toast('error', 'Nano Banana 3', error.message);
+      return;
+    } finally {
+      state.image.isGenerating = false;
+      render();
+    }
+  } else {
+  form = new FormData();
   form.append('provider', state.image.provider);
   form.append('model', state.image.model);
   form.append('mode', state.image.mode);
@@ -9838,6 +10154,8 @@ async function runImage() {
     if (omniRef?.file) form.append('omni_ref_image', omniRef.file, omniRef.name || omniRef.file.name || 'omni_ref.png');
   }
 
+  }
+
   state.image.isGenerating = true;
   state.image.outputUrl = '';
   state.image.downloadUrl = '';
@@ -9858,6 +10176,7 @@ async function runImage() {
   try {
     const res = await apiFetch('/api/workspace/image/run', { method: 'POST', body: form });
     const data = await res.json();
+    if (nb3) confirmNb3LiveRequest(pendingNb3, data);
     state.image.generationId = data.generation_id || '';
     state.image.outputUrl = '';
     state.image.downloadUrl = '';
@@ -9883,7 +10202,8 @@ async function runImage() {
     state.image.requestStartedAt = '';
     state.image.errorText = String(e.message || e);
     if (image26) await loadImage26Tariffs();
-    state.image.statusText = 'Не удалось выполнить генерацию.';
+    if (nb3) await loadNb3LiveTariffs();
+    state.image.statusText = nb3 ? 'Статус запуска не подтверждён. Повторите с теми же параметрами.' : 'Не удалось выполнить генерацию.';
     loadBalance({ silent: true, renderNow: true }).catch(() => {});
     toast('error', 'Ошибка генерации', state.image.errorText);
   } finally {
@@ -10874,7 +11194,20 @@ function handleInputChange(target, eventType = 'change') {
       }
       normalizedFiles = valid;
     }
+    if (id === 'image_sourceImage' && state.image.provider === 'nano_banana_3') {
+      const valid = Array.from(normalizedFiles || []).filter(file => nb3ReferenceAllowed(file, state.image.nb3Background));
+      if (valid.length !== normalizedFiles.length) { target.value = ''; toast('error', 'Неподдерживаемый файл', 'Проверь формат и размер референса.'); return; }
+      normalizedFiles = valid;
+    }
     setFile(key, normalizedFiles, effectiveMultiple);
+    if (id === 'image_sourceImage' && state.image.provider === 'nano_banana_3') {
+      const refs = getFile('image.sourceImage');
+      if (Array.isArray(refs) && refs.length > 14) {
+        refs.slice(14).forEach(entry => revokeRuntimeFileEntry(entry));
+        runtime.files['image.sourceImage'] = refs.slice(0, 14);
+        toast('info', 'Nano Banana 3', 'Оставлены первые 14 референсов.');
+      }
+    }
     if (id === 'image_sourceImage' && state.image.provider === 'gpt_image_26' && state.image.mode === 'image_to_image') {
       const refs = getFile('image.sourceImage');
       if (Array.isArray(refs) && refs.length > 16) {
@@ -11156,6 +11489,8 @@ function handleInputChange(target, eventType = 'change') {
     case 'image_image26Quality': state.image.image26Quality = value; break;
     case 'image_image26Background': state.image.image26Background = value; break;
     case 'image_image26Format': state.image.image26Format = value; break;
+    case 'image_nb3Background': state.image.nb3Background = value; normalizeNb3Settings(state.image); break;
+    case 'image_nb3Format': state.image.nb3Format = value; normalizeNb3Settings(state.image); break;
     case 'image_safetyLevel': state.image.safetyLevel = value; break;
     case 'image_posterStyle': state.image.posterStyle = value; break;
     case 'image_stylePreset': state.image.stylePreset = value; break;
@@ -11657,6 +11992,8 @@ function handleAction(action, dataset = {}) {
       clearImageRunState({ keepPrompt: true, keepFiles: true });
       render();
       break;
+    case 'validate-nb3': checkNb3Preview(true); break;
+    case 'check-nb3': checkNb3Preview(); break;
     case 'run-image':
       runImage();
       break;
@@ -12321,6 +12658,16 @@ async function restorePendingVoiceRun() {
 async function init() {
   normalizeMobileStartupView();
   initMobileSplash();
+  if (NB3_PREVIEW) {
+    await loadNb3PreviewTariffs();
+    state.view = 'workspace';
+    state.studio = 'image';
+    Object.assign(state.image, {
+      provider: 'nano_banana_3', model: 'nano-banana-3', mode: 'text_to_image', panel: 'params',
+    });
+    render();
+    return;
+  }
   if (BOOT_QUERY.get('auth') === 'login' && !state.authToken) {
     state.view = 'workspace';
     state.authUi.modalOpen = true;
@@ -12330,6 +12677,7 @@ async function init() {
   await loadBootstrap();
   await checkApi();
   await loadImage26Tariffs();
+  await loadNb3LiveTariffs();
   if (state.authToken) {
     await loadMe();
     if (state.authToken && state.me) {

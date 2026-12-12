@@ -5532,3 +5532,16 @@ body.workspace-view .workspace-main.placeholder-stage.chat {
     right: 8px;
   }
 }
+
+@media (max-width: 800px) {
+  body.nb3-preview #toastStack {
+    inset: auto 10px calc(88px + env(safe-area-inset-bottom)) 10px;
+    z-index: 1700;
+    pointer-events: none;
+  }
+  body.nb3-preview #toastStack .toast { width: 100%; min-width: 0; }
+}
+@media (max-width: 360px) {
+  body.nb3-preview .mobile-bottom-item { padding-inline: 0; }
+  body.nb3-preview .mobile-bottom-item strong { font-size: 10px; }
+}

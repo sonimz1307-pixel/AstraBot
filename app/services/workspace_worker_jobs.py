@@ -12,6 +12,12 @@ from nano_banana_pro_new_kie import handle_nano_banana_pro_new
 from nano_banana_2_lite_kie import handle_nano_banana_2_lite
 from gpt_image_2_kie import handle_gpt_image_2_kie
 from gpt_image_26_kie import GPTImage26KIEPendingError, handle_gpt_image_26_kie
+from nano_banana_3_kie import handle_nano_banana_3_kie
+from nano_banana_3_billing import (
+    Charge as NB3Charge,
+    refund_once as refund_nb3_once,
+    verify_existing_charge as verify_nb3_charge,
+)
 from seedream_5_pro_kie import handle_seedream_5_pro_kie
 from billing_db import add_tokens
 from wan3_billing import refund_wan3_once
@@ -1073,6 +1079,16 @@ def _image26_generation_row(generation_id, user_id):
 
 
 async def settle_image26_failure(job):
+    return await _settle_reliable_image_failure(job, {"gpt_image_26_flare_refund", "gpt_image_26_sunburst_refund"})
+
+
+async def settle_nb3_failure(job):
+    if job.get("provider") != "nano_banana_3":
+        raise RuntimeError("Invalid Nano Banana 3 refund provider")
+    return await _settle_reliable_image_failure(job, {"nano_banana_3_refund"})
+
+
+async def _settle_reliable_image_failure(job, allowed_reasons):
     """Refund only a confirmed terminal KIE failure, verifying the original charge."""
     from billing_db import resolve_billing_user_id, supabase
     from seedance25_billing import refund_seedance25_once
@@ -1091,7 +1107,7 @@ async def settle_image26_failure(job):
             if supabase is None:
                 raise RuntimeError("Billing database unavailable for Image26 refund")
             reason = str(job.get("refund_reason") or "")
-            if reason not in {"gpt_image_26_flare_refund", "gpt_image_26_sunburst_refund"}:
+            if reason not in allowed_reasons:
                 raise RuntimeError("Invalid Image26 refund reason")
             ref = str(uuid.UUID(str(job["charge_ref_id"])))
             uid = int(resolve_billing_user_id(user_id))
@@ -1099,7 +1115,7 @@ async def settle_image26_failure(job):
             def ledger_rows(ledger_reason):
                 return (
                     supabase.table("bot_balance_ledger")
-                    .select("delta_tokens")
+                    .select("delta_tokens,meta")
                     .eq("telegram_user_id", uid)
                     .eq("reason", ledger_reason)
                     .eq("ref_id", ref)
@@ -1112,17 +1128,42 @@ async def settle_image26_failure(job):
             if len(charges) != 1 or int(charges[0]["delta_tokens"]) != -amount:
                 raise RuntimeError("Image26 charge not verified")
             existing = ledger_rows(reason)
-            if not existing:
-                refund_seedance25_once(
-                    user_id,
+            refund_meta = {"origin": "workspace_image", "generation_id": generation_id, "stage": "confirmed_provider_failure"}
+            if reason == "nano_banana_3_refund":
+                billing_uid = int(resolve_billing_user_id(user_id))
+                if billing_uid != int(job.get("billing_user_id") or 0):
+                    raise RuntimeError("Nano Banana 3 billing identity changed; refusing refund")
+                if ref != generation_id or amount <= 0:
+                    raise RuntimeError("Nano Banana 3 charge reference or amount is invalid")
+                charge = NB3Charge(
+                    billing_uid,
+                    ref,
                     amount,
-                    reason=reason,
-                    ref_id=ref,
-                    meta={"origin": "workspace_image", "generation_id": generation_id, "stage": "confirmed_provider_failure"},
+                    str(job.get("charge_fingerprint") or ""),
+                    str(job.get("model") or "nano-banana-3"),
+                    str(job.get("resolution") or "1K").upper(),
                 )
+                refund_nb3_once(supabase, charge, meta=refund_meta)
                 existing = ledger_rows(reason)
-            if len(existing) != 1 or int(existing[0]["delta_tokens"]) != amount:
-                raise RuntimeError("Image26 refund not verified")
+                if (
+                    len(existing) != 1
+                    or int(existing[0]["delta_tokens"]) != amount
+                    or not isinstance(existing[0].get("meta"), dict)
+                    or existing[0]["meta"].get("request_fingerprint") != charge.fingerprint
+                ):
+                    raise RuntimeError("Nano Banana 3 refund not verified")
+            else:
+                if not existing:
+                    refund_seedance25_once(
+                        user_id,
+                        amount,
+                        reason=reason,
+                        ref_id=ref,
+                        meta=refund_meta,
+                    )
+                    existing = ledger_rows(reason)
+                if len(existing) != 1 or int(existing[0]["delta_tokens"]) != amount:
+                    raise RuntimeError("Image26 refund not verified")
 
         ww._update_workspace_image_generation(
             generation_id,
@@ -1134,7 +1175,7 @@ async def settle_image26_failure(job):
     await asyncio.to_thread(settle)
 
 
-async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: Optional[Callable[[str], Any]] = None, before_provider_submit: Optional[Callable[[], Any]] = None) -> None:
+async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: Optional[Callable[[str], Any]] = None, before_provider_submit: Optional[Callable[[], Any]] = None, on_provider_task_complete: Optional[Callable[[Dict[str, Any]], Any]] = None) -> None:
     generation_id = str(job.get("generation_id") or "").strip()
     is_trend = job.get("origin") == "trend_marketplace"
 
@@ -1160,15 +1201,32 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
     charge_tokens = int(job.get("charge_tokens") or 0)
     charge_ref_id = str(job.get("charge_ref_id") or "")
 
-    if provider == "gpt_image_26" and before_provider_submit is not None:
+    if provider == "nano_banana_3" and (before_provider_submit is None or on_provider_task_id is None):
+        raise RuntimeError("Nano Banana 3 requires its reliable queue")
+
+    if provider in {"gpt_image_26", "nano_banana_3"} and before_provider_submit is not None:
         row = await asyncio.to_thread(_image26_generation_row, generation_id, user_id)
         if row.get("status") == "completed" and row.get("image_url"):
             return
         if row.get("status") in {"completed", "failed"}:
             raise RuntimeError("Image26 terminal generation requires reconciliation")
 
+    if provider == "nano_banana_3":
+        from billing_db import resolve_billing_user_id, supabase as billing_client
+        canonical_uid = await asyncio.to_thread(resolve_billing_user_id, user_id)
+        if int(canonical_uid) != int(job.get("billing_user_id") or 0):
+            raise RuntimeError("Nano Banana 3 billing identity changed; reconcile first")
+        if charge_tokens <= 0 or charge_ref_id != generation_id or not job.get("charge_fingerprint"):
+            raise RuntimeError("Nano Banana 3 charge evidence missing")
+        nb3_model = str(job.get("model") or "nano-banana-3").strip()
+        nb3_resolution = str(job.get("resolution") or "1K").strip().upper()
+        await asyncio.to_thread(verify_nb3_charge, billing_client, NB3Charge(
+            int(canonical_uid), charge_ref_id, charge_tokens, str(job["charge_fingerprint"]),
+            nb3_model, nb3_resolution,
+        ))
+
     source_image_urls = [str(item or "").strip() for item in (job.get("source_image_urls") or []) if str(item or "").strip()]
-    source_image = None if (provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_26", "gpt_image_2_kie", "seedream_5_pro"} and source_image_urls) else await _download_optional_bytes(job.get("source_image_url"))
+    source_image = None if (provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_26", "nano_banana_3", "gpt_image_2_kie", "seedream_5_pro"} and source_image_urls) else await _download_optional_bytes(job.get("source_image_url"))
     base_image = await _download_optional_bytes(job.get("base_image_url"))
 
     ww._update_workspace_image_generation(
@@ -1341,6 +1399,39 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 on_task_id=_save_gpt_image_26_task_id,
                 resume_task_id=str(job.get("resume_task_id") or ""),
             )
+        elif provider == "nano_banana_3":
+            async def _save_nb3_task_id(task_id: str) -> None:
+                await on_provider_task_id(task_id)
+                job["resume_task_id"] = task_id
+                ww._update_workspace_image_generation(
+                    generation_id,
+                    {"provider_task_id": str(task_id), "status": "processing", "updated_at": ww._utc_now_iso()},
+                )
+
+            async def _save_nb3_usage(task: Dict[str, Any]) -> None:
+                from nano_banana_3_usage import normalize_usage
+                usage = normalize_usage(
+                    task, expected_task_id=str(job.get("resume_task_id") or ""),
+                    resolution=resolution,
+                )
+                if on_provider_task_complete is not None:
+                    result = on_provider_task_complete(usage)
+                    if hasattr(result, "__await__"):
+                        await result
+
+            out_bytes, ext = await handle_nano_banana_3_kie(
+                run_prompt,
+                mode=mode,
+                source_image_urls=source_image_urls,
+                aspect_ratio=aspect_ratio,
+                resolution=resolution,
+                background=str(job.get("background") or "auto"),
+                output_format=str(job.get("output_format") or "png"),
+                before_submit=before_provider_submit,
+                on_task_id=_save_nb3_task_id,
+                on_task_complete=_save_nb3_usage,
+                resume_task_id=str(job.get("resume_task_id") or ""),
+            )
         elif provider == "gpt_image_2_kie":
             gpt_mode = str(job.get("mode") or "text_to_image").strip().lower()
             if gpt_mode == "image_to_image" and not source_image_urls:
@@ -1449,7 +1540,7 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 "completed_at": now_iso,
             },
         )
-        if provider == "gpt_image_26" and before_provider_submit is not None:
+        if provider in {"gpt_image_26", "nano_banana_3"} and before_provider_submit is not None:
             row = await asyncio.to_thread(_image26_generation_row, generation_id, user_id)
             if row.get("status") != "completed" or not row.get("image_url"):
                 raise RuntimeError("Image26 completion not persisted")
@@ -1466,7 +1557,7 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 "error_message": "Ошибка генерации" if terminal else "Проверяется статус генерации",
             })
             raise
-        if provider == "gpt_image_26" and before_provider_submit is not None:
+        if provider in {"gpt_image_26", "nano_banana_3"} and before_provider_submit is not None:
             # The reliable queue owns settlement. Ambiguous failures never refund.
             raise
         if isinstance(e, GPTImage26KIEPendingError):
