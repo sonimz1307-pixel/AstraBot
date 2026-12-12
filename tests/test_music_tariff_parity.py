@@ -28,6 +28,7 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(bot, "get_balance", return_value=25))
         self.telegram_message = self.enterContext(patch.object(bot, "tg_send_message", new_callable=AsyncMock))
         self.bot_charge = self.enterContext(patch.object(bot, "add_tokens"))
+        self.bot_ledger = self.enterContext(patch.object(bot, "ledger_ref_exists", return_value=False))
         self.bot_queue = self.enterContext(patch.object(bot, "enqueue_job", new_callable=AsyncMock))
         self.enterContext(patch.object(site, "ensure_user_row"))
         self.enterContext(patch.object(site, "get_balance", return_value=25))
@@ -127,6 +128,103 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(job_id, self.telegram_message.await_args.args[1])
         self.assertIn("Не отправляй этот запрос повторно", self.telegram_message.await_args.args[1])
         self.assertNotEqual(bot._ensure_state(123, 123).get("mode"), "suno_music")
+
+    async def test_bot_uses_stable_request_id_and_does_not_double_charge_on_same_update_retry(self):
+        settings = {
+            "ai": "suno", "provider": "sunoapi", "music_mode": "prompt",
+            "gpt_description_prompt": "Fixture",
+        }
+        self.bot_ledger.side_effect = [False, True]
+
+        first = await bot._submit_telegram_music(
+            chat_id=123, user_id=123, state={}, settings=settings, message_id=77,
+        )
+        first_job = self.bot_queue.await_args_list[0].args[0]
+        second = await bot._submit_telegram_music(
+            chat_id=123, user_id=123, state={}, settings=settings, message_id=77,
+        )
+        second_job = self.bot_queue.await_args_list[1].args[0]
+
+        self.assertTrue(first)
+        self.assertTrue(second)
+        self.assertEqual(first_job["job_id"], second_job["job_id"])
+        self.bot_charge.assert_called_once()
+        self.assertEqual(self.bot_queue.await_count, 2)
+
+    async def test_bot_reconciles_lost_charge_response_by_stable_ledger_ref(self):
+        self.bot_charge.side_effect = TimeoutError("fixture lost debit response")
+        self.bot_ledger.side_effect = [False, True]
+        result = await bot._submit_telegram_music(
+            chat_id=123, user_id=123, state={}, settings={
+                "ai": "suno", "provider": "sunoapi", "music_mode": "prompt",
+                "gpt_description_prompt": "Fixture",
+            }, message_id=78,
+        )
+        self.assertTrue(result)
+        self.bot_charge.assert_called_once()
+        self.bot_queue.assert_awaited_once()
+        self.assertEqual(
+            self.bot_queue.await_args.args[0]["job_id"],
+            self.bot_charge.call_args.kwargs["ref_id"],
+        )
+
+    async def test_bot_does_not_enqueue_when_charge_is_confirmed_absent(self):
+        self.bot_charge.side_effect = TimeoutError("fixture debit failed")
+        self.bot_ledger.side_effect = [False, False, False]
+        result = await bot._submit_telegram_music(
+            chat_id=123, user_id=123, state={}, settings={
+                "ai": "suno", "provider": "sunoapi", "music_mode": "prompt",
+                "gpt_description_prompt": "Fixture",
+            }, message_id=79,
+        )
+        self.assertFalse(result)
+        self.bot_charge.assert_called_once()
+        self.bot_queue.assert_not_awaited()
+        self.assertIn("Токены не списаны", self.telegram_message.await_args.args[1])
+
+    async def test_bot_does_not_enqueue_when_charge_status_is_unknown(self):
+        self.bot_charge.side_effect = TimeoutError("fixture debit outcome unknown")
+        self.bot_ledger.side_effect = [False, TimeoutError("fixture ledger lookup failed"), TimeoutError("fixture ledger still unavailable")]
+        result = await bot._submit_telegram_music(
+            chat_id=123, user_id=123, state={}, settings={
+                "ai": "suno", "provider": "sunoapi", "music_mode": "prompt",
+                "gpt_description_prompt": "Fixture",
+            }, message_id=80,
+        )
+        self.assertFalse(result)
+        self.bot_queue.assert_not_awaited()
+        self.assertIn("Не отправляй запрос повторно", self.telegram_message.await_args.args[1])
+        self.assertIn(self.bot_charge.call_args.kwargs["ref_id"], self.telegram_message.await_args.args[1])
+
+    async def test_bot_confirms_refund_after_lost_refund_response(self):
+        self.bot_charge.side_effect = [None, TimeoutError("fixture lost refund response")]
+        self.bot_queue.side_effect = RuntimeError("fixture queue rejection")
+        self.bot_ledger.side_effect = [False, False, True]
+        result = await bot._submit_telegram_music(
+            chat_id=123, user_id=123, state={}, settings={
+                "ai": "suno", "provider": "sunoapi", "music_mode": "prompt",
+                "gpt_description_prompt": "Fixture",
+            }, message_id=81,
+        )
+        self.assertFalse(result)
+        self.assertEqual(self.bot_charge.call_count, 2)
+        self.assertEqual(self.bot_charge.call_args_list[1].kwargs["reason"], "suno_music_refund")
+        self.assertIn("Токены возвращены", self.telegram_message.await_args.args[1])
+
+    async def test_bot_does_not_restore_music_context_when_refund_is_unconfirmed(self):
+        self.bot_charge.side_effect = [None, TimeoutError("fixture refund response lost")]
+        self.bot_queue.side_effect = RuntimeError("fixture queue rejection")
+        self.bot_ledger.side_effect = [False, False, TimeoutError("fixture refund lookup failed")]
+        result = await bot._submit_telegram_music(
+            chat_id=123, user_id=123, state={}, settings={
+                "ai": "suno", "provider": "sunoapi", "music_mode": "prompt",
+                "gpt_description_prompt": "Fixture",
+            }, message_id=82,
+        )
+        self.assertFalse(result)
+        self.assertNotEqual(bot._ensure_state(123, 123).get("mode"), "music_wait_text")
+        self.assertIn("Статус возврата не подтверждён", self.telegram_message.await_args.args[1])
+        self.assertIn("Не отправляй запрос повторно", self.telegram_message.await_args.args[1])
 
     async def test_zero_suno_price_never_calls_token_ledger(self):
         with patch.dict(os.environ, {"WORKSPACE_MUSIC_COST_TOKENS": "0"}):
