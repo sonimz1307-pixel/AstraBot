@@ -85,7 +85,7 @@ class PostgresTests(unittest.TestCase):
                     TO analytics_test_reader
             """)
             c.execute("GRANT SELECT ON nabex_analytics.daily_tbank_receipts TO analytics_test_reader")
-            c.execute("CREATE ROLE analytics_ledger_reader NOLOGIN; GRANT SELECT (ref_id, reason, delta_tokens, meta, created_at) ON public.bot_balance_ledger TO analytics_ledger_reader; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_evidence_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_provider_generation_evidence(text, text, text, text, text, text, timestamptz, text, timestamptz, text) TO analytics_evidence_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_provider_generation_usage_evidence(text, text, text, numeric, text, text, timestamptz, text) TO analytics_evidence_ingest")
+            c.execute("CREATE ROLE analytics_ledger_reader NOLOGIN; GRANT SELECT (ref_id, reason, delta_tokens, meta, created_at, telegram_user_id) ON public.bot_balance_ledger TO analytics_ledger_reader; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_evidence_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_provider_generation_evidence(text, text, text, text, text, text, timestamptz, text, timestamptz, text) TO analytics_evidence_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_provider_generation_usage_evidence(text, text, text, numeric, text, text, timestamptz, text) TO analytics_evidence_ingest")
     def test_query_budget_rejects_repeated_and_overlapping_periods(self):
         import hashlib
         fingerprint = hashlib.sha256(b"query-budget-overlap-test").digest()
@@ -335,6 +335,72 @@ class PostgresTests(unittest.TestCase):
                 self.assertEqual(repeated.status_code, 200)
                 self.assertTrue(repeated.json()["result"].get("isError", False))
                 self.assertEqual(connect.call_count, 3)
+
+    @unittest.skipUnless(os.getenv("NABEX_TEST_REDIS_URL"), "Requires disposable Redis")
+    def test_nb3_redis_to_postgres_replay_and_owner(self):
+        import asyncio
+        from redis.asyncio import Redis
+        from analytics.provider_evidence_reconciliation import ingest_provider_snapshot_from_redis
+
+        ref = str(uuid5(NAMESPACE_URL, self._testMethodName))
+        observed = "2026-02-17T10:01:00Z"
+        job = {
+            "generation_id": ref, "job_id": ref, "billing_user_id": 42,
+            "provider": "nano_banana_3", "model": "nano-banana-3",
+            "kind": "workspace_image_run", "resolution": "4K",
+            "charge_ref_id": ref, "charge_reason": "nano_banana_3",
+            "charge_tokens": 5, "charge_fingerprint": "a" * 64,
+        }
+        usage = {
+            "provider": "kie", "model": job["model"], "resolution": job["resolution"],
+            "provider_task_id": "nb3-" + ref, "status": "success",
+            "credits_consumed": "4.5", "usage_unit": "kie_credit",
+            "source": "kie_jobs_recordInfo", "observed_at": observed,
+        }
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                VALUES (99048, '2026-02-17 10:00Z', -5, 'nano_banana_3', %s, %s, 42)
+            """, (json.dumps({
+                "provider": "kie", "model": job["model"], "origin": "workspace_image",
+                "resolution": job["resolution"], "request_fingerprint": job["charge_fingerprint"],
+            }), ref))
+
+        async def reconcile():
+            async with Redis.from_url(os.environ["NABEX_TEST_REDIS_URL"]) as redis:
+                submission_key = "astrabot:nb3:submission:" + ref
+                usage_key = "astrabot:nb3:provider_usage:" + ref
+                self.assertTrue(await redis.set(submission_key, "terminal", nx=True, ex=120))
+                self.assertTrue(await redis.set(usage_key, json.dumps(usage), nx=True, ex=120))
+                try:
+                    with self.connect() as ledger, self.connect() as writer:
+                        ledger.execute("SET ROLE analytics_ledger_reader")
+                        ledger.commit()
+                        writer.execute("SET ROLE analytics_evidence_ingest")
+                        writer.commit()
+
+                        async def collect(snapshot):
+                            return await ingest_provider_snapshot_from_redis(
+                                writer, ledger, redis, route="nano_banana_3",
+                                queue_name="workspace_nano_banana3", job=snapshot, observed_at=observed,
+                            )
+
+                        with self.assertRaisesRegex(ValueError, "owner"):
+                            await collect(dict(job, billing_user_id=43))
+                        for expected in (True, False):
+                            result = await collect(job)
+                            self.assertIs(result["inserted"], expected)
+                            self.assertIs(result["usage_inserted"], expected)
+                            self.assertIsNone(result["provider_cost_rub"])
+                finally:
+                    await redis.delete(submission_key, usage_key)
+
+        asyncio.run(reconcile())
+        rows = query("provider_usage", "2026-02-17", "2026-02-18", connect=self.reader)
+        row = next(item for item in rows if item["model"] == job["model"])
+        self.assertEqual(row["total_usage"], Decimal("4.5"))
+        self.assertEqual(row["estimated_cost_usd_list_rate"], Decimal("0.0225"))
 
     def test_provider_usage_metric_exposes_kie_list_rate_estimate(self):
         with self.connect() as c:
