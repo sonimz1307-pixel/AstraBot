@@ -366,6 +366,8 @@ class PostgresTests(unittest.TestCase):
         row = next(item for item in rows if item["model"] == "nano-banana-3")
         self.assertEqual(row["total_usage"], Decimal("6"))
         self.assertEqual(row["estimated_cost_usd_list_rate"], Decimal("0.03"))
+        self.assertEqual(row["list_rate_usd_per_credit"], Decimal("0.005"))
+        self.assertEqual(row["list_rate_snapshot_date"].isoformat(), "2026-12-12")
         self.assertEqual(row["usage_unit"], "kie_credit")
 
     def reader(self):
