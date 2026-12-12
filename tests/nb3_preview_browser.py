@@ -34,7 +34,15 @@ def check_preview(browser, width, height):
             render();
             if (innerWidth < 800) openMobileSettingsPanel();
         }""")
-        button = page.locator('[data-action="validate-nb3"]:visible').first
+        if width < 800:
+            save = page.locator('[data-action="mobile-save-settings"]:visible').first
+            save.scroll_into_view_if_needed()
+            page.screenshot(path=f"nb3-preview/{width}-settings.png")
+            save.click()
+            button = page.locator('[data-action="mobile-show-create"]:visible').first
+            assert "Проверить" in button.inner_text(), button.inner_text()
+        else:
+            button = page.locator('[data-action="validate-nb3"]:visible').first
         button.scroll_into_view_if_needed()
         box = button.bounding_box()
         assert box and box["x"] >= -1 and box["x"] + box["width"] <= width + 1, box
