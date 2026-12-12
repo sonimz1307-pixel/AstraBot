@@ -17,7 +17,7 @@ Last reviewed: 2026-12-12
 - Task ID persistence and recovery; no duplicate KIE createTask after an ambiguous submission.
 - Server-side tariff quote and request fingerprinting.
 - Read-only capture of KIE `creditsConsumed` into durable Redis evidence at `astrabot:nb3:provider_usage:<generation_id>`.
-- Append-only analytics ingestion adapter using existing staging SQL functions from migrations 005, 006 and 014. The canonical allowlisted collector route is implemented separately on `feature/nabex-analytics` at commit `c58ebc9b57128dec19be1b3ee35b988c2e3d869a`; it reads exactly the NB3 submission and usage keys, verifies the billing owner and original debit, then stores provider-native `kie_credit` usage. It deliberately does not convert credits to RUB without verified account top-up cost/FX evidence.
+- Append-only analytics ingestion adapter using existing staging SQL functions from migrations 005, 006 and 014. The canonical allowlisted collector route is implemented separately on `feature/nabex-analytics` at commit `2aa55f7d08c65935f63cc0f1de9886ed5b415012`; its CI passed 472 analytics tests. It reads exactly the NB3 submission and usage keys, verifies the billing owner and original debit, then stores provider-native `kie_credit` usage. Migration 016 adds an aggregate-only USD list-rate estimate at $0.005 per credit (snapshot 2026-12-12), while clearly excluding top-up bonuses and actual booked cash cost. No RUB conversion is claimed.
 - Backend route, UI and preview are present, but the public generation path is hard-disabled.
 
 ## Hard safety gates
@@ -30,15 +30,15 @@ Last reviewed: 2026-12-12
 ## Analytics staging boundary
 
 - Render service `nabex-analytics-mcp-staging-niin` is deployed on `feature/nabex-analytics` at commit `39d849a52620ced08939a3b6e3b7ae0ae0615c05`.
-- The current `feature/nabex-analytics` branch contains provider usage migration 014, the KIE usage aggregate, and the Nano Banana 3 collector route at commit `c58ebc9b57128dec19be1b3ee35b988c2e3d869a`. Its CI passed 470 analytics tests. These commits are later than the deployed service revision.
+- The current `feature/nabex-analytics` branch contains provider usage migration 014, the Nano Banana 3 collector route, and migration 016 for the dated KIE list-rate USD estimate at commit `2aa55f7d08c65935f63cc0f1de9886ed5b415012`. Its CI passed 472 analytics tests. These commits are later than the deployed service revision.
 - Render PostgreSQL `nabex-analytics-mcp-staging-db` has an empty external IP allowlist. A read-only query attempt was blocked by Render networking; the allowlist was not changed.
-- Therefore migration 014 application to the staging database is unconfirmed. No deployment, database migration, or allowlist change was attempted.
-- Do not claim Nano Banana 3 usage is visible in the admin analytics dashboard until the existing staging collector is wired, migration 014 is verified in staging, and a synthetic evidence round-trip passes.
+- Therefore migrations 014 and 016 are not confirmed as applied to the staging database. No deployment, database migration, or allowlist change was attempted.
+- Do not claim Nano Banana 3 usage or its USD list-rate estimate is visible in the admin analytics dashboard until the existing staging collector is wired, migrations 014 and 016 are verified in staging, and a synthetic evidence round-trip passes.
 
 ## Known follow-up work
 
 - Verify the deployed atomic billing/refund RPC contract without changing Supabase. Until then, keep all generation and charge gates closed.
 - Run a synthetic end-to-end Redis-to-analytics collector round-trip using separate read-only billing-ledger and append-only analytics-ingestion connections.
-- Verify migration 014 and the provider-usage aggregate in the existing synthetic staging database without widening network access. The current Render Postgres external IP allowlist blocks the available read-only query path; do not alter it as a workaround.
+- Verify migrations 014 and 016, the provider-usage aggregate, and the dated USD list-rate estimate in the existing synthetic staging database without widening network access. The current Render Postgres external IP allowlist blocks the available read-only query path; do not alter it as a workaround.
 - Add optional KIE video-reference and mask-edit inputs, then separately consider the Layer Decomposition, Upscale, and Segment task models.
 - Only after these checks, request separate approval for a staging deployment. Production remains out of scope.
