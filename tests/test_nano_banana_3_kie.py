@@ -29,6 +29,12 @@ class NanoBanana3Tests(unittest.IsolatedAsyncioTestCase):
         for size in KIE_CREDITS:
             self.assertEqual(build_payload("test", resolution=size)["input"]["resolution"], size)
 
+    def test_all_documented_aspect_ratios(self):
+        from nano_banana_3_kie import ALLOWED_RATIOS
+        self.assertEqual(ALLOWED_RATIOS, {"auto", "1:1", "2:3", "3:2", "1:4", "4:1", "3:4", "4:3", "4:5", "5:4", "1:8", "8:1", "9:16", "16:9", "21:9"})
+        for ratio in ALLOWED_RATIOS - {"auto"}:
+            self.assertEqual(build_payload("test", aspect_ratio=ratio)["input"]["aspect_ratio"], ratio)
+
     def test_edit_payload(self):
         refs = ["https://storage.example.test/ref.png"] * 14
         payload = build_payload("edit", mode="image_to_image", source_image_urls=refs,

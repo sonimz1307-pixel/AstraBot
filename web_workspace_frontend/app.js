@@ -2389,7 +2389,7 @@ function imageNeedsBaseImage() {
 }
 
 const NB3_RESOLUTIONS = ['1K','2K','4K','8K'];
-const NB3_ASPECTS = ['auto','1:1','3:2','2:3','4:3','3:4','4:5','5:4','16:9','9:16','21:9'];
+const NB3_ASPECTS = ['auto','1:1','2:3','3:2','1:4','4:1','3:4','4:3','4:5','5:4','1:8','8:1','9:16','16:9','21:9'];
 let nb3Tariffs = null;
 
 function normalizeNb3Settings(image) {

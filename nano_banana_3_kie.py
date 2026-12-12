@@ -21,7 +21,7 @@ from gpt_image_26_kie import (
 KIE_CREDITS = {"1K": 4, "2K": 6, "4K": 9, "8K": 18}
 MAX_REFERENCE_IMAGES = 14
 # Conservative initial subset of aspect ratios; can be expanded after UI review.
-ALLOWED_RATIOS = {"auto", "1:1", "3:2", "2:3", "4:3", "3:4", "4:5", "5:4", "16:9", "9:16", "21:9"}
+ALLOWED_RATIOS = {"auto", "1:1", "2:3", "3:2", "1:4", "4:1", "3:4", "4:3", "4:5", "5:4", "1:8", "8:1", "9:16", "16:9", "21:9"}
 ALLOWED_FORMATS = {"png", "jpeg", "webp"}
 
 
