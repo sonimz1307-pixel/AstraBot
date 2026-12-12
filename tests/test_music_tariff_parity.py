@@ -169,7 +169,7 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bot_reconciles_lost_charge_response_by_stable_ledger_ref(self):
         self.bot_charge.side_effect = TimeoutError("fixture lost debit response")
-        self.bot_ledger.side_effect = [False, False, False, True]
+        self.bot_ledger.side_effect = [False, False, True]
         result = await bot._submit_telegram_music(
             chat_id=123, user_id=123, state={}, settings={
                 "ai": "suno", "provider": "sunoapi", "music_mode": "prompt",
@@ -215,7 +215,7 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
     async def test_bot_confirms_refund_after_lost_refund_response(self):
         self.bot_charge.side_effect = [None, TimeoutError("fixture lost refund response")]
         self.bot_queue.side_effect = RuntimeError("fixture queue rejection")
-        self.bot_ledger.side_effect = [False, False, True]
+        self.bot_ledger.side_effect = [False, False, False, True]
         result = await bot._submit_telegram_music(
             chat_id=123, user_id=123, state={}, settings={
                 "ai": "suno", "provider": "sunoapi", "music_mode": "prompt",
