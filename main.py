@@ -116,6 +116,7 @@ from nano_banana_3_pricing import (
 )
 from nano_banana_3_feature_flags import generation_enabled as nb3_generation_enabled
 from nano_banana_3_queue import enqueue_nb3_job, NanoBanana3EnqueueUnknown
+from gpt_image_26_kie import normalize_model as normalize_gpt_image_26_model
 from gpt_image_26_queue import enqueue_image26_job, Image26EnqueueUnknown
 from seedance25_billing import refund_seedance25_once
 
