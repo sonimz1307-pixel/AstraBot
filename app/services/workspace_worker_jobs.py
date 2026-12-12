@@ -1146,7 +1146,7 @@ async def _settle_reliable_image_failure(job, allowed_reasons):
     await asyncio.to_thread(settle)
 
 
-async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: Optional[Callable[[str], Any]] = None, before_provider_submit: Optional[Callable[[], Any]] = None) -> None:
+async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: Optional[Callable[[str], Any]] = None, before_provider_submit: Optional[Callable[[], Any]] = None, on_provider_task_complete: Optional[Callable[[Dict[str, Any]], Any]] = None) -> None:
     generation_id = str(job.get("generation_id") or "").strip()
     is_trend = job.get("origin") == "trend_marketplace"
 
@@ -1376,6 +1376,17 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                     {"provider_task_id": str(task_id), "status": "processing", "updated_at": ww._utc_now_iso()},
                 )
 
+            async def _save_nb3_usage(task: Dict[str, Any]) -> None:
+                from nano_banana_3_usage import normalize_usage
+                usage = normalize_usage(
+                    task, expected_task_id=str(job.get("resume_task_id") or ""),
+                    resolution=resolution,
+                )
+                if on_provider_task_complete is not None:
+                    result = on_provider_task_complete(usage)
+                    if hasattr(result, "__await__"):
+                        await result
+
             out_bytes, ext = await handle_nano_banana_3_kie(
                 run_prompt,
                 mode=mode,
@@ -1386,6 +1397,7 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 output_format=str(job.get("output_format") or "png"),
                 before_submit=before_provider_submit,
                 on_task_id=_save_nb3_task_id,
+                on_task_complete=_save_nb3_usage,
                 resume_task_id=str(job.get("resume_task_id") or ""),
             )
         elif provider == "gpt_image_2_kie":

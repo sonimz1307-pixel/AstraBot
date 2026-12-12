@@ -29,7 +29,7 @@ async def submit_nb3(*, redis, db, user_id: int, billing_user_id: int,
                             background=background, output_format=output_format)
     settings = payload["input"]
     cost = verify_quote(settings["resolution"], expected_tokens, env)
-    fingerprint_payload = {"mode": mode, "settings": settings}
+    fingerprint_payload = {"provider": "kie", "model": "nano-banana-3", "mode": mode, "settings": settings}
     charge = prepare_charge(billing_user_id, request_id, cost, fingerprint_payload)
     generation_id = charge.ref_id
     job = {

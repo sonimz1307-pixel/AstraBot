@@ -77,8 +77,14 @@ async def process_nb3(job, processor, redis, *, settle_failure=None):
         if not changed:
             raise NanoBanana3PendingError("Submission state changed")
 
+    async def save_provider_usage(usage):
+        from nano_banana_3_usage import persist_usage_state
+        await persist_usage_state(redis, job, usage)
+
     try:
-        await processor(job, on_provider_task_id=save_task, before_provider_submit=before_submit)
+        await processor(job, on_provider_task_id=save_task,
+                        on_provider_task_complete=save_provider_usage,
+                        before_provider_submit=before_submit)
     except NanoBanana3PreflightError:
         current = await redis.get(key)
         if current is not None:

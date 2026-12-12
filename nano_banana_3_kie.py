@@ -123,6 +123,12 @@ async def handle_nano_banana_3_kie(
             task = status_payload.get("data") if isinstance(status_payload.get("data"), dict) else {}
             state = str(task.get("state") or "").strip().lower()
             if state == "success":
+                returned_task_id = str(task.get("taskId") or task_id).strip()
+                if returned_task_id != task_id:
+                    raise NanoBanana3PendingError("KIE returned a different task ID")
+                returned_model = str(task.get("model") or "").strip()
+                if returned_model and returned_model != "nano-banana-3":
+                    raise NanoBanana3PendingError("KIE returned an unexpected model")
                 result_url = _extract_image_url(task.get("resultJson"))
                 if not result_url:
                     raise NanoBanana3PendingError("KIE task succeeded without a result image URL")
