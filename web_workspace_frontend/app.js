@@ -2440,10 +2440,15 @@ async function loadNb3LiveTariffs() {
     }
     nb3Tariffs = data.tokens;
     nb3LiveAvailable = true;
+    if (IMAGE_REGISTRY.nano_banana_3) {
+      IMAGE_REGISTRY.nano_banana_3.hidden = false;
+      IMAGE_REGISTRY.nano_banana_3.name = 'Nano Banana 3';
+    }
     return true;
   } catch (_) {
     nb3LiveAvailable = false;
     nb3Tariffs = null;
+    if (IMAGE_REGISTRY.nano_banana_3) IMAGE_REGISTRY.nano_banana_3.hidden = true;
     return false;
   }
 }
