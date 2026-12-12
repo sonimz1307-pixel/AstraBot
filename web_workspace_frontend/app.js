@@ -21,6 +21,7 @@ const BOOT_QUERY = new URLSearchParams(window.location.search || '');
 // Local UI preview only; no generation or credential forwarding.
 const NB3_PREVIEW = (['localhost', '127.0.0.1', '[::1]', 'nabex-gpt-image26-staging-fqw8.onrender.com'].includes(window.location.hostname)
   && BOOT_QUERY.get('nb3_preview') === '1');
+let nb3LiveAvailable = false;
 const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
 const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
 const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
@@ -727,12 +728,12 @@ const VIDEO_REGISTRY = {
 
 const IMAGE_REGISTRY = {
   nano_banana_3: {
-    hidden: !NB3_PREVIEW,
-    name: 'Nano Banana 3 · Preview',
+    hidden: !(NB3_PREVIEW || nb3LiveAvailable),
+    name: NB3_PREVIEW ? 'Nano Banana 3 · Preview' : 'Nano Banana 3',
     models: {
       'nano-banana-3': {
         name: 'Nano Banana 3',
-        backend: 'planned',
+        backend: 'live',
         modes: {
           text_to_image: { name: 'Text → Image', fields: ['prompt', 'resolutionImage', 'aspectRatioImageText'] },
           image_to_image: { name: 'Image → Image', fields: ['sourceImage', 'prompt', 'resolutionImage', 'aspectRatioImage'] },
@@ -2304,7 +2305,7 @@ function syncImageSelection() {
   }
 
   const fallbackProvider = IMAGE_REGISTRY.nano_banana_pro ? 'nano_banana_pro' : Object.keys(IMAGE_REGISTRY)[0];
-  const provider = IMAGE_REGISTRY[state.image.provider] && (state.image.provider !== 'nano_banana_3' || NB3_PREVIEW) ? state.image.provider : fallbackProvider;
+  const provider = IMAGE_REGISTRY[state.image.provider] && (state.image.provider !== 'nano_banana_3' || NB3_PREVIEW || nb3LiveAvailable) ? state.image.provider : fallbackProvider;
   state.image.provider = provider;
   const providerConfig = IMAGE_REGISTRY[provider];
   const modelIds = Object.keys(providerConfig.models || {});
@@ -2422,6 +2423,26 @@ async function loadNb3PreviewTariffs() {
     return true;
   } catch (_) {
     nb3ValidationAvailable = false;
+    nb3Tariffs = null;
+    return false;
+  }
+}
+
+async function loadNb3LiveTariffs() {
+  if (NB3_PREVIEW) return false;
+  try {
+    const res = await apiFetch('/api/workspace/image/nano-banana-3/tariffs', { cache: 'no-store' });
+    if (!res.ok) throw new Error('Tariff unavailable');
+    const data = await res.json();
+    if (data.available !== true || data.generation_enabled !== true || data.preview_validation === true ||
+        !NB3_RESOLUTIONS.every(size => Number.isSafeInteger(data.tokens?.[size]) && data.tokens[size] > 0)) {
+      throw new Error('Nano Banana 3 is not enabled for live generation');
+    }
+    nb3Tariffs = data.tokens;
+    nb3LiveAvailable = true;
+    return true;
+  } catch (_) {
+    nb3LiveAvailable = false;
     nb3Tariffs = null;
     return false;
   }
@@ -2567,7 +2588,11 @@ function imageRunCost() {
 }
 
 function imageRunButtonLabel() {
-  if (state.image.provider === 'nano_banana_3') return 'Предпросмотр · запуск отключён';
+  if (state.image.provider === 'nano_banana_3') {
+    if (NB3_PREVIEW) return 'Предпросмотр · запуск отключён';
+    const cost = nb3Tariff(state.image.resolution);
+    return nb3LiveAvailable && cost ? `Сгенерировать · ${cost} ток.` : 'Запуск отключён';
+  }
   if (state.image.isGenerating) return 'Генерация...';
   const cost = imageRunCost();
   if (state.image.provider === 'gpt_image_26' && cost === null) return 'Получить тариф';
@@ -4149,7 +4174,10 @@ function mobilePrimaryRunMeta() {
   }
   if (state.studio === 'image') {
     if (state.image.provider === 'nano_banana_3') {
-      return { label: 'Тест', icon: '✓', disabled: !NB3_PREVIEW || nb3Checking, runnable: false };
+      if (NB3_PREVIEW) return { label: 'Тест', icon: '✓', disabled: !nb3ValidationAvailable || nb3Checking, runnable: false };
+      const cost = nb3Tariff(state.image.resolution);
+      return { label: cost ? `${cost} ток.` : 'Запуск', icon: state.image.isGenerating ? '⏳' : '✦',
+        disabled: !nb3LiveAvailable || !!state.image.isGenerating, runnable: nb3LiveAvailable };
     }
     const cost = imageRunCost();
     const label = state.image.isGenerating ? 'Идёт…' : (cost > 0 ? `${cost} ток.` : 'Запуск');
@@ -4177,8 +4205,8 @@ function runMobilePrimaryAction() {
   runtime.mobileUi.navOpen = false;
   runtime.mobileUi.sheetOpen = false;
   renderMobileChrome();
-  if (state.studio === 'image' && state.image.provider === 'nano_banana_3') {
-    checkNb3Preview(nb3ValidationAvailable);
+  if (state.studio === 'image' && state.image.provider === 'nano_banana_3' && NB3_PREVIEW) {
+    checkNb3Preview(true);
     return;
   }
   if (meta.runnable) {
@@ -4196,7 +4224,9 @@ function runMobilePrimaryAction() {
 
 function mobileSettingsHint() {
   if (state.studio === 'image' && state.image.provider === 'nano_banana_3') {
-    return 'Нажмите «Тест» внизу экрана. Токены не списываются.';
+    return NB3_PREVIEW
+      ? 'Нажмите «Тест» внизу экрана. Токены не списываются.'
+      : 'Проверьте параметры и тариф перед запуском Nano Banana 3.';
   }
   return 'Настройки применяются сразу. Генерация запускается нижней кнопкой «Создать».';
 }
@@ -8243,7 +8273,7 @@ function renderImageInspector() {
     <div class="inspector-card studio-run-card">
       ${state.image.provider === 'nano_banana_3' && NB3_PREVIEW && nb3ValidationAvailable
         ? '<button type="button" class="btn primary full" data-action="validate-nb3">Тестовый запуск без списания</button>'
-        : `<button class="btn primary full ${state.image.isGenerating ? 'loading' : ''}" data-action="run-image" ${state.image.isGenerating || state.image.provider === 'nano_banana_3' ? 'disabled' : ''}>${escapeHtml(imageRunButtonLabel())}</button>`}
+        : `<button class="btn primary full ${state.image.isGenerating ? 'loading' : ''}" data-action="run-image" ${state.image.isGenerating || (state.image.provider === 'nano_banana_3' && (!nb3LiveAvailable || NB3_PREVIEW)) ? 'disabled' : ''}>${escapeHtml(imageRunButtonLabel())}</button>`}
       <div class="help-text" style="margin-top:10px;">${state.image.provider === 'nano_banana_3' ? 'Используются тестовые тарифы.' : escapeHtml(state.image.statusText || 'Стоимость и режим генерации зависят от выбранного семейства.')}</div>
     </div>
     ${renderMobileSettingsSaveCard()}
@@ -8267,11 +8297,14 @@ function renderImageModeFields() {
     const formats = [['png','PNG'],['webp','WebP']];
     if (state.image.nb3Background !== 'transparent') formats.push(['jpeg','JPEG']);
     addFields(`${fieldSelect('Фон', 'image_nb3Background', state.image.nb3Background, [['auto','Авто'],['opaque','Непрозрачный'],['transparent','Прозрачный']])}${fieldSelect('Формат файла', 'image_nb3Format', state.image.nb3Format, formats)}`);
-    if (!nb3ValidationAvailable) {
+    if (NB3_PREVIEW && !nb3ValidationAvailable) {
       parts.push('<button type="button" class="btn full" data-action="check-nb3">Проверить настройки и тариф</button>');
     }
     const cost = nb3Tariff(state.image.resolution);
-    parts.push(`<div class="inspector-card"><div class="help-text">Тестовый интерфейс. Генерации отключены. ${cost === null ? 'Тариф не настроен.' : 'Тариф предпросмотра: ' + cost + ' ток.'}</div></div>`);
+    const help = NB3_PREVIEW
+      ? (cost === null ? 'Тестовый интерфейс. Тариф не настроен.' : 'Тестовый интерфейс. Генерации отключены. Тариф предпросмотра: ' + cost + ' ток.')
+      : (nb3LiveAvailable && cost ? 'Тариф NABEX: ' + cost + ' ток. Цена получена с сервера.' : 'Nano Banana 3 пока отключена. Генерация недоступна.');
+    parts.push(`<div class="inspector-card"><div class="help-text">${escapeHtml(help)}</div></div>`);
     return parts.join('');
   }
 
@@ -9919,9 +9952,12 @@ async function runVideo() {
 
 
 async function runImage() {
-  // Defense in depth: no NB3 preview path may submit or charge.
-  if (state.image.provider === 'nano_banana_3') {
-    toast('info', 'Nano Banana 3', 'Предпросмотр: генерации пока отключены.');
+  // Preview mode is validation-only. Live requests require a server-issued
+  // quote and both explicit backend activation gates.
+  if (state.image.provider === 'nano_banana_3' && (NB3_PREVIEW || !nb3LiveAvailable)) {
+    toast('info', 'Nano Banana 3', NB3_PREVIEW
+      ? 'Предпросмотр: генерации пока отключены.'
+      : 'Nano Banana 3 пока не включена для реальной генерации.');
     return;
   }
   if (!requireAuth()) return;
@@ -9937,6 +9973,10 @@ async function runImage() {
 
   if (state.image.provider === 'gpt_image_26' && sourceItems.length > 16) {
     toast('error', 'Слишком много изображений', 'Можно отправить не более 16 референсов.');
+    return;
+  }
+  if (state.image.provider === 'nano_banana_3' && sourceItems.length > 14) {
+    toast('error', 'Слишком много изображений', 'Для Nano Banana 3 можно отправить не более 14 референсов.');
     return;
   }
 
@@ -9955,14 +9995,33 @@ async function runImage() {
   }
 
   const image26 = state.image.provider === 'gpt_image_26';
+  const nb3 = state.image.provider === 'nano_banana_3';
   const quotedModel = state.image.model;
   const shownPrice = image26 ? image26Tariff(quotedModel) : null;
+  const nb3Resolution = state.image.resolution;
+  const shownNb3Price = nb3 ? nb3Tariff(nb3Resolution) : null;
   if (image26) {
     state.image.isGenerating = true;
     try {
       const loaded = await loadImage26Tariffs();
       if (!loaded || state.image.provider !== 'gpt_image_26' || state.image.model !== quotedModel || shownPrice !== image26Tariff(quotedModel)) {
         toast('error', 'Проверь тариф', loaded ? 'Актуальная цена обновлена. Подтверди запуск повторным нажатием.' : 'Не удалось получить стоимость. Генерация не запущена.');
+        return;
+      }
+    } finally {
+      state.image.isGenerating = false;
+      render();
+    }
+  }
+  if (nb3) {
+    state.image.isGenerating = true;
+    try {
+      const loaded = await loadNb3LiveTariffs();
+      if (!loaded || state.image.provider !== 'nano_banana_3' ||
+          state.image.resolution !== nb3Resolution || shownNb3Price !== nb3Tariff(nb3Resolution)) {
+        toast('error', 'Проверь тариф', loaded
+          ? 'Актуальная цена Nano Banana 3 обновлена. Подтверди запуск повторным нажатием.'
+          : 'Сервер не разрешил запуск Nano Banana 3. Генерация не отправлена.');
         return;
       }
     } finally {
@@ -9985,6 +10044,11 @@ async function runImage() {
     form.append('background', state.image.image26Background);
     form.append('output_format', state.image.image26Format);
   }
+  if (nb3) {
+    form.append('expected_tokens', String(shownNb3Price));
+    form.append('background', state.image.nb3Background);
+    form.append('output_format', state.image.nb3Format);
+  }
   form.append('poster_style', String(state.image.posterStyle || ''));
   form.append('style_preset', String(state.image.stylePreset || ''));
   form.append('mood_preset', String(state.image.moodPreset || ''));
@@ -10000,7 +10064,11 @@ async function runImage() {
   const source = getFile('image.sourceImage');
   const base = getFile('image.baseImage');
   if (imageNeedsSourceImage()) {
-    if (state.image.provider === 'nano_banana_pro_new') {
+    if (state.image.provider === 'nano_banana_3') {
+      sourceItems.slice(0, 14).forEach((item, index) => {
+        form.append('source_image', item.file, item.name || item.file?.name || `reference_${index + 1}.png`);
+      });
+    } else if (state.image.provider === 'nano_banana_pro_new') {
       sourceItems.slice(0, 8).forEach((item, index) => {
         form.append('source_image', item.file, item.name || item.file?.name || `reference_${index + 1}.png`);
       });
@@ -10069,6 +10137,7 @@ async function runImage() {
     state.image.requestStartedAt = '';
     state.image.errorText = String(e.message || e);
     if (image26) await loadImage26Tariffs();
+    if (nb3) await loadNb3LiveTariffs();
     state.image.statusText = 'Не удалось выполнить генерацию.';
     loadBalance({ silent: true, renderNow: true }).catch(() => {});
     toast('error', 'Ошибка генерации', state.image.errorText);
@@ -12543,6 +12612,7 @@ async function init() {
   await loadBootstrap();
   await checkApi();
   await loadImage26Tariffs();
+  await loadNb3LiveTariffs();
   if (state.authToken) {
     await loadMe();
     if (state.authToken && state.me) {
