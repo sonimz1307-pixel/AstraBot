@@ -6,10 +6,10 @@ Last reviewed: 2026-12-12
 
 - Working branch: `feature/nabex-nano-banana-3`
 - The operator applied the charge RPC update in Supabase Studio. Application changes remain on the feature branch.
-- Current branch head: `0212f135bd8df4187fb5804863ab4662695dd729` (`feature/nabex-nano-banana-3` is 77 commits ahead of `main`, 0 behind).
-- Latest verified adapter CI: 87 Nano Banana 3 Python tests, 28 GPT Image 2.6 Python tests, and 19 frontend Node tests passed.
-- Adapter CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/49006604749
-- Isolated billing, Redis recovery and browser preview CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/49006600579
+- Current branch head: `99a6db3dc0a52ed19f3277f7f49751e2c8108853` (`feature/nabex-nano-banana-3` is 81 commits ahead of `main`, 0 behind).
+- Latest verified adapter CI: 88 Nano Banana 3 Python tests, 28 GPT Image 2.6 Python tests, and 19 frontend Node tests passed.
+- Adapter CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/49006842307
+- Isolated billing, Redis recovery and browser preview CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/49006825219
 
 ## Implemented
 
@@ -24,7 +24,7 @@ Last reviewed: 2026-12-12
 - Backend submission route, existing Worker dispatch, and live frontend request path are wired in the feature branch. The live UI is hidden unless the backend returns an explicit enabled flag and a complete server-side tariff.
 - Preview mode remains a separate validation-only path; it does not call KIE, billing, or the generation route.
 - The existing Render preview pair remains live on the feature branch with auto-deploy disabled. The separate `nabex-backend-stage` and `nabex-worker-stage` services are suspended on `main`; neither was resumed, changed, or deployed. The production `AstraBot-SiteImage` worker remains on `main` and was not changed.
-- The API and Worker share a dual opt-in feature gate: `NABEX_NB3_GENERATION_ENABLED=1` and `NABEX_NB3_WORKER_ENABLED=1`. The staging kill switch overrides both. Neither activation flag has been enabled in Render.
+- The API and Worker share a dual opt-in feature gate: `NABEX_NB3_GENERATION_ENABLED=1` and `NABEX_NB3_WORKER_ENABLED=1`. The Worker additionally requires KIE credentials, Redis, and Supabase service-role configuration. The staging kill switch overrides both. Neither activation flag has been enabled in Render.
 - KIE's current list price is 4/6/9/18 provider credits for 1K/2K/4K/8K respectively. Customer-facing NABEX token tariffs are a separate decision and must be explicitly configured via `NABEX_NB3_TOKENS_*`; preview prices are synthetic and are not customer tariffs.
 
 ## Hard safety gates
