@@ -1,0 +1,22 @@
+"""Fail-closed Nano Banana 3 activation gates shared by API and worker."""
+import os
+from collections.abc import Mapping
+
+
+def _flag(value) -> bool:
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def generation_enabled(env: Mapping[str, str] | None = None) -> bool:
+    """Require both API and worker opt-ins; the staging kill switch wins."""
+    env = os.environ if env is None else env
+    return (
+        _flag(env.get("NABEX_NB3_GENERATION_ENABLED"))
+        and _flag(env.get("NABEX_NB3_WORKER_ENABLED"))
+        and not _flag(env.get("NABEX_STAGING_GENERATION_DISABLED"))
+    )
+
+
+def worker_enabled(env: Mapping[str, str] | None = None) -> bool:
+    """The queue consumer shares the exact same fail-closed activation gate."""
+    return generation_enabled(env)
