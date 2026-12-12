@@ -89,6 +89,24 @@ class NanoBanana3QueueTests(unittest.IsolatedAsyncioTestCase):
         settle.assert_awaited_once_with(job)
         self.assertEqual(await redis.get("astrabot:nb3:submission:preflight"), "terminal")
 
+    async def test_preflight_cannot_overwrite_concurrent_submission(self):
+        redis = FakeRedis()
+        key = "astrabot:nb3:submission:g"
+        original_set = redis.set
+
+        async def competing_set(name, value, nx=False):
+            if value == "failed:preflight":
+                redis.data[key] = "task:active"
+            return await original_set(name, value, nx=nx)
+
+        redis.set = competing_set
+        settle = AsyncMock()
+        processor = AsyncMock(side_effect=NanoBanana3PreflightError("preflight"))
+        with self.assertRaises(NanoBanana3PreflightError):
+            await process_nb3({"generation_id": "g"}, processor, redis, settle_failure=settle)
+        settle.assert_not_awaited()
+        self.assertEqual(await redis.get(key), "task:active")
+
     async def test_pending_never_refunds(self):
         from nano_banana_3_kie import NanoBanana3PendingError
         redis = FakeRedis()
