@@ -7,6 +7,8 @@ The caller must supply two distinct connections:
 This module is deliberately not imported by production workers and does not
 create connections, read environment secrets, or enable any live ingestion.
 """
+from decimal import Decimal, InvalidOperation
+
 from analytics.ledger_lookup import fetch_persisted_ledger_evidence
 from analytics.provider_evidence_store import (
     persist_generation_evidence,
@@ -754,3 +756,189 @@ def ingest_workspace_music_redis_state(
             provider_backend=backend,
         )
     raise ValueError("Workspace music Redis backend is unsupported for evidence ingestion")
+
+
+
+def ingest_nano_banana_3_provider_usage_evidence(
+    analytics_connection,
+    ledger_connection,
+    *,
+    job,
+    usage,
+    observed_at,
+):
+    """Persist KIE-reported Nano Banana 3 usage against the original debit.
+
+    This is an explicitly invoked staging reconciliation adapter. It reads the
+    billing ledger in a separate read-only transaction and writes only through
+    the existing append-only analytics functions from migrations 005/006/014.
+    It never opens connections, touches Supabase, or converts KIE credits to RUB.
+    """
+    if not isinstance(job, dict) or not isinstance(usage, dict):
+        raise ValueError("Nano Banana 3 job and usage snapshots must be mappings")
+    if analytics_connection is None or not callable(
+        getattr(analytics_connection, "transaction", None)
+    ):
+        raise ValueError("An analytics transaction connection is required")
+    if ledger_connection is None or not callable(
+        getattr(ledger_connection, "cursor", None)
+    ):
+        raise ValueError("A separate read-only ledger connection is required")
+    if analytics_connection is ledger_connection:
+        raise ValueError("Ledger and analytics connections must be separate")
+    if not isinstance(observed_at, str) or not observed_at.strip():
+        raise ValueError("observed_at is required")
+
+    generation_id = str(job.get("generation_id") or "").strip()
+    job_id = str(job.get("job_id") or "").strip()
+    charge_ref = str(job.get("charge_ref_id") or "").strip()
+    charge_reason = str(job.get("charge_reason") or "").strip()
+    charge_fingerprint = str(job.get("charge_fingerprint") or "").strip()
+    model = str(job.get("model") or "").strip()
+    resolution = str(job.get("resolution") or "").strip().upper()
+    if (
+        not generation_id or job_id != generation_id
+        or job.get("provider") != "nano_banana_3"
+        or job.get("kind") != "workspace_image_run"
+        or model != "nano-banana-3"
+        or charge_reason != "nano_banana_3"
+        or not charge_ref or not charge_fingerprint
+        or resolution not in {"1K", "2K", "4K", "8K"}
+    ):
+        raise ValueError("Nano Banana 3 submission identity is incomplete or inconsistent")
+
+    task_id = str(usage.get("provider_task_id") or "").strip()
+    if (
+        usage.get("provider") != "kie"
+        or usage.get("model") != model
+        or usage.get("status") != "success"
+        or usage.get("usage_unit") != "kie_credit"
+        or usage.get("resolution") != resolution
+        or usage.get("source") != "kie_jobs_recordInfo"
+        or not task_id
+    ):
+        raise ValueError("Nano Banana 3 provider usage evidence is incomplete or inconsistent")
+    usage_observed_at = usage.get("observed_at")
+    if not isinstance(usage_observed_at, str) or not usage_observed_at.strip():
+        raise ValueError("Nano Banana 3 provider usage observation timestamp is missing")
+
+    raw_credits = usage.get("credits_consumed")
+    credits = None
+    if raw_credits is not None:
+        if isinstance(raw_credits, bool):
+            raise ValueError("KIE credits_consumed must be finite and nonnegative")
+        try:
+            credits = Decimal(str(raw_credits))
+        except (InvalidOperation, ValueError, TypeError):
+            raise ValueError("KIE credits_consumed must be finite and nonnegative") from None
+        if not credits.is_finite() or credits < 0:
+            raise ValueError("KIE credits_consumed must be finite and nonnegative")
+
+    expected_tokens = job.get("charge_tokens")
+    if (
+        isinstance(expected_tokens, bool)
+        or not isinstance(expected_tokens, int)
+        or expected_tokens <= 0
+    ):
+        raise ValueError("Nano Banana 3 original token debit amount is invalid")
+
+    ledger_row = fetch_persisted_ledger_evidence(
+        ledger_connection, charge_ref, charge_reason
+    )
+    meta = ledger_row.get("meta")
+    if not isinstance(meta, dict):
+        raise ValueError("Nano Banana 3 billing metadata is invalid")
+    expected_meta = {
+        "provider": "kie",
+        "model": model,
+        "origin": "workspace_image",
+        "resolution": resolution,
+        "request_fingerprint": charge_fingerprint,
+    }
+    for field, expected in expected_meta.items():
+        actual = meta.get(field)
+        if str(actual or "").strip() != expected:
+            raise ValueError(f"Nano Banana 3 ledger {field} metadata does not match")
+    delta = ledger_row.get("delta_tokens")
+    if (
+        isinstance(delta, bool)
+        or not isinstance(delta, (int, float, Decimal))
+        or Decimal(str(-delta)) != Decimal(expected_tokens)
+    ):
+        raise ValueError("Nano Banana 3 ledger debit amount does not match submission")
+
+    provider_task = {
+        "provider": "kie",
+        "model": model,
+        "status": "success",
+        "provider_task_id": task_id,
+    }
+    submission = {
+        "provider": "kie",
+        "model": model,
+        "job_id": generation_id,
+        "charge_ref_id": charge_ref,
+        "charge_reason": charge_reason,
+    }
+    with analytics_connection.transaction():
+        generation_result = persist_generation_evidence(
+            analytics_connection,
+            provider_task,
+            submission,
+            ledger_row=ledger_row,
+            observed_at=observed_at,
+            source="kie_jobs_recordInfo",
+        )
+        usage_result = None
+        if credits is not None:
+            usage_result = persist_generation_usage_evidence(
+                analytics_connection,
+                provider="kie",
+                model=model,
+                provider_task_id=task_id,
+                usage_quantity=credits,
+                usage_unit="kie_credit",
+                resolution=resolution,
+                observed_at=usage_observed_at,
+                source="kie_jobs_recordInfo",
+            )
+    return {
+        "evidence": generation_result["evidence"],
+        "status": generation_result["status"],
+        "inserted": generation_result["inserted"],
+        "usage_evidence": None if usage_result is None else usage_result["usage_evidence"],
+        "usage_inserted": None if usage_result is None else usage_result["inserted"],
+        "usage_quantity": None if credits is None else str(credits),
+        "usage_unit": None if credits is None else "kie_credit",
+        "provider_cost_rub": None,
+        "provider_cost_status": "unknown_until_verified_fx_and_credit_price",
+    }
+
+
+def ingest_nano_banana_3_provider_usage_from_redis_state(
+    analytics_connection,
+    ledger_connection,
+    *,
+    job,
+    redis_state,
+    observed_at,
+):
+    """Dispatch one explicitly supplied NB3 Redis snapshot; no Redis writes."""
+    if not isinstance(redis_state, dict):
+        raise ValueError("Nano Banana 3 Redis state must be a mapping")
+    submission_state = redis_state.get("submission_state")
+    usage = redis_state.get("provider_usage")
+    if not isinstance(submission_state, str) or not isinstance(usage, dict):
+        raise ValueError("Nano Banana 3 Redis state is missing submission or provider usage evidence")
+    task_id = str(usage.get("provider_task_id") or "").strip()
+    if not task_id:
+        raise ValueError("Nano Banana 3 Redis usage task ID is missing")
+    if submission_state not in {"terminal", "task:" + task_id}:
+        raise ValueError("Nano Banana 3 submission state does not match successful provider usage")
+    return ingest_nano_banana_3_provider_usage_evidence(
+        analytics_connection,
+        ledger_connection,
+        job=job,
+        usage=usage,
+        observed_at=observed_at,
+    )

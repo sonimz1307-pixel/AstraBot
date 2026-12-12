@@ -196,6 +196,76 @@ class ProviderEvidenceReconciliationTests(unittest.TestCase):
 
 
 
+
+
+class NanoBanana3RedisCollectorTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.analytics = object()
+        self.ledger = object()
+        self.job = {
+            "job_id": "generation-123",
+            "generation_id": "generation-123",
+            "provider": "nano_banana_3",
+            "model": "nano-banana-3",
+            "kind": "workspace_image_run",
+            "charge_ref_id": "charge-456",
+            "charge_reason": "nano_banana_3",
+            "charge_tokens": 6,
+            "charge_fingerprint": "fingerprint",
+            "resolution": "2K",
+        }
+        self.usage = {
+            "provider": "kie", "model": "nano-banana-3",
+            "provider_task_id": "kie-task-789", "status": "success",
+            "credits_consumed": "6", "usage_unit": "kie_credit",
+            "resolution": "2K", "source": "kie_jobs_recordInfo",
+            "observed_at": "2026-12-12T10:00:00+00:00",
+        }
+
+    async def test_collector_reads_only_two_exact_nb3_keys(self):
+        redis = AsyncMock()
+        redis.get.side_effect = ["terminal", json.dumps(self.usage).encode("utf-8")]
+        with patch(
+            "analytics.provider_evidence_reconciliation.ingest_provider_snapshot",
+            return_value={"inserted": True, "usage_inserted": True},
+        ) as dispatcher:
+            result = await ingest_provider_snapshot_from_redis(
+                self.analytics, self.ledger, redis,
+                route="nano_banana_3", queue_name="workspace_nano_banana3",
+                job=self.job, observed_at="2026-12-12T10:01:00Z",
+            )
+        self.assertTrue(result["usage_inserted"])
+        self.assertEqual(
+            [call.args[0] for call in redis.get.await_args_list],
+            [
+                "astrabot:nb3:submission:generation-123",
+                "astrabot:nb3:provider_usage:generation-123",
+            ],
+        )
+        redis.set.assert_not_called()
+        redis.delete.assert_not_called()
+        dispatcher.assert_called_once()
+        self.assertEqual(dispatcher.call_args.kwargs["redis_state"]["submission_state"], "terminal")
+
+    async def test_collector_rejects_wrong_queue_or_missing_usage(self):
+        redis = AsyncMock()
+        with self.assertRaisesRegex(ValueError, "queue name"):
+            await ingest_provider_snapshot_from_redis(
+                self.analytics, self.ledger, redis,
+                route="nano_banana_3", queue_name="workspace_image",
+                job=self.job, observed_at="2026-12-12T10:01:00Z",
+            )
+        redis.get.assert_not_awaited()
+        redis.get.side_effect = ["terminal", None]
+        with self.assertRaisesRegex(ValueError, "provider usage"):
+            await ingest_provider_snapshot_from_redis(
+                self.analytics, self.ledger, redis,
+                route="nano_banana_3", queue_name="workspace_nano_banana3",
+                job=self.job, observed_at="2026-12-12T10:01:00Z",
+            )
+        redis.set.assert_not_called()
+        redis.delete.assert_not_called()
+
 class ProviderEvidenceBatchCollectorTests(unittest.IsolatedAsyncioTestCase):
     async def test_batch_collector_dispatches_explicit_snapshots(self):
         redis = object()

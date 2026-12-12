@@ -11,6 +11,7 @@ from analytics.provider_evidence_batch import async_reconcile_provider_evidence_
 from analytics.provider_evidence_pipeline import (
     ingest_kling3_kie_provider_generation_evidence,
     ingest_kling3_turbo_provider_generation_evidence,
+    ingest_nano_banana_3_provider_usage_from_redis_state,
     ingest_seedance25_provider_generation_evidence,
     ingest_veo31_fast_relax_provider_usage_from_redis_state,
     ingest_wan3_provider_generation_evidence,
@@ -24,6 +25,7 @@ _SUPPORTED_ROUTES = {
     "workspace_music",
     "wan3",
     "veo31_fast_relax",
+    "nano_banana_3",
 }
 
 
@@ -54,6 +56,15 @@ def ingest_provider_snapshot(
 
     job_id = str(job.get("job_id") or "").strip()
     charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+
+    if normalized_route == "nano_banana_3":
+        return ingest_nano_banana_3_provider_usage_from_redis_state(
+            analytics_connection,
+            ledger_connection,
+            job=job,
+            redis_state=redis_state,
+            observed_at=observed_at,
+        )
 
     if normalized_route == "veo31_fast_relax":
         return ingest_veo31_fast_relax_provider_usage_from_redis_state(
@@ -178,6 +189,47 @@ async def ingest_provider_snapshot_from_redis(
     job_id = str(job.get("job_id") or "").strip()
     if not job_id:
         raise ValueError("Provider job snapshot requires job_id")
+
+    if normalized_route == "nano_banana_3":
+        if queue_name.strip() != "workspace_nano_banana3":
+            raise ValueError("Nano Banana 3 queue name does not match its isolated queue")
+        generation_id = str(job.get("generation_id") or "").strip()
+        if not generation_id or generation_id != job_id:
+            raise ValueError("Nano Banana 3 job and generation IDs do not match")
+        submission_key = "astrabot:nb3:submission:" + generation_id
+        usage_key = "astrabot:nb3:provider_usage:" + generation_id
+        raw_submission_state = await redis_connection.get(submission_key)
+        raw_usage = await redis_connection.get(usage_key)
+        if raw_submission_state is None:
+            raise ValueError("No Nano Banana 3 submission state exists in Redis")
+        if raw_usage is None:
+            raise ValueError("No Nano Banana 3 provider usage evidence exists in Redis")
+        if isinstance(raw_submission_state, bytes):
+            raw_submission_state = raw_submission_state.decode("utf-8")
+        if not isinstance(raw_submission_state, str):
+            raise ValueError("Nano Banana 3 submission state must be text")
+        if isinstance(raw_usage, bytes):
+            raw_usage = raw_usage.decode("utf-8")
+        if not isinstance(raw_usage, str):
+            raise ValueError("Nano Banana 3 provider usage state must be JSON text")
+        try:
+            provider_usage = json.loads(raw_usage)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Nano Banana 3 provider usage state contains invalid JSON") from exc
+        if not isinstance(provider_usage, dict):
+            raise ValueError("Nano Banana 3 provider usage state must be a JSON object")
+        return ingest_provider_snapshot(
+            analytics_connection,
+            ledger_connection,
+            route=normalized_route,
+            job=job,
+            redis_state={
+                "submission_state": raw_submission_state,
+                "provider_usage": provider_usage,
+            },
+            model=model,
+            observed_at=observed_at,
+        )
 
     # Keep this key format aligned with queue_redis._reliable_state_key.
     # Build it locally so the analytics package does not import the worker's
