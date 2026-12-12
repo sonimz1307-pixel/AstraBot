@@ -5,9 +5,10 @@ Last reviewed: 2026-12-12
 ## Branch and checks
 
 - Working branch: `feature/nabex-nano-banana-3`
-- No changes to `main`, production, Supabase, or Render resources.
+- The operator applied the charge RPC update in Supabase Studio. Application changes remain on the feature branch.
 - Latest verified CI: 83 Nano Banana 3 Python tests, 28 GPT Image 2.6 Python tests, and 14 frontend Node tests all passed.
-- CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/48994306841
+- CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/49000328345
+- SQL CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/49000328354
 
 ## Implemented
 
@@ -24,14 +25,15 @@ Last reviewed: 2026-12-12
 ## Hard safety gates
 
 1. `_nb3_generation_enabled()` returns false, and `nb3_worker` returns without opening Redis or dequeuing unless explicitly passed `enabled=True`.
-2. `CHARGE_RPC_CONTRACT_VERIFIED` is false. The codebase shows `nabex_wan3_charge_once` as a generic atomic debit RPC reused by Wan 3.0 and Seedance 2.5, but its deployed SQL source is not present in this repository branch or the saved SQL export. Acceptance of `reason='nano_banana_3'` is therefore not independently verified. `submit_nb3` fails before Redis, generation persistence, billing, or queue side effects until the deployed charge function is inspected. The refund adapter is implemented, but the saved refund-function export is historical evidence and does not prove the live Supabase definition is unchanged.
+2. `CHARGE_RPC_CONTRACT_VERIFIED` is true for the audited contract. A false flag still blocks submission before any side effects. Keep the public route and worker disabled pending separate approval.
 3. No real KIE request, customer debit, refund, or paid generation has been run. The queue consumer is hard-disabled by default as a second independent safety gate.
 4. The analytics adapter is prepared but not scheduled or live-wired.
 
 ## Billing contract review
 
-- The saved Supabase export `Supabase Snippet Untitled query 647.csv` contains the definition of `nabex_seedance25_refund_once`. Its SQL accepts caller-provided `p_reason` and `p_ref_id`, serializes retries with a transaction advisory lock, and checks for an existing ledger row before crediting. The NB3 refund adapter now verifies the exact original debit (user, amount, provider, model, resolution and request fingerprint), calls that generic RPC with `nano_banana_3_refund`, then verifies the positive refund ledger row. The saved export is historical evidence only; it does not prove the live Supabase definition has not changed.
-- The separate `nabex_wan3_charge_once` SQL definition is still not present in the repository or the saved SQL export. Do not set `CHARGE_RPC_CONTRACT_VERIFIED=True` until the deployed charge function source is obtained and checked.
+- SQL Editor export 533 originally allowed only Wan and Seedance. After the operator applied docs/NANO_BANANA_3_CHARGE_CANDIDATE.sql, export 533 (1) matched the tested charge definition (normalized MD5 e6b2609ea28e3c76b378301c085c1b26). The refund definition matched the previous export. Both functions denied EXECUTE to anon and authenticated and allowed service_role.
+- The application must verify the original debit before invoking the generic refund RPC. The RPC itself does not verify the debit.
+- Disposable PostgreSQL tests cover repeated installation, retries, rollback, legacy recovery markers and eight concurrent sessions per operation. The exported SQL verifies the database definition, not an end-to-end live transaction.
 
 ## Analytics staging boundary
 
@@ -43,17 +45,7 @@ Last reviewed: 2026-12-12
 
 ## Known follow-up work
 
-- Obtain and inspect the deployed `nabex_wan3_charge_once` definition and compare the live `nabex_seedance25_refund_once` definition with the saved export, using read-only queries only. Until the charge contract is confirmed, keep all generation and charge gates closed.
 - Run a synthetic end-to-end Redis-to-analytics collector round-trip using separate read-only billing-ledger and append-only analytics-ingestion connections.
 - Verify migrations 014 and 016, the provider-usage aggregate, and the dated USD list-rate estimate in the existing synthetic staging database without widening network access. The current Render Postgres external IP allowlist blocks the available read-only query path; do not alter it as a workaround.
 - Add optional KIE video-reference and mask-edit inputs, then separately consider the Layer Decomposition, Upscale, and Segment task models.
 - Only after these checks, request separate approval for a staging deployment. Production remains out of scope.
-
-
-## Live Supabase inspection status (2026-12-12)
-
-- The connected Supabase project is visible to the connector, but its reported status is `INACTIVE` (region `eu-west-3`). No database branches are listed.
-- No SQL was executed, no project restore was attempted, and no schema/data/privilege changes were made.
-- The historical saved export contains the generic refund RPC definition, but it does not establish the current deployed definition or the charge RPC contract.
-- A read-only audit script is prepared at `docs/NANO_BANANA_3_BILLING_READONLY_AUDIT.sql`. It retrieves the deployed definitions, checks EXECUTE privileges for standard Supabase roles, and inspects ledger table columns only. It contains SELECT statements only and is documentation, not a migration.
-- Next prerequisite: confirm whether this inactive Supabase project is still the database used by the live billing service. If it is, the project must be restored by an explicitly approved action before the read-only audit can run. If billing has moved to another PostgreSQL host, inspect that actual database instead.
