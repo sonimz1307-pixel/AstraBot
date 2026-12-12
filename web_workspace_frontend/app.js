@@ -19,7 +19,8 @@ const DEFAULT_AUTH_UI_STATE = JSON.parse(localStorage.getItem('astrabot:authUiSt
 const DEFAULT_PARTNER_STATE = JSON.parse(localStorage.getItem('astrabot:partnerState') || '{}');
 const BOOT_QUERY = new URLSearchParams(window.location.search || '');
 // Local UI preview only; no generation or credential forwarding.
-const NB3_PREVIEW = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname) && BOOT_QUERY.get('nb3_preview') === '1';
+const NB3_PREVIEW = (['localhost', '127.0.0.1', '[::1]', 'nabex-gpt-image26-staging-fqw8.onrender.com'].includes(window.location.hostname)
+  && BOOT_QUERY.get('nb3_preview') === '1');
 const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
 const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
 const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
@@ -2390,6 +2391,8 @@ function imageNeedsBaseImage() {
 
 const NB3_RESOLUTIONS = ['1K','2K','4K','8K'];
 const NB3_ASPECTS = ['auto','1:1','2:3','3:2','1:4','4:1','3:4','4:3','4:5','5:4','1:8','8:1','9:16','16:9','21:9'];
+const nb3PreviewBase = typeof window !== 'undefined' && window.location.hostname === 'nabex-gpt-image26-staging-fqw8.onrender.com'
+  ? 'https://nabex-gpt-image26-backend-staging-fqw8.onrender.com' : '';
 let nb3Tariffs = null;
 let nb3ValidationAvailable = false;
 
@@ -2409,7 +2412,7 @@ function nb3Tariff(resolution) {
 async function loadNb3PreviewTariffs() {
   if (!NB3_PREVIEW) return false;
   try {
-    const res = await fetch('/api/workspace/image/nano-banana-3/tariffs', { cache:'no-store', credentials:'omit', redirect:'error' });
+    const res = await fetch(nb3PreviewBase + '/api/workspace/image/nano-banana-3/tariffs', { cache:'no-store', credentials:'omit', redirect:'error' });
     if (!res.ok) throw new Error('Tariff unavailable');
     const data = await res.json();
     if (data.available !== true || data.generation_enabled !== false ||
@@ -2459,7 +2462,7 @@ function buildNb3PreviewForm(image, files, requestId) {
 let nb3Checking = false;
 async function validateNb3Preview(form) {
   if (!NB3_PREVIEW || !nb3ValidationAvailable) throw new Error('Тестовый сервер недоступен.');
-  const response = await fetch('/api/workspace/image/nano-banana-3/validate', {
+  const response = await fetch(nb3PreviewBase + '/api/workspace/image/nano-banana-3/validate', {
     method: 'POST', body: form, credentials: 'omit', redirect: 'error',
     headers: {'X-NB3-Preview': 'validate'},
   });
