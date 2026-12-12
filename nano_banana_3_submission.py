@@ -41,7 +41,7 @@ async def submit_nb3(*, redis, db, user_id: int, billing_user_id: int,
         "resolution": settings["resolution"], "aspect_ratio": settings["aspect_ratio"],
         "background": settings["background"], "output_format": settings["output_format"],
         "source_image_urls": settings["image_input"],
-        "charge_tokens": cost, "charge_ref_id": charge.ref_id,
+        "charge_tokens": cost, "charge_ref_id": charge.ref_id, "charge_reason": CHARGE_REASON,
         "charge_fingerprint": charge.fingerprint, "refund_reason": REFUND_REASON,
         "origin": "workspace_image",
     }
