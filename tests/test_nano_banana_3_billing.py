@@ -53,6 +53,11 @@ class BillingTests(unittest.TestCase):
         self.db = FakeDB()
         self.charge = prepare_charge(42, REQUEST, 5, {"resolution": "4K", "prompt": "test"})
 
+    def test_unverified_rpc_contract_fails_closed(self):
+        with self.assertRaises(BillingUnconfirmed):
+            charge_once(self.db, self.charge)
+        self.assertEqual(self.db.calls, [])
+
     def test_stable_request_and_account_scope(self):
         self.assertEqual(self.charge, prepare_charge(42, REQUEST, 5, {"prompt": "test", "resolution": "4K"}))
         self.assertNotEqual(self.charge.ref_id, prepare_charge(43, REQUEST, 5, {}).ref_id)
@@ -65,8 +70,8 @@ class BillingTests(unittest.TestCase):
             prepare_charge(42, "not-a-uuid", 5, {})
 
     def test_repeat_only_one_debit(self):
-        self.assertEqual(charge_once(self.db, self.charge), self.charge.ref_id)
-        self.assertEqual(charge_once(self.db, self.charge), self.charge.ref_id)
+        self.assertEqual(charge_once(self.db, self.charge, rpc_contract_verified=True), self.charge.ref_id)
+        self.assertEqual(charge_once(self.db, self.charge, rpc_contract_verified=True), self.charge.ref_id)
         self.assertEqual(len(self.db.calls), 1)
         name, args = self.db.calls[0]
         self.assertEqual(name, CHARGE_RPC)
@@ -74,7 +79,7 @@ class BillingTests(unittest.TestCase):
         self.assertEqual(args["p_amount"], 5)
 
     def test_different_payload_or_price_conflict(self):
-        charge_once(self.db, self.charge)
+        charge_once(self.db, self.charge, rpc_contract_verified=True)
         for altered in (prepare_charge(42, REQUEST, 6, {"resolution": "4K", "prompt": "test"}),
                         prepare_charge(42, REQUEST, 5, {"resolution": "4K", "prompt": "other"})):
             with self.assertRaises(BillingConflict):
@@ -83,47 +88,47 @@ class BillingTests(unittest.TestCase):
 
     def test_lost_rpc_response_after_commit(self):
         self.db.failure = TimeoutError("lost response")
-        self.assertEqual(charge_once(self.db, self.charge), self.charge.ref_id)
-        self.assertEqual(charge_once(self.db, self.charge), self.charge.ref_id)
+        self.assertEqual(charge_once(self.db, self.charge, rpc_contract_verified=True), self.charge.ref_id)
+        self.assertEqual(charge_once(self.db, self.charge, rpc_contract_verified=True), self.charge.ref_id)
         self.assertEqual(len(self.db.calls), 1)
 
     def test_ambiguous_without_commit_no_fallback(self):
         self.db.commit = False
         self.db.failure = TimeoutError("unknown")
         with self.assertRaises(BillingUnconfirmed):
-            charge_once(self.db, self.charge)
+            charge_once(self.db, self.charge, rpc_contract_verified=True)
         self.assertEqual(len(self.db.calls), 1)
 
     def test_rpc_success_without_ledger_fails_closed(self):
         self.db.commit = False
         with self.assertRaises(BillingUnconfirmed):
-            charge_once(self.db, self.charge)
+            charge_once(self.db, self.charge, rpc_contract_verified=True)
 
     def test_insufficient_balance(self):
         self.db.commit = False
         self.db.failure = RuntimeError("WAN3_INSUFFICIENT_BALANCE: 2: 5")
         with self.assertRaises(InsufficientBalance):
-            charge_once(self.db, self.charge)
+            charge_once(self.db, self.charge, rpc_contract_verified=True)
 
     def test_refunded_request_cannot_be_charged_again(self):
-        charge_once(self.db, self.charge)
+        charge_once(self.db, self.charge, rpc_contract_verified=True)
         self.db.ledger[(42, REFUND_REASON, self.charge.ref_id)] = [{"delta_tokens": 5}]
         with self.assertRaises(BillingConflict):
-            charge_once(self.db, self.charge)
+            charge_once(self.db, self.charge, rpc_contract_verified=True)
         self.assertEqual(len(self.db.calls), 1)
 
     def test_unavailable_ledger_prevents_debit(self):
         self.db.read_error = True
         with self.assertRaises(BillingUnconfirmed):
-            charge_once(self.db, self.charge)
+            charge_once(self.db, self.charge, rpc_contract_verified=True)
         self.assertEqual(self.db.calls, [])
 
     def test_duplicate_ledger_rejected(self):
-        charge_once(self.db, self.charge)
+        charge_once(self.db, self.charge, rpc_contract_verified=True)
         rows = self.db.ledger[(42, CHARGE_REASON, self.charge.ref_id)]
         rows.append(dict(rows[0]))
         with self.assertRaises(BillingUnconfirmed):
-            charge_once(self.db, self.charge)
+            charge_once(self.db, self.charge, rpc_contract_verified=True)
         self.assertEqual(len(self.db.calls), 1)
 
     def test_worker_verification_is_read_only(self):

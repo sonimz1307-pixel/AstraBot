@@ -84,12 +84,14 @@ def _verified_debit(db, charge: Charge) -> bool:
     return True
 
 
-def charge_once(db, charge: Charge) -> str:
+def charge_once(db, charge: Charge, *, rpc_contract_verified: bool = False) -> str:
     """Return a verified charge ref, or fail closed.
 
     The caller must pass the canonical authenticated user ID, server price
     and normalized generation settings, never a client-supplied token cost.
     """
+    if not rpc_contract_verified:
+        raise BillingUnconfirmed("Nano Banana 3 charge reason is not yet verified against the deployed atomic RPC contract")
     if db is None:
         raise BillingUnconfirmed("Billing unavailable")
     if _rows(db, charge, REFUND_REASON):
