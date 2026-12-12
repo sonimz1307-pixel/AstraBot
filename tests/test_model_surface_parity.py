@@ -58,5 +58,18 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("nb3_worker_enabled()", worker)
 
 
+    def test_telegram_settings_match_the_supported_model_controls(self):
+        main = _read("main.py")
+        self.assertIn("_gpt_image_26_settings_inline_kb", main)
+        self.assertIn("gi26:quality:", main)
+        self.assertIn("gi26:background:", main)
+        self.assertIn("gi26:format:", main)
+        self.assertIn("_nano_banana_3_settings_inline_kb", main)
+        self.assertIn("nb3:res:", main)
+        self.assertIn("nb3:aspect:", main)
+        self.assertIn("nb3:background:", main)
+        self.assertIn("nb3:format:", main)
+
+
 if __name__ == "__main__":
     unittest.main()

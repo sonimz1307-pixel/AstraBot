@@ -27,6 +27,7 @@ class GPTImage26TelegramWebhookTests(unittest.IsolatedAsyncioTestCase):
             patch.object(bot, "add_tokens") as charge,
             patch.object(bot, "enqueue_image26_job", new_callable=AsyncMock) as enqueue,
             patch.object(bot, "tg_send_message", new_callable=AsyncMock),
+            patch.object(bot, "tg_answer_callback_query", new_callable=AsyncMock),
         ):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=bot.app),
@@ -39,9 +40,29 @@ class GPTImage26TelegramWebhookTests(unittest.IsolatedAsyncioTestCase):
                     with self.subTest(model=model):
                         enqueue.reset_mock()
                         charge.reset_mock()
-                        for message_id, text in enumerate(
-                            (label, "Текст→Картинка", "A test image"), start=1,
+                        response = await client.post("/webhook/test-webhook", json={
+                            "message": {
+                                "message_id": 1,
+                                "from": {"id": user},
+                                "chat": {"id": user, "type": "private"},
+                                "text": label,
+                            },
+                        })
+                        self.assertEqual(response.json(), {"ok": True})
+                        for index, callback_data in enumerate(
+                            ("gi26:aspect:3:2", "gi26:quality:high", "gi26:background:transparent", "gi26:format:webp"),
+                            start=1,
                         ):
+                            callback = await client.post("/webhook/test-webhook", json={
+                                "callback_query": {
+                                    "id": f"callback-{user}-{index}",
+                                    "from": {"id": user},
+                                    "message": {"message_id": 1, "chat": {"id": user, "type": "private"}},
+                                    "data": callback_data,
+                                },
+                            })
+                            self.assertEqual(callback.json(), {"ok": True})
+                        for message_id, text in ((2, "Текст→Картинка"), (3, "A test image")):
                             response = await client.post("/webhook/test-webhook", json={
                                 "message": {
                                     "message_id": message_id,
@@ -60,3 +81,7 @@ class GPTImage26TelegramWebhookTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(job["model"], model)
                         self.assertEqual(job["charge_tokens"], cost)
                         self.assertEqual(job["charge_ref_id"], charge.call_args.kwargs["ref_id"])
+                        self.assertEqual(job["aspect_ratio"], "3:2")
+                        self.assertEqual(job["quality"], "high")
+                        self.assertEqual(job["background"], "transparent")
+                        self.assertEqual(job["output_format"], "webp")
