@@ -3,6 +3,12 @@ on:
   push:
     branches: [feature/nabex-nano-banana-3]
     paths:
+      - 'nano_banana_3_queue.py'
+      - 'nano_banana_3_usage.py'
+      - 'queue_redis.py'
+      - 'tests/nb3_redis_integration.py'
+      - 'tests/test_nano_banana_3_queue.py'
+      - 'tests/test_nano_banana_3_usage.py'
       - 'nano_banana_3_billing.py'
       - 'nano_banana_3_submission.py'
       - 'tests/test_nano_banana_3_billing.py'
@@ -38,3 +44,22 @@ jobs:
           done
           psql -X -v ON_ERROR_STOP=1 -f tests/sql/nano_banana_3_charge_regression.sql
           python3 tests/sql/nb3_concurrency.py
+  redis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install redis==5.2.1 httpx==0.28.1
+      - name: Verify stream recovery and task usage
+        env:
+          REDIS_URL: redis://127.0.0.1:6379/15
+          PYTHONPATH: .
+        run: python3 tests/nb3_redis_integration.py
