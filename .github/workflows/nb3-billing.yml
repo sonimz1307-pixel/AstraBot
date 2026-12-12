@@ -3,6 +3,12 @@ on:
   push:
     branches: [feature/nabex-nano-banana-3]
     paths:
+      - 'tests/nb3_preview_http.mjs'
+      - 'tests/nb3_preview_server.py'
+      - 'web_workspace_frontend/app.js'
+      - 'nano_banana_3_request.py'
+      - 'nano_banana_3_pricing.py'
+      - 'nano_banana_3_kie.py'
       - 'nano_banana_3_queue.py'
       - 'nano_banana_3_usage.py'
       - 'queue_redis.py'
@@ -63,3 +69,21 @@ jobs:
           REDIS_URL: redis://127.0.0.1:6379/15
           PYTHONPATH: .
         run: python3 tests/nb3_redis_integration.py
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: python3 -m pip install fastapi uvicorn python-multipart Pillow httpx
+      - name: Validate browser forms against the local preview server
+        run: |
+          python3 -m uvicorn nb3_preview_server:app --app-dir tests --host 127.0.0.1 --port 8765 &
+          server_pid=$!
+          trap 'kill "$server_pid" || true' EXIT
+          node --check web_workspace_frontend/app.js
+          node --test tests/nb3_preview_http.mjs
