@@ -12,6 +12,8 @@ from typing import Any, Dict, Optional
 
 import httpx
 
+from app.services.sunoapi_client import MODELS as SUNO_V6_MODELS
+from app.services.sunoapi_client import SUNOAPI_MODELS, build_music_generation_payload
 from app.services.supabase_fallback import supabase_connection_fallback
 from app.services.workspace_storage_urls import workspace_storage_download_url, workspace_storage_public_url
 from billing_db import add_tokens
@@ -667,16 +669,10 @@ async def sunoapi_generate_task(
     if not SUNOAPI_API_KEY:
         raise RuntimeError("SUNOAPI_API_KEY is empty. Set it in Render env vars.")
     url = f"{SUNOAPI_BASE_URL}/generate"
-    payload = {
-        "prompt": prompt,
-        "customMode": bool(custom_mode),
-        "instrumental": bool(instrumental),
-        "model": model,
-    }
-    if title:
-        payload["title"] = title
-    if style:
-        payload["style"] = style
+    payload = build_music_generation_payload(
+        prompt=prompt, custom_mode=custom_mode, instrumental=instrumental,
+        model=model, title=title, style=style,
+    )
     payload["callBackUrl"] = SUNOAPI_CALLBACK_URL or _build_suno_callback_url(int(user_id), int(chat_id))
     headers = {"Authorization": f"Bearer {SUNOAPI_API_KEY}", "Content-Type": "application/json"}
     async with httpx.AsyncClient(timeout=60.0) as client:
@@ -1232,14 +1228,19 @@ async def handle_music_job(job: Dict[str, Any]) -> None:
         )
         if not prompt_text:
             prompt_text = "A modern catchy song with clear structure and strong hook"
-        mv_local = str(settings.get("mv") or "").lower().strip()
-        model_enum = "V4_5ALL"
-        if "v5" in mv_local:
-            model_enum = "V5"
-        elif any(x in mv_local for x in ("v4_5", "v4.5", "v4-5")):
+        model_enum = str(settings.get("suno_model") or "").strip().upper()
+        if model_enum:
+            if model_enum not in SUNOAPI_MODELS:
+                raise ValueError(f"Unsupported Suno model: {model_enum}")
+        else:
+            mv_local = str(settings.get("mv") or "").lower().strip()
             model_enum = "V4_5ALL"
-        elif "v4" in mv_local:
-            model_enum = "V4"
+            if mv_local.upper() in SUNO_V6_MODELS:
+                model_enum = mv_local.upper()
+            elif "v5" in mv_local:
+                model_enum = "V5"
+            elif "v4" in mv_local and not any(x in mv_local for x in ("v4_5", "v4.5", "v4-5")):
+                model_enum = "V4"
         custom_mode = bool(str(settings.get("music_mode") or "prompt").strip().lower() != "prompt")
         instrumental = bool(settings.get("make_instrumental"))
         title_local = str(settings.get("title") or "").strip()

@@ -21,6 +21,7 @@ from kling4_model import MAX_BYTES, RATES, public_job, verify_telegram
 
 router = APIRouter(prefix="/api/kling4", tags=["kling4"])
 UI = Path(__file__).resolve().parents[2] / "web_workspace_frontend" / "kling4"
+THEME_PREFERENCES = UI.parent / "theme-preferences.js"
 
 
 def require_enabled():
@@ -70,6 +71,8 @@ async def studio():
 
 @router.get("/ui/{filename}")
 async def ui_file(filename: str):
+    if filename == "theme-preferences.js":
+        return FileResponse(THEME_PREFERENCES, media_type="application/javascript", headers={"Cache-Control": "no-cache"})
     if filename not in {"app.js", "style.css"}:
         raise HTTPException(404)
     return FileResponse(UI / filename, media_type="text/javascript" if filename.endswith(".js") else "text/css", headers={"Cache-Control": "no-cache"})

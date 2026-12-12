@@ -86,10 +86,11 @@ def _check_telegram_init_data(init_data: str) -> Dict[str, Any]:
 
 def _require_admin(*, x_tg_initdata: str, x_admin_token: str = "", x_uid: str = "") -> Dict[str, Any]:
     """
-    Auth order (strict -> fallback):
-    1) Telegram initData (mobile & most clients) + ADMIN_IDS check.
-    2) ADMIN_TOKEN header (desktop fallback) + (optional) ADMIN_IDS check if uid provided.
-    3) UID header only (last resort; use only if you keep WebApp private).
+    Auth order:
+    1) Telegram initData + ADMIN_IDS check.
+    2) ADMIN_TOKEN header for trusted desktop fallback; if uid is supplied,
+       it must also belong to ADMIN_IDS.
+    A UID header alone is never authentication: it is client-controlled.
     """
     # 1) Telegram initData
     if (x_tg_initdata or "").strip():
@@ -115,13 +116,8 @@ def _require_admin(*, x_tg_initdata: str, x_admin_token: str = "", x_uid: str = 
             return {"data": {}, "user": {"id": int(x_uid), "auth": "admin_token"}}
         return {"data": {}, "user": {"auth": "admin_token"}}
 
-    # 3) UID-only fallback
-    if (x_uid or "").strip().isdigit():
-        if int(x_uid) in ADMIN_IDS:
-            return {"data": {}, "user": {"id": int(x_uid), "auth": "uid_fallback"}}
-        raise HTTPException(status_code=403, detail="forbidden")
-
-    raise HTTPException(status_code=401, detail="missing initData")
+    # A user ID supplied by the client is not proof of identity.
+    raise HTTPException(status_code=401, detail="missing valid admin credentials")
 
 
 # ---------------- Routes ----------------

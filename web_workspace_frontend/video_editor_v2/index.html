@@ -4,10 +4,22 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>AstraBot Video Editor v2</title>
+  <meta name="theme-color" content="#08090c">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/workspace/video-editor-v2/styles.css">
+  <script>
+    (() => {
+      try {
+        const theme = localStorage.getItem('nabex:interfaceTheme') === 'light' ? 'light' : 'dark';
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+      } catch (_) {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="/workspace/video-editor-v2/styles.css?v=20261210-theme1">
 </head>
 <body>
   <div class="editor-shell">
@@ -19,6 +31,7 @@
         <p>Нормальный layout: медиатека слева, превью по центру, настройки справа, монтажная зона ниже по центру.</p>
       </div>
       <div class="header-actions">
+        <button id="themeToggle" class="btn ghost theme-toggle" type="button" data-theme-toggle aria-label="Включить светлую тему" title="Включить светлую тему" aria-pressed="false">☀</button>
         <button id="refreshLibraryBtn" class="btn ghost">Обновить</button>
         <button id="saveProjectBtn" class="btn secondary">Сохранить проект</button>
         <button id="renderBtn" class="btn primary">Экспорт</button>
@@ -164,5 +177,6 @@
     <div id="toast" class="toast hidden"></div>
   </div>
   <script src="/workspace/video-editor-v2/app.js"></script>
+  <script src="/workspace/video-editor-v2/theme-preferences.js"></script>
 </body>
 </html>

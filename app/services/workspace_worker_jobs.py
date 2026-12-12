@@ -19,8 +19,9 @@ from nano_banana_3_billing import (
     verify_existing_charge as verify_nb3_charge,
 )
 from seedream_5_pro_kie import handle_seedream_5_pro_kie
-from billing_db import add_tokens
+from billing_db import add_tokens, ledger_ref_exists
 from wan3_billing import refund_wan3_once
+
 from wan3_kie import (
     Wan3KieError,
     Wan3TaskFailedError,
@@ -35,6 +36,8 @@ from free_plan_limits import FEATURE_TTS, release_free_usage
 from grok_video_replicate import (
     GROK_LEGACY_MODEL,
     GrokVideoError,
+    GrokTaskPendingError,
+    GrokTaskFailedError,
     is_grok15_model,
     normalize_grok15_aspect_ratio,
     normalize_grok15_duration,
@@ -59,12 +62,18 @@ from gemini_omni_video import (
 )
 from veo31_fast_relax_kie import (
     Veo31FastRelaxError,
+    Veo31FastRelaxPendingError,
+    Veo31FastRelaxTaskFailedError,
     normalize_veo31_fast_relax_aspect_ratio,
     normalize_veo31_fast_relax_duration,
     normalize_veo31_fast_relax_resolution,
     run_veo31_fast_relax,
 )
 from kling3_turbo_kie import (
+    Kling3TurboKieError,
+    Kling3TurboSubmissionUnknownError,
+    Kling3TurboTaskFailedError,
+    Kling3TurboTaskPendingError,
     normalize_kling3_turbo_aspect_ratio,
     normalize_kling3_turbo_duration,
     normalize_kling3_turbo_mode,
@@ -72,6 +81,7 @@ from kling3_turbo_kie import (
     run_kling3_turbo_task_and_wait,
 )
 from app.routers import web_workspace_api as ww
+WorkspaceMusicSubmissionUnknownError = ww.WorkspaceMusicSubmissionUnknownError
 from app.services.workspace_storage_urls import workspace_storage_download_url
 from app.services.legnext_midjourney import (
     LegnextMidjourneyError,
@@ -84,6 +94,19 @@ from app.services.video_editor_service import (
     build_workspace_video_access_urls,
     get_workspace_upload_row,
 )
+from kling3_kie_flow import (
+    Kling3KieError,
+    Kling3KieSubmissionUnknownError,
+    create_kling3_kie_task,
+    extract_kling3_kie_task_id,
+    get_kling3_kie_task,
+    normalize_kling3_kie_task,
+)
+
+
+class Seedance25SubmissionUnknownError(RuntimeError):
+    """KIE createTask outcome is unknown and must be reconciled, never replayed."""
+
 
 TELEGRAM_BOT_TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
 _TELEGRAM_API_BASE_RAW = (os.getenv("TELEGRAM_API_BASE") or "").strip()
@@ -599,9 +622,190 @@ async def process_tg_wan3_video_job(
         return False
 
 
-async def process_tg_veo_relax_video_job(job: Dict[str, Any]) -> None:
+
+async def process_tg_seedance25_video_job(
+    job: Dict[str, Any],
+    *,
+    on_provider_task_id: Optional[Callable[[str], Any]] = None,
+) -> bool:
+    """Process a Telegram Seedance 2.5 reliable-queue job.
+
+    A persisted KIE taskId is the recovery boundary. Explicit KIE terminal
+    failure is refunded exactly once; uncertain createTask outcomes are raised
+    for manual settlement rather than risking a second paid provider task.
+    """
+    from seedance_25_kie import (
+        Seedance25KieError,
+        Seedance25TaskFailedError,
+        Seedance25TaskPendingError,
+        normalize_seedance25_model,
+        run_seedance25_omni_reference_urls,
+        run_seedance25_text_to_video,
+        upload_seedance25_reference_bytes,
+        wait_seedance25_task,
+    )
+    from seedance25_billing import get_seedance25_charge_amount, refund_seedance25_once
+
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
+    if not chat_id or not user_id:
+        raise RuntimeError("seedance25_video job missing chat_id/user_id")
+
+    mode = str(job.get("mode") or "text_to_video").strip().lower()
+    prompt = str(job.get("prompt") or "").strip()
+    model = normalize_seedance25_model(job.get("seedance_model") or job.get("resolution") or "720p")
+    duration = int(job.get("duration") or 5)
+    aspect_ratio = str(job.get("aspect_ratio") or "adaptive").strip() or "adaptive"
+    charge_tokens = int(job.get("charge_tokens") or 0)
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    refund_reason = str(job.get("refund_reason") or "seedance25_video_refund").strip()
+    if refund_reason != "seedance25_video_refund":
+        raise RuntimeError("Seedance 2.5 job has an invalid refund reason")
+    known_task_id = str(job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+    provider_submission_started = False
+
+    async def _persist_task_id(task_id: str) -> None:
+        nonlocal known_task_id
+        task = str(task_id or "").strip()
+        if not task:
+            raise RuntimeError("KIE Seedance 2.5 returned an empty taskId")
+        known_task_id = task
+        if on_provider_task_id is None:
+            raise RuntimeError("Seedance 2.5 reliable worker has no taskId persistence callback")
+        result = on_provider_task_id(task)
+        if hasattr(result, "__await__"):
+            await result
+
+    async def _refund_once(stage: str, error: BaseException) -> None:
+        if charge_tokens <= 0 or not charge_ref_id:
+            raise RuntimeError("Seedance 2.5 refund requires the original charge amount and ref_id")
+        recorded = await asyncio.to_thread(get_seedance25_charge_amount, user_id, ref_id=charge_ref_id)
+        if recorded is None or int(recorded) != charge_tokens:
+            raise RuntimeError("Seedance 2.5 original charge could not be verified for refund")
+        await asyncio.to_thread(
+            refund_seedance25_once, user_id, charge_tokens, reason=refund_reason,
+            ref_id=charge_ref_id,
+            meta={"origin": "telegram_seedance25", "job_id": str(job.get("job_id") or ""),
+                  "stage": stage, "error": str(error)[:300]},
+        )
+
+    def _validate_reference(raw: bytes, file_path: str, kind: str) -> None:
+        name = str(file_path or "").lower()
+        size = len(raw or b"")
+        allowed = {
+            "image": ((".jpg", ".jpeg", ".png", ".webp"), 20 * 1024 * 1024),
+            "video": ((".mp4",), 100 * 1024 * 1024),
+            "audio": ((".mp3", ".wav"), 15 * 1024 * 1024),
+        }
+        suffixes, max_size = allowed[kind]
+        if not raw or size > max_size or not name.endswith(suffixes):
+            raise Seedance25KieError(f"Invalid Seedance 2.5 {kind} reference file")
+
+    try:
+        if known_task_id:
+            video_url = await wait_seedance25_task(known_task_id)
+        else:
+            if not prompt:
+                raise Seedance25KieError("Seedance 2.5 prompt is required")
+            image_urls: List[str] = []
+            video_urls: List[str] = []
+            audio_urls: List[str] = []
+            if mode == "image_to_video":
+                image_ids = [str(x or "").strip() for x in (job.get("image_file_ids") or []) if str(x or "").strip()][:1]
+                if not image_ids:
+                    raise Seedance25KieError("Seedance 2.5 Image to Video requires an image reference")
+                raw, file_path = await _tg_download_file_id(image_ids[0])
+                _validate_reference(raw, file_path, "image")
+                image_urls.append(await asyncio.to_thread(upload_seedance25_reference_bytes, user_id, "image", 1, raw))
+                del raw
+            elif mode == "omni_reference":
+                refs = (
+                    ("image", job.get("image_file_ids") or [], image_urls, 30),
+                    ("video", job.get("video_file_ids") or [], video_urls, 10),
+                    ("audio", job.get("audio_file_ids") or [], audio_urls, 10),
+                )
+                for kind, raw_ids, target_urls, limit in refs:
+                    selected_ids = [str(x or "").strip() for x in raw_ids if str(x or "").strip()][:limit]
+                    for idx, file_id in enumerate(selected_ids, start=1):
+                        raw, file_path = await _tg_download_file_id(file_id, timeout=900.0 if kind == "video" else 600.0)
+                        _validate_reference(raw, file_path, kind)
+                        target_urls.append(await asyncio.to_thread(
+                            upload_seedance25_reference_bytes, user_id, kind, idx, raw
+                        ))
+                        del raw
+                if not (image_urls or video_urls or audio_urls):
+                    raise Seedance25KieError("Seedance 2.5 Omni Reference requires at least one reference")
+            elif mode != "text_to_video":
+                raise Seedance25KieError(f"Unsupported Seedance 2.5 mode: {mode}")
+
+            provider_submission_started = True
+            if mode == "text_to_video":
+                video_url = await run_seedance25_text_to_video(
+                    model=model, prompt=prompt, duration=duration, aspect_ratio=aspect_ratio,
+                    on_task_id=_persist_task_id,
+                )
+            else:
+                video_url = await run_seedance25_omni_reference_urls(
+                    user_id=user_id, model=model, prompt=prompt, duration=duration,
+                    aspect_ratio=aspect_ratio, reference_image_urls=image_urls,
+                    reference_video_urls=video_urls, reference_audio_urls=audio_urls,
+                    on_task_id=_persist_task_id,
+                )
+
+        if not video_url:
+            raise Seedance25TaskPendingError(
+                f"Seedance 2.5 returned no result URL for taskId={known_task_id or 'unknown'}"
+            )
+        await _tg_send_video_url(chat_id, video_url, caption="✅ Seedance 2.5 готов")
+        return True
+
+    except asyncio.CancelledError:
+        raise
+    except Seedance25TaskPendingError:
+        raise
+    except Seedance25TaskFailedError as exc:
+        await _refund_once("provider_terminal_fail", exc)
+        try:
+            await _tg_send_message(chat_id, f"❌ Seedance 2.5 не смог создать видео. Токены возвращены.\\n{str(exc)[:700]}")
+        except Exception:
+            pass
+        return False
+    except Exception as exc:
+        if known_task_id:
+            raise Seedance25TaskPendingError(
+                f"Seedance 2.5 result delivery/poll needs retry for taskId={known_task_id}: {exc}"
+            ) from exc
+        if provider_submission_started:
+            try:
+                await _tg_send_message(
+                    chat_id,
+                    "⚠️ Seedance 2.5: не удалось подтвердить ответ KIE при запуске. "
+                    "Повторно не запускай генерацию: списание сохранено для проверки. "
+                    f"Код обращения: {charge_ref_id[-8:] or str(job.get('job_id') or '')[-8:]}",
+                )
+            except Exception:
+                pass
+            raise Seedance25SubmissionUnknownError(
+                f"Seedance 2.5 createTask outcome unknown for job={job.get('job_id')}: {exc}"
+            ) from exc
+        await _refund_once("before_provider_submit", exc)
+        try:
+            await _tg_send_message(chat_id, f"❌ Ошибка Seedance 2.5: {str(exc)[:700]}\\nТокены возвращены.")
+        except Exception:
+            pass
+        return False
+
+
+
+async def process_tg_veo_relax_video_job(
+    job: Dict[str, Any],
+    on_provider_task_id: Optional[Callable[[str], Any]] = None,
+    on_provider_usage: Optional[Callable[[Dict[str, Any]], Any]] = None,
+) -> bool:
+    """Process Telegram Veo with taskId recovery and charge-verified refunds."""
+    chat_id = int(job.get("chat_id") or 0)
+    user_id = int(job.get("user_id") or 0)
+    job_id = str(job.get("job_id") or "").strip()
     mode_raw = str(job.get("mode") or "text_to_video").strip().lower()
     mode = "image_to_video" if mode_raw in {"image", "image_to_video", "i2v", "image2video"} else "text_to_video"
     prompt = str(job.get("prompt") or "")
@@ -609,16 +813,48 @@ async def process_tg_veo_relax_video_job(job: Dict[str, Any]) -> None:
     resolution = normalize_veo31_fast_relax_resolution(job.get("resolution") or "1080p")
     aspect_ratio = normalize_veo31_fast_relax_aspect_ratio(job.get("aspect_ratio") or "16:9")
     charge_tokens = int(job.get("charge_tokens") or 0)
-    charge_ref_id = str(job.get("charge_ref_id") or "")
-    refund_reason = str(job.get("refund_reason") or "veo31_fast_relax_video_refund")
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    refund_reason = str(job.get("refund_reason") or "veo31_fast_relax_video_refund").strip()
+    known_task_id = str(job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+    if not chat_id or not user_id or not job_id:
+        raise RuntimeError("tg_veo_relax_video_run job missing chat_id/user_id/job_id")
+    if refund_reason != "veo31_fast_relax_video_refund":
+        raise RuntimeError("Veo job has an invalid refund reason")
+    if charge_tokens <= 0 or not charge_ref_id:
+        raise RuntimeError("Veo job missing original charge details")
 
-    if not chat_id or not user_id:
-        raise RuntimeError("tg_veo_relax_video_run job missing chat_id/user_id")
+    async def _persist_task_id(task_id: str) -> None:
+        nonlocal known_task_id
+        task = str(task_id or "").strip()
+        if not task:
+            raise RuntimeError("KIE Veo returned an empty taskId")
+        if on_provider_task_id is None:
+            raise RuntimeError("Veo reliable worker has no taskId persistence callback")
+        result = on_provider_task_id(task)
+        if hasattr(result, "__await__"):
+            await result
+        known_task_id = task
 
+    async def _refund_once(stage: str, error: BaseException) -> None:
+        original_exists = await asyncio.to_thread(
+            ledger_ref_exists, reason="veo31_fast_relax_video", ref_id=charge_ref_id
+        )
+        if not original_exists:
+            raise RuntimeError("Veo refund cannot verify original charge")
+        already_refunded = await asyncio.to_thread(
+            ledger_ref_exists, reason=refund_reason, ref_id=charge_ref_id
+        )
+        if already_refunded:
+            return
+        await asyncio.to_thread(
+            add_tokens, user_id, charge_tokens, reason=refund_reason, ref_id=charge_ref_id,
+            meta={"origin": "tg_veo31_fast_relax_video", "stage": stage, "error": str(error)[:300]},
+        )
+
+    frame_urls = []
+    start_url = str(job.get("start_frame_url") or "").strip()
+    last_url = str(job.get("last_frame_url") or "").strip()
     try:
-        frame_urls = []
-        start_url = str(job.get("start_frame_url") or "").strip()
-        last_url = str(job.get("last_frame_url") or "").strip()
         if mode == "image_to_video":
             if not start_url:
                 raise Veo31FastRelaxError("Для Veo 3.1 Fast Relax Image → Video нужен первый кадр")
@@ -626,38 +862,152 @@ async def process_tg_veo_relax_video_job(job: Dict[str, Any]) -> None:
             if last_url:
                 frame_urls.append(last_url)
         video_url = await run_veo31_fast_relax(
-            user_id=user_id,
-            prompt=prompt,
-            mode=mode,
-            duration=duration,
-            resolution=resolution,
-            aspect_ratio=aspect_ratio,
-            image_urls=frame_urls,
+            user_id=user_id, prompt=prompt, mode=mode, duration=duration,
+            resolution=resolution, aspect_ratio=aspect_ratio, image_urls=frame_urls,
+            on_task_id=_persist_task_id, on_provider_usage=on_provider_usage,
+            resume_task_id=known_task_id,
         )
         if not video_url:
-            raise Veo31FastRelaxError("Veo 3.1 Fast Relax did not return video url")
+            raise Veo31FastRelaxPendingError("Veo task has no video URL yet")
         await _tg_send_video_url(chat_id, video_url, caption="✅ Veo 3.1 Fast Relax готов")
-    except Exception as e:
-        if charge_tokens > 0:
+        return True
+    except Veo31FastRelaxPendingError:
+        raise
+    except Veo31FastRelaxTaskFailedError as exc:
+        await _refund_once("provider_terminal_fail", exc)
+        await _tg_send_message(chat_id, f"❌ Ошибка Veo 3.1 Fast Relax: {exc}")
+        return False
+    except Veo31FastRelaxError as exc:
+        if known_task_id:
+            raise Veo31FastRelaxPendingError(f"Veo task requires recovery without refund: {exc}") from exc
+        await _refund_once("provider_rejected_or_invalid", exc)
+        await _tg_send_message(chat_id, f"❌ Ошибка Veo 3.1 Fast Relax: {exc}")
+        return False
+    except Exception as exc:
+        if known_task_id:
+            raise Veo31FastRelaxPendingError(f"Veo task requires retry without refund: {exc}") from exc
+        raise
+
+async def process_tg_kling3_kie_video_job(
+    job: Dict[str, Any],
+    on_provider_task_id: Optional[Callable[[str], Any]] = None,
+) -> bool:
+    """Process Telegram Kling 3.0 - New with durable taskId-based recovery."""
+    chat_id = int(job.get("chat_id") or 0)
+    user_id = int(job.get("user_id") or 0)
+    job_id = str(job.get("job_id") or "").strip()
+    charge_tokens = int(job.get("charge_tokens") or 0)
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    refund_reason = str(job.get("refund_reason") or "kling3_kie_refund").strip()
+    known_task_id = str(job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+    if not chat_id or not user_id or not job_id:
+        raise RuntimeError("tg_kling3_kie_run job missing chat_id/user_id/job_id")
+    if refund_reason != "kling3_kie_refund":
+        raise RuntimeError("Kling 3.0 - New job has an invalid refund reason")
+    if charge_tokens <= 0 or not charge_ref_id:
+        raise RuntimeError("Kling 3.0 - New job missing original charge details")
+
+    async def _persist_task_id(task_id: str) -> None:
+        nonlocal known_task_id
+        task = str(task_id or "").strip()
+        if not task:
+            raise RuntimeError("KIE Kling 3.0 returned an empty taskId")
+        if on_provider_task_id is None:
+            raise RuntimeError("Kling 3.0 reliable worker has no taskId persistence callback")
+        result = on_provider_task_id(task)
+        if hasattr(result, "__await__"):
+            await result
+        known_task_id = task
+
+    async def _refund_once(stage: str, error: BaseException) -> None:
+        original_exists = await asyncio.to_thread(
+            ledger_ref_exists, reason="kling3_kie_create", ref_id=charge_ref_id
+        )
+        if not original_exists:
+            raise RuntimeError("Kling 3.0 refund cannot verify original charge")
+        already_refunded = await asyncio.to_thread(
+            ledger_ref_exists, reason=refund_reason, ref_id=charge_ref_id
+        )
+        if already_refunded:
+            return
+        await asyncio.to_thread(
+            add_tokens,
+            user_id,
+            charge_tokens,
+            reason=refund_reason,
+            ref_id=charge_ref_id,
+            meta={"origin": "tg_kling3_kie", "stage": stage, "error": str(error)[:300]},
+        )
+
+    try:
+        if not known_task_id:
             try:
-                add_tokens(
-                    int(user_id),
-                    int(charge_tokens),
-                    reason=refund_reason,
-                    ref_id=charge_ref_id or None,
-                    meta={"origin": "tg_veo31_fast_relax_video", "error": str(e)[:300]},
+                created = await create_kling3_kie_task(
+                    prompt=str(job.get("prompt") or ""),
+                    duration=int(job.get("duration") or 5),
+                    mode=str(job.get("kie_mode") or "pro"),
+                    enable_audio=bool(job.get("enable_audio")),
+                    aspect_ratio=str(job.get("aspect_ratio") or "16:9"),
+                    generation_mode=str(job.get("mode") or "text_to_video"),
+                    start_image_url=str(job.get("start_image_url") or "").strip() or None,
+                    end_image_url=str(job.get("end_image_url") or "").strip() or None,
+                    multi_shots=list(job.get("multi_shots") or []),
+                    kling_elements=list(job.get("kling_elements") or []),
+                    request_id=job_id,
                 )
-            except TypeError:
-                add_tokens(int(user_id), int(charge_tokens), reason=refund_reason)
-            except Exception:
-                pass
+            except Kling3KieSubmissionUnknownError:
+                raise
+            except Kling3KieError as exc:
+                await _refund_once("provider_rejected_create", exc)
+                await _tg_send_message(chat_id, f"❌ Kling 3.0 - New: {exc}")
+                return False
+            known_task_id = extract_kling3_kie_task_id(created)
+            if not known_task_id:
+                raise Kling3KieSubmissionUnknownError(
+                    f"Kling 3.0 - New create response has no taskId for job={job_id}"
+                )
+            await _persist_task_id(known_task_id)
+
+        while True:
+            result = await get_kling3_kie_task(known_task_id)
+            normalized = normalize_kling3_kie_task(result)
+            status = str(normalized.get("status") or "").strip().lower()
+            if status == "failed":
+                error = Kling3KieError(
+                    normalized.get("error_message") or
+                    f"Kling 3.0 - New terminal provider status: {normalized.get('provider_status')}"
+                )
+                await _refund_once("provider_terminal_fail", error)
+                await _tg_send_message(chat_id, f"❌ Kling 3.0 - New: {error}")
+                return False
+            video_url = str(normalized.get("video_url") or normalized.get("output_url") or "").strip()
+            if video_url and normalized.get("finished"):
+                await _tg_send_video_url(chat_id, video_url, caption="✅ Kling 3.0 - New готов")
+                return True
+            await asyncio.sleep(5.0)
+    except Kling3KieSubmissionUnknownError as exc:
         try:
-            await _tg_send_message(chat_id, f"❌ Ошибка Veo 3.1 Fast Relax: {e}")
+            await _tg_send_message(
+                chat_id,
+                "⚠️ Kling 3.0 - New: KIE не подтвердил результат запуска. "
+                "Не запускай генерацию повторно: списание сохранено для проверки. "
+                f"Код обращения: {charge_ref_id[-8:]}",
+            )
         except Exception:
             pass
+        raise
+    except Exception as exc:
+        if known_task_id:
+            raise RuntimeError(
+                f"Kling 3.0 - New task requires retry without refund; taskId={known_task_id}: {exc}"
+            ) from exc
+        raise
 
 
-async def process_tg_kling3_turbo_video_job(job: Dict[str, Any]) -> None:
+async def process_tg_kling3_turbo_video_job(
+    job: Dict[str, Any],
+    on_provider_task_id: Optional[Callable[[str], Any]] = None,
+) -> bool:
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
     mode = normalize_kling3_turbo_mode(job.get("mode") or "text_to_video")
@@ -667,16 +1017,53 @@ async def process_tg_kling3_turbo_video_job(job: Dict[str, Any]) -> None:
     aspect_ratio = normalize_kling3_turbo_aspect_ratio(job.get("aspect_ratio") or "16:9")
     start_frame_url = str(job.get("start_frame_url") or "").strip()
     charge_tokens = int(job.get("charge_tokens") or 0)
-    charge_ref_id = str(job.get("charge_ref_id") or "")
-    refund_reason = str(job.get("refund_reason") or "kling3_turbo_refund")
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    refund_reason = str(job.get("refund_reason") or "kling3_turbo_refund").strip()
+    job_id = str(job.get("job_id") or "").strip()
+    known_task_id = str(job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
 
-    if not chat_id or not user_id:
-        raise RuntimeError("tg_kling3_turbo_video_run job missing chat_id/user_id")
+    if not chat_id or not user_id or not job_id:
+        raise RuntimeError("tg_kling3_turbo_video_run job missing chat_id/user_id/job_id")
+    if refund_reason != "kling3_turbo_refund":
+        raise RuntimeError("Kling 3.0 Turbo job has an invalid refund reason")
+    if charge_tokens <= 0 or not charge_ref_id:
+        raise RuntimeError("Kling 3.0 Turbo job missing original charge details")
+
+    async def _persist_task_id(task_id: str) -> None:
+        nonlocal known_task_id
+        task = str(task_id or "").strip()
+        if not task:
+            raise RuntimeError("Kling 3.0 Turbo returned an empty taskId")
+        if on_provider_task_id is None:
+            raise RuntimeError("Kling 3.0 Turbo reliable worker has no taskId persistence callback")
+        maybe = on_provider_task_id(task)
+        if hasattr(maybe, "__await__"):
+            await maybe
+        known_task_id = task
+
+    async def _refund_once(stage: str, error: BaseException) -> None:
+        original_exists = await asyncio.to_thread(
+            ledger_ref_exists, reason="kling3_turbo_create", ref_id=charge_ref_id
+        )
+        if not original_exists:
+            raise RuntimeError("Kling 3.0 Turbo refund cannot verify original charge")
+        already_refunded = await asyncio.to_thread(
+            ledger_ref_exists, reason=refund_reason, ref_id=charge_ref_id
+        )
+        if already_refunded:
+            return
+        await asyncio.to_thread(
+            add_tokens,
+            user_id,
+            charge_tokens,
+            reason=refund_reason,
+            ref_id=charge_ref_id,
+            meta={"origin": "tg_kling3_turbo_video", "stage": stage, "error": str(error)[:300]},
+        )
 
     try:
         if mode == "image_to_video" and not start_frame_url:
-            raise RuntimeError("Для Kling 3.0 Turbo Image → Video нужен start frame")
-
+            raise Kling3TurboKieError("Для Kling 3.0 Turbo Image → Video нужен start frame")
         _task_id, _raw_task, video_url = await run_kling3_turbo_task_and_wait(
             prompt=prompt,
             duration=duration,
@@ -684,34 +1071,58 @@ async def process_tg_kling3_turbo_video_job(job: Dict[str, Any]) -> None:
             aspect_ratio=aspect_ratio,
             mode=mode,
             image_url=start_frame_url if mode == "image_to_video" else None,
-            request_id=str(job.get("job_id") or charge_ref_id or ""),
+            request_id=job_id,
+            resume_task_id=known_task_id,
+            on_task_id=_persist_task_id,
         )
         if not video_url:
-            raise RuntimeError("Kling 3.0 Turbo did not return video url")
+            raise Kling3TurboTaskPendingError(
+                "Kling 3.0 Turbo task has no video URL yet", task_id=known_task_id
+            )
         await _tg_send_video_url(chat_id, video_url, caption="✅ Kling 3.0 Turbo готов")
-    except Exception as e:
-        if charge_tokens > 0:
-            try:
-                add_tokens(
-                    int(user_id),
-                    int(charge_tokens),
-                    reason=refund_reason,
-                    ref_id=charge_ref_id or None,
-                    meta={"origin": "tg_kling3_turbo_video", "error": str(e)[:300]},
-                )
-            except TypeError:
-                add_tokens(int(user_id), int(charge_tokens), reason=refund_reason)
-            except Exception:
-                pass
+        return True
+    except Kling3TurboSubmissionUnknownError as exc:
         try:
-            await _tg_send_message(chat_id, f"❌ Ошибка Kling 3.0 Turbo: {e}")
+            await _tg_send_message(
+                chat_id,
+                "⚠️ Kling 3.0 Turbo: KIE не подтвердил результат запуска. "
+                "Не запускай генерацию повторно: списание сохранено для проверки. "
+                f"Код обращения: {charge_ref_id[-8:]}",
+            )
         except Exception:
             pass
+        raise
+    except Kling3TurboTaskPendingError:
+        raise
+    except Kling3TurboTaskFailedError as exc:
+        await _refund_once("provider_terminal_fail", exc)
+        await _tg_send_message(chat_id, f"❌ Ошибка Kling 3.0 Turbo: {exc}")
+        return False
+    except Kling3TurboKieError as exc:
+        if known_task_id:
+            raise Kling3TurboTaskPendingError(
+                f"Kling 3.0 Turbo task requires retry without refund: {exc}",
+                task_id=known_task_id,
+            ) from exc
+        await _refund_once("provider_rejected_create", exc)
+        await _tg_send_message(chat_id, f"❌ Ошибка Kling 3.0 Turbo: {exc}")
+        return False
+    except Exception as exc:
+        if known_task_id:
+            raise Kling3TurboTaskPendingError(
+                f"Kling 3.0 Turbo task requires retry without refund: {exc}",
+                task_id=known_task_id,
+            ) from exc
+        raise
 
 
-async def process_tg_grok_video_job(job: Dict[str, Any]) -> None:
+
+
+async def process_tg_grok_video_job(job: Dict[str, Any], on_provider_task_id: Optional[Callable[[str], Any]] = None) -> bool:
+    """Process Telegram Grok with durable taskId recovery and refund safety."""
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
+    job_id = str(job.get("job_id") or "").strip()
     model = normalize_grok_model(job.get("model") or GROK_LEGACY_MODEL)
     mode = str(job.get("mode") or "text_to_video").strip().lower()
     prompt = str(job.get("prompt") or "")
@@ -719,8 +1130,7 @@ async def process_tg_grok_video_job(job: Dict[str, Any]) -> None:
         duration = normalize_grok15_duration(job.get("duration") or 5)
         resolution = normalize_grok15_resolution(job.get("resolution") or "480p")
         aspect_ratio = normalize_grok15_aspect_ratio(job.get("aspect_ratio") or "16:9")
-        provider_mode = ""
-        display_name = "Grok 1.5 Preview"
+        provider_mode, display_name = "", "Grok 1.5 Preview"
     else:
         duration = normalize_grok_duration(job.get("duration") or 6)
         resolution = normalize_grok_resolution(job.get("resolution") or "480p")
@@ -728,67 +1138,88 @@ async def process_tg_grok_video_job(job: Dict[str, Any]) -> None:
         provider_mode = normalize_grok_provider_mode(job.get("provider_mode") or "normal")
         display_name = "Grok"
     charge_tokens = int(job.get("charge_tokens") or 0)
-    charge_ref_id = str(job.get("charge_ref_id") or "")
-    refund_reason = str(job.get("refund_reason") or "grok_video_refund")
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    refund_reason = str(job.get("refund_reason") or "grok_video_refund").strip()
+    known_task_id = str(job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+    if not chat_id or not user_id or not job_id:
+        raise RuntimeError("tg_grok_video_run job missing chat_id/user_id/job_id")
+    if refund_reason != "grok_video_refund" or charge_tokens <= 0 or not charge_ref_id:
+        raise RuntimeError("Grok job has invalid refund or original charge details")
 
-    if not chat_id or not user_id:
-        raise RuntimeError("tg_grok_video_run job missing chat_id/user_id")
+    async def _persist_task_id(task_id: str) -> None:
+        nonlocal known_task_id
+        task = str(task_id or "").strip()
+        if not task:
+            raise RuntimeError("KIE Grok returned an empty taskId")
+        if on_provider_task_id is not None:
+            result = on_provider_task_id(task)
+            if hasattr(result, "__await__"):
+                await result
+        known_task_id = task
 
+    async def _refund_once(stage: str, error: BaseException) -> None:
+        original_exists = await asyncio.to_thread(ledger_ref_exists, reason="grok_video", ref_id=charge_ref_id)
+        if not original_exists:
+            raise RuntimeError("Grok refund cannot verify original charge")
+        if await asyncio.to_thread(ledger_ref_exists, reason=refund_reason, ref_id=charge_ref_id):
+            return
+        await asyncio.to_thread(
+            add_tokens, user_id, charge_tokens, reason=refund_reason, ref_id=charge_ref_id,
+            meta={"origin": "tg_grok_video", "model": model, "stage": stage, "error": str(error)[:300]},
+        )
+
+    start_frame_url = str(job.get("start_frame_url") or "").strip()
     try:
-        video_url: Optional[str] = None
-        start_frame_url = str(job.get("start_frame_url") or "").strip()
         if mode == "image_to_video" and not start_frame_url:
             raise GrokVideoError(f"Для {display_name} Image → Video нужен start frame")
+        common = {"on_task_id": _persist_task_id, "resume_task_id": known_task_id}
         if is_grok15_model(model):
             if mode != "image_to_video":
                 raise GrokVideoError("Grok 1.5 Preview поддерживает только Image → Video")
             video_url = await run_grok15_image_to_video(
-                user_id=user_id,
-                image_url=start_frame_url,
-                prompt=prompt,
-                duration=duration,
-                resolution=resolution,
-                aspect_ratio=aspect_ratio,
+                user_id=user_id, image_url=start_frame_url, prompt=prompt, duration=duration,
+                resolution=resolution, aspect_ratio=aspect_ratio, **common,
             )
         elif mode == "image_to_video":
             video_url = await run_grok_image_to_video(
-                user_id=user_id,
-                image_url=start_frame_url,
-                prompt=prompt,
-                duration=duration,
-                resolution=resolution,
-                aspect_ratio=aspect_ratio,
-                provider_mode=provider_mode,
+                user_id=user_id, image_url=start_frame_url, prompt=prompt, duration=duration,
+                resolution=resolution, aspect_ratio=aspect_ratio, provider_mode=provider_mode, **common,
             )
         else:
             video_url = await run_grok_text_to_video(
-                prompt=prompt,
-                duration=duration,
-                resolution=resolution,
-                aspect_ratio=aspect_ratio,
-                provider_mode=provider_mode,
+                prompt=prompt, duration=duration, resolution=resolution,
+                aspect_ratio=aspect_ratio, provider_mode=provider_mode, **common,
             )
         if not video_url:
-            raise GrokVideoError("Grok did not return video url")
+            raise GrokTaskPendingError("Grok task has no video URL yet")
         await _tg_send_video_url(chat_id, video_url, caption=f"✅ {display_name} готов")
-    except Exception as e:
-        if charge_tokens > 0:
+        return True
+    except GrokTaskPendingError as exc:
+        if on_provider_task_id is None:
             try:
-                add_tokens(
-                    int(user_id),
-                    int(charge_tokens),
-                    reason=refund_reason,
-                    ref_id=charge_ref_id or None,
-                    meta={"origin": "tg_grok_video", "model": model, "error": str(e)[:300]},
+                await _tg_send_message(
+                    chat_id,
+                    "⚠️ Grok: результат KIE пока не подтверждён. Автоматический возврат не выполнен, "
+                    "повторный запуск не выполняй. Нужна проверка задания. Код: " + charge_ref_id[-8:],
                 )
-            except TypeError:
-                add_tokens(int(user_id), int(charge_tokens), reason=refund_reason)
             except Exception:
                 pass
-        try:
-            await _tg_send_message(chat_id, f"❌ Ошибка {display_name}: {e}")
-        except Exception:
-            pass
+            return False
+        raise
+    except GrokTaskFailedError as exc:
+        await _refund_once("provider_terminal_fail", exc)
+        await _tg_send_message(chat_id, f"❌ Ошибка {display_name}: {exc}")
+        return False
+    except GrokVideoError as exc:
+        if known_task_id:
+            raise GrokTaskPendingError(f"Grok task requires retry without refund: {exc}") from exc
+        await _refund_once("provider_rejected_or_invalid", exc)
+        await _tg_send_message(chat_id, f"❌ Ошибка {display_name}: {exc}")
+        return False
+    except Exception as exc:
+        if known_task_id:
+            raise GrokTaskPendingError(f"Grok task requires retry without refund: {exc}") from exc
+        raise
 
 
 async def process_tg_omni_flash_video_job(job: Dict[str, Any]) -> None:
@@ -938,17 +1369,26 @@ async def process_tg_tts_job(job: Dict[str, Any]) -> None:
             pass
 
 
-async def process_workspace_music_job(job: Dict[str, Any]) -> None:
+async def process_workspace_music_job(
+    job: Dict[str, Any],
+    *,
+    on_provider_task_id: Optional[Callable[[str, str], Any]] = None,
+    resume_task_id: str = "",
+    resume_backend: str = "",
+) -> bool:
     generation_id = str(job.get("generation_id") or "").strip()
     user_id = int(job.get("user_id") or 0)
     payload = ww.MusicGenerateIn(**dict(job.get("payload") or {}))
-    await ww._run_workspace_music_job(
+    return bool(await ww._run_workspace_music_job(
         generation_id=generation_id,
         user_id=user_id,
         payload=payload,
         charge_tokens=int(job.get("charge_tokens") or 0),
         charge_ref_id=str(job.get("charge_ref_id") or ""),
-    )
+        resume_task_id=str(resume_task_id or ""),
+        resume_backend=str(resume_backend or ""),
+        on_provider_task_id=on_provider_task_id,
+    ))
 
 
 async def process_workspace_tts_job(job: Dict[str, Any]) -> None:

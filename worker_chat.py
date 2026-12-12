@@ -41,7 +41,17 @@ from kie_claude_chat import (
     kie_claude_summary_chars_for_model,
     normalize_kie_claude_model,
 )
-from queue_redis import dequeue_job, get_redis
+from queue_redis import (
+    ack_reliable_job,
+    dequeue_job,
+    dequeue_reliable_job,
+    enqueue_reliable_job,
+    get_reliable_job_state,
+    get_redis,
+    requeue_reliable_job,
+    set_reliable_job_state,
+    touch_reliable_job,
+)
 from app.services.partner_program import apply_topup_event, bind_referral
 from app.services.free_usage_events import log_free_usage_event_async
 from app.services.workspace_storage_urls import workspace_storage_public_url
@@ -59,6 +69,18 @@ WORKSPACE_CHAT_OPENAI_QUEUE_NAME = (os.getenv("WORKSPACE_CHAT_OPENAI_QUEUE_NAME"
 WORKSPACE_CHAT_CLAUDE_QUEUE_NAME = (os.getenv("WORKSPACE_CHAT_CLAUDE_QUEUE_NAME", "workspace_chat_claude") or "workspace_chat_claude").strip() or "workspace_chat_claude"
 WORKSPACE_CHAT_FABLE_QUEUE_NAME = (os.getenv("WORKSPACE_CHAT_FABLE_QUEUE_NAME", "workspace_chat_fable") or "workspace_chat_fable").strip() or "workspace_chat_fable"
 PARTNER_EVENTS_QUEUE_NAME = (os.getenv("PARTNER_EVENTS_QUEUE_NAME", "partner_events") or "partner_events").strip() or "partner_events"
+PARTNER_EVENTS_DEAD_LETTER_QUEUE_NAME = (
+    os.getenv("PARTNER_EVENTS_DEAD_LETTER_QUEUE_NAME", f"{PARTNER_EVENTS_QUEUE_NAME}_dead_letter")
+    or f"{PARTNER_EVENTS_QUEUE_NAME}_dead_letter"
+).strip() or f"{PARTNER_EVENTS_QUEUE_NAME}_dead_letter"
+PARTNER_EVENTS_RELIABLE_STALE_SEC = max(60, int(os.getenv("PARTNER_EVENTS_RELIABLE_STALE_SEC", "300") or "300"))
+PARTNER_EVENTS_RELIABLE_TOUCH_SEC = max(5.0, float(os.getenv("PARTNER_EVENTS_RELIABLE_TOUCH_SEC", "30") or "30"))
+PARTNER_EVENTS_MAX_ATTEMPTS = max(1, int(os.getenv("PARTNER_EVENTS_MAX_ATTEMPTS", "5") or "5"))
+PARTNER_EVENTS_RETRY_BASE_SEC = max(0.5, float(os.getenv("PARTNER_EVENTS_RETRY_BASE_SEC", "2") or "2"))
+PARTNER_EVENTS_RETRY_MAX_SEC = max(
+    PARTNER_EVENTS_RETRY_BASE_SEC,
+    float(os.getenv("PARTNER_EVENTS_RETRY_MAX_SEC", "30") or "30"),
+)
 TG_BROADCAST_QUEUE_NAME = (os.getenv("TG_BROADCAST_QUEUE_NAME", "tg_broadcast") or "tg_broadcast").strip() or "tg_broadcast"
 ADMIN_IDS = set(
     int(x)
@@ -1055,13 +1077,18 @@ def _unique_queue_names(values: List[str]) -> List[str]:
     return out
 
 
-async def _queue_loop(queue_name: str) -> None:
-    """Listen to one Redis queue independently.
+def _observe_queue_task(task: asyncio.Task) -> None:
+    """Retrieve background task exceptions so they never disappear silently."""
+    try:
+        task.result()
+    except asyncio.CancelledError:
+        pass
+    except Exception as exc:
+        print(f"[chat_worker] background job failed: {type(exc).__name__}", flush=True)
 
-    BLPOP with multiple keys is priority-ordered, so a busy normal-chat queue can
-    starve queues listed later. One loop per queue keeps Fable truly parallel
-    with regular chat while semaphores still enforce per-model concurrency.
-    """
+
+async def _queue_loop(queue_name: str) -> None:
+    """Listen to one legacy Redis list queue independently."""
     tasks: set[asyncio.Task] = set()
     while True:
         done = {task for task in tasks if task.done()}
@@ -1070,7 +1097,230 @@ async def _queue_loop(queue_name: str) -> None:
         if not job:
             continue
         task = asyncio.create_task(_handle(job))
+        task.add_done_callback(_observe_queue_task)
         tasks.add(task)
+
+
+async def _partner_events_lease_heartbeat(job: Dict[str, Any]) -> None:
+    while True:
+        await asyncio.sleep(PARTNER_EVENTS_RELIABLE_TOUCH_SEC)
+        owned = await touch_reliable_job(queue_name=PARTNER_EVENTS_QUEUE_NAME, job=job)
+        if owned is False:
+            raise RuntimeError(f"Partner events reliable lease lost for job={job.get('job_id')}")
+
+
+async def _partner_events_worker_slot(slot: int) -> None:
+    """Consume partner events with Redis Streams ACK/recovery semantics.
+
+    Producers may continue writing to the legacy partner_events list: the
+    reliable dequeue helper atomically promotes those jobs into the stream.
+    """
+    consumer = f"chat_worker:partner_events:{os.getpid()}:{slot}"
+    print(
+        f"[chat_worker] partner_events reliable slot={slot} "
+        f"queue={PARTNER_EVENTS_QUEUE_NAME} dead_letter={PARTNER_EVENTS_DEAD_LETTER_QUEUE_NAME}",
+        flush=True,
+    )
+    while True:
+        job: Optional[Dict[str, Any]] = None
+        heartbeat: Optional[asyncio.Task] = None
+        handler_task: Optional[asyncio.Task] = None
+        try:
+            job = await dequeue_reliable_job(
+                queue_name=PARTNER_EVENTS_QUEUE_NAME,
+                consumer_name=consumer,
+                timeout_sec=10,
+                stale_after_sec=PARTNER_EVENTS_RELIABLE_STALE_SEC,
+            )
+            if not job:
+                continue
+
+            job_id = str(job.get("job_id") or job.get("id") or "").strip()
+            if not job_id:
+                job_id = f"partner_event_{uuid.uuid4().hex}"
+                job["job_id"] = job_id
+
+            state = await get_reliable_job_state(
+                queue_name=PARTNER_EVENTS_QUEUE_NAME,
+                job_id=job_id,
+            )
+            terminal = str((state or {}).get("terminal") or "").strip().lower()
+            if terminal in {"completed", "dead_lettered"}:
+                await ack_reliable_job(queue_name=PARTNER_EVENTS_QUEUE_NAME, job=job)
+                job = None
+                continue
+
+            heartbeat = asyncio.create_task(_partner_events_lease_heartbeat(job))
+            handler_task = asyncio.create_task(_handle(job))
+            done, _pending = await asyncio.wait(
+                {handler_task, heartbeat},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if heartbeat in done:
+                lease_exc = heartbeat.exception()
+                if lease_exc is not None:
+                    if handler_task and not handler_task.done():
+                        handler_task.cancel()
+                        try:
+                            await handler_task
+                        except asyncio.CancelledError:
+                            pass
+                    print(
+                        f"[partner_worker] lease lost; previous handler stopped job={job_id}",
+                        flush=True,
+                    )
+                    job = None
+                    heartbeat = None
+                    handler_task = None
+                    continue
+
+            await handler_task
+            handler_task = None
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+                heartbeat = None
+
+            await set_reliable_job_state(
+                queue_name=PARTNER_EVENTS_QUEUE_NAME,
+                job_id=job_id,
+                updates={"terminal": "completed", "phase": "completed"},
+                ttl_sec=30 * 24 * 3600,
+            )
+            acked = await ack_reliable_job(queue_name=PARTNER_EVENTS_QUEUE_NAME, job=job)
+            print(
+                f"[partner_worker] completed job={job_id} acked={bool(acked)}",
+                flush=True,
+            )
+            job = None
+        except asyncio.CancelledError:
+            if heartbeat:
+                heartbeat.cancel()
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+            if job:
+                try:
+                    await asyncio.shield(
+                        requeue_reliable_job(queue_name=PARTNER_EVENTS_QUEUE_NAME, job=job)
+                    )
+                except Exception as requeue_exc:
+                    print(
+                        f"[partner_worker] shutdown requeue failed job={job.get('job_id')}: "
+                        f"{type(requeue_exc).__name__}",
+                        flush=True,
+                    )
+            raise
+        except Exception as exc:
+            if heartbeat:
+                heartbeat.cancel()
+                try:
+                    await heartbeat
+                except asyncio.CancelledError:
+                    pass
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                try:
+                    await handler_task
+                except asyncio.CancelledError:
+                    pass
+
+            if job:
+                job_id = str(job.get("job_id") or job.get("id") or "").strip()
+                try:
+                    attempts = max(0, int(job.get("_partner_event_attempts") or 0)) + 1
+                except (TypeError, ValueError):
+                    attempts = 1
+                job["_partner_event_attempts"] = attempts
+                job["_partner_event_last_error"] = type(exc).__name__
+
+                if attempts < PARTNER_EVENTS_MAX_ATTEMPTS:
+                    delay = min(
+                        PARTNER_EVENTS_RETRY_BASE_SEC * (2 ** (attempts - 1)),
+                        PARTNER_EVENTS_RETRY_MAX_SEC,
+                    )
+                    try:
+                        await asyncio.sleep(delay)
+                        requeued = await requeue_reliable_job(
+                            queue_name=PARTNER_EVENTS_QUEUE_NAME,
+                            job=job,
+                        )
+                        if requeued:
+                            print(
+                                f"[partner_worker] retry queued job={job_id} "
+                                f"attempt={attempts}/{PARTNER_EVENTS_MAX_ATTEMPTS} "
+                                f"error={type(exc).__name__}",
+                                flush=True,
+                            )
+                            job = None
+                        else:
+                            print(
+                                f"[partner_worker] retry remains pending job={job_id} "
+                                f"attempt={attempts} error={type(exc).__name__}",
+                                flush=True,
+                            )
+                    except Exception as requeue_exc:
+                        print(
+                            f"[partner_worker] retry enqueue failed job={job_id} "
+                            f"error={type(requeue_exc).__name__}; reliable lease remains pending",
+                            flush=True,
+                        )
+                else:
+                    original_job = {
+                        key: value for key, value in job.items()
+                        if not str(key).startswith("_reliable_")
+                    }
+                    dead_letter_job = {
+                        "job_id": f"partner_dead_letter_{job_id}",
+                        "kind": "partner_event_dead_letter",
+                        "original_job": original_job,
+                        "attempts": attempts,
+                        "last_error_type": type(exc).__name__,
+                        "failed_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    try:
+                        await enqueue_reliable_job(
+                            dead_letter_job,
+                            queue_name=PARTNER_EVENTS_DEAD_LETTER_QUEUE_NAME,
+                            dedupe_ttl_sec=0,
+                        )
+                        await set_reliable_job_state(
+                            queue_name=PARTNER_EVENTS_QUEUE_NAME,
+                            job_id=job_id,
+                            updates={
+                                "terminal": "dead_lettered",
+                                "phase": "dead_lettered",
+                                "attempts": attempts,
+                                "last_error_type": type(exc).__name__,
+                                "dead_letter_queue": PARTNER_EVENTS_DEAD_LETTER_QUEUE_NAME,
+                            },
+                            ttl_sec=30 * 24 * 3600,
+                        )
+                        acked = await ack_reliable_job(
+                            queue_name=PARTNER_EVENTS_QUEUE_NAME,
+                            job=job,
+                        )
+                        print(
+                            f"[partner_worker] dead-lettered job={job_id} "
+                            f"acked={bool(acked)} attempts={attempts}",
+                            flush=True,
+                        )
+                        job = None
+                    except Exception as dlq_exc:
+                        print(
+                            f"[partner_worker] dead-letter persistence failed job={job_id} "
+                            f"error={type(dlq_exc).__name__}; reliable lease remains pending",
+                            flush=True,
+                        )
+            else:
+                print(f"[partner_worker] loop error: {type(exc).__name__}", flush=True)
+            await asyncio.sleep(2.0)
 
 
 async def main() -> None:
@@ -1081,17 +1331,20 @@ async def main() -> None:
         WORKSPACE_CHAT_CLAUDE_QUEUE_NAME,
         TG_CHAT_FABLE_QUEUE_NAME,
         WORKSPACE_CHAT_FABLE_QUEUE_NAME,
-        PARTNER_EVENTS_QUEUE_NAME,
         TG_BROADCAST_QUEUE_NAME,
     ])
     print(
         "[chat_worker] started "
-        f"queues={queues} tg_openai={TG_CHAT_OPENAI_CONCURRENCY} tg_claude={TG_CHAT_CLAUDE_CONCURRENCY} tg_fable={TG_CHAT_FABLE_CONCURRENCY} "
+        f"queues={queues} partner_events={PARTNER_EVENTS_QUEUE_NAME} "
+        f"tg_openai={TG_CHAT_OPENAI_CONCURRENCY} tg_claude={TG_CHAT_CLAUDE_CONCURRENCY} tg_fable={TG_CHAT_FABLE_CONCURRENCY} "
         f"workspace_openai={WORKSPACE_CHAT_OPENAI_CONCURRENCY} workspace_claude={WORKSPACE_CHAT_CLAUDE_CONCURRENCY} workspace_fable={WORKSPACE_CHAT_FABLE_CONCURRENCY} "
         f"tg_broadcast={TG_BROADCAST_CONCURRENCY}",
         flush=True,
     )
-    await asyncio.gather(*(_queue_loop(queue_name) for queue_name in queues))
+    await asyncio.gather(
+        *(_queue_loop(queue_name) for queue_name in queues),
+        _partner_events_worker_slot(0),
+    )
 
 
 if __name__ == "__main__":

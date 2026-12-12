@@ -9,7 +9,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
-from billing_db import add_tokens
+from billing_db import add_tokens, resolve_billing_user_id, supabase as billing_supabase
+from seedance25_billing import refund_seedance25_once
+from gpt_image_26_kie import handle_gpt_image_26_kie, GPTImage26PreflightError
+from nano_banana_3_kie import handle_nano_banana_3_kie
+from nano_banana_3_billing import Charge as NB3Charge, refund_once as refund_nb3_once, verify_existing_charge as verify_nb3_charge
+from nano_banana_3_usage import normalize_usage
 from gpt_image_2_kie import handle_gpt_image_2_kie
 from seedream_5_pro_kie import handle_seedream_5_pro_kie
 from nano_banana_2_lite_kie import handle_nano_banana_2_lite
@@ -1144,6 +1149,249 @@ async def _consume_queue(
         tasks -= done
 
 
+
+
+def _telegram_image26_charge_row(job: Dict[str, Any]):
+    raw_user_id = int(job.get("user_id") or 0)
+    billing_user_id = int(resolve_billing_user_id(raw_user_id) or 0) if raw_user_id else 0
+    ref_id = str(job.get("charge_ref_id") or "").strip()
+    reason = str(job.get("charge_reason") or "").strip()
+    amount = int(job.get("charge_tokens") or 0)
+    if not billing_supabase or not billing_user_id or not ref_id or not reason or amount <= 0:
+        raise RuntimeError("GPT Image 2.6 Telegram charge metadata is incomplete")
+    rows = billing_supabase.table("bot_balance_ledger").select(
+        "delta_tokens,meta"
+    ).eq("telegram_user_id", billing_user_id).eq("reason", reason).eq(
+        "ref_id", ref_id
+    ).limit(2).execute().data
+    if not isinstance(rows, list) or len(rows) > 1:
+        raise RuntimeError("GPT Image 2.6 Telegram charge is ambiguous")
+    if not rows:
+        return billing_user_id, None
+    row = rows[0]
+    meta = row.get("meta") if isinstance(row, dict) else None
+    if (
+        not isinstance(meta, dict)
+        or int(row.get("delta_tokens") or 0) != -amount
+        or meta.get("provider") != "gpt_image_26"
+        or meta.get("model") != str(job.get("model") or "")
+    ):
+        raise RuntimeError("GPT Image 2.6 Telegram debit does not match the queued job")
+    return billing_user_id, row
+
+
+async def settle_telegram_image26_failure(job: Dict[str, Any]) -> None:
+    billing_user_id, debit = await asyncio.to_thread(_telegram_image26_charge_row, job)
+    chat_id = int(job.get("chat_id") or 0)
+    if debit is None:
+        if chat_id:
+            await tg_send_message(chat_id, "❌ GPT Image 2.6: списание не подтверждено, генерация не запускалась. Токены не списаны.")
+        return
+    amount = int(job.get("charge_tokens") or 0)
+    ref_id = str(job.get("charge_ref_id") or "").strip()
+    refund_reason = str(job.get("refund_reason") or "").strip()
+    if not refund_reason:
+        raise RuntimeError("GPT Image 2.6 refund reason is missing")
+    await asyncio.to_thread(
+        refund_seedance25_once,
+        billing_user_id,
+        amount,
+        reason=refund_reason,
+        ref_id=ref_id,
+        meta={"provider": "gpt_image_26", "model": str(job.get("model") or ""),
+              "surface": "telegram", "stage": "confirmed_provider_failure"},
+    )
+    rows = await asyncio.to_thread(
+        lambda: billing_supabase.table("bot_balance_ledger").select(
+            "delta_tokens"
+        ).eq("telegram_user_id", billing_user_id).eq("reason", refund_reason).eq(
+            "ref_id", ref_id
+        ).limit(2).execute().data
+    )
+    if not isinstance(rows, list) or len(rows) != 1 or int(rows[0].get("delta_tokens") or 0) != amount:
+        raise RuntimeError("GPT Image 2.6 Telegram refund is not confirmed")
+    if chat_id:
+        await tg_send_message(chat_id, f"✅ GPT Image 2.6: подтверждённая ошибка провайдера. Возвращено {amount} токен(а).")
+
+
+async def process_telegram_gpt_image_26_job(
+    job: Dict[str, Any],
+    *,
+    on_provider_task_id=None,
+    before_provider_submit=None,
+) -> None:
+    chat_id = int(job.get("chat_id") or 0)
+    user_id = int(job.get("user_id") or 0)
+    prompt = str(job.get("prompt") or "").strip()
+    mode = str(job.get("mode") or "text_to_image").strip().lower()
+    model = str(job.get("model") or "").strip().lower()
+    aspect_ratio = str(job.get("aspect_ratio") or "auto").strip() or "auto"
+    quality = str(job.get("quality") or "medium").strip().lower()
+    background = str(job.get("background") or "auto").strip().lower()
+    output_format = str(job.get("output_format") or "png").strip().lower()
+    photo_file_ids = [str(x or "").strip() for x in (job.get("photo_file_ids") or []) if str(x or "").strip()]
+    photo_urls = [str(x or "").strip() for x in (job.get("photo_urls") or []) if str(x or "").strip()]
+    if str(os.getenv("NABEX_GPT_IMAGE_26_TELEGRAM_ENABLED") or "").strip().lower() not in {"1", "true", "yes", "on"}:
+        raise GPTImage26PreflightError("GPT Image 2.6 Telegram integration is disabled")
+    _, debit = await asyncio.to_thread(_telegram_image26_charge_row, job)
+    if debit is None:
+        raise GPTImage26PreflightError("GPT Image 2.6 Telegram debit is not confirmed")
+    status_msg_id = await tg_send_message(chat_id, f"⏳ GPT Image 2.6 {model}: задача принята в обработку…")
+    refs = await _prepare_nano_banana_2_lite_reference_urls(
+        user_id=user_id, photo_urls=photo_urls[:16], photo_file_ids=photo_file_ids[:16], max_refs=16
+    ) if mode == "image_to_image" else []
+    out_bytes, ext = await handle_gpt_image_26_kie(
+        prompt,
+        model=model,
+        mode=mode,
+        source_image_urls=refs,
+        aspect_ratio=aspect_ratio,
+        resolution="1K",
+        quality=quality,
+        background=background,
+        output_format=output_format,
+        before_submit=before_provider_submit,
+        on_task_id=on_provider_task_id,
+        resume_task_id=str(job.get("resume_task_id") or ""),
+    )
+    token = await register_dl2k_slot(chat_id, user_id, out_bytes)
+    await tg_send_photo_bytes(
+        chat_id,
+        out_bytes,
+        caption=f"✅ GPT Image 2.6 {model} • 1K",
+        reply_markup=_download_keyboard(token, "1K"),
+        filename=f"gpt_image_26_{model}.{ext or 'png'}",
+        mime_type=_image_mime_type(ext or "png"),
+    )
+    if status_msg_id:
+        try:
+            await tg_edit_message_text(chat_id, status_msg_id, "✅ GPT Image 2.6: готово")
+        except Exception:
+            pass
+
+
+def _telegram_nb3_charge(job: Dict[str, Any]) -> NB3Charge:
+    billing_user_id = int(job.get("billing_user_id") or resolve_billing_user_id(int(job.get("user_id") or 0)) or 0)
+    return NB3Charge(
+        user_id=billing_user_id,
+        ref_id=str(job.get("charge_ref_id") or ""),
+        amount=int(job.get("charge_tokens") or 0),
+        fingerprint=str(job.get("charge_fingerprint") or ""),
+        model=str(job.get("model") or "nano-banana-3"),
+        resolution=str(job.get("resolution") or "1K"),
+    )
+
+
+async def settle_telegram_nb3_failure(job: Dict[str, Any]) -> None:
+    charge = _telegram_nb3_charge(job)
+    await asyncio.to_thread(verify_nb3_charge, billing_supabase, charge)
+    await asyncio.to_thread(
+        refund_nb3_once,
+        billing_supabase,
+        charge,
+        meta={"stage": "confirmed_provider_failure", "surface": "telegram"},
+    )
+    if int(job.get("chat_id") or 0):
+        await tg_send_message(
+            int(job["chat_id"]),
+            f"✅ Nano Banana 3: подтверждённая ошибка провайдера. Возвращено {charge.amount} токен(а).",
+        )
+
+
+async def process_telegram_nano_banana_3_job(
+    job: Dict[str, Any],
+    *,
+    on_provider_task_id=None,
+    on_provider_task_complete=None,
+    before_provider_submit=None,
+) -> None:
+    chat_id = int(job.get("chat_id") or 0)
+    user_id = int(job.get("user_id") or 0)
+    prompt = str(job.get("prompt") or "").strip()
+    mode = str(job.get("mode") or "text_to_image").strip().lower()
+    resolution = str(job.get("resolution") or "1K").strip().upper()
+    aspect_ratio = str(job.get("aspect_ratio") or "auto").strip() or "auto"
+    background = str(job.get("background") or "auto").strip().lower()
+    output_format = str(job.get("output_format") or "png").strip().lower()
+    photo_file_ids = [str(x or "").strip() for x in (job.get("photo_file_ids") or []) if str(x or "").strip()]
+    photo_urls = [str(x or "").strip() for x in (job.get("photo_urls") or []) if str(x or "").strip()]
+    charge = _telegram_nb3_charge(job)
+    await asyncio.to_thread(verify_nb3_charge, billing_supabase, charge)
+    status_msg_id = await tg_send_message(chat_id, f"⏳ Nano Banana 3: задача в обработке…\nРазрешение: {resolution}\nФормат: {aspect_ratio}")
+    refs = await _prepare_nano_banana_2_lite_reference_urls(
+        user_id=user_id, photo_urls=photo_urls[:14], photo_file_ids=photo_file_ids[:14], max_refs=14
+    ) if mode == "image_to_image" else []
+    saved_task = {"id": str(job.get("resume_task_id") or "").strip()}
+
+    async def _save_task(task_id: str):
+        saved_task["id"] = str(task_id or "").strip()
+        if on_provider_task_id is not None:
+            result = on_provider_task_id(saved_task["id"])
+            if hasattr(result, "__await__"):
+                await result
+
+    async def _save_usage(task: dict):
+        if on_provider_task_complete is None:
+            return
+        from nano_banana_3_usage import normalize_usage
+        usage = normalize_usage(task, expected_task_id=saved_task["id"], resolution=resolution)
+        result = on_provider_task_complete(usage)
+        if hasattr(result, "__await__"):
+            await result
+
+    out_bytes, ext = await handle_nano_banana_3_kie(
+        prompt,
+        mode=mode,
+        source_image_urls=refs,
+        aspect_ratio=aspect_ratio,
+        resolution=resolution,
+        background=background,
+        output_format=output_format,
+        before_submit=before_provider_submit,
+        on_task_id=_save_task,
+        on_task_complete=_save_usage,
+        resume_task_id=str(job.get("resume_task_id") or ""),
+    )
+    token = await register_dl2k_slot(chat_id, user_id, out_bytes)
+    await tg_send_photo_bytes(
+        chat_id,
+        out_bytes,
+        caption=f"✅ Готово (Nano Banana 3 • {resolution})",
+        reply_markup=_download_keyboard(token, resolution),
+        filename=f"nano_banana_3.{ext or 'png'}",
+        mime_type=_image_mime_type(ext or "png"),
+    )
+    if status_msg_id:
+        try:
+            await tg_edit_message_text(chat_id, status_msg_id, "✅ Nano Banana 3: готово")
+        except Exception:
+            pass
+
+
+async def _process_image26_queue_job(job: Dict[str, Any], **callbacks):
+    if str(job.get("kind") or "") == "telegram_gpt_image_26_run":
+        return await process_telegram_gpt_image_26_job(job, **callbacks)
+    return await process_workspace_image_job(job, **callbacks)
+
+
+async def _settle_image26_queue_failure(job: Dict[str, Any]):
+    if str(job.get("kind") or "") == "telegram_gpt_image_26_run":
+        return await settle_telegram_image26_failure(job)
+    return await settle_image26_failure(job)
+
+
+async def _process_nb3_queue_job(job: Dict[str, Any], **callbacks):
+    if str(job.get("kind") or "") == "telegram_nano_banana_3_run":
+        return await process_telegram_nano_banana_3_job(job, **callbacks)
+    return await process_workspace_image_job(job, **callbacks)
+
+
+async def _settle_nb3_queue_failure(job: Dict[str, Any]):
+    if str(job.get("kind") or "") == "telegram_nano_banana_3_run":
+        return await settle_telegram_nb3_failure(job)
+    return await settle_nb3_failure(job)
+
+
 async def main() -> None:
     if MIDJOURNEY_TG_QUEUE_NAME == WORKSPACE_IMAGE_QUEUE_NAME:
         raise RuntimeError("MIDJOURNEY_TG_QUEUE_NAME must be different from WORKSPACE_IMAGE_QUEUE_NAME")
@@ -1196,11 +1444,11 @@ async def main() -> None:
 
     consumers = [
         nb3_worker(
-            process_workspace_image_job,
-            settle_failure=settle_nb3_failure,
+            _process_nb3_queue_job,
+            settle_failure=_settle_nb3_queue_failure,
             enabled=nb3_worker_enabled(),
         ),
-        image26_worker(process_workspace_image_job, settle_failure=settle_image26_failure),
+        image26_worker(_process_image26_queue_job, settle_failure=_settle_image26_queue_failure),
         _consume_queue(
             queue_name=WORKSPACE_IMAGE_QUEUE_NAME,
             sem=image_sem,

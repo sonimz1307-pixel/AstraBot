@@ -8,6 +8,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./premium-theme.css" />
+  <script src="./theme-preferences.js"></script>
 </head>
 <body class="legal-page">
   <main class="legal-shell">
@@ -19,7 +21,10 @@
           <div class="site-subtitle">Защита персональных данных</div>
         </div>
       </div>
-      <a class="btn ghost" href="./index.html">Назад на главную</a>
+      <div class="legal-topbar__actions">
+        <button class="btn ghost theme-toggle-page" type="button" data-theme-toggle aria-label="Переключить тему">☾</button>
+        <a class="btn ghost" href="./index.html">Назад на главную</a>
+      </div>
     </div>
 
     <article class="legal-card">

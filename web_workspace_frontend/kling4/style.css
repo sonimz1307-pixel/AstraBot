@@ -269,3 +269,122 @@ body.embedded footer { display: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
 }
+
+
+/* Shared NABEX theme control. */
+.theme-toggle {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  margin-left: auto;
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .055);
+  color: var(--text);
+  font-size: 17px;
+  line-height: 1;
+}
+.theme-toggle:hover { border-color: rgba(255, 157, 0, .55); }
+.theme-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+/* Kling 4.0 follows the saved NABEX preference without changing media previews. */
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f7f4ee;
+  --card: #fffefa;
+  --text: #2b2217;
+  --muted: #766b5d;
+  --stroke: rgba(72, 53, 31, .15);
+  --accent: #ef9827;
+  --accent2: #d97706;
+}
+html[data-theme="light"] body {
+  background:
+    radial-gradient(1000px 420px at 25% -10%, rgba(239, 152, 39, .13), transparent 60%),
+    radial-gradient(900px 420px at 110% 0%, rgba(217, 119, 6, .08), transparent 55%),
+    linear-gradient(180deg, #fffefa 0%, var(--bg) 55%, #eee8dd 100%);
+}
+html[data-theme="light"] .theme-toggle,
+html[data-theme="light"] .balance,
+html[data-theme="light"] .badge {
+  background: rgba(255, 255, 255, .78);
+  color: var(--text);
+  border-color: var(--stroke);
+}
+html[data-theme="light"] .card {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .94), rgba(247, 242, 233, .94));
+  box-shadow: 0 10px 28px rgba(62, 43, 20, .07);
+}
+html[data-theme="light"] .tabs button {
+  background: rgba(255, 255, 255, .78);
+  color: var(--text);
+}
+html[data-theme="light"] .tabs .active {
+  background: linear-gradient(180deg, rgba(255, 190, 105, .28), rgba(239, 152, 39, .12));
+  border-color: rgba(190, 119, 33, .42);
+  box-shadow: 0 8px 20px rgba(204, 127, 34, .08);
+}
+html[data-theme="light"] .tabs .active .mode-name,
+html[data-theme="light"] .model-icon,
+html[data-theme="light"] .upload-icon,
+html[data-theme="light"] .drop-action,
+html[data-theme="light"] .frame-marker,
+html[data-theme="light"] .file b,
+html[data-theme="light"] .quote strong,
+html[data-theme="light"] .job-status {
+  color: #8d510e;
+}
+html[data-theme="light"] input:not([type=file]):not([type=checkbox]),
+html[data-theme="light"] select,
+html[data-theme="light"] textarea {
+  color: #2b2217;
+  background: #fffefa;
+  border-color: rgba(72, 53, 31, .18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9);
+}
+html[data-theme="light"] select option { background: #fffefa; color: #2b2217; }
+html[data-theme="light"] textarea::placeholder { color: #918577; }
+html[data-theme="light"] .drop {
+  background: rgba(255, 248, 236, .72);
+  border-color: rgba(190, 119, 33, .30);
+}
+html[data-theme="light"] .file,
+html[data-theme="light"] .check,
+html[data-theme="light"] .named-ref,
+html[data-theme="light"] .job {
+  background: rgba(255, 255, 255, .76);
+  border-color: var(--stroke);
+  color: var(--text);
+}
+html[data-theme="light"] .remove:hover { background: rgba(190, 119, 33, .10); }
+html[data-theme="light"] .named-ref input[type=file]::file-selector-button {
+  background: #fff1dc;
+  border-color: rgba(190, 119, 33, .28);
+  color: #55320e;
+}
+html[data-theme="light"] .primary {
+  background: linear-gradient(100deg, #ffc36d, #f49a2a);
+  color: #2b1b0a;
+  box-shadow: 0 8px 20px rgba(204, 127, 34, .16);
+}
+html[data-theme="light"] .secondary {
+  background: linear-gradient(180deg, #fffefa, #f7f0e5);
+  color: #55320e;
+  border-color: rgba(190, 119, 33, .26);
+}
+html[data-theme="light"] .quote {
+  background: linear-gradient(145deg, rgba(255, 190, 105, .18), rgba(255, 255, 255, .72));
+  border-color: rgba(190, 119, 33, .34);
+}
+html[data-theme="light"] #notice {
+  background: #fff5e6;
+  border-color: rgba(190, 119, 33, .30);
+  color: #55320e;
+}
+html[data-theme="light"] .job a {
+  border-color: rgba(190, 119, 33, .28);
+  background: rgba(255, 255, 255, .65);
+}
+html[data-theme="light"] footer { color: #766b5d; }

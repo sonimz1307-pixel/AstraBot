@@ -17,7 +17,7 @@ class NanoBanana3EnqueueUnknown(RuntimeError):
 
 
 async def enqueue_nb3_job(job, queue_name=None):
-    if (job.get("provider") != "nano_banana_3" or job.get("kind") != "workspace_image_run"
+    if (job.get("provider") != "nano_banana_3" or job.get("kind") not in {"workspace_image_run", "telegram_nano_banana_3_run"}
             or not job.get("generation_id") or job.get("job_id") != job.get("generation_id")):
         raise ValueError("Invalid Nano Banana 3 queue job")
     try:
@@ -120,7 +120,7 @@ async def nb3_worker(processor, *, settle_failure=None, enabled=False):
             job = await dequeue_reliable_job(queue_name=NB3_QUEUE, consumer_name=consumer, stale_after_sec=300)
             if not job:
                 continue
-            if job.get("provider") != "nano_banana_3" or job.get("kind") != "workspace_image_run" or not job.get("generation_id"):
+            if job.get("provider") != "nano_banana_3" or job.get("kind") not in {"workspace_image_run", "telegram_nano_banana_3_run"} or not job.get("generation_id"):
                 # Do not run unrelated or malformed jobs.
                 await ack_reliable_job(queue_name=NB3_QUEUE, job=job)
                 continue

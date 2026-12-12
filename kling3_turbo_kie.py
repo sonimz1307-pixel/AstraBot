@@ -6,7 +6,7 @@ import mimetypes
 import os
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 from uuid import uuid4
 
 import httpx
@@ -46,6 +46,22 @@ KLING3_TURBO_PRICE_TABLE: Dict[str, Dict[int, int]] = {
 
 class Kling3TurboKieError(Exception):
     pass
+
+
+class Kling3TurboSubmissionUnknownError(Kling3TurboKieError):
+    """KIE may have accepted createTask but did not return a confirmed taskId."""
+
+
+class Kling3TurboTaskPendingError(Kling3TurboKieError):
+    """A known task remains recoverable and must be polled, not recreated."""
+
+    def __init__(self, message: str, *, task_id: str):
+        super().__init__(message)
+        self.task_id = str(task_id or "")
+
+
+class Kling3TurboTaskFailedError(Kling3TurboKieError):
+    """KIE explicitly reported a terminal failure for a known task."""
 
 
 def _headers() -> Dict[str, str]:
@@ -295,20 +311,25 @@ async def create_kling3_turbo_task(
         try:
             response = await client.post(f"{KIE_API_BASE}{CREATE_PATH}", headers=headers, json=payload)
         except Exception as exc:
-            raise Kling3TurboKieError(f"KIE request failed: {exc}")
+            raise Kling3TurboSubmissionUnknownError(f"KIE createTask outcome unknown: {exc}") from exc
     if not (200 <= response.status_code < 300):
-        raise Kling3TurboKieError(f"KIE error {response.status_code}: {response.text[:2000]}")
+        error_text = response.text[:2000]
+        if response.status_code >= 500:
+            raise Kling3TurboSubmissionUnknownError(
+                f"KIE createTask returned HTTP {response.status_code}; acceptance is unknown: {error_text}"
+            )
+        raise Kling3TurboKieError(f"KIE error {response.status_code}: {error_text}")
     try:
         data = response.json()
-    except Exception:
-        data = {"raw": response.text}
+    except Exception as exc:
+        raise Kling3TurboSubmissionUnknownError("KIE createTask returned an unreadable success response") from exc
     if isinstance(data, dict):
         code = data.get("code")
         if code not in (None, 0, 200, "0", "200"):
             raise Kling3TurboKieError(f"KIE create failed: {data}")
     task_id = _extract_task_id(data if isinstance(data, dict) else {})
     if not task_id:
-        raise Kling3TurboKieError(f"KIE did not return taskId: {data}")
+        raise Kling3TurboSubmissionUnknownError("KIE createTask response did not contain taskId")
     return data
 
 
@@ -342,34 +363,53 @@ async def run_kling3_turbo_task_and_wait(
     timeout_sec: int = 3600,
     poll_interval_sec: float = 5.0,
     request_id: Optional[str] = None,
+    resume_task_id: str = "",
+    on_task_id: Optional[Callable[[str], Any]] = None,
 ) -> tuple[str, Dict[str, Any], str]:
-    created = await create_kling3_turbo_task(
-        prompt=prompt,
-        duration=duration,
-        resolution=resolution,
-        aspect_ratio=aspect_ratio,
-        mode=mode,
-        image_url=image_url,
-        image_bytes=image_bytes,
-        image_filename=image_filename,
-        request_id=request_id,
-    )
-    task_id = _extract_task_id(created)
+    task_id = str(resume_task_id or "").strip()
     if not task_id:
-        raise Kling3TurboKieError(f"Kling 3.0 Turbo create did not return taskId: {created}")
+        created = await create_kling3_turbo_task(
+            prompt=prompt,
+            duration=duration,
+            resolution=resolution,
+            aspect_ratio=aspect_ratio,
+            mode=mode,
+            image_url=image_url,
+            image_bytes=image_bytes,
+            image_filename=image_filename,
+            request_id=request_id,
+        )
+        task_id = _extract_task_id(created) or ""
+        if not task_id:
+            raise Kling3TurboSubmissionUnknownError("Kling 3.0 Turbo create did not return taskId")
+        if on_task_id is not None:
+            maybe = on_task_id(task_id)
+            if hasattr(maybe, "__await__"):
+                await maybe
 
     started = time.time()
-    last: Dict[str, Any] = created
+    last: Dict[str, Any] = {}
     while True:
-        normalized = normalize_kling3_turbo_task(last)
+        normalized = normalize_kling3_turbo_task(last) if last else {"status": "processing"}
         if normalized.get("status") == "succeeded" and normalized.get("video_url"):
             return task_id, last, str(normalized["video_url"])
         if normalized.get("status") == "failed":
-            raise Kling3TurboKieError(normalized.get("error_message") or f"Kling 3.0 Turbo failed: {normalized.get('provider_status')}")
+            raise Kling3TurboTaskFailedError(
+                normalized.get("error_message") or f"Kling 3.0 Turbo failed: {normalized.get('provider_status')}"
+            )
         if time.time() - started > timeout_sec:
-            raise Kling3TurboKieError(f"Kling 3.0 Turbo timeout after {timeout_sec}s (taskId={task_id})")
+            raise Kling3TurboTaskPendingError(
+                f"Kling 3.0 Turbo task remains pending after {timeout_sec}s (taskId={task_id})",
+                task_id=task_id,
+            )
         await asyncio_sleep(float(poll_interval_sec))
-        last = await get_kling3_turbo_task(task_id)
+        try:
+            last = await get_kling3_turbo_task(task_id)
+        except Exception as exc:
+            raise Kling3TurboTaskPendingError(
+                f"Kling 3.0 Turbo task polling will be retried (taskId={task_id}): {exc}",
+                task_id=task_id,
+            ) from exc
 
 
 async def asyncio_sleep(seconds: float) -> None:

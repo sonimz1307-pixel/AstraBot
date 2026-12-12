@@ -1,7 +1,11 @@
 
-const FIXED_API_BASE = window.location.hostname === 'nabex-gpt-image26-staging-fqw8.onrender.com'
-  ? 'https://nabex-gpt-image26-backend-staging-fqw8.onrender.com'
-  : 'https://nabex.ru';
+const PRODUCTION_API_BASE = 'https://nabex.ru';
+const STAGING_PREVIEW_HOST = window.location.hostname.toLowerCase();
+const STAGING_PREVIEW_MATCH = STAGING_PREVIEW_HOST.match(/^nabex-gpt-image26-staging-([a-z0-9]+)\.onrender\.com$/);
+const GPT_IMAGE26_STAGING_API_BASE = STAGING_PREVIEW_MATCH
+  ? `https://nabex-gpt-image26-backend-staging-${STAGING_PREVIEW_MATCH[1]}.onrender.com`
+  : '';
+const FIXED_API_BASE = GPT_IMAGE26_STAGING_API_BASE || PRODUCTION_API_BASE;
 const DEFAULT_API_BASE = FIXED_API_BASE;
 try { localStorage.removeItem('astrabot:apiBaseUrl'); } catch {}
 const DEFAULT_AUTH_TOKEN = localStorage.getItem('astrabot:authToken') || '';
@@ -19,14 +23,17 @@ const DEFAULT_AUTH_UI_STATE = JSON.parse(localStorage.getItem('astrabot:authUiSt
 const DEFAULT_PARTNER_STATE = JSON.parse(localStorage.getItem('astrabot:partnerState') || '{}');
 const BOOT_QUERY = new URLSearchParams(window.location.search || '');
 // Local UI preview only; no generation or credential forwarding.
-const NB3_PREVIEW = (['localhost', '127.0.0.1', '[::1]', 'nabex-gpt-image26-staging-fqw8.onrender.com'].includes(window.location.hostname)
+const NB3_PREVIEW_HOST = window.location.hostname.toLowerCase();
+const NB3_PREVIEW = ((['localhost', '127.0.0.1', '[::1]'].includes(NB3_PREVIEW_HOST) || !!STAGING_PREVIEW_MATCH)
   && BOOT_QUERY.get('nb3_preview') === '1');
 let nb3LiveAvailable = false;
 const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
+const PARTNER_PAYOUT_REQUEST_KEY = 'astrabot:partnerPayoutIdempotencyKey';
 const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
 const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
 const PENDING_TOPUP_RETURN_KEY = 'astrabot:pendingTopupReturnUrl';
 const PENDING_YOOKASSA_PAYMENT_KEY = 'astrabot:yookassaPendingPaymentId';
+const LEGACY_PENDING_PAYMENT_KEY = 'astrabot:pendingYookassaPaymentId';
 let yookassaReconcileInFlight = false;
 const SITE_BUILDER_BRIEF_SAMPLE_URL = 'https://storage.yandexcloud.net/astrabot-media-andre/brief.txt?response-content-disposition=attachment%3B%20filename%3Dbrief.txt&response-content-type=application%2Foctet-stream';
 
@@ -193,6 +200,7 @@ const runtime = {
   saveStateTimer: null,
   saveStatePending: false,
   pendingTopupInFlight: false,
+  topupCreationInFlight: false,
   mobileUi: {
     navOpen: false,
     sheetOpen: false,
@@ -215,7 +223,7 @@ const runtime = {
 const MOBILE_SPLASH_SESSION_KEY = 'nabex:mobileSplashSeen';
 const MOBILE_WORKSPACE_MEDIA = window.matchMedia ? window.matchMedia('(max-width: 900px)') : null;
 const IS_MOBILE_BOOT = !!MOBILE_WORKSPACE_MEDIA?.matches;
-const DEFAULT_APP_VIEW = IS_MOBILE_BOOT ? 'workspace' : (localStorage.getItem('astrabot:view') || (window.location.hash === '#workspace' ? 'workspace' : 'showcase'));
+const DEFAULT_APP_VIEW = (IS_MOBILE_BOOT || BOOT_QUERY.get('studio') === 'partner') ? 'workspace' : (localStorage.getItem('astrabot:view') || (window.location.hash === '#workspace' ? 'workspace' : 'showcase'));
 
 const FILE_INPUT_MAP = {
   chat_attachments: { key: 'chat.attachments', multiple: true },
@@ -256,12 +264,38 @@ const state = {
     filter: 'all',
     limit: 30,
   },
+  billingCatalog: {
+    packs: [],
+    loading: false,
+    loaded: false,
+    lastError: '',
+  },
+  profileGenerations: {
+    items: { image: [], video: [], music: [], voice: [] },
+    loading: false,
+    loaded: false,
+    lastError: '',
+    updatedAt: '',
+  },
+  profilePreferences: {
+    start_page: 'showcase',
+    density: 'comfortable',
+    language: safeStorageGet('nabex:interfaceLanguage', 'ru') === 'en' ? 'en' : 'ru',
+    theme: safeStorageGet('nabex:interfaceTheme', 'dark') === 'light' ? 'light' : 'dark',
+    notify_generation: true,
+    product_updates: false,
+    loading: false,
+    saving: false,
+    loaded: false,
+    lastError: '',
+  },
   partner: {
     dashboard: DEFAULT_PARTNER_STATE.dashboard || null,
     loading: false,
     loaded: false,
     lastError: '',
     payoutSending: false,
+    payoutRequestKey: '',
   },
   authUi: {
     profileTab: DEFAULT_AUTH_UI_STATE.profileTab || 'login',
@@ -273,12 +307,13 @@ const state = {
   },
   apiOnline: false,
   view: DEFAULT_APP_VIEW,
-  studio: (['workspace', 'billing'].includes(localStorage.getItem('astrabot:studio')) ? 'chat' : (localStorage.getItem('astrabot:studio') || 'chat')),
+  studio: BOOT_QUERY.get('studio') === 'partner' ? 'partner' : (['workspace', 'billing'].includes(localStorage.getItem('astrabot:studio')) ? 'chat' : (localStorage.getItem('astrabot:studio') || 'chat')),
   recentRuns: JSON.parse(localStorage.getItem('astrabot:recentRuns') || '[]'),
   workspaceNotes: localStorage.getItem('astrabot:workspaceNotes') || '',
   bootstrap: {
     chatModels: DEFAULT_CHAT_MODELS,
     liveIntegrations: ['workspace_chat', 'balance', 'kling3', 'tts', 'songwriter', 'prompts'],
+    musicTariffs: {},
   },
   chat: {
     model: DEFAULT_CHAT_MODEL,
@@ -1853,8 +1888,10 @@ function historyStatusLabel(status) {
 function toast(type, title, text) {
   const stack = document.getElementById('toastStack');
   const el = document.createElement('div');
+  const displayTitle = isEnglishInterface() ? (NABEX_EN_TEXT[title] || title) : title;
+  const displayText = isEnglishInterface() ? (NABEX_EN_TEXT[text] || text) : text;
   el.className = `toast ${type}`;
-  el.innerHTML = `<strong>${escapeHtml(title)}</strong><div>${escapeHtml(text)}</div>`;
+  el.innerHTML = `<strong>${escapeHtml(displayTitle)}</strong><div>${escapeHtml(displayText)}</div>`;
   stack.appendChild(el);
   setTimeout(() => { el.style.opacity = '0'; el.style.transform = 'translateY(6px)'; }, 3400);
   setTimeout(() => el.remove(), 3900);
@@ -1939,47 +1976,148 @@ function clearBootAuthParams() {
     url.searchParams.delete('topup');
     const next = `${url.pathname}${url.search}${url.hash}`;
     history.replaceState(null, '', next);
+    BOOT_QUERY.delete('auth');
+    BOOT_QUERY.delete('topup');
   } catch (_) {}
 }
 
 async function startWorkspaceTopup(tokens, options = {}) {
-  const numericTokens = Number(tokens || 0);
-  if (!Number.isFinite(numericTokens) || numericTokens <= 0) throw new Error('Неизвестный пакет пополнения.');
-  if (!requireAuth()) return null;
-  const returnUrl = String(options.returnUrl || readPendingTopupReturnUrl() || window.location.href);
-  const paymentAccount = await window.NabexPayments.choose(() => apiFetch('/api/workspace/payment/methods'));
-  if (paymentAccount === null) {
+  if (runtime.topupCreationInFlight) return null;
+  runtime.topupCreationInFlight = true;
+  try {
+    const numericTokens = Number(tokens || 0);
+    if (!Number.isSafeInteger(numericTokens) || numericTokens <= 0) throw new Error('Неизвестный пакет пополнения.');
+    if (!requireAuth()) return null;
+    const returnUrl = String(options.returnUrl || readPendingTopupReturnUrl() || window.location.href);
+    const paymentAccount = await window.NabexPayments.choose(
+      () => apiFetch('/api/workspace/payment/methods', { cache: 'no-store' })
+    );
+    if (paymentAccount === null) return null;
+    const res = await apiFetch('/api/workspace/topup/create', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tokens: numericTokens,
+        return_url: returnUrl,
+        payment_account: paymentAccount || null,
+      }),
+    });
+    const data = await res.json();
+    if (!data || data.ok !== true || !data.payment_id || !data.confirmation_url) {
+      throw new Error('Платёжный сервис вернул неполные данные. Попробуйте ещё раз.');
+    }
+    if (!safeStorageSet(PENDING_YOOKASSA_PAYMENT_KEY, String(data.payment_id))) {
+      throw new Error('Платёж создан, но не удалось сохранить его номер. Не начинай новую оплату; обнови страницу и проверь статус.');
+    }
     clearPendingTopup();
     clearBootAuthParams();
-    return null;
+    if (options.redirect !== false) window.location.href = data.confirmation_url;
+    return data;
+  } finally {
+    runtime.topupCreationInFlight = false;
   }
-  const res = await apiFetch('/api/workspace/topup/create', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ tokens: numericTokens, return_url: returnUrl, payment_account: paymentAccount || null }),
-  });
-  const data = await res.json();
-  clearPendingTopup();
-  clearBootAuthParams();
-  if (data?.payment_id) safeStorageSet(PENDING_YOOKASSA_PAYMENT_KEY, String(data.payment_id));
-  if (options.redirect !== false && data?.confirmation_url) {
-    window.location.href = data.confirmation_url;
+}
+
+function readPendingPaymentId() {
+  return String(safeStorageGet(PENDING_YOOKASSA_PAYMENT_KEY, '')
+    || safeStorageGet(LEGACY_PENDING_PAYMENT_KEY, '') || '').trim();
+}
+
+function clearPendingPaymentId(paymentId) {
+  for (const key of [PENDING_YOOKASSA_PAYMENT_KEY, LEGACY_PENDING_PAYMENT_KEY]) {
+    if (safeStorageGet(key, '') === paymentId) safeStorageRemove(key);
   }
-  return data;
+}
+
+async function checkPendingYookassaPayment() {
+  if (!requireAuth()) return false;
+  if (yookassaReconcileInFlight) return false;
+  const paymentId = readPendingPaymentId();
+  if (!paymentId) {
+    toast('info', 'Нет ожидающей оплаты', 'Сначала выбери пакет пополнения.');
+    return false;
+  }
+
+  yookassaReconcileInFlight = true;
+  try {
+    const isTbank = paymentId.startsWith('tb-');
+    const route = isTbank ? 'reconcile' : 'status';
+    const statusResponse = await apiFetch(
+      `/api/workspace/payment/${route}/${encodeURIComponent(paymentId)}`,
+      { method: isTbank ? 'POST' : 'GET', cache: 'no-store' }
+    );
+    const status = await statusResponse.json();
+    if (readPendingPaymentId() !== paymentId) return false;
+    if (!status || status.ok !== true) {
+      throw new Error('Не удалось подтвердить статус платежа.');
+    }
+
+    if (status.status === 'applied') {
+      clearPendingPaymentId(paymentId);
+      await Promise.all([
+        loadBalance({ silent: true }),
+        loadBalanceHistory({ silent: true, force: true }),
+      ]);
+      toast('success', 'Оплата уже учтена', `Начисление ${Number(status.tokens || 0)} токенов подтверждено.`);
+      return true;
+    }
+
+    if (status.status === 'succeeded' && status.paid === true) {
+      const reconcileResponse = await apiFetch(
+        `/api/workspace/payment/reconcile/${encodeURIComponent(paymentId)}`,
+        { method: 'POST' }
+      );
+      const reconciled = await reconcileResponse.json();
+      if (readPendingPaymentId() !== paymentId) return false;
+      if (!reconciled || reconciled.ok !== true) {
+        throw new Error('Платёж подтверждён, но начисление пока не удалось завершить.');
+      }
+      if (reconciled.status === 'applied') {
+        clearPendingPaymentId(paymentId);
+        await Promise.all([
+          loadBalance({ silent: true }),
+          loadBalanceHistory({ silent: true, force: true }),
+        ]);
+        toast('success', 'Оплата подтверждена', `Начислено ${Number(reconciled.tokens || status.tokens || 0)} токенов.`);
+        return true;
+      }
+      toast('info', 'Оплата проверена', 'Платёж ещё обрабатывается. Баланс пока не изменён.');
+      return false;
+    }
+
+    if (status.status === 'canceled') clearPendingPaymentId(paymentId);
+    const labels = {
+      pending: 'Платёж ожидает подтверждения.',
+      waiting_for_capture: 'Платёж ожидает завершения обработки.',
+      canceled: 'Платёж отменён. Токены не начислены.',
+      succeeded: 'YooKassa ещё не подтвердила оплату окончательно.',
+    };
+    toast('info', 'Оплата пока не завершена', labels[String(status.status || '').toLowerCase()] || 'Платёж пока не подтверждён. Баланс не изменён.');
+    return false;
+  } catch (error) {
+    toast('error', 'Не удалось проверить оплату', String(error.message || error));
+    return false;
+  } finally {
+    yookassaReconcileInFlight = false;
+  }
 }
 
 async function reconcilePendingYookassaPayment() {
   if (yookassaReconcileInFlight || !state.authToken || !state.me) return false;
-  const paymentId = String(safeStorageGet(PENDING_YOOKASSA_PAYMENT_KEY, '') || '').trim();
+  const paymentId = readPendingPaymentId();
   if (!paymentId) return false;
 
   yookassaReconcileInFlight = true;
   try {
-    const res = await apiFetch(`/api/workspace/payment/status/${encodeURIComponent(paymentId)}`);
+    const isTbank = paymentId.startsWith('tb-');
+    const route = isTbank ? 'reconcile' : 'status';
+    const res = await apiFetch(`/api/workspace/payment/${route}/${encodeURIComponent(paymentId)}`, {
+      method: isTbank ? 'POST' : 'GET', cache: 'no-store',
+    });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data?.ok) return false;
+    if (!res.ok || !data?.ok || readPendingPaymentId() !== paymentId) return false;
     const status = String(data.status || '').toLowerCase();
-    if (status === 'applied' || status === 'canceled') safeStorageRemove(PENDING_YOOKASSA_PAYMENT_KEY);
+    if (status === 'applied' || status === 'canceled') clearPendingPaymentId(paymentId);
     if (status === 'applied') {
       await loadBalance({ silent: true, renderNow: true }).catch(() => {});
       await loadMe().catch(() => {});
@@ -2002,9 +2140,14 @@ async function resumePendingTopup() {
   runtime.pendingTopupInFlight = true;
   try {
     const payment = await startWorkspaceTopup(tokens, { redirect: true });
-    return Boolean(payment);
+    if (!payment) {
+      clearPendingTopup();
+      clearBootAuthParams();
+      return false;
+    }
+    return true;
   } catch (e) {
-    clearPendingTopup();
+    // Keep the selected pack available when checkout fails before redirect.
     clearBootAuthParams();
     toast('error', 'Не удалось создать оплату', String(e.message || e));
     return false;
@@ -2392,8 +2535,7 @@ function imageNeedsBaseImage() {
 
 const NB3_RESOLUTIONS = ['1K','2K','4K','8K'];
 const NB3_ASPECTS = ['auto','1:1','2:3','3:2','1:4','4:1','3:4','4:3','4:5','5:4','1:8','8:1','9:16','16:9','21:9'];
-const nb3PreviewBase = typeof window !== 'undefined' && window.location.hostname === 'nabex-gpt-image26-staging-fqw8.onrender.com'
-  ? 'https://nabex-gpt-image26-backend-staging-fqw8.onrender.com' : '';
+const nb3PreviewBase = GPT_IMAGE26_STAGING_API_BASE;
 let nb3Tariffs = null;
 let nb3ValidationAvailable = false;
 
@@ -3990,13 +4132,36 @@ function renderSwitchxMaskWorkspace() {
   `;
 }
 
+function isEnglishInterface() {
+  return state.profilePreferences?.language === 'en';
+}
+
+function localizedStudioMeta(key) {
+  const meta = STUDIO_META[key] || STUDIO_META.chat;
+  if (!isEnglishInterface()) return meta;
+  const english = {
+    chat: { title: 'ChatGPT Studio', subtitle: 'Your central AI workspace for ideas, scripts and creative workflows.', eyebrow: 'Creative AI Studio' },
+    video: { title: 'Video Studio', subtitle: 'Create videos with Kling, Veo, Grok, Seedance and Sora.', eyebrow: 'Video generation' },
+    image: { title: 'Image Studio', subtitle: 'Image generation, editing, upscaling and visual references.', eyebrow: 'Image generation' },
+    voice: { title: 'Voice Studio', subtitle: 'Text-to-speech, voice selection and audio export.', eyebrow: 'Voice workflow' },
+    music: { title: 'Music Studio', subtitle: 'Create tracks with Suno, Udio and AI songwriting tools.', eyebrow: 'Music studio' },
+    library: { title: 'Prompt Library', subtitle: 'Browse prompts and send them directly to your creative studios.', eyebrow: 'Prompt system' },
+    workspace: { title: 'Workspace', subtitle: 'Projects, references, notes and creative planning.', eyebrow: 'Project hub' },
+    history: { title: 'Site Creator', subtitle: 'Build websites, manage versions and download project files.', eyebrow: 'Website builder' },
+    billing: { title: 'Billing', subtitle: 'Balance, tokens and generation costs.', eyebrow: 'Token economy' },
+    profile: { title: 'Profile', subtitle: 'Account details, linked sign-in methods and preferences.', eyebrow: 'Account and access' },
+    partner: { title: 'Partner program', subtitle: 'Referral links, statistics, rewards and payouts.', eyebrow: 'Referral program' },
+  };
+  return { ...meta, ...(english[key] || {}) };
+}
+
 function renderNav() {
   const nav = document.getElementById('studioNav');
   const order = ['chat', 'video', 'image', 'voice', 'music', 'library', 'history', 'profile', 'partner'];
   nav.innerHTML = order.map((key) => {
-    const meta = STUDIO_META[key];
+    const meta = localizedStudioMeta(key);
     return `
-      <button class="nav-item ${state.studio === key ? 'active' : ''}" data-action="switch-studio" data-studio="${key}">
+      <button class="nav-item ${state.studio === key ? 'active' : ''}" data-action="switch-studio" data-studio="${key}" aria-current="${state.studio === key ? 'page' : 'false'}" aria-label="${escapeHtml(meta.title)}" title="${escapeHtml(meta.title)}">
         <span class="nav-icon">${renderStudioIcon(meta.icon)}</span>
         <span>
           <span class="nav-title">${escapeHtml(meta.title)}</span>
@@ -4063,18 +4228,18 @@ function mobileStudioShortTitle() {
   if (state.studio === 'voice') return 'Voice Studio';
   if (state.studio === 'history') return 'Site Creator';
   if (state.studio === 'library') return 'Prompt Library';
-  if (state.studio === 'profile') return 'Профиль';
-  if (state.studio === 'partner') return 'Партнёрка';
+  if (state.studio === 'profile') return isEnglishInterface() ? 'Profile' : 'Профиль';
+  if (state.studio === 'partner') return isEnglishInterface() ? 'Partners' : 'Партнёрка';
   return meta.title;
 }
 
 function mobileStudioSubtitle() {
   const current = currentMeta();
-  if (state.studio === 'chat') return state.chat.mode === 'prompt_builder' ? 'Prompt Builder' : 'Новый чат';
+  if (state.studio === 'chat') return state.chat.mode === 'prompt_builder' ? 'Prompt Builder' : (isEnglishInterface() ? 'New chat' : 'Новый чат');
   if (state.studio === 'video' || state.studio === 'image') return [current.mode, state.balance != null ? `${state.balance} ток.` : ''].filter(Boolean).join(' · ');
-  if (state.studio === 'music') return state.music.activeTab === 'results' ? 'История и результаты' : (current.mode || 'Генерация музыки');
-  if (state.studio === 'voice') return state.voice.isGenerating ? 'Генерация озвучки' : 'Текст в голос';
-  if (state.studio === 'profile') return state.me ? formatUserName(state.me) : 'Вход и баланс';
+  if (state.studio === 'music') return state.music.activeTab === 'results' ? (isEnglishInterface() ? 'History and results' : 'История и результаты') : (current.mode || (isEnglishInterface() ? 'Music generation' : 'Генерация музыки'));
+  if (state.studio === 'voice') return state.voice.isGenerating ? (isEnglishInterface() ? 'Generating voice' : 'Генерация озвучки') : (isEnglishInterface() ? 'Text to speech' : 'Текст в голос');
+  if (state.studio === 'profile') return state.me ? formatUserName(state.me) : (isEnglishInterface() ? 'Sign-in and balance' : 'Вход и баланс');
   return current.mode || 'Workspace';
 }
 
@@ -4206,18 +4371,18 @@ function scrollWorkspaceToResult() {
 
 
 function mobileTopBalanceLabel() {
-  if (state.authToken && state.me) return state.balance == null ? 'Баланс' : `${state.balance} ток.`;
-  return 'Войти';
+  if (state.authToken && state.me) return state.balance == null ? (isEnglishInterface() ? 'Balance' : 'Баланс') : `${state.balance} tokens`;
+  return isEnglishInterface() ? 'Sign in' : 'Войти';
 }
 
 function mobilePrimaryRunMeta() {
   if (state.studio === 'chat') {
-    return { label: 'Отправить', icon: '➤', disabled: false, runnable: true };
+    return { label: isEnglishInterface() ? 'Send' : 'Отправить', icon: '➤', disabled: false, runnable: true };
   }
   if (state.studio === 'video') {
     const locked = isVideoRunLocked();
     const cost = getVideoRunCost();
-    const label = locked ? 'Идёт…' : (cost.known ? `${cost.tokens} ток.` : 'Запуск');
+    const label = locked ? (isEnglishInterface() ? 'Running…' : 'Идёт…') : (cost.known ? `${cost.tokens} tokens` : (isEnglishInterface() ? 'Generate' : 'Запуск'));
     return { label, icon: locked ? '⏳' : '✦', disabled: locked, runnable: true };
   }
   if (state.studio === 'image') {
@@ -4228,23 +4393,23 @@ function mobilePrimaryRunMeta() {
         disabled: !nb3LiveAvailable || !!state.image.isGenerating, runnable: nb3LiveAvailable };
     }
     const cost = imageRunCost();
-    const label = state.image.isGenerating ? 'Идёт…' : (cost > 0 ? `${cost} ток.` : 'Запуск');
+    const label = state.image.isGenerating ? (isEnglishInterface() ? 'Running…' : 'Идёт…') : (cost > 0 ? `${cost} tokens` : (isEnglishInterface() ? 'Generate' : 'Запуск'));
     return { label, icon: state.image.isGenerating ? '⏳' : '✦', disabled: !!state.image.isGenerating, runnable: true };
   }
   if (state.studio === 'voice') {
-    return { label: state.voice.isGenerating ? 'Идёт…' : 'Запуск', icon: state.voice.isGenerating ? '⏳' : '✦', disabled: !!state.voice.isGenerating, runnable: true };
+    return { label: state.voice.isGenerating ? (isEnglishInterface() ? 'Running…' : 'Идёт…') : (isEnglishInterface() ? 'Generate' : 'Запуск'), icon: state.voice.isGenerating ? '⏳' : '✦', disabled: !!state.voice.isGenerating, runnable: true };
   }
   if (state.studio === 'music') {
     const cfg = musicInspectorRunConfig();
     const label = state.music.ai === 'suno'
-      ? (cfg.loading ? 'Идёт…' : '2 ток.')
-      : (cfg.loading ? 'Идёт…' : '0 ток.');
+      ? (cfg.loading ? (isEnglishInterface() ? 'Running…' : 'Идёт…') : (isEnglishInterface() ? '2 tokens' : '2 ток.'))
+      : (cfg.loading ? (isEnglishInterface() ? 'Running…' : 'Идёт…') : (isEnglishInterface() ? '0 tokens' : '0 ток.'));
     return { label, icon: cfg.loading ? '⏳' : '✦', disabled: !!cfg.disabled, runnable: true };
   }
   if (state.studio === 'profile') {
-    return { label: state.authToken && state.me ? 'Профиль' : 'Войти', icon: '👤', disabled: false, runnable: false };
+    return { label: state.authToken && state.me ? (isEnglishInterface() ? 'Profile' : 'Профиль') : (isEnglishInterface() ? 'Sign in' : 'Войти'), icon: '👤', disabled: false, runnable: false };
   }
-  return { label: 'Запуск', icon: '✦', disabled: true, runnable: false };
+  return { label: isEnglishInterface() ? 'Generate' : 'Запуск', icon: '✦', disabled: true, runnable: false };
 }
 
 function runMobilePrimaryAction() {
@@ -4271,25 +4436,25 @@ function runMobilePrimaryAction() {
 }
 
 function mobileSettingsHint() {
+  const english = isEnglishInterface();
   if (state.studio === 'image' && state.image.provider === 'nano_banana_3') {
-    return NB3_PREVIEW
-      ? 'Нажмите «Тест» внизу экрана. Токены не списываются.'
-      : 'Проверьте параметры и тариф перед запуском Nano Banana 3.';
+    if (NB3_PREVIEW) return english ? 'Tap “Test” at the bottom. No tokens are charged.' : 'Нажмите «Тест» внизу экрана. Токены не списываются.';
+    return english ? 'Check Nano Banana 3 settings and tariff before generating.' : 'Проверьте параметры и тариф перед запуском Nano Banana 3.';
   }
-  return 'Настройки применяются сразу. Генерация запускается нижней кнопкой «Создать».';
+  return english ? 'Settings apply immediately. Start generation with the Create button below.' : 'Настройки применяются сразу. Генерация запускается нижней кнопкой «Создать».';
 }
 
 function saveMobileSettingsAndClose() {
   saveState();
   runtime.mobileUi.sheetOpen = false;
   renderMobileChrome();
-  toast('success', 'Настройки сохранены', mobileSettingsHint());
+  toast('success', isEnglishInterface() ? 'Preferences saved' : 'Настройки сохранены', mobileSettingsHint());
 }
 
 function renderMobileSettingsSaveCard() {
   return `
     <div class="inspector-card mobile-settings-save-card">
-      <button class="btn primary full" type="button" data-action="mobile-save-settings">Сохранить настройки</button>
+      <button class="btn primary full" type="button" data-action="mobile-save-settings">${isEnglishInterface() ? 'Save preferences' : 'Сохранить настройки'}</button>
       <div class="help-text" style="margin-top:10px;">${mobileSettingsHint()}</div>
     </div>
   `;
@@ -4319,14 +4484,14 @@ function renderMobileChrome() {
   const menu = document.getElementById('mobileStudioMenu');
   if (menu) {
     const groups = [
-      ['chat', 'GPT / чат'],
-      ['image', 'Дизайн / фото'],
-      ['video', 'Видео'],
-      ['voice', 'Озвучка'],
-      ['music', 'Аудио / музыка'],
-      ['library', 'Промты'],
-      ['history', 'Сайты'],
-      ['partner', 'Партнёрка'],
+      ['chat', isEnglishInterface() ? 'GPT / Chat' : 'GPT / чат'],
+      ['image', isEnglishInterface() ? 'Image' : 'Дизайн / фото'],
+      ['video', isEnglishInterface() ? 'Video' : 'Видео'],
+      ['voice', isEnglishInterface() ? 'Voice' : 'Озвучка'],
+      ['music', isEnglishInterface() ? 'Audio / Music' : 'Аудио / музыка'],
+      ['library', isEnglishInterface() ? 'Prompts' : 'Промты'],
+      ['history', isEnglishInterface() ? 'Websites' : 'Сайты'],
+      ['partner', isEnglishInterface() ? 'Partners' : 'Партнёрка'],
     ];
     menu.innerHTML = groups.map(([key, label]) => {
       const meta = STUDIO_META[key] || STUDIO_META.chat;
@@ -4342,10 +4507,10 @@ function renderMobileChrome() {
   const sheetTitle = document.querySelector('.inspector-head h2');
   const sheetEyebrow = document.querySelector('.inspector-head .eyebrow');
   if (runtime.mobileUi.sheetKind === 'history') {
-    if (sheetTitle && window.matchMedia('(max-width: 900px)').matches) sheetTitle.textContent = 'История';
-    if (sheetEyebrow && window.matchMedia('(max-width: 900px)').matches) sheetEyebrow.textContent = 'Results';
+    if (sheetTitle && window.matchMedia('(max-width: 900px)').matches) sheetTitle.textContent = isEnglishInterface() ? 'History' : 'История';
+    if (sheetEyebrow && window.matchMedia('(max-width: 900px)').matches) sheetEyebrow.textContent = isEnglishInterface() ? 'Results' : 'Results';
   } else if (window.matchMedia('(max-width: 900px)').matches && state.studio !== 'video' && state.studio !== 'image') {
-    if (sheetTitle) sheetTitle.textContent = 'Настройки';
+    if (sheetTitle) sheetTitle.textContent = isEnglishInterface() ? 'Settings' : 'Настройки';
     if (sheetEyebrow) sheetEyebrow.textContent = 'Inspector';
   }
 
@@ -4373,14 +4538,14 @@ function renderMobileChrome() {
     closeBtn.className = 'mobile-sheet-close';
     closeBtn.type = 'button';
     closeBtn.dataset.action = 'mobile-close-sheet';
-    closeBtn.setAttribute('aria-label', 'Закрыть панель');
+    closeBtn.setAttribute('aria-label', isEnglishInterface() ? 'Close panel' : 'Закрыть панель');
     closeBtn.textContent = '×';
     inspectorHead.appendChild(closeBtn);
   }
 }
 
 function renderHeader() {
-  const meta = STUDIO_META[state.studio];
+  const meta = localizedStudioMeta(state.studio);
   const shell = document.querySelector('.shell');
   const inspector = document.querySelector('.inspector');
   const workspaceTopline = document.querySelector('.workspace-topline');
@@ -4413,7 +4578,7 @@ function renderHeader() {
   if (resetStudioBtn) resetStudioBtn.style.display = ['video', 'image', 'voice', 'library', 'history', 'profile', 'partner'].includes(state.studio) ? 'none' : '';
 
   if (inspectorTitle) {
-    inspectorTitle.textContent = state.studio === 'video' && state.video.panel === 'library' ? 'Библиотека видео' : 'Параметры';
+    inspectorTitle.textContent = state.studio === 'video' && state.video.panel === 'library' ? (isEnglishInterface() ? 'Video library' : 'Библиотека видео') : (isEnglishInterface() ? 'Settings' : 'Параметры');
   }
   if (inspectorEyebrow) {
     inspectorEyebrow.textContent = state.studio === 'video' && state.video.panel === 'library' ? 'Library' : 'Inspector';
@@ -4445,11 +4610,11 @@ function renderHeader() {
     if (state.authToken && state.me) {
       portalLoginBtn.dataset.action = 'switch-studio';
       portalLoginBtn.dataset.studio = 'profile';
-      portalLoginBtn.textContent = 'Профиль';
+      portalLoginBtn.textContent = isEnglishInterface() ? 'Profile' : 'Профиль';
     } else {
       portalLoginBtn.dataset.action = 'open-auth-modal';
       delete portalLoginBtn.dataset.studio;
-      portalLoginBtn.textContent = 'Войти';
+      portalLoginBtn.textContent = isEnglishInterface() ? 'Sign in' : 'Войти';
     }
   }
   renderAuthCard();
@@ -4587,6 +4752,8 @@ async function logoutWorkspace() {
   state.partner.dashboard = null;
   state.partner.loaded = false;
   state.partner.lastError = '';
+  state.partner.payoutRequestKey = '';
+  try { localStorage.removeItem(PARTNER_PAYOUT_REQUEST_KEY); } catch {}
   state.authUi.modalOpen = false;
   state.authUi.modalTab = 'login';
   state.authUi.registerPendingEmail = '';
@@ -4942,6 +5109,12 @@ function renderWorkspace() {
   }
   sanitizeLegacySidebarBalanceCard();
   sanitizeLegacySiteCreatorLayout();
+  if (state.studio === 'billing' && !state.billingCatalog.loaded && !state.billingCatalog.loading) {
+    loadBillingCatalog({ renderNow: true }).catch(() => {});
+  }
+  if (state.studio === 'billing' && state.authToken && state.me && !state.balanceHistory.loaded && !state.balanceHistory.loading && !state.balanceHistory.lastError) {
+    loadBalanceHistory({ silent: true, renderNow: true }).catch(() => {});
+  }
   attachImageCompareInteractions();
   initShowcaseMedia();
   initSwitchxMaskEditor().catch(() => {});
@@ -5795,7 +5968,7 @@ function renderVoiceWorkspace() {
             </div>
           </div>
 
-          <textarea id="voice_text" class="voice-textarea" placeholder="Вставь текст для озвучки. Например: приветствие, дикторский текст для рекламы, voice-over для видео, CTA, сценарий ролика...">${escapeHtml(state.voice.text || '')}</textarea>
+          <textarea id="voice_text" class="voice-textarea" aria-label="Текст для озвучки" placeholder="Вставь текст для озвучки. Например: приветствие, дикторский текст для рекламы, voice-over для видео, CTA, сценарий ролика...">${escapeHtml(state.voice.text || '')}</textarea>
 
           <div class="voice-toolbar">
             <div class="help-text">Выбранный голос: <strong>${escapeHtml(voiceName)}</strong> · ${escapeHtml(voiceModelLabel(state.voice.modelId))}</div>
@@ -5951,7 +6124,7 @@ function renderVoiceInspector() {
         <h4 style="margin:0;">История озвучек</h4>
         <div class="actions compact-gap" style="margin-top:0; flex-wrap:wrap; justify-content:flex-end;">
           <span class="badge muted">${historyItems.length}</span>
-          <button class="btn ghost small" data-action="refresh-voice-history">Обновить</button>
+          <button class="btn ghost small" data-action="refresh-voice-history">${isEnglishInterface() ? 'Refresh' : 'Обновить'}</button>
         </div>
       </div>
       ${state.voiceHistory.loading ? `<div class="help-text">Загружаю историю...</div>` : historyItems.length ? `
@@ -6044,7 +6217,7 @@ function ensureMusicCompatibility(options = {}) {
     if (state.music.lastEditorTab === 'songwriter') state.music.lastEditorTab = 'idea';
   } else {
     state.music.backend = 'sunoapi';
-    if (!['V4_5', 'V5'].includes(state.music.model)) state.music.model = 'V4_5';
+    if (!['V4_5', 'V5', 'V6', 'V6_WILD', 'V6_MINI'].includes(state.music.model)) state.music.model = 'V4_5';
   }
 
   if (!['idea', 'lyrics', 'songwriter', 'tools', 'results'].includes(state.music.activeTab)) state.music.activeTab = 'idea';
@@ -6429,6 +6602,12 @@ function renderMusicTrackCards(tracks = [], options = {}) {
 }
 
 
+function isSunoV6IdeaMode() {
+  return state.music.ai === 'suno'
+    && state.music.mode === 'idea'
+    && ['V6', 'V6_MINI', 'V6_WILD'].includes(state.music.model);
+}
+
 function renderMusicPrimarySettingsPanel({ isSuno, compact = false } = {}) {
   return `
     <div class="inspector-card music-inspector-card music-primary-settings ${compact ? 'music-primary-settings--inspector' : ''}">
@@ -6441,12 +6620,12 @@ function renderMusicPrimarySettingsPanel({ isSuno, compact = false } = {}) {
       </div>
 
       <div class="music-form-grid ${compact ? 'music-form-grid--inspector' : 'music-form-grid--compact'} music-form-grid--main-fields">
-        <label>Название трека
+        <label>${isSunoV6IdeaMode() ? 'Название в библиотеке' : 'Название трека'}
           <input id="music_title" value="${escapeHtml(state.music.title)}" placeholder="Например: Музыка будущего">
         </label>
         <label>Язык
           <select id="music_language">
-            <option value="ru" ${state.music.language === 'ru' ? 'selected' : ''}>Русский</option>
+            <option value="ru" ${state.music.language === 'ru' ? 'selected' : ''}>${isEnglishInterface() ? 'Russian' : 'Русский'}</option>
             <option value="en" ${state.music.language === 'en' ? 'selected' : ''}>English</option>
             <option value="auto" ${state.music.language === 'auto' ? 'selected' : ''}>Авто</option>
           </select>
@@ -6476,6 +6655,7 @@ function renderMusicAdvancedSettingsPanel({ advancedSummary = '', centered = fal
   const gridClass = centered
     ? 'music-form-grid music-form-grid--advanced'
     : 'music-form-grid music-form-grid--advanced music-inspector-advanced-grid';
+  const customControlsDisabled = isSunoV6IdeaMode();
 
   return `
     <div class="${wrapperClass} ${state.music.showAdvancedPanel ? 'open' : ''}">
@@ -6491,12 +6671,15 @@ function renderMusicAdvancedSettingsPanel({ advancedSummary = '', centered = fal
         <div class="${gridClass}">
           <label>Модель Suno
             <select id="music_model">
+              <option value="V6" ${state.music.model === 'V6' ? 'selected' : ''}>V6</option>
+              <option value="V6_MINI" ${state.music.model === 'V6_MINI' ? 'selected' : ''}>V6_MINI</option>
+              <option value="V6_WILD" ${state.music.model === 'V6_WILD' ? 'selected' : ''}>V6_WILD</option>
               <option value="V4_5" ${state.music.model === 'V4_5' ? 'selected' : ''}>V4_5</option>
               <option value="V5" ${state.music.model === 'V5' ? 'selected' : ''}>V5</option>
             </select>
           </label>
           <label>Тип вокала
-            <select id="music_vocalGender" ${state.music.instrumental ? 'disabled' : ''}>
+            <select id="music_vocalGender" ${state.music.instrumental || customControlsDisabled ? 'disabled' : ''}>
               <option value="" ${!state.music.vocalGender ? 'selected' : ''}>Авто</option>
               <option value="f" ${state.music.vocalGender === 'f' ? 'selected' : ''}>Женский</option>
               <option value="m" ${state.music.vocalGender === 'm' ? 'selected' : ''}>Мужской</option>
@@ -6510,7 +6693,7 @@ function renderMusicAdvancedSettingsPanel({ advancedSummary = '', centered = fal
             </div>
           </div>
           <label class="music-span-2">Что исключить из звучания
-            <input id="music_negativeTags" value="${escapeHtml(state.music.negativeTags)}" placeholder="aggressive drums, heavy metal, lo-fi noise">
+            <input id="music_negativeTags" ${customControlsDisabled ? 'disabled' : ''} value="${escapeHtml(state.music.negativeTags)}" placeholder="aggressive drums, heavy metal, lo-fi noise">
           </label>
         </div>
 
@@ -6527,17 +6710,18 @@ function renderMusicAdvancedSettingsPanel({ advancedSummary = '', centered = fal
         <div class="music-slider-grid">
           <label class="music-slider-row">
             <div class="music-slider-top"><span>Сила стиля</span><strong id="music_styleWeight_value">${Number(state.music.styleWeight ?? 0.65).toFixed(2)}</strong></div>
-            <input id="music_styleWeight" type="range" min="0" max="1" step="0.01" value="${Number(state.music.styleWeight ?? 0.65)}">
+            <input id="music_styleWeight" type="range" ${customControlsDisabled ? 'disabled' : ''} min="0" max="1" step="0.01" value="${Number(state.music.styleWeight ?? 0.65)}">
           </label>
           <label class="music-slider-row">
             <div class="music-slider-top"><span>Креативность</span><strong id="music_weirdnessConstraint_value">${Number(state.music.weirdnessConstraint ?? 0.65).toFixed(2)}</strong></div>
-            <input id="music_weirdnessConstraint" type="range" min="0" max="1" step="0.01" value="${Number(state.music.weirdnessConstraint ?? 0.65)}">
+            <input id="music_weirdnessConstraint" type="range" ${customControlsDisabled ? 'disabled' : ''} min="0" max="1" step="0.01" value="${Number(state.music.weirdnessConstraint ?? 0.65)}">
           </label>
           <label class="music-slider-row">
             <div class="music-slider-top"><span>Влияние аудио</span><strong id="music_audioWeight_value">${Number(state.music.audioWeight ?? 0.65).toFixed(2)}</strong></div>
-            <input id="music_audioWeight" type="range" min="0" max="1" step="0.01" value="${Number(state.music.audioWeight ?? 0.65)}">
+            <input id="music_audioWeight" type="range" ${customControlsDisabled ? 'disabled' : ''} min="0" max="1" step="0.01" value="${Number(state.music.audioWeight ?? 0.65)}">
           </label>
         </div>
+        ${customControlsDisabled ? '<div class="help-text">Настройки вокала, исключений и ползунки доступны в режиме «Текст».</div>' : ''}
       ` : ''}
     </div>
   `;
@@ -6586,6 +6770,7 @@ function renderMusicWorkspace() {
       : 'Создание песни';
   const vocalLabel = state.music.instrumental
     ? 'Инструментал'
+    : isSunoV6IdeaMode() ? 'Вокал'
     : state.music.vocalGender === 'f'
       ? 'Женский вокал'
       : state.music.vocalGender === 'm'
@@ -6628,7 +6813,7 @@ function renderMusicWorkspace() {
                     <button class="btn ghost small" data-action="music-fill-template">Шаблон</button>
                   </div>
                 </div>
-                <textarea id="music_ideaText" rows="15" placeholder="Например: современный вдохновляющий трек для рекламы школы танцев, яркий коммерческий припев, уверенный рост энергии, премиальный urban vibe, чистый современный вокал">${escapeHtml(state.music.ideaText)}</textarea>
+                <textarea id="music_ideaText" aria-label="Описание музыкального трека" rows="15" placeholder="Например: современный вдохновляющий трек для рекламы школы танцев, яркий коммерческий припев, уверенный рост энергии, премиальный urban vibe, чистый современный вокал">${escapeHtml(state.music.ideaText)}</textarea>
               </div>
             ` : ''}
 
@@ -6644,7 +6829,7 @@ function renderMusicWorkspace() {
                   <button class="btn ghost small active" data-action="music-open-editor">Редактор</button>
                   <button class="btn ghost small" data-action="music-open-songwriter">Генератор текста</button>
                 </div>
-                <textarea id="music_lyricsText" rows="18" placeholder="[Verse]
+                <textarea id="music_lyricsText" aria-label="Текст песни" rows="18" placeholder="[Verse]
 ...
 
 [Chorus]
@@ -6671,7 +6856,7 @@ function renderMusicWorkspace() {
                 </div>
                 <div class="music-chat-thread">${songThread}</div>
                 <div class="music-chat-composer">
-                  <textarea id="music_songwriterInput" rows="3" placeholder="Напиши задачу, например: сделай цепкий русский припев для рекламы школы танцев, 2 куплета и припев">${escapeHtml(state.music.songwriter.input || '')}</textarea>
+                  <textarea id="music_songwriterInput" aria-label="Задание для генератора текста песни" rows="3" placeholder="Напиши задачу, например: сделай цепкий русский припев для рекламы школы танцев, 2 куплета и припев">${escapeHtml(state.music.songwriter.input || '')}</textarea>
                   <div class="actions compact-gap" style="flex-wrap:wrap;">
                     <button class="btn primary ${state.music.songwriter.loading ? 'loading' : ''}" data-action="songwriter-send" ${state.music.songwriter.loading ? 'disabled' : ''}>${state.music.songwriter.loading ? 'Генерация...' : 'Сгенерировать текст'}</button>
                   </div>
@@ -6770,6 +6955,11 @@ function renderMusicWorkspace() {
 function renderMusicInspector() {
   ensureMusicCompatibility({ preserveLyricsTab: true });
   const isSuno = state.music.ai === 'suno';
+  const runConfig = musicInspectorRunConfig();
+  const price = readMusicTariff(state.music.ai);
+  const priceText = runConfig.action === 'run-music' && price !== null
+    ? (isEnglishInterface() ? `Per run: ${price} tokens` : `За запуск: ${price} ток.`)
+    : '';
   const vocalLabel = state.music.instrumental
     ? 'Инструментал'
     : state.music.vocalGender === 'f'
@@ -6889,7 +7079,8 @@ function renderMusicInspector() {
       <div class="inspector-card music-inspector-card music-inspector-run studio-run-card">
         ${state.music.errorText ? `<div class="music-warning">${escapeHtml(state.music.errorText)}</div>` : ''}
         ${isSuno && state.music.activeTab === 'tools' ? `<div class="help-text" style="margin-bottom:10px;">Сейчас активен режим инструментов Suno. Нижняя кнопка запускает выбранное действие для готового аудио.</div>` : ''}
-        <button class="btn primary music-run-btn ${musicInspectorRunConfig().loading ? 'loading' : ''}" data-action="${escapeHtml(musicInspectorRunConfig().action)}" ${musicInspectorRunConfig().disabled ? 'disabled' : ''}>${escapeHtml(musicInspectorRunConfig().label)}</button>
+        ${priceText ? `<div class="help-text" id="musicRunPrice">${escapeHtml(priceText)}</div>` : ''}
+        <button class="btn primary music-run-btn ${runConfig.loading ? 'loading' : ''}" data-action="${escapeHtml(runConfig.action)}" ${runConfig.disabled ? 'disabled' : ''}>${escapeHtml(runConfig.label)}</button>
       </div>
       ${renderMobileSettingsSaveCard()}
     </div>
@@ -7648,34 +7839,67 @@ function renderHistoryInspector() {
 }
 
 function renderBillingWorkspace() {
-  const runs = state.recentRuns.length;
-  const liveCount = state.bootstrap.liveIntegrations.length;
-  return `
-    <div class="workspace-grid">
-      <div class="workspace-main scroll">
-        <div class="metrics">
-          <div class="metric"><strong>${state.balance == null ? '—' : state.balance}</strong><span>текущий баланс</span></div>
-          <div class="metric"><strong>${runs}</strong><span>локальных запусков</span></div>
-          <div class="metric"><strong>${liveCount}</strong><span>live интеграций</span></div>
-        </div>
-        <div class="upload-grid two" style="margin-top:16px;">
-          <div class="billing-card">
-            <h4>Как сейчас устроено</h4>
-            <small>Wallet уже читается через серверную сессию пользователя. Дальше сюда можно перенести пакеты, YooKassa / Stars, историю hold/refund и детализацию затрат по моделям.</small>
-          </div>
-          <div class="billing-card">
-            <h4>Подготовленная архитектура</h4>
-            <small>UI уже имеет отдельный billing-раздел. Когда будут web-роуты для платежей и истории транзакций, сюда просто подставится серверный data layer.</small>
-          </div>
-        </div>
-      </div>
-      <div class="workspace-side scroll">
-        <div class="result-card">
-          <h4>Рекомендация</h4>
-          <small>Держи пополнение и биллинг как отдельный поток, но не разрывай его с генерациями: стоимость всегда должна считаться и показываться в правом inspector перед запуском.</small>
-        </div>
-      </div>
+  const packs = Array.isArray(state.billingCatalog.packs) ? state.billingCatalog.packs : [];
+  const english = isEnglishInterface();
+  const packCards = packs.map((pack) => `
+    <div class="billing-card">
+      <h4>${escapeHtml(String(pack.badge || ''))} ${escapeHtml(String(pack.tokens || 0))} ${english ? 'tokens' : 'токенов'}</h4>
+      <strong>${escapeHtml(String(pack.rub || 0))} ₽</strong>
+      <small>${escapeHtml(String(pack.stars || 0))} Telegram Stars</small>
+      <button class="btn primary full" type="button" data-action="start-topup" data-tokens="${escapeHtml(String(pack.tokens || 0))}" ${state.billingCatalog.loading ? 'disabled' : ''}>${english ? 'Top up' : 'Пополнить'}</button>
     </div>
+  `).join('');
+  const pendingPaymentId = readPendingPaymentId();
+  const pendingPaymentBlock = pendingPaymentId ? `
+    <div class="profile-card pending-payment-card" style="margin-top:16px;">
+      <div class="section-title">${english ? 'Payment confirmation' : 'Подтверждение оплаты'}</div>
+      <p class="muted">${english ? 'If you have returned from the payment page, check the provider status and token credit. The balance changes only after verified confirmation.' : 'Если ты уже вернулся со страницы оплаты, проверь статус платежа и начисление токенов. Баланс изменится после подтверждения платёжной системы.'}</p>
+      <button class="btn primary" type="button" data-action="check-pending-payment">${english ? 'Check payment and credit' : 'Проверить оплату и начисление'}</button>
+    </div>
+  ` : '';
+  const catalogBlock = `
+    <div class="profile-card" style="margin-top:16px;">
+      <div class="section-title">Пакеты пополнения</div>
+      <div class="upload-grid two" style="margin-top:12px;">
+        ${state.billingCatalog.loading && !packs.length ? '<div class="empty-state">Загружаю пакеты…</div>' : ''}
+        ${packCards || (!state.billingCatalog.loading ? '<div class="empty-state">Пакеты временно недоступны.</div>' : '')}
+      </div>
+      ${state.billingCatalog.lastError ? `<div class="help-text" role="alert">${escapeHtml(state.billingCatalog.lastError)}</div>` : ''}
+      <div class="help-text" style="margin-top:10px;">Цены загружены из серверной конфигурации. После выбора пакета откроется выбор доступного способа оплаты и защищённая страница YooKassa. Для оплаты картой или СБП укажи email в профиле.</div>
+    </div>`;
+  const allItems = Array.isArray(state.balanceHistory.items) ? state.balanceHistory.items : [];
+  const items = balanceHistoryFilteredItems();
+  const incomeCount = allItems.filter((item) => Number(item?.delta_tokens || 0) > 0).length;
+  const expenseCount = allItems.filter((item) => Number(item?.delta_tokens || 0) < 0).length;
+  const refundCount = allItems.filter((item) => /refund|rollback/i.test(String(item?.reason || ''))).length;
+  const historyRows = items.length ? items.map((item) => {
+    const delta = Number(item?.delta_tokens || 0);
+    const date = item?.created_at ? formatDate(item.created_at) : '—';
+    return `<div class="table-row billing-history-row"><span class="muted">${escapeHtml(date)}</span><span>${escapeHtml(balanceHistoryReasonLabel(item))}</span><strong class="${delta > 0 ? 'text-success' : delta < 0 ? 'text-danger' : ''}">${delta > 0 ? '+' : ''}${escapeHtml(String(delta))} ток.</strong></div>`;
+  }).join('') : `<div class="empty-state">${state.balanceHistory.loading ? 'Загружаю историю операций…' : 'Операций пока нет.'}</div>`;
+  const filterButton = (filter, label) => `<button class="btn ${state.balanceHistory.filter === filter ? 'primary' : 'ghost'} small" data-action="balance-history-filter" data-filter="${filter}">${label}</button>`;
+  const errorBlock = state.balanceHistory.lastError ? `<div class="help-text" role="alert">${escapeHtml(state.balanceHistory.lastError)}</div>` : '';
+  return `
+    <div class="workspace-grid single"><div class="workspace-main scroll">
+      <div class="metrics">
+        <div class="metric"><strong>${state.balance == null ? '—' : escapeHtml(String(state.balance))}</strong><span>текущий баланс</span></div>
+        <div class="metric"><strong>${incomeCount}</strong><span>зачисления</span></div>
+        <div class="metric"><strong>${expenseCount}</strong><span>списания</span></div>
+        <div class="metric"><strong>${refundCount}</strong><span>возвраты</span></div>
+      </div>
+      ${catalogBlock}
+      ${pendingPaymentBlock}
+      <div class="profile-card" style="margin-top:16px;">
+        <div class="section-title">История операций</div>
+        <div class="actions compact-gap balance-history-filters" style="margin:12px 0;flex-wrap:wrap;">
+          ${filterButton('all', 'Все')}${filterButton('income', 'Зачисления')}${filterButton('expense', 'Списания')}${filterButton('refund', 'Возвраты')}
+          <button class="btn ghost small" data-action="refresh-billing-history">${state.balanceHistory.loading ? 'Обновление…' : 'Обновить'}</button>
+        </div>
+        ${errorBlock}
+        <div class="tableish billing-history-list">${historyRows}</div>
+        <div class="help-text" style="margin-top:10px;">${isEnglishInterface() ? `Showing ${allItems.length} recent balance ledger transactions.` : `Показаны последние ${allItems.length} операций из серверного журнала баланса.`}</div>
+      </div>
+    </div></div>
   `;
 }
 
@@ -7752,7 +7976,7 @@ function renderPartnerWorkspace() {
           </div>
           <div class="input-group"><label class="label">ФИО получателя</label><input id="partnerPayoutName" placeholder="Иванов Иван Иванович" ${canPayout ? '' : 'disabled'}></div>
           <div class="input-group"><label class="label">Комментарий — необязательно</label><input id="partnerPayoutComment" placeholder="Например: СБП/банк" ${canPayout ? '' : 'disabled'}></div>
-          <div class="actions compact-gap" style="margin-top:14px;"><button id="partnerPayoutSubmitBtn" class="btn primary" ${canPayout ? '' : 'disabled'}>${state.partner.payoutSending ? 'Отправляю…' : 'Отправить заявку'}</button></div>
+          <div class="actions compact-gap" style="margin-top:14px;"><button id="partnerPayoutSubmitBtn" class="btn primary" ${canPayout && !state.partner.payoutSending ? '' : 'disabled'}>${state.partner.payoutSending ? 'Отправляю…' : 'Отправить заявку'}</button></div>
         </div>
 
         <div class="profile-card" style="margin-top:16px;">
@@ -7824,6 +8048,189 @@ function renderPartnerInspector() {
   `;
 }
 
+function applyProfilePreferences() {
+  const preferences = state.profilePreferences || {};
+  const language = preferences.language === 'en' ? 'en' : 'ru';
+  const theme = preferences.theme === 'light' ? 'light' : 'dark';
+  document.body.classList.toggle('profile-density-compact', preferences.density === 'compact');
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.style.colorScheme = theme;
+  syncCustomSelectTheme();
+  safeStorageSet('nabex:interfaceTheme', theme);
+  document.querySelectorAll('.theme-toggle').forEach((button) => {
+    const light = theme === 'light';
+    const themeActionLabel = light ? (language === 'en' ? 'Switch to dark theme' : 'Включить тёмную тему') : (language === 'en' ? 'Switch to light theme' : 'Включить светлую тему');
+    button.setAttribute('aria-label', themeActionLabel);
+    button.setAttribute('title', themeActionLabel);
+    button.setAttribute('aria-pressed', String(light));
+    const icon = button.querySelector('.theme-toggle-icon');
+    const label = button.querySelector('.theme-toggle-label');
+    if (icon) icon.textContent = light ? '☾' : '☀';
+    if (label) label.textContent = light ? (language === 'en' ? 'Light' : 'Светлая') : (language === 'en' ? 'Dark' : 'Тёмная');
+  });
+  document.documentElement.lang = language;
+  safeStorageSet('nabex:interfaceLanguage', language);
+  document.querySelectorAll('[data-label-ru][data-label-en]').forEach((element) => {
+    element.textContent = language === 'en' ? element.dataset.labelEn : element.dataset.labelRu;
+  });
+  const showcaseBrand = document.querySelector('.site-topbar__brand');
+  if (showcaseBrand) showcaseBrand.setAttribute('aria-label', language === 'en' ? 'NABEX — Home' : 'NABEX — главная');
+  const showcaseNav = document.querySelector('.site-primary-nav');
+  if (showcaseNav) showcaseNav.setAttribute('aria-label', language === 'en' ? 'Main navigation' : 'Основная навигация');
+  const showcaseLanguage = document.querySelector('.language-switcher--segmented');
+  if (showcaseLanguage) showcaseLanguage.setAttribute('aria-label', language === 'en' ? 'Interface language' : 'Язык интерфейса');
+  const showcaseProfile = document.querySelector('.site-profile-button');
+  if (showcaseProfile) {
+    showcaseProfile.setAttribute('aria-label', language === 'en' ? 'Profile' : 'Профиль');
+    showcaseProfile.setAttribute('title', language === 'en' ? 'Profile' : 'Профиль');
+  }
+  document.querySelectorAll('.global-language-select').forEach((select) => {
+    select.value = language;
+  });
+  document.querySelectorAll('.language-option').forEach((button) => {
+    const active = button.dataset.language === language;
+    button.classList.toggle('is-active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+}
+
+function setInterfaceTheme(theme, options = {}) {
+  state.profilePreferences.theme = theme === 'light' ? 'light' : 'dark';
+  applyProfilePreferences();
+  if (options.persist !== false && state.authToken && state.me) {
+    saveProfilePreferences().catch(() => {});
+  }
+}
+
+async function loadProfilePreferences(options = {}) {
+  const { silent = true } = options;
+  if (!state.authToken || !state.me || state.profilePreferences.loading) return false;
+  state.profilePreferences.loading = true;
+  state.profilePreferences.lastError = '';
+  try {
+    const response = await apiFetch('/api/workspace/profile/preferences');
+    const data = await response.json();
+    const preferences = data?.preferences || {};
+    state.profilePreferences.start_page = preferences.start_page === 'workspace' ? 'workspace' : 'showcase';
+    state.profilePreferences.density = preferences.density === 'compact' ? 'compact' : 'comfortable';
+    state.profilePreferences.language = preferences.language === 'en' ? 'en' : 'ru';
+    state.profilePreferences.theme = preferences.theme === 'light' ? 'light' : 'dark';
+    state.profilePreferences.notify_generation = preferences.notify_generation !== false;
+    state.profilePreferences.product_updates = preferences.product_updates === true;
+    state.profilePreferences.loaded = true;
+    applyProfilePreferences();
+    return true;
+  } catch (error) {
+    state.profilePreferences.lastError = String(error?.message || error || 'Не удалось загрузить настройки');
+    if (!silent) toast('error', 'Настройки не загружены', state.profilePreferences.lastError);
+    return false;
+  } finally {
+    state.profilePreferences.loading = false;
+    if (!silent && state.studio === 'profile') render();
+  }
+}
+
+async function saveProfilePreferences() {
+  if (!state.authToken || !state.me || state.profilePreferences.saving) return false;
+  state.profilePreferences.saving = true;
+  state.profilePreferences.lastError = '';
+  render();
+  try {
+    const response = await apiFetch('/api/workspace/profile/preferences', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        start_page: state.profilePreferences.start_page,
+        density: state.profilePreferences.density,
+        language: state.profilePreferences.language,
+        theme: state.profilePreferences.theme === 'light' ? 'light' : 'dark',
+        notify_generation: state.profilePreferences.notify_generation,
+        product_updates: state.profilePreferences.product_updates,
+      }),
+    });
+    const data = await response.json();
+    const preferences = data?.preferences || {};
+    state.profilePreferences.start_page = preferences.start_page === 'workspace' ? 'workspace' : 'showcase';
+    state.profilePreferences.density = preferences.density === 'compact' ? 'compact' : 'comfortable';
+    state.profilePreferences.language = preferences.language === 'en' ? 'en' : 'ru';
+    state.profilePreferences.theme = preferences.theme === 'light' ? 'light' : 'dark';
+    state.profilePreferences.notify_generation = preferences.notify_generation !== false;
+    state.profilePreferences.product_updates = preferences.product_updates === true;
+    state.profilePreferences.loaded = true;
+    applyProfilePreferences();
+    toast('success', isEnglishInterface() ? 'Preferences saved' : 'Настройки сохранены', isEnglishInterface() ? 'They will be available when you sign in on other devices.' : 'Они будут доступны при входе с других устройств.');
+    return true;
+  } catch (error) {
+    state.profilePreferences.lastError = String(error?.message || error || 'Не удалось сохранить настройки');
+    toast('error', 'Не удалось сохранить настройки', state.profilePreferences.lastError);
+    return false;
+  } finally {
+    state.profilePreferences.saving = false;
+    if (state.studio === 'profile') render();
+  }
+}
+
+function profileGenerationStatus(item) {
+  return String(item?.status || item?.state || '').trim().toLowerCase();
+}
+
+function profileGenerationStats() {
+  const groups = state.profileGenerations?.items || {};
+  const definitions = [
+    { key: 'image', label: isEnglishInterface() ? 'Images' : 'Изображения' },
+    { key: 'video', label: isEnglishInterface() ? 'Video' : 'Видео' },
+    { key: 'music', label: isEnglishInterface() ? 'Music' : 'Музыка' },
+    { key: 'voice', label: isEnglishInterface() ? 'Voice' : 'Озвучка' },
+  ];
+  const done = new Set(['completed', 'success', 'succeeded', 'finished', 'done']);
+  const active = new Set(['queued', 'pending', 'processing', 'running', 'in_progress']);
+  const failed = new Set(['failed', 'error', 'cancelled', 'canceled']);
+  const stats = definitions.map((definition) => {
+    const items = Array.isArray(groups[definition.key]) ? groups[definition.key] : [];
+    return {
+      ...definition,
+      total: items.length,
+      completed: items.filter((item) => done.has(profileGenerationStatus(item))).length,
+      active: items.filter((item) => active.has(profileGenerationStatus(item))).length,
+      failed: items.filter((item) => failed.has(profileGenerationStatus(item))).length,
+    };
+  });
+  return { stats, total: stats.reduce((sum, item) => sum + item.total, 0) };
+}
+
+async function loadProfileGenerationStats(options = {}) {
+  const { silent = true } = options;
+  if (!state.authToken || !state.me || state.profileGenerations.loading) return false;
+  state.profileGenerations.loading = true;
+  state.profileGenerations.lastError = '';
+  if (!silent && state.studio === 'profile') render();
+  const sources = [
+    ['image', '/api/workspace/image/history?limit=24&offset=0'],
+    ['video', '/api/workspace/history?limit=24&offset=0'],
+    ['music', '/api/workspace/music/history?limit=24&offset=0'],
+    ['voice', '/api/workspace/tts/history?limit=24&offset=0'],
+  ];
+  const results = await Promise.allSettled(sources.map(async ([key, path]) => {
+    const response = await apiFetch(path);
+    const data = await response.json();
+    if (!Array.isArray(data.items)) throw new Error('Некорректный формат истории');
+    return [key, data.items];
+  }));
+  const errors = [];
+  for (let index = 0; index < results.length; index += 1) {
+    const result = results[index];
+    const [key] = sources[index];
+    if (result.status === 'fulfilled') state.profileGenerations.items[key] = result.value[1];
+    else errors.push(`${key}: ${String(result.reason?.message || result.reason || 'ошибка загрузки')}`);
+  }
+  state.profileGenerations.loaded = results.some((result) => result.status === 'fulfilled');
+  state.profileGenerations.lastError = errors.join('; ');
+  state.profileGenerations.updatedAt = new Date().toISOString();
+  state.profileGenerations.loading = false;
+  if (!silent && state.studio === 'profile') render();
+  return state.profileGenerations.loaded;
+}
+
 function renderProfileWorkspace() {
   const user = state.me || null;
   const registerPending = state.authUi.registerPendingEmail || '';
@@ -7871,9 +8278,124 @@ function renderProfileWorkspace() {
     `;
   }
 
+  const profileBalance = state.balance == null ? '—' : `${escapeHtml(state.balance)} ток.`;
+  const profileLedgerCount = Array.isArray(state.balanceHistory.items) ? state.balanceHistory.items.length : 0;
+
   return `
     <div class="workspace-grid single">
       <div class="workspace-main scroll">
+        <section class="profile-overview-card" aria-label="${isEnglishInterface() ? 'Account overview' : 'Обзор аккаунта'}">
+          <div class="profile-overview-copy">
+            <div class="profile-identity">
+              <span class="profile-identity-avatar" aria-hidden="true">${escapeHtml(formatUserName(user).split(/\\s+/).filter(Boolean).slice(0, 2).map((part) => part.charAt(0)).join('').toUpperCase() || 'N')}</span>
+              <div class="profile-identity-text">
+                <span class="profile-overview-kicker">${isEnglishInterface() ? 'NABEX ACCOUNT' : 'ЛИЧНЫЙ КАБИНЕТ NABEX'}</span>
+                <h3>${isEnglishInterface() ? 'Welcome back, ' : 'Рады видеть, '}${escapeHtml(formatUserName(user))}</h3>
+                <p>${escapeHtml(user.email || (isEnglishInterface() ? 'Your personal workspace' : 'Ваше личное рабочее пространство'))}</p>
+              </div>
+            </div>
+            <p class="profile-overview-description">${isEnglishInterface() ? 'Manage your profile preferences and keep track of your workspace.' : 'Управляйте настройками профиля и следите за состоянием рабочего пространства.'}</p>
+          </div>
+          <div class="profile-overview-balance">
+            <span>${isEnglishInterface() ? 'Token balance' : 'Баланс токенов'}</span>
+            <strong>${profileBalance}</strong>
+            <small>${state.balanceHistory.loaded ? (isEnglishInterface() ? `Transactions in history: ${profileLedgerCount}` : `Операций в истории: ${profileLedgerCount}`) : (isEnglishInterface() ? 'History will update when loaded' : 'История обновится при загрузке')}</small>
+          </div>
+        </section>
+        <section class="profile-generations-card" aria-label="${isEnglishInterface() ? 'My generations' : 'Мои генерации'}">
+          <div class="profile-generations-heading">
+            <div>
+              <span class="profile-overview-kicker">${isEnglishInterface() ? 'STATISTICS' : 'СТАТИСТИКА'}</span>
+              <h3>${isEnglishInterface() ? 'My generations' : 'Мои генерации'}</h3>
+              <p>${isEnglishInterface() ? 'Recent records from your AI studios' : 'Записи из истории ваших AI-студий'}</p>
+            </div>
+            <button class="btn ghost small" data-action="refresh-profile-generations" ${state.profileGenerations.loading ? 'disabled' : ''}>${isEnglishInterface() ? 'Refresh' : 'Обновить'}</button>
+          </div>
+          ${state.profileGenerations.loading ? `<div class="help-text">${isEnglishInterface() ? 'Loading generation history…' : 'Загружаю историю генераций…'}</div>` : ''}
+          ${state.profileGenerations.lastError ? `<div class="help-text profile-generations-note">${isEnglishInterface() ? 'Some histories could not be loaded:' : 'Не все истории удалось загрузить:'} ${escapeHtml(state.profileGenerations.lastError)}</div>` : ''}
+          <div class="profile-generation-grid">
+            ${profileGenerationStats().stats.map((item) => `
+              <article class="profile-generation-tile">
+                <div class="profile-generation-tile-heading">
+                  <span>${escapeHtml(item.label)}</span>
+                  <span class="profile-generation-total">${isEnglishInterface() ? 'TOTAL' : 'ВСЕГО'}</span>
+                </div>
+                <strong>${item.total}</strong>
+                <div class="profile-generation-progress" role="img" aria-label="${isEnglishInterface() ? `${item.completed} completed, ${item.active} in progress, ${item.failed} failed` : `${item.completed} готово, ${item.active} в работе, ${item.failed} с ошибкой`}">
+                  <span class="is-completed" style="width:${item.total ? Math.min(100, item.completed / item.total * 100) : 0}%"></span>
+                  <span class="is-active" style="width:${item.total ? Math.min(100, item.active / item.total * 100) : 0}%"></span>
+                  <span class="is-failed" style="width:${item.total ? Math.min(100, item.failed / item.total * 100) : 0}%"></span>
+                </div>
+                <div class="profile-generation-statuses">
+                  <span><i class="status-dot is-completed"></i>${item.completed} ${isEnglishInterface() ? 'done' : 'готово'}</span>
+                  <span><i class="status-dot is-active"></i>${item.active} ${isEnglishInterface() ? 'active' : 'в работе'}</span>
+                  <span><i class="status-dot is-failed"></i>${item.failed} ${isEnglishInterface() ? 'failed' : 'ошибки'}</span>
+                </div>
+              </article>
+            `).join('')}
+          </div>
+          <div class="profile-generations-footnote">${isEnglishInterface() ? 'Showing the latest 24 records loaded for each history. This is not an all-time total.' : 'Показаны записи из последних загруженных 24 элементов каждой истории. Это не общий счётчик за всё время.'}</div>
+        </section>
+        <section class="profile-preferences-card" aria-label="Настройки профиля">
+          <div class="profile-preferences-heading">
+            <div>
+              <span class="profile-overview-kicker">${isEnglishInterface() ? 'PERSONALIZATION' : 'ПЕРСОНАЛИЗАЦИЯ'}</span>
+              <h3>${isEnglishInterface() ? 'Profile preferences' : 'Настройки профиля'}</h3>
+              <p>${isEnglishInterface() ? 'Saved to your account and available across devices' : 'Сохраняются в аккаунте и доступны на других устройствах'}</p>
+            </div>
+          </div>
+          <div class="profile-preferences-fields">
+            <div class="input-group">
+              <label class="label" for="profile_preference_start_page">${isEnglishInterface() ? 'Startup page' : 'Экран при входе'}</label>
+              <select id="profile_preference_start_page">
+                <option value="showcase" ${state.profilePreferences.start_page === 'showcase' ? 'selected' : ''}>${isEnglishInterface() ? 'Main showcase' : 'Главная витрина'}</option>
+                <option value="workspace" ${state.profilePreferences.start_page === 'workspace' ? 'selected' : ''}>${isEnglishInterface() ? 'Workspace' : 'Рабочее пространство'}</option>
+              </select>
+            </div>
+            <div class="input-group">
+              <label class="label" for="profile_preference_density">${isEnglishInterface() ? 'Interface density' : 'Плотность интерфейса'}</label>
+              <select id="profile_preference_density">
+                <option value="comfortable" ${state.profilePreferences.density === 'comfortable' ? 'selected' : ''}>${isEnglishInterface() ? 'Comfortable' : 'Комфортная'}</option>
+                <option value="compact" ${state.profilePreferences.density === 'compact' ? 'selected' : ''}>${isEnglishInterface() ? 'Compact' : 'Компактная'}</option>
+              </select>
+            </div>
+            <div class="input-group">
+              <label class="label" for="profile_preference_language">${isEnglishInterface() ? 'Interface language' : 'Язык интерфейса'}</label>
+              <select id="profile_preference_language">
+                <option value="ru" ${state.profilePreferences.language === 'ru' ? 'selected' : ''}>Русский</option>
+                <option value="en" ${state.profilePreferences.language === 'en' ? 'selected' : ''}>English</option>
+              </select>
+              <small class="muted">${isEnglishInterface() ? 'Your language preference is saved to your account.' : 'Выбор языка сохраняется в аккаунте и применяется к интерфейсу.'}</small>
+            </div>
+            <div class="input-group">
+              <label class="label" for="profile_preference_notify_generation">${isEnglishInterface() ? 'Generation notifications' : 'Уведомления о генерациях'}</label>
+              <select id="profile_preference_notify_generation">
+                <option value="on" ${state.profilePreferences.notify_generation ? 'selected' : ''}>${isEnglishInterface() ? 'On' : 'Включены'}</option>
+                <option value="off" ${!state.profilePreferences.notify_generation ? 'selected' : ''}>${isEnglishInterface() ? 'Off' : 'Выключены'}</option>
+              </select>
+            </div>
+            <div class="input-group">
+              <label class="label" for="profile_preference_product_updates">${isEnglishInterface() ? 'NABEX news and updates' : 'Новости и обновления NABEX'}</label>
+              <select id="profile_preference_product_updates">
+                <option value="on" ${state.profilePreferences.product_updates ? 'selected' : ''}>${isEnglishInterface() ? 'Receive' : 'Получать'}</option>
+                <option value="off" ${!state.profilePreferences.product_updates ? 'selected' : ''}>${isEnglishInterface() ? 'Do not receive' : 'Не получать'}</option>
+              </select>
+              <small class="muted">${isEnglishInterface() ? 'This saves your preference. A delivery channel is required to send these updates.' : 'Это сохраняет предпочтение; отправка таких уведомлений требует отдельного канала.'}</small>
+            </div>
+          </div>
+          ${state.profilePreferences.lastError ? `<div class="profile-preferences-error">${escapeHtml(state.profilePreferences.lastError)}</div>` : ''}
+          <div class="profile-preferences-footer">
+            <div class="profile-theme-setting">
+              <span class="profile-theme-label">${isEnglishInterface() ? 'Interface theme' : 'Тема интерфейса'}</span>
+              <div class="theme-choice" role="group" aria-label="${isEnglishInterface() ? 'Interface theme' : 'Тема интерфейса'}">
+                <button type="button" class="theme-choice-button ${state.profilePreferences.theme !== 'light' ? 'is-active' : ''}" data-action="set-theme" data-theme="dark" aria-pressed="${state.profilePreferences.theme !== 'light'}">☾ ${isEnglishInterface() ? 'Dark' : 'Тёмная'}</button>
+                <button type="button" class="theme-choice-button ${state.profilePreferences.theme === 'light' ? 'is-active' : ''}" data-action="set-theme" data-theme="light" aria-pressed="${state.profilePreferences.theme === 'light'}">☀ ${isEnglishInterface() ? 'Light' : 'Светлая'}</button>
+              </div>
+              <small class="muted">${isEnglishInterface() ? 'Saved to your account and synced across devices.' : 'Выбор сохраняется в аккаунте и синхронизируется между устройствами.'}</small>
+            </div>
+            <button class="btn primary" data-action="save-profile-preferences" ${state.profilePreferences.saving || state.profilePreferences.loading ? 'disabled' : ''}>${state.profilePreferences.saving ? (isEnglishInterface() ? 'Saving…' : 'Сохраняю…') : (isEnglishInterface() ? 'Save preferences' : 'Сохранить настройки')}</button>
+          </div>
+        </section>
         <div class="profile-card">
           <h4>Профиль</h4>
           <div class="tableish">
@@ -8359,7 +8881,7 @@ function renderImageModeFields() {
   if (imageNeedsBaseImage()) addUpload('Base image', 'image_baseImage', 'Главное фото или база, от которой нужно отталкиваться.');
   if (imageNeedsSourceImage() || (state.image.provider === 'posters' && state.image.mode === 'poster')) {
     const isProNewRefs = state.image.provider === 'nano_banana_pro_new' && state.image.mode === 'image_to_image';
-    const isGptRefs = state.image.provider === 'gpt_image_2' && state.image.mode === 'image_to_image';
+    const isGptRefs = ['gpt_image_2', 'gpt_image_26'].includes(state.image.provider) && state.image.mode === 'image_to_image';
     const isGpt26Refs = state.image.provider === 'gpt_image_26' && state.image.mode === 'image_to_image';
     addUpload(
       (isProNewRefs || isGptRefs || isGpt26Refs) ? 'Reference images' : 'Source image',
@@ -8412,7 +8934,7 @@ function renderImageModeFields() {
     addFields(`${fieldSelect('Aspect ratio', state.image.mode === 'image_to_image' ? 'image_aspectRatio' : 'image_aspectRatioText', state.image.aspectRatio || (state.image.mode === 'image_to_image' ? 'match_input_image' : '1:1'), aspectOptions)}`);
     parts.push(`
       <div class="inspector-card">
-        <div class="help-text">GPT Image 2.0: два режима как в боте — Text → Image и Image → Image. Для Image → Image можно загрузить до 4 reference images, затем опиши правку.</div>
+        <div class="help-text">GPT Image: генерация и редактирование. Для GPT Image 2.6 доступны Flare (быстро) и Sunburst (премиум). Для Image → Image можно загрузить до 16 reference images, затем опиши правку.</div>
       </div>
     `);
     return parts.join('');
@@ -8472,7 +8994,7 @@ function renderBillingInspector() {
   return `
     <div class="inspector-card">
       <div class="section-title">Billing controls</div>
-      <div class="help-text">Баланс уже можно читать. Для продакшена сюда добавятся пакеты токенов, история hold/refund, пополнение и тарифные планы.</div>
+      <div class="help-text">Баланс и история доступны через серверную сессию. Подключение пополнения и отображение платежных статусов пока не реализованы в этом экране.</div>
       <button class="btn secondary full" data-action="load-balance" style="margin-top:12px;">Обновить баланс</button>
     </div>
   `;
@@ -8531,6 +9053,8 @@ function balanceHistoryFilteredItems() {
       return items.filter((item) => Number(item?.delta_tokens || 0) > 0);
     case 'expense':
       return items.filter((item) => Number(item?.delta_tokens || 0) < 0);
+    case 'refund':
+      return items.filter((item) => /refund|rollback/i.test(String(item?.reason || '')));
     default:
       return items;
   }
@@ -8883,6 +9407,49 @@ function ensureCustomSelectStyles() {
   document.head.appendChild(style);
 }
 
+function syncCustomSelectTheme(trigger = null) {
+  const isLight = document.documentElement.dataset.theme === 'light';
+  const triggers = trigger ? [trigger] : [...document.querySelectorAll('.ab-select-trigger')];
+  triggers.forEach((button) => {
+    const wrapper = button.closest('.ab-select');
+    const caret = button.querySelector('.ab-select-caret');
+    const menu = wrapper?.querySelector('.ab-select-menu');
+    const options = wrapper ? [...wrapper.querySelectorAll('.ab-select-option')] : [];
+    const apply = (element, values) => {
+      if (!element) return;
+      Object.entries(values).forEach(([property, value]) => {
+        if (isLight) element.style.setProperty(property, value, 'important');
+        else element.style.removeProperty(property);
+      });
+    };
+    apply(button, {
+      background: '#fffefa',
+      'background-color': '#fffefa',
+      'background-image': 'none',
+      color: '#2b2217',
+      'border-color': 'rgba(72, 53, 31, 0.16)',
+      'box-shadow': '0 3px 10px rgba(62, 43, 20, 0.035)'
+    });
+    apply(caret, {
+      'border-right-color': '#766b5d',
+      'border-bottom-color': '#766b5d'
+    });
+    apply(menu, {
+      background: '#fffefa',
+      color: '#2b2217',
+      'border-color': 'rgba(72, 53, 31, 0.16)',
+      'box-shadow': '0 18px 42px rgba(62, 43, 20, 0.14)'
+    });
+    options.forEach((option) => {
+      apply(option, {
+        color: '#2b2217',
+        background: option.classList.contains('is-selected') ? '#ffedcf' : 'transparent',
+        'border-color': option.classList.contains('is-selected') ? 'rgba(190, 119, 33, 0.26)' : 'transparent'
+      });
+    });
+  });
+}
+
 function closeCustomSelects(except = null) {
   document.querySelectorAll('.ab-select.is-open').forEach((node) => {
     if (except && node === except) return;
@@ -8891,7 +9458,8 @@ function closeCustomSelects(except = null) {
 }
 
 function buildCustomSelect(select) {
-  if (!select || select.dataset.customized === 'true') return;
+  // Keep the compact mobile language picker native; its custom wrapper caused dark-theme styling to leak into light mode.
+  if (!select || select.dataset.customized === 'true' || select.matches('.global-language-select')) return;
   select.dataset.customized = 'true';
   select.classList.add('native-select-hidden');
 
@@ -8981,6 +9549,7 @@ function buildCustomSelect(select) {
   select.insertAdjacentElement('afterend', wrapper);
   wrapper.append(trigger, menu);
   syncFromSelect();
+  syncCustomSelectTheme(trigger);
 }
 
 function enhanceCustomSelects() {
@@ -9016,6 +9585,7 @@ async function loadBootstrap() {
       state.bootstrap.chatModels = [...new Set([GPT_CHAT_MODEL, ...data.chat_models.map((model) => chatModelForMode(model, 'chat'))])];
     }
     if (Array.isArray(data.live_integrations)) state.bootstrap.liveIntegrations = data.live_integrations;
+    state.bootstrap.musicTariffs = data.music_tariffs || {};
     if (data.user) state.me = data.user;
     if (typeof data.balance_tokens !== 'undefined') state.balance = Number(data.balance_tokens || 0);
   } catch (e) {
@@ -9050,6 +9620,25 @@ async function loadBalance(options = {}) {
   }
 }
 
+async function loadBillingCatalog(options = {}) {
+  const { renderNow = false, force = false } = options;
+  if (state.billingCatalog.loading || (state.billingCatalog.loaded && !force)) return;
+  state.billingCatalog.loading = true;
+  state.billingCatalog.lastError = '';
+  try {
+    const response = await apiFetch('/api/workspace/topup/packs', { cache: 'no-store' });
+    const data = await response.json();
+    state.billingCatalog.packs = Array.isArray(data.packs) ? data.packs : [];
+    state.billingCatalog.loaded = true;
+  } catch (error) {
+    state.billingCatalog.lastError = String(error.message || error);
+    state.billingCatalog.loaded = false;
+  } finally {
+    state.billingCatalog.loading = false;
+    if (renderNow && state.studio === 'billing') renderWorkspace();
+  }
+}
+
 async function loadBalanceHistory(options = {}) {
   const { silent = true, force = false, renderNow = false } = options;
   if (!state.authToken || !state.me) return false;
@@ -9072,6 +9661,7 @@ async function loadBalanceHistory(options = {}) {
     if (typeof data.balance_tokens !== 'undefined') state.balance = Number(data.balance_tokens || 0);
     refreshBalanceUi();
     if (state.studio === 'profile') renderInspector();
+    if (state.studio === 'billing') renderWorkspace();
     return true;
   } catch (e) {
     state.balanceHistory.items = [];
@@ -9079,10 +9669,12 @@ async function loadBalanceHistory(options = {}) {
     state.balanceHistory.lastError = String(e.message || e);
     if (!silent) toast('error', 'Не удалось получить историю баланса', state.balanceHistory.lastError);
     if (state.studio === 'profile') renderInspector();
+    if (state.studio === 'billing') renderWorkspace();
     return false;
   } finally {
     state.balanceHistory.loading = false;
     if (renderNow && state.studio === 'profile') renderInspector();
+    if (renderNow && state.studio === 'billing') renderWorkspace();
   }
 }
 
@@ -9136,7 +9728,23 @@ async function loadPartnerDashboard(options = {}) {
   }
 }
 
+function getPartnerPayoutIdempotencyKey() {
+  let key = String(state.partner.payoutRequestKey || '').trim();
+  if (!key) {
+    try { key = String(localStorage.getItem(PARTNER_PAYOUT_REQUEST_KEY) || '').trim(); } catch {}
+  }
+  if (!/^[A-Za-z0-9_-]{16,128}$/.test(key)) {
+    const uuid = globalThis.crypto?.randomUUID?.().replace(/-/g, '')
+      || (Date.now().toString(36) + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2));
+    key = 'webpayout_' + uuid;
+    try { localStorage.setItem(PARTNER_PAYOUT_REQUEST_KEY, key); } catch {}
+  }
+  state.partner.payoutRequestKey = key;
+  return key;
+}
+
 async function submitPartnerPayout() {
+  if (state.partner.payoutSending) return;
   if (!requireAuth()) return;
   const amount = Number(document.getElementById('partnerPayoutAmount')?.value || '0');
   const card = (document.getElementById('partnerPayoutCard')?.value || '').trim();
@@ -9148,11 +9756,14 @@ async function submitPartnerPayout() {
   state.partner.payoutSending = true;
   render();
   try {
+    const idempotencyKey = getPartnerPayoutIdempotencyKey();
     await apiFetch('/api/partner/payouts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ amount_rub: amount, card_number: card, card_holder_name: name, comment }),
+      body: JSON.stringify({ amount_rub: amount, card_number: card, card_holder_name: name, comment, idempotency_key: idempotencyKey }),
     });
+    state.partner.payoutRequestKey = '';
+    try { localStorage.removeItem(PARTNER_PAYOUT_REQUEST_KEY); } catch {}
     toast('success', 'Заявка отправлена', 'Выплата будет обработана до 3 рабочих дней.');
     state.partner.loaded = false;
     await loadPartnerDashboard({ silent: true, force: true, renderNow: true });
@@ -10330,6 +10941,10 @@ async function pollImageTask(options = {}) {
     const imageUrl = imageUrls[0] || imageHistoryUrl(item) || item.after_image_url || item.image_url || '';
     state.image.errorText = item.error_message || '';
     state.image.statusText = item.error_message || (status === 'completed' ? 'Изображение готово и восстановлено в рабочей зоне.' : 'Изображение ещё собирается. Рабочая зона будет восстановлена автоматически.');
+    if (item.provider === 'gpt_image_26' && ['queued', 'processing', 'pending', 'running'].includes(status)) {
+      state.image.errorText = '';
+      state.image.statusText = item.error_code === 'provider_pending' ? 'Уточняем статус существующей генерации. Повторно запускать её не нужно.' : (status === 'queued' ? 'Изображение в очереди.' : 'Генерация или восстановление результата.');
+    }
 
     if (status === 'completed' && imageUrl) {
       stopImagePolling();
@@ -10678,6 +11293,11 @@ async function deleteMusicHistoryItem(generationId) {
   }
 }
 
+function readMusicTariff(ai) {
+  const price = state.bootstrap.musicTariffs[ai];
+  return Number.isSafeInteger(price) && price >= 0 ? price : null;
+}
+
 async function runMusic() {
   ensureMusicCompatibility({ preserveLyricsTab: true });
   const ideaText = String(state.music.ideaText || '').trim();
@@ -10700,6 +11320,18 @@ async function runMusic() {
     return;
   }
 
+  const ai = state.music.ai;
+  const price = readMusicTariff(ai);
+  if (price === null) {
+    await loadBootstrap();
+    render();
+    const refreshedPrice = readMusicTariff(ai);
+    toast('info', 'Music', isEnglishInterface()
+      ? (refreshedPrice === null ? 'The tariff is unavailable. Try again later.' : 'Review the tariff and start again.')
+      : (refreshedPrice === null ? 'Тариф недоступен. Попробуй позже.' : 'Проверь тариф и нажми запуск ещё раз.'));
+    return;
+  }
+
   state.music.isGenerating = true;
   state.music.status = 'processing';
   state.music.statusText = state.music.ai === 'suno'
@@ -10714,7 +11346,7 @@ async function runMusic() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        ai: state.music.ai,
+        ai,
         backend: state.music.backend,
         mode,
         model: state.music.model,
@@ -10733,6 +11365,7 @@ async function runMusic() {
         instrumental: !!state.music.instrumental,
         idea_text: ideaText,
         lyrics_text: lyricsText,
+        expected_tokens: price,
       }),
     });
     const data = await res.json();
@@ -10752,6 +11385,18 @@ async function runMusic() {
     loadBalance({ silent: true, renderNow: true }).catch(() => {});
   } catch (e) {
     state.music.isGenerating = false;
+    if (e.status === 409) {
+      state.music.status = 'idle';
+      state.music.statusText = isEnglishInterface()
+        ? 'The tariff changed. Review the price and start again.'
+        : 'Тариф изменился. Проверь цену и нажми запуск ещё раз.';
+      delete state.bootstrap.musicTariffs[ai];
+      await loadBootstrap();
+      saveState();
+      render();
+      toast('info', 'Music', state.music.statusText);
+      return;
+    }
     state.music.status = 'failed';
     state.music.statusText = 'Не удалось запустить генерацию.';
     state.music.errorText = String(e.message || e);
@@ -11145,7 +11790,40 @@ function isAllowedSeedanceVideoFile(file) {
 
 function handleInputChange(target, eventType = 'change') {
   const { id, value, type, checked, files } = target;
+  if (target.matches?.('.global-language-select')) {
+    state.profilePreferences.language = value === 'en' ? 'en' : 'ru';
+    applyProfilePreferences();
+    render();
+    if (state.authToken && state.me) {
+      saveProfilePreferences().catch(() => {});
+    }
+    return;
+  }
   if (!id) return;
+
+  if (id === 'profile_preference_start_page') {
+    state.profilePreferences.start_page = value === 'workspace' ? 'workspace' : 'showcase';
+    return;
+  }
+  if (id === 'profile_preference_density') {
+    state.profilePreferences.density = value === 'compact' ? 'compact' : 'comfortable';
+    applyProfilePreferences();
+    return;
+  }
+  if (id === 'profile_preference_language') {
+    state.profilePreferences.language = value === 'en' ? 'en' : 'ru';
+    applyProfilePreferences();
+    render();
+    return;
+  }
+  if (id === 'profile_preference_notify_generation') {
+    state.profilePreferences.notify_generation = value === 'on';
+    return;
+  }
+  if (id === 'profile_preference_product_updates') {
+    state.profilePreferences.product_updates = value === 'on';
+    return;
+  }
 
   const fileConfig = FILE_INPUT_MAP[id];
   if (fileConfig) {
@@ -11219,11 +11897,11 @@ function handleInputChange(target, eventType = 'change') {
     }
     if (id === 'image_sourceImage' && state.image.provider === 'gpt_image_2' && state.image.mode === 'image_to_image') {
       const refs = getFile('image.sourceImage');
-      if (Array.isArray(refs) && refs.length > 4) {
-        const trimmed = refs.slice(0, 4);
-        refs.slice(4).forEach((entry) => revokeRuntimeFileEntry(entry));
+      if (Array.isArray(refs) && refs.length > 16) {
+        const trimmed = refs.slice(0, 16);
+        refs.slice(16).forEach((entry) => revokeRuntimeFileEntry(entry));
         runtime.files['image.sourceImage'] = trimmed;
-        toast('info', 'Ограничение GPT Image 2.0', 'Оставил только первые 4 reference images.');
+        toast('info', 'Ограничение GPT Image', 'Оставил только первые 16 reference images.');
       }
     }
     if (id === 'image_sourceImage' && state.image.provider === 'nano_banana_pro_new' && state.image.mode === 'image_to_image') {
@@ -11462,6 +12140,7 @@ function handleInputChange(target, eventType = 'change') {
       break;
 
     case 'image_provider':
+      if (state.image.isGenerating) { render(); return; }
       state.image.provider = value;
       state.image.model = Object.keys(IMAGE_REGISTRY[value].models)[0];
       state.image.mode = Object.keys(IMAGE_REGISTRY[value].models[state.image.model].modes)[0];
@@ -11472,6 +12151,7 @@ function handleInputChange(target, eventType = 'change') {
       selectImageModel(value);
       break;
     case 'image_mode':
+      if (state.image.isGenerating) { render(); return; }
       state.image.mode = value;
       state.image.panel = 'params';
       clearImageRunState({ keepPrompt: false, keepFiles: false });
@@ -11607,6 +12287,12 @@ function activateStudio(studio, options = {}) {
   if (state.studio === 'profile' && state.authToken) {
     loadBalanceHistory({ silent: true, force: true, renderNow: true }).catch(() => {});
   }
+  if (state.studio === 'profile' && state.authToken) {
+    loadProfileGenerationStats({ silent: true }).catch(() => {});
+  }
+  if (state.studio === 'profile' && state.authToken) {
+    loadProfilePreferences({ silent: true }).catch(() => {});
+  }
   if (state.studio === 'partner' && state.authToken) {
     loadPartnerDashboard({ silent: true, force: false, renderNow: true }).catch(() => {});
   }
@@ -11644,6 +12330,49 @@ function renderLandingView() {
   }
 }
 
+function applyFeaturedModelSelection(dataset = {}) {
+  const studio = String(dataset.studio || '');
+  const provider = String(dataset.provider || '');
+  const model = String(dataset.model || '');
+  const mode = String(dataset.mode || '');
+
+  if (studio === 'image' && provider && model) {
+    const providerConfig = IMAGE_REGISTRY[provider];
+    const modelConfig = providerConfig?.models?.[model];
+    if (!modelConfig || (mode && !modelConfig.modes?.[mode]) || state.image.isGenerating) return false;
+    state.image.provider = provider;
+    state.image.model = model;
+    state.image.mode = mode || Object.keys(modelConfig.modes)[0];
+    state.image.panel = 'params';
+    clearImageRunState({ keepPrompt: true, keepFiles: true });
+    syncImageSelection();
+    return true;
+  }
+
+  if (studio === 'video' && provider && model) {
+    const providerConfig = VIDEO_REGISTRY[provider];
+    const modelConfig = providerConfig?.models?.[model];
+    if (!modelConfig || (mode && !modelConfig.modes?.[mode]) || state.video.isGenerating) return false;
+    state.video.provider = provider;
+    state.video.model = model;
+    state.video.mode = mode || Object.keys(modelConfig.modes)[0];
+    state.video.panel = 'params';
+    resetVideoTransientState({ keepPrompt: true, keepFiles: true });
+    syncVideoSelection();
+    return true;
+  }
+
+  if (studio === 'music' && dataset.musicAi) {
+    state.music.ai = String(dataset.musicAi);
+    ensureMusicCompatibility({ preserveLyricsTab: false });
+    state.music.activeTab = 'idea';
+    state.music.mode = 'idea';
+    return true;
+  }
+
+  return false;
+}
+
 function handleAction(action, dataset = {}) {
   switch (action) {
     case 'switch-studio': {
@@ -11652,7 +12381,10 @@ function handleAction(action, dataset = {}) {
       break;
     }
     case 'open-workspace': {
-      if (dataset.studio) activateStudio(dataset.studio, { skipRender: true, skipSave: true });
+      if (dataset.studio) {
+        applyFeaturedModelSelection(dataset);
+        activateStudio(dataset.studio, { skipRender: true, skipSave: true });
+      }
       render();
       saveState();
       setAppView('workspace');
@@ -12250,6 +12982,12 @@ function handleAction(action, dataset = {}) {
       render();
       break;
     case 'load-balance': loadBalance(); break;
+    case 'start-topup':
+      startWorkspaceTopup(Number(dataset.tokens || 0)).catch((error) => toast('error', 'Не удалось начать оплату', String(error.message || error)));
+      break;
+    case 'check-pending-payment':
+      checkPendingYookassaPayment();
+      break;
     case 'profile-tab-login': state.authUi.profileTab = 'login'; saveState(); render(); break;
     case 'profile-tab-register': state.authUi.profileTab = 'register'; saveState(); render(); break;
     case 'balance-history-filter':
@@ -12257,7 +12995,30 @@ function handleAction(action, dataset = {}) {
       renderInspector();
       break;
     case 'refresh-balance-history':
+    case 'refresh-billing-history':
       loadBalanceHistory({ silent: false, force: true, renderNow: true }).catch(() => {});
+      break;
+    case 'refresh-profile-generations':
+      loadProfileGenerationStats({ silent: false }).catch((error) => toast('error', 'Не удалось обновить статистику', String(error?.message || error)));
+      break;
+    case 'set-language':
+      state.profilePreferences.language = dataset.language === 'en' ? 'en' : 'ru';
+      applyProfilePreferences();
+      render();
+      if (state.authToken && state.me) {
+        saveProfilePreferences().catch(() => {});
+      }
+      break;
+    case 'toggle-theme':
+      setInterfaceTheme(state.profilePreferences.theme === 'light' ? 'dark' : 'light');
+      render();
+      break;
+    case 'set-theme':
+      setInterfaceTheme(dataset.theme === 'light' ? 'light' : 'dark');
+      render();
+      break;
+    case 'save-profile-preferences':
+      saveProfilePreferences().catch(() => {});
       break;
     case 'partner-refresh':
       loadPartnerDashboard({ silent: false, force: true, renderNow: true }).catch(() => {});
@@ -12394,6 +13155,460 @@ function restoreRenderSnapshot(snapshot) {
   window.scrollTo(snapshot.windowScrollX || 0, snapshot.windowScrollY || 0);
 }
 
+const NABEX_EN_TEXT = {
+  "Студии": "Studios",
+  "AI-видео": "AI Video",
+  "Блог": "Blog",
+  "Мастерская трендов": "Trend Studio",
+  "Профиль": "Profile",
+  "Открыть Workspace": "Open Workspace",
+  "NABEX — главная": "NABEX — Home",
+  "Основная навигация": "Main navigation",
+  "Переключить тему": "Toggle theme",
+  "Включить светлую тему": "Switch to light theme",
+  "Включить тёмную тему": "Switch to dark theme",
+  "Язык интерфейса": "Interface language",
+  "Пакеты пополнения": "Top-up packages",
+  "Загружаю пакеты…": "Loading packages…",
+  "Пакеты временно недоступны.": "Packages are temporarily unavailable.",
+  "Цены загружены из серверной конфигурации. Покупка из этого экрана пока не выполняется.": "Prices are loaded from server configuration. Purchases are not available from this screen yet.",
+  "Цены загружены из серверной конфигурации. После выбора пакета откроется выбор доступного способа оплаты и защищённая страница YooKassa. Для оплаты картой или СБП укажи email в профиле.": "Prices are loaded from server configuration. After you choose a package, you can select an available payment method and continue to the secure YooKassa checkout. To pay by card or SBP, add your email address to your profile.",
+
+  "Зачисления": "Credits",
+  "Списания": "Debits",
+  "Возвраты": "Refunds",
+  "Все": "All",
+
+  "зачисления": "Credits",
+  "списания": "Debits",
+  "возвраты": "Refunds",
+  "История операций": "Transaction history",
+  "Все": "All",
+  "Операций пока нет.": "No transactions yet.",
+  "Загружаю историю операций…": "Loading transaction history…",
+  "Обновление…": "Refreshing…",
+  "Обновить": "Refresh",
+  "Показаны последние": "Showing the latest",
+
+  "Баланс и история операций уже доступны через авторизованные серверные API. В этом экране пока не подключены пакеты пополнения, платёжный сценарий и фильтры операций.": "The balance and transaction history are already available through authenticated server APIs. Top-up packages, the payment flow, and transaction filters are not yet connected to this screen.",
+  "Серверные маршруты для баланса, истории операций и создания пополнения уже существуют. Следующий шаг — безопасно связать их с клиентским экраном.": "Server routes for the balance, transaction history, and top-up creation already exist. The next step is to connect them safely to the client screen.",
+  "Баланс и история доступны через серверную сессию. Подключение пополнения и отображение платежных статусов пока не реализованы в этом экране.": "The balance and history are available through the server session. Top-up integration and payment-status display are not yet implemented in this screen.",
+  "Как сейчас устроено": "How it works today",
+  "Wallet уже читается через серверную сессию пользователя. Дальше сюда можно перенести пакеты, YooKassa / Stars, историю hold/refund и детализацию затрат по моделям.": "The wallet balance is currently read through the user's server session. Token packages, YooKassa / Stars top-ups, hold/refund history, and model-level cost details can be added here later.",
+  "Подготовленная архитектура": "Prepared architecture",
+  "UI уже имеет отдельный billing-раздел. Когда будут web-роуты для платежей и истории транзакций, сюда просто подставится серверный data layer.": "The UI has a dedicated billing view prepared. Once payment and transaction-history web routes are available, a server-side data layer can be connected here.",
+  "Рекомендация": "Recommendation",
+  "Держи пополнение и биллинг как отдельный поток, но не разрывай его с генерациями: стоимость всегда должна считаться и показываться в правом inspector перед запуском.": "Keep top-ups and billing as a separate flow, but connect them to generation: show the calculated cost in the right-hand inspector before each run.",
+  "Billing controls": "Billing controls",
+  "Баланс уже можно читать. Для продакшена сюда добавятся пакеты токенов, история hold/refund, пополнение и тарифные планы.": "The balance can already be read. Token packages, hold/refund history, top-ups, and pricing plans will be added here for production.",
+  "Обновить баланс": "Refresh balance",
+  "текущий баланс": "Current balance",
+  "Операция с балансом": "Balance transaction",
+  "Пополнение через ЮKassa": "YooKassa top-up",
+  "Пополнение через Telegram Stars": "Telegram Stars top-up",
+  "Возврат": "Refund",
+  "Возврат • Генерация Kling": "Refund • Kling generation",
+  "Партнёрская программа": "Partner program",
+  "Войди в аккаунт, чтобы получить реферальную ссылку, видеть рефералов, начисления и заявки на вывод.": "Sign in to get your referral link and view referrals, commissions, and payout requests.",
+  "Ссылки для сайта и Telegram-бота находятся в центральном блоке. Здесь только краткий баланс.": "Your website and Telegram bot links are in the main panel. This panel shows a balance summary.",
+  "Доступно к выводу": "Available for withdrawal",
+  "Минимум вывода": "Minimum payout",
+  "Рефералов всего": "Total referrals",
+  "Оплативших": "Paid referrals",
+  "Твои партнёрские ссылки": "Your referral links",
+  "Один ref_code используется и для сайта, и для Telegram-бота. Ссылки разные.": "The same referral code is used for both the website and Telegram bot. The links are different.",
+  "Ссылка на сайт": "Website link",
+  "Скопировать ссылку на сайт": "Copy website link",
+  "Ссылка на Telegram-бота": "Telegram bot link",
+  "Скопировать ссылку на бота": "Copy bot link",
+  "Вывести средства": "Withdraw funds",
+  "Минимальная сумма вывода —": "Minimum payout is —",
+  "После отправки заявка уходит админу, срок выплаты — до 3 рабочих дней.": "After submission, the request is sent to an administrator. Payouts take up to 3 business days.",
+  "Сумма вывода, ₽": "Payout amount, RUB",
+  "Номер карты": "Card number",
+  "ФИО получателя": "Recipient full name",
+  "Комментарий — необязательно": "Comment — optional",
+  "Например: СБП/банк": "For example: bank transfer",
+  "Отправляю…": "Submitting…",
+  "Отправить заявку": "Submit request",
+  "Последние начисления": "Recent commissions",
+  "Начислений пока нет.": "No commissions yet.",
+  "Баланс партнёрки": "Partner balance",
+  "Заработано всего": "Total earned",
+  "Доступно": "Available",
+  "Ожидает выплаты": "Pending payout",
+  "Выплачено": "Paid out",
+  "Мои рефералы": "My referrals",
+  "Реферал": "Referral",
+  "Рефералов пока нет.": "No referrals yet.",
+  "оплатил": "Paid",
+  "новый": "New",
+  "История выплат": "Payout history",
+  "Выплат пока нет.": "No payouts yet.",
+  "Не удалось загрузить партнёрку": "Could not load partner dashboard",
+  "Повторить": "Retry",
+  "Загружаю партнёрский кабинет…": "Loading partner dashboard…",
+  "Данные подтягиваются из backend.": "Loading data from the backend.",
+  "Войти": "Sign in",
+  "Партнёрка": "Partners",
+  "текущий баланс": "Current balance",
+  "локальных запусков": "Local runs",
+  "live интеграций": "Live integrations",
+  "2 трека": "2 tracks",
+  "трека": "tracks",
+  "Не нужно разбираться в десятках сервисов — в Nabex уже собраны инструменты для фото, видео, музыки и контента в одном месте. Реферальная система до 30% вывод на карты РФ": "No need to navigate dozens of services — Nabex brings image, video, music and content tools together. Earn up to 30% through referrals, with payouts to Russian bank cards.",
+  "Вернуться к витрине": "Back to showcase",
+  "Тарифы": "Pricing",
+  "вход через Telegram или по почте": "Sign in with Telegram or email",
+  "Изображение появится здесь": "Your image will appear here",
+  "0 симв.": "0 chars",
+  "Добавить файл": "Add file",
+  "Основное изображение для редактирования или фотосессии.": "Main image for editing or a photoshoot.",
+  "Файл ещё не выбран": "No file selected",
+  "Сгенерировать · 2 ток.": "Generate · 2 tokens",
+  "Выбери режим, добавь изображения при необходимости и запусти генерацию.": "Choose a mode, add images if needed, and start generation.",
+  "API недоступен": "API unavailable",
+  "Не удалось загрузить voices": "Could not load voices",
+  "Не удалось загрузить категории": "Could not load categories",
+  "История видео": "Video history",
+  "Без звука": "No sound",
+  "Звук увеличивает стоимость на 1 токен за каждую секунду ролика.": "Audio adds 1 token per second of video.",
+  "▶ Запуск • 10 токенов": "▶ Start • 10 tokens",
+  "Стоимость генерации пересчитывается прямо в кнопке.": "The generation cost is updated directly on the button.",
+  "Идея": "Idea",
+  "Рабочая зона": "Workspace",
+  "Нажми «Создать музыку» справа. Сначала здесь появится анимация генерации, а затем готовые треки с плеерами.": "Click “Create music” on the right. A generation animation will appear here, followed by your tracks and audio players.",
+  "Дополнительные настройки Suno": "Additional Suno settings",
+  "Модель: V4_5 · Вокал авто": "Model: V4_5 · Auto vocals",
+  "Показать": "Show",
+  "Режим Music Studio": "Music Studio mode",
+  "Текст": "Lyrics",
+  "Основные параметры": "Basic settings",
+  "Название трека": "Track title",
+  "Название в библиотеке": "Title in library",
+  "Вокал": "Vocals",
+  "Настройки вокала, исключений и ползунки доступны в режиме «Текст».": "Vocal settings, exclusions, and sliders are available in Lyrics mode.",
+  "Язык": "Language",
+  "Стиль / жанр": "Style / genre",
+  "Настроение": "Mood",
+  "Детали трека": "Track details",
+  "История и результаты": "History and results",
+  "Сгенерировать 2 трека · 2 токена": "Generate 2 tracks · 2 tokens",
+  "0 сек": "0 sec",
+  "Выбор голоса": "Voice selection",
+  "· Язык:": "· Language:",
+  "Эти параметры применяются только к новому запуску на сайте и не переписывают историю.": "These settings apply only to new generations on the website and do not change your history.",
+  "История озвучек": "Voice history",
+  "Пока нет сохранённых озвучек. После первой генерации они появятся здесь.": "No saved voiceovers yet. They will appear here after your first generation.",
+  "Сгенерировать звук": "Generate audio",
+  "Введённый текст из центра отправится в TTS, сохранится в истории и вернётся готовым аудио-файлом прямо в рабочую область.": "The text entered in the center will be sent to text-to-speech, saved to your history, and returned as an audio file in your workspace.",
+  "Если аккаунт уже существует в Telegram, используй кнопку «Продолжить с Telegram» выше.": "If you already have a Telegram account, use the “Continue with Telegram” button above.",
+  "В профиле можно зарегистрироваться по email, привязать email к Telegram-аккаунту и позже привязать Telegram к email-аккаунту.": "In your profile, you can register with email, link an email to a Telegram account, and later link Telegram to an email account.",
+  "Чтобы создавать сайты, нужен вход через Telegram. После входа здесь появятся проекты, версии и запуск сборки через воркер.": "Sign in with Telegram to create websites. Your projects, versions, and build controls will appear here after sign-in.",
+  'Напиши задачу для ChatGPT, попроси идею, анализ, текст или помощь по проекту...': 'Describe a task for ChatGPT, ask for an idea, analysis, text or project help...',
+  'Опиши, какой prompt нужен: для фото, видео, улучшения черновика или по референсу…': 'Describe the prompt you need for an image, video, draft improvement or reference...',
+  'Скопировать промпт': 'Copy prompt',
+  'Прикрепить файлы': 'Attach files',
+  'Отправить': 'Send',
+  'Видео появится здесь': 'Your video will appear here',
+  'При открытии студии всегда показывается чистая рабочая область. Выбери модель справа, укажи параметры и нажми запуск.': 'A clean workspace is shown when you open the studio. Choose a model, set the parameters and start generation.',
+  'Скачать видео': 'Download video',
+  'Очистить': 'Clear',
+  'Убрать AI-референс': 'Remove AI reference',
+  'Сгенерирован из 1-го кадра через Nano Banana Pro.': 'Generated from the first frame with Nano Banana Pro.',
+  'Скачать изображение': 'Download image',
+  'Очистить результат': 'Clear result',
+  'В рабочую зону': 'Open in workspace',
+  'Открыт сохранённый результат из истории Image Studio.': 'Showing a saved result from Image Studio history.',
+  'История изображений': 'Image history',
+  'Параметры': 'Settings',
+  'Здесь сохраняются результаты из Image Studio. Можно открыть старую генерацию, скачать её или удалить из истории.': 'Image Studio results are saved here. You can open a previous generation, download it or remove it from history.',
+  'Обновить': 'Refresh',
+  'Загружаю историю изображений...': 'Loading image history...',
+  'Пока нет сохранённых изображений.': 'No saved images yet.',
+  'Семейство': 'Provider',
+  'Модель': 'Model',
+  'Режим': 'Mode',
+  'Стоимость и режим генерации зависят от выбранного семейства.': 'Generation mode and cost depend on the selected provider.',
+  'Базовое изображение': 'Base image',
+  'Исходное изображение': 'Source image',
+  'Reference images': 'Reference images',
+  'Source image': 'Source image',
+  'Base image': 'Base image',
+  'Start frame': 'Start frame',
+  'End frame': 'End frame',
+  'Last frame': 'Last frame',
+  'Avatar image': 'Avatar image',
+  'Motion video': 'Motion video',
+  'Reference videos': 'Reference videos',
+  'Prompt': 'Prompt',
+  'Скачать аудио': 'Download audio',
+  'Скачать трек': 'Download track',
+  'История генераций': 'Generation history',
+  'История': 'History',
+  'Генерация': 'Generation',
+  'Запустить генерацию': 'Generate',
+  'Создать': 'Create',
+  'Сохранить': 'Save',
+  'Удалить': 'Delete',
+  'Загрузить': 'Upload',
+  'Выбрать файл': 'Choose file',
+  'Перетащите файл сюда': 'Drop a file here',
+  'Ожидание': 'Waiting',
+  'Запущено': 'Started',
+  'В очереди': 'Queued',
+  'Обрабатывается': 'Processing',
+  'Готово': 'Completed',
+  'Ошибка': 'Error',
+  'Остановлено': 'Stopped',
+  "Категории": "Categories",
+  "Доступ к промтам открыт только для авторизованных пользователей.": "Prompt access is available to signed-in users only.",
+  "Подборки": "Collections",
+  "Нажми на подборку — ниже откроются карточки этой категории.": "Select a collection to view its prompt cards below.",
+  "Нет групп в этой категории.": "No collections in this category.",
+  "Выбери категорию сверху — затем откроются её подборки.": "Choose a category above to view its collections.",
+  "Нет cover": "No cover",
+  "Группа": "Group",
+  "Открыта подборка": "Collection opened",
+  "Нажми, чтобы открыть карточки": "Select to open cards",
+  "Без model hint": "No model hint",
+  "Открыть": "Open",
+  "Копировать": "Copy",
+  "Личный кабинет NABEX": "NABEX ACCOUNT",
+  "Рады видеть,": "Welcome back,",
+  "Здесь собраны настройки аккаунта и состояние вашего баланса.": "Your account settings and balance are shown here.",
+  "Баланс токенов": "Token balance",
+  "Операций в истории:": "History transactions:",
+  "История обновится при загрузке": "History will update when loaded",
+  "СТАТИСТИКА": "STATISTICS",
+  "Мои генерации": "My generations",
+  "Записи из истории ваших AI-студий": "Records from your AI studio history",
+  "Загружаю историю генераций…": "Loading generation history…",
+  "Не все истории удалось загрузить:": "Some histories could not be loaded:",
+  "готово": "completed",
+  "в работе": "in progress",
+  "с ошибкой": "failed",
+  "Вход и регистрация": "Sign in and registration",
+  "Для пользователей Telegram-бота это основной способ входа.": "For Telegram bot users, this is the primary sign-in method.",
+  "Вход по почте": "Sign in with email",
+  "Регистрация": "Register",
+  "Пароль": "Password",
+  "Повтори пароль": "Repeat password",
+  "Минимум 6 символов": "At least 6 characters",
+  "Отправить код": "Send code",
+  "Код из письма": "Email verification code",
+  "Подтверждение": "Verification",
+  "Подтвердить и войти": "Verify and sign in",
+  "После подтверждения почты ты сразу войдёшь в аккаунт.": "You will be signed in as soon as your email is verified.",
+  "Войти по почте": "Sign in with email",
+  "Перейти ко входу": "Go to sign in",
+  "Назад к витрине": "Back to showcase",
+  "текущий баланс": "current balance",
+  "локальных запусков": "local runs",
+  "live интеграций": "live integrations",
+  "Как сейчас устроено": "How it works today",
+  "Wallet уже читается через серверную сессию пользователя. Дальше сюда можно перенести пакеты, YooKassa / Stars, историю hold/refund и детализацию затрат по моделям.": "Wallet is already read through the user server session. Packages, YooKassa / Stars, hold/refund history and model-level cost details can be added here later.",
+  "Подготовленная архитектура": "Prepared architecture",
+  "UI уже имеет отдельный billing-раздел. Когда будут web-роуты для платежей и истории транзакций, сюда просто подставится серверный data layer.": "The UI already has a dedicated billing section. Once payment and transaction-history web routes are available, the server data layer can be connected here.",
+  "Рекомендация": "Recommendation",
+  "Держи пополнение и биллинг как отдельный поток, но не разрывай его с генерациями: стоимость всегда должна считаться и показываться в правом inspector перед запуском.": "Keep top-ups and billing as a separate flow, but connect them to generation: the cost should always be calculated and shown in the inspector before launch.",
+  "Текст для озвучки": "Text to speech",
+  "Главная рабочая зона Voice Studio: пишешь текст, запускаешь генерацию и сразу получаешь готовый звук ниже.": "The main Voice Studio workspace: enter text, start generation and get the finished audio below.",
+  "Вставь текст для озвучки. Например: приветствие, дикторский текст для рекламы, voice-over для видео, CTA, сценарий ролика...": "Enter text to narrate, such as a greeting, ad narration, video voice-over, CTA or script...",
+  "Выбранный голос:": "Selected voice:",
+  "Очистить результат": "Clear result",
+  "Результат": "Result",
+  "Здесь появляется готовый audio-файл с прослушиванием и скачиванием.": "Your generated audio appears here with playback and download options.",
+  "Скачать звук": "Download audio",
+  "Открыта сохранённая озвучка из истории Voice Studio.": "Showing saved audio from Voice Studio history.",
+  "Генерирую аудио...": "Generating audio...",
+  "Пока результата нет": "No result yet",
+  "Как только ElevenLabs вернёт файл, здесь появится плеер и кнопка скачивания.": "The player and download button will appear here when ElevenLabs returns the file.",
+  "Напиши текст, выбери голос справа и запусти генерацию.": "Enter text, choose a voice on the right and start generation.",
+  "Голос не выбран": "No voice selected",
+  "Авто": "Auto",
+  "Русский": "Russian",
+  "Українська": "Ukrainian",
+  "Женский вокал": "Female vocals",
+  "Мужской вокал": "Male vocals",
+  "Вокал авто": "Auto vocals",
+  "Инструментал": "Instrumental",
+  "Описание трека": "Track description",
+  "Описание трека для Udio": "Track description for Udio",
+  "Опиши звучание, вокал, динамику и общий вайб будущего трека.": "Describe the sound, vocals, dynamics and overall feel of your track.",
+  "Это главный текст запуска для Udio. Чем точнее описание, тем лучше результат.": "This is the main Udio prompt. The more precise the description, the better the result.",
+  "Шаблон": "Template",
+  "Инструменты Suno": "Suno tools",
+  "Текст песни": "Lyrics",
+  "Создание песни": "Create a song",
+  "Генератор текста песни": "Lyrics generator",
+  "Вход": "Sign in",
+  "Войти": "Sign in",
+  "Выйти": "Sign out",
+  "Профиль": "Profile",
+  "Настройки профиля": "Profile preferences",
+  "Язык интерфейса": "Interface language",
+  "Уведомления о генерациях": "Generation notifications",
+  "Новости и обновления NABEX": "NABEX news and updates",
+  "Сохранить настройки": "Save preferences",
+  "Платежи": "Payments",
+  "Расходы": "Expenses",
+  "Мои расходы": "My expenses",
+  "Сайт Creator": "Site Creator",
+  "Новый проект сайта": "New website project",
+  "Название проекта": "Project name",
+  "Баланс": "Balance",
+  "Бриф сайта": "Website brief",
+  "Скачать образец брифа": "Download brief sample",
+  "Готовые тексты и доп. материалы": "Ready-made copy and additional materials",
+  "Создать проект": "Create project",
+  "Очистить поля": "Clear fields",
+  "Обновить список": "Refresh list",
+  "Выбери проект": "Choose a project",
+  "Текущая версия": "Current version",
+  "Перейти к витрине": "Go to showcase",
+  "Редактор видео": "Video editor",
+  "Открой ролик в рабочей зоне, чтобы редактировать его.": "Open a video in the workspace to edit it.",
+  "Удалить": "Remove",
+  "громкость %": "Volume %",
+  "Длина аудио:": "Audio length:",
+  "Пока нет аудио-вставок. Можно добавить до 3 кусочков.": "No audio clips yet. You can add up to 3 clips.",
+  "Библиотека": "Library",
+  "Очередь склейки пока пуста. Активный ролик можно добавить кнопкой ниже.": "The merge queue is empty. Add the active video using the button below.",
+  "Видео": "Video",
+  "Обрезка": "Trim",
+  "Старт, сек": "Start, sec",
+  "Конец, сек": "End, sec",
+  "Сбросить диапазон": "Reset range",
+  "Звук видео": "Video audio",
+  "Громкость, %": "Volume, %",
+  "Исходный звук будет удалён.": "Original audio will be removed.",
+  "0% = фактически mute, 100% = как в исходном ролике.": "0% = muted, 100% = original volume.",
+  "Аудио-вставки": "Audio clips",
+  "Добавить аудио": "Add audio",
+  "Склейка роликов": "Merge videos",
+  "Активный ролик": "Active video",
+  "Добавить из библиотеки": "Add from library",
+  "Загрузить с компьютера": "Upload from computer",
+  "Для кнопки «Добавить из библиотеки» используется выбранный ролик из истории справа.": "The selected video from the history panel is used for “Add from library”.",
+  "Готово к сохранению": "Ready to save",
+  "Обработка...": "Processing...",
+  "Сохранить как новый ролик": "Save as new video",
+  "Потяни ползунок по изображению, чтобы посмотреть до и после апскейла.": "Drag the slider to compare the image before and after upscaling.",
+  "До": "Before",
+  "После": "After",
+  "Кисть": "Brush",
+  "Ластик": "Eraser",
+  "Залить всё": "Fill all",
+  "Размер кисти": "Brush size",
+  "Нет source video": "No source video",
+  "Прикрепи исходное видео, чтобы открыть рабочую область для Select.": "Attach a source video to open the Select workspace.",
+  "1-й кадр видео. Отмечай сам объект: только он будет заменён в SwitchX Select.": "Video first frame. Mark the object itself; only it will be replaced in SwitchX Select.",
+  "Настройки применяются сразу. Генерация запускается нижней кнопкой «Создать».": "Settings apply immediately. Start generation using the Create button below.",
+  "Продолжить с Telegram": "Continue with Telegram",
+  "Войти в workspace можно через Telegram или по email. Если аккаунт уже создан в Telegram, почту можно привязать в профиле.": "Sign in to your workspace with Telegram or email. If your account was created with Telegram, you can link an email in your profile.",
+  "Войти / зарегистрироваться по почте": "Sign in / register with email",
+  "Telegram нужен для существующих пользователей бота. Для новых пользователей доступна регистрация по email.": "Telegram sign-in is for existing bot users. New users can register with email.",
+  "Вход в AstraBot Workspace": "Sign in to AstraBot Workspace",
+  "Закрыть": "Close",
+  "Создать аккаунт": "Create account",
+  "Сбросить пароль": "Reset password",
+  "С возвращением": "Welcome back",
+  "Зарегистрируйся, чтобы создавать контент": "Register to create content",
+  "Получите код на почту и задайте новый пароль": "Get an email code and set a new password",
+  "Войдите, чтобы создавать": "Sign in to start creating",
+  "скоро": "coming soon",
+  "или по EMAIL": "or with EMAIL",
+  "Забыли пароль?": "Forgot password?",
+  "Нет аккаунта?": "No account?",
+  "Есть аккаунт?": "Already have an account?",
+  "Вернуться ко входу": "Back to sign in",
+  "Отправить код заново": "Resend code",
+  "Сохранить новый пароль": "Save new password",
+  "Пока пусто": "Nothing here yet",
+  "Студия в разработке": "Studio under development",
+  "Для этой студии пока нет workspace-renderer.": "A workspace renderer is not available for this studio yet.",
+  "Выбран": "Selected",
+  "Нажми для выбора": "Select",
+  "Голоса ещё не загружены. Обнови страницу или перезайди во вкладку Voice Studio.": "No voices loaded yet. Refresh the page or reopen Voice Studio.",
+  "Текущий голос:": "Current voice:",
+  "не выбран": "not selected",
+  "Расширенные настройки": "Advanced settings",
+  "Семейство": "Provider",
+  "Стоимость и режим генерации зависят от выбранного семейства.": "Generation mode and cost depend on the selected provider.",
+  "Справа выбери семейство, режим, добавь входные изображения при необходимости и запусти генерацию. Для сохранённых результатов используй историю изображений в правой панели.": "Choose a provider and mode on the right, add input images if needed and start generation. Use image history in the right panel to access saved results.",
+  "Жди финальный результат в центральной рабочей зоне.": "Wait for the final result in the central workspace.",
+  "Идёт…": "Running…",
+  "Запуск": "Start",
+  "Сгенерировать": "Generate",
+  "ток.": "tokens",
+  "симв.": "chars",
+  "Ошибка": "Error",
+  "Войти": "Sign in",
+  "Выйти": "Sign out",
+  "Проверь email": "Check your email",
+  "Укажи корректный email.": "Enter a valid email address.",
+  "Нужен пароль": "Password required",
+  "Введите пароль.": "Enter your password.",
+  "Слабый пароль": "Weak password",
+  "Пароли не совпадают": "Passwords do not match",
+  "Проверь оба поля пароля.": "Check both password fields.",
+  "Код отправлен": "Code sent",
+  "Проверь почту и введи код подтверждения.": "Check your email and enter the verification code.",
+  "Не удалось войти": "Sign-in failed",
+  "Вход выполнен": "Signed in",
+  "Ты вошёл по email.": "You are signed in with email.",
+  "Не удалось отправить код": "Could not send code",
+  "Подтверждение": "Verification",
+  "Нужен вход": "Sign-in required",
+  "Сначала войди через Telegram, чтобы использовать боевые действия.": "Sign in with Telegram before using live actions.",
+  "Настройки сохранены": "Preferences saved",
+  "Они будут доступны при входе с других устройств.": "They will be available when you sign in on other devices.",
+  "Проверь email": "Check your email",
+  "Укажи корректный email.": "Enter a valid email address.",
+  "Нужен пароль": "Password required",
+  "Введите пароль.": "Enter your password.",
+  "Слабый пароль": "Weak password",
+  "Минимум 6 символов.": "At least 6 characters.",
+  "Пароли не совпадают": "Passwords do not match",
+  "Проверь оба поля пароля.": "Check both password fields.",
+  "Код отправлен": "Code sent",
+  "Проверь почту и введи код подтверждения.": "Check your email and enter the verification code.",
+  "Вход выполнен": "Signed in",
+  "Ты вошёл по email.": "You are signed in with email.",
+  "Не удалось войти": "Sign-in failed",
+  "Не удалось отправить код": "Could not send code",
+  "Генерация запущена": "Generation started",
+  "Недостаточно токенов": "Not enough tokens",
+  "Ошибка генерации": "Generation error",
+  "Файл загружен": "File uploaded",
+  "Не удалось загрузить файл": "Could not upload file",
+  "Ссылка скопирована": "Link copied",
+  "Скопировано в буфер обмена": "Copied to clipboard",
+};
+
+function applyInterfaceTranslations(root = document) {
+  if (!isEnglishInterface()) return;
+  const walker = document.createTreeWalker(root.body || root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  nodes.forEach((node) => {
+    const original = String(node.nodeValue || '');
+    const trimmed = original.trim();
+    const translated = NABEX_EN_TEXT[trimmed];
+    if (!translated) return;
+    const start = original.indexOf(trimmed);
+    node.nodeValue = original.slice(0, start) + translated + original.slice(start + trimmed.length);
+  });
+  const attributes = ['placeholder', 'title', 'aria-label'];
+  root.querySelectorAll?.('[placeholder], [title], [aria-label]').forEach((element) => {
+    attributes.forEach((attribute) => {
+      const value = element.getAttribute(attribute);
+      if (value && NABEX_EN_TEXT[value.trim()]) element.setAttribute(attribute, NABEX_EN_TEXT[value.trim()]);
+    });
+  });
+}
+
 function render() {
   const snapshot = captureRenderSnapshot();
   ensureChatModeCompatibility();
@@ -12409,6 +13624,7 @@ function render() {
   mountTelegramLogin('profileTelegramLoginMount', 'login');
   mountTelegramLogin('profileTelegramLinkMount', 'link');
   renderLandingView();
+  applyInterfaceTranslations(document);
   enhanceCustomSelects();
   attachImageCompareInteractions();
   if (state.view !== 'workspace') initShowcaseMedia();
@@ -12656,6 +13872,7 @@ async function restorePendingVoiceRun() {
 }
 
 async function init() {
+  applyProfilePreferences();
   normalizeMobileStartupView();
   initMobileSplash();
   if (NB3_PREVIEW) {
@@ -12681,6 +13898,11 @@ async function init() {
   if (state.authToken) {
     await loadMe();
     if (state.authToken && state.me) {
+      await loadProfilePreferences({ silent: true });
+      if (state.profilePreferences.loaded && BOOT_QUERY.get('studio') !== 'partner') {
+        state.view = state.profilePreferences.start_page === 'workspace' ? 'workspace' : 'showcase';
+        renderLandingView();
+      }
       bindPendingPartnerRef().catch(() => {});
       loadBalanceHistory({ silent: true, force: state.studio === 'profile', renderNow: state.studio === 'profile' }).catch(() => {});
       if (state.studio === 'partner') loadPartnerDashboard({ silent: true, force: true, renderNow: true }).catch(() => {});

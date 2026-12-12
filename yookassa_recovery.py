@@ -8,7 +8,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from billing_db import resolve_billing_user_id
 from subscriptions_db import get_subscription_plan
-from yookassa_flow import fetch_yookassa_payment
+from yookassa_flow import fetch_yookassa_payment, fetch_yookassa_refund
 from yookassa_accounts import account_name, get_shop, intent_account, validate_provider_shop
 from yookassa_store import (
     claim_yookassa_payment,
@@ -21,6 +21,7 @@ from yookassa_store import (
     release_yookassa_payment,
     release_yookassa_subscription_user_lock,
     update_yookassa_provider_status,
+    record_yookassa_refund,
 )
 
 PUBLIC_SUBSCRIPTION_PLAN_CODES = {"spark", "pulse", "nexus"}
@@ -352,3 +353,61 @@ async def reconcile_yookassa_payment(
                 # deadlock future payments. Do not turn a completed credit into an
                 # apparent failure merely because cleanup could not reach Supabase.
                 pass
+
+
+async def reconcile_yookassa_refund(
+    refund_id: str, *, expected_account: str = "legacy"
+) -> Dict[str, Any]:
+    """Verify a YooKassa refund and persist its monetary record idempotently.
+
+    This is deliberately not wired into the public webhook until the SQL migration
+    is applied and verified in the target database. It never adjusts token balances.
+    """
+    account = account_name(expected_account)
+    shop = get_shop(account)
+    refund = await fetch_yookassa_refund(refund_id, account=account)
+    if str(refund.get("id") or "").strip() != str(refund_id or "").strip():
+        raise RuntimeError("YooKassa refund id mismatch")
+    payment_id = str(refund.get("payment_id") or "").strip()
+    if not payment_id:
+        raise RuntimeError("YooKassa refund has no payment_id")
+    status = str(refund.get("status") or "").strip().lower()
+    if status not in {"pending", "succeeded", "canceled"}:
+        raise RuntimeError("unsupported YooKassa refund status")
+    amount_obj = refund.get("amount")
+    if not isinstance(amount_obj, dict):
+        raise RuntimeError("YooKassa refund amount is missing")
+    currency = str(amount_obj.get("currency") or "").strip().upper()
+    if currency != "RUB":
+        raise RuntimeError("YooKassa refund currency mismatch")
+    try:
+        amount = Decimal(str(amount_obj.get("value") or "").strip())
+        amount = amount.quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError):
+        raise RuntimeError("YooKassa refund amount is invalid")
+    if not amount.is_finite() or amount <= 0 or amount != Decimal(str(amount_obj.get("value")).strip()):
+        raise RuntimeError("YooKassa refund amount is invalid")
+
+    result = record_yookassa_refund(
+        refund_id=str(refund["id"]),
+        payment_id=payment_id,
+        shop_account=account,
+        shop_id=shop.shop_id,
+        status=status,
+        amount=format(amount, ".2f"),
+        payment_amount=str(refund.get("_originating_payment_amount") or ""),
+        currency=currency,
+        provider_created_at=refund.get("created_at"),
+        provider_updated_at=refund.get("updated_at"),
+    )
+    return {
+        "ok": True,
+        "refund_id": str(refund["id"]),
+        "payment_id": payment_id,
+        "shop_account": account,
+        "status": str(result.get("status") or status),
+        "amount": format(amount, ".2f"),
+        "currency": currency,
+        "inserted": bool(result.get("inserted")),
+        "token_balance_changed": False,
+    }

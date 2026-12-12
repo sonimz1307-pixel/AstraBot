@@ -3,12 +3,12 @@ from __future__ import annotations
 import os
 from typing import Optional, List, Dict, Any
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from app.services.eleven_tts import ElevenTTS
-from app.routers.prompts_admin import _check_telegram_init_data
+from app.services.workspace_auth import get_current_workspace_user
 from free_plan_limits import FEATURE_TTS, FreePlanLimitError, consume_free_usage, free_limit_http_detail, release_free_usage, validate_free_tts_text
 
 router = APIRouter(prefix="/api/tts", tags=["tts"])
@@ -40,28 +40,6 @@ def _get_tts() -> ElevenTTS:
     return _tts
 
 
-def _safe_uid(*values: Any) -> int:
-    for value in values:
-        try:
-            text = str(value or "").strip()
-            if text and text.isdigit():
-                uid = int(text)
-                if uid > 0:
-                    return uid
-        except Exception:
-            continue
-    return 0
-
-
-def _uid_from_initdata(x_tg_initdata: Optional[str]) -> int:
-    init_data = str(x_tg_initdata or "").strip()
-    if not init_data:
-        return 0
-    verified = _check_telegram_init_data(init_data)
-    user = verified.get("user") if isinstance(verified, dict) else {}
-    return _safe_uid((user or {}).get("id"))
-
-
 def _consume_tts_limit(user_id: int, text: str) -> None:
     if user_id <= 0:
         raise HTTPException(
@@ -89,21 +67,18 @@ class TTSGenerateIn(BaseModel):
     # Defaults: safe for Russian too
     model_id: str = Field(default="eleven_multilingual_v2")
     output_format: str = Field(default="mp3_44100_128")
-    uid: Optional[int] = Field(default=None, ge=1)
 
 
 @router.post("/generate")
 async def generate(
     payload: TTSGenerateIn,
-    uid: Optional[str] = Query(default=None),
-    x_uid: Optional[str] = Header(default=None, alias="X-UID"),
-    x_tg_initdata: Optional[str] = Header(default=None, alias="X-TG-INITDATA"),
+    user: Dict[str, Any] = Depends(get_current_workspace_user),
 ):
     """Generate TTS audio bytes (mp3 by default)."""
     if payload.voice_id not in ALLOWED_VOICE_IDS:
         raise HTTPException(status_code=400, detail="voice_id is not allowed")
 
-    user_id = _uid_from_initdata(x_tg_initdata) if str(x_tg_initdata or "").strip() else _safe_uid(payload.uid, uid, x_uid)
+    user_id = int(user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
     _consume_tts_limit(user_id, payload.text)
 
     tts = _get_tts()

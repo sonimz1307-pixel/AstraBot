@@ -31,10 +31,18 @@ function harness({refs = 0, mode = 'text_to_image', prices = [2,4], model = 'gpt
   return {state, posts, run:()=>ctx.runImage(), load:()=>ctx.loadImage26Tariffs(), cost:()=>ctx.imageRunCost(), setPrices:p=>{current=p;}};
 }
 
-test('isolated GPT Image 2.6 staging frontend never targets production API',()=>{
-  assert.ok(source.includes("const FIXED_API_BASE = window.location.hostname === 'nabex-gpt-image26-staging-fqw8.onrender.com'"));
-  assert.ok(source.includes("? 'https://nabex-gpt-image26-backend-staging-fqw8.onrender.com'"));
-  assert.ok(source.includes(": 'https://nabex.ru';"));
+test('Render GPT Image 2.6 staging preview derives its matching API and leaves production unchanged',()=>{
+  const start = source.indexOf('const PRODUCTION_API_BASE');
+  const end = source.indexOf('const DEFAULT_API_BASE', start);
+  assert.ok(start >= 0 && end > start);
+  const bootstrap = source.slice(start, end);
+  const resolve = hostname => vm.runInNewContext(bootstrap + '\nFIXED_API_BASE', {
+    window: { location: { hostname } },
+  });
+  assert.equal(resolve('nabex-gpt-image26-staging-0a4c.onrender.com'), 'https://nabex-gpt-image26-backend-staging-0a4c.onrender.com');
+  assert.equal(resolve('nabex-gpt-image26-staging-z91x.onrender.com'), 'https://nabex-gpt-image26-backend-staging-z91x.onrender.com');
+  assert.equal(resolve('nabex.ru'), 'https://nabex.ru');
+  assert.equal(resolve('other.onrender.com'), 'https://nabex.ru');
 });
 
 test('switching Flare and Sunburst preserves edit mode, prompt, and reference files',()=>{

@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional, Sequence
 
 import redis.asyncio as redis
 from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import RedisError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
 _QUEUE_PREFIX = os.getenv("REDIS_QUEUE_PREFIX", "astrabot:queue").strip().rstrip(":")
@@ -323,24 +324,63 @@ async def _reset_redis_client() -> None:
             pass
 
 
-async def enqueue_job(job: Dict[str, Any], queue_name: Optional[str] = None) -> str:
+class QueueEnqueueUnconfirmed(RuntimeError):
+    def __init__(self, job_id: str):
+        self.job_id = job_id
+        super().__init__(f"Redis could not confirm submission {job_id}")
+
+
+_PUSH_LIST_JOB_ONCE = """
+local receipt = redis.call('GET', KEYS[2])
+if receipt == 'enqueued' then return 1 end
+if receipt == 'cancelled' then return 0 end
+redis.call('SET', KEYS[2], 'enqueued', 'EX', ARGV[2])
+local pushed = redis.pcall('RPUSH', KEYS[1], ARGV[1])
+if type(pushed) == 'table' and pushed.err then
+    redis.call('DEL', KEYS[2])
+    return pushed
+end
+return 1
+"""
+
+_CONFIRM_OR_CANCEL_LIST_JOB = """
+if redis.call('GET', KEYS[1]) == 'enqueued' then return 1 end
+redis.call('SET', KEYS[1], 'cancelled', 'EX', ARGV[1])
+return 0
+"""
+
+
+async def enqueue_job(
+    job: Dict[str, Any], queue_name: Optional[str] = None, *, dedupe_ttl_sec: int | None = None,
+) -> str:
     """
     Push job (dict) into Redis list.
-    Returns job_id (string). If missing, generates one.
+    Returns job_id (string). If missing, generates one. With a receipt TTL,
+    retries use the same job ID and only append once.
     """
     job_id = str(job.get("job_id") or job.get("id") or "")
     if not job_id:
+        if dedupe_ttl_sec is not None:
+            raise ValueError("A stable job_id is required for a list queue receipt")
         job_id = f"job_{int(time.time() * 1000)}"
         job["job_id"] = job_id
 
     payload = json.dumps(job, ensure_ascii=False)
     key = _queue_key(queue_name)
+    if dedupe_ttl_sec is not None and dedupe_ttl_sec <= 0:
+        raise ValueError("The list queue receipt TTL must be positive")
+    receipt_key = f"{key}:receipt:{job_id}" if dedupe_ttl_sec is not None else None
     last_exc: Optional[BaseException] = None
 
     for attempt in range(1, _REDIS_ENQUEUE_ATTEMPTS + 1):
         try:
             r = await get_redis()
-            await r.rpush(key, payload)
+            if receipt_key:
+                accepted = await r.eval(_PUSH_LIST_JOB_ONCE, 2, key, receipt_key, payload, dedupe_ttl_sec)
+                if not accepted:
+                    raise RuntimeError(f"Redis submission {job_id} was cancelled")
+            else:
+                await r.rpush(key, payload)
             return job_id
         except (RedisTimeoutError, RedisConnectionError) as exc:
             last_exc = exc
@@ -352,7 +392,22 @@ async def enqueue_job(job: Dict[str, Any], queue_name: Optional[str] = None) -> 
             await _reset_redis_client()
             if attempt < _REDIS_ENQUEUE_ATTEMPTS:
                 await asyncio.sleep(_REDIS_RECONNECT_SLEEP_SEC)
+        except RedisError as exc:
+            if not receipt_key or last_exc is None:
+                raise
+            last_exc = exc
+            break
 
+    if receipt_key:
+        try:
+            r = await get_redis()
+            # A cancellation receipt also blocks a timed-out request that arrives later.
+            accepted = await r.eval(_CONFIRM_OR_CANCEL_LIST_JOB, 1, receipt_key, dedupe_ttl_sec)
+        except Exception as exc:
+            raise QueueEnqueueUnconfirmed(job_id) from exc
+        if accepted:
+            return job_id
+        raise RuntimeError(f"Redis did not enqueue submission {job_id}") from last_exc
     raise RuntimeError(f"Redis enqueue failed after {_REDIS_ENQUEUE_ATTEMPTS} attempts: {last_exc}")
 
 

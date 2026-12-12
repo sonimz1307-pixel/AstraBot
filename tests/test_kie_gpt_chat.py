@@ -11,6 +11,7 @@ import httpx
 from PIL import Image
 
 import kie_gpt_chat as chat
+import kie_claude_chat as claude_chat
 
 
 class KieGptChatTests(unittest.IsolatedAsyncioTestCase):
@@ -79,6 +80,24 @@ class KieGptChatTests(unittest.IsolatedAsyncioTestCase):
         request, = self.requests
         self.assertEqual(str(request.url), chat.FILE_UPLOAD_URL)
         self.assertIn(b"image/png", request.content)
+
+    def test_responses_endpoint_uses_configured_kie_base(self):
+        with patch.dict(os.environ, {"KIE_API_BASE": "https://kieai.erweima.ai"}, clear=False):
+            self.assertEqual(chat._responses_url(), "https://kieai.erweima.ai/codex/v1/responses")
+        with patch.dict(os.environ, {
+            "KIE_API_BASE": "https://kieai.erweima.ai",
+            "KIE_GPT_RESPONSES_URL": "https://custom.example/responses",
+        }, clear=False):
+            self.assertEqual(chat._responses_url(), "https://custom.example/responses")
+
+    def test_claude_endpoint_uses_configured_kie_base(self):
+        with patch.dict(os.environ, {"KIE_API_BASE": "https://kieai.erweima.ai"}, clear=False):
+            self.assertEqual(claude_chat._kie_claude_api_url(), "https://kieai.erweima.ai/claude/v1/messages")
+        with patch.dict(os.environ, {
+            "KIE_API_BASE": "https://kieai.erweima.ai",
+            "KIE_CLAUDE_API_URL": "https://custom.example/messages",
+        }, clear=False):
+            self.assertEqual(claude_chat._kie_claude_api_url(), "https://custom.example/messages")
 
     async def test_missing_key_makes_no_request(self):
         with patch.dict(os.environ, {}, clear=True), self.assertRaises(chat.KieGptChatError):
