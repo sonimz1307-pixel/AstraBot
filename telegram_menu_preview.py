@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 
 import main as bot
+from app.services.music_pricing import render_music_tariffs
 from app.services.sunoapi_client import SUNOAPI_MODELS
 
 
@@ -71,7 +72,7 @@ async def health():
 
 @app.get("/webapp/music", response_class=HTMLResponse)
 async def music():
-    html = MUSIC_PAGE.read_text(encoding="utf-8")
+    html = render_music_tariffs(MUSIC_PAGE.read_text(encoding="utf-8"))
     return HTMLResponse(
         html.replace("<body>", '<body data-telegram-menu-preview="1">', 1),
         headers={"Cache-Control": "no-store"},

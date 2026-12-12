@@ -115,6 +115,7 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_seedance25_worker_processor.py' -v
       - run: python -m unittest discover -s tests -p 'test_kling3_kie_reliable_worker.py' -v
       - run: python -m unittest discover -s tests -p 'test_workspace_music_reliable.py' -v
+      - run: python -m unittest discover -s tests -p 'test_music_tariff_parity.py' -v
       - run: python -m unittest discover -s tests -p 'test_workspace_suno_models.py' -v
       - run: python -m unittest discover -s tests -p 'test_telegram_suno_models.py' -v
       - run: python -m unittest discover -s tests -p 'test_telegram_menu_preview.py' -v

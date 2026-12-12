@@ -313,6 +313,7 @@ const state = {
   bootstrap: {
     chatModels: DEFAULT_CHAT_MODELS,
     liveIntegrations: ['workspace_chat', 'balance', 'kling3', 'tts', 'songwriter', 'prompts'],
+    musicTariffs: {},
   },
   chat: {
     model: DEFAULT_CHAT_MODEL,
@@ -6954,6 +6955,11 @@ function renderMusicWorkspace() {
 function renderMusicInspector() {
   ensureMusicCompatibility({ preserveLyricsTab: true });
   const isSuno = state.music.ai === 'suno';
+  const runConfig = musicInspectorRunConfig();
+  const price = state.bootstrap.musicTariffs[state.music.ai];
+  const priceText = runConfig.action === 'run-music' && Number.isSafeInteger(price) && price >= 0
+    ? (isEnglishInterface() ? `Per run: ${price} tokens` : `За запуск: ${price} ток.`)
+    : '';
   const vocalLabel = state.music.instrumental
     ? 'Инструментал'
     : state.music.vocalGender === 'f'
@@ -7073,7 +7079,8 @@ function renderMusicInspector() {
       <div class="inspector-card music-inspector-card music-inspector-run studio-run-card">
         ${state.music.errorText ? `<div class="music-warning">${escapeHtml(state.music.errorText)}</div>` : ''}
         ${isSuno && state.music.activeTab === 'tools' ? `<div class="help-text" style="margin-bottom:10px;">Сейчас активен режим инструментов Suno. Нижняя кнопка запускает выбранное действие для готового аудио.</div>` : ''}
-        <button class="btn primary music-run-btn ${musicInspectorRunConfig().loading ? 'loading' : ''}" data-action="${escapeHtml(musicInspectorRunConfig().action)}" ${musicInspectorRunConfig().disabled ? 'disabled' : ''}>${escapeHtml(musicInspectorRunConfig().label)}</button>
+        ${priceText ? `<div class="help-text" id="musicRunPrice">${escapeHtml(priceText)}</div>` : ''}
+        <button class="btn primary music-run-btn ${runConfig.loading ? 'loading' : ''}" data-action="${escapeHtml(runConfig.action)}" ${runConfig.disabled ? 'disabled' : ''}>${escapeHtml(runConfig.label)}</button>
       </div>
       ${renderMobileSettingsSaveCard()}
     </div>
@@ -9578,6 +9585,7 @@ async function loadBootstrap() {
       state.bootstrap.chatModels = [...new Set([GPT_CHAT_MODEL, ...data.chat_models.map((model) => chatModelForMode(model, 'chat'))])];
     }
     if (Array.isArray(data.live_integrations)) state.bootstrap.liveIntegrations = data.live_integrations;
+    state.bootstrap.musicTariffs = data.music_tariffs || {};
     if (data.user) state.me = data.user;
     if (typeof data.balance_tokens !== 'undefined') state.balance = Number(data.balance_tokens || 0);
   } catch (e) {

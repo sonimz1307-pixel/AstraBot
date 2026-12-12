@@ -502,6 +502,7 @@ from topaz_image_replicate import TopazImageParams, run_topaz_image_upscale
 from topaz_pricing import get_photo_preset_settings, get_photo_preset_tokens
 from app.services import tbank_payments
 from app.services.checkout_options import checkout_options, log_checkout_configuration, select_checkout_account
+from app.services.music_pricing import music_cost_tokens
 from app.services.sunoapi_client import MODELS as SUNO_V6_MODELS
 from app.services.sunoapi_client import SUNOAPI_MODELS, build_music_generation_payload
 from fastapi.responses import JSONResponse
@@ -1619,8 +1620,6 @@ PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
 SUNOAPI_CALLBACK_SECRET = os.getenv("SUNOAPI_CALLBACK_SECRET", "").strip()
 SUNOAPI_POLL_TIMEOUT_SEC = int(os.getenv("SUNOAPI_POLL_TIMEOUT_SEC", "600"))
 PIAPI_POLL_TIMEOUT_SEC = int(os.getenv("PIAPI_POLL_TIMEOUT_SEC", "300"))
-WORKSPACE_MUSIC_COST_TOKENS = max(0, int(os.getenv("WORKSPACE_MUSIC_COST_TOKENS", "2") or "2"))
-WORKSPACE_UDIO_COST_TOKENS = max(0, int(os.getenv("WORKSPACE_UDIO_COST_TOKENS", "0") or "0"))
 WORKSPACE_MUSIC_UPLOAD_SIGNED_TTL_SEC = max(3600, int(os.getenv("WORKSPACE_MUSIC_UPLOAD_SIGNED_TTL_SEC", "86400") or "86400"))
 class WorkspaceMusicSubmissionUnknownError(RuntimeError):
     """Provider may have accepted createTask but did not return a usable taskId."""
@@ -3925,6 +3924,7 @@ async def workspace_bootstrap(user: Optional[Dict[str, Any]] = Depends(get_optio
         "chat_models": _chat_models(),
         "live_integrations": ["workspace_chat", "balance", "kling3", "tts", "songwriter", "prompts"],
         "auth_required": True,
+        "music_tariffs": {ai: music_cost_tokens(ai) for ai in ("suno", "udio")},
     }
     if user:
         uid = int(user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
@@ -7744,12 +7744,6 @@ def _workspace_music_prompt_text(payload: MusicGenerateIn, ai: str, mode: str) -
     return str(payload.idea_text or "").strip()
 
 
-def _workspace_music_cost_tokens(payload: MusicGenerateIn, ai: str, backend: str) -> int:
-    if ai == "udio":
-        return int(WORKSPACE_UDIO_COST_TOKENS)
-    return int(WORKSPACE_MUSIC_COST_TOKENS)
-
-
 def _workspace_music_charge_reason(ai: str, backend: str) -> str:
     return "workspace_music"
 
@@ -9930,7 +9924,7 @@ async def workspace_music_run(payload: MusicGenerateIn, user: Dict[str, Any] = D
         balance = int(get_balance(uid) or 0)
     except Exception:
         balance = 0
-    cost = _workspace_music_cost_tokens(payload, ai, backend)
+    cost = music_cost_tokens(ai)
     if cost > 0 and balance < cost:
         raise HTTPException(status_code=402, detail=f"Недостаточно токенов. Нужно: {cost} ток.")
 

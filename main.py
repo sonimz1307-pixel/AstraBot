@@ -137,6 +137,7 @@ from topaz_pricing import (
 )
 from app.services import tbank_chat, tbank_payments
 from app.services.checkout_options import checkout_options, select_checkout_account
+from app.services.music_pricing import music_cost_tokens, render_music_tariffs
 from app.services.sunoapi_client import SUNOAPI_MODELS
 from yookassa_accounts import any_shop_configured
 from fastapi.responses import JSONResponse
@@ -1734,7 +1735,7 @@ async def webapp_kling():
 @app.get("/webapp/music", response_class=HTMLResponse)
 async def webapp_music():
     with open(os.path.join(BASE_DIR, "webapp_music.html"), "r", encoding="utf-8") as f:
-        return f.read()
+        return HTMLResponse(render_music_tariffs(f.read()), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/webapp/top_analizator", response_class=HTMLResponse)
@@ -4565,7 +4566,7 @@ async def _enqueue_music_job(*, chat_id: int, user_id: int, settings: dict, char
         "settings": settings,
         "ai": ai_choice,
         "provider": provider,
-        "refund_reason": "suno_music_refund",
+        "refund_reason": f"{ai_choice}_music_refund",
     }
 
     if provider != "sunoapi" or ai_choice == "udio":
@@ -4576,6 +4577,49 @@ async def _enqueue_music_job(*, chat_id: int, user_id: int, settings: dict, char
 
     await enqueue_job(job, queue_name="music")
     return job
+
+
+async def _submit_telegram_music(*, chat_id: int, user_id: int, settings: dict) -> bool:
+    ai_choice = _normalize_music_ai_choice(settings)
+    cost = music_cost_tokens(ai_choice)
+    reason = f"{ai_choice}_music"
+    sb_clear_user_state(user_id)
+    if cost:
+        try:
+            ensure_user_row(user_id)
+            balance = int(get_balance(user_id) or 0)
+        except Exception:
+            balance = 0
+        if balance < cost:
+            try:
+                sb_set_user_state(user_id, "music_wait_text", settings)
+            except Exception:
+                pass
+            name = "Udio" if ai_choice == "udio" else "Suno"
+            await tg_send_message(
+                chat_id, f"❌ Недостаточно токенов для {name}\nНужно: {cost}\nБаланс: {balance}",
+                reply_markup=_topup_balance_inline_kb(),
+            )
+            return False
+        add_tokens(user_id, -cost, reason=reason, meta={
+            "ai": ai_choice, "provider": str(settings.get("provider") or ""), "cost_tokens": cost,
+        })
+
+    try:
+        await _enqueue_music_job(chat_id=chat_id, user_id=user_id, settings=settings, charge_tokens=cost)
+    except Exception as exc:
+        if cost:
+            try:
+                add_tokens(user_id, cost, reason=f"{reason}_refund")
+            except Exception:
+                logging.exception("Music queue refund failed for %s", ai_choice)
+        try:
+            sb_set_user_state(user_id, "music_wait_text", settings)
+        except Exception:
+            pass
+        await tg_send_message(chat_id, f"❌ Не удалось поставить музыку в очередь: {exc}", reply_markup=_main_menu_for(user_id))
+        return False
+    return True
 
 
 async def _enqueue_tg_grok_job(*, chat_id: int, user_id: int, mode: str, prompt: str, settings: dict, image_bytes: bytes | None = None, image_name: str | None = None, charge_tokens: int = 0, charge_ref_id: str = "") -> dict:
@@ -12342,80 +12386,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 )
                 return {"ok": True}
 
-            ai_choice = _normalize_music_ai_choice(settings)
-
-            # генерация стартует — ожидание текста больше не нужно
-            sb_clear_user_state(user_id)
-
-            # ---- BILLING: Suno fixed price ----
-            suno_cost_tokens = 2
-            suno_charged = False
-            if ai_choice == "suno":
-                try:
-                    ensure_user_row(user_id)
-                    bal = int(get_balance(user_id) or 0)
-                except Exception:
-                    bal = 0
-
-                if bal < suno_cost_tokens:
-                    try:
-                        sb_set_user_state(user_id, "music_wait_text", settings)
-                    except Exception:
-                        pass
-
-                    await tg_send_message(
-                        chat_id,
-                        f"❌ Недостаточно токенов для Suno\nНужно: {suno_cost_tokens}\nБаланс: {bal}",
-                        reply_markup=_topup_balance_inline_kb(),
-                    )
-                    return {"ok": True}
-
-                try:
-                    add_tokens(
-                        user_id,
-                        -suno_cost_tokens,
-                        reason="suno_music",
-                        meta={
-                            "ai": ai_choice,
-                            "provider": str(settings.get("provider") or ""),
-                            "cost_tokens": suno_cost_tokens,
-                        },
-                    )
-                    suno_charged = True
-                except TypeError:
-                    add_tokens(
-                        user_id,
-                        -int(suno_cost_tokens),
-                        reason="suno_music",
-                        meta={
-                            "ai": ai_choice,
-                            "provider": str(settings.get("provider") or ""),
-                            "cost_tokens": int(suno_cost_tokens),
-                        },
-                    )
-                    suno_charged = True
-
-            try:
-                await _enqueue_music_job(
-                    chat_id=int(chat_id),
-                    user_id=int(user_id),
-                    settings=settings,
-                    charge_tokens=(suno_cost_tokens if suno_charged else 0),
-                )
-            except Exception as e:
-                try:
-                    if suno_charged:
-                        try:
-                            add_tokens(user_id, suno_cost_tokens, reason="suno_music_refund")
-                        except TypeError:
-                            add_tokens(user_id, int(suno_cost_tokens), reason="suno_music_refund")
-                except Exception:
-                    pass
-                try:
-                    sb_set_user_state(user_id, "music_wait_text", settings)
-                except Exception:
-                    pass
-                await tg_send_message(chat_id, f"❌ Не удалось поставить музыку в очередь: {e}", reply_markup=_main_menu_for(user_id))
+            if not await _submit_telegram_music(chat_id=chat_id, user_id=user_id, settings=settings):
                 return {"ok": True}
 
             _clear_music_ctx(st, chat_id, user_id)
@@ -12786,91 +12757,6 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     reply_markup=_help_menu_for(user_id),
                 )
                 return {"ok": True}
-
-
-            ai_choice = _normalize_music_ai_choice(settings)
-
-            # генерация стартует — ожидание текста больше не нужно
-            sb_clear_user_state(user_id)
-
-            # ---- BILLING: Suno fixed price ----
-            suno_cost_tokens = 2
-            suno_charged = False
-            if ai_choice == "suno":
-                try:
-                    ensure_user_row(user_id)
-                    bal = int(get_balance(user_id) or 0)
-                except Exception:
-                    bal = 0
-
-                if bal < suno_cost_tokens:
-                    try:
-                        sb_set_user_state(user_id, "music_wait_text", settings)
-                    except Exception:
-                        pass
-
-                    await tg_send_message(
-                        chat_id,
-                        f"❌ Недостаточно токенов для Suno\nНужно: {suno_cost_tokens}\nБаланс: {bal}",
-                        reply_markup=_topup_balance_inline_kb(),
-                    )
-                    return {"ok": True}
-
-                try:
-                    add_tokens(
-                        user_id,
-                        -suno_cost_tokens,
-                        reason="suno_music",
-                        meta={
-                            "ai": ai_choice,
-                            "provider": str(settings.get("provider") or ""),
-                            "cost_tokens": suno_cost_tokens,
-                        },
-                    )
-                    suno_charged = True
-                except TypeError:
-                    add_tokens(
-                        user_id,
-                        -int(suno_cost_tokens),
-                        reason="suno_music",
-                        meta={
-                            "ai": ai_choice,
-                            "provider": str(settings.get("provider") or ""),
-                            "cost_tokens": int(suno_cost_tokens),
-                        },
-                    )
-                    suno_charged = True
-
-            try:
-                await _enqueue_music_job(
-                    chat_id=int(chat_id),
-                    user_id=int(user_id),
-                    settings=settings,
-                    charge_tokens=(suno_cost_tokens if suno_charged else 0),
-                )
-            except Exception as e:
-                try:
-                    if suno_charged:
-                        try:
-                            add_tokens(user_id, suno_cost_tokens, reason="suno_music_refund")
-                        except TypeError:
-                            add_tokens(user_id, int(suno_cost_tokens), reason="suno_music_refund")
-                except Exception:
-                    pass
-                try:
-                    sb_set_user_state(user_id, "music_wait_text", settings)
-                except Exception:
-                    pass
-                await tg_send_message(chat_id, f"❌ Не удалось поставить музыку в очередь: {e}", reply_markup=_main_menu_for(user_id))
-                return {"ok": True}
-
-            _clear_music_ctx(st, chat_id, user_id)
-            await tg_send_message(
-                chat_id,
-                "⏳ Музыка: поставил в очередь. Как будет готово — пришлю трек.",
-                reply_markup=_help_menu_for(user_id),
-            )
-            return {"ok": True}
 
         # ----- WebApp data (Google Omni Flash settings) -----
         is_omni_flash = (
@@ -13480,79 +13366,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
         st["music_settings"] = settings
         st["ts"] = _now()
-        # текст получен — сбрасываем ожидание в Supabase
-        sb_clear_user_state(user_id)
-
-        ai_choice = _normalize_music_ai_choice(settings)
-
-        # ---- BILLING: Suno fixed price ----
-        suno_cost_tokens = 2
-        suno_charged = False
-        try:
-            ensure_user_row(user_id)
-            bal = int(get_balance(user_id) or 0)
-        except Exception:
-            bal = 0
-
-        if bal < suno_cost_tokens:
-            try:
-                sb_set_user_state(user_id, "music_wait_text", settings)
-            except Exception:
-                pass
-
-            await tg_send_message(
-                chat_id,
-                f"❌ Недостаточно токенов для Suno\nНужно: {suno_cost_tokens}\nБаланс: {bal}",
-                reply_markup=_topup_balance_inline_kb(),
-            )
-            return {"ok": True}
-
-        try:
-            add_tokens(
-                user_id,
-                -suno_cost_tokens,
-                reason="suno_music",
-                meta={
-                    "ai": ai_choice,
-                    "provider": str(settings.get("provider") or ""),
-                    "cost_tokens": suno_cost_tokens,
-                },
-            )
-            suno_charged = True
-        except TypeError:
-            add_tokens(
-                user_id,
-                -int(suno_cost_tokens),
-                reason="suno_music",
-                meta={
-                    "ai": ai_choice,
-                    "provider": str(settings.get("provider") or ""),
-                    "cost_tokens": int(suno_cost_tokens),
-                },
-            )
-            suno_charged = True
-
-        try:
-            await _enqueue_music_job(
-                chat_id=int(chat_id),
-                user_id=int(user_id),
-                settings=settings,
-                charge_tokens=(suno_cost_tokens if suno_charged else 0),
-            )
-        except Exception as e:
-            try:
-                if suno_charged:
-                    try:
-                        add_tokens(user_id, suno_cost_tokens, reason="suno_music_refund")
-                    except TypeError:
-                        add_tokens(user_id, int(suno_cost_tokens), reason="suno_music_refund")
-            except Exception:
-                pass
-            try:
-                sb_set_user_state(user_id, "music_wait_text", settings)
-            except Exception:
-                pass
-            await tg_send_message(chat_id, f"❌ Не удалось поставить музыку в очередь: {e}", reply_markup=_main_menu_for(user_id))
+        if not await _submit_telegram_music(chat_id=chat_id, user_id=user_id, settings=settings):
             return {"ok": True}
 
         _clear_music_ctx(st, chat_id, user_id)

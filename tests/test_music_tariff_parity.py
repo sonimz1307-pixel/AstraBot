@@ -1,0 +1,109 @@
+import json
+import os
+import unittest
+from unittest.mock import AsyncMock, patch
+
+import httpx
+
+import main as bot
+from app.routers import web_workspace_api as site
+
+
+class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.enterContext(patch.dict(os.environ, {
+            "WORKSPACE_MUSIC_COST_TOKENS": "7",
+            "WORKSPACE_UDIO_COST_TOKENS": "0",
+        }))
+        self.enterContext(patch.object(bot, "STATE", {}))
+        self.enterContext(patch.object(bot, "PROCESSED_MESSAGES", {}))
+        self.enterContext(patch.object(bot, "WEBHOOK_SECRET", "fixture"))
+        for name in (
+            "_schedule_track_user_activity", "sb_clear_user_state", "sb_set_user_state", "ensure_user_row",
+        ):
+            self.enterContext(patch.object(bot, name))
+        self.enterContext(patch.object(bot, "sb_get_user_state", return_value=(None, None)))
+        self.enterContext(patch.object(bot, "_seedance25_update_needs_shared_lookup", return_value=False))
+        self.enterContext(patch.object(bot, "get_balance", return_value=25))
+        self.telegram_message = self.enterContext(patch.object(bot, "tg_send_message", new_callable=AsyncMock))
+        self.bot_charge = self.enterContext(patch.object(bot, "add_tokens"))
+        self.bot_queue = self.enterContext(patch.object(bot, "enqueue_job", new_callable=AsyncMock))
+        self.enterContext(patch.object(site, "ensure_user_row"))
+        self.enterContext(patch.object(site, "get_balance", return_value=25))
+        self.enterContext(patch.object(site, "_insert_workspace_music_generation", return_value="fixture"))
+        self.site_charge = self.enterContext(patch.object(site, "add_tokens"))
+        self.site_queue = self.enterContext(patch.object(site, "enqueue_reliable_job", new_callable=AsyncMock))
+        self.client = await self.enterAsyncContext(httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=bot.app), base_url="http://test",
+        ))
+
+    async def send(self, message_id, **message):
+        response = await self.client.post("/webhook/fixture", json={"message": {
+            "message_id": message_id,
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+            **message,
+        }})
+        self.assertEqual(response.status_code, 200, response.text)
+
+    async def open_music(self, ai, idea):
+        await self.send(1, web_app_data={"data": json.dumps({
+            "type": "music_settings", "ai": ai, "mode": "idea",
+            "provider": "sunoapi" if ai == "suno" else "piapi",
+            "gpt_description_prompt": idea,
+        })})
+
+    async def test_configured_suno_price_reaches_both_interfaces_and_both_charges(self):
+        bootstrap = await site.workspace_bootstrap(user=None)
+        self.assertEqual(bootstrap["music_tariffs"], {"suno": 7, "udio": 0})
+        miniapp = await self.client.get("/webapp/music")
+        self.assertIn("Suno • 7 ток.", miniapp.text)
+
+        website_result = await site.workspace_music_run(
+            site.MusicGenerateIn(ai="suno", idea_text="Fixture"),
+            user={"telegram_user_id": 123},
+        )
+        await self.open_music("suno", "Fixture")
+
+        self.assertEqual(website_result["cost_tokens"], 7)
+        self.assertEqual(self.site_queue.await_args.args[0]["charge_tokens"], 7)
+        self.assertEqual(self.site_charge.call_args.args, (123, -7))
+        self.assertEqual(self.bot_queue.await_args.args[0]["charge_tokens"], 7)
+        self.assertEqual(self.bot_charge.call_args.args, (123, -7))
+        self.assertEqual(self.bot_charge.call_args.kwargs["reason"], "suno_music")
+
+    async def test_default_udio_stays_free_when_idea_arrives_in_a_second_message(self):
+        await self.open_music("udio", "")
+        self.bot_queue.assert_not_awaited()
+        await self.send(2, text="A fixture idea")
+        self.bot_queue.assert_awaited_once()
+        self.assertNotIn("charge_tokens", self.bot_queue.await_args.args[0])
+        self.bot_charge.assert_not_called()
+
+    async def test_configured_udio_price_is_applied_with_udio_refund_reason(self):
+        with patch.dict(os.environ, {"WORKSPACE_UDIO_COST_TOKENS": "3"}):
+            website_result = await site.workspace_music_run(
+                site.MusicGenerateIn(ai="udio", idea_text="Fixture"),
+                user={"telegram_user_id": 123},
+            )
+            await self.open_music("udio", "Fixture")
+        self.assertEqual(website_result["cost_tokens"], 3)
+        self.assertEqual(self.bot_charge.call_args.args, (123, -3))
+        self.assertEqual(self.bot_charge.call_args.kwargs["reason"], "udio_music")
+        job = self.bot_queue.await_args.args[0]
+        self.assertEqual(job["charge_tokens"], 3)
+        self.assertEqual(job["refund_reason"], "udio_music_refund")
+
+    async def test_refund_uses_the_same_configured_price_when_queue_fails(self):
+        self.bot_queue.side_effect = RuntimeError("Fixture queue error")
+        await self.open_music("suno", "Fixture")
+        self.assertEqual(
+            [(call.args, call.kwargs["reason"]) for call in self.bot_charge.call_args_list],
+            [((123, -7), "suno_music"), ((123, 7), "suno_music_refund")],
+        )
+
+    async def test_zero_suno_price_never_calls_token_ledger(self):
+        with patch.dict(os.environ, {"WORKSPACE_MUSIC_COST_TOKENS": "0"}):
+            await self.open_music("suno", "Fixture")
+        self.bot_queue.assert_awaited_once()
+        self.bot_charge.assert_not_called()
