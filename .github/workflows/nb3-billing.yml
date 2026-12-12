@@ -3,6 +3,10 @@ on:
   push:
     branches: [feature/nabex-nano-banana-3]
     paths:
+      - 'nano_banana_3_billing.py'
+      - 'nano_banana_3_submission.py'
+      - 'tests/test_nano_banana_3_billing.py'
+      - 'tests/test_nano_banana_3_submission.py'
       - '.github/workflows/nb3-billing.yml'
       - 'tests/sql/nb3_*'
       - 'tests/sql/nano_banana_3_charge_regression.sql'
