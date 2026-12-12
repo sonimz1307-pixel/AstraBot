@@ -1183,7 +1183,7 @@ def _fetch_admin_ledger_rows_for_stats(*, since: datetime, until: datetime, max_
 
 
 
-_PAYMENT_STATS_REASONS = {"yookassa_topup", "yookassa_subscription"}
+_PAYMENT_STATS_REASONS = {"yookassa_topup", "yookassa_subscription", "tbank_topup", "tbank_subscription"}
 _PAYMENT_STATS_PACK_RUB_BY_TOKENS = {
     5: 60,
     20: 200,
@@ -1201,11 +1201,10 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
 
 
 def _fetch_admin_payment_rows_for_stats(*, since: datetime, until: datetime, max_rows: int) -> List[Dict[str, Any]]:
-    """Successful YooKassa payments only.
+    """Read positive ledger credits for completed YooKassa and T-Bank sales.
 
-    Counts both token topups (yookassa_topup) and paid subscription purchases
-    (yookassa_subscription). Failed/created-but-unpaid YooKassa payments are not
-    written as positive ledger rows, so they are intentionally not counted here.
+    Each provider writes a credit on successful application of a top-up or
+    subscription. Pending or failed orders have no corresponding sale credit.
     """
     rows: List[Dict[str, Any]] = []
     page_size = 1000
@@ -1275,6 +1274,9 @@ def _admin_payment_amount_rub(row: Dict[str, Any]) -> float:
         amount = _safe_float(metadata.get(key), 0.0)
         if amount > 0:
             return amount
+
+    if row.get("reason") in {"tbank_topup", "tbank_subscription"}:
+        return 0.0
 
     tokens = _safe_int(meta.get("tokens")) or _safe_int(row.get("delta_tokens"))
     if tokens > 0:
@@ -1928,9 +1930,9 @@ async def partner_admin_payments_stats(
             "created_at_msk": dt.astimezone(_admin_stats_tz()).strftime("%d.%m.%Y %H:%M"),
             "user_id": uid or raw_uid,
             "raw_user_id": raw_uid,
-            "provider": "yookassa",
+            "provider": reason.split("_", 1)[0],
             "reason": reason,
-            "payment_type": "subscription" if reason == "yookassa_subscription" else "topup",
+            "payment_type": "subscription" if reason.endswith("_subscription") else "topup",
             "plan_code": str(((row.get("meta") if isinstance(row.get("meta"), dict) else {}).get("plan_code") or "")).strip().lower(),
             "amount_rub": round(amount_rub, 2),
             "tokens": max(0, tokens),
@@ -1954,8 +1956,8 @@ async def partner_admin_payments_stats(
         "unique_payers": len(users),
         "tokens_sold": int(total_tokens),
         "items": items[:200],
-        "source": "bot_balance_ledger: yookassa_topup + yookassa_subscription",
-        "note": "Считаются успешные рублёвые оплаты YooKassa: пополнения токенов и покупки тарифов. Неудачные/созданные, но неоплаченные платежи не учитываются.",
+        "source": "bot_balance_ledger: " + " + ".join(sorted(_PAYMENT_STATS_REASONS)),
+        "note": "Считаются успешные рублёвые оплаты YooKassa и Т-Кассы: пополнения токенов и покупки тарифов.",
     }
 
 @router.get("/admin/stats")
