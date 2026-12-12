@@ -58,11 +58,6 @@ class BillingTests(unittest.TestCase):
         self.charge = prepare_charge(42, REQUEST, 5, {"resolution": "4K", "prompt": "test"})
 
     def test_unverified_rpc_contract_fails_closed(self):
-        with self.assertRaises(BillingUnconfirmed):
-            charge_once(self.db, self.charge)
-        self.assertEqual(self.db.calls, [])
-
-    def test_unverified_rpc_contract_fails_closed(self):
         from unittest.mock import patch
         with patch("nano_banana_3_billing.CHARGE_RPC_CONTRACT_VERIFIED", False):
             with self.assertRaises(BillingUnconfirmed):
