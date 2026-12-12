@@ -30,6 +30,10 @@ class GPTImage26TaskFailed(GPTImage26KIEError):
     """Explicit terminal failure returned by the task status endpoint."""
 
 
+class GPTImage26PreflightError(GPTImage26KIEError):
+    """A configuration failure known to occur before a provider task is submitted."""
+
+
 class GPTImage26KIEPendingError(GPTImage26KIEError):
     """A KIE task exists but its final state could not be confirmed."""
 
@@ -177,7 +181,7 @@ async def handle_gpt_image_26_kie(
 
     token = str(api_token if api_token is not None else (os.getenv("KIE_API_TOKEN") or os.getenv("KIE_API_KEY") or "")).strip()
     if not token:
-        raise GPTImage26KIEError("KIE_API_TOKEN is not configured")
+        raise GPTImage26PreflightError("KIE_API_TOKEN is not configured")
 
     input_data = {
         "prompt": clean_prompt,

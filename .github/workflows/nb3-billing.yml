@@ -1,0 +1,102 @@
+name: NB3 isolated PostgreSQL billing
+on:
+  push:
+    branches: [feature/nabex-nano-banana-3]
+    paths:
+      - 'tests/nb3_preview_http.mjs'
+      - 'tests/nb3_preview_browser.py'
+      - 'web_workspace_frontend/index.html'
+      - 'web_workspace_frontend/styles.css'
+      - 'tests/nb3_preview_server.py'
+      - 'web_workspace_frontend/app.js'
+      - 'nano_banana_3_request.py'
+      - 'nano_banana_3_pricing.py'
+      - 'nano_banana_3_kie.py'
+      - 'nano_banana_3_queue.py'
+      - 'nano_banana_3_usage.py'
+      - 'queue_redis.py'
+      - 'tests/nb3_redis_integration.py'
+      - 'tests/test_nano_banana_3_queue.py'
+      - 'tests/test_nano_banana_3_usage.py'
+      - 'nano_banana_3_billing.py'
+      - 'nano_banana_3_submission.py'
+      - 'nano_banana_3_feature_flags.py'
+      - 'tests/test_nano_banana_3_feature_flags.py'
+      - 'tests/test_nano_banana_3_billing.py'
+      - 'tests/test_nano_banana_3_submission.py'
+      - '.github/workflows/nb3-billing.yml'
+      - 'tests/sql/nb3_*'
+      - 'tests/sql/nano_banana_3_charge_regression.sql'
+      - 'docs/NANO_BANANA_3_CHARGE_CANDIDATE.sql'
+permissions:
+  contents: read
+jobs:
+  billing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test sequential and concurrent billing in a fresh local cluster
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="/usr/lib/postgresql/16/bin:$PATH"
+          export PGHOST="$RUNNER_TEMP" PGDATABASE=nb3_disposable
+          export PGDATA="$RUNNER_TEMP/nb3data"
+          initdb -D "$PGDATA" --no-locale -E UTF8
+          pg_ctl -o "-k $PGHOST -c listen_addresses=''" -l "$RUNNER_TEMP/pg.log" -w start
+          trap 'pg_ctl -m fast -w stop' EXIT
+          createdb "$PGDATABASE"
+          psql -X -v ON_ERROR_STOP=1 -f tests/sql/nb3_billing_fixture.sql
+          for pass in 1 2; do
+            psql -X -v ON_ERROR_STOP=1 -f docs/NANO_BANANA_3_CHARGE_CANDIDATE.sql
+          done
+          psql -X -v ON_ERROR_STOP=1 -f tests/sql/nano_banana_3_charge_regression.sql
+          python3 tests/sql/nb3_concurrency.py
+  redis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install redis==5.2.1 httpx==0.28.1
+      - name: Verify stream recovery and task usage
+        env:
+          REDIS_URL: redis://127.0.0.1:6379/15
+          PYTHONPATH: .
+        run: python3 tests/nb3_redis_integration.py
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: python3 -m pip install fastapi uvicorn python-multipart Pillow httpx playwright
+      - run: python3 -m playwright install chromium --only-shell
+      - name: Validate browser forms against the local preview server
+        run: |
+          python3 -m uvicorn nb3_preview_server:app --app-dir tests --host 127.0.0.1 --port 8765 &
+          server_pid=$!
+          trap 'kill "$server_pid" || true' EXIT
+          node --check web_workspace_frontend/app.js
+          node --test tests/nb3_preview_http.mjs
+          python3 tests/nb3_preview_browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nb3-preview
+          path: nb3-preview/*.png
+          retention-days: 7

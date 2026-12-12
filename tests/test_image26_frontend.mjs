@@ -31,6 +31,45 @@ function harness({refs = 0, mode = 'text_to_image', prices = [2,4], model = 'gpt
   return {state, posts, run:()=>ctx.runImage(), load:()=>ctx.loadImage26Tariffs(), cost:()=>ctx.imageRunCost(), setPrices:p=>{current=p;}};
 }
 
+test('Render GPT Image 2.6 staging preview derives its matching API and leaves production unchanged',()=>{
+  const start = source.indexOf('const PRODUCTION_API_BASE');
+  const end = source.indexOf('const DEFAULT_API_BASE', start);
+  assert.ok(start >= 0 && end > start);
+  const bootstrap = source.slice(start, end);
+  const resolve = hostname => vm.runInNewContext(bootstrap + '\nFIXED_API_BASE', {
+    window: { location: { hostname } },
+  });
+  assert.equal(resolve('nabex-gpt-image26-staging-0a4c.onrender.com'), 'https://nabex-gpt-image26-backend-staging-0a4c.onrender.com');
+  assert.equal(resolve('nabex-gpt-image26-staging-z91x.onrender.com'), 'https://nabex-gpt-image26-backend-staging-z91x.onrender.com');
+  assert.equal(resolve('nabex.ru'), 'https://nabex.ru');
+  assert.equal(resolve('other.onrender.com'), 'https://nabex.ru');
+});
+
+test('switching Flare and Sunburst preserves edit mode, prompt, and reference files',()=>{
+  const state = {image:{provider:'gpt_image_26',model:'gpt-image-2.6-sunburst',mode:'image_to_image',panel:'params',prompt:'keep this prompt'}};
+  const IMAGE_REGISTRY = {gpt_image_26:{models:{
+    'gpt-image-2.6-flare':{modes:{text_to_image:{},image_to_image:{}}},
+    'gpt-image-2.6-sunburst':{modes:{text_to_image:{},image_to_image:{}}},
+  }}};
+  const references = [{name:'21211.jpg'}];
+  let clearOptions = null;
+  const clearImageRunState = (options) => {
+    clearOptions = options;
+    if (!options.keepFiles) references.length = 0;
+    if (!options.keepPrompt) state.image.prompt = '';
+  };
+  const ctx = vm.createContext({state, IMAGE_REGISTRY, clearImageRunState});
+  vm.runInContext(between('function selectImageModel(', 'function clearImageRunState('), ctx);
+  ctx.selectImageModel('gpt-image-2.6-flare');
+  assert.equal(state.image.mode,'image_to_image');
+  assert.equal(state.image.prompt,'keep this prompt');
+  assert.equal(references[0].name,'21211.jpg');
+  assert.deepEqual(JSON.parse(JSON.stringify(clearOptions)),{keepPrompt:true,keepFiles:true});
+  ctx.selectImageModel('gpt-image-2.6-sunburst');
+  assert.equal(state.image.mode,'image_to_image');
+  assert.equal(references[0].name,'21211.jpg');
+});
+
 test('server tariffs replace fixed values for both models', async()=>{
   const h=harness({prices:[7,11]});
   assert.equal(h.cost(),null);
@@ -77,18 +116,4 @@ test('invalid tariff blocks generation', async()=>{
   assert.equal(await h.load(),false);
   await h.run();
   assert.equal(h.posts.length,0);
-});
-
-test('Render GPT Image 2.6 staging preview derives its matching API and leaves production unchanged',()=>{
-  const start = source.indexOf('const PRODUCTION_API_BASE');
-  const end = source.indexOf('const DEFAULT_API_BASE', start);
-  assert.ok(start >= 0 && end > start);
-  const bootstrap = source.slice(start, end);
-  const resolve = hostname => vm.runInNewContext(bootstrap + '\nFIXED_API_BASE', {
-    window: { location: { hostname } },
-  });
-  assert.equal(resolve('nabex-gpt-image26-staging-0a4c.onrender.com'), 'https://nabex-gpt-image26-backend-staging-0a4c.onrender.com');
-  assert.equal(resolve('nabex-gpt-image26-staging-z91x.onrender.com'), 'https://nabex-gpt-image26-backend-staging-z91x.onrender.com');
-  assert.equal(resolve('nabex.ru'), 'https://nabex.ru');
-  assert.equal(resolve('other.onrender.com'), 'https://nabex.ru');
 });

@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import AsyncMock, patch
 from gpt_image_26_queue import process_image26, enqueue_image26_job, Image26EnqueueUnknown
+from gpt_image_26_kie import GPTImage26PreflightError
 
 
 class FakeRedis:
@@ -77,6 +78,16 @@ class Image26QueueTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(settle.await_count, 2)
         self.assertTrue(await process_image26(dict(job), processor, redis, settle_failure=settle))
         self.assertEqual(settle.await_count, 2)
+
+    async def test_preflight_failure_refunds_without_provider_submission(self):
+        redis = FakeRedis()
+        async def preflight(job, **kw):
+            raise GPTImage26PreflightError("missing KIE token")
+        settle = AsyncMock()
+        job = {"generation_id": "preflight"}
+        self.assertTrue(await process_image26(job, preflight, redis, settle_failure=settle))
+        settle.assert_awaited_once_with(job)
+        self.assertEqual(await redis.get("astrabot:image26:submission:preflight"), "terminal")
 
     async def test_pending_never_refunds(self):
         from gpt_image_26_kie import GPTImage26KIEPendingError

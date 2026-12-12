@@ -7,7 +7,7 @@ from queue_redis import (
     enqueue_reliable_job, reliable_job_was_enqueued, dequeue_reliable_job,
     ack_reliable_job, touch_reliable_job, get_redis,
 )
-from gpt_image_26_kie import GPTImage26KIEPendingError, GPTImage26TaskFailed
+from gpt_image_26_kie import GPTImage26KIEPendingError, GPTImage26TaskFailed, GPTImage26PreflightError
 
 IMAGE26_QUEUE = "workspace_gpt_image26"
 
@@ -76,6 +76,16 @@ async def process_image26(job, processor, redis, *, settle_failure=None):
 
     try:
         await processor(job, on_provider_task_id=save_task, before_provider_submit=before_submit)
+    except GPTImage26PreflightError:
+        current = await redis.get(key)
+        if current is not None:
+            raise
+        await redis.set(key, "failed:preflight")
+        if settle_failure is None:
+            return False
+        await settle_failure(job)
+        await redis.set(key, "terminal")
+        return True
     except GPTImage26TaskFailed:
         current = await redis.get(key)
         if not current or not current.startswith("task:"):
