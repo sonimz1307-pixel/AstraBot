@@ -502,7 +502,8 @@ from topaz_image_replicate import TopazImageParams, run_topaz_image_upscale
 from topaz_pricing import get_photo_preset_settings, get_photo_preset_tokens
 from app.services import tbank_payments
 from app.services.checkout_options import checkout_options, log_checkout_configuration, select_checkout_account
-from app.services.sunoapi_client import SUNOAPI_MODELS
+from app.services.sunoapi_client import MODELS as SUNO_V6_MODELS
+from app.services.sunoapi_client import SUNOAPI_MODELS, build_music_generation_payload
 from fastapi.responses import JSONResponse
 from yookassa_recovery import reconcile_yookassa_payment
 from workspace_payment_status import read_workspace_payment_status
@@ -8219,26 +8220,22 @@ async def _workspace_sunoapi_create_task(path: str, payload: Dict[str, Any]) -> 
 
 
 async def _workspace_sunoapi_generate_task(*, prompt: str, custom_mode: bool, instrumental: bool, model: str, title: str = "", style: str = "", negative_tags: str = "", vocal_gender: Optional[str] = None, style_weight: Optional[float] = None, weirdness_constraint: Optional[float] = None, audio_weight: Optional[float] = None, persona_id: str = "", persona_model: str = "style_persona") -> str:
-    payload: Dict[str, Any] = {
-        "prompt": prompt,
-        "customMode": bool(custom_mode),
-        "instrumental": bool(instrumental),
-        "model": _normalize_suno_model(model),
-    }
-    if title:
-        payload["title"] = title
-    if style:
-        payload["style"] = style
-    if negative_tags:
-        payload["negativeTags"] = negative_tags
-    if vocal_gender:
-        payload["vocalGender"] = vocal_gender
-    if style_weight is not None:
-        payload["styleWeight"] = _music_optional_float(style_weight)
-    if weirdness_constraint is not None:
-        payload["weirdnessConstraint"] = _music_optional_float(weirdness_constraint)
-    if audio_weight is not None:
-        payload["audioWeight"] = _music_optional_float(audio_weight)
+    model = _normalize_suno_model(model)
+    payload = build_music_generation_payload(
+        prompt=prompt, custom_mode=custom_mode, instrumental=instrumental,
+        model=model, title=title, style=style,
+    )
+    if custom_mode or model not in SUNO_V6_MODELS:
+        if negative_tags:
+            payload["negativeTags"] = negative_tags
+        if vocal_gender:
+            payload["vocalGender"] = vocal_gender
+        if style_weight is not None:
+            payload["styleWeight"] = _music_optional_float(style_weight)
+        if weirdness_constraint is not None:
+            payload["weirdnessConstraint"] = _music_optional_float(weirdness_constraint)
+        if audio_weight is not None:
+            payload["audioWeight"] = _music_optional_float(audio_weight)
     if persona_id:
         payload["personaId"] = persona_id
         payload["personaModel"] = _normalize_persona_model(persona_model)

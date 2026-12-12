@@ -6601,6 +6601,12 @@ function renderMusicTrackCards(tracks = [], options = {}) {
 }
 
 
+function isSunoV6IdeaMode() {
+  return state.music.ai === 'suno'
+    && state.music.mode === 'idea'
+    && ['V6', 'V6_MINI', 'V6_WILD'].includes(state.music.model);
+}
+
 function renderMusicPrimarySettingsPanel({ isSuno, compact = false } = {}) {
   return `
     <div class="inspector-card music-inspector-card music-primary-settings ${compact ? 'music-primary-settings--inspector' : ''}">
@@ -6613,7 +6619,7 @@ function renderMusicPrimarySettingsPanel({ isSuno, compact = false } = {}) {
       </div>
 
       <div class="music-form-grid ${compact ? 'music-form-grid--inspector' : 'music-form-grid--compact'} music-form-grid--main-fields">
-        <label>Название трека
+        <label>${isSunoV6IdeaMode() ? 'Название в библиотеке' : 'Название трека'}
           <input id="music_title" value="${escapeHtml(state.music.title)}" placeholder="Например: Музыка будущего">
         </label>
         <label>Язык
@@ -6648,6 +6654,7 @@ function renderMusicAdvancedSettingsPanel({ advancedSummary = '', centered = fal
   const gridClass = centered
     ? 'music-form-grid music-form-grid--advanced'
     : 'music-form-grid music-form-grid--advanced music-inspector-advanced-grid';
+  const customControlsDisabled = isSunoV6IdeaMode();
 
   return `
     <div class="${wrapperClass} ${state.music.showAdvancedPanel ? 'open' : ''}">
@@ -6671,7 +6678,7 @@ function renderMusicAdvancedSettingsPanel({ advancedSummary = '', centered = fal
             </select>
           </label>
           <label>Тип вокала
-            <select id="music_vocalGender" ${state.music.instrumental ? 'disabled' : ''}>
+            <select id="music_vocalGender" ${state.music.instrumental || customControlsDisabled ? 'disabled' : ''}>
               <option value="" ${!state.music.vocalGender ? 'selected' : ''}>Авто</option>
               <option value="f" ${state.music.vocalGender === 'f' ? 'selected' : ''}>Женский</option>
               <option value="m" ${state.music.vocalGender === 'm' ? 'selected' : ''}>Мужской</option>
@@ -6685,7 +6692,7 @@ function renderMusicAdvancedSettingsPanel({ advancedSummary = '', centered = fal
             </div>
           </div>
           <label class="music-span-2">Что исключить из звучания
-            <input id="music_negativeTags" value="${escapeHtml(state.music.negativeTags)}" placeholder="aggressive drums, heavy metal, lo-fi noise">
+            <input id="music_negativeTags" ${customControlsDisabled ? 'disabled' : ''} value="${escapeHtml(state.music.negativeTags)}" placeholder="aggressive drums, heavy metal, lo-fi noise">
           </label>
         </div>
 
@@ -6702,17 +6709,18 @@ function renderMusicAdvancedSettingsPanel({ advancedSummary = '', centered = fal
         <div class="music-slider-grid">
           <label class="music-slider-row">
             <div class="music-slider-top"><span>Сила стиля</span><strong id="music_styleWeight_value">${Number(state.music.styleWeight ?? 0.65).toFixed(2)}</strong></div>
-            <input id="music_styleWeight" type="range" min="0" max="1" step="0.01" value="${Number(state.music.styleWeight ?? 0.65)}">
+            <input id="music_styleWeight" type="range" ${customControlsDisabled ? 'disabled' : ''} min="0" max="1" step="0.01" value="${Number(state.music.styleWeight ?? 0.65)}">
           </label>
           <label class="music-slider-row">
             <div class="music-slider-top"><span>Креативность</span><strong id="music_weirdnessConstraint_value">${Number(state.music.weirdnessConstraint ?? 0.65).toFixed(2)}</strong></div>
-            <input id="music_weirdnessConstraint" type="range" min="0" max="1" step="0.01" value="${Number(state.music.weirdnessConstraint ?? 0.65)}">
+            <input id="music_weirdnessConstraint" type="range" ${customControlsDisabled ? 'disabled' : ''} min="0" max="1" step="0.01" value="${Number(state.music.weirdnessConstraint ?? 0.65)}">
           </label>
           <label class="music-slider-row">
             <div class="music-slider-top"><span>Влияние аудио</span><strong id="music_audioWeight_value">${Number(state.music.audioWeight ?? 0.65).toFixed(2)}</strong></div>
-            <input id="music_audioWeight" type="range" min="0" max="1" step="0.01" value="${Number(state.music.audioWeight ?? 0.65)}">
+            <input id="music_audioWeight" type="range" ${customControlsDisabled ? 'disabled' : ''} min="0" max="1" step="0.01" value="${Number(state.music.audioWeight ?? 0.65)}">
           </label>
         </div>
+        ${customControlsDisabled ? '<div class="help-text">Настройки вокала, исключений и ползунки доступны в режиме «Текст».</div>' : ''}
       ` : ''}
     </div>
   `;
@@ -6761,6 +6769,7 @@ function renderMusicWorkspace() {
       : 'Создание песни';
   const vocalLabel = state.music.instrumental
     ? 'Инструментал'
+    : isSunoV6IdeaMode() ? 'Вокал'
     : state.music.vocalGender === 'f'
       ? 'Женский вокал'
       : state.music.vocalGender === 'm'

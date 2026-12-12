@@ -8,6 +8,30 @@ BASE_URL = "https://api.sunoapi.org"
 MODELS = {"V6", "V6_WILD", "V6_MINI"}
 SUNOAPI_MODELS = MODELS | {"V4", "V4_5", "V4_5PLUS", "V4_5ALL", "V5"}
 
+
+def build_music_generation_payload(
+    *, prompt: str, custom_mode: bool, instrumental: bool, model: str,
+    title: str = "", style: str = "",
+) -> dict:
+    """Build the common website and Telegram request for Suno music generation."""
+    is_v6 = model in MODELS
+    content_field = "lyrics" if is_v6 and custom_mode else "prompt"
+    payload = {
+        content_field: prompt,
+        "customMode": bool(custom_mode),
+        "instrumental": bool(instrumental),
+        "model": model,
+    }
+    if is_v6 and not custom_mode:
+        title = ""
+        style = style or "Follow the musical style described in the prompt"
+    if title:
+        payload["title"] = title
+    if style:
+        payload["style"] = style
+    return payload
+
+
 class SunoAPIError(RuntimeError):
     pass
 

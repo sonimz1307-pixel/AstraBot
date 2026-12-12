@@ -12,7 +12,8 @@ from typing import Any, Dict, Optional
 
 import httpx
 
-from app.services.sunoapi_client import MODELS as SUNO_V6_MODELS, SUNOAPI_MODELS
+from app.services.sunoapi_client import MODELS as SUNO_V6_MODELS
+from app.services.sunoapi_client import SUNOAPI_MODELS, build_music_generation_payload
 from app.services.supabase_fallback import supabase_connection_fallback
 from app.services.workspace_storage_urls import workspace_storage_download_url, workspace_storage_public_url
 from billing_db import add_tokens
@@ -668,22 +669,10 @@ async def sunoapi_generate_task(
     if not SUNOAPI_API_KEY:
         raise RuntimeError("SUNOAPI_API_KEY is empty. Set it in Render env vars.")
     url = f"{SUNOAPI_BASE_URL}/generate"
-    payload = {
-        "prompt": prompt,
-        "customMode": bool(custom_mode),
-        "instrumental": bool(instrumental),
-        "model": model,
-    }
-    if model in SUNO_V6_MODELS:
-        if custom_mode:
-            payload["lyrics"] = payload.pop("prompt")
-        else:
-            title = ""
-            style = style or "Follow the musical style described in the prompt"
-    if title:
-        payload["title"] = title
-    if style:
-        payload["style"] = style
+    payload = build_music_generation_payload(
+        prompt=prompt, custom_mode=custom_mode, instrumental=instrumental,
+        model=model, title=title, style=style,
+    )
     payload["callBackUrl"] = SUNOAPI_CALLBACK_URL or _build_suno_callback_url(int(user_id), int(chat_id))
     headers = {"Authorization": f"Bearer {SUNOAPI_API_KEY}", "Content-Type": "application/json"}
     async with httpx.AsyncClient(timeout=60.0) as client:
