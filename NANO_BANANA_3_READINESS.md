@@ -6,7 +6,7 @@ Last reviewed: 2026-12-12
 
 - Working branch: `feature/nabex-nano-banana-3`
 - The operator applied the charge RPC update in Supabase Studio. Application changes remain on the feature branch.
-- Current branch head: `28d172baa372c7023cd95f24a699231735b92010` (`feature/nabex-nano-banana-3` is 82 commits ahead of `main`, 0 behind).
+- Last implementation changes: live request UUID and retry handling, plus frontend regression tests (`8f0efe96e8de123050de46dacaac3244cf62de5c`). Read branch HEAD from GitHub rather than maintaining a self-referential commit count.
 - Latest verified adapter CI: 88 Nano Banana 3 Python tests, 28 GPT Image 2.6 Python tests, and 19 frontend Node tests passed.
 - Adapter CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/49006842307
 - Isolated billing, Redis recovery and browser preview CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/49006825219
@@ -25,6 +25,7 @@ Last reviewed: 2026-12-12
 - Preview mode remains a separate validation-only path; it does not call KIE, billing, or the generation route.
 - The existing Render preview pair remains live on the feature branch with auto-deploy disabled. The separate `nabex-backend-stage` and `nabex-worker-stage` services are suspended on `main`; neither was resumed, changed, or deployed. The production `AstraBot-SiteImage` worker remains on `main` and was not changed.
 - The API and Worker share a dual opt-in feature gate: `NABEX_NB3_GENERATION_ENABLED=1` and `NABEX_NB3_WORKER_ENABLED=1`. The Worker additionally requires KIE credentials, Redis, and Supabase service-role configuration. The staging kill switch overrides both. Neither activation flag has been enabled in Render.
+- Live frontend now passes the mandatory request UUID and preserves it in browser storage for identical unconfirmed requests; it stores only a digest and UUID, not raw prompts or files. It does not change deployed configuration.
 - KIE's current list price is 4/6/9/18 provider credits for 1K/2K/4K/8K respectively. Customer-facing NABEX token tariffs are a separate decision and must be explicitly configured via `NABEX_NB3_TOKENS_*`; preview prices are synthetic and are not customer tariffs.
 
 ## Hard safety gates
@@ -46,12 +47,12 @@ Last reviewed: 2026-12-12
 - The current `feature/nabex-analytics` branch contains provider usage migration 014, the Nano Banana 3 collector route, and migration 016 for the dated KIE list-rate USD estimate at commit `2aa55f7d08c65935f63cc0f1de9886ed5b415012`. Its CI passed 472 analytics tests. These commits are later than the deployed service revision.
 - Render PostgreSQL `nabex-analytics-mcp-staging-db` has an empty external IP allowlist. A read-only query attempt was blocked by Render networking; the allowlist was not changed.
 - Therefore migrations 014 and 016 are not confirmed as applied to the staging database. No deployment, database migration, or allowlist change was attempted.
-- Do not claim Nano Banana 3 usage or its USD list-rate estimate is visible in the admin analytics dashboard until the existing staging collector is wired, migrations 014 and 016 are verified in staging, and a synthetic evidence round-trip passes.
+- Do not claim Nano Banana 3 usage or its USD list-rate estimate is visible in the admin analytics dashboard until the existing staging collector is wired, migrations 014 and 016 are verified in staging, and the deployed collector is verified. The disposable CI round-trip already passed.
 
 ## Known follow-up work
 
-- Run a synthetic end-to-end Redis-to-analytics collector round-trip using separate read-only billing-ledger and append-only analytics-ingestion connections.
+- COMPLETED in disposable CI: Redis-to-PostgreSQL collector round-trip, separate ledger-reader and evidence-writer roles, owner rejection, idempotent replay, native credits and list-rate aggregate. Test `test_nb3_redis_to_postgres_replay_and_owner` passed on analytics commit `a60d2191fa1085f95a2dd6258b8acdac28c61132`: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/49000990495. Do not repeat this implementation merely because hosted staging still needs migration verification.
 - Verify migrations 014 and 016, the provider-usage aggregate, and the dated USD list-rate estimate in the existing synthetic staging database without widening network access. The current Render Postgres external IP allowlist blocks the available read-only query path; do not alter it as a workaround.
 - Add optional KIE video-reference and mask-edit inputs, then separately consider the Layer Decomposition, Upscale, and Segment task models.
-- Complete the synthetic Redis-to-analytics round-trip and verify the staging SQL boundary before requesting a separate staging deployment. Production remains out of scope.
+- Verify the hosted staging SQL boundary and collector configuration before requesting a separate staging deployment. Production remains out of scope.
 - A real KIE generation, customer debit/refund test, enabling either activation flag, or resuming/deploying the separate suspended staging backend/worker requires separate explicit approval.
