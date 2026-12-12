@@ -25,7 +25,7 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
             self.enterContext(patch.object(bot, name))
         self.enterContext(patch.object(bot, "sb_get_user_state", return_value=(None, None)))
         self.enterContext(patch.object(bot, "_seedance25_update_needs_shared_lookup", return_value=False))
-        self.enterContext(patch.object(bot, "get_balance", return_value=25))
+        self.bot_balance = self.enterContext(patch.object(bot, "get_balance", return_value=25))
         self.telegram_message = self.enterContext(patch.object(bot, "tg_send_message", new_callable=AsyncMock))
         self.bot_charge = self.enterContext(patch.object(bot, "add_tokens"))
         self.bot_ledger = self.enterContext(patch.object(bot, "ledger_ref_exists", return_value=False))
@@ -134,7 +134,8 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
             "ai": "suno", "provider": "sunoapi", "music_mode": "prompt",
             "gpt_description_prompt": "Fixture",
         }
-        self.bot_ledger.side_effect = [False, True]
+        self.bot_ledger.side_effect = [False, False, False, True]
+        self.bot_balance.side_effect = [25]
 
         first = await bot._submit_telegram_music(
             chat_id=123, user_id=123, state={}, settings=settings, message_id=77,
@@ -149,11 +150,26 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(second)
         self.assertEqual(first_job["job_id"], second_job["job_id"])
         self.bot_charge.assert_called_once()
+        self.bot_balance.assert_called_once()
         self.assertEqual(self.bot_queue.await_count, 2)
+
+    async def test_bot_does_not_requeue_a_request_that_was_already_refunded(self):
+        self.bot_ledger.side_effect = [True]
+        result = await bot._submit_telegram_music(
+            chat_id=123, user_id=123, state={}, settings={
+                "ai": "suno", "provider": "sunoapi", "music_mode": "prompt",
+                "gpt_description_prompt": "Fixture",
+            }, message_id=83,
+        )
+        self.assertFalse(result)
+        self.bot_charge.assert_not_called()
+        self.bot_balance.assert_not_called()
+        self.bot_queue.assert_not_awaited()
+        self.assertIn("уже был возвращён", self.telegram_message.await_args.args[1])
 
     async def test_bot_reconciles_lost_charge_response_by_stable_ledger_ref(self):
         self.bot_charge.side_effect = TimeoutError("fixture lost debit response")
-        self.bot_ledger.side_effect = [False, True]
+        self.bot_ledger.side_effect = [False, False, False, True]
         result = await bot._submit_telegram_music(
             chat_id=123, user_id=123, state={}, settings={
                 "ai": "suno", "provider": "sunoapi", "music_mode": "prompt",
@@ -184,7 +200,7 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_bot_does_not_enqueue_when_charge_status_is_unknown(self):
         self.bot_charge.side_effect = TimeoutError("fixture debit outcome unknown")
-        self.bot_ledger.side_effect = [False, TimeoutError("fixture ledger lookup failed"), TimeoutError("fixture ledger still unavailable")]
+        self.bot_ledger.side_effect = [False, False, TimeoutError("fixture ledger lookup failed")]
         result = await bot._submit_telegram_music(
             chat_id=123, user_id=123, state={}, settings={
                 "ai": "suno", "provider": "sunoapi", "music_mode": "prompt",
@@ -214,7 +230,7 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
     async def test_bot_does_not_restore_music_context_when_refund_is_unconfirmed(self):
         self.bot_charge.side_effect = [None, TimeoutError("fixture refund response lost")]
         self.bot_queue.side_effect = RuntimeError("fixture queue rejection")
-        self.bot_ledger.side_effect = [False, False, TimeoutError("fixture refund lookup failed")]
+        self.bot_ledger.side_effect = [False, False, False, TimeoutError("fixture refund lookup failed")]
         result = await bot._submit_telegram_music(
             chat_id=123, user_id=123, state={}, settings={
                 "ai": "suno", "provider": "sunoapi", "music_mode": "prompt",
