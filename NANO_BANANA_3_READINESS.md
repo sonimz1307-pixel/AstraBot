@@ -6,8 +6,8 @@ Last reviewed: 2026-12-12
 
 - Working branch: `feature/nabex-nano-banana-3`
 - No changes to `main`, production, Supabase, or Render resources.
-- Latest verified CI: 82 Nano Banana 3 Python tests, 28 GPT Image 2.6 Python tests, and 14 frontend Node tests all passed.
-- CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/48993968515
+- Latest verified CI: 83 Nano Banana 3 Python tests, 28 GPT Image 2.6 Python tests, and 14 frontend Node tests all passed.
+- CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/48994306841
 
 ## Implemented
 
@@ -15,7 +15,7 @@ Last reviewed: 2026-12-12
 - Up to 14 reference images, 1K/2K/4K/8K, all 14 documented aspect ratios plus `auto`, transparent/opaque/automatic background, PNG/JPEG/WebP output.
 - Existing AstraBot-SiteImage Worker and isolated Redis reliable queue.
 - Task ID persistence and recovery; no duplicate KIE createTask after an ambiguous submission.
-- Atomic/idempotent NB3 refund adapter on the existing generic refund RPC. It checks the original debit's user, amount, provider, model, resolution and request fingerprint; validates the positive refund ledger row; and reconciles a lost RPC response without a second credit. The existing worker's NB3 failure-settlement path uses this adapter.
+- Atomic/idempotent NB3 refund adapter on the existing generic refund RPC. It checks the original debit's user, amount, provider, model, resolution and request fingerprint; validates the positive refund ledger row; and reconciles a lost RPC response without a second credit. The existing worker's NB3 failure-settlement path uses this adapter. Before provider submission, the worker now also verifies the selected model and resolution against the debit metadata.
 - Server-side tariff quote and request fingerprinting.
 - Read-only capture of KIE `creditsConsumed` into durable Redis evidence at `astrabot:nb3:provider_usage:<generation_id>`.
 - Append-only analytics ingestion adapter using existing staging SQL functions from migrations 005, 006 and 014. The canonical allowlisted collector route is implemented separately on `feature/nabex-analytics` at commit `2aa55f7d08c65935f63cc0f1de9886ed5b415012`; its CI passed 472 analytics tests. It reads exactly the NB3 submission and usage keys, verifies the billing owner and original debit, then stores provider-native `kie_credit` usage. Migration 016 adds an aggregate-only USD list-rate estimate at $0.005 per credit (snapshot 2026-12-12), while clearly excluding top-up bonuses and actual booked cash cost. No RUB conversion is claimed.
