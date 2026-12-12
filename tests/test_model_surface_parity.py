@@ -1,0 +1,62 @@
+from pathlib import Path
+import unittest
+
+from model_surface_contract import MODEL_SURFACE_CONTRACTS
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _read(relative_path: str) -> str:
+    return (ROOT / relative_path).read_text(encoding="utf-8")
+
+
+class ModelSurfaceParityTests(unittest.TestCase):
+    def test_every_new_model_declares_both_customer_surfaces(self):
+        self.assertTrue(MODEL_SURFACE_CONTRACTS)
+        for model, contract in MODEL_SURFACE_CONTRACTS.items():
+            with self.subTest(model=model):
+                self.assertIn("website", contract)
+                self.assertIn("telegram", contract)
+                self.assertIn("billing", contract)
+                for key in ("frontend_path", "frontend_marker", "api_path", "api_marker"):
+                    self.assertTrue(contract["website"].get(key), f"{model}: missing website {key}")
+                for key in ("menu_marker", "mode_marker", "worker_path", "worker_marker", "queue_path", "queue_marker"):
+                    self.assertTrue(contract["telegram"].get(key), f"{model}: missing Telegram {key}")
+
+    def test_website_frontend_and_backend_are_registered(self):
+        for model, contract in MODEL_SURFACE_CONTRACTS.items():
+            website = contract["website"]
+            with self.subTest(model=model):
+                self.assertIn(website["frontend_marker"], _read(website["frontend_path"]))
+                self.assertIn(website["api_marker"], _read(website["api_path"]))
+
+    def test_telegram_menu_modes_worker_and_reliable_queue_exist(self):
+        main = _read("main.py")
+        for model, contract in MODEL_SURFACE_CONTRACTS.items():
+            tg = contract["telegram"]
+            with self.subTest(model=model):
+                self.assertIn(tg["menu_marker"], main)
+                self.assertIn(tg["mode_marker"], main)
+                self.assertIn(tg["worker_marker"], _read(tg["worker_path"]))
+                self.assertIn(tg["queue_marker"], _read(tg["queue_path"]))
+
+    def test_billing_and_failure_settlement_are_present(self):
+        main = _read("main.py")
+        worker = _read("worker_workspace_image.py")
+        for model, contract in MODEL_SURFACE_CONTRACTS.items():
+            with self.subTest(model=model):
+                self.assertIn(contract["billing"]["bot_charge_marker"], main)
+                self.assertIn(contract["billing"]["worker_refund_marker"], worker)
+
+    def test_new_model_launches_are_gated(self):
+        main = _read("main.py")
+        worker = _read("worker_workspace_image.py")
+        self.assertIn("NABEX_GPT_IMAGE_26_TELEGRAM_ENABLED", main)
+        self.assertIn("NABEX_GPT_IMAGE_26_TELEGRAM_ENABLED", worker)
+        self.assertIn("nb3_generation_enabled()", main)
+        self.assertIn("nb3_worker_enabled()", worker)
+
+
+if __name__ == "__main__":
+    unittest.main()

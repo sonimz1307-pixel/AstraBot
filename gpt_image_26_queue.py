@@ -105,7 +105,7 @@ async def image26_worker(processor, *, settle_failure=None):
             job = await dequeue_reliable_job(queue_name=IMAGE26_QUEUE, consumer_name=consumer, stale_after_sec=300)
             if not job:
                 continue
-            if job.get("provider") != "gpt_image_26" or job.get("kind") != "workspace_image_run" or not job.get("generation_id"):
+            if job.get("provider") != "gpt_image_26" or job.get("kind") not in {"workspace_image_run", "telegram_gpt_image_26_run"} or not job.get("generation_id"):
                 # Do not run unrelated or malformed jobs.
                 await ack_reliable_job(queue_name=IMAGE26_QUEUE, job=job)
                 continue
