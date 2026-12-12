@@ -462,11 +462,13 @@ from kling3_turbo_kie import (
 )
 from songwriter_prompt import SONGWRITER_SYSTEM_PROMPT
 from queue_redis import enqueue_job, enqueue_job_delayed, enqueue_reliable_job
+from gpt_image_26_queue import enqueue_image26_job, Image26EnqueueUnknown
 from chat_job_store import create_chat_job_status, get_chat_job_status, set_chat_job_status
 from nano_banana import run_nano_banana
 from nano_banana_pro import handle_nano_banana_pro
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new, normalize_nano_banana_pro_new_aspect_ratio, normalize_nano_banana_pro_new_resolution
 from nano_banana_2_lite_kie import handle_nano_banana_2_lite, normalize_nano_banana_2_lite_aspect_ratio
+from gpt_image_26_kie import normalize_model as normalize_gpt_image_26_model
 from gpt_image_2_kie import (
     KIE_GPT_IMAGE_2_MAX_INPUT_MB,
     gpt_image_2_kie_cost,
@@ -4391,6 +4393,11 @@ def _workspace_image_cost(provider: str, mode: str, preset_slug: str = "", resol
         return 0
     if provider_key == "gpt_image_2":
         return 1
+    if provider_key == "gpt_image_26":
+        is_flare = str(model or "").strip().lower().endswith("flare")
+        env_key = "GPT_IMAGE_26_FLARE_TOKENS" if is_flare else "GPT_IMAGE_26_SUNBURST_TOKENS"
+        default_tokens = "2" if is_flare else "4"
+        return max(1, int(os.getenv(env_key, default_tokens)))
     if provider_key == "gpt_image_2_kie":
         return gpt_image_2_kie_cost(resolution_key)
     if provider_key == "seedream_5_pro":
@@ -4401,7 +4408,15 @@ def _workspace_image_cost(provider: str, mode: str, preset_slug: str = "", resol
     raise HTTPException(status_code=400, detail=f"Unsupported image provider: {provider_key} / {mode_key}")
 
 
-def _workspace_image_charge_reason(provider: str, mode: str, action_type: str = "generate") -> Optional[str]:
+@router.get("/image/gpt-image-26/tariffs")
+def workspace_image26_tariffs() -> Dict[str, Any]:
+    return {"tokens": {
+        model: _workspace_image_cost("gpt_image_26", "text_to_image", resolution="1K", model=model)
+        for model in ("gpt-image-2.6-flare", "gpt-image-2.6-sunburst")
+    }}
+
+
+def _workspace_image_charge_reason(provider: str, mode: str, action_type: str = "generate", model: Any = None) -> Optional[str]:
     provider_key = str(provider or "").strip().lower()
     mode_key = str(mode or "").strip().lower()
 
@@ -4429,6 +4444,8 @@ def _workspace_image_charge_reason(provider: str, mode: str, action_type: str = 
         return "two_photos"
     if provider_key == "topaz_photo":
         return "workspace_topaz_photo"
+    if provider_key == "gpt_image_26":
+        return "gpt_image_26_" + ("flare" if str(model or "").strip().lower().endswith("flare") else "sunburst")
     if provider_key == "gpt_image_2":
         return "gpt_image_2"
     if provider_key == "gpt_image_2_kie":
@@ -8799,6 +8816,10 @@ async def workspace_image_run(
     uid = int(user["telegram_user_id"])
     form = await request.form()
 
+    # Staging safety latch: stop before validation, billing, persistence, uploads, or queueing.
+    if os.getenv("NABEX_STAGING_GENERATION_DISABLED", "").strip().lower() in {"1", "true", "yes", "on"}:
+        raise HTTPException(status_code=503, detail="Image generation is disabled in this staging environment.")
+
     provider = str(form.get("provider") or "").strip().lower()
     model = str(form.get("model") or "").strip()
     mode = str(form.get("mode") or "").strip().lower()
@@ -8827,7 +8848,7 @@ async def workspace_image_run(
     if provider != "topaz_photo" and not prompt:
         raise HTTPException(status_code=400, detail="Missing prompt")
 
-    supported = {"nano_banana", "nano_banana_2_lite", "nano_banana_2", "nano_banana_pro", "nano_banana_pro_new", "seedream", "posters", "photosession", "two_images", "text_to_image", "gpt_image_2", "gpt_image_2_kie", "seedream_5_pro", "topaz_photo", "midjourney"}
+    supported = {"nano_banana", "nano_banana_2_lite", "nano_banana_2", "nano_banana_pro", "nano_banana_pro_new", "seedream", "posters", "photosession", "two_images", "text_to_image", "gpt_image_2", "gpt_image_26", "gpt_image_2_kie", "seedream_5_pro", "topaz_photo", "midjourney"}
     if provider not in supported:
         raise HTTPException(status_code=400, detail=f"Provider {provider} is not supported in /image/run")
 
@@ -8837,10 +8858,11 @@ async def workspace_image_run(
     source_upload = source_uploads_raw[0] if source_uploads_raw else None
     source_image: Optional[bytes] = None
 
-    if provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_2_kie", "seedream_5_pro"}:
-        source_limit = 10 if provider in {"nano_banana_2_lite", "seedream_5_pro"} else (8 if provider == "nano_banana_pro_new" else (16 if provider == "gpt_image_2_kie" else 4))
-        if provider == "gpt_image_2_kie" and len(source_uploads_raw) > source_limit:
-            raise HTTPException(status_code=400, detail=f"Для Gpt Image 2 можно загрузить максимум {source_limit} reference images.")
+    if provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_26", "gpt_image_2_kie", "seedream_5_pro"}:
+        source_limit = 10 if provider in {"nano_banana_2_lite", "seedream_5_pro"} else (8 if provider == "nano_banana_pro_new" else (16 if provider in {"gpt_image_2_kie", "gpt_image_26"} else 4))
+        if provider in {"gpt_image_2_kie", "gpt_image_26"} and len(source_uploads_raw) > source_limit:
+            label = "GPT Image 2.6" if provider == "gpt_image_26" else "GPT Image 2"
+            raise HTTPException(status_code=400, detail=f"Для {label} можно загрузить максимум {source_limit} reference images.")
         if provider == "seedream_5_pro" and len(source_uploads_raw) > source_limit:
             raise HTTPException(status_code=400, detail=f"Для Seedream 5.0 Pro можно загрузить максимум {source_limit} reference images.")
         for index, upload in enumerate(source_uploads_raw[:source_limit], start=1):
@@ -8848,7 +8870,7 @@ async def workspace_image_run(
             if not raw:
                 continue
             upload_name = getattr(upload, "filename", None)
-            if provider == "gpt_image_2_kie":
+            if provider in {"gpt_image_2_kie", "gpt_image_26"}:
                 try:
                     safe_ext, _safe_mime = validate_gpt_image_2_kie_reference_bytes(
                         raw,
@@ -8858,7 +8880,7 @@ async def workspace_image_run(
                     )
                 except Exception as e:
                     raise HTTPException(status_code=400, detail=str(e)) from e
-                upload_name = f"gpt_image2_kie_ref_{index}.{safe_ext}"
+                upload_name = f"gpt_image26_ref_{index}.{safe_ext}" if provider == "gpt_image_26" else f"gpt_image2_kie_ref_{index}.{safe_ext}"
             elif provider == "seedream_5_pro":
                 try:
                     safe_ext, _safe_mime = validate_seedream_5_pro_reference_bytes(
@@ -8909,6 +8931,8 @@ async def workspace_image_run(
         raise HTTPException(status_code=400, detail="Для нейро фотосессии нужен source image.")
     if provider == "gpt_image_2" and mode == "image_to_image" and not source_image_uploads:
         raise HTTPException(status_code=400, detail="Для GPT Image 2.0 Image→Image нужен хотя бы 1 source/reference image.")
+    if provider == "gpt_image_26" and mode == "image_to_image" and not source_image_uploads:
+        raise HTTPException(status_code=400, detail="Для GPT Image 2.6 Image→Image нужен хотя бы 1 reference image.")
     if provider == "gpt_image_2_kie" and mode == "image_to_image" and not source_image_uploads:
         raise HTTPException(status_code=400, detail="Для Gpt Image 2 Image→Image нужен хотя бы 1 reference image.")
     if provider == "seedream_5_pro" and mode == "image_to_image" and not source_image_uploads:
@@ -8940,6 +8964,29 @@ async def workspace_image_run(
         aspect_ratio = "auto"
     if provider == "gpt_image_2_kie":
         resolution, aspect_ratio = _workspace_gpt_image_2_kie_options(resolution, aspect_ratio)
+    if provider == "gpt_image_26":
+        quality = str(form.get("quality") or "medium").strip().lower()
+        background = str(form.get("background") or "auto").strip().lower()
+        output_format = str(form.get("output_format") or "png").strip().lower()
+        complexity = None
+        if len(prompt) > 32000:
+            raise HTTPException(status_code=400, detail="Prompt must contain at most 32000 characters")
+        if quality not in {"low", "medium", "high"} or background not in {"auto", "opaque", "transparent"} or output_format not in {"png", "jpeg", "webp"} or (background == "transparent" and output_format == "jpeg"):
+            raise HTTPException(status_code=400, detail="Invalid GPT Image 2.6 options")
+        if mode not in {"text_to_image", "image_to_image"}:
+            raise HTTPException(status_code=400, detail="Invalid GPT Image 2.6 mode")
+        if mode == "text_to_image" and aspect_ratio == "match_input_image":
+            aspect_ratio = "auto"
+        allowed_aspect_ratios = {"auto", "1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16", "2:1", "1:2", "21:9", "9:21", "3:1", "1:3"}
+        if aspect_ratio == "match_input_image" and mode != "image_to_image":
+            raise HTTPException(status_code=400, detail="match_input_image is only valid for image-to-image")
+        if aspect_ratio != "match_input_image" and aspect_ratio not in allowed_aspect_ratios:
+            raise HTTPException(status_code=400, detail="Unsupported GPT Image 2.6 aspect ratio")
+        resolution = "1K"
+        try:
+            model = normalize_gpt_image_26_model(model)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     if provider == "seedream_5_pro":
         resolution, aspect_ratio = _workspace_seedream_5_pro_options(resolution, aspect_ratio)
 
@@ -8993,7 +9040,14 @@ async def workspace_image_run(
         bal = float(get_balance(uid) or 0)
     except Exception:
         bal = 0
-    cost = int(_workspace_image_cost(provider, mode, preset_slug, resolution, speed_mode=mj_speed_mode, action_type="generate", model=model if provider == "midjourney" else None))
+    cost = int(_workspace_image_cost(provider, mode, preset_slug, resolution, speed_mode=mj_speed_mode, action_type="generate", model=model if provider in {"midjourney", "gpt_image_26"} else None))
+    if provider == "gpt_image_26":
+        try:
+            expected = int(str(form.get("expected_tokens") or ""))
+        except ValueError:
+            raise HTTPException(status_code=409, detail="Обновите тариф GPT Image 2.6 перед запуском")
+        if expected != cost:
+            raise HTTPException(status_code=409, detail="Тариф GPT Image 2.6 изменился. Проверьте новую стоимость.")
     if provider == "seedream" and mode in {"text_to_image", "t2i"} and _workspace_has_seedream_t2i_included(uid):
         cost = 0
     if _workspace_has_nano_banana_basic_included(uid, provider, resolution):
@@ -9006,7 +9060,7 @@ async def workspace_image_run(
         raise HTTPException(status_code=402, detail=f"Недостаточно токенов. Нужно: {cost} ток.")
 
     charged = False
-    reason = _workspace_image_charge_reason(provider, mode, action_type="generate")
+    reason = _workspace_image_charge_reason(provider, mode, action_type="generate", model=model)
     ref_id = uuid4().hex if cost > 0 and reason else ""
     generation_id = _insert_workspace_image_generation(
         {
@@ -9045,16 +9099,16 @@ async def workspace_image_run(
             charged = True
 
         source_image_urls = []
-        if provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_2_kie", "seedream_5_pro"}:
-            source_limit = 10 if provider in {"nano_banana_2_lite", "seedream_5_pro"} else (8 if provider == "nano_banana_pro_new" else (16 if provider == "gpt_image_2_kie" else 4))
+        if provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_26", "gpt_image_2_kie", "seedream_5_pro"}:
+            source_limit = 10 if provider in {"nano_banana_2_lite", "seedream_5_pro"} else (8 if provider == "nano_banana_pro_new" else (16 if provider in {"gpt_image_2_kie", "gpt_image_26"} else 4))
             for index, (_upload_obj, raw_bytes, upload_name) in enumerate(source_image_uploads[:source_limit], start=1):
                 source_image_urls.append(_upload_workspace_input_image(uid, raw_bytes, filename=upload_name, slot=f"workspace_image_source_{index}"))
         source_image_url = source_image_urls[0] if source_image_urls else (_upload_workspace_input_image(uid, source_image, filename=getattr(source_upload, "filename", None), slot="workspace_image_source") if source_image else None)
         base_image_url = _upload_workspace_input_image(uid, base_image, filename=getattr(base_upload, "filename", None), slot="workspace_image_base") if base_image else None
 
-        await enqueue_job(
+        await (enqueue_image26_job if provider == "gpt_image_26" else enqueue_job)(
             {
-                "job_id": uuid4().hex,
+                "job_id": generation_id if provider == "gpt_image_26" else uuid4().hex,
                 "kind": "workspace_image_run",
                 "generation_id": generation_id,
                 "user_id": uid,
@@ -9066,6 +9120,10 @@ async def workspace_image_run(
                 "resolution": resolution,
                 "aspect_ratio": aspect_ratio,
                 "safety_level": safety_level,
+                "quality": quality if provider == "gpt_image_26" else None,
+                "complexity": complexity if provider == "gpt_image_26" else None,
+                "background": background if provider == "gpt_image_26" else None,
+                "output_format": output_format if provider == "gpt_image_26" else None,
                 "poster_style": poster_style,
                 "style_preset": style_preset,
                 "mood_preset": mood_preset,
@@ -9112,6 +9170,8 @@ async def workspace_image_run(
             "status_text": "Изображение поставлено в очередь. Результат появится в рабочей зоне автоматически.",
             "balance_tokens": balance_tokens,
         }
+    except Image26EnqueueUnknown:
+        return {"ok": True, "generation_id": generation_id, "status": "processing", "status_text": "Проверяется постановка задачи в очередь", "tokens_required": cost}
     except HTTPException:
         if charged:
             try:
