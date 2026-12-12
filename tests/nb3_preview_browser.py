@@ -24,21 +24,25 @@ def check_preview(browser, width, height):
     try:
         page.goto("http://127.0.0.1:8765/?nb3_preview=1#workspace", wait_until="domcontentloaded")
         page.wait_for_function("typeof nb3ValidationAvailable !== 'undefined' && nb3ValidationAvailable")
+        page.wait_for_function("document.body.classList.contains('mobile-splash-gone')")
+        assert page.evaluate("state.studio === 'image' && state.image.provider === 'nano_banana_3'")
+        assert page.locator("#image_nb3Background").count() == 1
+        assert page.locator("#image_nb3Format").count() == 1
+        assert page.locator("#image_resolution option").all_text_contents() == ["1K", "2K", "4K", "8K"]
         page.evaluate("""() => {
-            state.view = 'workspace';
-            state.studio = 'image';
-            Object.assign(state.image, {
-                provider: 'nano_banana_3', model: 'nano-banana-3', panel: 'params',
-                mode: 'text_to_image', resolution: '4K', prompt: 'Северное сияние над Волгой'
-            });
+            state.image.resolution = '4K';
+            state.image.prompt = 'Северное сияние над Волгой';
             render();
-            if (innerWidth < 800) openMobileSettingsPanel();
         }""")
         if width < 800:
+            page.locator('[data-action="mobile-open-settings"]:visible').first.click()
             save = page.locator('[data-action="mobile-save-settings"]:visible').first
             save.scroll_into_view_if_needed()
+            page.wait_for_timeout(500)
             page.screenshot(path=f"nb3-preview/{width}-settings.png")
             save.click()
+            page.wait_for_function("!document.body.classList.contains('mobile-sheet-open')")
+            page.wait_for_timeout(500)
             button = page.locator('[data-action="mobile-show-create"]:visible').first
             assert "Проверить" in button.inner_text(), button.inner_text()
         else:
