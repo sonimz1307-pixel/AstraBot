@@ -34,6 +34,7 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
         self.site_insert = self.enterContext(patch.object(
             site, "_insert_workspace_music_generation", side_effect=lambda row: row["id"],
         ))
+        self.site_update = self.enterContext(patch.object(site, "_update_workspace_music_generation"))
         self.site_charge = self.enterContext(patch.object(site, "add_tokens"))
         self.site_queue = self.enterContext(patch.object(site, "enqueue_reliable_job", new_callable=AsyncMock))
         self.client = await self.enterAsyncContext(httpx.AsyncClient(
@@ -71,6 +72,8 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
         await self.open_music("suno", "Fixture", expected_tokens=7)
 
         self.assertEqual(website_result["cost_tokens"], 7)
+        self.assertEqual(self.site_insert.call_args.args[0]["charge_tokens"], 0)
+        self.site_update.assert_called_once_with(website_result["generation_id"], {"charge_tokens": 7})
         self.assertEqual(self.site_queue.await_args.args[0]["charge_tokens"], 7)
         self.assertEqual(self.site_charge.call_args.args, (123, -7))
         self.assertEqual(self.bot_queue.await_args.args[0]["charge_tokens"], 7)
@@ -183,9 +186,22 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
         self.site_charge.assert_called_once()
         ref_id = self.site_charge.call_args.kwargs["ref_id"]
         ledger.assert_called_once_with(reason="workspace_music", ref_id=ref_id)
+        self.site_update.assert_called_once_with(result["generation_id"], {"charge_tokens": 7})
         self.site_queue.assert_awaited_once()
         self.assertEqual(self.site_queue.await_args.args[0]["charge_ref_id"], ref_id)
         self.assertEqual(result["generation_id"], self.site_insert.call_args.args[0]["id"])
+
+
+    async def test_site_continues_when_charge_evidence_update_fails_but_debit_succeeded(self):
+        self.site_update.side_effect = TimeoutError("fixture history update timeout")
+        result = await site.workspace_music_run(
+            site.MusicGenerateIn(ai="suno", idea_text="Fixture"),
+            user={"telegram_user_id": 123},
+        )
+        self.site_charge.assert_called_once()
+        self.site_update.assert_called_once_with(result["generation_id"], {"charge_tokens": 7})
+        self.site_queue.assert_awaited_once()
+        self.assertEqual(result["cost_tokens"], 7)
 
     async def test_site_does_not_enqueue_when_billing_cannot_be_confirmed(self):
         self.site_charge.side_effect = TimeoutError("fixture debit timeout")
@@ -200,6 +216,8 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
                 )
         self.assertEqual(unavailable.exception.status_code, 503)
         self.site_charge.assert_called_once()
+        self.assertEqual(self.site_insert.call_args.args[0]["charge_tokens"], 0)
+        self.site_update.assert_not_called()
         self.assertIn(self.site_charge.call_args.kwargs["ref_id"], unavailable.exception.detail)
         self.site_queue.assert_not_awaited()
         self.assertEqual(mark.call_args.kwargs["error_code"], "billing_unconfirmed")
