@@ -1218,8 +1218,11 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
             raise RuntimeError("Nano Banana 3 billing identity changed; reconcile first")
         if charge_tokens <= 0 or charge_ref_id != generation_id or not job.get("charge_fingerprint"):
             raise RuntimeError("Nano Banana 3 charge evidence missing")
+        nb3_model = str(job.get("model") or "nano-banana-3").strip()
+        nb3_resolution = str(job.get("resolution") or "1K").strip().upper()
         await asyncio.to_thread(verify_nb3_charge, billing_client, NB3Charge(
-            int(canonical_uid), charge_ref_id, charge_tokens, str(job["charge_fingerprint"])
+            int(canonical_uid), charge_ref_id, charge_tokens, str(job["charge_fingerprint"]),
+            nb3_model, nb3_resolution,
         ))
 
     source_image_urls = [str(item or "").strip() for item in (job.get("source_image_urls") or []) if str(item or "").strip()]

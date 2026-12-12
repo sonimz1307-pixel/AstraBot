@@ -42,6 +42,31 @@ class NanoBanana3ExistingWorkerIntegrationTests(unittest.TestCase):
         self.assertIsInstance(kwargs["settle_failure"], ast.Name)
         self.assertEqual(kwargs["settle_failure"].id, "settle_nb3_failure")
 
+
+    def test_worker_verifies_selected_nb3_model_and_resolution(self):
+        path = ROOT / "app" / "services" / "workspace_worker_jobs.py"
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        processor = next(
+            node for node in tree.body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "process_workspace_image_job"
+        )
+        calls = [
+            node for node in ast.walk(processor)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "verify_nb3_charge"
+        ]
+        self.assertEqual(len(calls), 1)
+        charge = calls[0].args[1]
+        self.assertIsInstance(charge, ast.Call)
+        self.assertEqual(charge.func.id, "NB3Charge")
+        self.assertEqual(len(charge.args), 6)
+        model_source = ast.get_source_segment(source, charge.args[4])
+        resolution_source = ast.get_source_segment(source, charge.args[5])
+        self.assertIn("nb3_model", model_source)
+        self.assertIn("nb3_resolution", resolution_source)
+
     def test_reliable_nb3_queue_is_checked_for_isolation(self):
         guards = [
             node for node in ast.walk(self.main)
