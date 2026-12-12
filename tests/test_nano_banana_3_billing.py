@@ -58,10 +58,6 @@ class FakeDB:
 
 class BillingTests(unittest.TestCase):
     def setUp(self):
-        from unittest.mock import patch
-        self.contract = patch("nano_banana_3_billing.CHARGE_RPC_CONTRACT_VERIFIED", True)
-        self.contract.start()
-        self.addCleanup(self.contract.stop)
         self.db = FakeDB()
         self.charge = prepare_charge(42, REQUEST, 5, {"resolution": "4K", "prompt": "test"})
 
