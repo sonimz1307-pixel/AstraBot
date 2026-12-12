@@ -20,13 +20,16 @@ Last reviewed: 2026-12-12
 - Server-side tariff quote and request fingerprinting.
 - Read-only capture of KIE `creditsConsumed` into durable Redis evidence at `astrabot:nb3:provider_usage:<generation_id>`.
 - Append-only analytics ingestion adapter using existing staging SQL functions from migrations 005, 006 and 014. The canonical allowlisted collector route is implemented separately on `feature/nabex-analytics` at commit `2aa55f7d08c65935f63cc0f1de9886ed5b415012`; its CI passed 472 analytics tests. It reads exactly the NB3 submission and usage keys, verifies the billing owner and original debit, then stores provider-native `kie_credit` usage. Migration 016 adds an aggregate-only USD list-rate estimate at $0.005 per credit (snapshot 2026-12-12), while clearly excluding top-up bonuses and actual booked cash cost. No RUB conversion is claimed.
-- Backend route, UI and preview are present, but the public generation path is hard-disabled.
+- Backend submission route, existing Worker dispatch, and live frontend request path are wired in the feature branch. The live UI is hidden unless the backend returns an explicit enabled flag and a complete server-side tariff.
+- Preview mode remains a separate validation-only path; it does not call KIE, billing, or the generation route.
+- The API and Worker share a dual opt-in feature gate: `NABEX_NB3_GENERATION_ENABLED=1` and `NABEX_NB3_WORKER_ENABLED=1`. The staging kill switch overrides both. Neither activation flag has been enabled in Render.
+- KIE's current list price is 4/6/9/18 provider credits for 1K/2K/4K/8K respectively. Customer-facing NABEX token tariffs are a separate decision and must be explicitly configured via `NABEX_NB3_TOKENS_*`; preview prices are synthetic and are not customer tariffs.
 
 ## Hard safety gates
 
-1. `_nb3_generation_enabled()` returns false, and `nb3_worker` returns without opening Redis or dequeuing unless explicitly passed `enabled=True`.
+1. `_nb3_generation_enabled()` is false unless both API and Worker opt-in flags are explicitly set. `NABEX_STAGING_GENERATION_DISABLED` always overrides them. The Worker uses the same dual gate and returns without opening Redis or dequeuing by default.
 2. `CHARGE_RPC_CONTRACT_VERIFIED` is true for the audited contract. A false flag still blocks submission before any side effects. Keep the public route and worker disabled pending separate approval.
-3. No real KIE request, customer debit, refund, or paid generation has been run. The queue consumer is hard-disabled by default as a second independent safety gate.
+3. No real KIE request, customer debit, refund, or paid generation has been run. Both activation flags remain unset; the queue consumer is independently default-off.
 4. The analytics adapter is prepared but not scheduled or live-wired.
 
 ## Billing contract review
@@ -48,4 +51,5 @@ Last reviewed: 2026-12-12
 - Run a synthetic end-to-end Redis-to-analytics collector round-trip using separate read-only billing-ledger and append-only analytics-ingestion connections.
 - Verify migrations 014 and 016, the provider-usage aggregate, and the dated USD list-rate estimate in the existing synthetic staging database without widening network access. The current Render Postgres external IP allowlist blocks the available read-only query path; do not alter it as a workaround.
 - Add optional KIE video-reference and mask-edit inputs, then separately consider the Layer Decomposition, Upscale, and Segment task models.
-- Only after these checks, request separate approval for a staging deployment. Production remains out of scope.
+- Complete the synthetic Redis-to-analytics round-trip and verify the staging SQL boundary before requesting a separate staging deployment. Production remains out of scope.
+- A real KIE generation, customer debit/refund test, or enabling either activation flag requires separate explicit approval.
