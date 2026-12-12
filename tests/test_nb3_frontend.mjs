@@ -13,6 +13,7 @@ function harness(preview, data) {
   const apiCalls=[];
   const ctx=vm.createContext({
     NB3_PREVIEW:preview, nb3LiveAvailable:false,
+    IMAGE_REGISTRY:{nano_banana_3:{hidden:true}},
     fetch:async(...args)=>{calls.push(args);return {ok:true,json:async()=>data};},
     apiFetch:async(...args)=>{apiCalls.push(args);return {ok:true,json:async()=>data};},
   });
@@ -50,6 +51,7 @@ test('live NB3 tariffs require explicit server generation opt-in',async()=>{
   const {ctx,apiCalls}=harness(false,data);
   assert.equal(await ctx.loadNb3LiveTariffs(),true);
   assert.equal(ctx.nb3LiveAvailable,true);
+  assert.equal(ctx.IMAGE_REGISTRY.nano_banana_3.hidden,false);
   assert.equal(ctx.nb3Tariff('8K'),18);
   assert.equal(apiCalls[0][0],'/api/workspace/image/nano-banana-3/tariffs');
 });
@@ -58,6 +60,7 @@ test('live NB3 remains hidden when server generation is disabled or response is 
   const disabled=harness(false,{available:true,generation_enabled:false,tokens:{'1K':4,'2K':6,'4K':9,'8K':18}});
   assert.equal(await disabled.ctx.loadNb3LiveTariffs(),false);
   assert.equal(disabled.ctx.nb3LiveAvailable,false);
+  assert.equal(disabled.ctx.IMAGE_REGISTRY.nano_banana_3.hidden,true);
   const previewOnly=harness(false,{available:true,generation_enabled:true,preview_validation:true,tokens:{'1K':4,'2K':6,'4K':9,'8K':18}});
   assert.equal(await previewOnly.ctx.loadNb3LiveTariffs(),false);
   assert.equal(previewOnly.ctx.nb3LiveAvailable,false);
