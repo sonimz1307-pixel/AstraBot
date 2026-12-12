@@ -30,6 +30,27 @@ class TBankSettlementExportTests(unittest.TestCase):
         utf8 = (self.header + "\n" + self.row()).encode("utf-8-sig")
         self.assertEqual(parse_tbank_settlement_debits(utf8)[self.order_id], payment)
 
+    def detailed_register(self, *, vat="0.55"):
+        header = (
+            "Номер заказа;Номер транзакции;Дата перечисления;Сумма операции(руб.);"
+            "Комиссия Банка(руб.);НДС (руб.);Комиссия за фискализацию (руб.);"
+            "К перечислению(руб.);Тип операции"
+        )
+        order = self.order_id.replace("-", "")
+        return (header + f"\nnbx-{order};41001;2026-06-04;100;3.2;{vat};0.25;96;Debit\n").encode("utf-8-sig")
+
+    def test_reads_detailed_register_and_folds_vat_into_bank_fee(self):
+        row = parse_tbank_settlement_debits(self.detailed_register())[self.order_id]
+        self.assertEqual(row["bank_payment_id"], "41001")
+        self.assertEqual(row["transfer_date"], date(2026, 6, 4))
+        self.assertEqual(row["gross_receipts_rub"], Decimal("100.00"))
+        self.assertEqual(row["bank_fees_rub"], Decimal("3.75"))
+        self.assertEqual(row["listed_transfer_rub"], Decimal("96.00"))
+
+    def test_rejects_detailed_register_when_vat_does_not_balance(self):
+        with self.assertRaisesRegex(ValueError, "does not reconcile"):
+            parse_tbank_settlement_debits(self.detailed_register(vat="0"))
+
     def test_rejects_unverified_operation_types_and_wrong_transfers(self):
         with self.assertRaisesRegex(ValueError, "unsupported operation type"):
             parse_tbank_settlement_debits(self.register(self.row(), self.row(operation="Credit")))
