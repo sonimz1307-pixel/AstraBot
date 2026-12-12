@@ -19,6 +19,20 @@ _MONEY_COLUMNS = {
 _REQUIRED_HEADERS = {"Номер заказа", "Payment ID", "Тип операции", _TRANSFER_DATE, *_MONEY_COLUMNS.values()}
 
 
+_VAT_HEADER = "НДС (руб.)"
+_TRANSACTION_HEADER = "Номер транзакции"
+_DETAILED_MONEY_COLUMNS = {
+    "gross_receipts_rub": "Сумма операции(руб.)",
+    "bank_fees_rub": "Комиссия Банка(руб.)",
+    "fiscalization_agent_fees_rub": "Комиссия за фискализацию (руб.)",
+    "listed_transfer_rub": "К перечислению(руб.)",
+}
+_DETAILED_HEADERS = {
+    "Номер заказа", _TRANSACTION_HEADER, "Тип операции", _TRANSFER_DATE,
+    _VAT_HEADER, *_DETAILED_MONEY_COLUMNS.values(),
+}
+
+
 def parse_tbank_settlement_debits(content):
     """Read Debit rows from a semicolon-delimited UTF-8 or Windows-1251 register."""
     try:
@@ -32,9 +46,15 @@ def parse_tbank_settlement_debits(content):
         # The register's preamble contains merchant details and report metadata.
         headers = next(reader, [])
     headers = [header.strip() for header in headers]
-    if not _REQUIRED_HEADERS <= set(headers) or len(headers) != len(set(headers)):
+    header_set = set(headers)
+    detailed = _DETAILED_HEADERS <= header_set
+    required = _DETAILED_HEADERS if detailed else _REQUIRED_HEADERS
+    if not required <= header_set or len(headers) != len(header_set):
         raise ValueError("Invalid T-Bank settlement register headers")
-    positions = {header: index for index, header in enumerate(headers) if header in _REQUIRED_HEADERS}
+    positions = {header: index for index, header in enumerate(headers) if header in required}
+    payment_id_header = _TRANSACTION_HEADER if detailed else "Payment ID"
+    date_format = "%Y-%m-%d" if detailed else "%d.%m.%Y"
+    money_columns = _DETAILED_MONEY_COLUMNS if detailed else _MONEY_COLUMNS
 
     payments = {}
     for row in reader:
@@ -46,7 +66,7 @@ def parse_tbank_settlement_debits(content):
         if values["Тип операции"] != "Debit":
             raise ValueError(f"T-Bank register row {reader.line_num} uses an unsupported operation type")
         order_reference = values["Номер заказа"]
-        bank_payment_id = values["Payment ID"]
+        bank_payment_id = values[payment_id_header]
         if not re.fullmatch(r"nbx-[0-9a-f]{32}", order_reference) or not re.fullmatch(r"[0-9]{1,20}", bank_payment_id):
             raise ValueError(f"T-Bank register row {reader.line_num} requires a NABEX order and Payment ID")
         order_id = _canonical_order_id(order_reference)
@@ -54,10 +74,16 @@ def parse_tbank_settlement_debits(content):
             raise ValueError("Duplicate NABEX order in T-Bank settlement register")
 
         try:
-            transfer_date = datetime.strptime(values[_TRANSFER_DATE], "%d.%m.%Y").date()
+            transfer_date = datetime.strptime(values[_TRANSFER_DATE], date_format).date()
         except ValueError:
             raise ValueError(f"T-Bank register row {reader.line_num} requires a valid transfer date") from None
-        amounts = {key: _rub(values[header], reader.line_num) for key, header in _MONEY_COLUMNS.items()}
+        amounts = {
+            key: _rub(values[header], reader.line_num, allow_whole=detailed)
+            for key, header in money_columns.items()
+        }
+        if detailed:
+            # The original register reports this tax within the bank fee.
+            amounts["bank_fees_rub"] += _rub(values[_VAT_HEADER], reader.line_num, allow_whole=True)
         gross = amounts["gross_receipts_rub"]
         fees = amounts["bank_fees_rub"] + amounts["fiscalization_agent_fees_rub"]
         if gross <= 0 or gross - fees != amounts["listed_transfer_rub"]:
@@ -99,7 +125,8 @@ def load_tbank_settlement_debits(connection, export_paths):
     ])
 
 
-def _rub(value, line_number):
-    if not re.fullmatch(r"[0-9]{1,17}[.,][0-9]{2}", value):
+def _rub(value, line_number, *, allow_whole=False):
+    pattern = r"[0-9]{1,17}(?:[.,][0-9]{1,2})?" if allow_whole else r"[0-9]{1,17}[.,][0-9]{2}"
+    if not re.fullmatch(pattern, value):
         raise ValueError(f"T-Bank register row {line_number} requires an exact RUB amount")
     return Decimal(value.replace(",", "."))
