@@ -2916,6 +2916,8 @@ def _nano_banana_2_lite_inline_kb(current: str = "auto", refs_count: int = 0) ->
 def _gpt_image_26_settings_inline_kb(settings: Optional[dict] = None, mode_key: str = "t2i") -> dict:
     settings = settings if isinstance(settings, dict) else {}
     current_aspect = str(settings.get("aspect_ratio") or ("auto" if mode_key == "i2i" else "16:9"))
+    if mode_key != "i2i" and current_aspect == "match_input_image":
+        current_aspect = "16:9"
     aspects = ("auto", "1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16")
     if mode_key == "i2i":
         aspects = ("match_input_image",) + aspects
@@ -2965,6 +2967,8 @@ def _nano_banana_3_settings_inline_kb(settings: Optional[dict] = None, mode_key:
         })
     rows.append(resolution_row)
     current_aspect = str(settings.get("aspect_ratio") or "auto")
+    if mode_key != "i2i" and current_aspect == "match_input_image":
+        current_aspect = "auto"
     aspects = ("auto", "1:1", "2:3", "3:2", "1:4", "4:1", "3:4", "4:3", "4:5", "5:4", "1:8", "8:1", "9:16", "16:9", "21:9")
     if mode_key == "i2i":
         aspects = ("match_input_image",) + aspects
@@ -4262,10 +4266,13 @@ def _set_mode(chat_id: int, user_id: int, mode: str):
 
     elif mode == "gpt_image_26_t2i":
         settings = st.get("gpt_image_26_settings") if isinstance(st.get("gpt_image_26_settings"), dict) else {}
+        t2i_aspect = str(settings.get("aspect_ratio") or "16:9")
+        if t2i_aspect == "match_input_image":
+            t2i_aspect = "16:9"
         st["gpt_image_26_t2i"] = {
             "step": "need_prompt",
             "model": str(st.get("gpt_image_26_model") or "gpt-image-2.6-flare"),
-            "aspect_ratio": str(settings.get("aspect_ratio") or "16:9"),
+            "aspect_ratio": t2i_aspect,
             "quality": str(settings.get("quality") or "medium"),
             "background": str(settings.get("background") or "auto"),
             "output_format": str(settings.get("output_format") or "png"),
