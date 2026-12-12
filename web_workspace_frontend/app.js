@@ -4146,7 +4146,7 @@ function mobilePrimaryRunMeta() {
   }
   if (state.studio === 'image') {
     if (state.image.provider === 'nano_banana_3') {
-      return { label: 'Проверить', icon: '✓', disabled: !NB3_PREVIEW || nb3Checking, runnable: false };
+      return { label: 'Тест', icon: '✓', disabled: !NB3_PREVIEW || nb3Checking, runnable: false };
     }
     const cost = imageRunCost();
     const label = state.image.isGenerating ? 'Идёт…' : (cost > 0 ? `${cost} ток.` : 'Запуск');
@@ -4193,7 +4193,7 @@ function runMobilePrimaryAction() {
 
 function mobileSettingsHint() {
   if (state.studio === 'image' && state.image.provider === 'nano_banana_3') {
-    return 'Нажмите «Проверить» внизу экрана. Токены не списываются.';
+    return 'Нажмите «Тест» внизу экрана. Токены не списываются.';
   }
   return 'Настройки применяются сразу. Генерация запускается нижней кнопкой «Создать».';
 }
@@ -4271,6 +4271,7 @@ function renderMobileChrome() {
   const activeBottomAction = runtime.mobileUi.sheetOpen
     ? (runtime.mobileUi.sheetKind === 'history' ? 'mobile-open-history' : 'mobile-open-settings')
     : 'mobile-show-create';
+  document.body.classList.toggle('nb3-preview', NB3_PREVIEW && state.studio === 'image' && state.image.provider === 'nano_banana_3');
   const primaryMeta = mobilePrimaryRunMeta();
   const createLabel = document.getElementById('mobileCreateLabel');
   const createIcon = document.getElementById('mobileCreateIcon');
@@ -5640,6 +5641,11 @@ function renderImageWorkspace() {
           <div>${escapeHtml(state.image.statusText || 'Жди финальный результат в центральной рабочей зоне.')}</div>
         </div>
       </div>
+    </div>
+  ` : state.image.provider === 'nano_banana_3' ? `
+    <div class="empty-copy">
+      <strong>Проверка Nano Banana 3</strong>
+      <div>Введите описание и выберите параметры. Тест проверит форму без создания изображения и списания токенов.</div>
     </div>
   ` : `
     <div class="empty-copy">
@@ -8235,7 +8241,7 @@ function renderImageInspector() {
       ${state.image.provider === 'nano_banana_3' && NB3_PREVIEW && nb3ValidationAvailable
         ? '<button type="button" class="btn primary full" data-action="validate-nb3">Тестовый запуск без списания</button>'
         : `<button class="btn primary full ${state.image.isGenerating ? 'loading' : ''}" data-action="run-image" ${state.image.isGenerating || state.image.provider === 'nano_banana_3' ? 'disabled' : ''}>${escapeHtml(imageRunButtonLabel())}</button>`}
-      <div class="help-text" style="margin-top:10px;">${escapeHtml(state.image.statusText || 'Стоимость и режим генерации зависят от выбранного семейства.')}</div>
+      <div class="help-text" style="margin-top:10px;">${state.image.provider === 'nano_banana_3' ? 'Используются тестовые тарифы.' : escapeHtml(state.image.statusText || 'Стоимость и режим генерации зависят от выбранного семейства.')}</div>
     </div>
     ${renderMobileSettingsSaveCard()}
   `;
