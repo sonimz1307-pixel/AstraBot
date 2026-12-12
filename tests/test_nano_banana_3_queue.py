@@ -107,3 +107,19 @@ class NanoBanana3QueueTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ValueError):
                     await enqueue_nb3_job(job)
             enqueue.assert_not_awaited()
+
+
+class NanoBanana3WorkerGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_worker_is_disabled_by_default_and_never_dequeues(self):
+        from nano_banana_3_queue import nb3_worker
+        with patch("nano_banana_3_queue.dequeue_reliable_job", new_callable=AsyncMock) as dequeue:
+            await nb3_worker(AsyncMock())
+        dequeue.assert_not_awaited()
+
+    async def test_worker_requires_explicit_enablement(self):
+        from nano_banana_3_queue import nb3_worker
+        with patch("nano_banana_3_queue.dequeue_reliable_job", new_callable=AsyncMock) as dequeue:
+            with patch("nano_banana_3_queue.get_redis", new_callable=AsyncMock) as get_redis:
+                await nb3_worker(AsyncMock(), enabled=False)
+        dequeue.assert_not_awaited()
+        get_redis.assert_not_awaited()

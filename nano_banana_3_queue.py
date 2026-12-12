@@ -107,7 +107,11 @@ async def process_nb3(job, processor, redis, *, settle_failure=None):
     return True
 
 
-async def nb3_worker(processor, *, settle_failure=None):
+async def nb3_worker(processor, *, settle_failure=None, enabled=False):
+    # Hard-off by default: a deployed worker must not consume paid KIE jobs
+    # until the API, billing RPC contract and recovery path are explicitly enabled.
+    if not enabled:
+        return
     consumer = f"nb3:{os.getpid()}:{uuid4().hex}"
     while True:
         try:

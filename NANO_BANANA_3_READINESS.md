@@ -22,9 +22,9 @@ Last reviewed: 2026-12-12
 
 ## Hard safety gates
 
-1. `_nb3_generation_enabled()` returns false.
+1. `_nb3_generation_enabled()` returns false, and `nb3_worker` returns without opening Redis or dequeuing unless explicitly passed `enabled=True`.
 2. `CHARGE_RPC_CONTRACT_VERIFIED` is false. The codebase documents `nabex_wan3_charge_once` as a Wan 3.0 charge RPC; its deployed SQL source is not present in this repository branch, so acceptance of `reason='nano_banana_3'` is not verified. `submit_nb3` fails before Redis, generation persistence, billing, or queue side effects until this contract is independently confirmed.
-3. No real KIE request, customer debit, refund, or paid generation has been run.
+3. No real KIE request, customer debit, refund, or paid generation has been run. The queue consumer is hard-disabled by default as a second independent safety gate.
 4. The analytics adapter is prepared but not scheduled or live-wired.
 
 ## Analytics staging boundary
