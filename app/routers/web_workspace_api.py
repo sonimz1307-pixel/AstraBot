@@ -463,7 +463,15 @@ from kling3_turbo_kie import (
 from songwriter_prompt import SONGWRITER_SYSTEM_PROMPT
 from queue_redis import enqueue_job, enqueue_job_delayed, enqueue_reliable_job
 from gpt_image_26_queue import enqueue_image26_job, Image26EnqueueUnknown
-from nano_banana_3_pricing import tariff_response as nb3_tariff_response
+from nano_banana_3_pricing import (
+    tariff_response as nb3_tariff_response, NanoBanana3PricingUnavailable, NanoBanana3QuoteMismatch,
+)
+from nano_banana_3_billing import BillingConflict as NB3BillingConflict, BillingUnconfirmed as NB3BillingUnconfirmed, InsufficientBalance as NB3InsufficientBalance
+from nano_banana_3_request import parse_request as parse_nb3_request
+from nano_banana_3_submission import submit_nb3
+from nano_banana_3_queue import enqueue_nb3_job
+from queue_redis import get_redis as get_nb3_redis
+from billing_db import resolve_billing_user_id as resolve_nb3_billing_user, supabase as nb3_billing_client
 from chat_job_store import create_chat_job_status, get_chat_job_status, set_chat_job_status
 from nano_banana import run_nano_banana
 from nano_banana_pro import handle_nano_banana_pro
@@ -8814,6 +8822,76 @@ async def workspace_image_history_delete_item(
         raise HTTPException(status_code=500, detail=f"Image history delete failed: {e}")
 
 
+def _nb3_generation_enabled() -> bool:
+    # Deliberately hard-disabled until deployed billing contract and recovery
+    # are verified. Test code may patch this guard; no environment flag opens it.
+    return False
+
+
+async def _ensure_nb3_generation(job: dict) -> dict:
+    if supabase is None:
+        raise NB3BillingUnconfirmed("Generation storage unavailable")
+    def ensure():
+        gid = job["generation_id"]
+        table = _WORKSPACE_IMAGE_GENERATIONS_TABLE
+        def lookup():
+            rows = supabase.table(table).select("id,user_id,provider,status").eq("id", gid).limit(2).execute().data
+            if not isinstance(rows, list) or len(rows) > 1:
+                raise NB3BillingUnconfirmed("Invalid generation lookup")
+            return rows[0] if rows else None
+        row = lookup()
+        if row is None:
+            try:
+                supabase.table(table).insert({
+                    "id": gid, "user_id": str(job["user_id"]), "provider": "nano_banana_3",
+                    "model": "nano-banana-3", "mode": job["mode"], "prompt": job["prompt"],
+                    "status": "queued", "resolution": job["resolution"], "aspect_ratio": job["aspect_ratio"],
+                    "origin": "workspace_image",
+                }).execute()
+            except Exception:
+                # Duplicate ID or lost response: read, do not overwrite.
+                pass
+            row = lookup()
+        if row is None:
+            raise NB3BillingUnconfirmed("Generation record not verified")
+        return row
+    return await asyncio.to_thread(ensure)
+
+
+async def _workspace_nb3_run(form, uid: int) -> dict:
+    try:
+        settings, references = await parse_nb3_request(form)
+        if nb3_billing_client is None or supabase is None:
+            raise NB3BillingUnconfirmed("Billing or storage unavailable")
+        billing_uid = int(await asyncio.to_thread(resolve_nb3_billing_user, uid))
+        redis = await get_nb3_redis()
+        # Stable, content-addressed paths using the existing storage interface.
+        # An identical retry uploads identical bytes to the identical path.
+        urls = []
+        for index, reference in enumerate(references, 1):
+            url = await asyncio.to_thread(
+                upload_bytes_to_supabase, reference.path(uid, settings["request_id"], index),
+                reference.raw, reference.mime,
+            )
+            urls.append(url)
+        result = await submit_nb3(redis=redis, db=nb3_billing_client,
+            user_id=uid, billing_user_id=billing_uid, source_image_urls=urls,
+            ensure_generation=_ensure_nb3_generation, enqueue=enqueue_nb3_job, **settings)
+        return {"ok": True, "provider": "nano_banana_3", "model": "nano-banana-3",
+                "mode": settings["mode"], **result}
+    except (NanoBanana3QuoteMismatch, NB3BillingConflict) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except NB3InsufficientBalance as exc:
+        raise HTTPException(status_code=402, detail="Недостаточно токенов") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except NanoBanana3PricingUnavailable as exc:
+        raise HTTPException(status_code=503, detail="Тариф Nano Banana 3 недоступен") from exc
+    except Exception as exc:
+        # Never blindly refund a debit or retry with a new request ID.
+        raise HTTPException(status_code=503, detail="Статус запроса не подтверждён. Повторите с тем же request_id.") from exc
+
+
 @router.post("/image/run")
 async def workspace_image_run(
     request: Request,
@@ -8828,7 +8906,9 @@ async def workspace_image_run(
 
     provider = str(form.get("provider") or "").strip().lower()
     if provider == "nano_banana_3":
-        raise HTTPException(status_code=503, detail="Nano Banana 3 generation is not enabled yet.")
+        if not _nb3_generation_enabled():
+            raise HTTPException(status_code=503, detail="Nano Banana 3 generation is not enabled yet.")
+        return await _workspace_nb3_run(form, uid)
     model = str(form.get("model") or "").strip()
     mode = str(form.get("mode") or "").strip().lower()
     prompt = str(form.get("prompt") or "").strip()
