@@ -72,6 +72,7 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.site_queue.await_args.args[0]["charge_tokens"], 7)
         self.assertEqual(self.site_charge.call_args.args, (123, -7))
         self.assertEqual(self.bot_queue.await_args.args[0]["charge_tokens"], 7)
+        self.assertEqual(self.bot_charge.call_args.kwargs["ref_id"], self.bot_queue.await_args.args[0]["job_id"])
         self.assertEqual(self.bot_charge.call_args.args, (123, -7))
         self.assertEqual(self.bot_charge.call_args.kwargs["reason"], "suno_music")
 
@@ -104,6 +105,23 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
             [(call.args, call.kwargs["reason"]) for call in self.bot_charge.call_args_list],
             [((123, -7), "suno_music"), ((123, 7), "suno_music_refund")],
         )
+        self.assertEqual(
+            self.bot_charge.call_args_list[0].kwargs["ref_id"],
+            self.bot_charge.call_args_list[1].kwargs["ref_id"],
+        )
+
+    async def test_unconfirmed_enqueue_keeps_the_debit_and_gives_a_reference(self):
+        async def unconfirmed(job, **kwargs):
+            raise bot.QueueEnqueueUnconfirmed(job["job_id"])
+
+        self.bot_queue.side_effect = unconfirmed
+        await self.open_music("suno", "Fixture")
+        job_id = self.bot_queue.await_args.args[0]["job_id"]
+        self.bot_charge.assert_called_once()
+        self.assertEqual(self.bot_charge.call_args.kwargs["ref_id"], job_id)
+        self.assertIn(job_id, self.telegram_message.await_args.args[1])
+        self.assertIn("Не отправляй этот запрос повторно", self.telegram_message.await_args.args[1])
+        self.assertNotEqual(bot._ensure_state(123, 123).get("mode"), "suno_music")
 
     async def test_zero_suno_price_never_calls_token_ledger(self):
         with patch.dict(os.environ, {"WORKSPACE_MUSIC_COST_TOKENS": "0"}):
