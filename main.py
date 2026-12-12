@@ -4603,56 +4603,74 @@ async def _submit_telegram_music(
     )
     sb_clear_user_state(user_id)
     if cost:
+        refund_reason = f"{reason}_refund"
         try:
-            ensure_user_row(user_id)
-            balance = int(get_balance(user_id) or 0)
+            if ledger_ref_exists(reason=refund_reason, ref_id=job_id):
+                _clear_music_ctx(state, chat_id, user_id)
+                await tg_send_message(
+                    chat_id,
+                    f"Этот запрос {ai_choice} уже был возвращён. Для новой генерации отправь новый запрос.",
+                    reply_markup=_main_menu_for(user_id),
+                )
+                return False
+            debit_confirmed = ledger_ref_exists(reason=reason, ref_id=job_id)
         except Exception:
-            balance = 0
-        if balance < cost:
-            try:
-                sb_set_user_state(user_id, "music_wait_text", settings)
-            except Exception:
-                pass
-            name = "Udio" if ai_choice == "udio" else "Suno"
+            _clear_music_ctx(state, chat_id, user_id)
             await tg_send_message(
-                chat_id, f"❌ Недостаточно токенов для {name}\nНужно: {cost}\nБаланс: {balance}",
-                reply_markup=_topup_balance_inline_kb(),
+                chat_id,
+                f"⚠️ Не удалось проверить списание {ai_choice}. Не отправляй запрос повторно. Номер для проверки: {job_id}.",
+                reply_markup=_main_menu_for(user_id),
             )
+            logging.exception("Music ledger status could not be checked for %s", job_id)
             return False
-        try:
-            if not ledger_ref_exists(reason=reason, ref_id=job_id):
-                try:
-                    add_tokens(user_id, -cost, reason=reason, ref_id=job_id, meta={
-                        "ai": ai_choice, "provider": str(settings.get("provider") or ""), "cost_tokens": cost,
-                    })
-                except Exception:
-                    # Billing RPC may commit even if its response is lost. Reconcile by stable request ID.
-                    if not ledger_ref_exists(reason=reason, ref_id=job_id):
-                        raise
-        except Exception as exc:
+
+        if not debit_confirmed:
             try:
-                debit_confirmed = ledger_ref_exists(reason=reason, ref_id=job_id)
+                ensure_user_row(user_id)
+                balance = int(get_balance(user_id) or 0)
             except Exception:
-                debit_confirmed = None
-            if debit_confirmed is False:
+                balance = 0
+            if balance < cost:
                 try:
                     sb_set_user_state(user_id, "music_wait_text", settings)
                 except Exception:
                     pass
+                name = "Udio" if ai_choice == "udio" else "Suno"
                 await tg_send_message(
-                    chat_id,
-                    f"❌ Не удалось подтвердить списание за {ai_choice}. Токены не списаны. Попробуй позже. Код: {job_id}.",
-                    reply_markup=_main_menu_for(user_id),
+                    chat_id, f"❌ Недостаточно токенов для {name}\nНужно: {cost}\nБаланс: {balance}",
+                    reply_markup=_topup_balance_inline_kb(),
                 )
-            else:
-                _clear_music_ctx(state, chat_id, user_id)
-                await tg_send_message(
-                    chat_id,
-                    f"⚠️ Статус списания {ai_choice} неизвестен. Не отправляй запрос повторно. Номер для проверки: {job_id}.",
-                    reply_markup=_main_menu_for(user_id),
-                )
-            logging.exception("Music charge could not be confirmed for %s", job_id)
-            return False
+                return False
+            try:
+                add_tokens(user_id, -cost, reason=reason, ref_id=job_id, meta={
+                    "ai": ai_choice, "provider": str(settings.get("provider") or ""), "cost_tokens": cost,
+                })
+            except Exception:
+                # Billing RPC may commit even if its response is lost. Reconcile by stable request ID.
+                try:
+                    debit_confirmed = ledger_ref_exists(reason=reason, ref_id=job_id)
+                except Exception:
+                    debit_confirmed = None
+                if debit_confirmed is not True:
+                    if debit_confirmed is False:
+                        try:
+                            sb_set_user_state(user_id, "music_wait_text", settings)
+                        except Exception:
+                            pass
+                        await tg_send_message(
+                            chat_id,
+                            f"❌ Не удалось подтвердить списание за {ai_choice}. Токены не списаны. Попробуй позже. Код: {job_id}.",
+                            reply_markup=_main_menu_for(user_id),
+                        )
+                    else:
+                        _clear_music_ctx(state, chat_id, user_id)
+                        await tg_send_message(
+                            chat_id,
+                            f"⚠️ Статус списания {ai_choice} неизвестен. Не отправляй запрос повторно. Номер для проверки: {job_id}.",
+                            reply_markup=_main_menu_for(user_id),
+                        )
+                    logging.exception("Music charge could not be confirmed for %s", job_id)
+                    return False
 
     try:
         await _enqueue_music_job(
