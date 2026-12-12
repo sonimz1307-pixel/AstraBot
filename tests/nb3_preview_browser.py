@@ -44,7 +44,9 @@ def check_preview(browser, width, height):
             page.wait_for_function("!document.body.classList.contains('mobile-sheet-open')")
             page.wait_for_timeout(500)
             button = page.locator('[data-action="mobile-show-create"]:visible').first
-            assert "Проверить" in button.inner_text(), button.inner_text()
+            assert "Тест" in button.inner_text(), button.inner_text()
+            page.locator("#toastStack .toast").first.wait_for(state="hidden")
+            assert page.locator("#mobileCreateLabel").evaluate("el => el.scrollWidth <= el.clientWidth")
         else:
             button = page.locator('[data-action="validate-nb3"]:visible').first
         button.scroll_into_view_if_needed()
