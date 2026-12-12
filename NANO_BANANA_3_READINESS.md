@@ -6,9 +6,10 @@ Last reviewed: 2026-12-12
 
 - Working branch: `feature/nabex-nano-banana-3`
 - The operator applied the charge RPC update in Supabase Studio. Application changes remain on the feature branch.
-- Latest verified CI: 83 Nano Banana 3 Python tests, 28 GPT Image 2.6 Python tests, and 14 frontend Node tests all passed.
-- CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/49000328345
-- SQL CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/49000328354
+- Current branch head: `0212f135bd8df4187fb5804863ab4662695dd729` (`feature/nabex-nano-banana-3` is 77 commits ahead of `main`, 0 behind).
+- Latest verified adapter CI: 87 Nano Banana 3 Python tests, 28 GPT Image 2.6 Python tests, and 19 frontend Node tests passed.
+- Adapter CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/49006604749
+- Isolated billing, Redis recovery and browser preview CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/49006600579
 
 ## Implemented
 
@@ -22,6 +23,7 @@ Last reviewed: 2026-12-12
 - Append-only analytics ingestion adapter using existing staging SQL functions from migrations 005, 006 and 014. The canonical allowlisted collector route is implemented separately on `feature/nabex-analytics` at commit `2aa55f7d08c65935f63cc0f1de9886ed5b415012`; its CI passed 472 analytics tests. It reads exactly the NB3 submission and usage keys, verifies the billing owner and original debit, then stores provider-native `kie_credit` usage. Migration 016 adds an aggregate-only USD list-rate estimate at $0.005 per credit (snapshot 2026-12-12), while clearly excluding top-up bonuses and actual booked cash cost. No RUB conversion is claimed.
 - Backend submission route, existing Worker dispatch, and live frontend request path are wired in the feature branch. The live UI is hidden unless the backend returns an explicit enabled flag and a complete server-side tariff.
 - Preview mode remains a separate validation-only path; it does not call KIE, billing, or the generation route.
+- The existing Render preview pair remains live on the feature branch with auto-deploy disabled. The separate `nabex-backend-stage` and `nabex-worker-stage` services are suspended on `main`; neither was resumed, changed, or deployed. The production `AstraBot-SiteImage` worker remains on `main` and was not changed.
 - The API and Worker share a dual opt-in feature gate: `NABEX_NB3_GENERATION_ENABLED=1` and `NABEX_NB3_WORKER_ENABLED=1`. The staging kill switch overrides both. Neither activation flag has been enabled in Render.
 - KIE's current list price is 4/6/9/18 provider credits for 1K/2K/4K/8K respectively. Customer-facing NABEX token tariffs are a separate decision and must be explicitly configured via `NABEX_NB3_TOKENS_*`; preview prices are synthetic and are not customer tariffs.
 
@@ -52,4 +54,4 @@ Last reviewed: 2026-12-12
 - Verify migrations 014 and 016, the provider-usage aggregate, and the dated USD list-rate estimate in the existing synthetic staging database without widening network access. The current Render Postgres external IP allowlist blocks the available read-only query path; do not alter it as a workaround.
 - Add optional KIE video-reference and mask-edit inputs, then separately consider the Layer Decomposition, Upscale, and Segment task models.
 - Complete the synthetic Redis-to-analytics round-trip and verify the staging SQL boundary before requesting a separate staging deployment. Production remains out of scope.
-- A real KIE generation, customer debit/refund test, or enabling either activation flag requires separate explicit approval.
+- A real KIE generation, customer debit/refund test, enabling either activation flag, or resuming/deploying the separate suspended staging backend/worker requires separate explicit approval.
