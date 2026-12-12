@@ -17,6 +17,13 @@ PRICES = {"NABEX_NB3_TOKENS_1K": "2", "NABEX_NB3_TOKENS_2K": "3",
           "NABEX_NB3_TOKENS_4K": "5", "NABEX_NB3_TOKENS_8K": "9"}
 
 
+@app.middleware("http")
+async def restrict_preview_connections(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["Content-Security-Policy"] = "connect-src 'self'; form-action 'self'"
+    return response
+
+
 @app.get("/api/workspace/image/nano-banana-3/tariffs")
 async def tariffs():
     return {"available": True, "generation_enabled": False, "preview_validation": True,
