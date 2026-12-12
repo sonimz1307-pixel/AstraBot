@@ -9949,7 +9949,8 @@ async def workspace_music_run(payload: MusicGenerateIn, user: Dict[str, Any] = D
             "instrumental": bool(payload.instrumental),
             "status": "queued",
             "origin": "workspace",
-            "charge_tokens": cost,
+            # Store only a debit that has actually been confirmed in the billing ledger.
+            "charge_tokens": 0,
         })
     except Exception as exc:
         message = "Не удалось сохранить задание. Токены не списаны."
@@ -9964,6 +9965,7 @@ async def workspace_music_run(payload: MusicGenerateIn, user: Dict[str, Any] = D
                 "origin": "workspace_music", "ai": ai, "backend": backend, "mode": mode,
                 "generation_id": generation_id,
             })
+            debit_confirmed = True
         except Exception as exc:
             try:
                 debit_confirmed = ledger_ref_exists(reason=charge_reason, ref_id=ref_id)
@@ -9973,6 +9975,17 @@ async def workspace_music_run(payload: MusicGenerateIn, user: Dict[str, Any] = D
                 message = f"Списание не подтверждено. Не запускай запрос повторно. Номер для проверки: {ref_id}."
                 _mark_workspace_music_failed(generation_id, message, error_code="billing_unconfirmed")
                 raise HTTPException(status_code=503, detail=message) from exc
+
+        if debit_confirmed:
+            try:
+                _update_workspace_music_generation(generation_id, {"charge_tokens": cost})
+            except Exception as persist_exc:
+                # The billing ledger remains authoritative; do not block a confirmed paid job
+                # solely because the history-row mirror could not be updated.
+                print(
+                    f"[workspace_music] failed to persist confirmed charge for {generation_id}: {persist_exc}",
+                    flush=True,
+                )
 
     try:
         await enqueue_reliable_job(
