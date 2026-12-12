@@ -4580,7 +4580,9 @@ async def _enqueue_music_job(*, job_id: str, chat_id: int, user_id: int, setting
     return job
 
 
-async def _submit_telegram_music(*, chat_id: int, user_id: int, state: dict, settings: dict) -> bool:
+async def _submit_telegram_music(
+    *, chat_id: int, user_id: int, state: dict, settings: dict, message_id: int | str | None = None,
+) -> bool:
     ai_choice = _normalize_music_ai_choice(settings)
     cost = music_cost_tokens(ai_choice)
     if "expected_tokens" in settings:
@@ -4594,7 +4596,11 @@ async def _submit_telegram_music(*, chat_id: int, user_id: int, state: dict, set
             )
             return False
     reason = f"{ai_choice}_music"
-    job_id = uuid4().hex
+    message_key = str(message_id or "").strip()
+    job_id = (
+        str(uuid5(NAMESPACE_URL, f"nabex:telegram:music:{int(user_id)}:{int(chat_id)}:{message_key}:{ai_choice}"))
+        if message_key else uuid4().hex
+    )
     sb_clear_user_state(user_id)
     if cost:
         try:
@@ -4613,9 +4619,40 @@ async def _submit_telegram_music(*, chat_id: int, user_id: int, state: dict, set
                 reply_markup=_topup_balance_inline_kb(),
             )
             return False
-        add_tokens(user_id, -cost, reason=reason, ref_id=job_id, meta={
-            "ai": ai_choice, "provider": str(settings.get("provider") or ""), "cost_tokens": cost,
-        })
+        try:
+            if not ledger_ref_exists(reason=reason, ref_id=job_id):
+                try:
+                    add_tokens(user_id, -cost, reason=reason, ref_id=job_id, meta={
+                        "ai": ai_choice, "provider": str(settings.get("provider") or ""), "cost_tokens": cost,
+                    })
+                except Exception:
+                    # Billing RPC may commit even if its response is lost. Reconcile by stable request ID.
+                    if not ledger_ref_exists(reason=reason, ref_id=job_id):
+                        raise
+        except Exception as exc:
+            try:
+                debit_confirmed = ledger_ref_exists(reason=reason, ref_id=job_id)
+            except Exception:
+                debit_confirmed = None
+            if debit_confirmed is False:
+                try:
+                    sb_set_user_state(user_id, "music_wait_text", settings)
+                except Exception:
+                    pass
+                await tg_send_message(
+                    chat_id,
+                    f"❌ Не удалось подтвердить списание за {ai_choice}. Токены не списаны. Попробуй позже. Код: {job_id}.",
+                    reply_markup=_main_menu_for(user_id),
+                )
+            else:
+                _clear_music_ctx(state, chat_id, user_id)
+                await tg_send_message(
+                    chat_id,
+                    f"⚠️ Статус списания {ai_choice} неизвестен. Не отправляй запрос повторно. Номер для проверки: {job_id}.",
+                    reply_markup=_main_menu_for(user_id),
+                )
+            logging.exception("Music charge could not be confirmed for %s", job_id)
+            return False
 
     try:
         await _enqueue_music_job(
@@ -4631,16 +4668,40 @@ async def _submit_telegram_music(*, chat_id: int, user_id: int, state: dict, set
         )
         return False
     except Exception as exc:
+        refund_confirmed = cost <= 0
+        refund_status_unknown = False
         if cost:
+            refund_reason = f"{reason}_refund"
             try:
-                add_tokens(user_id, cost, reason=f"{reason}_refund", ref_id=job_id)
+                refund_confirmed = ledger_ref_exists(reason=refund_reason, ref_id=job_id)
             except Exception:
-                logging.exception("Music queue refund failed for %s", ai_choice)
-        try:
-            sb_set_user_state(user_id, "music_wait_text", settings)
-        except Exception:
-            pass
-        await tg_send_message(chat_id, f"❌ Не удалось поставить музыку в очередь: {exc}", reply_markup=_main_menu_for(user_id))
+                refund_confirmed = False
+                refund_status_unknown = True
+            if not refund_confirmed and not refund_status_unknown:
+                try:
+                    add_tokens(user_id, cost, reason=refund_reason, ref_id=job_id)
+                    refund_confirmed = True
+                except Exception:
+                    logging.exception("Music queue refund response was lost for %s", job_id)
+                    try:
+                        refund_confirmed = ledger_ref_exists(reason=refund_reason, ref_id=job_id)
+                    except Exception:
+                        refund_status_unknown = True
+
+        if refund_confirmed:
+            try:
+                sb_set_user_state(user_id, "music_wait_text", settings)
+            except Exception:
+                pass
+            detail = "Токены возвращены. После проверки можешь отправить запрос заново."
+        else:
+            _clear_music_ctx(state, chat_id, user_id)
+            detail = f"Статус возврата не подтверждён. Не отправляй запрос повторно. Номер для проверки: {job_id}."
+        await tg_send_message(
+            chat_id,
+            f"❌ Не удалось поставить музыку в очередь: {exc}\n{detail}",
+            reply_markup=_main_menu_for(user_id),
+        )
         return False
     return True
 
@@ -12411,7 +12472,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 )
                 return {"ok": True}
 
-            if not await _submit_telegram_music(chat_id=chat_id, user_id=user_id, state=st, settings=settings):
+            if not await _submit_telegram_music(chat_id=chat_id, user_id=user_id, state=st, settings=settings, message_id=message_id):
                 return {"ok": True}
 
             _clear_music_ctx(st, chat_id, user_id)
@@ -13391,7 +13452,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
         st["music_settings"] = settings
         st["ts"] = _now()
-        if not await _submit_telegram_music(chat_id=chat_id, user_id=user_id, state=st, settings=settings):
+        if not await _submit_telegram_music(chat_id=chat_id, user_id=user_id, state=st, settings=settings, message_id=message_id):
             return {"ok": True}
 
         _clear_music_ctx(st, chat_id, user_id)
