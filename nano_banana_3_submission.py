@@ -10,7 +10,7 @@ import json
 
 from nano_banana_3_billing import (
     BillingConflict, BillingUnconfirmed, CHARGE_REASON, REFUND_REASON,
-    prepare_charge, charge_once,
+    prepare_charge, charge_once, require_charge_rpc_contract,
 )
 from nano_banana_3_kie import build_payload
 from nano_banana_3_pricing import verify_quote
@@ -22,6 +22,7 @@ async def submit_nb3(*, redis, db, user_id: int, billing_user_id: int,
                      background: str, output_format: str,
                      source_image_urls=(), ensure_generation, enqueue,
                      env=None) -> dict:
+    require_charge_rpc_contract()
     # Reference URLs must come from the backend's existing trusted upload
     # pipeline, never directly from an untrusted browser URL field.
     payload = build_payload(prompt, mode=mode, source_image_urls=source_image_urls,
