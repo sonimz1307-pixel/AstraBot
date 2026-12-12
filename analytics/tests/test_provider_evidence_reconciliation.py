@@ -81,6 +81,38 @@ class ProviderEvidenceReconciliationTests(unittest.TestCase):
             self.call_route("workspace_music", job=incomplete)
         adapter.assert_not_called()
 
+    @patch("analytics.provider_evidence_reconciliation.ingest_nano_banana_3_provider_usage_from_redis_state")
+    def test_nano_banana_3_route_dispatches_only_explicit_usage_snapshot(self, adapter):
+        adapter.return_value = {"inserted": True, "usage_inserted": True}
+        job = {
+            "job_id": "generation-123",
+            "generation_id": "generation-123",
+            "provider": "nano_banana_3",
+            "model": "nano-banana-3",
+            "kind": "workspace_image_run",
+            "charge_ref_id": "charge-456",
+            "charge_reason": "nano_banana_3",
+            "charge_tokens": 6,
+            "charge_fingerprint": "fingerprint",
+            "resolution": "2K",
+        }
+        state = {
+            "submission_state": "terminal",
+            "provider_usage": {
+                "provider": "kie", "model": "nano-banana-3",
+                "provider_task_id": "kie-task-789", "status": "success",
+                "credits_consumed": "6", "usage_unit": "kie_credit",
+                "resolution": "2K", "source": "kie_jobs_recordInfo",
+                "observed_at": "2026-12-12T10:00:00+00:00",
+            },
+        }
+        result = self.call_route("nano_banana_3", job=job, redis_state=state)
+        self.assertTrue(result["usage_inserted"])
+        adapter.assert_called_once_with(
+            self.analytics, self.ledger, job=job, redis_state=state,
+            observed_at="2026-12-06T12:00:00Z",
+        )
+
     @patch("analytics.provider_evidence_reconciliation.ingest_veo31_fast_relax_provider_usage_from_redis_state")
     def test_veo31_fast_relax_dispatches_completed_usage_snapshot(self, adapter):
         adapter.return_value = {"inserted": True, "usage_inserted": True}
