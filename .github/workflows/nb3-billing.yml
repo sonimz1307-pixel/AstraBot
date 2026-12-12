@@ -4,6 +4,9 @@ on:
     branches: [feature/nabex-nano-banana-3]
     paths:
       - 'tests/nb3_preview_http.mjs'
+      - 'tests/nb3_preview_browser.py'
+      - 'web_workspace_frontend/index.html'
+      - 'web_workspace_frontend/styles.css'
       - 'tests/nb3_preview_server.py'
       - 'web_workspace_frontend/app.js'
       - 'nano_banana_3_request.py'
@@ -79,7 +82,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: python3 -m pip install fastapi uvicorn python-multipart Pillow httpx
+      - run: python3 -m pip install fastapi uvicorn python-multipart Pillow httpx playwright
+      - run: python3 -m playwright install chromium --only-shell
       - name: Validate browser forms against the local preview server
         run: |
           python3 -m uvicorn nb3_preview_server:app --app-dir tests --host 127.0.0.1 --port 8765 &
@@ -87,3 +91,10 @@ jobs:
           trap 'kill "$server_pid" || true' EXIT
           node --check web_workspace_frontend/app.js
           node --test tests/nb3_preview_http.mjs
+          python3 tests/nb3_preview_browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nb3-preview
+          path: nb3-preview/*.png
+          retention-days: 7
