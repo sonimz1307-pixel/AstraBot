@@ -4145,6 +4145,9 @@ function mobilePrimaryRunMeta() {
     return { label, icon: locked ? '⏳' : '✦', disabled: locked, runnable: true };
   }
   if (state.studio === 'image') {
+    if (state.image.provider === 'nano_banana_3') {
+      return { label: 'Проверить', icon: '✓', disabled: !NB3_PREVIEW || nb3Checking, runnable: false };
+    }
     const cost = imageRunCost();
     const label = state.image.isGenerating ? 'Идёт…' : (cost > 0 ? `${cost} ток.` : 'Запуск');
     return { label, icon: state.image.isGenerating ? '⏳' : '✦', disabled: !!state.image.isGenerating, runnable: true };
@@ -4171,6 +4174,10 @@ function runMobilePrimaryAction() {
   runtime.mobileUi.navOpen = false;
   runtime.mobileUi.sheetOpen = false;
   renderMobileChrome();
+  if (state.studio === 'image' && state.image.provider === 'nano_banana_3') {
+    checkNb3Preview(nb3ValidationAvailable);
+    return;
+  }
   if (meta.runnable) {
     runCurrentStudio();
     return;
@@ -4184,18 +4191,25 @@ function runMobilePrimaryAction() {
   }
 }
 
+function mobileSettingsHint() {
+  if (state.studio === 'image' && state.image.provider === 'nano_banana_3') {
+    return 'Нажмите «Проверить» внизу экрана. Токены не списываются.';
+  }
+  return 'Настройки применяются сразу. Генерация запускается нижней кнопкой «Создать».';
+}
+
 function saveMobileSettingsAndClose() {
   saveState();
   runtime.mobileUi.sheetOpen = false;
   renderMobileChrome();
-  toast('success', 'Настройки сохранены', 'Запуск генерации теперь через нижнюю кнопку «Создать».');
+  toast('success', 'Настройки сохранены', mobileSettingsHint());
 }
 
 function renderMobileSettingsSaveCard() {
   return `
     <div class="inspector-card mobile-settings-save-card">
       <button class="btn primary full" type="button" data-action="mobile-save-settings">Сохранить настройки</button>
-      <div class="help-text" style="margin-top:10px;">Настройки применяются сразу. Генерация запускается нижней кнопкой «Создать».</div>
+      <div class="help-text" style="margin-top:10px;">${mobileSettingsHint()}</div>
     </div>
   `;
 }
