@@ -1,0 +1,115 @@
+"""Nano Banana 3 billing boundary. No production route invokes it yet.
+
+Uses the generic atomic debit RPC already used by the Seedance adapter.
+The deployed RPC contract must be verified before enabling paid requests.
+No fallback to legacy non-idempotent billing is allowed.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import uuid
+from dataclasses import dataclass
+
+CHARGE_REASON = "nano_banana_3"
+REFUND_REASON = "nano_banana_3_refund"
+CHARGE_RPC = "nabex_wan3_charge_once"
+
+
+class BillingUnconfirmed(RuntimeError):
+    """Do not enqueue or refund on an unknown debit outcome."""
+
+
+class BillingConflict(ValueError):
+    """The same request ID was used with different parameters."""
+
+
+class InsufficientBalance(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class Charge:
+    user_id: int
+    ref_id: str
+    amount: int
+    fingerprint: str
+
+
+def prepare_charge(user_id: int, request_id: str, amount: int, payload: dict) -> Charge:
+    if type(user_id) is not int or user_id <= 0:
+        raise ValueError("Invalid billing user")
+    if type(amount) is not int or amount <= 0:
+        raise ValueError("Positive integer tariff required")
+    request_uuid = uuid.UUID(str(request_id))
+    # Scope the client key to this model and authenticated billing account.
+    ref = uuid.uuid5(uuid.NAMESPACE_URL, f"nabex:nano-banana-3:{user_id}:{request_uuid}")
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
+    fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    return Charge(user_id, str(ref), amount, fingerprint)
+
+
+def _rows(db, charge: Charge, reason: str) -> list:
+    try:
+        rows = db.table("bot_balance_ledger").select("delta_tokens,meta").eq(
+            "telegram_user_id", charge.user_id).eq("reason", reason).eq(
+            "ref_id", charge.ref_id).limit(2).execute().data
+    except Exception as exc:
+        raise BillingUnconfirmed("Unable to verify ledger") from exc
+    if not isinstance(rows, list) or len(rows) > 1:
+        raise BillingUnconfirmed("Unexpected ledger result")
+    return rows
+
+
+def _verified_debit(db, charge: Charge) -> bool:
+    rows = _rows(db, charge, CHARGE_REASON)
+    if not rows:
+        return False
+    row = rows[0]
+    if not isinstance(row, dict):
+        raise BillingUnconfirmed("Invalid debit ledger row")
+    meta = row.get("meta")
+    if not isinstance(meta, dict):
+        raise BillingUnconfirmed("Missing debit metadata")
+    if meta.get("request_fingerprint") != charge.fingerprint or row.get("delta_tokens") != -charge.amount:
+        raise BillingConflict("Request ID already used with different parameters or tariff")
+    return True
+
+
+def charge_once(db, charge: Charge) -> str:
+    """Return a verified charge ref, or fail closed.
+
+    The caller must pass the canonical authenticated user ID, server price
+    and normalized generation settings, never a client-supplied token cost.
+    """
+    if db is None:
+        raise BillingUnconfirmed("Billing unavailable")
+    if _rows(db, charge, REFUND_REASON):
+        raise BillingConflict("This request was already refunded")
+    if _verified_debit(db, charge):
+        return charge.ref_id
+    try:
+        response = db.rpc(CHARGE_RPC, {
+            "p_telegram_user_id": charge.user_id,
+            "p_amount": charge.amount,
+            "p_reason": CHARGE_REASON,
+            "p_ref_id": charge.ref_id,
+            "p_meta": {"provider": CHARGE_REASON, "request_fingerprint": charge.fingerprint},
+            "p_ledger_id": str(uuid.uuid5(uuid.UUID(charge.ref_id), "debit")),
+        }).execute()
+    except Exception as exc:
+        # A transport error is not proof of failure. Verify before deciding.
+        if _verified_debit(db, charge):
+            if _rows(db, charge, REFUND_REASON):
+                raise BillingConflict("This request was already refunded") from exc
+            return charge.ref_id
+        if re.search(r"(?:WAN3|SEEDANCE25)_INSUFFICIENT_BALANCE\s*:\s*\d+\s*:\s*\d+", str(exc), re.I):
+            raise InsufficientBalance("Insufficient balance") from exc
+        raise BillingUnconfirmed("Atomic debit outcome unknown; do not generate or refund") from exc
+    # RPC output alone is insufficient proof of the committed debit.
+    if not _verified_debit(db, charge):
+        raise BillingUnconfirmed("Debit not confirmed in ledger")
+    if _rows(db, charge, REFUND_REASON):
+        raise BillingConflict("This request was already refunded")
+    return charge.ref_id
