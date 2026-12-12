@@ -1,7 +1,7 @@
 """Nano Banana 3 billing boundary. No production route invokes it yet.
 
 Uses the generic atomic debit RPC already used by the Seedance adapter.
-The deployed RPC contract must be verified before enabling paid requests.
+The audited RPC accepts nano_banana_3. Route and worker activation are separate.
 No fallback to legacy non-idempotent billing is allowed.
 """
 from __future__ import annotations
@@ -16,7 +16,8 @@ CHARGE_REASON = "nano_banana_3"
 REFUND_REASON = "nano_banana_3_refund"
 CHARGE_RPC = "nabex_wan3_charge_once"
 REFUND_RPC = "nabex_seedance25_refund_once"
-CHARGE_RPC_CONTRACT_VERIFIED = False
+# Verified against SQL Editor export 533 (1) and the PostgreSQL concurrency suite.
+CHARGE_RPC_CONTRACT_VERIFIED = True
 
 
 def require_charge_rpc_contract():
