@@ -14,6 +14,10 @@ class NanoBanana3FeatureFlagTests(unittest.TestCase):
         both = {
             "NABEX_NB3_GENERATION_ENABLED": "true",
             "NABEX_NB3_WORKER_ENABLED": "yes",
+            "KIE_API_TOKEN": "configured",
+            "REDIS_URL": "redis://localhost/15",
+            "SUPABASE_URL": "https://db.example.invalid",
+            "SUPABASE_SERVICE_ROLE_KEY": "configured",
         }
         self.assertFalse(generation_enabled(api_only))
         self.assertFalse(worker_enabled(api_only))
@@ -21,6 +25,9 @@ class NanoBanana3FeatureFlagTests(unittest.TestCase):
         self.assertFalse(worker_enabled(worker_only))
         self.assertTrue(generation_enabled(both))
         self.assertTrue(worker_enabled(both))
+        missing_provider_secret = {key:value for key,value in both.items() if key != "KIE_API_TOKEN"}
+        self.assertTrue(generation_enabled(missing_provider_secret))
+        self.assertFalse(worker_enabled(missing_provider_secret))
 
     def test_staging_kill_switch_overrides_both_opt_ins(self):
         env = {
