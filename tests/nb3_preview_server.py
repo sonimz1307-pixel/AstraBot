@@ -1,8 +1,10 @@
-"""Loopback-only Nano Banana 3 form validation. Run from repo root with
+"""Isolated Nano Banana 3 form validation. Run from repo root with
 python -m uvicorn nb3_preview_server:app --app-dir tests --host 127.0.0.1 --port 8765
 and open /?nb3_preview=1. Prices are synthetic and never used for billing.
 """
+import os
 from pathlib import Path
+from fastapi.middleware.cors import CORSMiddleware
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
@@ -12,7 +14,26 @@ from nano_banana_3_pricing import NanoBanana3QuoteMismatch, configured_tariffs
 from nano_banana_3_request import parse_request
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+staging = os.getenv("RENDER_SERVICE_ID") == "srv-dce58d29lscs73eimkr0"
+if staging:
+    if os.getenv("NABEX_STAGING_GENERATION_DISABLED") != "1":
+        raise RuntimeError("Staging generation guard required")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["https://nabex-gpt-image26-staging-fqw8.onrender.com"],
+        allow_methods=["GET", "POST"],
+        allow_headers=["X-NB3-Preview"],
+    )
+else:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+
+@app.get("/api/workspace/health")
+async def health():
+    return {"ok": True, "preview": "nano-banana-3", "generation_enabled": False}
+
+
+
 PRICES = {"NABEX_NB3_TOKENS_1K": "2", "NABEX_NB3_TOKENS_2K": "3",
           "NABEX_NB3_TOKENS_4K": "5", "NABEX_NB3_TOKENS_8K": "9"}
 
@@ -47,5 +68,6 @@ async def validate(request: Request):
             "references": len(refs), "tokens": int(settings["expected_tokens"])}
 
 
-app.mount("/", StaticFiles(directory=Path(__file__).resolve().parents[1] / "web_workspace_frontend",
+if not staging:
+    app.mount("/", StaticFiles(directory=Path(__file__).resolve().parents[1] / "web_workspace_frontend",
                            html=True))
