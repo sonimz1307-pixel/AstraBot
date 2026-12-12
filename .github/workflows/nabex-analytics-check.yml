@@ -142,6 +142,12 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_gpt_image_26_queue.py' -v
       - run: python -m unittest discover -s tests -p 'test_gpt_image_26_redis.py' -v
       - run: python -m compileall -q yookassa_flow.py yookassa_recovery.py yookassa_store.py gpt_image_26_kie.py gpt_image_26_queue.py app/services/workspace_worker_jobs.py worker_workspace_media.py app/routers/web_workspace_api.py worker_workspace_image.py tests/test_gpt_image_26_kie.py tests/test_gpt_image_26_queue.py tests/test_seedance25_reliable_worker.py tests/test_seedance25_worker_processor.py tests/test_seedance25_worker_redis.py tests/test_kling3_kie_reliable_worker.py tests/test_workspace_music_reliable.py tests/test_kling3_turbo_reliable_worker.py tests/test_grok_reliable_worker.py tests/test_veo31_fast_relax_reliable_worker.py tests/test_wan3_reliable_worker.py wan3_kie.py grok_video_replicate.py veo31_fast_relax_kie.py tests/test_grok_video_kie.py tests/test_veo31_fast_relax_reliable_worker.py tests/test_veo31_fast_relax_kie.py tests/test_wan3_reliable_worker.py tests/test_kie_video_transport_contracts.py tests/test_workspace_suno_models.py
+      - name: Verify website and Telegram model parity
+        run: |
+          python -m unittest discover -s tests -p 'test_model_surface_parity.py' -v
+          python -m py_compile main.py worker_workspace_image.py gpt_image_26_queue.py nano_banana_3_queue.py model_surface_contract.py
+      - name: Run Nano Banana 3 adapter, billing and recovery tests
+        run: python -m unittest discover -s tests -p 'test_nano_banana_3_*.py' -v
       # Re-run this read-only credential check after KIE_API_TOKEN secret updates.
       # Recheck KIE credentials after key rotation.
       - name: Test Nano Banana Pro NEW Workspace pipeline without paid provider calls
