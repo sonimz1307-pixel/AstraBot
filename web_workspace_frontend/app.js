@@ -2427,6 +2427,51 @@ function nb3ReferenceAllowed(file, background) {
   return allowed.includes(mime) && file.size > 0 && file.size <= 50 * 1024 * 1024;
 }
 
+function buildNb3PreviewForm(image, files, requestId) {
+  if (!NB3_PREVIEW || image.provider !== 'nano_banana_3') throw new Error('Предпросмотр недоступен.');
+  const prompt = String(image.prompt || '').trim();
+  if (!prompt || Array.from(prompt).length > 20000) throw new Error('Введите описание до 20 000 символов.');
+  const price = nb3Tariff(image.resolution);
+  if (!price) throw new Error('Тариф недоступен. Повторите проверку позже.');
+  if (!['text_to_image', 'image_to_image'].includes(image.mode)) throw new Error('Выберите режим.');
+  const refs = image.mode === 'image_to_image' ? files : [];
+  if (image.mode === 'image_to_image' && !refs.length) throw new Error('Добавьте хотя бы один референс.');
+  if (refs.length > 14 || refs.some(file => !nb3ReferenceAllowed(file, image.nb3Background))) {
+    throw new Error('Проверьте количество, размер и формат файлов. WebP доступен только с автоматическим фоном.');
+  }
+  if (refs.reduce((sum, file) => sum + file.size, 0) > 100 * 1024 * 1024) {
+    throw new Error('Общий размер референсов превышает 100 МБ.');
+  }
+  const form = new FormData();
+  const fields = {
+    provider: image.provider, model: 'nano-banana-3', request_id: requestId,
+    mode: image.mode, prompt, resolution: image.resolution, aspect_ratio: image.aspectRatio,
+    background: image.nb3Background, output_format: image.nb3Format, expected_tokens: String(price),
+  };
+  for (const [key, value] of Object.entries(fields)) form.append(key, value);
+  for (const file of refs) form.append('source_image', file);
+  return form;
+}
+
+let nb3Checking = false;
+async function checkNb3Preview() {
+  if (!NB3_PREVIEW || nb3Checking || state.image.provider !== 'nano_banana_3') return;
+  nb3Checking = true;
+  try {
+    await loadNb3PreviewTariffs();
+    if (state.image.provider !== 'nano_banana_3') return;
+    const entries = getFile('image.sourceImage') || [];
+    const files = (Array.isArray(entries) ? entries : [entries]).map(entry => entry.file);
+    const form = buildNb3PreviewForm(state.image, files, crypto.randomUUID());
+    toast('info', 'Форма проверена', `Референсов: ${form.getAll('source_image').length}. Тариф: ${form.get('expected_tokens')} ток. Генерация отключена.`);
+  } catch (error) {
+    toast('error', 'Nano Banana 3', error.message);
+  } finally {
+    nb3Checking = false;
+    render();
+  }
+}
+
 let image26Tariffs = null;
 let image26TariffsPending = null;
 
@@ -7986,12 +8031,13 @@ function renderVideoModeFields(model) {
   if (state.image.provider === 'nano_banana_3') {
     normalizeNb3Settings(state.image);
     const editing = state.image.mode === 'image_to_image';
-    if (editing) addUpload('Reference images', 'image_sourceImage', 'До 14 PNG/JPEG/WebP, до 50 МБ на файл. Для прозрачного или непрозрачного фона — только PNG/JPEG.', true, 'image/png,image/jpeg,image/webp');
+    if (editing) addUpload('Reference images', 'image_sourceImage', 'До 14 PNG/JPEG/WebP, до 50 МБ на файл и 100 МБ всего. Для прозрачного или непрозрачного фона — только PNG/JPEG.', true, 'image/png,image/jpeg,image/webp');
     const aspects = NB3_ASPECTS.map(value => [value, value === 'auto' ? 'Авто' : value]);
     addFields(`${fieldSelect('Разрешение', 'image_resolution', state.image.resolution, NB3_RESOLUTIONS.map(value => [value,value]))}${fieldSelect('Пропорции', 'image_aspectRatio', state.image.aspectRatio, aspects)}`);
     const formats = [['png','PNG'],['webp','WebP']];
     if (state.image.nb3Background !== 'transparent') formats.push(['jpeg','JPEG']);
     addFields(`${fieldSelect('Фон', 'image_nb3Background', state.image.nb3Background, [['auto','Авто'],['opaque','Непрозрачный'],['transparent','Прозрачный']])}${fieldSelect('Формат файла', 'image_nb3Format', state.image.nb3Format, formats)}`);
+    parts.push('<button type="button" class="btn full" data-action="check-nb3">Проверить настройки и тариф</button>');
     const cost = nb3Tariff(state.image.resolution);
     parts.push(`<div class="inspector-card"><div class="help-text">Тестовый интерфейс. Генерации отключены. ${cost === null ? 'Тариф не настроен.' : 'Серверный тариф: ' + cost + ' ток.'}</div></div>`);
     return parts.join('');
@@ -10960,7 +11006,7 @@ function handleInputChange(target, eventType = 'change') {
     }
     if (id === 'image_sourceImage' && state.image.provider === 'nano_banana_3') {
       const valid = Array.from(normalizedFiles || []).filter(file => nb3ReferenceAllowed(file, state.image.nb3Background));
-      if (!valid.length) { target.value = ''; toast('error', 'Неподдерживаемый файл', 'Проверь формат и размер референса.'); return; }
+      if (valid.length !== normalizedFiles.length) { target.value = ''; toast('error', 'Неподдерживаемый файл', 'Проверь формат и размер референса.'); return; }
       normalizedFiles = valid;
     }
     setFile(key, normalizedFiles, effectiveMultiple);
@@ -11756,6 +11802,7 @@ function handleAction(action, dataset = {}) {
       clearImageRunState({ keepPrompt: true, keepFiles: true });
       render();
       break;
+    case 'check-nb3': checkNb3Preview(); break;
     case 'run-image':
       runImage();
       break;
