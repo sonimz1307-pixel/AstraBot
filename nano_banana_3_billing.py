@@ -15,6 +15,12 @@ from dataclasses import dataclass
 CHARGE_REASON = "nano_banana_3"
 REFUND_REASON = "nano_banana_3_refund"
 CHARGE_RPC = "nabex_wan3_charge_once"
+CHARGE_RPC_CONTRACT_VERIFIED = False
+
+
+def require_charge_rpc_contract():
+    if not CHARGE_RPC_CONTRACT_VERIFIED:
+        raise BillingUnconfirmed("Nano Banana 3 charge reason is not verified against the deployed atomic RPC contract")
 
 
 class BillingUnconfirmed(RuntimeError):
@@ -84,14 +90,13 @@ def _verified_debit(db, charge: Charge) -> bool:
     return True
 
 
-def charge_once(db, charge: Charge, *, rpc_contract_verified: bool = False) -> str:
+def charge_once(db, charge: Charge) -> str:
     """Return a verified charge ref, or fail closed.
 
     The caller must pass the canonical authenticated user ID, server price
     and normalized generation settings, never a client-supplied token cost.
     """
-    if not rpc_contract_verified:
-        raise BillingUnconfirmed("Nano Banana 3 charge reason is not yet verified against the deployed atomic RPC contract")
+    require_charge_rpc_contract()
     if db is None:
         raise BillingUnconfirmed("Billing unavailable")
     if _rows(db, charge, REFUND_REASON):
