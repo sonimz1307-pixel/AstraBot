@@ -7805,7 +7805,7 @@ def _insert_workspace_music_generation(row: Dict[str, Any]) -> str:
     payload = dict(row)
     payload["id"] = generation_id
     if supabase is None:
-        return generation_id
+        raise RuntimeError("Music history storage is unavailable")
     resp = supabase.table(_WORKSPACE_MUSIC_GENERATIONS_TABLE).insert(payload).execute()
     data = getattr(resp, "data", None) or []
     if data and isinstance(data[0], dict) and data[0].get("id"):
@@ -9931,33 +9931,48 @@ async def workspace_music_run(payload: MusicGenerateIn, user: Dict[str, Any] = D
     if cost > 0 and balance < cost:
         raise HTTPException(status_code=402, detail=f"Недостаточно токенов. Нужно: {cost} ток.")
 
-    charged = False
-    ref_id = uuid4().hex if cost > 0 else ""
+    generation_id = str(uuid4())
+    try:
+        generation_id = _insert_workspace_music_generation({
+            "id": generation_id,
+            "user_id": str(uid),
+            "ai": ai,
+            "backend": backend,
+            "mode": mode,
+            "title": str(payload.title or "").strip()[:200],
+            "tags": str(payload.tags or "").strip()[:400],
+            "language": str(payload.language or "").strip()[:32],
+            "mood": str(payload.mood or "").strip()[:200],
+            "references": str(payload.references or "").strip()[:1000],
+            "idea_text": str(payload.idea_text or "").strip(),
+            "lyrics_text": str(payload.lyrics_text or "").strip(),
+            "instrumental": bool(payload.instrumental),
+            "status": "queued",
+            "origin": "workspace",
+            "charge_tokens": cost,
+        })
+    except Exception as exc:
+        message = "Не удалось сохранить задание. Токены не списаны."
+        _mark_workspace_music_failed(generation_id, message, error_code="storage_error")
+        raise HTTPException(status_code=503, detail=message) from exc
+
+    ref_id = str(uuid4()) if cost > 0 else ""
+    charge_reason = _workspace_music_charge_reason(ai, backend)
     if cost > 0:
         try:
-            add_tokens(uid, -int(cost), reason=_workspace_music_charge_reason(ai, backend), ref_id=ref_id, meta={"origin": "workspace_music", "ai": ai, "backend": backend, "mode": mode})
-            charged = True
-        except TypeError:
-            add_tokens(uid, -int(cost), reason=_workspace_music_charge_reason(ai, backend))
-            charged = True
-
-    generation_id = _insert_workspace_music_generation({
-        "user_id": str(uid),
-        "ai": ai,
-        "backend": backend,
-        "mode": mode,
-        "title": str(payload.title or "").strip()[:200],
-        "tags": str(payload.tags or "").strip()[:400],
-        "language": str(payload.language or "").strip()[:32],
-        "mood": str(payload.mood or "").strip()[:200],
-        "references": str(payload.references or "").strip()[:1000],
-        "idea_text": str(payload.idea_text or "").strip(),
-        "lyrics_text": str(payload.lyrics_text or "").strip(),
-        "instrumental": bool(payload.instrumental),
-        "status": "queued",
-        "origin": "workspace",
-        "charge_tokens": int(cost if charged else 0),
-    })
+            add_tokens(uid, -cost, reason=charge_reason, ref_id=ref_id, meta={
+                "origin": "workspace_music", "ai": ai, "backend": backend, "mode": mode,
+                "generation_id": generation_id,
+            })
+        except Exception as exc:
+            try:
+                debit_confirmed = ledger_ref_exists(reason=charge_reason, ref_id=ref_id)
+            except Exception:
+                debit_confirmed = False
+            if not debit_confirmed:
+                message = f"Списание не подтверждено. Не запускай запрос повторно. Номер для проверки: {ref_id}."
+                _mark_workspace_music_failed(generation_id, message, error_code="billing_unconfirmed")
+                raise HTTPException(status_code=503, detail=message) from exc
 
     try:
         await enqueue_reliable_job(
@@ -9967,16 +9982,16 @@ async def workspace_music_run(payload: MusicGenerateIn, user: Dict[str, Any] = D
                 "generation_id": generation_id,
                 "user_id": uid,
                 "payload": payload.model_dump(),
-                "charge_tokens": int(cost if charged else 0),
+                "charge_tokens": cost,
                 "charge_ref_id": ref_id,
                 "origin": "workspace",
             },
             queue_name=WORKSPACE_MUSIC_QUEUE_NAME,
         )
     except Exception as e:
-        if charged:
+        if cost > 0:
             try:
-                original_exists = ledger_ref_exists(reason=_workspace_music_charge_reason(ai, backend), ref_id=ref_id)
+                original_exists = ledger_ref_exists(reason=charge_reason, ref_id=ref_id)
                 already_refunded = ledger_ref_exists(reason="workspace_music_refund", ref_id=ref_id)
                 if original_exists and not already_refunded:
                     add_tokens(uid, int(cost), reason="workspace_music_refund", ref_id=ref_id, meta={"origin": "workspace_music", "error": str(e)[:300], "stage": "enqueue"})
@@ -9989,7 +10004,7 @@ async def workspace_music_run(payload: MusicGenerateIn, user: Dict[str, Any] = D
         balance_tokens = int(get_balance(uid) or 0)
     except Exception:
         balance_tokens = None
-    return {"ok": True, "generation_id": generation_id, "status": "queued", "cost_tokens": int(cost if charged else 0), "balance_tokens": balance_tokens}
+    return {"ok": True, "generation_id": generation_id, "status": "queued", "cost_tokens": cost, "balance_tokens": balance_tokens}
 
 
 @router.post("/music/lyrics/generate")

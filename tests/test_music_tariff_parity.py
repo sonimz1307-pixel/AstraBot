@@ -31,7 +31,9 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
         self.bot_queue = self.enterContext(patch.object(bot, "enqueue_job", new_callable=AsyncMock))
         self.enterContext(patch.object(site, "ensure_user_row"))
         self.enterContext(patch.object(site, "get_balance", return_value=25))
-        self.enterContext(patch.object(site, "_insert_workspace_music_generation", return_value="fixture"))
+        self.site_insert = self.enterContext(patch.object(
+            site, "_insert_workspace_music_generation", side_effect=lambda row: row["id"],
+        ))
         self.site_charge = self.enterContext(patch.object(site, "add_tokens"))
         self.site_queue = self.enterContext(patch.object(site, "enqueue_reliable_job", new_callable=AsyncMock))
         self.client = await self.enterAsyncContext(httpx.AsyncClient(
@@ -155,3 +157,49 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Тариф изменился", self.telegram_message.await_args.args[1])
         self.bot_charge.assert_not_called()
         self.bot_queue.assert_not_awaited()
+
+    async def test_site_storage_failure_stops_before_charging(self):
+        self.site_insert.side_effect = TimeoutError("fixture storage timeout")
+        with patch.object(site, "_mark_workspace_music_failed") as mark:
+            with self.assertRaises(HTTPException) as unavailable:
+                await site.workspace_music_run(
+                    site.MusicGenerateIn(ai="suno", idea_text="Fixture"),
+                    user={"telegram_user_id": 123},
+                )
+        self.assertEqual(unavailable.exception.status_code, 503)
+        self.assertIn("Токены не списаны", unavailable.exception.detail)
+        self.site_charge.assert_not_called()
+        self.site_queue.assert_not_awaited()
+        self.assertEqual(mark.call_args.args[0], self.site_insert.call_args.args[0]["id"])
+        self.assertEqual(mark.call_args.kwargs["error_code"], "storage_error")
+
+    async def test_site_checks_saved_debit_after_losing_billing_response(self):
+        self.site_charge.side_effect = TimeoutError("fixture lost debit response")
+        with patch.object(site, "ledger_ref_exists", return_value=True) as ledger:
+            result = await site.workspace_music_run(
+                site.MusicGenerateIn(ai="suno", idea_text="Fixture"),
+                user={"telegram_user_id": 123},
+            )
+        self.site_charge.assert_called_once()
+        ref_id = self.site_charge.call_args.kwargs["ref_id"]
+        ledger.assert_called_once_with(reason="workspace_music", ref_id=ref_id)
+        self.site_queue.assert_awaited_once()
+        self.assertEqual(self.site_queue.await_args.args[0]["charge_ref_id"], ref_id)
+        self.assertEqual(result["generation_id"], self.site_insert.call_args.args[0]["id"])
+
+    async def test_site_does_not_enqueue_when_billing_cannot_be_confirmed(self):
+        self.site_charge.side_effect = TimeoutError("fixture debit timeout")
+        with (
+            patch.object(site, "ledger_ref_exists", side_effect=TimeoutError("fixture ledger outage")),
+            patch.object(site, "_mark_workspace_music_failed") as mark,
+        ):
+            with self.assertRaises(HTTPException) as unavailable:
+                await site.workspace_music_run(
+                    site.MusicGenerateIn(ai="suno", idea_text="Fixture"),
+                    user={"telegram_user_id": 123},
+                )
+        self.assertEqual(unavailable.exception.status_code, 503)
+        self.site_charge.assert_called_once()
+        self.assertIn(self.site_charge.call_args.kwargs["ref_id"], unavailable.exception.detail)
+        self.site_queue.assert_not_awaited()
+        self.assertEqual(mark.call_args.kwargs["error_code"], "billing_unconfirmed")
