@@ -78,6 +78,9 @@ async def process_nb3(job, processor, redis, *, settle_failure=None):
             raise NanoBanana3PendingError("Submission state changed")
 
     async def save_provider_usage(usage):
+        task_id = usage.get("provider_task_id")
+        if not task_id or await redis.get(key) != f"task:{task_id}":
+            raise NanoBanana3PendingError("Usage does not match the saved task")
         from nano_banana_3_usage import persist_usage_state
         await persist_usage_state(redis, job, usage)
 
@@ -86,10 +89,9 @@ async def process_nb3(job, processor, redis, *, settle_failure=None):
                         on_provider_task_complete=save_provider_usage,
                         before_provider_submit=before_submit)
     except NanoBanana3PreflightError:
-        current = await redis.get(key)
-        if current is not None:
+        # A concurrent worker may already have reserved or submitted this job.
+        if not await redis.set(key, "failed:preflight", nx=True):
             raise
-        await redis.set(key, "failed:preflight")
         if settle_failure is None:
             return False
         await settle_failure(job)
