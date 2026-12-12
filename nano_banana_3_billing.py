@@ -35,6 +35,8 @@ class Charge:
     ref_id: str
     amount: int
     fingerprint: str
+    model: str = "nano-banana-3"
+    resolution: str = "1K"
 
 
 def prepare_charge(user_id: int, request_id: str, amount: int, payload: dict) -> Charge:
@@ -47,7 +49,12 @@ def prepare_charge(user_id: int, request_id: str, amount: int, payload: dict) ->
     ref = uuid.uuid5(uuid.NAMESPACE_URL, f"nabex:nano-banana-3:{user_id}:{request_uuid}")
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
-    return Charge(user_id, str(ref), amount, fingerprint)
+    settings = payload.get("settings") if isinstance(payload.get("settings"), dict) else {}
+    model = str(payload.get("model") or "nano-banana-3").strip()
+    resolution = str(settings.get("resolution") or "1K").strip().upper()
+    if model != "nano-banana-3" or resolution not in {"1K", "2K", "4K", "8K"}:
+        raise ValueError("Invalid Nano Banana 3 billing model or resolution")
+    return Charge(user_id, str(ref), amount, fingerprint, model, resolution)
 
 
 def _rows(db, charge: Charge, reason: str) -> list:
@@ -95,7 +102,8 @@ def charge_once(db, charge: Charge) -> str:
             "p_amount": charge.amount,
             "p_reason": CHARGE_REASON,
             "p_ref_id": charge.ref_id,
-            "p_meta": {"provider": CHARGE_REASON, "request_fingerprint": charge.fingerprint},
+            "p_meta": {"provider": "kie", "model": charge.model, "resolution": charge.resolution,
+                       "origin": "workspace_image", "request_fingerprint": charge.fingerprint},
             "p_ledger_id": str(uuid.uuid5(uuid.UUID(charge.ref_id), "debit")),
         }).execute()
     except Exception as exc:
