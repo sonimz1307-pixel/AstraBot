@@ -89,7 +89,7 @@ class UsageTests(unittest.IsolatedAsyncioTestCase):
         redis = FakeRedis()
         first = await persist_usage_state(redis, JOB, self.usage)
         second = await persist_usage_state(redis, JOB, {**self.usage, "observed_at": "later"})
-        self.assertEqual(first["credits_consumed"], Decimal("4.5"))
+        self.assertEqual(first["credits_consumed"], "4.5")
         self.assertEqual(second["credits_consumed"], "4.5")
         self.assertEqual(len(redis.data), 1)
 
