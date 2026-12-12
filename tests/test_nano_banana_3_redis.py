@@ -15,7 +15,8 @@ class NanoBanana3RedisTests(unittest.IsolatedAsyncioTestCase):
         self.redis = redis.from_url(os.environ["NABEX_TEST_REDIS_URL"], decode_responses=True)
         await self.redis.ping()
         self.queue = "nb3-test-" + uuid4().hex
-        self.job = {"job_id": uuid4().hex, "generation_id": uuid4().hex,
+        generation_id = uuid4().hex
+        self.job = {"job_id": generation_id, "generation_id": generation_id,
                     "kind": "workspace_image_run", "provider": "nano_banana_3"}
         self.stream = qr._reliable_stream_key(self.queue)
         self.group = qr._reliable_group_name(self.queue)

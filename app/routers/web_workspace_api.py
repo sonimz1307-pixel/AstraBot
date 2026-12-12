@@ -463,6 +463,7 @@ from kling3_turbo_kie import (
 from songwriter_prompt import SONGWRITER_SYSTEM_PROMPT
 from queue_redis import enqueue_job, enqueue_job_delayed, enqueue_reliable_job
 from gpt_image_26_queue import enqueue_image26_job, Image26EnqueueUnknown
+from nano_banana_3_pricing import tariff_response as nb3_tariff_response
 from chat_job_store import create_chat_job_status, get_chat_job_status, set_chat_job_status
 from nano_banana import run_nano_banana
 from nano_banana_pro import handle_nano_banana_pro
@@ -4406,6 +4407,11 @@ def _workspace_image_cost(provider: str, mode: str, preset_slug: str = "", resol
         return _workspace_midjourney_action_cost(action_type, speed_mode, model=model)
 
     raise HTTPException(status_code=400, detail=f"Unsupported image provider: {provider_key} / {mode_key}")
+
+
+@router.get("/image/nano-banana-3/tariffs")
+def workspace_nb3_tariffs() -> Dict[str, Any]:
+    return nb3_tariff_response()
 
 
 @router.get("/image/gpt-image-26/tariffs")
