@@ -18,6 +18,8 @@ const DEFAULT_VIDEO_EDITOR_STATE = JSON.parse(localStorage.getItem('astrabot:vid
 const DEFAULT_AUTH_UI_STATE = JSON.parse(localStorage.getItem('astrabot:authUiState') || '{}');
 const DEFAULT_PARTNER_STATE = JSON.parse(localStorage.getItem('astrabot:partnerState') || '{}');
 const BOOT_QUERY = new URLSearchParams(window.location.search || '');
+// Local UI preview only; no generation or credential forwarding.
+const NB3_PREVIEW = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname) && BOOT_QUERY.get('nb3_preview') === '1';
 const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
 const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
 const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
@@ -340,6 +342,8 @@ video: {
     image26Quality: DEFAULT_IMAGE_STATE.image26Quality || 'medium',
     image26Background: DEFAULT_IMAGE_STATE.image26Background || 'auto',
     image26Format: DEFAULT_IMAGE_STATE.image26Format || 'png',
+    nb3Background: DEFAULT_IMAGE_STATE.nb3Background || 'auto',
+    nb3Format: DEFAULT_IMAGE_STATE.nb3Format || 'png',
     posterStyle: DEFAULT_IMAGE_STATE.posterStyle || 'cinematic',
     stylePreset: DEFAULT_IMAGE_STATE.stylePreset || 'editorial',
     moodPreset: DEFAULT_IMAGE_STATE.moodPreset || 'premium',
@@ -721,6 +725,20 @@ const VIDEO_REGISTRY = {
 };
 
 const IMAGE_REGISTRY = {
+  nano_banana_3: {
+    hidden: !NB3_PREVIEW,
+    name: 'Nano Banana 3 · Preview',
+    models: {
+      'nano-banana-3': {
+        name: 'Nano Banana 3',
+        backend: 'planned',
+        modes: {
+          text_to_image: { name: 'Text → Image', fields: ['prompt', 'resolutionImage', 'aspectRatioImageText'] },
+          image_to_image: { name: 'Image → Image', fields: ['sourceImage', 'prompt', 'resolutionImage', 'aspectRatioImage'] },
+        },
+      },
+    },
+  },
   nano_banana: {
     name: 'Nano Banana',
     models: {
@@ -1435,6 +1453,8 @@ function writeStateSnapshot() {
     image26Quality: state.image.image26Quality,
     image26Background: state.image.image26Background,
     image26Format: state.image.image26Format,
+    nb3Background: state.image.nb3Background,
+    nb3Format: state.image.nb3Format,
     posterStyle: state.image.posterStyle,
     stylePreset: state.image.stylePreset,
     moodPreset: state.image.moodPreset,
@@ -2038,7 +2058,7 @@ function getFile(key) {
 
 function isImageSourceMultipleMode() {
   return (state.image.provider === 'nano_banana_pro_new' && state.image.mode === 'image_to_image')
-    || (['gpt_image_2', 'gpt_image_26'].includes(state.image.provider) && state.image.mode === 'image_to_image');
+    || (['gpt_image_2', 'gpt_image_26', 'nano_banana_3'].includes(state.image.provider) && state.image.mode === 'image_to_image');
 }
 
 function removeUploadFile(inputId, index = null) {
@@ -2283,7 +2303,7 @@ function syncImageSelection() {
   }
 
   const fallbackProvider = IMAGE_REGISTRY.nano_banana_pro ? 'nano_banana_pro' : Object.keys(IMAGE_REGISTRY)[0];
-  const provider = IMAGE_REGISTRY[state.image.provider] ? state.image.provider : fallbackProvider;
+  const provider = IMAGE_REGISTRY[state.image.provider] && (state.image.provider !== 'nano_banana_3' || NB3_PREVIEW) ? state.image.provider : fallbackProvider;
   state.image.provider = provider;
   const providerConfig = IMAGE_REGISTRY[provider];
   const modelIds = Object.keys(providerConfig.models || {});
@@ -2300,6 +2320,10 @@ function syncImageSelection() {
     if (!allowedAspect.includes(String(state.image.aspectRatio || ''))) {
       state.image.aspectRatio = state.image.mode === 'image_to_image' ? 'match_input_image' : '16:9';
     }
+  }
+
+  if (state.image.provider === 'nano_banana_3') {
+    normalizeNb3Settings(state.image);
   }
 
   if (state.image.provider === 'gpt_image_26') {
@@ -2351,7 +2375,7 @@ function imageNeedsSourceImage() {
   if (state.image.provider === 'nano_banana_pro' && state.image.mode === 'image_to_image') return true;
   if (state.image.provider === 'nano_banana_pro_new' && state.image.mode === 'image_to_image') return true;
   if (state.image.provider === 'photosession') return true;
-  if (['gpt_image_2', 'gpt_image_26'].includes(state.image.provider) && state.image.mode === 'image_to_image') return true;
+  if (['gpt_image_2', 'gpt_image_26', 'nano_banana_3'].includes(state.image.provider) && state.image.mode === 'image_to_image') return true;
   if (state.image.provider === 'posters' && state.image.mode === 'photo_edit') return true;
   if (state.image.provider === 'seedream' && ['single', 'i2i'].includes(state.image.mode)) return true;
   if (state.image.provider === 'topaz_photo') return true;
@@ -2362,6 +2386,45 @@ function imageNeedsSourceImage() {
 function imageNeedsBaseImage() {
   syncImageSelection();
   return state.image.provider === 'seedream' && state.image.mode === 'i2i';
+}
+
+const NB3_RESOLUTIONS = ['1K','2K','4K','8K'];
+const NB3_ASPECTS = ['auto','1:1','3:2','2:3','4:3','3:4','4:5','5:4','16:9','9:16','21:9'];
+let nb3Tariffs = null;
+
+function normalizeNb3Settings(image) {
+  if (!NB3_RESOLUTIONS.includes(image.resolution)) image.resolution = '1K';
+  if (!NB3_ASPECTS.includes(image.aspectRatio)) image.aspectRatio = 'auto';
+  if (!['auto','opaque','transparent'].includes(image.nb3Background)) image.nb3Background = 'auto';
+  if (!['png','jpeg','webp'].includes(image.nb3Format)) image.nb3Format = 'png';
+  if (image.nb3Background === 'transparent' && image.nb3Format === 'jpeg') image.nb3Format = 'png';
+}
+
+function nb3Tariff(resolution) {
+  const value = nb3Tariffs?.[resolution];
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+async function loadNb3PreviewTariffs() {
+  if (!NB3_PREVIEW) return false;
+  try {
+    const res = await fetch('/api/workspace/image/nano-banana-3/tariffs', { cache:'no-store', credentials:'omit', redirect:'error' });
+    if (!res.ok) throw new Error('Tariff unavailable');
+    const data = await res.json();
+    if (data.available !== true || data.generation_enabled !== false ||
+        !NB3_RESOLUTIONS.every(size => Number.isSafeInteger(data.tokens?.[size]) && data.tokens[size] > 0)) throw new Error('Invalid tariff');
+    nb3Tariffs = data.tokens;
+    return true;
+  } catch (_) {
+    nb3Tariffs = null;
+    return false;
+  }
+}
+
+function nb3ReferenceAllowed(file, background) {
+  const mime = String(file?.type || '').toLowerCase();
+  const allowed = background === 'auto' ? ['image/png','image/jpeg','image/webp'] : ['image/png','image/jpeg'];
+  return allowed.includes(mime) && file.size > 0 && file.size <= 50 * 1024 * 1024;
 }
 
 let image26Tariffs = null;
@@ -2409,6 +2472,8 @@ function imageRunCost() {
       return 1;
     case 'gpt_image_2':
       return 0;
+    case 'nano_banana_3':
+      return nb3Tariff(state.image.resolution);
     case 'gpt_image_26':
       return image26Tariff(state.image.model);
     case 'midjourney':
@@ -2427,6 +2492,7 @@ function imageRunCost() {
 }
 
 function imageRunButtonLabel() {
+  if (state.image.provider === 'nano_banana_3') return 'Предпросмотр · запуск отключён';
   if (state.image.isGenerating) return 'Генерация...';
   const cost = imageRunCost();
   if (state.image.provider === 'gpt_image_26' && cost === null) return 'Получить тариф';
@@ -7917,6 +7983,19 @@ function renderVideoModeFields(model) {
   };
   const addFields = (html) => parts.push(`<div class="inspector-card"><div class="field-grid two">${html}</div></div>`);
   const addPrompt = () => {};
+  if (state.image.provider === 'nano_banana_3') {
+    normalizeNb3Settings(state.image);
+    const editing = state.image.mode === 'image_to_image';
+    if (editing) addUpload('Reference images', 'image_sourceImage', 'До 14 PNG/JPEG/WebP, до 50 МБ на файл. Для прозрачного или непрозрачного фона — только PNG/JPEG.', true, 'image/png,image/jpeg,image/webp');
+    const aspects = NB3_ASPECTS.map(value => [value, value === 'auto' ? 'Авто' : value]);
+    addFields(`${fieldSelect('Разрешение', 'image_resolution', state.image.resolution, NB3_RESOLUTIONS.map(value => [value,value]))}${fieldSelect('Пропорции', 'image_aspectRatio', state.image.aspectRatio, aspects)}`);
+    const formats = [['png','PNG'],['webp','WebP']];
+    if (state.image.nb3Background !== 'transparent') formats.push(['jpeg','JPEG']);
+    addFields(`${fieldSelect('Фон', 'image_nb3Background', state.image.nb3Background, [['auto','Авто'],['opaque','Непрозрачный'],['transparent','Прозрачный']])}${fieldSelect('Формат файла', 'image_nb3Format', state.image.nb3Format, formats)}`);
+    const cost = nb3Tariff(state.image.resolution);
+    parts.push(`<div class="inspector-card"><div class="help-text">Тестовый интерфейс. Генерации отключены. ${cost === null ? 'Тариф не настроен.' : 'Серверный тариф: ' + cost + ' ток.'}</div></div>`);
+    return parts.join('');
+  }
 
   if (state.video.model === 'motion-control') {
     addUpload('Avatar photo', 'video_avatarImage', 'Фото персонажа, который должен повторять движение.');
@@ -8079,7 +8158,7 @@ function renderImageInspector() {
     </div>
     ${renderImageModeFields()}
     <div class="inspector-card studio-run-card">
-      <button class="btn primary full ${state.image.isGenerating ? 'loading' : ''}" data-action="run-image" ${state.image.isGenerating ? 'disabled' : ''}>${escapeHtml(imageRunButtonLabel())}</button>
+      <button class="btn primary full ${state.image.isGenerating ? 'loading' : ''}" data-action="run-image" ${state.image.isGenerating || state.image.provider === 'nano_banana_3' ? 'disabled' : ''}>${escapeHtml(imageRunButtonLabel())}</button>
       <div class="help-text" style="margin-top:10px;">${escapeHtml(state.image.statusText || 'Стоимость и режим генерации зависят от выбранного семейства.')}</div>
     </div>
     ${renderMobileSettingsSaveCard()}
@@ -9738,6 +9817,11 @@ async function runVideo() {
 
 
 async function runImage() {
+  // Defense in depth: no NB3 preview path may submit or charge.
+  if (state.image.provider === 'nano_banana_3') {
+    toast('info', 'Nano Banana 3', 'Предпросмотр: генерации пока отключены.');
+    return;
+  }
   if (!requireAuth()) return;
   syncImageSelection();
   if (state.image.isGenerating) return;
@@ -10874,7 +10958,20 @@ function handleInputChange(target, eventType = 'change') {
       }
       normalizedFiles = valid;
     }
+    if (id === 'image_sourceImage' && state.image.provider === 'nano_banana_3') {
+      const valid = Array.from(normalizedFiles || []).filter(file => nb3ReferenceAllowed(file, state.image.nb3Background));
+      if (!valid.length) { target.value = ''; toast('error', 'Неподдерживаемый файл', 'Проверь формат и размер референса.'); return; }
+      normalizedFiles = valid;
+    }
     setFile(key, normalizedFiles, effectiveMultiple);
+    if (id === 'image_sourceImage' && state.image.provider === 'nano_banana_3') {
+      const refs = getFile('image.sourceImage');
+      if (Array.isArray(refs) && refs.length > 14) {
+        refs.slice(14).forEach(entry => revokeRuntimeFileEntry(entry));
+        runtime.files['image.sourceImage'] = refs.slice(0, 14);
+        toast('info', 'Nano Banana 3', 'Оставлены первые 14 референсов.');
+      }
+    }
     if (id === 'image_sourceImage' && state.image.provider === 'gpt_image_26' && state.image.mode === 'image_to_image') {
       const refs = getFile('image.sourceImage');
       if (Array.isArray(refs) && refs.length > 16) {
@@ -11156,6 +11253,8 @@ function handleInputChange(target, eventType = 'change') {
     case 'image_image26Quality': state.image.image26Quality = value; break;
     case 'image_image26Background': state.image.image26Background = value; break;
     case 'image_image26Format': state.image.image26Format = value; break;
+    case 'image_nb3Background': state.image.nb3Background = value; normalizeNb3Settings(state.image); break;
+    case 'image_nb3Format': state.image.nb3Format = value; normalizeNb3Settings(state.image); break;
     case 'image_safetyLevel': state.image.safetyLevel = value; break;
     case 'image_posterStyle': state.image.posterStyle = value; break;
     case 'image_stylePreset': state.image.stylePreset = value; break;
@@ -12330,6 +12429,7 @@ async function init() {
   await loadBootstrap();
   await checkApi();
   await loadImage26Tariffs();
+  if (NB3_PREVIEW) await loadNb3PreviewTariffs();
   if (state.authToken) {
     await loadMe();
     if (state.authToken && state.me) {

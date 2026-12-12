@@ -8827,6 +8827,8 @@ async def workspace_image_run(
         raise HTTPException(status_code=503, detail="Image generation is disabled in this staging environment.")
 
     provider = str(form.get("provider") or "").strip().lower()
+    if provider == "nano_banana_3":
+        raise HTTPException(status_code=503, detail="Nano Banana 3 generation is not enabled yet.")
     model = str(form.get("model") or "").strip()
     mode = str(form.get("mode") or "").strip().lower()
     prompt = str(form.get("prompt") or "").strip()
