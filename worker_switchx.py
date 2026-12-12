@@ -12,6 +12,7 @@ from typing import Any, Dict, Optional
 
 import httpx
 
+from app.services.sunoapi_client import MODELS as SUNO_V6_MODELS, SUNOAPI_MODELS
 from app.services.supabase_fallback import supabase_connection_fallback
 from app.services.workspace_storage_urls import workspace_storage_download_url, workspace_storage_public_url
 from billing_db import add_tokens
@@ -673,6 +674,12 @@ async def sunoapi_generate_task(
         "instrumental": bool(instrumental),
         "model": model,
     }
+    if model in SUNO_V6_MODELS:
+        if custom_mode:
+            payload["lyrics"] = payload.pop("prompt")
+        else:
+            title = ""
+            style = style or "Follow the musical style described in the prompt"
     if title:
         payload["title"] = title
     if style:
@@ -1232,14 +1239,19 @@ async def handle_music_job(job: Dict[str, Any]) -> None:
         )
         if not prompt_text:
             prompt_text = "A modern catchy song with clear structure and strong hook"
-        mv_local = str(settings.get("mv") or "").lower().strip()
-        model_enum = "V4_5ALL"
-        if "v5" in mv_local:
-            model_enum = "V5"
-        elif any(x in mv_local for x in ("v4_5", "v4.5", "v4-5")):
+        model_enum = str(settings.get("suno_model") or "").strip().upper()
+        if model_enum:
+            if model_enum not in SUNOAPI_MODELS:
+                raise ValueError(f"Unsupported Suno model: {model_enum}")
+        else:
+            mv_local = str(settings.get("mv") or "").lower().strip()
             model_enum = "V4_5ALL"
-        elif "v4" in mv_local:
-            model_enum = "V4"
+            if mv_local.upper() in SUNO_V6_MODELS:
+                model_enum = mv_local.upper()
+            elif "v5" in mv_local:
+                model_enum = "V5"
+            elif "v4" in mv_local and not any(x in mv_local for x in ("v4_5", "v4.5", "v4-5")):
+                model_enum = "V4"
         custom_mode = bool(str(settings.get("music_mode") or "prompt").strip().lower() != "prompt")
         instrumental = bool(settings.get("make_instrumental"))
         title_local = str(settings.get("title") or "").strip()

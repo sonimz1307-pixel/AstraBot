@@ -94,7 +94,7 @@
       display:block; font-size:12px; color:var(--muted);
       margin:12px 0 6px;
     }
-    input[type="text"], textarea{
+    input[type="text"], textarea, select{
       width:100%;
       padding:12px 12px;
       border-radius:14px;
@@ -105,7 +105,8 @@
       transition:.15s ease;
     }
     textarea{min-height:120px; resize:vertical; line-height:1.35}
-    input:focus, textarea:focus{
+    select option{background:var(--bg); color:var(--text)}
+    input:focus, textarea:focus, select:focus{
       border-color:rgba(58,168,255,.55);
       box-shadow:0 0 0 3px rgba(58,168,255,.14);
     }
@@ -334,6 +335,17 @@
 
       <div class="warn" id="aiNote" style="display:none; margin-top:10px;">
         Udio использует только <b>описание идеи</b>. Текст песни будет сгенерирован автоматически.
+      </div>
+
+      <div id="wrapSunoModel">
+        <label for="sunoModel">Версия Suno</label>
+        <select id="sunoModel">
+          <option value="V6">V6</option>
+          <option value="V6_MINI">V6 Mini</option>
+          <option value="V6_WILD">V6 Wild</option>
+          <option value="V5">V5</option>
+          <option value="V4_5">V4.5</option>
+        </select>
       </div>
 
       <div class="tabs" role="tablist" aria-label="Режим" style="position:relative; z-index:20;">
@@ -591,6 +603,8 @@
     const wrapTitle = document.getElementById('wrapTitle');
     const wrapTags = document.getElementById('wrapTags');
     const wrapGuide = document.getElementById('wrapGuide');
+    const wrapSunoModel = document.getElementById('wrapSunoModel');
+    const sunoModel = document.getElementById('sunoModel');
 
     function forceReflow(){ try { document.body.offsetHeight; } catch(e){} }
 
@@ -616,6 +630,7 @@ function setAI(v){
       aiUdio.classList.toggle('active', !isSuno);
       aiSuno.setAttribute('aria-selected', isSuno ? 'true' : 'false');
       aiUdio.setAttribute('aria-selected', !isSuno ? 'true' : 'false');
+      wrapSunoModel.classList.toggle('hidden', !isSuno);
 
       if (!isSuno){
         wrapTitle.classList.add('hidden');
@@ -758,6 +773,10 @@ function refreshSongwriterOpenButtons(){
         make_instrumental: !!make_instrumental,
         provider: (ai === "suno" ? "sunoapi" : "piapi")
       };
+
+      if (ai === "suno") {
+        payload.suno_model = sunoModel.value;
+      }
 
       if (mode === "idea") {
         payload.gpt_description_prompt = desc || "";

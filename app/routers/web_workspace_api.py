@@ -502,6 +502,7 @@ from topaz_image_replicate import TopazImageParams, run_topaz_image_upscale
 from topaz_pricing import get_photo_preset_settings, get_photo_preset_tokens
 from app.services import tbank_payments
 from app.services.checkout_options import checkout_options, log_checkout_configuration, select_checkout_account
+from app.services.sunoapi_client import SUNOAPI_MODELS
 from fastapi.responses import JSONResponse
 from yookassa_recovery import reconcile_yookassa_payment
 from workspace_payment_status import read_workspace_payment_status
@@ -1637,7 +1638,6 @@ class WorkspaceMusicTerminalFailureError(RuntimeError):
     """Provider explicitly reported a terminal failure for a known task."""
 
 
-_MUSIC_ALLOWED_SUNO_MODELS = {"V4", "V4_5", "V4_5PLUS", "V4_5ALL", "V5", "V6", "V6_WILD", "V6_MINI"}
 _MUSIC_ALLOWED_PERSONA_MODELS = {"style_persona", "voice_persona"}
 
 
@@ -1659,9 +1659,9 @@ def _normalize_suno_model(value: Any, *, fallback: str = "V4_5") -> str:
     raw = str(value or "").strip().upper().replace(".", "_")
     if raw == "V4_5PLUS":
         return raw
-    if raw in _MUSIC_ALLOWED_SUNO_MODELS:
+    if raw in SUNOAPI_MODELS:
         return raw
-    return fallback if fallback in _MUSIC_ALLOWED_SUNO_MODELS else "V4_5"
+    return fallback if fallback in SUNOAPI_MODELS else "V4_5"
 
 
 def _normalize_persona_model(value: Any) -> str:

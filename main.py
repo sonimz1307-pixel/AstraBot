@@ -136,6 +136,7 @@ from topaz_pricing import (
 )
 from app.services import tbank_chat, tbank_payments
 from app.services.checkout_options import checkout_options, select_checkout_account
+from app.services.sunoapi_client import SUNOAPI_MODELS
 from yookassa_accounts import any_shop_configured
 from fastapi.responses import JSONResponse
 from yookassa_recovery import reconcile_yookassa_payment, reconcile_yookassa_refund
@@ -12290,9 +12291,21 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 if provider_choice not in ("piapi", "sunoapi"):
                     provider_choice = "piapi"
 
+            suno_model = ""
+            if (ai_raw or "suno") == "suno" and provider_choice == "sunoapi":
+                suno_model = str(payload.get("suno_model") or "").strip().upper()
+                if suno_model and suno_model not in SUNOAPI_MODELS:
+                    await tg_send_message(
+                        chat_id,
+                        "Версия Suno недоступна. Открой «Музыка будущего» и выбери модель из списка.",
+                        reply_markup=_help_menu_for(user_id),
+                    )
+                    return {"ok": True}
+
             # сохраняем настройки музыки
             st["music_settings"] = {
                 "mv": mv,
+                "suno_model": suno_model,
                 "music_mode": music_mode,
                 "title": title,
                 "tags": tags,

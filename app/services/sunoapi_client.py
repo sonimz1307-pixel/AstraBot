@@ -6,6 +6,7 @@ from urllib.error import HTTPError, URLError
 
 BASE_URL = "https://api.sunoapi.org"
 MODELS = {"V6", "V6_WILD", "V6_MINI"}
+SUNOAPI_MODELS = MODELS | {"V4", "V4_5", "V4_5PLUS", "V4_5ALL", "V5"}
 
 class SunoAPIError(RuntimeError):
     pass
