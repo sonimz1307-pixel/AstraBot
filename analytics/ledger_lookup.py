@@ -7,7 +7,7 @@ ledger columns. No connection is opened here and no billing data is mutated.
 from analytics.ledger_reference import resolve_persisted_ledger_reference
 
 
-def fetch_persisted_ledger_evidence(connection, source_ref, expected_reason):
+def fetch_persisted_ledger_evidence(connection, source_ref, expected_reason, *, expected_user_id=None):
     """Fetch one debit row by persisted UUID or original meta.ref_tag.
 
     The query projects only the required ledger identity, debit and timestamp fields.
@@ -19,28 +19,53 @@ def fetch_persisted_ledger_evidence(connection, source_ref, expected_reason):
         raise ValueError("source_ref is required")
     if not isinstance(expected_reason, str) or not expected_reason.strip():
         raise ValueError("expected_reason is required")
+    if expected_user_id is not None and (
+        isinstance(expected_user_id, bool)
+        or not isinstance(expected_user_id, int)
+        or expected_user_id <= 0
+    ):
+        raise ValueError("expected_user_id must be a positive integer")
 
     with connection.transaction():
         with connection.cursor() as cursor:
             cursor.execute("SET TRANSACTION READ ONLY")
             cursor.execute("SET LOCAL statement_timeout = '3s'")
-            cursor.execute(
-                """
-                SELECT ref_id, reason, delta_tokens, meta, created_at
-                  FROM public.bot_balance_ledger
-                 WHERE ref_id::text = %s
-                    OR meta->>'ref_tag' = %s
-                 ORDER BY created_at DESC
-                 LIMIT 2
-                """,
-                (source_ref.strip(), source_ref.strip()),
-            )
+            if expected_user_id is None:
+                cursor.execute(
+                    """
+                    SELECT ref_id, reason, delta_tokens, meta, created_at
+                      FROM public.bot_balance_ledger
+                     WHERE ref_id::text = %s
+                        OR meta->>'ref_tag' = %s
+                     ORDER BY created_at DESC
+                     LIMIT 2
+                    """,
+                    (source_ref.strip(), source_ref.strip()),
+                )
+            else:
+                cursor.execute(
+                    """
+                    SELECT ref_id, reason, delta_tokens, meta, created_at, telegram_user_id
+                      FROM public.bot_balance_ledger
+                     WHERE ref_id::text = %s
+                        OR meta->>'ref_tag' = %s
+                     ORDER BY created_at DESC
+                     LIMIT 2
+                    """,
+                    (source_ref.strip(), source_ref.strip()),
+                )
             rows = cursor.fetchall()
 
     if len(rows) != 1:
         raise ValueError("Ledger reference is missing or ambiguous")
 
-    ref_id, reason, delta_tokens, meta, created_at = rows[0]
+    if expected_user_id is None:
+        ref_id, reason, delta_tokens, meta, created_at = rows[0]
+        ledger_user_id = None
+    else:
+        ref_id, reason, delta_tokens, meta, created_at, ledger_user_id = rows[0]
+        if ledger_user_id != expected_user_id:
+            raise ValueError("Ledger owner does not match expected billing user")
     if not isinstance(reason, str) or reason.strip() != expected_reason.strip():
         raise ValueError("Ledger charge reason does not match submission")
     if isinstance(delta_tokens, bool) or not isinstance(delta_tokens, (int, float)):
@@ -54,10 +79,13 @@ def fetch_persisted_ledger_evidence(connection, source_ref, expected_reason):
 
     row = {"ref_id": str(ref_id), "reason": reason, "delta_tokens": delta_tokens, "meta": meta}
     persisted_ref = resolve_persisted_ledger_reference(source_ref, row)
-    return {
+    result = {
         "ref_id": persisted_ref,
         "reason": reason,
         "delta_tokens": delta_tokens,
         "meta": meta,
         "created_at": created_at,
     }
+    if expected_user_id is not None:
+        result["telegram_user_id"] = ledger_user_id
+    return result

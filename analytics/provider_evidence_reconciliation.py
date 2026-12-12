@@ -162,11 +162,12 @@ async def ingest_provider_snapshot_from_redis(
     model=None,
     observed_at,
 ):
-    """Read exactly one reliable-state key and reconcile it without Redis writes.
+    """Read route-specific reliable-state keys and reconcile without Redis writes.
 
     The Redis connection is injected by the caller and is used only for GET.
-    No key scans, queue mutations, state deletion, or connection creation occur.
-    Wan 3.0 remains ledger-mapped and does not require a Redis lookup.
+    Existing routes read one state key; Nano Banana 3 reads its two exact
+    submission/usage keys. No scans, queue mutations, deletions or connection
+    creation occur. Wan 3.0 remains ledger-mapped without Redis.
     """
     normalized_route = str(route or "").strip().lower()
     if normalized_route == "wan3":

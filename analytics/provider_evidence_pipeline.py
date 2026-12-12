@@ -7,6 +7,7 @@ The caller must supply two distinct connections:
 This module is deliberately not imported by production workers and does not
 create connections, read environment secrets, or enable any live ingestion.
 """
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 from analytics.ledger_lookup import fetch_persisted_ledger_evidence
@@ -759,6 +760,22 @@ def ingest_workspace_music_redis_state(
 
 
 
+
+def _require_aware_timestamp(value, field):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} must be a timezone-aware ISO timestamp")
+    normalized = value.strip()
+    if normalized.endswith("Z"):
+        normalized = normalized[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        raise ValueError(f"{field} must be a timezone-aware ISO timestamp") from None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"{field} must be a timezone-aware ISO timestamp")
+    return value.strip()
+
+
 def ingest_nano_banana_3_provider_usage_evidence(
     analytics_connection,
     ledger_connection,
@@ -786,8 +803,7 @@ def ingest_nano_banana_3_provider_usage_evidence(
         raise ValueError("A separate read-only ledger connection is required")
     if analytics_connection is ledger_connection:
         raise ValueError("Ledger and analytics connections must be separate")
-    if not isinstance(observed_at, str) or not observed_at.strip():
-        raise ValueError("observed_at is required")
+    observed_at = _require_aware_timestamp(observed_at, "observed_at")
 
     generation_id = str(job.get("generation_id") or "").strip()
     job_id = str(job.get("job_id") or "").strip()
@@ -804,6 +820,9 @@ def ingest_nano_banana_3_provider_usage_evidence(
         or charge_reason != "nano_banana_3"
         or not charge_ref or not charge_fingerprint
         or resolution not in {"1K", "2K", "4K", "8K"}
+        or isinstance(job.get("billing_user_id"), bool)
+        or not isinstance(job.get("billing_user_id"), int)
+        or job.get("billing_user_id") <= 0
     ):
         raise ValueError("Nano Banana 3 submission identity is incomplete or inconsistent")
 
@@ -818,9 +837,9 @@ def ingest_nano_banana_3_provider_usage_evidence(
         or not task_id
     ):
         raise ValueError("Nano Banana 3 provider usage evidence is incomplete or inconsistent")
-    usage_observed_at = usage.get("observed_at")
-    if not isinstance(usage_observed_at, str) or not usage_observed_at.strip():
-        raise ValueError("Nano Banana 3 provider usage observation timestamp is missing")
+    usage_observed_at = _require_aware_timestamp(
+        usage.get("observed_at"), "provider usage observed_at"
+    )
 
     raw_credits = usage.get("credits_consumed")
     credits = None
@@ -833,6 +852,12 @@ def ingest_nano_banana_3_provider_usage_evidence(
             raise ValueError("KIE credits_consumed must be finite and nonnegative") from None
         if not credits.is_finite() or credits < 0:
             raise ValueError("KIE credits_consumed must be finite and nonnegative")
+        try:
+            exact_database_quantity = credits.quantize(Decimal("0.000001"))
+        except InvalidOperation:
+            raise ValueError("KIE credits_consumed exceeds analytics numeric precision") from None
+        if exact_database_quantity != credits or credits >= Decimal("1000000000000"):
+            raise ValueError("KIE credits_consumed exceeds analytics numeric precision")
 
     expected_tokens = job.get("charge_tokens")
     if (
@@ -843,7 +868,8 @@ def ingest_nano_banana_3_provider_usage_evidence(
         raise ValueError("Nano Banana 3 original token debit amount is invalid")
 
     ledger_row = fetch_persisted_ledger_evidence(
-        ledger_connection, charge_ref, charge_reason
+        ledger_connection, charge_ref, charge_reason,
+        expected_user_id=job["billing_user_id"],
     )
     meta = ledger_row.get("meta")
     if not isinstance(meta, dict):

@@ -42,6 +42,30 @@ class ReadOnlyLedgerLookupTests(unittest.TestCase):
         )
         self.assertEqual(result["ref_id"], self.row[0])
 
+    def test_optional_owner_check_uses_a_narrow_projection(self):
+        self.cursor.fetchall.return_value = [(*self.row, 42)]
+        result = fetch_persisted_ledger_evidence(
+            self.connection, "charge-123", "seedance25_video",
+            expected_user_id=42,
+        )
+        self.assertEqual(result["telegram_user_id"], 42)
+        sql = self.cursor.execute.call_args_list[2].args[0]
+        self.assertIn("created_at, telegram_user_id", sql)
+        with self.assertRaisesRegex(ValueError, "owner does not match"):
+            fetch_persisted_ledger_evidence(
+                self.connection, "charge-123", "seedance25_video",
+                expected_user_id=43,
+            )
+
+    def test_rejects_invalid_expected_user_id_before_query(self):
+        for value in (0, -1, True, "42"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                fetch_persisted_ledger_evidence(
+                    self.connection, "charge-123", "seedance25_video",
+                    expected_user_id=value,
+                )
+        self.connection.cursor.assert_not_called()
+
     def test_rejects_missing_or_ambiguous_reference(self):
         for rows in ([], [self.row, self.row]):
             with self.subTest(rows=len(rows)):

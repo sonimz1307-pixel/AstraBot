@@ -15,6 +15,7 @@ def valid_job():
         "model": "nano-banana-3",
         "kind": "workspace_image_run",
         "charge_ref_id": "charge-tag-456",
+        "billing_user_id": 42,
         "charge_reason": "nano_banana_3",
         "charge_tokens": 6,
         "charge_fingerprint": "request-fingerprint",
@@ -50,7 +51,7 @@ class NanoBanana3ProviderUsageEvidenceTests(unittest.TestCase):
                 "resolution": "2K",
                 "request_fingerprint": "request-fingerprint",
             },
-            "2026-12-12T09:00:00Z",
+            "2026-12-12T09:00:00Z", 42,
         )]
         self.analytics = MagicMock()
         self.analytics.execute.return_value.fetchone.return_value = (True,)
@@ -73,6 +74,8 @@ class NanoBanana3ProviderUsageEvidenceTests(unittest.TestCase):
         self.assertEqual(result["usage_quantity"], "6")
         self.assertEqual(result["usage_unit"], "kie_credit")
         self.assertIsNone(result["provider_cost_rub"])
+        self.assertEqual(self.ledger_cursor.execute.call_args_list[2].args[0].split("SELECT")[1].split("FROM")[0].strip(),
+                         "ref_id, reason, delta_tokens, meta, created_at, telegram_user_id")
         self.assertEqual(self.analytics.execute.call_count, 2)
         generation_sql, generation_params = self.analytics.execute.call_args_list[0].args
         usage_sql, usage_params = self.analytics.execute.call_args_list[1].args
@@ -124,7 +127,7 @@ class NanoBanana3ProviderUsageEvidenceTests(unittest.TestCase):
                 "ref_tag": "charge-tag-456", "provider": "kie",
                 "model": "nano-banana-3", "origin": "workspace_image",
                 "resolution": "2K", "request_fingerprint": "request-fingerprint",
-            }, "2026-12-12T09:00:00Z",
+            }, "2026-12-12T09:00:00Z", 42,
         )]
         with self.assertRaisesRegex(ValueError, "debit amount"):
             self.call_adapter()
@@ -143,6 +146,19 @@ class NanoBanana3ProviderUsageEvidenceTests(unittest.TestCase):
                     self.call_adapter(usage={**valid_usage(), field: value})
                 self.ledger.cursor.assert_not_called()
                 self.analytics.execute.assert_not_called()
+
+
+    def test_rejects_timezone_naive_timestamps_and_unstorable_credit_precision(self):
+        for usage, observed_at in (
+            ({**valid_usage(), "observed_at": "2026-12-12T10:00:00"}, "2026-12-12T10:01:00Z"),
+            ({**valid_usage(), "credits_consumed": "0.0000001"}, "2026-12-12T10:01:00Z"),
+            ({**valid_usage(), "credits_consumed": "1000000000000"}, "2026-12-12T10:01:00Z"),
+            (valid_usage(), "2026-12-12T10:01:00"),
+        ):
+            with self.subTest(usage=usage, observed_at=observed_at), self.assertRaises(ValueError):
+                self.call_adapter(usage=usage, observed_at=observed_at)
+        self.ledger.cursor.assert_not_called()
+        self.analytics.execute.assert_not_called()
 
     def test_rejects_shared_connections(self):
         with self.assertRaisesRegex(ValueError, "must be separate"):
