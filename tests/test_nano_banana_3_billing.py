@@ -4,7 +4,8 @@ from unittest.mock import MagicMock
 
 from nano_banana_3_billing import (
     BillingConflict, BillingUnconfirmed, InsufficientBalance,
-    CHARGE_REASON, REFUND_REASON, CHARGE_RPC, prepare_charge, charge_once,
+    CHARGE_REASON, REFUND_REASON, CHARGE_RPC, REFUND_RPC,
+    prepare_charge, charge_once, refund_once,
 )
 
 REQUEST = "bc774c91-42bd-48f2-a4ef-8558d7e936cb"
@@ -40,6 +41,13 @@ class FakeDB:
         self.calls.append((name, args))
         def execute():
             key = (args["p_telegram_user_id"], args["p_reason"], args["p_ref_id"])
+            if name == REFUND_RPC:
+                inserted = self.commit and key not in self.ledger
+                if inserted:
+                    self.ledger[key] = [{"delta_tokens": args["p_amount"], "meta": args["p_meta"]}]
+                if self.failure:
+                    raise self.failure
+                return SimpleNamespace(data=bool(inserted))
             if self.commit and key not in self.ledger:
                 self.ledger[key] = [{"delta_tokens": -args["p_amount"], "meta": args["p_meta"]}]
             if self.failure:
@@ -136,6 +144,56 @@ class BillingTests(unittest.TestCase):
         with self.assertRaises(BillingUnconfirmed):
             charge_once(self.db, self.charge)
         self.assertEqual(len(self.db.calls), 1)
+
+
+    def test_refund_requires_a_verified_original_debit(self):
+        with self.assertRaises(BillingUnconfirmed):
+            refund_once(self.db, self.charge)
+        self.assertEqual(self.db.calls, [])
+
+    def test_refund_is_atomic_and_idempotent(self):
+        charge_once(self.db, self.charge)
+        self.assertTrue(refund_once(self.db, self.charge, meta={"stage": "confirmed_provider_failure"}))
+        self.assertFalse(refund_once(self.db, self.charge))
+        calls = [item for item in self.db.calls if item[0] == REFUND_RPC]
+        self.assertEqual(len(calls), 1)
+        name, args = calls[0]
+        self.assertEqual(name, REFUND_RPC)
+        self.assertEqual(args["p_telegram_user_id"], self.charge.user_id)
+        self.assertEqual(args["p_amount"], self.charge.amount)
+        self.assertEqual(args["p_reason"], REFUND_REASON)
+        self.assertEqual(args["p_ref_id"], self.charge.ref_id)
+        import uuid
+        self.assertEqual(args["p_ledger_id"], str(uuid.uuid5(uuid.UUID(self.charge.ref_id), "refund")))
+
+    def test_refund_rejects_mismatched_charge_amount_or_fingerprint(self):
+        charge_once(self.db, self.charge)
+        altered = prepare_charge(42, REQUEST, 6, {"resolution": "4K", "prompt": "test"})
+        with self.assertRaises(BillingConflict):
+            refund_once(self.db, altered)
+        altered_payload = prepare_charge(42, REQUEST, 5, {"resolution": "4K", "prompt": "different"})
+        with self.assertRaises(BillingConflict):
+            refund_once(self.db, altered_payload)
+        self.assertEqual(len([x for x in self.db.calls if x[0] == REFUND_RPC]), 0)
+
+    def test_ambiguous_refund_response_after_commit_is_verified_from_ledger(self):
+        charge_once(self.db, self.charge)
+        self.db.failure = TimeoutError("lost refund response")
+        self.assertTrue(refund_once(self.db, self.charge))
+        self.assertFalse(refund_once(self.db, self.charge))
+        self.assertEqual(len([x for x in self.db.calls if x[0] == REFUND_RPC]), 1)
+
+    def test_malformed_existing_refund_is_rejected(self):
+        charge_once(self.db, self.charge)
+        self.db.ledger[(42, REFUND_REASON, self.charge.ref_id)] = [{
+            "delta_tokens": self.charge.amount + 1,
+            "meta": {"request_fingerprint": self.charge.fingerprint, "provider": "kie",
+                     "model": self.charge.model, "resolution": self.charge.resolution,
+                     "origin": "workspace_image"},
+        }]
+        with self.assertRaises(BillingConflict):
+            refund_once(self.db, self.charge)
+        self.assertEqual(len([x for x in self.db.calls if x[0] == REFUND_RPC]), 0)
 
     def test_worker_verification_is_read_only(self):
         from nano_banana_3_billing import verify_existing_charge

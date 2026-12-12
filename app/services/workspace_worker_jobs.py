@@ -13,7 +13,11 @@ from nano_banana_2_lite_kie import handle_nano_banana_2_lite
 from gpt_image_2_kie import handle_gpt_image_2_kie
 from gpt_image_26_kie import GPTImage26KIEPendingError, handle_gpt_image_26_kie
 from nano_banana_3_kie import handle_nano_banana_3_kie
-from nano_banana_3_billing import Charge as NB3Charge, verify_existing_charge as verify_nb3_charge
+from nano_banana_3_billing import (
+    Charge as NB3Charge,
+    refund_once as refund_nb3_once,
+    verify_existing_charge as verify_nb3_charge,
+)
 from seedream_5_pro_kie import handle_seedream_5_pro_kie
 from billing_db import add_tokens
 from wan3_billing import refund_wan3_once
@@ -1111,7 +1115,7 @@ async def _settle_reliable_image_failure(job, allowed_reasons):
             def ledger_rows(ledger_reason):
                 return (
                     supabase.table("bot_balance_ledger")
-                    .select("delta_tokens")
+                    .select("delta_tokens,meta")
                     .eq("telegram_user_id", uid)
                     .eq("reason", ledger_reason)
                     .eq("ref_id", ref)
@@ -1124,17 +1128,42 @@ async def _settle_reliable_image_failure(job, allowed_reasons):
             if len(charges) != 1 or int(charges[0]["delta_tokens"]) != -amount:
                 raise RuntimeError("Image26 charge not verified")
             existing = ledger_rows(reason)
-            if not existing:
-                refund_seedance25_once(
-                    user_id,
+            refund_meta = {"origin": "workspace_image", "generation_id": generation_id, "stage": "confirmed_provider_failure"}
+            if reason == "nano_banana_3_refund":
+                billing_uid = int(resolve_billing_user_id(user_id))
+                if billing_uid != int(job.get("billing_user_id") or 0):
+                    raise RuntimeError("Nano Banana 3 billing identity changed; refusing refund")
+                if ref != generation_id or amount <= 0:
+                    raise RuntimeError("Nano Banana 3 charge reference or amount is invalid")
+                charge = NB3Charge(
+                    billing_uid,
+                    ref,
                     amount,
-                    reason=reason,
-                    ref_id=ref,
-                    meta={"origin": "workspace_image", "generation_id": generation_id, "stage": "confirmed_provider_failure"},
+                    str(job.get("charge_fingerprint") or ""),
+                    str(job.get("model") or "nano-banana-3"),
+                    str(job.get("resolution") or "1K").upper(),
                 )
+                refund_nb3_once(supabase, charge, meta=refund_meta)
                 existing = ledger_rows(reason)
-            if len(existing) != 1 or int(existing[0]["delta_tokens"]) != amount:
-                raise RuntimeError("Image26 refund not verified")
+                if (
+                    len(existing) != 1
+                    or int(existing[0]["delta_tokens"]) != amount
+                    or not isinstance(existing[0].get("meta"), dict)
+                    or existing[0]["meta"].get("request_fingerprint") != charge.fingerprint
+                ):
+                    raise RuntimeError("Nano Banana 3 refund not verified")
+            else:
+                if not existing:
+                    refund_seedance25_once(
+                        user_id,
+                        amount,
+                        reason=reason,
+                        ref_id=ref,
+                        meta=refund_meta,
+                    )
+                    existing = ledger_rows(reason)
+                if len(existing) != 1 or int(existing[0]["delta_tokens"]) != amount:
+                    raise RuntimeError("Image26 refund not verified")
 
         ww._update_workspace_image_generation(
             generation_id,

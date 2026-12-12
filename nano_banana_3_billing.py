@@ -15,6 +15,7 @@ from dataclasses import dataclass
 CHARGE_REASON = "nano_banana_3"
 REFUND_REASON = "nano_banana_3_refund"
 CHARGE_RPC = "nabex_wan3_charge_once"
+REFUND_RPC = "nabex_seedance25_refund_once"
 CHARGE_RPC_CONTRACT_VERIFIED = False
 
 
@@ -85,7 +86,14 @@ def _verified_debit(db, charge: Charge) -> bool:
     meta = row.get("meta")
     if not isinstance(meta, dict):
         raise BillingUnconfirmed("Missing debit metadata")
-    if meta.get("request_fingerprint") != charge.fingerprint or row.get("delta_tokens") != -charge.amount:
+    if (
+        meta.get("request_fingerprint") != charge.fingerprint
+        or row.get("delta_tokens") != -charge.amount
+        or meta.get("provider") != "kie"
+        or meta.get("model") != charge.model
+        or meta.get("resolution") != charge.resolution
+        or meta.get("origin") != "workspace_image"
+    ):
         raise BillingConflict("Request ID already used with different parameters or tariff")
     return True
 
@@ -128,6 +136,94 @@ def charge_once(db, charge: Charge) -> str:
     if _rows(db, charge, REFUND_REASON):
         raise BillingConflict("This request was already refunded")
     return charge.ref_id
+
+
+
+def _verified_refund(db, charge: Charge) -> bool:
+    rows = _rows(db, charge, REFUND_REASON)
+    if not rows:
+        return False
+    row = rows[0]
+    if not isinstance(row, dict):
+        raise BillingUnconfirmed("Invalid refund ledger row")
+    meta = row.get("meta")
+    if (
+        row.get("delta_tokens") != charge.amount
+        or not isinstance(meta, dict)
+        or meta.get("request_fingerprint") != charge.fingerprint
+        or meta.get("provider") != "kie"
+        or meta.get("model") != charge.model
+        or meta.get("resolution") != charge.resolution
+        or meta.get("origin") != "workspace_image"
+    ):
+        raise BillingConflict("Refund ledger does not match the original Nano Banana 3 charge")
+    return True
+
+
+def _rpc_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, list) and len(value) == 1:
+        return _rpc_bool(value[0])
+    if isinstance(value, dict):
+        for key in (REFUND_RPC, "result", "ok", "refunded"):
+            if key in value:
+                return _rpc_bool(value[key])
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in {"true", "t", "1", "yes"}:
+            return True
+        if lowered in {"false", "f", "0", "no"}:
+            return False
+    raise BillingUnconfirmed("Atomic refund RPC returned an invalid response")
+
+
+def refund_once(db, charge: Charge, *, meta: dict | None = None) -> bool:
+    """Refund one verified NB3 debit through the existing generic atomic refund RPC.
+
+    The saved SQL contract accepts a caller-supplied reason/ref pair. This wrapper
+    independently verifies the exact original debit and the resulting refund
+    ledger row; it never falls back to a non-atomic balance update.
+    """
+    if db is None:
+        raise BillingUnconfirmed("Billing unavailable")
+    if not _verified_debit(db, charge):
+        raise BillingUnconfirmed("Original Nano Banana 3 debit is not confirmed")
+    if _verified_refund(db, charge):
+        return False
+
+    refund_meta = dict(meta or {})
+    refund_meta.update({
+        "provider": "kie",
+        "model": charge.model,
+        "resolution": charge.resolution,
+        "origin": "workspace_image",
+        "request_fingerprint": charge.fingerprint,
+    })
+    ledger_id = str(uuid.uuid5(uuid.UUID(charge.ref_id), "refund"))
+    try:
+        response = db.rpc(REFUND_RPC, {
+            "p_telegram_user_id": charge.user_id,
+            "p_amount": charge.amount,
+            "p_reason": REFUND_REASON,
+            "p_ref_id": charge.ref_id,
+            "p_meta": refund_meta,
+            "p_ledger_id": ledger_id,
+        }).execute()
+        rpc_result = _rpc_bool(getattr(response, "data", response))
+    except Exception as exc:
+        # The HTTP response may be lost after PostgreSQL commits. Only the exact
+        # positive ledger row with the original fingerprint can settle that case.
+        try:
+            if _verified_refund(db, charge):
+                return True
+        except Exception as verify_exc:
+            raise BillingUnconfirmed("Refund outcome unknown and ledger verification failed") from verify_exc
+        raise BillingUnconfirmed("Atomic refund outcome unknown; keep the generation closed") from exc
+
+    if not _verified_refund(db, charge):
+        raise BillingUnconfirmed("Refund RPC did not produce a verified ledger row")
+    return rpc_result
 
 
 def verify_existing_charge(db, charge: Charge) -> None:

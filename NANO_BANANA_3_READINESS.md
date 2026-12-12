@@ -27,6 +27,11 @@ Last reviewed: 2026-12-12
 3. No real KIE request, customer debit, refund, or paid generation has been run. The queue consumer is hard-disabled by default as a second independent safety gate.
 4. The analytics adapter is prepared but not scheduled or live-wired.
 
+## Billing contract review
+
+- The saved Supabase export `Supabase Snippet Untitled query 647.csv` contains the definition of `nabex_seedance25_refund_once`. Its SQL accepts caller-provided `p_reason` and `p_ref_id`, serializes retries with a transaction advisory lock, and checks for an existing ledger row before crediting. The NB3 refund adapter now verifies the exact original debit (user, amount, provider, model, resolution and request fingerprint), calls that generic RPC with `nano_banana_3_refund`, then verifies the positive refund ledger row. The saved export is historical evidence only; it does not prove the live Supabase definition has not changed.
+- The separate `nabex_wan3_charge_once` SQL definition is still not present in the repository or the saved SQL export. Do not set `CHARGE_RPC_CONTRACT_VERIFIED=True` until the deployed charge function source is obtained and checked.
+
 ## Analytics staging boundary
 
 - Render service `nabex-analytics-mcp-staging-niin` is deployed on `feature/nabex-analytics` at commit `39d849a52620ced08939a3b6e3b7ae0ae0615c05`.
