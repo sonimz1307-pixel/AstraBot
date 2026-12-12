@@ -17,13 +17,19 @@ class NanoBanana3ExistingWorkerIntegrationTests(unittest.TestCase):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "main"
         )
 
-    def test_existing_siteimage_worker_imports_reliable_nb3_consumer(self):
+    def test_existing_siteimage_worker_imports_reliable_nb3_consumer_and_gate(self):
         imports = [
             node for node in self.tree.body
             if isinstance(node, ast.ImportFrom) and node.module == "nano_banana_3_queue"
         ]
         imported = {alias.name for node in imports for alias in node.names}
         self.assertTrue({"nb3_worker", "NB3_QUEUE"}.issubset(imported))
+        gates = [
+            node for node in self.tree.body
+            if isinstance(node, ast.ImportFrom) and node.module == "nano_banana_3_feature_flags"
+        ]
+        gated = {alias.name for node in gates for alias in node.names}
+        self.assertIn("worker_enabled", gated)
 
     def test_existing_worker_registers_nb3_consumer_with_safe_settlement(self):
         calls = [
@@ -41,6 +47,10 @@ class NanoBanana3ExistingWorkerIntegrationTests(unittest.TestCase):
         self.assertIn("settle_failure", kwargs)
         self.assertIsInstance(kwargs["settle_failure"], ast.Name)
         self.assertEqual(kwargs["settle_failure"].id, "settle_nb3_failure")
+        self.assertIn("enabled", kwargs)
+        self.assertIsInstance(kwargs["enabled"], ast.Call)
+        self.assertIsInstance(kwargs["enabled"].func, ast.Name)
+        self.assertEqual(kwargs["enabled"].func.id, "nb3_worker_enabled")
 
 
     def test_worker_verifies_selected_nb3_model_and_resolution(self):
