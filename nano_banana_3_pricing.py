@@ -42,10 +42,17 @@ def verify_quote(resolution: str, expected_tokens: str, env: Mapping[str, str] |
     return cost
 
 
-def tariff_response(env: Mapping[str, str] | None = None) -> dict:
-    # Read-only quote endpoint. Paid generation is not connected yet.
+def tariff_response(
+    env: Mapping[str, str] | None = None, *, generation_enabled: bool = False
+) -> dict:
+    # Read-only quote endpoint. Generation is advertised only when both
+    # API and worker activation gates are explicitly enabled by the operator.
     try:
         tokens = configured_tariffs(env)
     except NanoBanana3PricingUnavailable:
         return {"available": False, "generation_enabled": False, "tokens": {}}
-    return {"available": True, "generation_enabled": False, "tokens": tokens}
+    return {
+        "available": True,
+        "generation_enabled": bool(generation_enabled),
+        "tokens": tokens,
+    }
