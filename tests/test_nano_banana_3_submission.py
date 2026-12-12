@@ -20,9 +20,6 @@ class Redis:
 
 class SubmissionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.contract = patch("nano_banana_3_submission.require_charge_rpc_contract")
-        self.contract.start()
-        self.addCleanup(self.contract.stop)
         self.redis = Redis()
         self.enqueue = AsyncMock()
         async def persist(job):
@@ -39,8 +36,7 @@ class SubmissionTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.patcher.stop)
 
     async def test_unverified_billing_contract_fails_before_side_effects(self):
-        with patch("nano_banana_3_submission.require_charge_rpc_contract",
-                   side_effect=BillingUnconfirmed("not verified")):
+        with patch("nano_banana_3_billing.CHARGE_RPC_CONTRACT_VERIFIED", False):
             with self.assertRaises(BillingUnconfirmed):
                 await submit_nb3(**self.args)
         self.assertEqual(self.redis.data, {})
