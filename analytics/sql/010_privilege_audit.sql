@@ -15,6 +15,7 @@ WITH expected_views(schema_name, view_name) AS (
       ('nabex_analytics','daily_cash_refunds'),
       ('nabex_analytics','daily_provider_evidence'),
       ('nabex_analytics','daily_provider_usage'),
+      ('nabex_analytics','daily_provider_usage_cost_estimate'),
       ('nabex_analytics','daily_tbank_receipts')
 ),
 mcp_role AS (

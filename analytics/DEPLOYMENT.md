@@ -57,9 +57,9 @@ Before production, ingest authenticated provider usage/billing exports and YooKa
 
 The migration grants no writer or reader privileges. A DBA must separately provision a dedicated ingestion role with INSERT-only privileges on these tables and sequence usage as required, while the analytics reader must receive no access to the raw evidence tables. The disposable PostgreSQL test explicitly revokes raw-table access from its analytics reader role. Do not apply this migration to Supabase or production under the current project restrictions.
 
-The provider evidence staging tables and append-only PostgreSQL persistence function are implemented in migrations 005–007. The route-specific ingestion adapters in `analytics/provider_evidence_pipeline.py` resolve the original debit through a separate read-only ledger connection, then append the immutable provider/task/charge mapping and status observation through the narrowly scoped database function. The async Redis collector in `analytics/provider_evidence_reconciliation.py` reads one exact reliable-state key and delegates to those adapters; it does not scan queues or mutate Redis.
+The provider evidence staging tables and append-only PostgreSQL persistence function are implemented in migrations 005–007. The route-specific ingestion adapters in `analytics/provider_evidence_pipeline.py` resolve the original debit through a separate read-only ledger connection, then append the immutable provider/task/charge mapping and status observation through the narrowly scoped database function. The async Redis collector in `analytics/provider_evidence_reconciliation.py` reads one exact reliable-state key for the existing routes, or exactly two keys for the isolated Nano Banana 3 route (`astrabot:nb3:submission:<generation_id>` and `astrabot:nb3:provider_usage:<generation_id>`), then delegates to the matching adapter; it does not scan queues or mutate Redis.
 
-The five covered reliable worker queues (Wan 3.0, Seedance 2.5, Kling 3.0 KIE, Kling Turbo and Workspace Music) now retain terminal reliable state for 30 days after acknowledgement, so a separately operated collector has a bounded recovery window. This is not a permanent source by itself: Redis may still expire the state after 30 days, and the collector is not yet wired to a continuously running scheduler or production worker. The PostgreSQL evidence journal is the durable archive once an ingestion call succeeds. Live ingestion remains disabled until separate read-only ledger and analytics credentials, scheduler ownership, monitoring, retry policy and staging verification are provisioned.
+The five established reliable worker queues (Wan 3.0, Seedance 2.5, Kling 3.0 KIE, Kling Turbo and Workspace Music) retain terminal reliable state for 30 days after acknowledgement, so a separately operated collector has a bounded recovery window. Nano Banana 3 has a separate prepared Redis evidence route, but its queue worker is hard-disabled by default and is not included among active provider consumers. This is not a permanent source by itself: Redis may still expire the state after 30 days, and the collector is not yet wired to a continuously running scheduler or production worker. The PostgreSQL evidence journal is the durable archive once an ingestion call succeeds. Live ingestion remains disabled until separate read-only ledger and analytics credentials, scheduler ownership, monitoring, retry policy and staging verification are provisioned.
 
 
 ## Provider evidence aggregate view (migration 007; staging only)
@@ -102,6 +102,16 @@ Run `analytics/sql/010_privilege_audit.sql` against the disposable/staging datab
 ## OAuth staging configuration
 
 Follow the [WorkOS configuration in the ChatGPT connection checklist](CHATGPT_CONNECTION_CHECKLIST.md#workos-oauth-staging-configuration). The first staging test uses a predefined client with `analytics:read` assigned to that application. Staging acceptance requires a successful ChatGPT OAuth exchange with the exact MCP audience and the required organization and administrator claims.
+
+
+
+## Provider usage journal and list-rate estimate (migrations 014 and 016; staging only)
+
+Migration `014_provider_generation_usage_evidence.sql` adds the append-only provider usage journal and the aggregate `daily_provider_usage` view. The journal stores provider-reported native usage (for KIE, `creditsConsumed` in `kie_credit`) linked to the immutable provider-task/charge evidence. It does not expose task IDs, generation IDs, charge references or prompts to the MCP reader.
+
+Migration `016_provider_usage_list_rate_estimate.sql` adds `daily_provider_usage_cost_estimate`, an aggregate-only view used by the `provider_usage` metric. For `provider='kie'` and `usage_unit='kie_credit'`, it calculates `estimated_cost_usd_list_rate = total_usage * 0.005`. The $0.005 per-credit rate is the published KIE base/list rate; KIE also documents top-up bonus credits, so this estimate is not an invoice, actual cash cost, bonus-adjusted cost, or RUB value. Other provider units return NULL rather than an invented conversion. The view is granted SELECT to `nabex_analytics_mcp` only; the raw usage journal remains inaccessible to that role.
+
+Before using the updated `provider_usage` metric in staging, apply migrations 014 and 016 in order, then run `010_privilege_audit.sql` and confirm `daily_provider_usage_cost_estimate` is owned by the dedicated non-login view-owner role and is selectable only by the approved MCP reader. Neither migration has been applied by this work.
 
 ## Customer cohort thresholds
 
