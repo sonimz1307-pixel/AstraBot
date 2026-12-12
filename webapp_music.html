@@ -312,6 +312,9 @@
   border-color:rgba(255,255,255,.35);
 }
 .hidden{ display:none !important; }
+body:not([data-telegram-menu-preview]) #telegramPreviewNote,
+body[data-telegram-menu-preview] [data-open-songwriter],
+body[data-telegram-menu-preview] .footer-note:not(#telegramPreviewNote){ display:none !important; }
 
   </style>
 </head>
@@ -444,6 +447,9 @@
 
       <div class="footer-note">
         После сохранения бот либо попросит текст/идею (если пусто), либо может запускать генерацию сразу — зависит от настроек бота.
+      </div>
+      <div class="footer-note" id="telegramPreviewNote">
+        Тестовый просмотр. Бот покажет выбранную версию Suno. Генерации и списания отключены.
       </div>
 
       <div class="warn" id="warnTg" style="display:none">

@@ -45,3 +45,24 @@ test('Telegram music WebApp sends the selected Suno version and omits it for Udi
     await browser.close();
   }
 });
+
+test('menu preview keeps the version selector visible and hides the paid songwriter action', async () => {
+  const html = (await readFile(new URL('../webapp_music.html', import.meta.url), 'utf8'))
+    .replace('<body>', '<body data-telegram-menu-preview="1">');
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE });
+  try {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const url = 'https://telegram-webapp.test/music';
+    await page.route('**/*', (route) => route.request().url() === url
+      ? route.fulfill({ contentType: 'text/html; charset=utf-8', body: html })
+      : route.abort());
+    await page.goto(url);
+    await page.getByRole('tab', { name: /Текст/ }).click();
+    assert.equal(await page.locator('#btnOpenSongwriterLyrics').isVisible(), false);
+    assert.equal(await page.locator('#telegramPreviewNote').isVisible(), true);
+    await page.getByLabel('Версия Suno').selectOption('V6_WILD');
+    assert.equal(await page.getByLabel('Версия Suno').inputValue(), 'V6_WILD');
+  } finally {
+    await browser.close();
+  }
+});
