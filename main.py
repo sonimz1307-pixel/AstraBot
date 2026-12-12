@@ -2039,12 +2039,20 @@ def _gpt_image_26_telegram_cost(model: str) -> int:
     is_flare = selected.endswith("flare")
     env_key = "GPT_IMAGE_26_FLARE_TOKENS" if is_flare else "GPT_IMAGE_26_SUNBURST_TOKENS"
     default = "2" if is_flare else "4"
-    return max(1, int(os.getenv(env_key, default)))
+    try:
+        value = int(os.getenv(env_key, default))
+    except (TypeError, ValueError):
+        value = int(default)
+    return max(1, value)
 
 
 def _nano_banana_3_telegram_status() -> dict:
-    enabled = bool(nb3_generation_enabled())
-    return nb3_tariff_response(generation_enabled=enabled)
+    try:
+        enabled = bool(nb3_generation_enabled())
+        return nb3_tariff_response(generation_enabled=enabled)
+    except Exception:
+        logging.exception("Nano Banana 3 Telegram tariff status unavailable")
+        return {"available": False, "generation_enabled": False, "tokens": {}}
 
 
 def _seedream_5_pro_user_cost(user_id: int, resolution: str = "2K") -> int:
@@ -18955,6 +18963,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 await tg_send_message(chat_id, "GPT Image 2.6 в Telegram пока выключена. Генерация не отправлена, токены не списаны.")
                 return {"ok": True}
             model = str(gi26.get("model") or st.get("gpt_image_26_model") or "gpt-image-2.6-flare").strip().lower()
+            model = normalize_gpt_image_26_model(model)
             cost_tokens = _gpt_image_26_telegram_cost(model)
             try:
                 ensure_user_row(user_id)
@@ -18973,11 +18982,16 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             charged = False
             try:
                 if not ledger_ref_exists(reason=charge_reason, ref_id=charge_ref_id):
-                    add_tokens(user_id, -cost_tokens, reason=charge_reason, ref_id=charge_ref_id, meta={
-                        "provider": "gpt_image_26", "model": model, "mode": "image_to_image" if is_i2i else "text_to_image",
-                        "resolution": "1K", "aspect_ratio": str(gi26.get("aspect_ratio") or "auto"),
-                        "cost_tokens": cost_tokens, "surface": "telegram",
-                    })
+                    try:
+                        add_tokens(user_id, -cost_tokens, reason=charge_reason, ref_id=charge_ref_id, meta={
+                            "provider": "gpt_image_26", "model": model, "mode": "image_to_image" if is_i2i else "text_to_image",
+                            "resolution": "1K", "aspect_ratio": str(gi26.get("aspect_ratio") or "auto"),
+                            "cost_tokens": cost_tokens, "surface": "telegram",
+                        })
+                    except Exception:
+                        # The RPC response can be lost after commit. Reconcile by the stable ref before deciding.
+                        if not ledger_ref_exists(reason=charge_reason, ref_id=charge_ref_id):
+                            raise
                 charged = True
                 job = {
                     "job_id": charge_ref_id, "generation_id": charge_ref_id,
