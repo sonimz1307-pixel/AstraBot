@@ -42,11 +42,28 @@ class NanoBanana3ExistingWorkerIntegrationTests(unittest.TestCase):
         call = calls[0]
         self.assertTrue(call.args)
         self.assertIsInstance(call.args[0], ast.Name)
-        self.assertEqual(call.args[0].id, "process_workspace_image_job")
+        self.assertEqual(call.args[0].id, "_process_nb3_queue_job")
         kwargs = {item.arg: item.value for item in call.keywords}
         self.assertIn("settle_failure", kwargs)
         self.assertIsInstance(kwargs["settle_failure"], ast.Name)
-        self.assertEqual(kwargs["settle_failure"].id, "settle_nb3_failure")
+        self.assertEqual(kwargs["settle_failure"].id, "_settle_nb3_queue_failure")
+
+        processor = next(
+            node for node in self.tree.body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "_process_nb3_queue_job"
+        )
+        processor_text = ast.get_source_segment(self.source, processor)
+        self.assertIn("telegram_nano_banana_3_run", processor_text)
+        self.assertIn("process_telegram_nano_banana_3_job", processor_text)
+        self.assertIn("process_workspace_image_job", processor_text)
+
+        settlement = next(
+            node for node in self.tree.body
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "_settle_nb3_queue_failure"
+        )
+        settlement_text = ast.get_source_segment(self.source, settlement)
+        self.assertIn("settle_telegram_nb3_failure", settlement_text)
+        self.assertIn("settle_nb3_failure", settlement_text)
         self.assertIn("enabled", kwargs)
         self.assertIsInstance(kwargs["enabled"], ast.Call)
         self.assertIsInstance(kwargs["enabled"].func, ast.Name)
