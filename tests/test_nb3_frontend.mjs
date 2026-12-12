@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { webcrypto } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 const source = readFileSync(new URL('../web_workspace_frontend/app.js', import.meta.url), 'utf8');
@@ -140,4 +141,76 @@ test('NB3 duplicate checks send only one tariff GET and discard unavailable quot
   assert.equal(ctx.nb3Tariff('4K'),null);
   assert.equal(messages[1][0],'error');
   assert.ok(calls.every(([url,options])=>url.endsWith('/tariffs') && !options.body && !options.method));
+});
+
+
+test('live run transmits UUID and 14 references; retries lost response with same UUID', async()=>{
+  const tariffs={available:true,generation_enabled:true,tokens:{'1K':2,'2K':3,'4K':5,'8K':9}};
+  const {ctx}=harness(false,tariffs);
+  const files=Array.from({length:14},(_,i)=>({file:new Blob([String(i)],{type:'image/png'})}));
+  const image={provider:'nano_banana_3',model:'nano-banana-3',mode:'image_to_image',prompt:'test',
+    resolution:'4K',aspectRatio:'16:9',nb3Background:'auto',nb3Format:'png'};
+  const storage=new Map(),posts=[],messages=[];
+  let lost=true;
+  Object.assign(ctx,{
+    FormData,TextEncoder,crypto:webcrypto,
+    safeStorageGet:(key,fallback)=>storage.get(key)??fallback,
+    safeStorageSet:(key,value)=>{storage.set(key,value);return true;},
+    safeStorageRemove:key=>storage.delete(key),
+    state:{image,me:{workspace_user_id:42},authToken:'synthetic'},
+    requireAuth:()=>true,syncImageSelection:()=>{},getFile:key=>key==='image.sourceImage'?files:null,
+    imageNeedsSourceImage:()=>true,imageNeedsBaseImage:()=>false,saveState:()=>{},render:()=>{},
+    toast:(...args)=>messages.push(args),loadBalance:async()=>{},loadImageHistory:async()=>{},
+    startImagePolling:()=>{},pushRun:()=>{},currentMeta:()=>({provider:'NB3',model:'NB3'}),
+    apiFetch:async(path,options)=>{
+      if(path.endsWith('/tariffs')) return {ok:true,json:async()=>tariffs};
+      assert.equal(path,'/api/workspace/image/run');
+      posts.push(options.body);
+      if(lost) throw Error('lost response');
+      return {ok:true,json:async()=>({ok:true,generation_id:'synthetic-generation',status:'queued'})};
+    },
+  });
+  await ctx.loadNb3LiveTariffs();
+  vm.runInContext(between('async function runImage()', 'async function runMidjourneyAction'),ctx);
+  await Promise.all([ctx.runImage(),ctx.runImage()]);
+  assert.equal(posts.length,1);
+  assert.equal(posts[0].getAll('source_image').length,14);
+  assert.equal(posts[0].get('expected_tokens'),'5');
+  const id=posts[0].get('request_id');
+  assert.match(id,/^[0-9a-f-]{36}$/);
+  assert.equal(storage.size,1);
+  assert.equal(image.isGenerating,false);
+  lost=false;
+  await ctx.runImage();
+  assert.equal(posts.length,2);
+  assert.equal(posts[1].get('request_id'),id);
+  assert.equal(storage.size,0);
+  assert.equal(image.generationId,'synthetic-generation');
+});
+
+test('NB3 pending request survives tariff change and does not store raw prompt or files', async()=>{
+  const tariffs={available:true,generation_enabled:true,tokens:{'1K':2,'2K':3,'4K':5,'8K':9}};
+  const {ctx}=harness(false,tariffs);
+  const storage=new Map();
+  Object.assign(ctx,{FormData,TextEncoder,crypto:webcrypto,
+    safeStorageGet:(key,fallback)=>storage.get(key)??fallback,
+    safeStorageSet:(key,value)=>{storage.set(key,value);return true;},
+    safeStorageRemove:key=>storage.delete(key)});
+  const image={provider:'nano_banana_3',mode:'text_to_image',prompt:'private example',
+    resolution:'1K',aspectRatio:'auto',nb3Background:'auto',nb3Format:'png'};
+  await ctx.loadNb3LiveTariffs();
+  const first=await ctx.prepareNb3LiveForm(image,[],42);
+  tariffs.tokens['1K']=3;
+  await ctx.loadNb3LiveTariffs();
+  const retry=await ctx.prepareNb3LiveForm(image,[],42);
+  assert.equal(first.requestId,retry.requestId);
+  assert.equal(retry.form.get('expected_tokens'),'3');
+  assert.equal(JSON.stringify([...storage]).includes(image.prompt),false);
+  assert.throws(()=>ctx.confirmNb3LiveRequest(retry,{ok:true}),/не подтвердил/);
+  assert.equal(storage.size,1);
+  const other=await ctx.prepareNb3LiveForm(image,[],43);
+  assert.notEqual(other.requestId,retry.requestId);
+  assert.equal(storage.size,2);
+  Object.assign(ctx,{safeStorageSet:()=>false});
+  await assert.rejects(ctx.prepareNb3LiveForm({...image,prompt:'different'},[],42),/безопасно сохранить/);
 });
