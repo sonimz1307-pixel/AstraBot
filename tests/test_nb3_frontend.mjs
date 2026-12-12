@@ -78,10 +78,12 @@ test('reference types and size respect provider constraints',()=>{
   assert.equal(ctx.nb3ReferenceAllowed({type:'image/png',size:5},'transparent'),true);
 });
 test('runImage exits before auth or network even if invoked directly',async()=>{
-  const ctx=vm.createContext({NB3_PREVIEW:true,state:{image:{provider:'nano_banana_3'}},toast:()=>{},requireAuth:()=>{throw Error('must not authenticate');}});
+  const messages=[];
+  const ctx=vm.createContext({NB3_PREVIEW:true,state:{image:{provider:'nano_banana_3'}},toast:(...args)=>messages.push(args),requireAuth:()=>{throw Error('must not authenticate');}});
   vm.runInContext(between('async function runImage()', 'async function runMidjourneyAction'),ctx);
   await ctx.runImage();
-  assert.ok(source.includes("state.image.isGenerating || state.image.provider === 'nano_banana_3' ? 'disabled'"));
+  assert.equal(messages.length,1);
+  assert.match(messages[0][2],/генерации пока отключены/);
 });
 
 function previewForm() {
