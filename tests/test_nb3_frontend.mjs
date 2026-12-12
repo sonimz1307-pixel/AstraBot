@@ -10,9 +10,14 @@ function between(start,end) {
 }
 function harness(preview, data) {
   const calls=[];
-  const ctx=vm.createContext({NB3_PREVIEW:preview, fetch:async(...args)=>{calls.push(args);return {ok:true,json:async()=>data};}});
+  const apiCalls=[];
+  const ctx=vm.createContext({
+    NB3_PREVIEW:preview, nb3LiveAvailable:false,
+    fetch:async(...args)=>{calls.push(args);return {ok:true,json:async()=>data};},
+    apiFetch:async(...args)=>{apiCalls.push(args);return {ok:true,json:async()=>data};},
+  });
   vm.runInContext(between('const NB3_RESOLUTIONS =','let image26Tariffs = null;'),ctx);
-  return {ctx,calls};
+  return {ctx,calls,apiCalls};
 }
 test('preview is restricted to local loopback and explicitly opted in',()=>{
   const code=between('const NB3_PREVIEW =','const PARTNER_REF_KEY');
@@ -20,7 +25,7 @@ test('preview is restricted to local loopback and explicitly opted in',()=>{
     const c=vm.createContext({window:{location:{hostname}},BOOT_QUERY:new URLSearchParams(query)});
     assert.equal(vm.runInContext(code+'NB3_PREVIEW',c),expected);
   }
-  assert.ok(source.includes('hidden: !NB3_PREVIEW'));
+  assert.ok(source.includes('hidden: !(NB3_PREVIEW || nb3LiveAvailable)'));
 });
 test('all supported resolutions and transparent JPEG normalization',()=>{
   const {ctx}=harness(true);
@@ -38,6 +43,24 @@ test('preview quote is same-origin and sends no credentials',async()=>{
   assert.equal(ctx.nb3Tariff('8K'),9);
   assert.equal(calls[0][0],'/api/workspace/image/nano-banana-3/tariffs');
   assert.equal(calls[0][1].credentials,'omit');
+});
+
+test('live NB3 tariffs require explicit server generation opt-in',async()=>{
+  const data={available:true,generation_enabled:true,preview_validation:false,tokens:{'1K':4,'2K':6,'4K':9,'8K':18}};
+  const {ctx,apiCalls}=harness(false,data);
+  assert.equal(await ctx.loadNb3LiveTariffs(),true);
+  assert.equal(ctx.nb3LiveAvailable,true);
+  assert.equal(ctx.nb3Tariff('8K'),18);
+  assert.equal(apiCalls[0][0],'/api/workspace/image/nano-banana-3/tariffs');
+});
+
+test('live NB3 remains hidden when server generation is disabled or response is preview-only',async()=>{
+  const disabled=harness(false,{available:true,generation_enabled:false,tokens:{'1K':4,'2K':6,'4K':9,'8K':18}});
+  assert.equal(await disabled.ctx.loadNb3LiveTariffs(),false);
+  assert.equal(disabled.ctx.nb3LiveAvailable,false);
+  const previewOnly=harness(false,{available:true,generation_enabled:true,preview_validation:true,tokens:{'1K':4,'2K':6,'4K':9,'8K':18}});
+  assert.equal(await previewOnly.ctx.loadNb3LiveTariffs(),false);
+  assert.equal(previewOnly.ctx.nb3LiveAvailable,false);
 });
 test('disabled preview or invalid tariffs never offer a price',async()=>{
   const h=harness(false,{});
