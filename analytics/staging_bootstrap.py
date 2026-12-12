@@ -52,17 +52,24 @@ GRANT CREATE, USAGE ON SCHEMA nabex_analytics TO staging_view_owner,
 GRANT SELECT ON public.bot_users, public.workspace_accounts, public.bot_balance_ledger,
     public.free_usage_events, public.yookassa_payment_intents, public.yookassa_refunds,
     nabex_analytics.provider_generation_evidence,
-    nabex_analytics.provider_generation_status_events TO staging_view_owner;
+    nabex_analytics.provider_generation_status_events,
+    nabex_analytics.provider_generation_usage_evidence TO staging_view_owner;
 GRANT SELECT (id, bank_payment_id, user_id, amount_kopecks, tokens, plan_code, state, applied_at)
     ON public.nabex_tbank_orders TO staging_view_owner;
 GRANT SELECT, INSERT, DELETE ON nabex_analytics.query_access_budget TO staging_budget_owner;
 GRANT SELECT, INSERT ON nabex_analytics.provider_generation_evidence,
-    nabex_analytics.provider_generation_status_events TO staging_evidence_owner;
+    nabex_analytics.provider_generation_status_events,
+    nabex_analytics.provider_generation_usage_evidence TO staging_evidence_owner;
+GRANT USAGE, SELECT ON SEQUENCE nabex_analytics.provider_generation_usage_evidence_usage_evidence_id_seq
+    TO staging_evidence_owner;
 GRANT SELECT, INSERT ON nabex_analytics.financial_import_documents,
     nabex_analytics.financial_import_entries TO staging_import_owner;
 ALTER FUNCTION nabex_analytics.consume_query_budget(bytea,text,date,date) OWNER TO staging_budget_owner;
 ALTER FUNCTION nabex_analytics.persist_provider_generation_evidence(
     text,text,text,text,text,text,timestamptz,text,timestamptz,text
+) OWNER TO staging_evidence_owner;
+ALTER FUNCTION nabex_analytics.persist_provider_generation_usage_evidence(
+    text,text,text,numeric,text,text,timestamptz,text
 ) OWNER TO staging_evidence_owner;
 ALTER FUNCTION nabex_analytics.persist_financial_import_entry(text,text,text,text,jsonb)
     OWNER TO staging_import_owner;
