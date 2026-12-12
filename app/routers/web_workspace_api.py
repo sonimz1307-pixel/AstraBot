@@ -470,6 +470,7 @@ from nano_banana_3_billing import BillingConflict as NB3BillingConflict, Billing
 from nano_banana_3_request import parse_request as parse_nb3_request
 from nano_banana_3_submission import submit_nb3
 from nano_banana_3_queue import enqueue_nb3_job
+from nano_banana_3_feature_flags import generation_enabled as nb3_generation_enabled
 from queue_redis import get_redis as get_nb3_redis
 from billing_db import resolve_billing_user_id as resolve_nb3_billing_user, supabase as nb3_billing_client
 from chat_job_store import create_chat_job_status, get_chat_job_status, set_chat_job_status
@@ -4419,7 +4420,7 @@ def _workspace_image_cost(provider: str, mode: str, preset_slug: str = "", resol
 
 @router.get("/image/nano-banana-3/tariffs")
 def workspace_nb3_tariffs() -> Dict[str, Any]:
-    return nb3_tariff_response()
+    return nb3_tariff_response(generation_enabled=_nb3_generation_enabled())
 
 
 @router.get("/image/gpt-image-26/tariffs")
@@ -8823,9 +8824,9 @@ async def workspace_image_history_delete_item(
 
 
 def _nb3_generation_enabled() -> bool:
-    # Deliberately hard-disabled until deployed billing contract and recovery
-    # are verified. Test code may patch this guard; no environment flag opens it.
-    return False
+    # Both API and worker must be explicitly opted in. The staging kill switch
+    # always wins, and no default environment configuration enables generation.
+    return nb3_generation_enabled()
 
 
 async def _ensure_nb3_generation(job: dict) -> dict:
