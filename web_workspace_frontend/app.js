@@ -2391,6 +2391,7 @@ function imageNeedsBaseImage() {
 const NB3_RESOLUTIONS = ['1K','2K','4K','8K'];
 const NB3_ASPECTS = ['auto','1:1','2:3','3:2','1:4','4:1','3:4','4:3','4:5','5:4','1:8','8:1','9:16','16:9','21:9'];
 let nb3Tariffs = null;
+let nb3ValidationAvailable = false;
 
 function normalizeNb3Settings(image) {
   if (!NB3_RESOLUTIONS.includes(image.resolution)) image.resolution = '1K';
@@ -2413,9 +2414,11 @@ async function loadNb3PreviewTariffs() {
     const data = await res.json();
     if (data.available !== true || data.generation_enabled !== false ||
         !NB3_RESOLUTIONS.every(size => Number.isSafeInteger(data.tokens?.[size]) && data.tokens[size] > 0)) throw new Error('Invalid tariff');
+    nb3ValidationAvailable = data.preview_validation === true;
     nb3Tariffs = data.tokens;
     return true;
   } catch (_) {
+    nb3ValidationAvailable = false;
     nb3Tariffs = null;
     return false;
   }
@@ -2454,16 +2457,40 @@ function buildNb3PreviewForm(image, files, requestId) {
 }
 
 let nb3Checking = false;
-async function checkNb3Preview() {
+async function validateNb3Preview(form) {
+  if (!NB3_PREVIEW || !nb3ValidationAvailable) throw new Error('Тестовый сервер недоступен.');
+  const response = await fetch('/api/workspace/image/nano-banana-3/validate', {
+    method: 'POST', body: form, credentials: 'omit', redirect: 'error',
+    headers: {'X-NB3-Preview': 'validate'},
+  });
+  if (response.status === 409) throw new Error('Тариф изменился. Проверьте стоимость ещё раз.');
+  if (!response.ok) throw new Error('Проверьте настройки и файлы. Нужны статичные изображения до 64 Мп.');
+  const result = await response.json();
+  if (result.validated !== true || result.request_id !== form.get('request_id') ||
+      result.references !== form.getAll('source_image').length ||
+      result.tokens !== Number(form.get('expected_tokens'))) {
+    throw new Error('Сервер не подтвердил параметры запроса.');
+  }
+}
+
+async function checkNb3Preview(serverCheck = false) {
   if (!NB3_PREVIEW || nb3Checking || state.image.provider !== 'nano_banana_3') return;
   nb3Checking = true;
   try {
+    const displayed = nb3Tariff(state.image.resolution);
+    const resolution = state.image.resolution;
     await loadNb3PreviewTariffs();
     if (state.image.provider !== 'nano_banana_3') return;
     const entries = getFile('image.sourceImage') || [];
     const files = (Array.isArray(entries) ? entries : [entries]).map(entry => entry.file);
     const form = buildNb3PreviewForm(state.image, files, crypto.randomUUID());
-    toast('info', 'Форма проверена', `Референсов: ${form.getAll('source_image').length}. Тариф: ${form.get('expected_tokens')} ток. Генерация отключена.`);
+    if (serverCheck) {
+      if (state.image.resolution !== resolution || displayed !== Number(form.get('expected_tokens'))) {
+        throw new Error('Тариф или разрешение изменились. Проверьте стоимость ещё раз.');
+      }
+      await validateNb3Preview(form);
+    }
+    toast('info', serverCheck ? 'Сервер подтвердил параметры' : 'Форма проверена', `Референсов: ${form.getAll('source_image').length}. Тариф: ${form.get('expected_tokens')} ток. Генерация отключена.`);
   } catch (error) {
     toast('error', 'Nano Banana 3', error.message);
   } finally {
@@ -8037,9 +8064,11 @@ function renderVideoModeFields(model) {
     const formats = [['png','PNG'],['webp','WebP']];
     if (state.image.nb3Background !== 'transparent') formats.push(['jpeg','JPEG']);
     addFields(`${fieldSelect('Фон', 'image_nb3Background', state.image.nb3Background, [['auto','Авто'],['opaque','Непрозрачный'],['transparent','Прозрачный']])}${fieldSelect('Формат файла', 'image_nb3Format', state.image.nb3Format, formats)}`);
-    parts.push('<button type="button" class="btn full" data-action="check-nb3">Проверить настройки и тариф</button>');
+    if (!nb3ValidationAvailable) {
+      parts.push('<button type="button" class="btn full" data-action="check-nb3">Проверить настройки и тариф</button>');
+    }
     const cost = nb3Tariff(state.image.resolution);
-    parts.push(`<div class="inspector-card"><div class="help-text">Тестовый интерфейс. Генерации отключены. ${cost === null ? 'Тариф не настроен.' : 'Серверный тариф: ' + cost + ' ток.'}</div></div>`);
+    parts.push(`<div class="inspector-card"><div class="help-text">Тестовый интерфейс. Генерации отключены. ${cost === null ? 'Тариф не настроен.' : 'Тариф предпросмотра: ' + cost + ' ток.'}</div></div>`);
     return parts.join('');
   }
 
@@ -8204,7 +8233,9 @@ function renderImageInspector() {
     </div>
     ${renderImageModeFields()}
     <div class="inspector-card studio-run-card">
-      <button class="btn primary full ${state.image.isGenerating ? 'loading' : ''}" data-action="run-image" ${state.image.isGenerating || state.image.provider === 'nano_banana_3' ? 'disabled' : ''}>${escapeHtml(imageRunButtonLabel())}</button>
+      ${state.image.provider === 'nano_banana_3' && NB3_PREVIEW && nb3ValidationAvailable
+        ? '<button type="button" class="btn primary full" data-action="validate-nb3">Тестовый запуск без списания</button>'
+        : `<button class="btn primary full ${state.image.isGenerating ? 'loading' : ''}" data-action="run-image" ${state.image.isGenerating || state.image.provider === 'nano_banana_3' ? 'disabled' : ''}>${escapeHtml(imageRunButtonLabel())}</button>`}
       <div class="help-text" style="margin-top:10px;">${escapeHtml(state.image.statusText || 'Стоимость и режим генерации зависят от выбранного семейства.')}</div>
     </div>
     ${renderMobileSettingsSaveCard()}
@@ -11802,6 +11833,7 @@ function handleAction(action, dataset = {}) {
       clearImageRunState({ keepPrompt: true, keepFiles: true });
       render();
       break;
+    case 'validate-nb3': checkNb3Preview(true); break;
     case 'check-nb3': checkNb3Preview(); break;
     case 'run-image':
       runImage();
