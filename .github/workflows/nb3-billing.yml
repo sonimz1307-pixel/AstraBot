@@ -20,6 +20,8 @@ on:
       - 'tests/test_nano_banana_3_usage.py'
       - 'nano_banana_3_billing.py'
       - 'nano_banana_3_submission.py'
+      - 'nano_banana_3_feature_flags.py'
+      - 'tests/test_nano_banana_3_feature_flags.py'
       - 'tests/test_nano_banana_3_billing.py'
       - 'tests/test_nano_banana_3_submission.py'
       - '.github/workflows/nb3-billing.yml'
