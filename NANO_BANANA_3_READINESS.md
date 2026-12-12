@@ -1,0 +1,44 @@
+# Nano Banana 3 integration status
+
+Last reviewed: 2026-12-12
+
+## Branch and checks
+
+- Working branch: `feature/nabex-nano-banana-3`
+- No changes to `main`, production, Supabase, or Render resources.
+- Latest verified CI before this note: 75 Nano Banana 3 Python tests, 28 GPT Image 2.6 Python tests, and 14 frontend Node tests all passed.
+- CI: https://github.com/sonimz1307-pixel/AstraBot/actions/runs/48989470239
+
+## Implemented
+
+- KIE adapter for `nano-banana-3` text-to-image and image-to-image.
+- Up to 14 reference images, 1K/2K/4K/8K, all 14 documented aspect ratios plus `auto`, transparent/opaque/automatic background, PNG/JPEG/WebP output.
+- Existing AstraBot-SiteImage Worker and isolated Redis reliable queue.
+- Task ID persistence and recovery; no duplicate KIE createTask after an ambiguous submission.
+- Server-side tariff quote and request fingerprinting.
+- Read-only capture of KIE `creditsConsumed` into durable Redis evidence at `astrabot:nb3:provider_usage:<generation_id>`.
+- Append-only analytics ingestion adapter using existing staging SQL functions from migrations 005, 006 and 014. It stores provider-native `kie_credit` usage; it deliberately does not convert credits to RUB without verified account top-up cost/FX evidence.
+- Backend route, UI and preview are present, but the public generation path is hard-disabled.
+
+## Hard safety gates
+
+1. `_nb3_generation_enabled()` returns false.
+2. `CHARGE_RPC_CONTRACT_VERIFIED` is false. The codebase documents `nabex_wan3_charge_once` as a Wan 3.0 charge RPC; its deployed SQL source is not present in this repository branch, so acceptance of `reason='nano_banana_3'` is not verified. `submit_nb3` fails before Redis, generation persistence, billing, or queue side effects until this contract is independently confirmed.
+3. No real KIE request, customer debit, refund, or paid generation has been run.
+4. The analytics adapter is prepared but not scheduled or live-wired.
+
+## Analytics staging boundary
+
+- Render service `nabex-analytics-mcp-staging-niin` is deployed on `feature/nabex-analytics` at commit `39d849a52620ced08939a3b6e3b7ae0ae0615c05`.
+- The current `feature/nabex-analytics` branch contains provider usage migration 014 and the KIE usage aggregate, but those commits are later than the deployed service revision.
+- Render PostgreSQL `nabex-analytics-mcp-staging-db` has an empty external IP allowlist. A read-only query attempt was blocked by Render networking; the allowlist was not changed.
+- Therefore migration 014 application to the staging database is unconfirmed. No deployment, database migration, or allowlist change was attempted.
+- Do not claim Nano Banana 3 usage is visible in the admin analytics dashboard until the existing staging collector is wired, migration 014 is verified in staging, and a synthetic evidence round-trip passes.
+
+## Known follow-up work
+
+- Verify the deployed atomic billing RPC contract without changing Supabase. Until then, keep all generation and charge gates closed.
+- Connect the Redis usage record to the existing isolated analytics collector; use separate read-only billing-ledger and append-only analytics-ingestion connections.
+- Verify migration 014 and the provider-usage aggregate in the existing synthetic staging database without widening network access.
+- Add optional KIE video-reference and mask-edit inputs, then separately consider the Layer Decomposition, Upscale, and Segment task models.
+- Only after these checks, request separate approval for a staging deployment. Production remains out of scope.
