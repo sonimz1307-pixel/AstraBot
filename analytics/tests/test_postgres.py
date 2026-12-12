@@ -326,6 +326,38 @@ class PostgresTests(unittest.TestCase):
                 self.assertTrue(repeated.json()["result"].get("isError", False))
                 self.assertEqual(connect.call_count, 3)
 
+    def test_provider_usage_metric_exposes_kie_list_rate_estimate(self):
+        with self.connect() as c:
+            c.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (id, created_at, delta_tokens, reason, meta, ref_id, telegram_user_id)
+                VALUES
+                    (99001, '2026-12-12 10:00Z', -5, 'nano_banana_3',
+                     '{"provider":"kie","model":"nano-banana-3","origin":"workspace_image",
+                       "resolution":"2K","request_fingerprint":"nb3-ci-fingerprint"}',
+                     'nb3-ci-charge', 1)
+            """)
+            c.execute("""
+                SELECT nabex_analytics.persist_provider_generation_evidence(
+                    'kie', 'nano-banana-3', 'nb3-ci-task', 'nb3-ci-generation',
+                    'nb3-ci-charge', 'nano_banana_3',
+                    '2026-12-12 10:00Z', 'success', '2026-12-12 10:01Z',
+                    'kie_jobs_recordInfo'
+                )
+            """)
+            c.execute("""
+                SELECT nabex_analytics.persist_provider_generation_usage_evidence(
+                    'kie', 'nano-banana-3', 'nb3-ci-task', 6,
+                    'kie_credit', '2K', '2026-12-12 10:01Z',
+                    'kie_jobs_recordInfo'
+                )
+            """)
+        rows = query("provider_usage", "2026-12-12", "2026-12-13", connect=self.reader)
+        row = next(item for item in rows if item["model"] == "nano-banana-3")
+        self.assertEqual(row["total_usage"], Decimal("6"))
+        self.assertEqual(row["estimated_cost_usd_list_rate"], Decimal("0.03"))
+        self.assertEqual(row["usage_unit"], "kie_credit")
+
     def reader(self):
         c = self.connect()
         c.execute("SET ROLE analytics_test_reader")
