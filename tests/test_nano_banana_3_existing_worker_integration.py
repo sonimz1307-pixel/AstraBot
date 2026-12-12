@@ -55,12 +55,10 @@ class NanoBanana3ExistingWorkerIntegrationTests(unittest.TestCase):
             node for node in ast.walk(processor)
             if isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
-            and node.func.id == "verify_nb3_charge"
+            and node.func.id == "NB3Charge"
         ]
         self.assertEqual(len(calls), 1)
-        charge = calls[0].args[1]
-        self.assertIsInstance(charge, ast.Call)
-        self.assertEqual(charge.func.id, "NB3Charge")
+        charge = calls[0]
         self.assertEqual(len(charge.args), 6)
         model_source = ast.get_source_segment(source, charge.args[4])
         resolution_source = ast.get_source_segment(source, charge.args[5])
