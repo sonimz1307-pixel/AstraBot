@@ -42,10 +42,13 @@ class PricingTests(unittest.TestCase):
             with self.assertRaises(NanoBanana3QuoteMismatch):
                 verify_quote("4K", expected, self.env)
 
-    def test_generation_remains_disabled(self):
+    def test_generation_remains_disabled_by_default_and_can_be_advertised_only_explicitly(self):
         response = tariff_response(self.env)
         self.assertTrue(response["available"])
         self.assertFalse(response["generation_enabled"])
+        enabled = tariff_response(self.env, generation_enabled=True)
+        self.assertTrue(enabled["available"])
+        self.assertTrue(enabled["generation_enabled"])
 
     def test_readonly_endpoint_and_no_paid_route(self):
         path = pathlib.Path(__file__).resolve().parents[1] / "app/routers/web_workspace_api.py"
