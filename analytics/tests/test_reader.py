@@ -58,7 +58,7 @@ class ReadOnlyReaderTests(unittest.TestCase):
         calls = [call.args[0] for call in self.cursor.execute.call_args_list]
         self.assertEqual(calls[0], "SET TRANSACTION READ ONLY")
         self.assertEqual(calls[1], "SET LOCAL statement_timeout = '5s'")
-        self.assertIn("SELECT * FROM nabex_analytics.daily_provider_usage", calls[2])
+        self.assertIn("SELECT * FROM nabex_analytics.daily_provider_usage_cost_estimate", calls[2])
         self.assertEqual(
             self.cursor.execute.call_args_list[2].args[1],
             (date(2026, 1, 1), date(2026, 1, 3)),

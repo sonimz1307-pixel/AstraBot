@@ -68,5 +68,22 @@ class ProviderGenerationUsageMigrationTests(unittest.TestCase):
         self.assertNotIn("video_url", sql.lower())
 
 
+
+
+class ProviderUsageCostEstimateMigrationTests(unittest.TestCase):
+    def test_list_rate_is_explicit_usd_estimate_not_booked_cost(self):
+        sql = (ROOT / "sql" / "016_provider_usage_list_rate_estimate.sql").read_text(encoding="utf-8")
+        self.assertIn("daily_provider_usage_cost_estimate", sql)
+        self.assertIn("usage.provider = 'kie'", sql)
+        self.assertIn("usage.usage_unit = 'kie_credit'", sql)
+        self.assertIn("usage.total_usage * 0.005", sql)
+        self.assertIn("estimated_cost_usd_list_rate", sql)
+        self.assertIn("not a provider invoice", sql.lower())
+        self.assertIn("top-up bonuses", sql.lower())
+        self.assertIn("GRANT SELECT ON nabex_analytics.daily_provider_usage_cost_estimate TO nabex_analytics_mcp", sql)
+        self.assertNotIn("UPDATE ", sql.upper())
+        self.assertNotIn("DELETE ", sql.upper())
+
+
 if __name__ == "__main__":
     unittest.main()
