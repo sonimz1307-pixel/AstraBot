@@ -60,3 +60,56 @@ test('runImage exits before auth or network even if invoked directly',async()=>{
   await ctx.runImage();
   assert.ok(source.includes("state.image.isGenerating || state.image.provider === 'nano_banana_3' ? 'disabled'"));
 });
+
+function previewForm() {
+  const tariffs = {available:true, generation_enabled:false, tokens:{'1K':2,'2K':3,'4K':5,'8K':9}};
+  const {ctx,calls} = harness(true, tariffs);
+  const image = {
+    provider:'nano_banana_3', mode:'image_to_image', prompt:' test ',
+    resolution:'4K', aspectRatio:'16:9', nb3Background:'auto', nb3Format:'webp',
+  };
+  Object.assign(ctx, {FormData, state:{image}, crypto:{randomUUID:()=> 'test-id'}});
+  return {ctx,calls,image,tariffs};
+}
+
+test('NB3 serializes 14 files and all server fields and excludes stale references in text mode', async()=>{
+  const {ctx,image} = previewForm();
+  await ctx.loadNb3PreviewTariffs();
+  const files = Array.from({length:14},()=>new Blob(['x'],{type:'image/png'}));
+  const form = ctx.buildNb3PreviewForm(image,files,'request');
+  assert.equal(form.getAll('source_image').length,14);
+  form.delete('source_image');
+  assert.deepEqual(Object.fromEntries(form), {
+    provider:'nano_banana_3',model:'nano-banana-3',request_id:'request',prompt:'test',
+    mode:'image_to_image',resolution:'4K',aspect_ratio:'16:9',background:'auto',
+    output_format:'webp',expected_tokens:'5',
+  });
+  assert.throws(()=>ctx.buildNb3PreviewForm(image,[...files,files[0]],'request'));
+  assert.throws(()=>ctx.buildNb3PreviewForm(image,[],'request'));
+  image.mode='text_to_image';
+  assert.equal(ctx.buildNb3PreviewForm(image,files,'request').has('source_image'),false);
+});
+
+test('NB3 rejects combined size and incompatible references after a background change',async()=>{
+  const {ctx,image} = previewForm();
+  await ctx.loadNb3PreviewTariffs();
+  const file = {type:'image/webp',size:40*1024*1024};
+  assert.throws(()=>ctx.buildNb3PreviewForm(image,[file,file,file],'request'),/100 МБ/);
+  image.nb3Background='transparent';
+  assert.throws(()=>ctx.buildNb3PreviewForm(image,[file],'request'),/WebP/);
+});
+
+test('NB3 duplicate checks send only one tariff GET and discard unavailable quotes',async()=>{
+  const {ctx,calls,image,tariffs} = previewForm();
+  image.mode='text_to_image';
+  const messages=[];
+  Object.assign(ctx,{toast:(...args)=>messages.push(args),render:()=>{},getFile:()=>[]});
+  await Promise.all([ctx.checkNb3Preview(),ctx.checkNb3Preview()]);
+  assert.equal(calls.length,1);
+  assert.match(messages[0][2],/5 ток/);
+  tariffs.available=false;
+  await ctx.checkNb3Preview();
+  assert.equal(ctx.nb3Tariff('4K'),null);
+  assert.equal(messages[1][0],'error');
+  assert.ok(calls.every(([url,options])=>url.endsWith('/tariffs') && !options.body && !options.method));
+});
