@@ -8069,22 +8069,7 @@ function renderVideoModeFields(model) {
   };
   const addFields = (html) => parts.push(`<div class="inspector-card"><div class="field-grid two">${html}</div></div>`);
   const addPrompt = () => {};
-  if (state.image.provider === 'nano_banana_3') {
-    normalizeNb3Settings(state.image);
-    const editing = state.image.mode === 'image_to_image';
-    if (editing) addUpload('Reference images', 'image_sourceImage', 'До 14 PNG/JPEG/WebP, до 50 МБ на файл и 100 МБ всего. Для прозрачного или непрозрачного фона — только PNG/JPEG.', true, 'image/png,image/jpeg,image/webp');
-    const aspects = NB3_ASPECTS.map(value => [value, value === 'auto' ? 'Авто' : value]);
-    addFields(`${fieldSelect('Разрешение', 'image_resolution', state.image.resolution, NB3_RESOLUTIONS.map(value => [value,value]))}${fieldSelect('Пропорции', 'image_aspectRatio', state.image.aspectRatio, aspects)}`);
-    const formats = [['png','PNG'],['webp','WebP']];
-    if (state.image.nb3Background !== 'transparent') formats.push(['jpeg','JPEG']);
-    addFields(`${fieldSelect('Фон', 'image_nb3Background', state.image.nb3Background, [['auto','Авто'],['opaque','Непрозрачный'],['transparent','Прозрачный']])}${fieldSelect('Формат файла', 'image_nb3Format', state.image.nb3Format, formats)}`);
-    if (!nb3ValidationAvailable) {
-      parts.push('<button type="button" class="btn full" data-action="check-nb3">Проверить настройки и тариф</button>');
-    }
-    const cost = nb3Tariff(state.image.resolution);
-    parts.push(`<div class="inspector-card"><div class="help-text">Тестовый интерфейс. Генерации отключены. ${cost === null ? 'Тариф не настроен.' : 'Тариф предпросмотра: ' + cost + ' ток.'}</div></div>`);
-    return parts.join('');
-  }
+
 
   if (state.video.model === 'motion-control') {
     addUpload('Avatar photo', 'video_avatarImage', 'Фото персонажа, который должен повторять движение.');
@@ -8263,6 +8248,23 @@ function renderImageModeFields() {
   };
   const addFields = (html) => parts.push(`<div class="inspector-card"><div class="field-grid two">${html}</div></div>`);
   const addPrompt = () => {};
+
+  if (state.image.provider === 'nano_banana_3') {
+    normalizeNb3Settings(state.image);
+    const editing = state.image.mode === 'image_to_image';
+    if (editing) addUpload('Reference images', 'image_sourceImage', 'До 14 PNG/JPEG/WebP, до 50 МБ на файл и 100 МБ всего. Для прозрачного или непрозрачного фона — только PNG/JPEG.', true, 'image/png,image/jpeg,image/webp');
+    const aspects = NB3_ASPECTS.map(value => [value, value === 'auto' ? 'Авто' : value]);
+    addFields(`${fieldSelect('Разрешение', 'image_resolution', state.image.resolution, NB3_RESOLUTIONS.map(value => [value,value]))}${fieldSelect('Пропорции', 'image_aspectRatio', state.image.aspectRatio, aspects)}`);
+    const formats = [['png','PNG'],['webp','WebP']];
+    if (state.image.nb3Background !== 'transparent') formats.push(['jpeg','JPEG']);
+    addFields(`${fieldSelect('Фон', 'image_nb3Background', state.image.nb3Background, [['auto','Авто'],['opaque','Непрозрачный'],['transparent','Прозрачный']])}${fieldSelect('Формат файла', 'image_nb3Format', state.image.nb3Format, formats)}`);
+    if (!nb3ValidationAvailable) {
+      parts.push('<button type="button" class="btn full" data-action="check-nb3">Проверить настройки и тариф</button>');
+    }
+    const cost = nb3Tariff(state.image.resolution);
+    parts.push(`<div class="inspector-card"><div class="help-text">Тестовый интерфейс. Генерации отключены. ${cost === null ? 'Тариф не настроен.' : 'Тариф предпросмотра: ' + cost + ' ток.'}</div></div>`);
+    return parts.join('');
+  }
 
   if (imageNeedsBaseImage()) addUpload('Base image', 'image_baseImage', 'Главное фото или база, от которой нужно отталкиваться.');
   if (imageNeedsSourceImage() || (state.image.provider === 'posters' && state.image.mode === 'poster')) {
@@ -12513,6 +12515,16 @@ async function restorePendingVoiceRun() {
 async function init() {
   normalizeMobileStartupView();
   initMobileSplash();
+  if (NB3_PREVIEW) {
+    await loadNb3PreviewTariffs();
+    state.view = 'workspace';
+    state.studio = 'image';
+    Object.assign(state.image, {
+      provider: 'nano_banana_3', model: 'nano-banana-3', mode: 'text_to_image', panel: 'params',
+    });
+    render();
+    return;
+  }
   if (BOOT_QUERY.get('auth') === 'login' && !state.authToken) {
     state.view = 'workspace';
     state.authUi.modalOpen = true;
@@ -12522,7 +12534,6 @@ async function init() {
   await loadBootstrap();
   await checkApi();
   await loadImage26Tariffs();
-  if (NB3_PREVIEW) await loadNb3PreviewTariffs();
   if (state.authToken) {
     await loadMe();
     if (state.authToken && state.me) {
