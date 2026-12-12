@@ -6956,8 +6956,8 @@ function renderMusicInspector() {
   ensureMusicCompatibility({ preserveLyricsTab: true });
   const isSuno = state.music.ai === 'suno';
   const runConfig = musicInspectorRunConfig();
-  const price = state.bootstrap.musicTariffs[state.music.ai];
-  const priceText = runConfig.action === 'run-music' && Number.isSafeInteger(price) && price >= 0
+  const price = readMusicTariff(state.music.ai);
+  const priceText = runConfig.action === 'run-music' && price !== null
     ? (isEnglishInterface() ? `Per run: ${price} tokens` : `За запуск: ${price} ток.`)
     : '';
   const vocalLabel = state.music.instrumental
@@ -11293,6 +11293,11 @@ async function deleteMusicHistoryItem(generationId) {
   }
 }
 
+function readMusicTariff(ai) {
+  const price = state.bootstrap.musicTariffs[ai];
+  return Number.isSafeInteger(price) && price >= 0 ? price : null;
+}
+
 async function runMusic() {
   ensureMusicCompatibility({ preserveLyricsTab: true });
   const ideaText = String(state.music.ideaText || '').trim();
@@ -11315,6 +11320,18 @@ async function runMusic() {
     return;
   }
 
+  const ai = state.music.ai;
+  const price = readMusicTariff(ai);
+  if (price === null) {
+    await loadBootstrap();
+    render();
+    const refreshedPrice = readMusicTariff(ai);
+    toast('info', 'Music', isEnglishInterface()
+      ? (refreshedPrice === null ? 'The tariff is unavailable. Try again later.' : 'Review the tariff and start again.')
+      : (refreshedPrice === null ? 'Тариф недоступен. Попробуй позже.' : 'Проверь тариф и нажми запуск ещё раз.'));
+    return;
+  }
+
   state.music.isGenerating = true;
   state.music.status = 'processing';
   state.music.statusText = state.music.ai === 'suno'
@@ -11329,7 +11346,7 @@ async function runMusic() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        ai: state.music.ai,
+        ai,
         backend: state.music.backend,
         mode,
         model: state.music.model,
@@ -11348,6 +11365,7 @@ async function runMusic() {
         instrumental: !!state.music.instrumental,
         idea_text: ideaText,
         lyrics_text: lyricsText,
+        expected_tokens: price,
       }),
     });
     const data = await res.json();
@@ -11367,6 +11385,18 @@ async function runMusic() {
     loadBalance({ silent: true, renderNow: true }).catch(() => {});
   } catch (e) {
     state.music.isGenerating = false;
+    if (e.status === 409) {
+      state.music.status = 'idle';
+      state.music.statusText = isEnglishInterface()
+        ? 'The tariff changed. Review the price and start again.'
+        : 'Тариф изменился. Проверь цену и нажми запуск ещё раз.';
+      delete state.bootstrap.musicTariffs[ai];
+      await loadBootstrap();
+      saveState();
+      render();
+      toast('info', 'Music', state.music.statusText);
+      return;
+    }
     state.music.status = 'failed';
     state.music.statusText = 'Не удалось запустить генерацию.';
     state.music.errorText = String(e.message || e);

@@ -4582,6 +4582,16 @@ async def _enqueue_music_job(*, chat_id: int, user_id: int, settings: dict, char
 async def _submit_telegram_music(*, chat_id: int, user_id: int, settings: dict) -> bool:
     ai_choice = _normalize_music_ai_choice(settings)
     cost = music_cost_tokens(ai_choice)
+    if "expected_tokens" in settings:
+        expected = settings["expected_tokens"]
+        if type(expected) is not int or expected != cost:
+            await tg_send_message(
+                chat_id,
+                f"Тариф изменился. Сейчас {cost} ток. за запуск. "
+                "Открой «Музыка будущего», проверь цену и отправь настройки снова.",
+                reply_markup=_main_menu_for(user_id),
+            )
+            return False
     reason = f"{ai_choice}_music"
     sb_clear_user_state(user_id)
     if cost:
@@ -12362,6 +12372,8 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 "ai": (ai_raw or "suno"),
                 "provider": provider_choice,
             }
+            if "expected_tokens" in payload:
+                st["music_settings"]["expected_tokens"] = payload["expected_tokens"]
             st["ts"] = _now()
             _set_mode(chat_id, user_id, "suno_music")
 

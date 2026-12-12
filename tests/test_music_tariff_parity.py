@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 import httpx
+from fastapi import HTTPException
 
 import main as bot
 from app.routers import web_workspace_api as site
@@ -46,11 +47,12 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
         }})
         self.assertEqual(response.status_code, 200, response.text)
 
-    async def open_music(self, ai, idea):
+    async def open_music(self, ai, idea, **settings):
         await self.send(1, web_app_data={"data": json.dumps({
             "type": "music_settings", "ai": ai, "mode": "idea",
             "provider": "sunoapi" if ai == "suno" else "piapi",
             "gpt_description_prompt": idea,
+            **settings,
         })})
 
     async def test_configured_suno_price_reaches_both_interfaces_and_both_charges(self):
@@ -58,12 +60,13 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bootstrap["music_tariffs"], {"suno": 7, "udio": 0})
         miniapp = await self.client.get("/webapp/music")
         self.assertIn("Suno • 7 ток.", miniapp.text)
+        self.assertIn('data-expected-tokens="7"', miniapp.text)
 
         website_result = await site.workspace_music_run(
-            site.MusicGenerateIn(ai="suno", idea_text="Fixture"),
+            site.MusicGenerateIn(ai="suno", idea_text="Fixture", expected_tokens=7),
             user={"telegram_user_id": 123},
         )
-        await self.open_music("suno", "Fixture")
+        await self.open_music("suno", "Fixture", expected_tokens=7)
 
         self.assertEqual(website_result["cost_tokens"], 7)
         self.assertEqual(self.site_queue.await_args.args[0]["charge_tokens"], 7)
@@ -107,3 +110,30 @@ class MusicTariffParityTests(unittest.IsolatedAsyncioTestCase):
             await self.open_music("suno", "Fixture")
         self.bot_queue.assert_awaited_once()
         self.bot_charge.assert_not_called()
+
+    async def test_site_rejects_stale_tariff_before_billing_or_queue(self):
+        with patch.object(site, "ensure_user_row") as ensure:
+            with self.assertRaises(HTTPException) as changed:
+                await site.workspace_music_run(
+                    site.MusicGenerateIn(ai="suno", idea_text="Fixture", expected_tokens=2),
+                    user={"telegram_user_id": 123},
+                )
+        self.assertEqual(changed.exception.status_code, 409)
+        ensure.assert_not_called()
+        self.site_charge.assert_not_called()
+        self.site_queue.assert_not_awaited()
+
+    async def test_bot_rejects_stale_tariff_with_embedded_prompt(self):
+        await self.open_music("suno", "Fixture", expected_tokens=2)
+        self.assertIn("Тариф изменился", self.telegram_message.await_args.args[1])
+        self.assertIn("7 ток.", self.telegram_message.await_args.args[1])
+        self.bot_charge.assert_not_called()
+        self.bot_queue.assert_not_awaited()
+
+    async def test_bot_checks_zero_quote_when_the_prompt_arrives_later(self):
+        await self.open_music("udio", "", expected_tokens=0)
+        with patch.dict(os.environ, {"WORKSPACE_UDIO_COST_TOKENS": "3"}):
+            await self.send(2, text="A fixture idea")
+        self.assertIn("Тариф изменился", self.telegram_message.await_args.args[1])
+        self.bot_charge.assert_not_called()
+        self.bot_queue.assert_not_awaited()

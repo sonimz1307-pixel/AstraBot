@@ -11,5 +11,7 @@ def music_cost_tokens(ai: str) -> int:
 
 def render_music_tariffs(html: str) -> str:
     for ai in ("suno", "udio"):
-        html = html.replace(f"<!--{ai}-tariff-->", f" • {music_cost_tokens(ai)} ток.", 1)
+        cost = music_cost_tokens(ai)
+        html = html.replace(f"<!--{ai}-tariff-->", f" • {cost} ток.", 1)
+        html = html.replace(f"<!--{ai}-expected-tokens-->", str(cost), 1)
     return html

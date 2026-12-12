@@ -4,7 +4,9 @@ import { test } from 'node:test';
 import { chromium } from 'playwright';
 
 test('Telegram music WebApp sends the selected Suno version and omits it for Udio', async () => {
-  const html = await readFile(new URL('../webapp_music.html', import.meta.url), 'utf8');
+  const html = (await readFile(new URL('../webapp_music.html', import.meta.url), 'utf8'))
+    .replace('<!--suno-expected-tokens-->', '7')
+    .replace('<!--udio-expected-tokens-->', '0');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_EXECUTABLE });
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -33,6 +35,7 @@ test('Telegram music WebApp sends the selected Suno version and omits it for Udi
       const payload = await page.evaluate(() => window.musicPayload);
       assert.equal(payload.suno_model, version);
       assert.equal(payload.provider, 'sunoapi');
+      assert.equal(payload.expected_tokens, 7);
     }
 
     await page.getByRole('tab', { name: 'Udio' }).click();
@@ -40,6 +43,7 @@ test('Telegram music WebApp sends the selected Suno version and omits it for Udi
     await save.click();
     const udio = await page.evaluate(() => window.musicPayload);
     assert.equal(udio.provider, 'piapi');
+    assert.equal(udio.expected_tokens, 0);
     assert.equal(Object.hasOwn(udio, 'suno_model'), false);
   } finally {
     await browser.close();

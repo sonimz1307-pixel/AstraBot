@@ -25,7 +25,7 @@ import httpx
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, UploadFile, File, Form
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from ai_chat import openai_chat_answer
 from kie_gpt_chat import KIE_GPT_MODEL, KIE_GPT_TITLE, KieGptChatError, kie_gpt_chat_answer, kie_gpt_image_url
@@ -3838,6 +3838,7 @@ class MusicGenerateIn(BaseModel):
     instrumental: bool = False
     idea_text: Optional[str] = Field(default="", max_length=8000)
     lyrics_text: Optional[str] = Field(default="", max_length=12000)
+    expected_tokens: Optional[StrictInt] = Field(default=None, ge=0)
 
 
 class MusicLyricsGenerateIn(BaseModel):
@@ -9919,12 +9920,14 @@ async def workspace_music_run(payload: MusicGenerateIn, user: Dict[str, Any] = D
     if not prompt_text:
         raise HTTPException(status_code=400, detail="Music prompt is empty")
 
+    cost = music_cost_tokens(ai)
+    if payload.expected_tokens is not None and payload.expected_tokens != cost:
+        raise HTTPException(status_code=409, detail="Music tariff changed")
     ensure_user_row(uid)
     try:
         balance = int(get_balance(uid) or 0)
     except Exception:
         balance = 0
-    cost = music_cost_tokens(ai)
     if cost > 0 and balance < cost:
         raise HTTPException(status_code=402, detail=f"Недостаточно токенов. Нужно: {cost} ток.")
 
