@@ -13836,7 +13836,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         gate_note = "" if _gpt_image_26_telegram_enabled() else "\n\n⚠️ Запуск в Telegram пока выключен. Токены не списываются."
         await tg_send_message(
             chat_id,
-            "✨ GPT Image 2.6 Flare — быстрый вариант.\n• Текст→Картинка\n• Картинка→Картинка" + gate_note,
+            f"✨ GPT Image 2.6 Flare — быстрый вариант.\nСтоимость NABEX: {_gpt_image_26_telegram_cost('gpt-image-2.6-flare')} токена.\n• Текст→Картинка\n• Картинка→Картинка" + gate_note,
             reply_markup=_photo_gpt_image_2_kie_menu_keyboard(),
         )
         await tg_send_message(chat_id, "Настройки GPT Image 2.6: выбери пропорции, качество, фон и формат.", reply_markup=_gpt_image_26_settings_inline_kb(st["gpt_image_26_settings"], "t2i"))
@@ -13851,7 +13851,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         gate_note = "" if _gpt_image_26_telegram_enabled() else "\n\n⚠️ Запуск в Telegram пока выключен. Токены не списываются."
         await tg_send_message(
             chat_id,
-            "✨ GPT Image 2.6 Sunburst — премиальный вариант.\n• Текст→Картинка\n• Картинка→Картинка" + gate_note,
+            f"✨ GPT Image 2.6 Sunburst — премиальный вариант.\nСтоимость NABEX: {_gpt_image_26_telegram_cost('gpt-image-2.6-sunburst')} токена.\n• Текст→Картинка\n• Картинка→Картинка" + gate_note,
             reply_markup=_photo_gpt_image_2_kie_menu_keyboard(),
         )
         await tg_send_message(chat_id, "Настройки GPT Image 2.6: выбери пропорции, качество, фон и формат.", reply_markup=_gpt_image_26_settings_inline_kb(st["gpt_image_26_settings"], "t2i"))
