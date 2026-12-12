@@ -48,3 +48,12 @@ Last reviewed: 2026-12-12
 - Verify migrations 014 and 016, the provider-usage aggregate, and the dated USD list-rate estimate in the existing synthetic staging database without widening network access. The current Render Postgres external IP allowlist blocks the available read-only query path; do not alter it as a workaround.
 - Add optional KIE video-reference and mask-edit inputs, then separately consider the Layer Decomposition, Upscale, and Segment task models.
 - Only after these checks, request separate approval for a staging deployment. Production remains out of scope.
+
+
+## Live Supabase inspection status (2026-12-12)
+
+- The connected Supabase project is visible to the connector, but its reported status is `INACTIVE` (region `eu-west-3`). No database branches are listed.
+- No SQL was executed, no project restore was attempted, and no schema/data/privilege changes were made.
+- The historical saved export contains the generic refund RPC definition, but it does not establish the current deployed definition or the charge RPC contract.
+- A read-only audit script is prepared at `docs/NANO_BANANA_3_BILLING_READONLY_AUDIT.sql`. It retrieves the deployed definitions, checks EXECUTE privileges for standard Supabase roles, and inspects ledger table columns only. It contains SELECT statements only and is documentation, not a migration.
+- Next prerequisite: confirm whether this inactive Supabase project is still the database used by the live billing service. If it is, the project must be restored by an explicitly approved action before the read-only audit can run. If billing has moved to another PostgreSQL host, inspect that actual database instead.
