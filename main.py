@@ -10808,6 +10808,8 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             settings.setdefault("output_format", "png")
             mode_name = str(st.get("mode") or "")
             mode_key = "i2i" if mode_name == "gpt_image_26_i2i" else "t2i"
+            if mode_key != "i2i" and settings.get("aspect_ratio") == "match_input_image":
+                settings["aspect_ratio"] = "16:9"
             if action == "aspect":
                 if value not in GPT_IMAGE_26_ALLOWED_RATIOS and not (mode_key == "i2i" and value == "match_input_image"):
                     return {"ok": True}
@@ -10856,6 +10858,8 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             settings.setdefault("output_format", "png")
             mode_name = str(st.get("mode") or "")
             mode_key = "i2i" if mode_name == "nano_banana_3_i2i" else "t2i"
+            if mode_key != "i2i" and settings.get("aspect_ratio") == "match_input_image":
+                settings["aspect_ratio"] = "auto"
             if action == "res":
                 value = value.upper()
                 if value not in NB3_KIE_CREDITS:
