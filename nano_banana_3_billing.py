@@ -113,3 +113,11 @@ def charge_once(db, charge: Charge) -> str:
     if _rows(db, charge, REFUND_REASON):
         raise BillingConflict("This request was already refunded")
     return charge.ref_id
+
+
+def verify_existing_charge(db, charge: Charge) -> None:
+    """Read-only worker gate: never submit a refunded or unverified debit."""
+    if db is None or not _verified_debit(db, charge):
+        raise BillingUnconfirmed("Debit not confirmed")
+    if _rows(db, charge, REFUND_REASON):
+        raise BillingConflict("This request was already refunded")

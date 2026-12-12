@@ -125,3 +125,15 @@ class BillingTests(unittest.TestCase):
         with self.assertRaises(BillingUnconfirmed):
             charge_once(self.db, self.charge)
         self.assertEqual(len(self.db.calls), 1)
+
+    def test_worker_verification_is_read_only(self):
+        from nano_banana_3_billing import verify_existing_charge
+        with self.assertRaises(BillingUnconfirmed):
+            verify_existing_charge(self.db,self.charge)
+        self.assertFalse(self.db.calls)
+        charge_once(self.db,self.charge)
+        verify_existing_charge(self.db,self.charge)
+        self.db.ledger[(42, REFUND_REASON, self.charge.ref_id)] = [{"delta_tokens":5}]
+        with self.assertRaises(BillingConflict):
+            verify_existing_charge(self.db,self.charge)
+        self.assertEqual(len(self.db.calls),1)

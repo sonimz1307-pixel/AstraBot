@@ -13,6 +13,7 @@ from nano_banana_2_lite_kie import handle_nano_banana_2_lite
 from gpt_image_2_kie import handle_gpt_image_2_kie
 from gpt_image_26_kie import GPTImage26KIEPendingError, handle_gpt_image_26_kie
 from nano_banana_3_kie import handle_nano_banana_3_kie
+from nano_banana_3_billing import Charge as NB3Charge, verify_existing_charge as verify_nb3_charge
 from seedream_5_pro_kie import handle_seedream_5_pro_kie
 from billing_db import add_tokens
 from wan3_billing import refund_wan3_once
@@ -1180,6 +1181,17 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
             return
         if row.get("status") in {"completed", "failed"}:
             raise RuntimeError("Image26 terminal generation requires reconciliation")
+
+    if provider == "nano_banana_3":
+        from billing_db import resolve_billing_user_id, supabase as billing_client
+        canonical_uid = await asyncio.to_thread(resolve_billing_user_id, user_id)
+        if int(canonical_uid) != int(job.get("billing_user_id") or 0):
+            raise RuntimeError("Nano Banana 3 billing identity changed; reconcile first")
+        if charge_tokens <= 0 or charge_ref_id != generation_id or not job.get("charge_fingerprint"):
+            raise RuntimeError("Nano Banana 3 charge evidence missing")
+        await asyncio.to_thread(verify_nb3_charge, billing_client, NB3Charge(
+            int(canonical_uid), charge_ref_id, charge_tokens, str(job["charge_fingerprint"])
+        ))
 
     source_image_urls = [str(item or "").strip() for item in (job.get("source_image_urls") or []) if str(item or "").strip()]
     source_image = None if (provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_26", "nano_banana_3", "gpt_image_2_kie", "seedream_5_pro"} and source_image_urls) else await _download_optional_bytes(job.get("source_image_url"))
