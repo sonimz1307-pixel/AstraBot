@@ -19,6 +19,8 @@ from analytics.mcp_server import query
 SCOPE = "analytics:read"
 MCP_RESOURCE_PATH = "/mcp"
 MCP_DATABASE_ROLE = "nabex_analytics_mcp"
+MCP_METRICS_DSN_ENV = "NABEX_ANALYTICS_MCP_DSN"
+MCP_BUDGET_DSN_ENV = "NABEX_ANALYTICS_MCP_BUDGET_DSN"
 logger = logging.getLogger(__name__)
 
 class VerifiedAccessToken(AccessToken):
@@ -44,10 +46,10 @@ def _required_environment_value(name):
     return value
 
 
-def _mcp_database_connection():
+def _mcp_database_connection(dsn_environment=MCP_METRICS_DSN_ENV):
     """Connect only as the dedicated, least-privilege MCP database role."""
     import psycopg
-    conn = psycopg.connect(_required_environment_value("NABEX_ANALYTICS_MCP_DSN"), connect_timeout=5)
+    conn = psycopg.connect(_required_environment_value(dsn_environment), connect_timeout=5)
     try:
         if conn.info.user != MCP_DATABASE_ROLE:
             raise RuntimeError("Analytics MCP database role is not the dedicated login")
@@ -84,10 +86,15 @@ def consume_persistent_query_budget(subject, metric, start=None, end=None, *, co
     fingerprint = _subject_fingerprint(
         subject, _required_environment_value("NABEX_ANALYTICS_SUBJECT_HMAC_KEY").encode("utf-8")
     )
-    if connect is None:
-        connect = _mcp_database_connection
     try:
-        with connect() as conn:
+        if connect is None:
+            dsn_environment = (
+                MCP_BUDGET_DSN_ENV if MCP_BUDGET_DSN_ENV in os.environ else MCP_METRICS_DSN_ENV
+            )
+            connection = _mcp_database_connection(dsn_environment)
+        else:
+            connection = connect()
+        with connection as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
@@ -360,7 +367,9 @@ def build_server(issuer, resource, verifier, *, reader=_read_with_mcp_role, budg
     return server
 
 def main():
-    _required_environment_value("NABEX_ANALYTICS_MCP_DSN")
+    _required_environment_value(MCP_METRICS_DSN_ENV)
+    if MCP_BUDGET_DSN_ENV in os.environ:
+        _required_environment_value(MCP_BUDGET_DSN_ENV)
     _validate_subject_hmac_key(
         _required_environment_value("NABEX_ANALYTICS_SUBJECT_HMAC_KEY").encode("utf-8")
     )

@@ -82,7 +82,7 @@ Supply a separately authorized `fee_connection` to read normalized payment fees 
 3. Provision a dedicated `NOINHERIT`, non-superuser, `NOBYPASSRLS` reader login outside this migration. Grant only schema usage and SELECT on approved aggregate views.
 4. Audit inherited, PUBLIC, base-table, schema and function privileges. Confirm raw customer rows and all writes are denied.
 5. Reconcile gross receipts, cash refunds, token refunds, payment fees, provider costs and operating expenses against authoritative source records. Keep unknown amounts explicit.
-6. Configure OAuth issuer, resource audience, JWKS endpoint and the read-only database DSN in the deployment platform without exposing secrets.
+6. Configure OAuth issuer, resource audience and JWKS endpoint in the deployment platform. Set `NABEX_ANALYTICS_MCP_DSN` to the aggregate-view reader. For a read-only financial source, set `NABEX_ANALYTICS_MCP_BUDGET_DSN` to a separate database with the existing budget function and a dedicated `nabex_analytics_mcp` login. The reader on the financial source needs no access to the budget function. When the budget DSN is omitted, the existing single-database staging setup handles both operations. A configured budget connection failure denies the request without sending the budget call to the data source.
 7. Enable refund webhook processing only after the migration and staging verification are explicitly approved.
 8. Prepare deployment and rollback instructions. Do not deploy or change production configuration without separate approval.
 
