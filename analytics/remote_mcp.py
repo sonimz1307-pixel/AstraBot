@@ -18,7 +18,7 @@ from analytics.mcp_server import query
 
 SCOPE = "analytics:read"
 MCP_RESOURCE_PATH = "/mcp"
-MCP_DATABASE_ROLE = "nabex_analytics_mcp"  # NOLOGIN permission role
+MCP_DATABASE_ROLE = "nabex_analytics_mcp"  # NOLOGIN permission role on Timeweb; legacy login on Render staging
 MCP_RUNTIME_LOGIN_ROLE_ENV = "NABEX_ANALYTICS_MCP_LOGIN_ROLE"
 MCP_METRICS_DSN_ENV = "NABEX_ANALYTICS_MCP_DSN"
 MCP_BUDGET_DSN_ENV = "NABEX_ANALYTICS_MCP_BUDGET_DSN"
@@ -100,6 +100,11 @@ def _mcp_database_connection(dsn_environment=MCP_METRICS_DSN_ENV):
                        AND NOT EXISTS (
                            SELECT 1 FROM pg_catalog.pg_auth_members m
                             WHERE m.member = permission.oid
+                       )
+                       AND NOT EXISTS (
+                           SELECT 1 FROM pg_catalog.pg_auth_members m
+                            WHERE m.roleid = permission.oid
+                              AND m.member <> login.oid
                        )
                   FROM pg_catalog.pg_roles login
                   CROSS JOIN pg_catalog.pg_roles permission
