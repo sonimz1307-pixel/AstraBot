@@ -5,6 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "timeweb_staging_runtime_setup.sh"
+DEPLOY_SCRIPT = ROOT / "timeweb_staging_deploy.sh"
 
 
 class TimewebStagingSetupTests(unittest.TestCase):
@@ -14,6 +15,7 @@ class TimewebStagingSetupTests(unittest.TestCase):
 
     def test_setup_script_has_valid_bash_syntax(self):
         subprocess.run(["bash", "-n", str(SCRIPT)], check=True, capture_output=True, text=True)
+        subprocess.run(["bash", "-n", str(DEPLOY_SCRIPT)], check=True, capture_output=True, text=True)
 
     def test_script_is_pinned_to_the_timeweb_staging_host(self):
         self.assertIn('EXPECTED_HOST="nabex-supabase-stage"', self.script)
@@ -79,6 +81,17 @@ class TimewebStagingSetupTests(unittest.TestCase):
         self.assertIn("USER 10001:10001", dockerfile)
         self.assertIn("_mcp_database_connection()", dockerfile)
         self.assertIn("_mcp_database_connection(MCP_BUDGET_DSN_ENV)", dockerfile)
+
+    def test_timeweb_deploy_script_is_staging_only_and_loopback_only(self):
+        deploy = DEPLOY_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('EXPECTED_HOST="nabex-supabase-stage"', deploy)
+        self.assertIn("127.0.0.1:8877/mcp", deploy)
+        self.assertIn("unauth_status", deploy)
+        self.assertIn('"401"', deploy)
+        self.assertIn("public_https_route=not_configured", deploy)
+        self.assertIn("NABEX_OAUTH_RESOURCE", deploy)
+        self.assertIn("resource.path != \"/mcp\"", deploy)
+        self.assertIn("NABEX_ANALYTICS_MCP_BUDGET_DSN", deploy)
 
 
 if __name__ == "__main__":
