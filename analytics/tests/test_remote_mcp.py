@@ -113,6 +113,9 @@ class RemoteTests(unittest.TestCase):
             ("nabex_analytics_runtime", "nabex_analytics_mcp",
              "nabex_analytics_runtime", "nabex_analytics_mcp"),
         )
+        permission_check = conn.execute.call_args_list[2].args[0]
+        self.assertIn("m.roleid = permission.oid", permission_check)
+        self.assertIn("m.member <> login.oid", permission_check)
         conn.close.assert_not_called()
 
     def test_runtime_login_is_closed_when_the_permission_role_check_fails(self):
