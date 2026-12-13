@@ -133,13 +133,13 @@ SELECT
             OR owner_role.rolcanlogin OR owner_role.rolsuper
             OR owner_role.rolbypassrls OR owner_role.rolinherit
             OR NOT has_table_privilege('nabex_analytics_mcp', v.oid, 'SELECT')
-            OR EXISTS (
+            OR CASE WHEN v.oid IS NULL THEN false ELSE EXISTS (
                 SELECT 1
                   FROM pg_catalog.aclexplode(
                       coalesce(v.relacl, pg_catalog.acldefault('r', v.relowner))
                   ) acl
                  WHERE acl.grantee = 0 AND acl.privilege_type = 'SELECT'
-            )
+            ) END
             OR EXISTS (
                 SELECT 1 FROM pg_catalog.pg_auth_members m
                  WHERE m.member = owner_role.oid OR m.roleid = owner_role.oid
