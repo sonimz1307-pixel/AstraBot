@@ -79,6 +79,10 @@ def _mcp_database_connection(dsn_environment=MCP_METRICS_DSN_ENV):
                                 OR permission.rolinherit OR permission.rolcreatedb
                                 OR permission.rolcreaterole OR permission.rolreplication)
                        AND (login.oid = permission.oid OR NOT permission.rolcanlogin)
+                       AND (
+                           login.oid = permission.oid
+                           OR NOT has_schema_privilege(login.oid, 'nabex_analytics', 'USAGE')
+                       )
                        AND NOT EXISTS (
                            SELECT 1 FROM pg_catalog.pg_auth_members m
                             WHERE m.member = login.oid
