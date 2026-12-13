@@ -78,6 +78,7 @@ from billing_db import (
     charge_photosession_generation,
     refund_photosession_generation,
     grant_welcome_bonus_once,
+    supabase as billing_supabase,
 )
 from free_plan_limits import (
     FEATURE_CHAT,
@@ -100,6 +101,36 @@ from gpt_image_2_kie import (
     normalize_gpt_image_2_kie_options,
     validate_gpt_image_2_kie_reference_bytes,
 )
+from nano_banana_3_billing import (
+    prepare_charge as prepare_nb3_charge,
+    charge_once as charge_nb3_once,
+    refund_once as refund_nb3_once,
+    BillingUnconfirmed as NB3BillingUnconfirmed,
+    BillingConflict as NB3BillingConflict,
+    InsufficientBalance as NB3InsufficientBalance,
+)
+from nano_banana_3_pricing import (
+    tariff_response as nb3_tariff_response,
+    quote_tokens as nb3_quote_tokens,
+    NanoBanana3PricingUnavailable,
+)
+from nano_banana_3_feature_flags import telegram_generation_enabled as nb3_telegram_generation_enabled
+from nano_banana_3_queue import enqueue_nb3_job, NanoBanana3EnqueueUnknown
+from gpt_image_26_kie import (
+    normalize_model as normalize_gpt_image_26_model,
+    ALLOWED_RATIOS as GPT_IMAGE_26_ALLOWED_RATIOS,
+    ALLOWED_QUALITIES as GPT_IMAGE_26_ALLOWED_QUALITIES,
+    ALLOWED_BACKGROUNDS as GPT_IMAGE_26_ALLOWED_BACKGROUNDS,
+    ALLOWED_FORMATS as GPT_IMAGE_26_ALLOWED_FORMATS,
+)
+from nano_banana_3_kie import (
+    KIE_CREDITS as NB3_KIE_CREDITS,
+    ALLOWED_RATIOS as NB3_ALLOWED_RATIOS,
+    ALLOWED_FORMATS as NB3_ALLOWED_FORMATS,
+)
+from gpt_image_26_queue import enqueue_image26_job, Image26EnqueueUnknown
+from seedance25_billing import refund_seedance25_once
+
 from seedream_5_pro_kie import (
     KIE_SEEDREAM_5_PRO_MAX_INPUT_MB,
     KIE_SEEDREAM_5_PRO_MAX_INPUT_BYTES,
@@ -1996,6 +2027,32 @@ def _gpt_image_2_kie_user_cost(user_id: int, resolution: str = "2K") -> int:
     return int(gpt_image_2_kie_cost(resolution))
 
 
+def _gpt_image_26_telegram_enabled() -> bool:
+    return str(os.getenv("NABEX_GPT_IMAGE_26_TELEGRAM_ENABLED") or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _gpt_image_26_telegram_cost(model: str) -> int:
+    selected = str(model or "").strip().lower()
+    if selected not in {"gpt-image-2.6-flare", "gpt-image-2.6-sunburst"}:
+        raise ValueError("Unsupported GPT Image 2.6 model")
+    is_flare = selected.endswith("flare")
+    env_key = "GPT_IMAGE_26_FLARE_TOKENS" if is_flare else "GPT_IMAGE_26_SUNBURST_TOKENS"
+    default = "2" if is_flare else "4"
+    try:
+        value = int(os.getenv(env_key, default))
+    except (TypeError, ValueError):
+        value = int(default)
+    return max(1, value)
+
+
+def _nano_banana_3_telegram_status() -> dict:
+    try:
+        return nb3_tariff_response(generation_enabled=nb3_telegram_generation_enabled())
+    except Exception:
+        logging.exception("Nano Banana 3 Telegram tariff status unavailable")
+        return {"available": False, "generation_enabled": False, "tokens": {}}
+
+
 def _seedream_5_pro_user_cost(user_id: int, resolution: str = "2K") -> int:
     return int(seedream_5_pro_kie_cost(resolution))
 
@@ -2853,6 +2910,89 @@ def _nano_banana_2_lite_inline_kb(current: str = "auto", refs_count: int = 0) ->
     if refs_count:
         action_row.append({"text": "🗑 Очистить фото", "callback_data": "nb2l:clear"})
     return {"inline_keyboard": [aspect_row, action_row]}
+
+
+def _gpt_image_26_settings_inline_kb(settings: Optional[dict] = None, mode_key: str = "t2i") -> dict:
+    settings = settings if isinstance(settings, dict) else {}
+    current_aspect = str(settings.get("aspect_ratio") or ("auto" if mode_key == "i2i" else "16:9"))
+    if mode_key != "i2i" and current_aspect == "match_input_image":
+        current_aspect = "16:9"
+    aspects = ("auto", "1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16")
+    if mode_key == "i2i":
+        aspects = ("match_input_image",) + aspects
+    rows = []
+    row = []
+    for index, value in enumerate(aspects):
+        label = "Как у исходника" if value == "match_input_image" else ("Авто" if value == "auto" else value)
+        row.append({"text": f"✅ {label}" if value == current_aspect else label, "callback_data": f"gi26:aspect:{value}"})
+        if len(row) == 4 or index == len(aspects) - 1:
+            rows.append(row)
+            row = []
+    quality = str(settings.get("quality") or "medium").lower()
+    rows.append([
+        {"text": f"✅ {value}" if value == quality else value, "callback_data": f"gi26:quality:{value}"}
+        for value in ("low", "medium", "high")
+    ])
+    background = str(settings.get("background") or "auto").lower()
+    rows.append([
+        {"text": f"✅ {value}" if value == background else value, "callback_data": f"gi26:background:{value}"}
+        for value in ("auto", "opaque", "transparent")
+    ])
+    output_format = str(settings.get("output_format") or "png").lower()
+    formats = ("png", "webp") if background == "transparent" else ("png", "webp", "jpeg")
+    rows.append([
+        {"text": f"✅ {value.upper()}" if value == output_format else value.upper(), "callback_data": f"gi26:format:{value}"}
+        for value in formats
+    ])
+    return {"inline_keyboard": rows}
+
+
+def _nano_banana_3_settings_inline_kb(settings: Optional[dict] = None, mode_key: str = "t2i") -> dict:
+    settings = settings if isinstance(settings, dict) else {}
+    resolution = str(settings.get("resolution") or "1K").upper()
+    if resolution not in NB3_KIE_CREDITS:
+        resolution = "1K"
+    rows = []
+    resolution_row = []
+    for value in ("1K", "2K", "4K", "8K"):
+        try:
+            price = nb3_quote_tokens(value)
+            label = f"{value} • {price} ток."
+        except Exception:
+            label = f"{value} • тариф —"
+        resolution_row.append({
+            "text": f"✅ {label}" if value == resolution else label,
+            "callback_data": f"nb3:res:{value}",
+        })
+    rows.append(resolution_row)
+    current_aspect = str(settings.get("aspect_ratio") or "auto")
+    if mode_key != "i2i" and current_aspect == "match_input_image":
+        current_aspect = "auto"
+    aspects = ("auto", "1:1", "2:3", "3:2", "1:4", "4:1", "3:4", "4:3", "4:5", "5:4", "1:8", "8:1", "9:16", "16:9", "21:9")
+    if mode_key == "i2i":
+        aspects = ("match_input_image",) + aspects
+    aspect_row = []
+    for index, value in enumerate(aspects):
+        label = "Как у исходника" if value == "match_input_image" else ("Авто" if value == "auto" else value)
+        aspect_row.append({
+            "text": f"✅ {label}" if value == current_aspect else label,
+            "callback_data": f"nb3:aspect:{value}",
+        })
+        if len(aspect_row) == 4 or index == len(aspects) - 1:
+            rows.append(aspect_row)
+            aspect_row = []
+    background = str(settings.get("background") or "auto").lower()
+    rows.append([
+        {"text": f"✅ {value}" if value == background else value, "callback_data": f"nb3:background:{value}"}
+        for value in ("auto", "opaque", "transparent")
+    ])
+    output_format = str(settings.get("output_format") or "png").lower()
+    formats = ("png", "webp") if background == "transparent" else ("png", "webp", "jpeg")
+    rows.append([
+        {"text": f"✅ {value.upper()}" if value == output_format else value.upper(), "callback_data": f"nb3:format:{value}"}
+        for value in formats
+    ])
+    return {"inline_keyboard": rows}
 
 
 def _seedream_aspect_inline_kb(mode_key: str, current: str = "9:16") -> dict:
@@ -4122,6 +4262,50 @@ def _set_mode(chat_id: int, user_id: int, mode: str):
 
     elif mode == "gpt_image_2_kie_i2i":
         st["gpt_image_2_kie_i2i"] = {"step": "need_image", "photo_file_id": None, "photo_file_ids": [], "photo_urls": [], "aspect_ratio": "16:9", "resolution": "2K"}
+
+    elif mode == "gpt_image_26_t2i":
+        settings = st.get("gpt_image_26_settings") if isinstance(st.get("gpt_image_26_settings"), dict) else {}
+        t2i_aspect = str(settings.get("aspect_ratio") or "16:9")
+        if t2i_aspect == "match_input_image":
+            t2i_aspect = "16:9"
+        st["gpt_image_26_t2i"] = {
+            "step": "need_prompt",
+            "model": str(st.get("gpt_image_26_model") or "gpt-image-2.6-flare"),
+            "aspect_ratio": t2i_aspect,
+            "quality": str(settings.get("quality") or "medium"),
+            "background": str(settings.get("background") or "auto"),
+            "output_format": str(settings.get("output_format") or "png"),
+        }
+
+    elif mode == "gpt_image_26_i2i":
+        settings = st.get("gpt_image_26_settings") if isinstance(st.get("gpt_image_26_settings"), dict) else {}
+        st["gpt_image_26_i2i"] = {
+            "step": "need_image", "model": str(st.get("gpt_image_26_model") or "gpt-image-2.6-flare"),
+            "photo_file_ids": [], "photo_urls": [],
+            "aspect_ratio": str(settings.get("aspect_ratio") or "auto"),
+            "quality": str(settings.get("quality") or "medium"),
+            "background": str(settings.get("background") or "auto"),
+            "output_format": str(settings.get("output_format") or "png"),
+        }
+
+    elif mode == "nano_banana_3_t2i":
+        settings = st.get("nano_banana_3_settings") if isinstance(st.get("nano_banana_3_settings"), dict) else {}
+        st["nano_banana_3_t2i"] = {
+            "step": "need_prompt", "resolution": str(settings.get("resolution") or "1K"),
+            "aspect_ratio": str(settings.get("aspect_ratio") or "auto"),
+            "background": str(settings.get("background") or "auto"),
+            "output_format": str(settings.get("output_format") or "png"),
+        }
+
+    elif mode == "nano_banana_3_i2i":
+        settings = st.get("nano_banana_3_settings") if isinstance(st.get("nano_banana_3_settings"), dict) else {}
+        st["nano_banana_3_i2i"] = {
+            "step": "need_image", "photo_file_ids": [], "photo_urls": [],
+            "resolution": str(settings.get("resolution") or "1K"),
+            "aspect_ratio": str(settings.get("aspect_ratio") or "auto"),
+            "background": str(settings.get("background") or "auto"),
+            "output_format": str(settings.get("output_format") or "png"),
+        }
 
     elif mode == "seedream_5_pro_t2i":
         st["seedream_5_pro_t2i"] = {"step": "need_prompt", "aspect_ratio": "16:9", "resolution": "2K"}
@@ -7166,7 +7350,9 @@ def _photo_future_menu_keyboard() -> dict:
     return {
         "keyboard": [
             [{"text": "Gpt Image 2"}, {"text": "Midjourney"}],
-            [{"text": "🍌 Nano Banana 2 Lite"}, {"text": "🍌 Nano Banana 2"}],
+            [{"text": "✨ GPT Image 2.6 Flare"}, {"text": "✨ GPT Image 2.6 Sunburst"}],
+            [{"text": "🍌 Nano Banana 3"}, {"text": "🍌 Nano Banana 2 Lite"}],
+            [{"text": "🍌 Nano Banana 2"}],
             [{"text": "🍌 Nano Banana"}, {"text": "🍌 Nano Banana Pro - NEW"}],
             [{"text": "Seedream"}],
             [{"text": "Нейро фотосессии"}, {"text": "Апскейл"}],
@@ -10609,6 +10795,112 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
             return {"ok": True}
 
+        if chat_id and user_id and data.startswith("gi26:"):
+            parts = data.split(":", 2)
+            action = parts[1] if len(parts) > 1 else ""
+            value = parts[2].strip().lower() if len(parts) > 2 else ""
+            st = _ensure_state(chat_id, user_id)
+            settings = dict(st.get("gpt_image_26_settings") or {})
+            settings.setdefault("aspect_ratio", "16:9")
+            settings.setdefault("quality", "medium")
+            settings.setdefault("background", "auto")
+            settings.setdefault("output_format", "png")
+            mode_name = str(st.get("mode") or "")
+            mode_key = "i2i" if mode_name == "gpt_image_26_i2i" else "t2i"
+            if mode_key != "i2i" and settings.get("aspect_ratio") == "match_input_image":
+                settings["aspect_ratio"] = "16:9"
+            if action == "aspect":
+                if value not in GPT_IMAGE_26_ALLOWED_RATIOS and not (mode_key == "i2i" and value == "match_input_image"):
+                    return {"ok": True}
+                settings["aspect_ratio"] = value
+            elif action == "quality":
+                if value not in GPT_IMAGE_26_ALLOWED_QUALITIES:
+                    return {"ok": True}
+                settings["quality"] = value
+            elif action == "background":
+                if value not in GPT_IMAGE_26_ALLOWED_BACKGROUNDS:
+                    return {"ok": True}
+                settings["background"] = value
+                if value == "transparent" and settings.get("output_format") == "jpeg":
+                    settings["output_format"] = "png"
+            elif action == "format":
+                if value not in GPT_IMAGE_26_ALLOWED_FORMATS:
+                    return {"ok": True}
+                if settings.get("background") == "transparent" and value == "jpeg":
+                    return {"ok": True}
+                settings["output_format"] = value
+            else:
+                return {"ok": True}
+            st["gpt_image_26_settings"] = settings
+            if mode_name in {"gpt_image_26_t2i", "gpt_image_26_i2i"}:
+                active = st.get(mode_name) if isinstance(st.get(mode_name), dict) else {}
+                active.update(settings)
+                st[mode_name] = active
+            st["ts"] = _now()
+            active_state = st.get(mode_name) if mode_name in {"gpt_image_26_t2i", "gpt_image_26_i2i"} else settings
+            await tg_send_message(
+                chat_id,
+                f"✅ GPT Image 2.6: формат {active_state.get('aspect_ratio')}, качество {active_state.get('quality')}, фон {active_state.get('background')}, файл {str(active_state.get('output_format') or 'png').upper()}.",
+                reply_markup=_gpt_image_26_settings_inline_kb(active_state, mode_key),
+            )
+            return {"ok": True}
+
+        if chat_id and user_id and data.startswith("nb3:"):
+            parts = data.split(":", 2)
+            action = parts[1] if len(parts) > 1 else ""
+            value = parts[2].strip().lower() if len(parts) > 2 else ""
+            st = _ensure_state(chat_id, user_id)
+            settings = dict(st.get("nano_banana_3_settings") or {})
+            settings.setdefault("resolution", "1K")
+            settings.setdefault("aspect_ratio", "auto")
+            settings.setdefault("background", "auto")
+            settings.setdefault("output_format", "png")
+            mode_name = str(st.get("mode") or "")
+            mode_key = "i2i" if mode_name == "nano_banana_3_i2i" else "t2i"
+            if mode_key != "i2i" and settings.get("aspect_ratio") == "match_input_image":
+                settings["aspect_ratio"] = "auto"
+            if action == "res":
+                value = value.upper()
+                if value not in NB3_KIE_CREDITS:
+                    return {"ok": True}
+                settings["resolution"] = value
+            elif action == "aspect":
+                if value not in NB3_ALLOWED_RATIOS and not (mode_key == "i2i" and value == "match_input_image"):
+                    return {"ok": True}
+                settings["aspect_ratio"] = value
+            elif action == "background":
+                if value not in {"auto", "opaque", "transparent"}:
+                    return {"ok": True}
+                settings["background"] = value
+                if value == "transparent" and settings.get("output_format") == "jpeg":
+                    settings["output_format"] = "png"
+            elif action == "format":
+                if value not in NB3_ALLOWED_FORMATS:
+                    return {"ok": True}
+                if settings.get("background") == "transparent" and value == "jpeg":
+                    return {"ok": True}
+                settings["output_format"] = value
+            else:
+                return {"ok": True}
+            st["nano_banana_3_settings"] = settings
+            if mode_name in {"nano_banana_3_t2i", "nano_banana_3_i2i"}:
+                active = st.get(mode_name) if isinstance(st.get(mode_name), dict) else {}
+                active.update(settings)
+                st[mode_name] = active
+            st["ts"] = _now()
+            active_state = st.get(mode_name) if mode_name in {"nano_banana_3_t2i", "nano_banana_3_i2i"} else settings
+            try:
+                price = nb3_quote_tokens(str(active_state.get("resolution") or "1K").upper())
+                price_text = f"{price} ток."
+            except Exception:
+                price_text = "тариф недоступен"
+            await tg_send_message(
+                chat_id,
+                f"✅ Nano Banana 3: {active_state.get('resolution')} • {price_text}; {active_state.get('aspect_ratio')}; фон {active_state.get('background')}; файл {str(active_state.get('output_format') or 'png').upper()}.",
+                reply_markup=_nano_banana_3_settings_inline_kb(active_state, mode_key),
+            )
+            return {"ok": True}
+
         if chat_id and user_id and data.startswith("nbp:aspect:"):
             aspect_ratio = data.split(":", 2)[2].strip()
             if aspect_ratio not in ("1:1", "4:5", "9:16", "16:9"):
@@ -13534,6 +13826,55 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         )
         return {"ok": True}
 
+    if incoming_text in ("✨ GPT Image 2.6 Flare", "GPT Image 2.6 Flare"):
+        st["photo_submenu"] = "gpt_image_26"
+        st["gpt_image_26_model"] = "gpt-image-2.6-flare"
+        if not isinstance(st.get("gpt_image_26_settings"), dict):
+            st["gpt_image_26_settings"] = {"aspect_ratio": "16:9", "quality": "medium", "background": "auto", "output_format": "png"}
+        st["ts"] = _now()
+        gate_note = "" if _gpt_image_26_telegram_enabled() else "\n\n⚠️ Запуск в Telegram пока выключен. Токены не списываются."
+        await tg_send_message(
+            chat_id,
+            f"✨ GPT Image 2.6 Flare — быстрый вариант.\nСтоимость NABEX: {_gpt_image_26_telegram_cost('gpt-image-2.6-flare')} токена.\n• Текст→Картинка\n• Картинка→Картинка" + gate_note,
+            reply_markup=_photo_gpt_image_2_kie_menu_keyboard(),
+        )
+        await tg_send_message(chat_id, "Настройки GPT Image 2.6: выбери пропорции, качество, фон и формат.", reply_markup=_gpt_image_26_settings_inline_kb(st["gpt_image_26_settings"], "t2i"))
+        return {"ok": True}
+
+    if incoming_text in ("✨ GPT Image 2.6 Sunburst", "GPT Image 2.6 Sunburst"):
+        st["photo_submenu"] = "gpt_image_26"
+        st["gpt_image_26_model"] = "gpt-image-2.6-sunburst"
+        if not isinstance(st.get("gpt_image_26_settings"), dict):
+            st["gpt_image_26_settings"] = {"aspect_ratio": "16:9", "quality": "medium", "background": "auto", "output_format": "png"}
+        st["ts"] = _now()
+        gate_note = "" if _gpt_image_26_telegram_enabled() else "\n\n⚠️ Запуск в Telegram пока выключен. Токены не списываются."
+        await tg_send_message(
+            chat_id,
+            f"✨ GPT Image 2.6 Sunburst — премиальный вариант.\nСтоимость NABEX: {_gpt_image_26_telegram_cost('gpt-image-2.6-sunburst')} токена.\n• Текст→Картинка\n• Картинка→Картинка" + gate_note,
+            reply_markup=_photo_gpt_image_2_kie_menu_keyboard(),
+        )
+        await tg_send_message(chat_id, "Настройки GPT Image 2.6: выбери пропорции, качество, фон и формат.", reply_markup=_gpt_image_26_settings_inline_kb(st["gpt_image_26_settings"], "t2i"))
+        return {"ok": True}
+
+    if incoming_text in ("🍌 Nano Banana 3", "Nano Banana 3"):
+        st["photo_submenu"] = "nano_banana_3"
+        if not isinstance(st.get("nano_banana_3_settings"), dict):
+            st["nano_banana_3_settings"] = {"resolution": "1K", "aspect_ratio": "auto", "background": "auto", "output_format": "png"}
+        st["ts"] = _now()
+        status = _nano_banana_3_telegram_status()
+        if status.get("available") and status.get("generation_enabled"):
+            prices = status.get("tokens") or {}
+            info = f"🍌 Nano Banana 3 готова к запуску в Telegram.\nТарифы NABEX: 1K — {prices.get('1K')} • 2K — {prices.get('2K')} • 4K — {prices.get('4K')} • 8K — {prices.get('8K')} токенов."
+        else:
+            info = "🍌 Nano Banana 3 подключена в коде сайта и Telegram, но запуск пока выключен или тарифы не настроены. Токены не списываются."
+        await tg_send_message(
+            chat_id,
+            info + "\n• Текст→Картинка\n• Картинка→Картинка",
+            reply_markup=_photo_gpt_image_2_kie_menu_keyboard(),
+        )
+        await tg_send_message(chat_id, "Настройки Nano Banana 3: выбери разрешение, пропорции, фон и формат.", reply_markup=_nano_banana_3_settings_inline_kb(st["nano_banana_3_settings"], "t2i"))
+        return {"ok": True}
+
     if incoming_text in ("GPT Image 2.0", "Фото/Афиши"):
         # Legacy cached buttons now open the KIE-based GPT Image 2 flow.
         st["photo_submenu"] = "gpt_image_2_kie"
@@ -15025,6 +15366,16 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         return {"ok": True}
 
     if incoming_text == "Текст→Картинка":
+        if str(st.get("photo_submenu") or "").strip().lower() == "gpt_image_26":
+            _set_mode(chat_id, user_id, "gpt_image_26_t2i")
+            st.pop("photo_submenu", None)
+            await tg_send_message(chat_id, "GPT Image 2.6 • Текст→Картинка. Пришли prompt одним сообщением.", reply_markup=_gpt_image_26_settings_inline_kb(st.get("gpt_image_26_t2i"), "t2i"))
+            return {"ok": True}
+        if str(st.get("photo_submenu") or "").strip().lower() == "nano_banana_3":
+            _set_mode(chat_id, user_id, "nano_banana_3_t2i")
+            st.pop("photo_submenu", None)
+            await tg_send_message(chat_id, "Nano Banana 3 • Текст→Картинка. Пришли prompt одним сообщением.", reply_markup=_nano_banana_3_settings_inline_kb(st.get("nano_banana_3_t2i"), "t2i"))
+            return {"ok": True}
         if str(st.get("photo_submenu") or "").strip().lower() == "seedream_5_pro":
             _set_mode(chat_id, user_id, "seedream_5_pro_t2i")
             st.pop("photo_submenu", None)
@@ -15068,6 +15419,16 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         return {"ok": True}
 
     if incoming_text == "Картинка→Картинка":
+        if str(st.get("photo_submenu") or "").strip().lower() == "gpt_image_26":
+            _set_mode(chat_id, user_id, "gpt_image_26_i2i")
+            st.pop("photo_submenu", None)
+            await tg_send_message(chat_id, "GPT Image 2.6 • Картинка→Картинка. Пришли от 1 до 16 фото, затем одним сообщением напиши, что изменить.", reply_markup=_gpt_image_26_settings_inline_kb(st.get("gpt_image_26_i2i"), "i2i"))
+            return {"ok": True}
+        if str(st.get("photo_submenu") or "").strip().lower() == "nano_banana_3":
+            _set_mode(chat_id, user_id, "nano_banana_3_i2i")
+            st.pop("photo_submenu", None)
+            await tg_send_message(chat_id, "Nano Banana 3 • Картинка→Картинка. Пришли от 1 до 14 фото, затем одним сообщением напиши, что изменить.", reply_markup=_nano_banana_3_settings_inline_kb(st.get("nano_banana_3_i2i"), "i2i"))
+            return {"ok": True}
         if str(st.get("photo_submenu") or "").strip().lower() == "seedream_5_pro":
             _set_mode(chat_id, user_id, "seedream_5_pro_i2i")
             st.pop("photo_submenu", None)
@@ -15545,6 +15906,42 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     reply_markup=_photo_future_menu_keyboard(),
                 )
                 return {"ok": True}
+
+        # ---- GPT Image 2.6 Telegram references ----
+        if st.get("mode") == "gpt_image_26_i2i":
+            gi26 = st.get("gpt_image_26_i2i") or {"photo_file_ids": [], "step": "need_image"}
+            refs = [str(x or "").strip() for x in (gi26.get("photo_file_ids") or []) if str(x or "").strip()]
+            if len(refs) >= 16:
+                await tg_send_message(chat_id, "Уже загружено 16/16 фото для GPT Image 2.6. Теперь отправь prompt текстом.", reply_markup=_main_menu_for(user_id))
+                return {"ok": True}
+            if str(file_id or "").strip() not in refs:
+                refs.append(str(file_id).strip())
+            gi26["photo_file_ids"] = refs[:16]
+            gi26["step"] = "collect_refs"
+            st["gpt_image_26_i2i"] = gi26
+            st["ts"] = _now()
+            await tg_send_message(chat_id, f"GPT Image 2.6: фото {len(refs)}/16 принято. Можешь отправить ещё или сразу написать prompt.", reply_markup=_gpt_image_26_settings_inline_kb(gi26, "i2i"))
+            return {"ok": True}
+
+        # ---- Nano Banana 3 Telegram references ----
+        if st.get("mode") == "nano_banana_3_i2i":
+            nb3 = st.get("nano_banana_3_i2i") or {"photo_file_ids": [], "step": "need_image"}
+            refs = [str(x or "").strip() for x in (nb3.get("photo_file_ids") or []) if str(x or "").strip()]
+            if len(refs) >= 14:
+                await tg_send_message(chat_id, "Уже загружено 14/14 фото для Nano Banana 3. Теперь отправь prompt текстом.", reply_markup=_main_menu_for(user_id))
+                return {"ok": True}
+            if str(file_id or "").strip() not in refs:
+                refs.append(str(file_id).strip())
+            nb3["photo_file_ids"] = refs[:14]
+            nb3["step"] = "collect_refs"
+            st["nano_banana_3_i2i"] = nb3
+            st["ts"] = _now()
+            await tg_send_message(
+                chat_id,
+                f"Nano Banana 3: фото {len(refs)}/14 принято. Можешь отправить ещё или сразу написать prompt.",
+                reply_markup=_nano_banana_3_settings_inline_kb(nb3, "i2i"),
+            )
+            return {"ok": True}
 
         # ---- NANO BANANA 2 LITE (KIE): ждём reference images ----
         if st.get("mode") == "nano_banana_2_lite":
@@ -17028,7 +17425,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 )
                 return {"ok": True}
 
-        elif st.get("mode") in {"gpt_image_2_i2i", "gpt_image_2_kie_i2i", "seedream_5_pro_i2i", "nano_banana", "nano_banana_2_lite", "nano_banana_2", "nano_banana_pro", "nano_banana_pro_new", "topaz_photo", "kling_i2v", "two_photos", "photosession", "poster"}:
+        elif st.get("mode") in {"gpt_image_2_i2i", "gpt_image_2_kie_i2i", "gpt_image_26_i2i", "nano_banana_3_i2i", "seedream_5_pro_i2i", "nano_banana", "nano_banana_2_lite", "nano_banana_2", "nano_banana_pro", "nano_banana_pro_new", "topaz_photo", "kling_i2v", "two_photos", "photosession", "poster"}:
             if st.get("mode") == "gpt_image_2_kie_i2i":
                 await tg_send_message(chat_id, f"Это не похоже на подходящее изображение. Для Gpt Image 2 пришли JPG/PNG/WebP до {KIE_GPT_IMAGE_2_MAX_INPUT_MB} МБ.", reply_markup=_main_menu_for(user_id))
             elif st.get("mode") == "seedream_5_pro_i2i":
@@ -18739,6 +19136,169 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 "aspect_ratio": aspect_ratio,
                 "resolution": resolution,
             }
+            st["ts"] = _now()
+            return {"ok": True}
+
+        # GPT Image 2.6: reliable KIE queue shared with the website worker.
+        if st.get("mode") in {"gpt_image_26_t2i", "gpt_image_26_i2i"}:
+            mode_name = str(st.get("mode") or "")
+            is_i2i = mode_name.endswith("_i2i")
+            state_key = "gpt_image_26_i2i" if is_i2i else "gpt_image_26_t2i"
+            gi26 = st.get(state_key) or {}
+            user_prompt = incoming_text.strip()
+            refs = [str(x or "").strip() for x in (gi26.get("photo_file_ids") or []) if str(x or "").strip()]
+            if not user_prompt:
+                await tg_send_message(chat_id, "Напиши prompt для GPT Image 2.6.", reply_markup=_main_menu_for(user_id))
+                return {"ok": True}
+            if is_i2i and not refs:
+                await tg_send_message(chat_id, "Сначала пришли от 1 до 16 фото для GPT Image 2.6.", reply_markup=_main_menu_for(user_id))
+                return {"ok": True}
+            if not _gpt_image_26_telegram_enabled():
+                await tg_send_message(chat_id, "GPT Image 2.6 в Telegram пока выключена. Генерация не отправлена, токены не списаны.")
+                return {"ok": True}
+            model = str(gi26.get("model") or st.get("gpt_image_26_model") or "gpt-image-2.6-flare").strip().lower()
+            model = normalize_gpt_image_26_model(model)
+            cost_tokens = _gpt_image_26_telegram_cost(model)
+            try:
+                ensure_user_row(user_id)
+                balance = int(get_balance(user_id) or 0)
+            except Exception:
+                balance = 0
+            if balance < cost_tokens:
+                await tg_send_message(chat_id, f"❌ Недостаточно токенов для GPT Image 2.6. Нужно: {cost_tokens}, баланс: {balance}.", reply_markup=_topup_packs_kb())
+                return {"ok": True}
+            charge_reason = "gpt_image_26_flare" if model.endswith("flare") else "gpt_image_26_sunburst"
+            refund_reason = charge_reason + "_refund"
+            charge_ref_id = str(uuid5(NAMESPACE_URL, f"nabex:telegram:gpt_image_26:{user_id}:{chat_id}:{message_id}:{mode_name}:{model}"))
+            if ledger_ref_exists(reason=refund_reason, ref_id=charge_ref_id):
+                await tg_send_message(chat_id, "Этот запрос уже был возвращён. Для новой генерации отправь новый prompt.")
+                return {"ok": True}
+            charged = False
+            try:
+                if not ledger_ref_exists(reason=charge_reason, ref_id=charge_ref_id):
+                    try:
+                        add_tokens(user_id, -cost_tokens, reason=charge_reason, ref_id=charge_ref_id, meta={
+                            "provider": "gpt_image_26", "model": model, "mode": "image_to_image" if is_i2i else "text_to_image",
+                            "resolution": "1K", "aspect_ratio": str(gi26.get("aspect_ratio") or "auto"),
+                            "cost_tokens": cost_tokens, "surface": "telegram",
+                        })
+                    except Exception:
+                        # The RPC response can be lost after commit. Reconcile by the stable ref before deciding.
+                        if not ledger_ref_exists(reason=charge_reason, ref_id=charge_ref_id):
+                            raise
+                charged = True
+                job = {
+                    "job_id": charge_ref_id, "generation_id": charge_ref_id,
+                    "kind": "telegram_gpt_image_26_run", "provider": "gpt_image_26",
+                    "model": model, "chat_id": int(chat_id), "user_id": int(user_id),
+                    "prompt": user_prompt, "mode": "image_to_image" if is_i2i else "text_to_image",
+                    "aspect_ratio": str(gi26.get("aspect_ratio") or "16:9"), "resolution": "1K",
+                    "quality": str(gi26.get("quality") or "medium"),
+                    "background": str(gi26.get("background") or "auto"),
+                    "output_format": str(gi26.get("output_format") or "png"),
+                    "photo_file_ids": refs[:16], "photo_urls": [],
+                    "charge_tokens": cost_tokens, "charge_ref_id": charge_ref_id,
+                    "charge_reason": charge_reason, "refund_reason": refund_reason,
+                }
+                await enqueue_image26_job(job)
+            except Image26EnqueueUnknown:
+                await tg_send_message(chat_id, "⏳ GPT Image 2.6: статус постановки в очередь проверяется. Не отправляй тот же запрос повторно; токены автоматически не возвращаю, пока результат не подтверждён.")
+                return {"ok": True}
+            except Exception as exc:
+                refund_ok = False
+                if charged and not ledger_ref_exists(reason=refund_reason, ref_id=charge_ref_id):
+                    try:
+                        await asyncio.to_thread(
+                            refund_seedance25_once, resolve_billing_user_id(user_id), cost_tokens,
+                            reason=refund_reason, ref_id=charge_ref_id,
+                            meta={"provider": "gpt_image_26", "model": model, "surface": "telegram", "stage": "enqueue_failed"},
+                        )
+                        refund_ok = ledger_ref_exists(reason=refund_reason, ref_id=charge_ref_id)
+                    except Exception:
+                        logging.exception("GPT Image 2.6 Telegram enqueue refund could not be confirmed")
+                await tg_send_message(chat_id, "❌ Не удалось поставить GPT Image 2.6 в очередь." + (" Токены возвращены." if refund_ok else " Статус возврата требует проверки.") + f"\n{str(exc)[:250]}", reply_markup=_main_menu_for(user_id))
+                return {"ok": True}
+            await tg_send_message(chat_id, f"✅ GPT Image 2.6 {model}: запрос принят. Списано {cost_tokens} токен(а).", reply_markup=_main_menu_for(user_id))
+            st[state_key] = {**gi26, "step": "need_prompt" if not is_i2i else "need_image", "photo_file_ids": [] if is_i2i else gi26.get("photo_file_ids", [])}
+            st["ts"] = _now()
+            return {"ok": True}
+
+        # Nano Banana 3: atomic KIE billing and reliable queue shared with the website worker.
+        if st.get("mode") in {"nano_banana_3_t2i", "nano_banana_3_i2i"}:
+            mode_name = str(st.get("mode") or "")
+            is_i2i = mode_name.endswith("_i2i")
+            state_key = "nano_banana_3_i2i" if is_i2i else "nano_banana_3_t2i"
+            nb3 = st.get(state_key) or {}
+            user_prompt = incoming_text.strip()
+            refs = [str(x or "").strip() for x in (nb3.get("photo_file_ids") or []) if str(x or "").strip()]
+            if not user_prompt:
+                await tg_send_message(chat_id, "Напиши prompt для Nano Banana 3.", reply_markup=_main_menu_for(user_id))
+                return {"ok": True}
+            if is_i2i and not refs:
+                await tg_send_message(chat_id, "Сначала пришли от 1 до 14 фото для Nano Banana 3.", reply_markup=_main_menu_for(user_id))
+                return {"ok": True}
+            status = _nano_banana_3_telegram_status()
+            if not status.get("available") or not status.get("generation_enabled"):
+                await tg_send_message(chat_id, "Nano Banana 3 пока отключена или тарифы не настроены. Генерация не отправлена, токены не списаны.")
+                return {"ok": True}
+            resolution = str(nb3.get("resolution") or "1K").upper()
+            aspect_ratio = str(nb3.get("aspect_ratio") or "auto")
+            background = str(nb3.get("background") or "auto")
+            output_format = str(nb3.get("output_format") or "png")
+            try:
+                cost_tokens = nb3_quote_tokens(resolution)
+                billing_user_id = int(resolve_billing_user_id(user_id))
+                request_id = str(uuid5(NAMESPACE_URL, f"nabex:telegram:nano_banana_3:{user_id}:{chat_id}:{message_id}:{mode_name}"))
+                payload = {
+                    "model": "nano-banana-3",
+                    "mode": "image_to_image" if is_i2i else "text_to_image",
+                    "prompt": user_prompt,
+                    "settings": {"resolution": resolution, "aspect_ratio": aspect_ratio, "background": background, "output_format": output_format},
+                    "reference_file_ids": refs[:14],
+                }
+                charge = prepare_nb3_charge(billing_user_id, request_id, cost_tokens, payload)
+                charge_ref_id = charge_nb3_once(billing_supabase, charge)
+            except NB3InsufficientBalance:
+                balance = int(get_balance(user_id) or 0)
+                await tg_send_message(chat_id, f"❌ Недостаточно токенов для Nano Banana 3. Нужно: {cost_tokens if 'cost_tokens' in locals() else '—'}, баланс: {balance}.", reply_markup=_topup_packs_kb())
+                return {"ok": True}
+            except (NB3BillingUnconfirmed, NB3BillingConflict) as exc:
+                await tg_send_message(chat_id, f"⚠️ Nano Banana 3: списание не удалось безопасно подтвердить ({str(exc)[:180]}). Генерация не отправлена. Не повторяй запрос, пока статус не проверен.")
+                return {"ok": True}
+            except Exception as exc:
+                await tg_send_message(chat_id, f"❌ Nano Banana 3: не удалось подготовить безопасное списание. Токены не списывались. {str(exc)[:180]}")
+                return {"ok": True}
+            job = {
+                "job_id": charge.ref_id, "generation_id": charge.ref_id,
+                "kind": "telegram_nano_banana_3_run", "provider": "nano_banana_3",
+                "model": "nano-banana-3", "user_id": int(user_id), "billing_user_id": billing_user_id,
+                "chat_id": int(chat_id), "prompt": user_prompt,
+                "mode": "image_to_image" if is_i2i else "text_to_image",
+                "resolution": resolution, "aspect_ratio": aspect_ratio,
+                "background": background, "output_format": output_format,
+                "photo_file_ids": refs[:14], "photo_urls": [],
+                "charge_tokens": cost_tokens, "charge_ref_id": charge.ref_id,
+                "charge_fingerprint": charge.fingerprint, "charge_reason": "nano_banana_3",
+                "refund_reason": "nano_banana_3_refund", "origin": "workspace_image",
+                "surface": "telegram",
+            }
+            try:
+                await enqueue_nb3_job(job)
+            except NanoBanana3EnqueueUnknown:
+                await tg_send_message(chat_id, "⏳ Nano Banana 3: статус постановки в очередь неизвестен. Не отправляй запрос повторно; списание сохраняется до сверки.")
+                return {"ok": True}
+            except Exception as exc:
+                try:
+                    await asyncio.to_thread(
+                        refund_nb3_once, billing_supabase, charge,
+                        meta={"stage": "enqueue_failed", "surface": "telegram"},
+                    )
+                    await tg_send_message(chat_id, f"❌ Nano Banana 3 не попала в очередь. Возврат {cost_tokens} токен(а) подтверждён. {str(exc)[:180]}")
+                except Exception:
+                    await tg_send_message(chat_id, "⚠️ Nano Banana 3 не попала в очередь, но возврат пока не подтверждён. Повторно запрос не отправляй; требуется сверка.")
+                return {"ok": True}
+            await tg_send_message(chat_id, f"✅ Nano Banana 3: запрос принят. Разрешение {resolution}, списано {cost_tokens} токен(а).", reply_markup=_main_menu_for(user_id))
+            st[state_key] = {**nb3, "step": "need_prompt" if not is_i2i else "need_image", "photo_file_ids": [] if is_i2i else nb3.get("photo_file_ids", [])}
             st["ts"] = _now()
             return {"ok": True}
 

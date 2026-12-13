@@ -1,12 +1,21 @@
 import unittest
 
-from nano_banana_3_feature_flags import generation_enabled, worker_enabled
+from nano_banana_3_feature_flags import generation_enabled, telegram_generation_enabled, worker_enabled
 
 
 class NanoBanana3FeatureFlagTests(unittest.TestCase):
     def test_default_is_disabled(self):
         self.assertFalse(generation_enabled({}))
+        self.assertFalse(telegram_generation_enabled({}))
         self.assertFalse(worker_enabled({}))
+
+    def test_telegram_requires_its_own_opt_in_and_the_shared_gates(self):
+        telegram = {"NABEX_NB3_TELEGRAM_ENABLED": "yes"}
+        shared = {"NABEX_NB3_GENERATION_ENABLED": "1", "NABEX_NB3_WORKER_ENABLED": "1"}
+        self.assertFalse(telegram_generation_enabled(telegram))
+        self.assertTrue(generation_enabled(shared))
+        self.assertFalse(telegram_generation_enabled(shared))
+        self.assertTrue(telegram_generation_enabled({**shared, **telegram}))
 
     def test_requires_both_explicit_opt_ins(self):
         api_only = {"NABEX_NB3_GENERATION_ENABLED": "1"}
@@ -33,9 +42,11 @@ class NanoBanana3FeatureFlagTests(unittest.TestCase):
         env = {
             "NABEX_NB3_GENERATION_ENABLED": "1",
             "NABEX_NB3_WORKER_ENABLED": "1",
+            "NABEX_NB3_TELEGRAM_ENABLED": "1",
             "NABEX_STAGING_GENERATION_DISABLED": "on",
         }
         self.assertFalse(generation_enabled(env))
+        self.assertFalse(telegram_generation_enabled(env))
         self.assertFalse(worker_enabled(env))
 
 

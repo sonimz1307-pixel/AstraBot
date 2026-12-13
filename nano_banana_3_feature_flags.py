@@ -17,6 +17,12 @@ def generation_enabled(env: Mapping[str, str] | None = None) -> bool:
     )
 
 
+def telegram_generation_enabled(env: Mapping[str, str] | None = None) -> bool:
+    """Keep Telegram submission disabled until the worker is ready for Telegram jobs."""
+    env = os.environ if env is None else env
+    return generation_enabled(env) and _flag(env.get("NABEX_NB3_TELEGRAM_ENABLED"))
+
+
 def worker_enabled(env: Mapping[str, str] | None = None) -> bool:
     """Require the shared opt-ins and the worker's KIE, Redis, and DB wiring."""
     env = os.environ if env is None else env
