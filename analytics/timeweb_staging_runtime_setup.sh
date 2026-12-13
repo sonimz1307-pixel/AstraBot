@@ -134,6 +134,13 @@ SELECT
             OR owner_role.rolbypassrls OR owner_role.rolinherit
             OR NOT has_table_privilege('nabex_analytics_mcp', v.oid, 'SELECT')
             OR EXISTS (
+                SELECT 1
+                  FROM pg_catalog.aclexplode(
+                      coalesce(v.relacl, pg_catalog.acldefault('r', v.relowner))
+                  ) acl
+                 WHERE acl.grantee = 0 AND acl.privilege_type = 'SELECT'
+            )
+            OR EXISTS (
                 SELECT 1 FROM pg_catalog.pg_auth_members m
                  WHERE m.member = owner_role.oid OR m.roleid = owner_role.oid
             )
@@ -169,6 +176,34 @@ SELECT
                has_table_privilege('nabex_analytics_mcp', v.oid,
                                    'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
            )
+    )
+    AND NOT EXISTS (
+        SELECT 1
+          FROM pg_catalog.pg_class c
+          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'nabex_analytics'
+           AND c.relkind IN ('r','p','m','f')
+           AND (
+               has_table_privilege('nabex_analytics_mcp', c.oid,
+                                   'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+               OR has_any_column_privilege('nabex_analytics_mcp', c.oid,
+                                           'SELECT,INSERT,UPDATE,REFERENCES')
+           )
+    )
+    AND NOT EXISTS (
+        SELECT 1
+          FROM pg_catalog.pg_class c
+          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'nabex_analytics'
+           AND c.relkind = 'v'
+           AND c.relname NOT IN (
+               'client_totals', 'daily_payment_ledger', 'daily_free_usage',
+               'daily_payment_reconciliation', 'daily_cash_refunds',
+               'daily_token_refunds', 'daily_provider_estimates', 'daily_revenue',
+               'daily_paid_generations', 'daily_provider_evidence',
+               'daily_provider_usage_cost_estimate', 'daily_tbank_receipts'
+           )
+           AND has_table_privilege('nabex_analytics_mcp', c.oid, 'SELECT')
     )
     AND NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_roles
