@@ -81,21 +81,46 @@ SELECT
                 WHERE m.member = r.oid OR m.roleid = r.oid
            )
     )
-    AND EXISTS (
-        SELECT 1
-          FROM pg_catalog.pg_class v
-          JOIN pg_catalog.pg_namespace n ON n.oid = v.relnamespace
-          JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = v.relowner
-         WHERE n.nspname = 'nabex_analytics'
-           AND v.relname = 'daily_tbank_receipts'
-           AND v.relkind = 'v'
-           AND owner_role.rolname = 'nabex_analytics_view_owner'
-           AND NOT (owner_role.rolcanlogin OR owner_role.rolsuper
-                    OR owner_role.rolbypassrls OR owner_role.rolinherit)
-           AND has_table_privilege('nabex_analytics_mcp', v.oid, 'SELECT')
-    )
     AND has_schema_privilege('nabex_analytics_mcp', 'nabex_analytics', 'USAGE')
     AND NOT has_schema_privilege('nabex_analytics_mcp', 'nabex_analytics', 'CREATE')
+    AND NOT EXISTS (
+        SELECT 1
+          FROM (VALUES
+              ('client_totals'),
+              ('daily_payment_ledger'),
+              ('daily_free_usage'),
+              ('daily_payment_reconciliation'),
+              ('daily_cash_refunds'),
+              ('daily_token_refunds'),
+              ('daily_provider_estimates'),
+              ('daily_revenue'),
+              ('daily_paid_generations'),
+              ('daily_provider_evidence'),
+              ('daily_provider_usage_cost_estimate'),
+              ('daily_tbank_receipts')
+          ) expected(view_name)
+          LEFT JOIN pg_catalog.pg_namespace n ON n.nspname = 'nabex_analytics'
+          LEFT JOIN pg_catalog.pg_class v
+            ON v.relnamespace = n.oid AND v.relname = expected.view_name AND v.relkind = 'v'
+          LEFT JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = v.relowner
+         WHERE v.oid IS NULL
+            OR owner_role.rolname <> 'nabex_analytics_view_owner'
+            OR owner_role.rolcanlogin OR owner_role.rolsuper
+            OR owner_role.rolbypassrls OR owner_role.rolinherit
+            OR NOT has_table_privilege('nabex_analytics_mcp', v.oid, 'SELECT')
+            OR EXISTS (
+                SELECT 1 FROM pg_catalog.pg_auth_members m
+                 WHERE m.member = owner_role.oid OR m.roleid = owner_role.oid
+            )
+            OR EXISTS (
+                SELECT 1
+                  FROM pg_catalog.pg_class src
+                  JOIN pg_catalog.pg_namespace src_schema ON src_schema.oid = src.relnamespace
+                 WHERE src.relowner = owner_role.oid
+                   AND src_schema.nspname = 'public'
+                   AND src.relkind IN ('r','p')
+            )
+    )
     AND NOT EXISTS (
         SELECT 1
           FROM pg_catalog.pg_class c
@@ -110,9 +135,16 @@ SELECT
            )
     )
     AND NOT EXISTS (
-        SELECT 1 FROM pg_catalog.pg_database d
-         WHERE d.datname = 'nabex_analytics_budget'
-    ) IS FALSE
+        SELECT 1
+          FROM pg_catalog.pg_class v
+          JOIN pg_catalog.pg_namespace n ON n.oid = v.relnamespace
+         WHERE n.nspname = 'nabex_analytics'
+           AND v.relkind = 'v'
+           AND (
+               has_table_privilege('nabex_analytics_mcp', v.oid,
+                                   'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+           )
+    )
     AND NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_roles
          WHERE rolname = 'nabex_analytics_runtime'
@@ -191,13 +223,18 @@ SELECT
           JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
           JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = p.proowner
          WHERE n.nspname = 'nabex_analytics'
-           AND p.proname = 'consume_query_budget'
-           AND pg_catalog.pg_get_function_identity_arguments(p.oid) = 'p_subject_fingerprint bytea, p_metric text, p_start_date date, p_end_date date'
+           AND p.oid = pg_catalog.to_regprocedure(
+               'nabex_analytics.consume_query_budget(bytea,text,date,date)'
+           )
            AND p.prosecdef
            AND p.proconfig @> ARRAY['search_path=pg_catalog, nabex_analytics']
            AND owner_role.rolname = 'nabex_analytics_budget_owner'
            AND NOT (owner_role.rolcanlogin OR owner_role.rolsuper
                     OR owner_role.rolbypassrls OR owner_role.rolinherit)
+           AND NOT EXISTS (
+               SELECT 1 FROM pg_catalog.pg_auth_members m
+                WHERE m.member = owner_role.oid OR m.roleid = owner_role.oid
+           )
            AND has_function_privilege('nabex_analytics_mcp', p.oid, 'EXECUTE')
            AND NOT EXISTS (
                SELECT 1
