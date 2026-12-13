@@ -27,7 +27,7 @@ From a checkout of this branch on the staging host, after the OAuth file is comp
 ```bash
 install -m 600 analytics/timeweb-staging-oauth.env.example /root/nabex-analytics-mcp-staging-oauth.env
 # Edit /root/nabex-analytics-mcp-staging-oauth.env using WorkOS STAGING values.
-docker compose --env-file /root/nabex-analytics-mcp-staging-db.env -f analytics/timeweb-staging.compose.yml config
+docker compose --env-file /root/nabex-analytics-mcp-staging-db.env -f analytics/timeweb-staging.compose.yml config >/dev/null
 docker compose --env-file /root/nabex-analytics-mcp-staging-db.env -f analytics/timeweb-staging.compose.yml up -d --build
 curl --fail --silent http://127.0.0.1:8877/healthz
 ```
