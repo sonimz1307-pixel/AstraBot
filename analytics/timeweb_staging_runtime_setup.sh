@@ -165,10 +165,7 @@ SELECT
 ")"
 [[ "$source_ready" == "t" ]] || stop "Source-view or closed-budget-database preflight failed. No role was created."
 
-# Open only the isolated budget database. PUBLIC CONNECT must remain revoked;
-# the role setup below grants CONNECT solely to the new runtime login.
-control "ALTER DATABASE $BUDGET_DB ALLOW_CONNECTIONS true;" >/dev/null
-BUDGET_OPENED=1
+BUDGET_OPENED=0
 ROLE_CREATED=0
 SUCCESS=0
 PGPASS_CREATED=0
@@ -201,6 +198,11 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# Open only the isolated budget database after the network and schema checks.
+# PUBLIC CONNECT stays revoked; only the runtime login receives an explicit grant.
+control "ALTER DATABASE $BUDGET_DB ALLOW_CONNECTIONS true;" >/dev/null
+BUDGET_OPENED=1
+
 budget_ready="$(docker exec "$CONTAINER" psql -X -w -v ON_ERROR_STOP=1 -At \
     -U "$admin" -d "$BUDGET_DB" -c "
 SELECT
@@ -216,6 +218,10 @@ SELECT
            AND owner_role.rolname = 'nabex_analytics_budget_owner'
            AND NOT (owner_role.rolcanlogin OR owner_role.rolsuper
                     OR owner_role.rolbypassrls OR owner_role.rolinherit)
+           AND NOT EXISTS (
+               SELECT 1 FROM pg_catalog.pg_auth_members m
+                WHERE m.member = owner_role.oid OR m.roleid = owner_role.oid
+           )
     )
     AND EXISTS (
         SELECT 1
