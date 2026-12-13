@@ -17,7 +17,7 @@ from queue_redis import dequeue_job
 from nano_banana_pro import handle_nano_banana_pro
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
 from nano_banana_2_piapi import handle_nano_banana_2
-from billing_db import add_tokens
+from billing_db import add_tokens, record_seedance_kie_task_id
 from seedance_kie import run_seedance_kie_image_to_video, run_seedance_kie_omni_reference, run_seedance_kie_text_to_video
 
 # --- Telegram ---
@@ -1413,6 +1413,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
         service_mode = str(job.get("service_mode") or "public").strip() or "public"
 
         charge_tokens = int(job.get("charge_tokens") or 0)
+        charge_ref_id = str(job.get("charge_ref_id") or "").strip() if provider_kind == "seedance_kie" else ""
         task_id: Optional[str] = None
 
         if not chat_id or not user_id:
@@ -1482,11 +1483,15 @@ async def handle_job(job: Dict[str, Any]) -> None:
                     else:
                         seedance_model = "seedance-kie-480p" if task_type == "seedance-2-fast" else "seedance-kie-720p"
 
-                def _remember_seedance_kie_task_id(created_task_id: str) -> None:
+                async def _remember_seedance_kie_task_id(created_task_id: str) -> None:
                     nonlocal task_id
                     task_id_text = str(created_task_id or "").strip()
                     if task_id_text:
                         task_id = task_id_text
+                        if charge_ref_id and charge_tokens > 0:
+                            linked = await asyncio.to_thread(record_seedance_kie_task_id, charge_ref_id, task_id)
+                            if not linked:
+                                raise RuntimeError("Seedance KIE could not link the task to its original debit")
 
                 if job_mode == "omni_reference" or reference_videos or reference_audios:
                     url = await run_seedance_kie_omni_reference(
@@ -1672,7 +1677,13 @@ async def handle_job(job: Dict[str, Any]) -> None:
 
             if charge_tokens > 0:
                 try:
-                    add_tokens(user_id, int(charge_tokens), reason="seedance_video_refund", meta={"error": final_error[:300], "task_id": task_id or ""})
+                    add_tokens(
+                        user_id,
+                        int(charge_tokens),
+                        reason="seedance_video_refund",
+                        ref_id=charge_ref_id or None,
+                        meta={"error": final_error[:300], "task_id": task_id or ""},
+                    )
                 except TypeError:
                     try:
                         add_tokens(user_id, int(charge_tokens), reason="seedance_video_refund")
