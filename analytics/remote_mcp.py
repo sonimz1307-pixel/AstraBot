@@ -59,7 +59,7 @@ def _mcp_database_connection(dsn_environment=MCP_METRICS_DSN_ENV):
     conn = psycopg.connect(_required_environment_value(dsn_environment), connect_timeout=5)
     try:
         if conn.info.user != runtime_login_role:
-            raise RuntimeError("Analytics MCP DSN must use the dedicated runtime login role")
+            raise RuntimeError("Analytics MCP DSN must use the dedicated login role (runtime login)")
         if runtime_login_role != MCP_DATABASE_ROLE:
             # SET ROLE is session-scoped. Commit it before the read-only verification
             # transaction so the effective permission role remains active for the
