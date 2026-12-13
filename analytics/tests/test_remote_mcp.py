@@ -52,7 +52,7 @@ class RemoteTests(unittest.TestCase):
         with patch.dict(os.environ, {"NABEX_ANALYTICS_MCP_DSN": "dbname=fixture"}), patch(
             "psycopg.connect", return_value=conn
         ):
-            with self.assertRaisesRegex(RuntimeError, "dedicated login"):
+            with self.assertRaisesRegex(RuntimeError, "runtime login"):
                 _mcp_database_connection()
         conn.execute.assert_not_called()
         conn.close.assert_called_once()
@@ -80,7 +80,61 @@ class RemoteTests(unittest.TestCase):
                             _mcp_database_connection()
                         conn.close.assert_called_once()
                 self.assertEqual(conn.execute.call_args_list[0].args, ("SET TRANSACTION READ ONLY",))
-                self.assertEqual(conn.execute.call_args_list[1].args[1], ("nabex_analytics_mcp",))
+                self.assertEqual(
+                    conn.execute.call_args_list[1].args[1],
+                    ("nabex_analytics_mcp", "nabex_analytics_mcp",
+                     "nabex_analytics_mcp", "nabex_analytics_mcp"),
+                )
+
+    def test_runtime_login_assumes_the_separate_nologin_permission_role(self):
+        from contextlib import nullcontext
+        import os
+        from unittest.mock import patch
+        from analytics.remote_mcp import _mcp_database_connection
+
+        conn = Mock()
+        conn.info.user = "nabex_analytics_runtime"
+        conn.transaction.return_value = nullcontext()
+        conn.execute.return_value.fetchone.return_value = (True,)
+        config = {
+            "NABEX_ANALYTICS_MCP_DSN": "dbname=staging",
+            "NABEX_ANALYTICS_MCP_LOGIN_ROLE": "nabex_analytics_runtime",
+        }
+        with patch.dict(os.environ, config, clear=True), patch(
+            "psycopg.connect", return_value=conn
+        ):
+            self.assertIs(_mcp_database_connection(), conn)
+
+        self.assertEqual(conn.execute.call_args_list[0].args, ("SET ROLE nabex_analytics_mcp",))
+        conn.commit.assert_called_once()
+        self.assertEqual(conn.execute.call_args_list[1].args, ("SET TRANSACTION READ ONLY",))
+        self.assertEqual(
+            conn.execute.call_args_list[2].args[1],
+            ("nabex_analytics_runtime", "nabex_analytics_mcp",
+             "nabex_analytics_runtime", "nabex_analytics_mcp"),
+        )
+        conn.close.assert_not_called()
+
+    def test_runtime_login_is_closed_when_the_permission_role_check_fails(self):
+        from contextlib import nullcontext
+        import os
+        from unittest.mock import patch
+        from analytics.remote_mcp import _mcp_database_connection
+
+        conn = Mock()
+        conn.info.user = "nabex_analytics_runtime"
+        conn.transaction.return_value = nullcontext()
+        conn.execute.return_value.fetchone.return_value = (False,)
+        config = {
+            "NABEX_ANALYTICS_MCP_DSN": "dbname=staging",
+            "NABEX_ANALYTICS_MCP_LOGIN_ROLE": "nabex_analytics_runtime",
+        }
+        with patch.dict(os.environ, config, clear=True), patch(
+            "psycopg.connect", return_value=conn
+        ):
+            with self.assertRaisesRegex(RuntimeError, "unexpected identity or privileges"):
+                _mcp_database_connection()
+        conn.close.assert_called_once()
 
     def test_budget_and_metrics_can_use_separate_databases(self):
         from analytics import remote_mcp
@@ -146,12 +200,14 @@ class RemoteTests(unittest.TestCase):
             "NABEX_OAUTH_ALLOWED_CLIENT_IDS": "nabex-test-client",
             "NABEX_OAUTH_REQUIRED_ROLE": "nabex_admin",
             "NABEX_OAUTH_ALLOWED_ORG_IDS": "org_nabex",
-            "NABEX_ANALYTICS_MCP_DSN": "postgresql://nabex_analytics_mcp@localhost/db",
+            "NABEX_ANALYTICS_MCP_DSN": "postgresql://nabex_analytics_runtime@localhost/db",
+            "NABEX_ANALYTICS_MCP_LOGIN_ROLE": "nabex_analytics_runtime",
             "NABEX_ANALYTICS_SUBJECT_HMAC_KEY": "é" * 16,
         }
         cases = (
             ("NABEX_ANALYTICS_MCP_DSN", None, KeyError),
             ("NABEX_ANALYTICS_MCP_DSN", " ", ValueError),
+            ("NABEX_ANALYTICS_MCP_LOGIN_ROLE", " ", ValueError),
             ("NABEX_ANALYTICS_SUBJECT_HMAC_KEY", None, KeyError),
             ("NABEX_ANALYTICS_SUBJECT_HMAC_KEY", " ", ValueError),
             ("NABEX_ANALYTICS_SUBJECT_HMAC_KEY", "é" * 15, ValueError),
