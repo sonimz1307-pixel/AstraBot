@@ -1,3 +1,4 @@
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -148,24 +149,32 @@ class NanoBanana3TelegramWebhookTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(job["photo_file_ids"], ["fixture-reference"])
             self.assertEqual(job["charge_tokens"], 2)
 
-    async def test_disabled_nano_banana_3_never_charges_or_enqueues(self):
+    async def test_nano_banana_3_website_activation_does_not_activate_telegram(self):
         with (
+            patch.dict(os.environ, {
+                "NABEX_NB3_GENERATION_ENABLED": "1",
+                "NABEX_NB3_WORKER_ENABLED": "1",
+                "NABEX_STAGING_GENERATION_DISABLED": "0",
+                "NABEX_NB3_TOKENS_1K": "2",
+                "NABEX_NB3_TOKENS_2K": "3",
+                "NABEX_NB3_TOKENS_4K": "5",
+                "NABEX_NB3_TOKENS_8K": "9",
+            }, clear=True),
             patch.object(bot, "STATE", {}),
             patch.object(bot, "PROCESSED_MESSAGES", {}),
             patch.object(bot, "WEBHOOK_SECRET", "test-webhook"),
             patch.object(bot, "_schedule_track_user_activity"),
             patch.object(bot, "_seedance25_update_needs_shared_lookup", return_value=False),
-            patch.object(bot, "_nano_banana_3_telegram_status", return_value={
-                "available": True,
-                "generation_enabled": False,
-                "tokens": {"1K": 3},
-            }),
             patch.object(bot, "prepare_nb3_charge") as prepare,
             patch.object(bot, "charge_nb3_once") as charge_once,
             patch.object(bot, "enqueue_nb3_job", new_callable=AsyncMock) as enqueue,
             patch.object(bot, "tg_send_message", new_callable=AsyncMock),
             patch.object(bot, "tg_answer_callback_query", new_callable=AsyncMock),
         ):
+            status = bot._nano_banana_3_telegram_status()
+            self.assertTrue(status["available"])
+            self.assertFalse(status["generation_enabled"])
+
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=bot.app),
                 base_url="http://test",

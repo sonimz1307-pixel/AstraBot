@@ -114,7 +114,7 @@ from nano_banana_3_pricing import (
     quote_tokens as nb3_quote_tokens,
     NanoBanana3PricingUnavailable,
 )
-from nano_banana_3_feature_flags import generation_enabled as nb3_generation_enabled
+from nano_banana_3_feature_flags import telegram_generation_enabled as nb3_telegram_generation_enabled
 from nano_banana_3_queue import enqueue_nb3_job, NanoBanana3EnqueueUnknown
 from gpt_image_26_kie import (
     normalize_model as normalize_gpt_image_26_model,
@@ -2047,8 +2047,7 @@ def _gpt_image_26_telegram_cost(model: str) -> int:
 
 def _nano_banana_3_telegram_status() -> dict:
     try:
-        enabled = bool(nb3_generation_enabled())
-        return nb3_tariff_response(generation_enabled=enabled)
+        return nb3_tariff_response(generation_enabled=nb3_telegram_generation_enabled())
     except Exception:
         logging.exception("Nano Banana 3 Telegram tariff status unavailable")
         return {"available": False, "generation_enabled": False, "tokens": {}}
