@@ -64,6 +64,22 @@ class TimewebStagingSetupTests(unittest.TestCase):
         self.assertIn("NABEX_ANALYTICS_SUBJECT_HMAC_KEY", self.script)
         self.assertNotIn('printf "runtime_password=', self.script)
 
+    def test_timeweb_compose_is_private_and_uses_existing_network(self):
+        compose = (ROOT / "timeweb-staging.compose.yml").read_text(encoding="utf-8")
+        self.assertIn('"127.0.0.1:8877:8000"', compose)
+        self.assertIn("external: true", compose)
+        self.assertIn("${SUPABASE_DOCKER_NETWORK", compose)
+        self.assertIn("/root/nabex-analytics-mcp-staging-db.env", compose)
+        self.assertIn("/root/nabex-analytics-mcp-staging-oauth.env", compose)
+        self.assertIn("read_only: true", compose)
+        self.assertIn("cap_drop:", compose)
+
+    def test_timeweb_image_runs_non_root_and_checks_both_database_connections(self):
+        dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        self.assertIn("USER 10001:10001", dockerfile)
+        self.assertIn("_mcp_database_connection()", dockerfile)
+        self.assertIn("_mcp_database_connection(MCP_BUDGET_DSN_ENV)", dockerfile)
+
 
 if __name__ == "__main__":
     unittest.main()
