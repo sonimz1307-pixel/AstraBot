@@ -299,7 +299,8 @@ SELECT
            AND p.proconfig @> ARRAY['search_path=pg_catalog, nabex_analytics']
            AND owner_role.rolname = 'nabex_analytics_budget_owner'
            AND NOT (owner_role.rolcanlogin OR owner_role.rolsuper
-                    OR owner_role.rolbypassrls OR owner_role.rolinherit)
+                    OR owner_role.rolbypassrls OR owner_role.rolinherit
+                    OR owner_role.rolcreatedb OR owner_role.rolcreaterole OR owner_role.rolreplication)
            AND NOT EXISTS (
                SELECT 1 FROM pg_catalog.pg_auth_members m
                 WHERE m.member = owner_role.oid OR m.roleid = owner_role.oid
