@@ -315,6 +315,7 @@ SELECT
            )
     )
     AND has_schema_privilege('nabex_analytics_mcp', 'nabex_analytics', 'USAGE')
+    AND NOT has_schema_privilege('nabex_analytics_mcp', 'nabex_analytics', 'CREATE')
     AND NOT has_table_privilege(
         'nabex_analytics_mcp', 'nabex_analytics.query_access_budget',
         'SELECT,INSERT,UPDATE,DELETE,TRUNCATE'
