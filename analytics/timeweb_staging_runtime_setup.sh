@@ -108,6 +108,7 @@ SELECT
     )
     AND has_schema_privilege('nabex_analytics_mcp', 'nabex_analytics', 'USAGE')
     AND NOT has_schema_privilege('nabex_analytics_mcp', 'nabex_analytics', 'CREATE')
+    AND NOT has_schema_privilege('nabex_analytics_mcp', 'public', 'CREATE')
     AND NOT EXISTS (
         SELECT 1
           FROM (VALUES
@@ -132,6 +133,7 @@ SELECT
             OR owner_role.rolname <> 'nabex_analytics_view_owner'
             OR owner_role.rolcanlogin OR owner_role.rolsuper
             OR owner_role.rolbypassrls OR owner_role.rolinherit
+            OR owner_role.rolcreatedb OR owner_role.rolcreaterole OR owner_role.rolreplication
             OR NOT has_table_privilege('nabex_analytics_mcp', v.oid, 'SELECT')
             OR CASE WHEN v.oid IS NULL THEN false ELSE EXISTS (
                 SELECT 1
@@ -215,7 +217,7 @@ SELECT
             coalesce(d.datacl, pg_catalog.acldefault('d', d.datdba))
         ) a
          WHERE d.datname = 'nabex_analytics_budget'
-           AND a.grantee = 0 AND a.privilege_type = 'CONNECT'
+           AND a.grantee <> d.datdba AND a.privilege_type = 'CONNECT'
     )
     AND EXISTS (
         SELECT 1 FROM pg_catalog.pg_database d
@@ -277,7 +279,8 @@ SELECT
            AND t.relkind = 'r'
            AND owner_role.rolname = 'nabex_analytics_budget_owner'
            AND NOT (owner_role.rolcanlogin OR owner_role.rolsuper
-                    OR owner_role.rolbypassrls OR owner_role.rolinherit)
+                    OR owner_role.rolbypassrls OR owner_role.rolinherit
+                    OR owner_role.rolcreatedb OR owner_role.rolcreaterole OR owner_role.rolreplication)
            AND NOT EXISTS (
                SELECT 1 FROM pg_catalog.pg_auth_members m
                 WHERE m.member = owner_role.oid OR m.roleid = owner_role.oid
@@ -325,7 +328,7 @@ SELECT
             coalesce(d.datacl, pg_catalog.acldefault('d', d.datdba))
         ) a
         WHERE d.datname = current_database()
-          AND a.grantee = 0 AND a.privilege_type = 'CONNECT'
+          AND a.grantee <> d.datdba AND a.privilege_type = 'CONNECT'
     );
 ")"
 [[ "$budget_ready" == "t" ]] || stop "Budget database objects or privileges do not match the reviewed isolated design."
