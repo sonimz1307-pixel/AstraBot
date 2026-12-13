@@ -7031,6 +7031,9 @@ async def workspace_video_run(
 
     charged = False
     generation_id: Optional[str] = requested_generation_id or None
+    if provider == "seedance_kie" and charge_ref_id:
+        generation_id = str(uuid4())
+        charge_meta["generation_id"] = generation_id
     generation_inserted = False
     wan3_job_id = (requested_wan3_job_id or uuid4().hex) if provider == "wan3" else ""
     wan3_enqueue_started = False
