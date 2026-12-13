@@ -92,6 +92,62 @@ class NanoBanana3TelegramWebhookTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(job["output_format"], "webp")
             self.assertEqual(job["surface"], "telegram")
 
+    async def test_edit_reference_and_prompt_reach_existing_reliable_queue(self):
+        user_id = 203
+        charge = SimpleNamespace(ref_id="b5d8f6c4-5c12-4c0f-a0de-51a0bbf9d78c", fingerprint="test-fingerprint")
+        with (
+            patch.object(bot, "STATE", {}),
+            patch.object(bot, "PROCESSED_MESSAGES", {}),
+            patch.object(bot, "WEBHOOK_SECRET", "test-webhook"),
+            patch.object(bot, "_schedule_track_user_activity"),
+            patch.object(bot, "_seedance25_update_needs_shared_lookup", return_value=False),
+            patch.object(bot, "_nano_banana_3_telegram_status", return_value={
+                "available": True,
+                "generation_enabled": True,
+                "tokens": {"1K": 2},
+            }),
+            patch.object(bot, "nb3_quote_tokens", return_value=2),
+            patch.object(bot, "resolve_billing_user_id", return_value=user_id),
+            patch.object(bot, "prepare_nb3_charge", return_value=charge) as prepare,
+            patch.object(bot, "charge_nb3_once", return_value=charge.ref_id) as charge_once,
+            patch.object(bot, "enqueue_nb3_job", new_callable=AsyncMock) as enqueue,
+            patch.object(bot, "tg_get_file_path", new=AsyncMock(return_value="fixture.jpg")),
+            patch.object(bot, "tg_download_file_bytes", new=AsyncMock(return_value=b"fixture-image")),
+            patch.object(bot, "tg_send_message", new_callable=AsyncMock) as send,
+        ):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=bot.app),
+                base_url="http://test",
+            ) as client:
+                await self._post_sequence(
+                    client, user_id, ["Фото будущего", "🍌 Nano Banana 3", "Картинка→Картинка"]
+                )
+                photo = await client.post("/webhook/test-webhook", json={
+                    "message": {
+                        "message_id": 4,
+                        "from": {"id": user_id},
+                        "chat": {"id": user_id, "type": "private"},
+                        "photo": [{"file_id": "fixture-reference"}],
+                    },
+                })
+                self.assertEqual(photo.status_code, 200)
+                self.assertEqual(photo.json(), {"ok": True})
+                self.assertIn("фото 1/14 принято", send.await_args.args[1])
+                charge_once.assert_not_called()
+                enqueue.assert_not_awaited()
+
+                await self._post_sequence(client, user_id, ["Замени фон"], start_message_id=5)
+
+            charge_once.assert_called_once_with(bot.billing_supabase, charge)
+            self.assertEqual(prepare.call_args.args[3]["reference_file_ids"], ["fixture-reference"])
+            enqueue.assert_awaited_once()
+            job = enqueue.await_args.args[0]
+            self.assertEqual(job["kind"], "telegram_nano_banana_3_run")
+            self.assertEqual(job["mode"], "image_to_image")
+            self.assertEqual(job["prompt"], "Замени фон")
+            self.assertEqual(job["photo_file_ids"], ["fixture-reference"])
+            self.assertEqual(job["charge_tokens"], 2)
+
     async def test_disabled_nano_banana_3_never_charges_or_enqueues(self):
         with (
             patch.object(bot, "STATE", {}),

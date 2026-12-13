@@ -15937,7 +15937,11 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             nb3["step"] = "collect_refs"
             st["nano_banana_3_i2i"] = nb3
             st["ts"] = _now()
-            await tg_send_message(chat_id, f"Nano Banana 3: фото {len(refs)}/14 принято. Можешь отправить ещё или сразу написать prompt.", reply_markup=_nano_banana_3_settings_inline_kb(nb3, "i2i", len(refs)))
+            await tg_send_message(
+                chat_id,
+                f"Nano Banana 3: фото {len(refs)}/14 принято. Можешь отправить ещё или сразу написать prompt.",
+                reply_markup=_nano_banana_3_settings_inline_kb(nb3, "i2i"),
+            )
             return {"ok": True}
 
         # ---- NANO BANANA 2 LITE (KIE): ждём reference images ----
