@@ -16,6 +16,9 @@ stop() {
 
 [[ "$(hostname -s)" == "$EXPECTED_HOST" ]] || stop "This deployment is restricted to $EXPECTED_HOST."
 [[ "$(id -u)" == "0" ]] || stop "Run from the root console on the staging host."
+for command_name in docker curl python3 stat seq; do
+    command -v "$command_name" >/dev/null 2>&1 || stop "Required command is missing: $command_name"
+done
 [[ -f "$DB_ENV_FILE" && -f "$OAUTH_ENV_FILE" ]] || stop "The generated DB env file and completed WorkOS staging env file are both required."
 [[ "$(stat -c '%a' "$DB_ENV_FILE")" == "600" ]] || stop "The DB env file must have mode 0600."
 [[ "$(stat -c '%a' "$OAUTH_ENV_FILE")" == "600" ]] || stop "The OAuth env file must have mode 0600."
@@ -67,7 +70,7 @@ if len(db["NABEX_ANALYTICS_SUBJECT_HMAC_KEY"].encode("utf-8")) < 32:
     raise SystemExit("STOP: subject HMAC key is too short.")
 for key in ("NABEX_ANALYTICS_MCP_DSN", "NABEX_ANALYTICS_MCP_BUDGET_DSN"):
     dsn = urlsplit(db[key])
-    if dsn.scheme not in ("postgres", "postgresql") or dsn.hostname != "supabase-db" or dsn.username != "nabex_analytics_runtime":
+    if dsn.scheme not in ("postgres", "postgresql") or dsn.hostname != "supabase-db" or dsn.username != "nabex_analytics_runtime" or not dsn.password:
         raise SystemExit(f"STOP: {key} must use the private supabase-db host and runtime login.")
 for key in ("NABEX_OAUTH_ISSUER", "NABEX_OAUTH_JWKS"):
     u = urlsplit(oauth[key])
