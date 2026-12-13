@@ -2,7 +2,7 @@ name: NABEX analytics verification
 on:
   workflow_dispatch:
   push:
-    branches: [feature/nabex-analytics]
+    branches: [feature/nabex-analytics, feature/nabex-analytics-separate-budget]
 permissions:
   contents: read
 jobs:
