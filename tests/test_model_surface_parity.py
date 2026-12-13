@@ -54,7 +54,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
         worker = _read("worker_workspace_image.py")
         self.assertIn("NABEX_GPT_IMAGE_26_TELEGRAM_ENABLED", main)
         self.assertIn("NABEX_GPT_IMAGE_26_TELEGRAM_ENABLED", worker)
-        self.assertIn("nb3_generation_enabled()", main)
+        self.assertIn("nb3_telegram_generation_enabled()", main)
         self.assertIn("nb3_worker_enabled()", worker)
 
     def test_telegram_settings_match_the_supported_model_controls(self):
