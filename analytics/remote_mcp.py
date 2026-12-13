@@ -133,6 +133,10 @@ class Verifier(TokenVerifier):
         self.allowed_org_ids = frozenset(allowed_org_ids)
         self.keys = jwt.PyJWKClient(https_url(jwks_url), timeout=5)
 
+    def _deny(self, reason):
+        logger.warning("Analytics MCP OAuth diagnostic: %s", reason)
+        return None
+
     def decode(self, token):
         key = self.keys.get_signing_key_from_jwt(token)
         claims = jwt.decode(token, key.key, algorithms=["RS256"],
@@ -140,36 +144,48 @@ class Verifier(TokenVerifier):
                             options={"require": ["exp", "iss", "aud", "sub"]})
         subject = claims.get("sub")
         if not isinstance(subject, str) or not subject.strip():
-            return None
+            return self._deny("subject")
         scopes = claims.get("scope", "")
         if not isinstance(scopes, str) or SCOPE not in scopes.split():
-            return None
+            return self._deny("scope")
         client = claims.get("client_id") or claims.get("azp")
         if not isinstance(client, str) or client not in self.allowed_client_ids:
-            return None
+            return self._deny("client")
         if claims.get("sub_profile") == "ai_agent":
-            return None
+            return self._deny("subject_profile")
         org_id = claims.get("org_id")
         if not isinstance(org_id, str) or org_id not in self.allowed_org_ids:
-            return None
+            return self._deny("organization")
         roles = claims.get("roles")
         if (not isinstance(roles, list)
                 or any(not isinstance(role, str) for role in roles)
                 or self.required_role not in roles):
-            if os.environ.get("NABEX_MCP_LOG_ROLE_DENIALS") == "true":
-                logger.warning("Analytics MCP OAuth denied: required administrative role missing")
-            return None
+            return self._deny("role")
         return VerifiedAccessToken(token=token, client_id=client,
                                    scopes=scopes.split(), expires_at=int(claims["exp"]),
                                    subject=subject)
 
     async def verify_token(self, token):
         if len(token) > 16384:
-            return None
+            return self._deny("token_length")
         try:
             return await anyio.to_thread.run_sync(self.decode, token)
+        except jwt.InvalidAudienceError:
+            return self._deny("audience")
+        except jwt.InvalidIssuerError:
+            return self._deny("issuer")
+        except jwt.ExpiredSignatureError:
+            return self._deny("expiry")
+        except jwt.MissingRequiredClaimError:
+            return self._deny("required_claim")
+        except jwt.PyJWKClientError:
+            return self._deny("signing_key")
+        except jwt.InvalidSignatureError:
+            return self._deny("signature")
+        except jwt.InvalidTokenError:
+            return self._deny("invalid_token")
         except Exception:
-            return None
+            return self._deny("verification_error")
 
 MINIMUM_COHORT_SIZE = 5
 
@@ -288,9 +304,31 @@ def suppress_small_client_totals(rows):
             safe_rows.append({})
     return safe_rows
 
+class _OAuthDiagnosticMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope["path"] != MCP_RESOURCE_PATH:
+            return await self.app(scope, receive, send)
+        bearer_present = any(
+            key.lower() == b"authorization" and value.lower().startswith(b"bearer ")
+            for key, value in scope.get("headers", ())
+        )
+
+        async def send_with_diagnostic(message):
+            if message["type"] == "http.response.start" and message["status"] == 401:
+                reason = "bearer_rejected" if bearer_present else "bearer_missing"
+                logger.warning("Analytics MCP OAuth diagnostic: %s", reason)
+            await send(message)
+
+        return await self.app(scope, receive, send_with_diagnostic)
+
+
 class _AnalyticsMCP(FastMCP):
     def streamable_http_app(self):
         app = super().streamable_http_app()
+        app.add_middleware(_OAuthDiagnosticMiddleware)
         # The SDK's generated route can normalize a bare issuer by adding a slash.
         # Serve the exact discovery identifier while keeping the SDK's auth challenge.
         for index, route in enumerate(app.routes):
