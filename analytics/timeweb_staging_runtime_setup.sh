@@ -67,6 +67,31 @@ if ! admin_is_superuser; then
     admin_is_superuser || stop "Cannot access a PostgreSQL administrator in the staging container."
 fi
 
+missing_views="$(control "
+SELECT coalesce(string_agg(expected.view_name, ', ' ORDER BY expected.view_name), '')
+  FROM (VALUES
+      ('client_totals'),
+      ('daily_payment_ledger'),
+      ('daily_free_usage'),
+      ('daily_payment_reconciliation'),
+      ('daily_cash_refunds'),
+      ('daily_token_refunds'),
+      ('daily_provider_estimates'),
+      ('daily_revenue'),
+      ('daily_paid_generations'),
+      ('daily_provider_evidence'),
+      ('daily_provider_usage_cost_estimate'),
+      ('daily_tbank_receipts')
+  ) expected(view_name)
+  LEFT JOIN pg_catalog.pg_namespace n ON n.nspname = 'nabex_analytics'
+  LEFT JOIN pg_catalog.pg_class v
+    ON v.relnamespace = n.oid AND v.relname = expected.view_name AND v.relkind = 'v'
+  LEFT JOIN pg_catalog.pg_roles owner_role ON owner_role.oid = v.relowner
+ WHERE v.oid IS NULL
+    OR owner_role.rolname <> 'nabex_analytics_view_owner'
+;")"
+[[ -z "$missing_views" ]] || stop "Required aggregate views are missing or have the wrong owner: $missing_views"
+
 source_ready="$(control "
 SELECT
     current_database() = 'postgres'
