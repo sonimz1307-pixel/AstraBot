@@ -1,6 +1,7 @@
 # billing_db.py
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from datetime import datetime, timezone
@@ -242,6 +243,48 @@ def get_balance_history(telegram_user_id: int, *, limit: int = 30) -> List[Dict[
             }
         )
     return items
+
+
+def record_seedance_kie_task_id(charge_ref_id: str, task_id: str) -> bool:
+    """Attach a Telegram KIE task to its original Seedance 2.0 debit."""
+    task = str(task_id or "").strip()
+    try:
+        ref = str(uuid.UUID(str(charge_ref_id)))
+    except ValueError:
+        return False
+    if not task or supabase is None:
+        return False
+
+    ledger = supabase.table("bot_balance_ledger")
+    for _ in range(2):
+        response = (
+            ledger.select("id,meta")
+            .eq("ref_id", ref)
+            .eq("reason", "seedance_video")
+            .lt("delta_tokens", 0)
+            .limit(2)
+            .execute()
+        )
+        rows = response.data or []
+        if len(rows) != 1:
+            return False
+        row = rows[0]
+        meta = row.get("meta")
+        if not isinstance(meta, dict) or meta.get("provider_kind") != "seedance_kie":
+            return False
+        existing_task = meta.get("provider_task_id")
+        if existing_task:
+            return existing_task == task
+
+        updated = (
+            ledger.update({"meta": {**meta, "provider_task_id": task}})
+            .eq("id", row["id"])
+            .eq("meta", json.dumps(meta, separators=(",", ":"), ensure_ascii=False))
+            .execute()
+        )
+        if updated.data:
+            return True
+    return False
 
 
 def add_tokens(
