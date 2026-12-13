@@ -2,6 +2,24 @@
 
 No deployment or database migration is performed by this document.
 
+## Timeweb staging runtime-role bootstrap — prepared, not executed
+
+The separate Timeweb staging host is \`nabex-supabase-stage\`; its PostgreSQL container is \`supabase-db\`. The reviewed source database is \`postgres\`, and the isolated query-budget database is \`nabex_analytics_budget\`. This is a separate target from the existing Render synthetic-data MCP staging service.
+
+\`timeweb_staging_runtime_setup.sh\` is an operator-invoked, guarded bootstrap for that host only. It refuses to run on another hostname, requires PostgreSQL to have no public port binding (loopback-only bindings are accepted), and checks the existing NOLOGIN permission role, view owner, all twelve aggregate views used by the MCP reader, the budget table and SECURITY DEFINER function, and the absence of direct reader access to source/budget tables. If any check fails, it stops before creating the runtime role.
+
+When the checks pass, the script creates \`nabex_analytics_runtime\` as LOGIN/NOINHERIT, grants membership in \`nabex_analytics_mcp\` (which remains NOLOGIN), grants database CONNECT, and enables connections to \`nabex_analytics_budget\` while preserving the existing PUBLIC CONNECT revocation. It verifies both database logins and effective privileges without calling the budget function or reading financial/customer rows. It writes the two internal Docker-network DSNs and a new subject HMAC key to \`/root/nabex-analytics-mcp-staging-db.env\` with mode 0600; secret values are not printed. The database ports remain unpublished on public interfaces.
+
+Run only from the root console on \`nabex-supabase-stage\`:
+
+\`\`\`bash
+bash analytics/timeweb_staging_runtime_setup.sh
+\`\`\`
+
+The script does not apply analytics migrations, create missing aggregate views, change billing rows, deploy the MCP container, configure WorkOS OAuth, change DNS/TLS, or touch production. If one of the twelve views is missing, stop and review the staging schema before proceeding. The script has been added to the feature branch but has **not** been run; no Timeweb role or database change is claimed.
+
+The MCP container must later join the Docker network recorded in the generated env file. Keep its database connections internal and bind any local verification port to \`127.0.0.1\`; do not expose PostgreSQL. A public HTTPS MCP resource URL and matching WorkOS staging audience must be configured separately before ChatGPT can connect to a Timeweb-hosted service.
+
 ## Render web service
 
 Use the [staging Blueprint](render-mcp-staging.yaml) to prepare a separate web service named `nabex-analytics-mcp-staging`. When creating its Render plan, select the `feature/nabex-analytics` branch and set **Blueprint Path** to `analytics/render-mcp-staging.yaml`. Leave Blueprint Auto Sync off and review the plan before applying it. The service uses Render's Free plan for staging and disables automatic deploys and previews.
