@@ -53,8 +53,10 @@ class TimewebStagingSetupTests(unittest.TestCase):
     def test_runtime_login_is_non_inheriting_and_uses_only_permission_role(self):
         self.assertIn("nabex_analytics_runtime", self.script)
         self.assertIn("LOGIN NOINHERIT NOSUPERUSER", self.script)
-        self.assertIn("GRANT nabex_analytics_mcp TO nabex_analytics_runtime", self.script)
-        self.assertIn("SET ROLE nabex_analytics_mcp", self.script)
+        self.assertIn('PERMISSION_ROLE="nabex_analytics_mcp"', self.script)
+        self.assertIn('RUNTIME_ROLE="nabex_analytics_runtime"', self.script)
+        self.assertIn("GRANT $PERMISSION_ROLE TO $RUNTIME_ROLE", self.script)
+        self.assertIn("SET ROLE $PERMISSION_ROLE", self.script)
 
     def test_secrets_are_generated_and_saved_without_console_output(self):
         self.assertIn("openssl rand -hex 32", self.script)
