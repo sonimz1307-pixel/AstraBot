@@ -109,6 +109,7 @@ from happywan_billing import (
     charge_happywan_once, prepare_happywan_charge, refund_happywan_once,
 )
 from happywan_kie import (
+    HAPPYWAN_GENERATION_ENABLED,
     HappyWanTaskFailedError, HappyWanTaskPendingError,
     normalize_happywan_aspect_ratio, normalize_happywan_duration,
     normalize_happywan_resolution, happywan_tokens_for_seconds, validate_happywan_image_bytes,
@@ -6516,8 +6517,8 @@ def _workspace_video_charge_spec(
                 "output_reserved_seconds": breakdown["output_reserved_seconds"],
                 "billable_seconds": breakdown["billable_seconds"],
                 "provider_credits_reserved": breakdown["provider_credits_reserved"],
-                "candidate_tokens_per_second": breakdown["tokens_per_second"],
-                "tariff_gate": "approval_required",
+                "tokens_per_second": breakdown["tokens_per_second"],
+                "tariff_version": "happywan_standard_v1",
             },
         }
 
@@ -6694,6 +6695,11 @@ async def workspace_video_run(
         raise HTTPException(status_code=400, detail=f"Provider {provider} is not supported in /video/run yet")
     seedance_price_limit = _workspace_seedance_price_limit(provider, form.get("max_tokens"))
     if provider == "happywan":
+        if not HAPPYWAN_GENERATION_ENABLED:
+            raise HTTPException(
+                status_code=503,
+                detail="HappyWan Standard tariff is approved, but generation is disabled pending safety verification. Tokens were not charged.",
+            )
         queue_conflicts = happywan_queue_conflicts(HAPPYWAN_QUEUE_NAME)
         if queue_conflicts:
             raise HTTPException(status_code=503, detail="HappyWan queue misconfigured: " + ", ".join(queue_conflicts) + ". Tokens were not charged.")
