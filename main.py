@@ -12952,7 +12952,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         
 
         # ----- WebApp data (HappyWan settings) -----
-        if str(payload.get("type") or "").lower().strip() == "happywan_settings" or str(payload.get("provider") or provider_raw or "").lower().strip() == "happywan":
+        if str(payload.get("type") or "").lower().strip() == "happywan_settings" or str(payload.get("provider") or "").lower().strip() == "happywan":
             flow = str(payload.get("flow") or "text").lower().strip()
             if flow not in {"text", "image", "omni", "edit", "extend"}:
                 flow = "text"
