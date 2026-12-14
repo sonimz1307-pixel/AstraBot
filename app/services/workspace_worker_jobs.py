@@ -623,6 +623,192 @@ async def process_tg_wan3_video_job(
 
 
 
+async def process_tg_happywan_video_job(
+    job: Dict[str, Any],
+    *,
+    on_provider_task_id: Optional[Callable[[str], Any]] = None,
+) -> bool:
+    """Process a Telegram HappyWan task from the dedicated reliable queue."""
+    from pathlib import Path
+    from video_duration import get_duration_seconds_from_bytes
+    from happywan_billing import (
+        get_happywan_charge_amount,
+        is_happywan_provider_submission_started,
+        refund_happywan_once,
+    )
+    from happywan_kie import (
+        HappyWanKieError,
+        HappyWanTaskFailedError,
+        HappyWanTaskPendingError,
+        normalize_happywan_aspect_ratio,
+        normalize_happywan_duration,
+        normalize_happywan_resolution,
+        run_happywan_video,
+        upload_happywan_reference_bytes,
+    )
+
+    chat_id = int(job.get("chat_id") or 0)
+    user_id = int(job.get("user_id") or 0)
+    job_id = str(job.get("job_id") or "").strip()
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    charge_tokens = int(job.get("charge_tokens") or 0)
+    charge = job.get("happywan_charge")
+    if not chat_id or not user_id or not job_id or not charge_ref_id or not isinstance(charge, dict):
+        raise RuntimeError("tg_happywan_video_run missing chat/user/job/charge data")
+
+    mode = str(job.get("mode") or "text_to_video").strip().lower()
+    prompt = str(job.get("prompt") or "").strip()
+    resolution = normalize_happywan_resolution(job.get("resolution") or "720P")
+    duration = normalize_happywan_duration(job.get("duration") or 5)
+    aspect_ratio = normalize_happywan_aspect_ratio(job.get("aspect_ratio") or "adaptive")
+    enable_audio = bool(job.get("enable_audio", True))
+    known_task_id = str(job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+    initial_submission = bool(job.get("initial_submission", False))
+
+    async def _persist_task_id(task_id: str) -> None:
+        task = str(task_id or "").strip()
+        if not task:
+            raise RuntimeError("HappyWan returned an empty taskId")
+        nonlocal known_task_id
+        known_task_id = task
+        if on_provider_task_id is None:
+            raise RuntimeError("HappyWan reliable worker has no taskId persistence callback")
+        result = on_provider_task_id(task)
+        if hasattr(result, "__await__"):
+            await result
+
+    async def _refund(stage: str, error: BaseException) -> None:
+        if charge_tokens <= 0 or not charge_ref_id:
+            raise RuntimeError("HappyWan refund requires original charge amount and ref_id")
+        recorded = await asyncio.to_thread(get_happywan_charge_amount, user_id, ref_id=charge_ref_id)
+        if recorded is None or int(recorded) != charge_tokens:
+            raise RuntimeError("HappyWan original charge could not be verified for refund")
+        await asyncio.to_thread(
+            refund_happywan_once,
+            charge,
+            meta={"origin": "telegram_happywan", "job_id": job_id,
+                  "stage": stage, "error": str(error)[:300]},
+        )
+
+    try:
+        first_frame = None
+        last_frame = None
+        image_urls: List[str] = []
+        video_urls: List[str] = []
+        audio_urls: List[str] = []
+        video_seconds: List[int] = []
+        audio_seconds: List[int] = []
+
+        if not known_task_id:
+            if mode == "image_to_video":
+                frame_ids = [str(x or "").strip() for x in (job.get("image_file_ids") or []) if str(x or "").strip()][:2]
+                if not frame_ids:
+                    raise HappyWanKieError("HappyWan First / Last Frame requires the first image")
+                first_frame, _first_name = await _tg_download_file_id(frame_ids[0])
+                if len(frame_ids) > 1:
+                    last_frame, _last_name = await _tg_download_file_id(frame_ids[1])
+            elif mode in {"omni_reference", "reference", "video_edit", "video_extend", "edit", "extend"}:
+                image_ids = [str(x or "").strip() for x in (job.get("image_file_ids") or []) if str(x or "").strip()][:50]
+                video_ids = [str(x or "").strip() for x in (job.get("video_file_ids") or []) if str(x or "").strip()][:10]
+                audio_ids = [str(x or "").strip() for x in (job.get("audio_file_ids") or []) if str(x or "").strip()][:10]
+                if mode in {"video_edit", "video_extend", "edit", "extend"} and len(video_ids) != 1:
+                    raise HappyWanKieError("HappyWan Edit / Extend requires exactly one source video")
+                if mode in {"omni_reference", "reference"} and not (image_ids or video_ids or audio_ids):
+                    raise HappyWanKieError("HappyWan Reference mode requires at least one reference")
+
+                for idx, file_id in enumerate(image_ids, start=1):
+                    raw, filename = await _tg_download_file_id(file_id)
+                    image_urls.append(await asyncio.to_thread(
+                        upload_happywan_reference_bytes, user_id, "image", idx, raw, filename=filename
+                    ))
+                    del raw
+                for idx, file_id in enumerate(video_ids, start=1):
+                    raw, filename = await _tg_download_file_id(file_id, timeout=900.0)
+                    seconds = get_duration_seconds_from_bytes(raw, suffix=Path(filename or "reference.mp4").suffix or ".mp4")
+                    video_seconds.append(seconds)
+                    video_urls.append(await asyncio.to_thread(
+                        upload_happywan_reference_bytes, user_id, "video", idx, raw, filename=filename
+                    ))
+                    del raw
+                for idx, file_id in enumerate(audio_ids, start=1):
+                    raw, filename = await _tg_download_file_id(file_id, timeout=600.0)
+                    seconds = get_duration_seconds_from_bytes(raw, suffix=Path(filename or "reference.mp3").suffix or ".mp3")
+                    audio_seconds.append(seconds)
+                    audio_urls.append(await asyncio.to_thread(
+                        upload_happywan_reference_bytes, user_id, "audio", idx, raw, filename=filename
+                    ))
+                    del raw
+            elif mode != "text_to_video":
+                raise HappyWanKieError(f"Unsupported HappyWan Telegram mode: {mode}")
+
+        provider_mode = {
+            "text_to_video": "auto",
+            "image_to_video": "auto",
+            "omni_reference": "reference",
+            "reference": "reference",
+            "video_edit": "edit",
+            "edit": "edit",
+            "video_extend": "extend",
+            "extend": "extend",
+        }.get(mode)
+        if not provider_mode:
+            raise HappyWanKieError(f"Unsupported HappyWan Telegram mode: {mode}")
+        if provider_mode == "edit":
+            duration = -1
+
+        video_url = await run_happywan_video(
+            user_id=user_id,
+            job_id=job_id,
+            charge_ref_id=charge_ref_id,
+            prompt=prompt,
+            resolution=resolution,
+            duration=duration,
+            aspect_ratio=aspect_ratio,
+            audio=enable_audio,
+            mode=provider_mode,
+            first_frame=first_frame,
+            last_frame=last_frame,
+            reference_image_urls=image_urls,
+            reference_video_urls=video_urls,
+            reference_audio_urls=audio_urls,
+            measured_video_seconds=video_seconds,
+            measured_audio_seconds=audio_seconds,
+            on_task_id=_persist_task_id,
+            resume_task_id=known_task_id,
+            initial_submission=initial_submission,
+        )
+        if not video_url:
+            raise HappyWanTaskPendingError(f"HappyWan returned no result URL for taskId={known_task_id or 'unknown'}")
+        try:
+            await _tg_send_video_url(chat_id, video_url, caption="✅ HappyWan готов")
+        except Exception as exc:
+            raise HappyWanTaskPendingError(f"HappyWan result delivery needs retry: {exc}") from exc
+        return True
+
+    except asyncio.CancelledError:
+        raise
+    except HappyWanTaskPendingError:
+        raise
+    except HappyWanTaskFailedError as exc:
+        await _refund("provider_terminal_fail", exc)
+        try:
+            await _tg_send_message(chat_id, f"❌ HappyWan не смог создать видео. Токены возвращены.\\n{str(exc)[:700]}")
+        except Exception:
+            pass
+        return False
+    except Exception as exc:
+        if known_task_id or await asyncio.to_thread(is_happywan_provider_submission_started, charge_ref_id):
+            raise HappyWanTaskPendingError(
+                f"HappyWan task needs retry without refund; taskId={known_task_id or 'unknown'}: {exc}"
+            ) from exc
+        await _refund("before_provider_task", exc)
+        try:
+            await _tg_send_message(chat_id, f"❌ HappyWan: {str(exc)[:800]}\\nТокены возвращены.")
+        except Exception:
+            pass
+        return False
+
+
 async def process_tg_seedance25_video_job(
     job: Dict[str, Any],
     *,
