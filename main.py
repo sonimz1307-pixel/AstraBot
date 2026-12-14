@@ -227,6 +227,7 @@ from happywan_billing import (
     HappyWanInsufficientBalance, HappyWanBillingUnconfirmed,
     prepare_happywan_charge, charge_happywan_once,
     get_happywan_charge_amount, refund_happywan_once,
+    load_happywan_task_id, is_happywan_provider_submission_started,
     mark_happywan_refund_pending, mark_happywan_refund_reconciled,
 )
 from app.routers.tts import router as tts_router
@@ -6643,8 +6644,8 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                     await tg_send_message(chat_id, "❌ HappyWan: не удалось проверить длительность одного из audio references. Удали его и отправь заново.")
                     return {"ok": True}
                 total_audio_sec = float(sum(float(x or 0.0) for x in audio_durations_for_happywan[:len(audio_ids_for_happywan)]))
-            if happywan_mode in {"edit", "extend"} and len(video_ids_for_wan) != 1:
-                await tg_send_message(chat_id, "❌ HappyWan Edit / Extend требует ровно одно исходное видео. Дополнительные image/audio references разрешены в рамках лимитов KIE.")
+            if happywan_mode in {"edit", "extend"} and (len(video_ids_for_wan) != 1 or image_ids or audio_ids):
+                await tg_send_message(chat_id, "❌ HappyWan Edit / Extend требует ровно одно исходное видео без дополнительных референсов.")
                 return {"ok": True}
             if happywan_mode == "omni" and (len(image_ids) + len(video_ids_for_wan) + len(audio_ids) < 1):
                 await tg_send_message(chat_id, "❌ HappyWan Omni Reference требует хотя бы один референс.")
@@ -7323,6 +7324,41 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                         reply_markup=_help_menu_for(user_id),
                     )
                     return {"ok": True}
+                # A stale/repeated Telegram callback must not re-enqueue a job
+                # whose KIE submission has already crossed the provider boundary.
+                try:
+                    existing_task_id = await asyncio.to_thread(load_happywan_task_id, charge_ref_id)
+                    if existing_task_id:
+                        await _seedance_clear_session_after_enqueue(chat_id, user_id, st)
+                        await tg_send_message(chat_id, "✅ HappyWan уже отправил эту задачу провайдеру. Не запускай её повторно — результат придёт автоматически.", reply_markup=_help_menu_for(user_id))
+                        return {"ok": True}
+                    submission_started = await asyncio.to_thread(is_happywan_provider_submission_started, charge_ref_id)
+                except Exception as state_exc:
+                    happywan_recovery_pending = True
+                    try:
+                        await asyncio.to_thread(
+                            mark_happywan_refund_pending, charge_ref_id,
+                            job_id=job_id, queue_name=HAPPYWAN_QUEUE_NAME,
+                            tokens=int(cost_tokens), stage="telegram_provider_state_unknown",
+                            error=str(state_exc),
+                        )
+                    except Exception:
+                        pass
+                    await tg_send_message(chat_id, "⚠️ Не удалось подтвердить состояние предыдущей отправки HappyWan. Не нажимай запуск повторно — сначала сверим очередь и списание.", reply_markup=_help_menu_for(user_id))
+                    return {"ok": True}
+                if submission_started:
+                    happywan_recovery_pending = True
+                    try:
+                        await asyncio.to_thread(
+                            mark_happywan_refund_pending, charge_ref_id,
+                            job_id=job_id, queue_name=HAPPYWAN_QUEUE_NAME,
+                            tokens=int(cost_tokens), stage="telegram_provider_submission_already_started",
+                            error="Provider submission marker exists without a durable taskId",
+                        )
+                    except Exception:
+                        pass
+                    await tg_send_message(chat_id, "⚠️ HappyWan уже начал отправку провайдеру, но taskId ещё сверяется. Не запускай задачу повторно.", reply_markup=_help_menu_for(user_id))
+                    return {"ok": True}
                 seedance_charged = True
                 happywan_enqueue_started = True
                 await enqueue_reliable_job(job, queue_name=HAPPYWAN_QUEUE_NAME, dedupe_ttl_sec=0)
@@ -7357,6 +7393,10 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 except Exception:
                     enqueue_proof = None
             if seedance_charged and (happywan_enqueue_confirmed or enqueue_proof is True):
+                try:
+                    await _seedance_clear_session_after_enqueue(chat_id, user_id, st)
+                except Exception as clear_exc:
+                    logging.warning("HappyWan queued but Telegram draft cleanup failed job=%s: %s", job_id, clear_exc)
                 logging.warning("HappyWan enqueue confirmed during recovery job=%s user=%s error=%s", job_id, user_id, e)
                 try:
                     await tg_send_message(
