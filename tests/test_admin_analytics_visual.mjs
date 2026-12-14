@@ -15,7 +15,7 @@ const fixtures = {
     { day_msk: "2026-12-01", model: "Seedance", charge_events: 8, tokens_charged: 20 },
     { day_msk: "2026-12-01", model: "Seedance 2.5", charge_events: 6, tokens_charged: 30 },
   ],
-  payment_reconciliation: [{ day_msk: "2026-12-01", unique_payment_keys: 3, duplicate_rows: 1, conflicting_amount_keys: 0, unresolved_amount_keys: 0, deduplicated_recorded_rub: 12500 }],
+  payment_reconciliation: [{ day_msk: "2026-12-01", unique_payment_keys: 3, priced_payment_keys: 3, duplicate_rows: 1, conflicting_amount_keys: 0, unresolved_amount_keys: 0, deduplicated_recorded_rub: 12500 }],
   token_refunds: [{ day_msk: "2026-12-01", refund_entries: 2, refunded_tokens: 40 }],
   provider_evidence: [{ day_msk: "2026-12-01", provider: "kie", model: "Seedance 2.5", status: "success", task_count: 7 }],
   provider_usage: [{ day_msk: "2026-12-01", provider: "kie", model: "veo3_lite", resolution: "1080p", usage_unit: "kie_credit", task_count: 7, total_usage: 245, distinct_customers: 6 }],
