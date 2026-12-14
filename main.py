@@ -5496,7 +5496,7 @@ def _seedance_prompt_limit_from_settings(settings: Optional[Dict[str, Any]]) -> 
             return max(1, int(os.getenv("SEEDANCE25_PROMPT_UI_MAX", "30000") or "30000"))
         except Exception:
             return 30000
-    if provider_kind == "wan3":
+    if provider_kind in {"wan3", "happywan"}:
         return 20000
     return 20000 if _seedance_uses_kie_backend(settings) else 4000
 
