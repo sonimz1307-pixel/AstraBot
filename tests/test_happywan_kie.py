@@ -33,8 +33,35 @@ class HappyWanContractTests(unittest.TestCase):
     def test_video_references_are_billable(self):
         self.assertEqual(quote_happywan_provider_credits(prompt="test", duration=10, reference_video_urls=[URL], measured_video_seconds=[2.5]), 250)
 
-    def test_automatic_duration_reserved_at_maximum(self):
-        self.assertEqual(quote_happywan_provider_credits(prompt="edit", mode="edit", duration=-1, reference_video_urls=[URL], measured_video_seconds=[10]), 1100)
+    def test_non_edit_automatic_duration_reserved_at_maximum(self):
+        self.assertEqual(quote_happywan_provider_credits(prompt="auto", mode="auto", duration=-1, reference_video_urls=[URL], measured_video_seconds=[10]), 1100)
+
+    def test_edit_auto_duration_reserves_source_length_not_45_seconds(self):
+        provider_credits = quote_happywan_provider_credits(
+            prompt="edit", mode="edit", duration=-1,
+            reference_video_urls=[URL], measured_video_seconds=[10],
+        )
+        self.assertEqual(provider_credits, 400)
+        quote = happywan_kie.happywan_tokens_for_run(
+            prompt="edit", mode="edit", duration=-1, resolution="720P",
+            reference_video_urls=[URL], measured_video_seconds=[10],
+        )
+        self.assertEqual(quote["input_video_seconds"], 10.0)
+        self.assertEqual(quote["output_reserved_seconds"], 10.0)
+        self.assertEqual(quote["billable_seconds"], 20.0)
+        self.assertEqual(quote["tokens"], 40)
+
+    def test_edit_quote_uses_fractional_source_duration_and_requires_measurement(self):
+        quote = happywan_kie.happywan_tokens_for_seconds(
+            resolution="720P", duration=-1, input_video_seconds=10.5, mode="edit"
+        )
+        self.assertEqual(quote["output_reserved_seconds"], 10.5)
+        self.assertEqual(quote["billable_seconds"], 21.0)
+        self.assertEqual(quote["tokens"], 42)
+        with self.assertRaises(ValueError):
+            happywan_kie.happywan_tokens_for_seconds(
+                resolution="720P", duration=-1, input_video_seconds=0, mode="edit"
+            )
 
     def test_edit_and_extend_allow_image_and_audio_references_with_one_source_video(self):
         for mode, duration in (("edit", -1), ("extend", 10)):
