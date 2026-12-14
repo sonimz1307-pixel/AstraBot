@@ -2868,6 +2868,7 @@ async def _run_workspace_video_job(
     reference_audio_clips: List[bytes],
     reference_video_clips: List[bytes],
     start_frame_url: Optional[str] = None,
+    last_frame_url: Optional[str] = None,
     source_video_upload_id: Optional[str] = None,
     reference_image_url: Optional[str] = None,
     reference_image_urls_direct: Optional[List[str]] = None,
@@ -2882,8 +2883,14 @@ async def _run_workspace_video_job(
     refund_reason: str = "workspace_video_refund",
     resume_task_id: str = "",
     provider_task_id_callback: Optional[Any] = None,
+    job_id: str = "",
+    initial_submission: bool = False,
+    tier: str = "standard",
+    measured_video_seconds: Optional[List[float]] = None,
+    measured_audio_seconds: Optional[List[float]] = None,
+    happywan_charge: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    if provider in {"seedance25", "wan3", "grok", "veo"} and supabase is not None:
+    if provider in {"seedance25", "wan3", "happywan", "grok", "veo"} and supabase is not None:
         row = {}
         try:
             existing = (
