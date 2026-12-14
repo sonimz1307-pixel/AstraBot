@@ -7343,6 +7343,66 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
         return {"ok": True}
 
     except Exception as e:
+        if provider_kind == "happywan":
+            enqueue_proof = True if happywan_enqueue_confirmed else None
+            if happywan_enqueue_started and not happywan_enqueue_confirmed:
+                try:
+                    enqueue_proof = await reliable_job_was_enqueued(
+                        queue_name=HAPPYWAN_QUEUE_NAME, job_id=job_id,
+                    )
+                except Exception:
+                    enqueue_proof = None
+            if seedance_charged and (happywan_enqueue_confirmed or enqueue_proof is True):
+                logging.warning("HappyWan enqueue confirmed during recovery job=%s user=%s error=%s", job_id, user_id, e)
+                try:
+                    await tg_send_message(
+                        chat_id,
+                        "✅ HappyWan уже принял задачу. Не отправляй её повторно — результат придёт автоматически.",
+                        reply_markup=_help_menu_for(user_id),
+                    )
+                except Exception:
+                    pass
+                return {"ok": True}
+            if seedance_charged and (not happywan_enqueue_started or enqueue_proof is False):
+                try:
+                    if not isinstance(happywan_charge, dict):
+                        raise RuntimeError("HappyWan refund charge payload missing")
+                    await asyncio.to_thread(
+                        refund_happywan_once,
+                        happywan_charge,
+                        meta={"origin": "telegram_video", "stage": "enqueue_not_confirmed",
+                              "job_id": job_id, "error": str(e)[:300]},
+                    )
+                    await asyncio.to_thread(mark_happywan_refund_reconciled, charge_ref_id, stage="enqueue_not_confirmed")
+                    await tg_send_message(
+                        chat_id,
+                        "⚠️ HappyWan не попал в очередь. Списание отменено, токены возвращены. Можешь повторить запрос.",
+                        reply_markup=_help_menu_for(user_id),
+                    )
+                except Exception as refund_exc:
+                    try:
+                        await asyncio.to_thread(
+                            mark_happywan_refund_pending, charge_ref_id,
+                            job_id=job_id, queue_name=HAPPYWAN_QUEUE_NAME,
+                            tokens=int(cost_tokens), stage="telegram_enqueue_refund_failed",
+                            error=str(refund_exc),
+                        )
+                    except Exception as marker_exc:
+                        logging.error("HappyWan refund pending marker failed ref=%s: %s", charge_ref_id, marker_exc)
+                    await tg_send_message(
+                        chat_id,
+                        "⚠️ HappyWan: очередь не подтвердила запуск, возврат токенов требует сверки. Не отправляй запрос повторно.",
+                        reply_markup=_help_menu_for(user_id),
+                    )
+                return {"ok": True}
+            if seedance_charged and happywan_enqueue_started and enqueue_proof is None:
+                logging.error("HappyWan enqueue outcome unknown job=%s ref=%s; leaving debit open for reconciliation", job_id, charge_ref_id)
+                await tg_send_message(
+                    chat_id,
+                    "⚠️ HappyWan: ответ очереди потерян. Проверяем, принята ли задача. Не отправляй запрос повторно — повторного списания не будет.",
+                    reply_markup=_help_menu_for(user_id),
+                )
+                return {"ok": True}
         wan3_recovery_pending = False
         if provider_kind == "seedance25" and seedance25_enqueue_confirmed:
             # Once XADD is confirmed, no later UI/state error may refund this
