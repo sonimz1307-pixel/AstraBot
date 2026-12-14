@@ -10443,30 +10443,6 @@ async function runVideo() {
   if (state.video.provider === 'happywan') {
     state.video.clientRequestId = state.video.clientRequestId || (window.crypto?.randomUUID ? window.crypto.randomUUID() : ('happywan-' + Date.now() + '-' + Math.random().toString(16).slice(2)));
     form.append('client_request_id', state.video.clientRequestId);
-    if (state.video.mode === 'video_edit' || state.video.mode === 'video_extend') {
-      if (!sourceVideo?.file) {
-        toast('error', 'Нужно исходное видео', 'Для HappyWan Edit / Extend загрузи один исходный ролик.');
-        return;
-      }
-      form.append('source_video', sourceVideo.file, sourceVideo.name || sourceVideo.file.name || 'source.mp4');
-    }
-    if (state.video.mode === 'image_to_video' && !startFrame?.file) {
-      toast('error', 'Нужен первый кадр', 'Для HappyWan Image → Video загрузи первый кадр.');
-      return;
-    }
-    if (state.video.mode === 'omni_reference') {
-      const imageCount = Array.isArray(refs) ? refs.filter((item) => item?.file).length : 0;
-      const videoCount = Array.isArray(videoRefs) ? videoRefs.filter((item) => item?.file).length : 0;
-      const audioCount = Array.isArray(audioRefs) ? audioRefs.filter((item) => item?.file).length : 0;
-      if (!imageCount && !videoCount && !audioCount) {
-        toast('error', 'Нужны референсы', 'Для HappyWan Omni Reference добавь хотя бы один image, video или audio reference.');
-        return;
-      }
-      if (imageCount > 50 || videoCount > 10 || audioCount > 10) {
-        toast('error', 'Слишком много референсов', 'HappyWan: максимум 50 изображений, 10 видео и 10 аудиофайлов.');
-        return;
-      }
-    }
   }
   form.append('quality', String(state.video.quality || ''));
   if (state.video.provider === 'grok') form.append('provider_mode', String(state.video.providerMode || 'normal'));
@@ -10584,6 +10560,32 @@ async function runVideo() {
   }
   const audioRefs = getFile('video.referenceAudios');
   const videoRefs = getFile('video.referenceVideos');
+  if (state.video.provider === 'happywan') {
+    if (state.video.mode === 'video_edit' || state.video.mode === 'video_extend') {
+      if (!sourceVideo?.file) {
+        toast('error', 'Нужно исходное видео', 'Для HappyWan Edit / Extend загрузи один исходный ролик.');
+        return;
+      }
+      form.append('source_video', sourceVideo.file, sourceVideo.name || sourceVideo.file.name || 'source.mp4');
+    }
+    if (state.video.mode === 'image_to_video' && !startFrame?.file) {
+      toast('error', 'Нужен первый кадр', 'Для HappyWan Image → Video загрузи первый кадр.');
+      return;
+    }
+    if (state.video.mode === 'omni_reference') {
+      const imageCount = Array.isArray(refs) ? refs.filter((item) => item?.file).length : 0;
+      const videoCount = Array.isArray(videoRefs) ? videoRefs.filter((item) => item?.file).length : 0;
+      const audioCount = Array.isArray(audioRefs) ? audioRefs.filter((item) => item?.file).length : 0;
+      if (!imageCount && !videoCount && !audioCount) {
+        toast('error', 'Нужны референсы', 'Для HappyWan Omni Reference добавь хотя бы один image, video или audio reference.');
+        return;
+      }
+      if (imageCount > 50 || videoCount > 10 || audioCount > 10) {
+        toast('error', 'Слишком много референсов', 'HappyWan: максимум 50 изображений, 10 видео и 10 аудиофайлов.');
+        return;
+      }
+    }
+  }
   if (state.video.provider === 'seedance_kie' && state.video.mode === 'image_to_video') {
     const imageRefCount = (Array.isArray(refs) ? refs.length : 0) + (state.video.seedanceUseStartFrame && startFrame?.file ? 1 : 0) + (state.video.seedanceUseLastFrame && lastFrame?.file ? 1 : 0);
     const audioRefCount = Array.isArray(audioRefs) ? audioRefs.length : 0;
