@@ -5572,6 +5572,7 @@ function clearVideoRunState({ keepPrompt = true } = {}) {
   state.video.percent = null;
   state.video.generationId = '';
   state.video.providerTaskId = '';
+  state.video.clientRequestId = '';
   state.video.errorText = '';
   state.video.lastStatus = 'idle';
   state.video.isGenerating = false;
@@ -11964,6 +11965,7 @@ function handleInputChange(target, eventType = 'change') {
       normalizedFiles = valid;
     }
     setFile(key, normalizedFiles, effectiveMultiple);
+    if (id.startsWith('video_')) state.video.clientRequestId = '';
     if (id === 'image_sourceImage' && state.image.provider === 'nano_banana_3') {
       const refs = getFile('image.sourceImage');
       if (Array.isArray(refs) && refs.length > 14) {
@@ -12145,6 +12147,8 @@ function handleInputChange(target, eventType = 'change') {
 
     case 'video_provider':
       state.video.provider = value;
+      state.video.clientRequestId = '';
+      if (value === 'happywan') { state.video.duration = '5'; state.video.resolution = '720P'; state.video.aspectRatio = 'adaptive'; state.video.enableAudio = true; }
       state.video.model = Object.keys(VIDEO_REGISTRY[value].models)[0];
       state.video.mode = Object.keys(VIDEO_REGISTRY[value].models[state.video.model].modes)[0];
       state.video.panel = 'params';
@@ -12157,11 +12161,12 @@ function handleInputChange(target, eventType = 'change') {
       resetVideoTransientState({ keepPrompt: false, keepFiles: false });
       break;
     case 'video_mode':
+      state.video.clientRequestId = '';
       state.video.mode = value;
       state.video.panel = 'params';
       resetVideoTransientState({ keepPrompt: false, keepFiles: false });
       break;
-    case 'video_prompt': state.video.prompt = value; break;
+    case 'video_prompt': state.video.prompt = value; state.video.clientRequestId = ''; break;
     case 'video_switchxRefPrompt': state.video.switchxRefPrompt = value; break;
     case 'video_switchxAlphaMode':
       state.video.switchxAlphaMode = ['auto', 'fill'].includes(String(value || '').toLowerCase()) ? String(value).toLowerCase() : 'auto';
