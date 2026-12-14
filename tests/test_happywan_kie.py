@@ -1,6 +1,4 @@
-import unittest
-
-from happywan_kie import build_happywan_request, quote_happywan_provider_credits
+import unittest\nfrom unittest.mock import patch\n\nimport happywan_kie\nfrom happywan_kie import build_happywan_request, quote_happywan_provider_credits
 
 URL = "https://example.com/reference.mp4"
 
@@ -27,6 +25,17 @@ class HappyWanContractTests(unittest.TestCase):
 
     def test_automatic_duration_reserved_at_maximum(self):
         self.assertEqual(quote_happywan_provider_credits(prompt="edit", mode="edit", duration=-1, reference_video_urls=[URL], measured_video_seconds=[10]), 1100)
+
+    def test_retail_tariff_is_disabled_until_approved(self):
+        with patch.object(happywan_kie, "HAPPYWAN_TARIFF_ENABLED", False):
+            with self.assertRaises(ValueError):
+                happywan_kie.happywan_tokens_for_run(prompt="test", duration=10, resolution="720P")
+
+    def test_candidate_retail_quote_is_separate_from_provider_credits(self):
+        with patch.object(happywan_kie, "HAPPYWAN_TARIFF_ENABLED", True):
+            quote = happywan_kie.happywan_tokens_for_run(prompt="test", duration=10, resolution="720P")
+        self.assertEqual(quote["tokens"], 20)
+        self.assertEqual(quote["provider_credits_reserved"], 200)
 
     def test_invalid_inputs_rejected(self):
         cases = [
