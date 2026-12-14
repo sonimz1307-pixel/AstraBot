@@ -596,6 +596,8 @@ function renderStudioIcon(iconKey) {
 }
 
 
+const HAPPYWAN_PREVIEW = true; // Keep generation disabled until the retail tariff is approved.
+
 const VIDEO_REGISTRY = {
   kling: {
     name: 'Kling',
@@ -743,6 +745,22 @@ const VIDEO_REGISTRY = {
         backend: 'live',
         modes: {
           text_to_video: { name: 'Text → Video', fields: ['prompt', 'durationSora', 'aspectRatioSora'] },
+        },
+      },
+    },
+  },
+  happywan: {
+    name: 'HappyWan · Preview',
+    models: {
+      'happywan-standard': {
+        name: 'HappyWan',
+        backend: 'preview',
+        modes: {
+          text_to_video: { name: 'Text → Video', fields: ['prompt', 'durationHappyWan', 'resolutionHappyWan', 'aspectRatioHappyWan', 'enableAudio'] },
+          image_to_video: { name: 'Image → Video', fields: ['startFrame', 'lastFrame', 'prompt', 'durationHappyWan', 'resolutionHappyWan', 'aspectRatioHappyWan', 'enableAudio'] },
+          omni_reference: { name: 'Omni Reference', fields: ['prompt', 'referenceImages', 'referenceVideos', 'referenceAudios', 'durationHappyWan', 'resolutionHappyWan', 'aspectRatioHappyWan', 'enableAudio'] },
+          video_edit: { name: 'Video Edit', fields: ['sourceVideo', 'prompt', 'resolutionHappyWan', 'enableAudio'] },
+          video_extend: { name: 'Video Extend', fields: ['sourceVideo', 'prompt', 'durationHappyWan', 'resolutionHappyWan', 'enableAudio'] },
         },
       },
     },
