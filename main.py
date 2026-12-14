@@ -10968,7 +10968,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             mode_now = str(st.get("mode") or "").strip()
             settings = st.get("seedance_settings") or {}
             confirm_provider = str(settings.get("provider_kind") or "").strip().lower()
-            if mode_now not in ("seedance_t2v", "seedance_i2v", "seedance_omni") or confirm_provider not in {"seedance25", "wan3"}:
+            if mode_now not in ("seedance_t2v", "seedance_i2v", "seedance_omni") or confirm_provider not in {"seedance25", "wan3", "happywan"}:
                 await tg_send_message(chat_id, "Настройки модели уже изменились или были сброшены. Открой модель заново.", reply_markup=_main_menu_for(user_id))
                 return {"ok": True}
             if action == "back":
@@ -11176,7 +11176,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         reply_markup=_seedance_refs_collect_kb(),
                     )
                     return {"ok": True}
-                if audio_ids and not (image_ids or video_ids) and str(settings.get("provider_kind") or "").strip().lower() not in {"seedance25", "wan3"}:
+                if audio_ids and not (image_ids or video_ids) and str(settings.get("provider_kind") or "").strip().lower() not in {"seedance25", "wan3", "happywan"}:
                     await tg_send_message(
                         chat_id,
                         "Для Omni Reference аудио нельзя отправлять отдельно. Добавь хотя бы фото или видео reference.",
