@@ -15,7 +15,7 @@ import types
 import unittest
 import urllib.parse
 from typing import Any, Dict, Optional, Tuple
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 from test_yookassa_dual_shop import ROOT, ENV, accounts, extract_functions, with_tg_payments
 
