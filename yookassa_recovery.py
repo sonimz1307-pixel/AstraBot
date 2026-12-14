@@ -7,7 +7,6 @@ from typing import Any, Dict, Optional
 from uuid import NAMESPACE_URL, uuid5
 
 from billing_db import resolve_billing_user_id
-from app.services.partner_program import apply_payment_refund
 from subscriptions_db import get_subscription_plan
 from yookassa_flow import fetch_yookassa_payment, fetch_yookassa_refund
 from yookassa_accounts import account_name, get_shop, intent_account, validate_provider_shop
@@ -26,6 +25,12 @@ from yookassa_store import (
 )
 
 PUBLIC_SUBSCRIPTION_PLAN_CODES = {"spark", "pulse", "nexus"}
+
+
+def apply_payment_refund(**kwargs):
+    """Lazy-load partner accounting so read-only payment recovery imports stay lightweight."""
+    from app.services.partner_program import apply_payment_refund as _apply_payment_refund
+    return _apply_payment_refund(**kwargs)
 
 
 def _safe_int(value: Any, default: int = 0) -> int:
