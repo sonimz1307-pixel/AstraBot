@@ -6647,13 +6647,13 @@ def _workspace_video_charge_spec(
 
 def _workspace_seedance_price_limit(provider: str, raw_value: Any) -> Optional[int]:
     """Require Seedance clients to authorize the total shown before launch."""
-    if provider not in {"seedance", "seedance_kie", "seedance25"}:
+    if provider not in {"seedance", "seedance_kie", "seedance25", "happywan"}:
         return None
     value = str(raw_value or "").strip()
     if not value.isascii() or not value.isdigit() or len(value) > 9 or int(value) <= 0:
         raise HTTPException(
             status_code=422,
-            detail="Обновите страницу перед запуском Seedance и проверьте стоимость. Токены не списаны.",
+            detail="Обновите страницу перед запуском модели и проверьте стоимость. Токены не списаны.",
         )
     return int(value)
 
