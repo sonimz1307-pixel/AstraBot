@@ -2846,6 +2846,39 @@ async def _workspace_wan3_refund_or_pending(
         ) from refund_exc
 
 
+async def _workspace_happywan_refund_or_pending(
+    *, charge: Optional[Dict[str, Any]], charge_ref_id: str, generation_id: str,
+    stage: str, error: BaseException
+) -> None:
+    """Refund a verified HappyWan debit once, or keep the reliable job retryable."""
+    try:
+        if not isinstance(charge, dict):
+            raise RuntimeError("HappyWan refund requires the original billing charge")
+        stable_ref = str(charge_ref_id or charge.get("ref_id") or "").strip()
+        if not stable_ref:
+            raise RuntimeError("HappyWan refund requires charge_ref_id")
+        await asyncio.to_thread(
+            refund_happywan_once,
+            charge,
+            meta={"origin": "workspace_video", "generation_id": generation_id,
+                  "stage": stage, "error": str(error)[:300]},
+        )
+        from happywan_billing import mark_happywan_refund_reconciled
+        await asyncio.to_thread(mark_happywan_refund_reconciled, stable_ref, stage=stage)
+    except Exception as refund_exc:
+        try:
+            _update_workspace_generation(
+                generation_id,
+                {"status": "failed", "error_code": "refund_pending",
+                 "error_message": f"{str(error)[:650]} | HappyWan refund pending: {str(refund_exc)[:250]}"},
+            )
+        except Exception:
+            pass
+        raise HappyWanTaskPendingError(
+            f"HappyWan token refund is pending and the reliable job must retry: {refund_exc}"
+        ) from refund_exc
+
+
 async def _run_workspace_video_job(
     *,
     generation_id: str,
