@@ -1,4 +1,4 @@
-"""Release contract for newly introduced NABEX image models.
+"""Release contract for newly introduced NABEX AI models.
 
 Every new model must be wired on both the website and Telegram surfaces.
 Update this registry in the same change as the provider implementation.
@@ -44,6 +44,28 @@ MODEL_SURFACE_CONTRACTS = {
         "billing": {
             "bot_charge_marker": "charge_nb3_once(billing_supabase, charge)",
             "worker_refund_marker": "refund_nb3_once",
+        },
+    },
+    "happywan": {
+        "website": {
+            "frontend_path": "web_workspace_frontend/app.js",
+            "frontend_marker": "happywan: {",
+            "api_path": "app/routers/web_workspace_api.py",
+            "api_marker": 'elif provider == "happywan":',
+        },
+        "telegram": {
+            "menu_marker": "HappyWan Text → Video",
+            "mode_marker": "happywan_settings",
+            "worker_path": "happywan_worker.py",
+            "worker_marker": "process_tg_happywan_video_job",
+            "queue_path": "happywan_config.py",
+            "queue_marker": "HAPPYWAN_QUEUE_NAME =",
+        },
+        "billing": {
+            "bot_charge_marker": "charge_happywan_once",
+            "charge_path": "happywan_billing.py",
+            "worker_refund_marker": "refund_happywan_once",
+            "refund_path": "happywan_worker.py",
         },
     },
 }
