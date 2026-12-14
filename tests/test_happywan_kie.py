@@ -30,6 +30,14 @@ class HappyWanContractTests(unittest.TestCase):
         for resolution, expected in (("480P", 100), ("720P", 200), ("1080P", 400)):
             self.assertEqual(quote_happywan_provider_credits(prompt="test", duration=10, resolution=resolution), expected)
 
+    def test_telegram_pricing_mode_aliases_are_supported(self):
+        for mode in ("text", "image", "omni"):
+            with self.subTest(mode=mode):
+                quote = happywan_kie.happywan_tokens_for_seconds(
+                    resolution="720P", duration=5, input_video_seconds=0, mode=mode
+                )
+                self.assertEqual(quote["tokens"], 10)
+
     def test_video_references_are_billable(self):
         self.assertEqual(quote_happywan_provider_credits(prompt="test", duration=10, reference_video_urls=[URL], measured_video_seconds=[2.5]), 250)
 
