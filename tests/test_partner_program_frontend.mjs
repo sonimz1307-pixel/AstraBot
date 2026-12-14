@@ -40,5 +40,6 @@ test('partner refund accounting is visible and payout is blocked while debt rema
   assert.match(app, /refundDebt <= 0 && Number\(stats\.available_balance_rub/);
   assert.match(app, /net_commission_amount_rub \?\? item\.commission_amount_rub/);
   assert.match(app, /Задолженность по возвратам/);
-  assert.match(app, /сторно/);
+  assert.match(app, /reversed_commission_amount_rub/);
+  assert.match(app, /−/);
 });
