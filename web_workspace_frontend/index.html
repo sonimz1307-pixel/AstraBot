@@ -8,7 +8,19 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      try {
+        const savedTheme = window.localStorage.getItem('nabex:interfaceTheme');
+        document.documentElement.dataset.theme = savedTheme === 'light' ? 'light' : 'dark';
+      } catch (_) {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    })();
+  </script>
   <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./premium-theme.css?v=2" />
+  <link rel="stylesheet" href="./premium-header.css?v=1" />
   <script>
     (function () {
       try {
@@ -34,17 +46,47 @@
       <div class="mobile-splash-subtitle">AI Workspace</div>
     </div>
   </div>
-  <header class="site-topbar">
-    <div class="site-topbar__brand">
-      <div class="site-mark">A</div>
-      <div>
-        <div class="site-title">Nabex</div>
-        <div class="site-subtitle">Фото, видео, музыка, озвучка и сайты в одной системе</div>
-      </div>
-    </div>
+  <header class="site-topbar site-topbar--premium" aria-label="NABEX">
+    <a class="site-topbar__brand" href="#showcaseView" aria-label="NABEX — главная">
+      <span class="site-mark" aria-hidden="true">A</span>
+      <span class="site-brand-copy">
+        <span class="site-title">NABEX</span>
+        <span class="site-subtitle" data-label-ru="Фото, видео, музыка, озвучка и сайты в одной системе" data-label-en="AI Creative Workspace">Фото, видео, музыка, озвучка и сайты в одной системе</span>
+      </span>
+    </a>
+    <nav class="site-primary-nav" aria-label="Основная навигация">
+      <a href="#showcaseStudios">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></svg>
+        <span data-label-ru="Студии" data-label-en="Studios">Студии</span><span class="nav-chevron" aria-hidden="true">⌄</span>
+      </a>
+      <a href="/ai-video-generator/">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="3"/><path d="m16 10 5-3v10l-5-3"/></svg>
+        <span data-label-ru="AI-видео" data-label-en="AI Video">AI-видео</span>
+      </a>
+      <a href="/blog/">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+        <span data-label-ru="Блог" data-label-en="Blog">Блог</span>
+      </a>
+      <a href="./tariffs.html">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 5.2 5.7.8-4.1 4 .9 5.7-5-2.7-5 2.7.9-5.7-4.1-4 5.7-.8L12 3Z"/></svg>
+        <span data-label-ru="Тарифы" data-label-en="Pricing">Тарифы</span>
+      </a>
+    </nav>
     <div class="site-topbar__actions">
-      <a href="#showcaseStudios" class="btn ghost">Студии</a>
-      <button class="btn primary" data-action="open-workspace" data-studio="video">Открыть workspace</button>
+      <button class="theme-toggle site-icon-button" type="button" data-header-action="toggle-theme" aria-label="Включить светлую тему шапки" title="Включить светлую тему шапки" aria-pressed="false">
+        <span class="theme-toggle-icon" aria-hidden="true">☀</span>
+      </button>
+      <div class="language-switcher language-switcher--segmented" role="group" aria-label="Язык навигации">
+        <button type="button" class="language-option is-active" data-header-action="set-language" data-language="ru" aria-pressed="true">RU</button>
+        <button type="button" class="language-option" data-header-action="set-language" data-language="en" aria-pressed="false">EN</button>
+      </div>
+      <button class="site-icon-button site-profile-button" type="button" data-action="switch-studio" data-studio="profile" aria-label="Профиль" title="Профиль">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/></svg>
+      </button>
+      <button class="btn primary site-workspace-button" type="button" data-action="open-workspace" data-studio="video">
+        <span class="workspace-button-icon" aria-hidden="true">↗</span>
+        <span class="workspace-button-label" data-label-ru="Открыть Workspace" data-label-en="Open Workspace">Открыть Workspace</span>
+      </button>
     </div>
   </header>
 
@@ -302,6 +344,9 @@
             <span id="mobileStudioSubtitle">Workspace</span>
           </div>
           <button id="mobileTopBalance" class="mobile-balance-pill" type="button" data-action="mobile-auth-entry" aria-label="Баланс">Войти</button>
+          <button class="mobile-icon-btn mobile-theme-toggle" type="button" data-header-action="toggle-theme" aria-label="Включить светлую тему" title="Включить светлую тему" aria-pressed="false">
+            <span class="theme-toggle-icon" aria-hidden="true">☀</span>
+          </button>
         </header>
 
         <div id="mobileNavBackdrop" class="mobile-overlay-backdrop" data-action="mobile-close-overlays"></div>
@@ -382,6 +427,9 @@
               </div>
               <div class="workspace-meta-right">
                 <span class="meta-pill subtle" id="metaMode">Mode</span>
+                <button class="site-icon-button theme-toggle workspace-theme-toggle" type="button" data-header-action="toggle-theme" aria-label="Включить светлую тему" title="Включить светлую тему" aria-pressed="false">
+                  <span class="theme-toggle-icon" aria-hidden="true">☀</span>
+                </button>
               </div>
             </div>
 
@@ -406,5 +454,6 @@
   <div id="toastStack" class="toast-stack"></div>
   <script src="./nabex-payments.js?v=tg-tbank-20261206"></script>
   <script src="./app.js?v=tg-tbank-20261206"></script>
+  <script src="./premium-header.js?v=2"></script>
 </body>
 </html>

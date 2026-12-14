@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright';
+
+const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
+const browser = await chromium.launch({ headless: true });
+const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
+
+try {
+  await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+  const header = page.locator('.site-topbar--premium');
+  await header.waitFor({ state: 'visible' });
+
+  assert.equal(await header.count(), 1, 'There must be exactly one premium header.');
+  for (const selector of [
+    '.site-primary-nav a[href="#showcaseStudios"]',
+    '.site-primary-nav a[href="/ai-video-generator/"]',
+    '.site-primary-nav a[href="/blog/"]',
+    '.site-primary-nav a[href="./tariffs.html"]',
+    '[data-header-action="toggle-theme"]',
+    '[data-header-action="set-language"][data-language="ru"]',
+    '[data-header-action="set-language"][data-language="en"]',
+    '.site-profile-button[data-action="switch-studio"]',
+    '.site-workspace-button[data-action="open-workspace"]'
+  ]) {
+    assert.equal(await header.locator(selector).count(), 1, `Missing header control: ${selector}`);
+  }
+
+  await page.screenshot({ path: 'test-results/premium-header-dark-1440.png' });
+
+  await header.locator('[data-header-action="toggle-theme"]').click();
+  // Let the header's 180 ms color transition finish before checking contrast or capturing.
+  await page.waitForTimeout(250);
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+  const lightTitleColor = await header.locator('.site-title').evaluate((node) => getComputedStyle(node).color);
+  const lightNavContrast = await header.locator('.site-primary-nav a').first().evaluate((node) => {
+    const channels = getComputedStyle(node).color.match(/[0-9.]+/g).slice(0, 3).map(Number);
+    const background = [249, 242, 231]; // darkest cream stop in the premium header gradient
+    const luminance = (rgb) => rgb.map((channel) => {
+      const value = channel / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+    return (luminance(background) + 0.05) / (luminance(channels) + 0.05);
+  });
+  assert.equal(lightTitleColor, 'rgb(33, 24, 14)', 'Light theme must use dark, readable brand text.');
+  assert.ok(lightNavContrast >= 7, `Light theme navigation contrast must be at least 7:1; got ${lightNavContrast.toFixed(2)}:1.`);
+  const lightPageTokens = await page.evaluate(() => ({
+    text: getComputedStyle(document.documentElement).getPropertyValue('--text').trim(),
+    ink: getComputedStyle(document.documentElement).getPropertyValue('--theme-ink-rgb').trim(),
+    bodyBackground: getComputedStyle(document.body).backgroundImage,
+    heroBackground: getComputedStyle(document.querySelector('.showcase-hero')).backgroundImage
+  }));
+  assert.equal(lightPageTokens.text, '#2b2217', 'Global text token must switch to the light palette.');
+  assert.equal(lightPageTokens.ink, '43, 34, 23', 'Dynamic neutral surfaces must use the light ink token.');
+  assert.match(lightPageTokens.bodyBackground, /252, 250, 246/, 'The page background must switch, not just the header.');
+  assert.match(lightPageTokens.heroBackground, /255, 254, 250/, 'The main landing hero must use the light surface.');
+  await page.screenshot({ path: 'test-results/premium-header-light-1440.png' });
+
+  await header.locator('[data-header-action="set-language"][data-language="en"]').click();
+  const navLabels = await header.locator('.site-primary-nav a span[data-label-en]').allInnerTexts();
+  assert.deepEqual(navLabels, ['Studios', 'AI Video', 'Blog', 'Pricing']);
+  assert.equal(await header.locator('.workspace-button-label').innerText(), 'Open Workspace');
+  assert.equal(await header.locator('[data-language="en"]').getAttribute('aria-pressed'), 'true');
+  // Model the existing V3 selector contract: change is consumed by a direct listener.
+  await page.evaluate(() => {
+    const select = document.createElement('select');
+    select.dataset.nabexLanguage = '';
+    select.innerHTML = '<option value="ru">RU</option><option value="en">EN</option>';
+    select.value = 'en';
+    select.addEventListener('change', () => {
+      document.documentElement.lang = select.value;
+      localStorage.setItem('nabex:interfaceLanguage', select.value);
+    });
+    document.body.append(select);
+  });
+  await header.locator('[data-language="ru"]').click();
+  assert.equal(await page.locator('select[data-nabex-language]').inputValue(), 'ru');
+  assert.equal(await page.locator('html').getAttribute('lang'), 'ru');
+  await page.locator('select[data-nabex-language]').selectOption('en');
+  assert.equal(await header.locator('[data-language="en"]').getAttribute('aria-pressed'), 'true');
+  await header.locator('[data-language="ru"]').click();
+  await header.locator('[data-language="en"]').click();
+  assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+  await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light', 'Theme preference must persist after reload.');
+  const persistedNavLabels = await page.locator('.site-primary-nav a span[data-label-en]').allInnerTexts();
+  assert.deepEqual(persistedNavLabels, ['Studios', 'AI Video', 'Blog', 'Pricing'], 'Header language must persist after reload.');
+
+  const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+  await mobile.addInitScript(() => sessionStorage.setItem('nabex:mobileSplashSeen', '1'));
+  await mobile.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+  const mobileHeader = mobile.locator('.site-topbar--premium');
+  await mobileHeader.waitFor({ state: 'attached' });
+  await mobile.waitForFunction(() => document.body.classList.contains('workspace-view') || document.body.classList.contains('showcase-view'));
+  // Mobile NABEX intentionally opens the workspace by default. Switch to the
+  // public showcase state to exercise the responsive header layout itself.
+  await mobile.evaluate(() => {
+    document.body.classList.remove('workspace-view');
+    document.body.classList.add('showcase-view');
+  });
+  await mobileHeader.waitFor({ state: 'visible' });
+  assert.equal(await mobileHeader.locator('.site-workspace-button').isVisible(), true);
+  assert.equal(await mobileHeader.locator('.language-switcher--segmented').isVisible(), true);
+  assert.equal(await mobileHeader.locator('.site-primary-nav').isVisible(), true);
+  const mobileOverflow = await mobileHeader.evaluate((node) => node.scrollWidth > node.clientWidth + 2);
+  assert.equal(mobileOverflow, false, 'Mobile premium header must not overflow horizontally.');
+  await mobile.screenshot({ path: 'test-results/premium-header-mobile-390.png' });
+
+  await page.locator('.site-workspace-button').click();
+  await page.waitForFunction(() => document.body.classList.contains('workspace-view'));
+  const workspaceThemeToggle = page.locator('.workspace-theme-toggle');
+  assert.equal(await workspaceThemeToggle.isVisible(), true, 'Desktop workspace must keep a global theme control.');
+  await workspaceThemeToggle.click();
+  await page.waitForTimeout(220);
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark', 'Workspace theme control must switch the entire app to dark.');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--text').trim()), '#f7f4ef');
+  await workspaceThemeToggle.click();
+  await page.waitForTimeout(220);
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light', 'Workspace theme control must switch the entire app to light.');
+  const workspaceLight = await page.evaluate(() => ({
+    bodyBackground: getComputedStyle(document.body).backgroundImage,
+    shellBackground: getComputedStyle(document.querySelector('.workspace-shell')).backgroundImage,
+    inputBackground: getComputedStyle(document.querySelector('.workspace-shell input, .workspace-shell textarea') || document.body).backgroundColor
+  }));
+  assert.match(workspaceLight.bodyBackground, /252, 250, 246/, 'Workspace background must follow the global light theme.');
+  await page.screenshot({ path: 'test-results/premium-workspace-light-1440.png' });
+
+  await mobile.locator('.site-workspace-button').click();
+  await mobile.waitForFunction(() => document.body.classList.contains('workspace-view'));
+  const mobileThemeToggle = mobile.locator('.mobile-theme-toggle');
+  assert.equal(await mobileThemeToggle.isVisible(), true, 'Mobile workspace must keep a global theme control.');
+  await mobileThemeToggle.click();
+  await mobile.waitForTimeout(220);
+  assert.equal(await mobile.locator('html').getAttribute('data-theme'), 'light', 'Mobile workspace control must switch the whole app to light.');
+  const mobileTextToken = await mobile.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--text').trim());
+  assert.equal(mobileTextToken, '#2b2217');
+  await mobile.screenshot({ path: 'test-results/premium-workspace-mobile-light-390.png' });
+
+  console.log('Global premium theme browser checks passed.');
+  await mobile.close();
+} finally {
+  await browser.close();
+}
