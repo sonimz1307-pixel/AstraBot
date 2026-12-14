@@ -393,6 +393,19 @@ async def reconcile_yookassa_refund(
         raise RuntimeError("YooKassa refund amount is invalid")
     if not amount.is_finite() or amount <= 0 or amount != Decimal(str(amount_obj.get("value")).strip()):
         raise RuntimeError("YooKassa refund amount is invalid")
+    try:
+        payment_amount = Decimal(str(refund.get("_originating_payment_amount") or "").strip()).quantize(
+            Decimal("0.01")
+        )
+    except (InvalidOperation, ValueError):
+        raise RuntimeError("YooKassa originating payment amount is invalid")
+    if (
+        not payment_amount.is_finite()
+        or payment_amount <= 0
+        or payment_amount != Decimal(str(refund.get("_originating_payment_amount")).strip())
+        or amount > payment_amount
+    ):
+        raise RuntimeError("YooKassa originating payment amount is invalid")
 
     result = record_yookassa_refund(
         refund_id=str(refund["id"]),
