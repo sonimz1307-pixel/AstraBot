@@ -7940,7 +7940,8 @@ function renderPartnerWorkspace() {
   const referrals = Array.isArray(data?.referrals) ? data.referrals : [];
   const commissions = Array.isArray(data?.commissions) ? data.commissions : [];
   const payouts = Array.isArray(data?.payouts) ? data.payouts : [];
-  const canPayout = Number(stats.available_balance_rub || 0) >= Number(stats.min_payout_rub || 1000);
+  const refundDebt = Math.max(0, Number(stats.reversal_debt_rub || 0));
+  const canPayout = refundDebt <= 0 && Number(stats.available_balance_rub || 0) >= Number(stats.min_payout_rub || 1000);
   const siteLink = partnerSiteLink(profile);
   const botLink = partnerBotLink(profile);
 
@@ -7970,6 +7971,7 @@ function renderPartnerWorkspace() {
         <div class="profile-card" style="margin-top:16px;">
           <h3>Вывести средства</h3>
           <p class="muted">Минимальная сумма вывода — ${escapeHtml(formatRub(stats.min_payout_rub || 1000))}. После отправки заявка уходит админу, срок выплаты — до 3 рабочих дней.</p>
+          ${refundDebt > 0 ? `<p class="muted" role="status">Вывод временно недоступен: задолженность по возвратам ${escapeHtml(formatRub(refundDebt))}. Она будет погашаться из будущих партнёрских начислений.</p>` : ''}
           <div class="upload-grid two">
             <div class="input-group"><label class="label">Сумма вывода, ₽</label><input id="partnerPayoutAmount" type="number" min="1000" step="100" placeholder="1000" ${canPayout ? '' : 'disabled'}></div>
             <div class="input-group"><label class="label">Номер карты</label><input id="partnerPayoutCard" inputmode="numeric" placeholder="2200 0000 0000 0000" ${canPayout ? '' : 'disabled'}></div>
@@ -7983,7 +7985,7 @@ function renderPartnerWorkspace() {
           <h3>Последние начисления</h3>
           <div class="tableish" style="margin-top:12px;">
             ${commissions.length ? commissions.map((item) => `
-              <div class="table-row"><span>${escapeHtml(item.referral_label || 'Реферал')}</span><span>${escapeHtml(formatRub(item.commission_amount_rub))}</span><span class="badge ok">${escapeHtml(String(item.commission_percent || 0))}%</span></div>
+              <div class="table-row"><span>${escapeHtml(item.referral_label || 'Реферал')}</span><span>${escapeHtml(formatRub(item.net_commission_amount_rub ?? item.commission_amount_rub))}</span><span class="badge ${Number(item.reversed_commission_amount_rub || 0) > 0 ? 'warn' : 'ok'}">${Number(item.reversed_commission_amount_rub || 0) > 0 ? `сторно ${escapeHtml(formatRub(item.reversed_commission_amount_rub))}` : `${escapeHtml(String(item.commission_percent || 0))}%`}</span></div>
             `).join('') : `<div class="help-text">Начислений пока нет.</div>`}
           </div>
         </div>
@@ -7997,6 +7999,7 @@ function renderPartnerWorkspace() {
             <div class="table-row"><span class="muted">Доступно</span><span>${escapeHtml(formatRub(stats.available_balance_rub))}</span><span class="badge ok">available</span></div>
             <div class="table-row"><span class="muted">Ожидает выплаты</span><span>${escapeHtml(formatRub(stats.pending_payout_balance_rub))}</span><span class="badge warn">pending</span></div>
             <div class="table-row"><span class="muted">Выплачено</span><span>${escapeHtml(formatRub(stats.paid_total_rub))}</span><span class="badge muted">paid</span></div>
+            ${refundDebt > 0 ? `<div class="table-row"><span class="muted">Задолженность по возвратам</span><span>${escapeHtml(formatRub(refundDebt))}</span><span class="badge warn">debt</span></div>` : ''}
           </div>
         </div>
 
@@ -13238,6 +13241,11 @@ const NABEX_EN_TEXT = {
   "Доступно": "Available",
   "Ожидает выплаты": "Pending payout",
   "Выплачено": "Paid out",
+  "Задолженность по возвратам": "Refund debt",
+  "Вывод временно недоступен: задолженность по возвратам": "Payouts are temporarily unavailable because of refund debt",
+  "Она будет погашаться из будущих партнёрских начислений.": "It will be recovered from future partner commissions.",
+  "сторно": "reversed",
+
   "Мои рефералы": "My referrals",
   "Реферал": "Referral",
   "Рефералов пока нет.": "No referrals yet.",
