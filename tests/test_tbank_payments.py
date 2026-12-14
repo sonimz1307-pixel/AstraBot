@@ -184,6 +184,18 @@ class Payments(unittest.IsolatedAsyncioTestCase):
                 canceled.assert_called_once()
         self.apply.assert_not_called()
 
+    def test_partner_delivery_uses_stable_tbank_payment_identity(self):
+        bank.apply_topup_event.reset_mock()
+        bank.deliver_partner(ORDER)
+        bank.apply_topup_event.assert_called_once_with(
+            referred_user_id=42,
+            source_payment_id="tb-" + OID,
+            payment_amount_rub=100.0,
+            purchased_tokens=10,
+            payment_provider="tbank",
+            meta={"payment_type": "topup"},
+        )
+
     async def test_paid_order_retries_partner_without_new_credit(self):
         with patch.object(bank, "bank_call", new=AsyncMock()) as call:
             result = await bank.reconcile(dict(ORDER, state="applied"))
