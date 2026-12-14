@@ -18,7 +18,7 @@ CREATE VIEW nabex_analytics.daily_payment_ledger AS
 SELECT (created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
  reason, count(*) AS ledger_entries, sum(delta_tokens) AS tokens_credited
 FROM public.bot_balance_ledger
-WHERE delta_tokens > 0 AND reason IN ('yookassa_topup','yookassa_subscription')
+WHERE delta_tokens > 0 AND reason IN ('yookassa_topup','yookassa_subscription','tbank_topup','tbank_subscription')
 GROUP BY 1,2;
 CREATE VIEW nabex_analytics.daily_free_usage AS
 SELECT (created_at AT TIME ZONE 'Europe/Moscow')::date AS day_msk,
