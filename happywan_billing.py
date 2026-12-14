@@ -51,6 +51,8 @@ def prepare_happywan_charge(
         raise ValueError("Invalid HappyWan billing user")
     if type(amount) is not int or amount <= 0:
         raise ValueError("Positive integer HappyWan tariff required")
+    if not isinstance(payload, dict):
+        raise ValueError("HappyWan request payload must be an object")
     if origin not in HAPPYWAN_ORIGINS:
         raise ValueError("Invalid HappyWan billing origin")
     request_uuid = uuid.UUID(str(request_id))
@@ -167,18 +169,25 @@ def _charge_meta(charge: Dict[str, Any], meta: Optional[Dict[str, Any]] = None) 
     return value
 
 
+def _resolved_charge(charge: Dict[str, Any]) -> Dict[str, Any]:
+    effective = dict(charge)
+    effective["user_id"] = int(resolve_billing_user_id(int(charge["user_id"])))
+    return effective
+
+
 def charge_happywan_once(charge: Dict[str, Any], *, meta: Optional[Dict[str, Any]] = None) -> str:
     """Atomically debit tokens once and verify the committed ledger row."""
     db = supabase
     if db is None:
         raise HappyWanBillingUnconfirmed("Billing database unavailable")
-    if _verified_refund(db, charge):
+    effective = _resolved_charge(charge)
+    if _verified_refund(db, effective):
         raise HappyWanBillingConflict("This HappyWan request has already been refunded")
-    if _verified_charge(db, charge):
+    if _verified_charge(db, effective):
         return charge["ref_id"]
 
-    uid = int(resolve_billing_user_id(int(charge["user_id"])))
-    charge_meta = _charge_meta(charge, meta)
+    uid = effective["user_id"]
+    charge_meta = _charge_meta(effective, meta)
     charge_meta.setdefault("happywan_recovery_open", True)
     try:
         response = db.rpc(HAPPYWAN_CHARGE_RPC, {
@@ -191,8 +200,8 @@ def charge_happywan_once(charge: Dict[str, Any], *, meta: Optional[Dict[str, Any
         }).execute()
     except Exception as exc:
         message = str(exc)
-        if _verified_charge(db, charge):
-            if _verified_refund(db, charge):
+        if _verified_charge(db, effective):
+            if _verified_refund(db, effective):
                 raise HappyWanBillingConflict("This HappyWan request has already been refunded") from exc
             return charge["ref_id"]
         match = re.search(r"HAPPYWAN_INSUFFICIENT_BALANCE\s*:\s*(\d+)\s*:\s*(\d+)", message, re.I)
@@ -203,9 +212,9 @@ def charge_happywan_once(charge: Dict[str, Any], *, meta: Optional[Dict[str, Any
         raise HappyWanBillingUnconfirmed("HappyWan debit outcome is unknown; do not generate or retry") from exc
 
     result = _rpc_payload(getattr(response, "data", response))
-    if not result.get("ok") or not _verified_charge(db, charge):
+    if not result.get("ok") or not _verified_charge(db, effective):
         raise HappyWanBillingUnconfirmed("HappyWan debit was not confirmed in the ledger")
-    if _verified_refund(db, charge):
+    if _verified_refund(db, effective):
         raise HappyWanBillingConflict("This HappyWan request has already been refunded")
     return charge["ref_id"]
 
@@ -219,13 +228,14 @@ def refund_happywan_once(
     db = supabase
     if db is None:
         raise HappyWanBillingUnconfirmed("Billing database unavailable")
-    if not _verified_charge(db, charge):
+    effective = _resolved_charge(charge)
+    if not _verified_charge(db, effective):
         raise HappyWanBillingUnconfirmed("Original HappyWan debit is not confirmed")
-    if _verified_refund(db, charge):
+    if _verified_refund(db, effective):
         return False
 
-    uid = int(resolve_billing_user_id(int(charge["user_id"])))
-    refund_meta = _charge_meta(charge, meta)
+    uid = effective["user_id"]
+    refund_meta = _charge_meta(effective, meta)
     ledger_id = str(uuid.uuid5(uuid.UUID(charge["ref_id"]), "refund"))
     try:
         response = db.rpc(HAPPYWAN_REFUND_RPC, {
@@ -238,11 +248,11 @@ def refund_happywan_once(
         }).execute()
         result = _rpc_bool(getattr(response, "data", response))
     except Exception as exc:
-        if _verified_refund(db, charge):
+        if _verified_refund(db, effective):
             return True
         raise HappyWanBillingUnconfirmed("HappyWan refund outcome unknown; keep settlement blocked") from exc
 
-    if not _verified_refund(db, charge):
+    if not _verified_refund(db, effective):
         raise HappyWanBillingUnconfirmed("HappyWan refund RPC did not produce a verified ledger row")
     return result
 
