@@ -196,18 +196,52 @@ def build_happywan_request(
     return {"model": MODELS[tier], "input": payload}
 
 
+def _normalize_happywan_pricing_mode(mode: Any) -> str:
+    normalized = str(mode or "auto").strip().lower()
+    normalized = {
+        "text_to_video": "auto",
+        "image_to_video": "auto",
+        "omni": "reference",
+        "omni_reference": "reference",
+        "video_edit": "edit",
+        "video_extend": "extend",
+    }.get(normalized, normalized)
+    if normalized not in MODES:
+        raise ValueError("Unsupported HappyWan pricing mode")
+    return normalized
+
+
+def _happywan_output_reserved_seconds(*, mode: str, duration: int, input_seconds: Decimal) -> Decimal:
+    """Reserve source-length output for Edit; cap genuinely automatic modes at 45s."""
+    if mode == "edit":
+        if duration != -1:
+            raise ValueError("HappyWan Edit requires automatic duration")
+        if input_seconds <= 0:
+            raise ValueError("HappyWan Edit pricing requires a measured source video duration")
+        # KIE documents Edit output as approximately the source clip duration.
+        # Reserve that duration rather than charging the 45-second auto maximum.
+        return input_seconds
+    return Decimal(45 if duration == -1 else duration)
+
+
 def quote_happywan_provider_credits(*, measured_video_seconds=(), **options):
     """Provider credits only; never confuse this with the NABEX retail tariff."""
     request = build_happywan_request(measured_video_seconds=measured_video_seconds, **options)
     if request["model"] != MODELS["standard"]:
         raise ValueError("Prime rates are not verified; keep Prime disabled")
     payload = request["input"]
-    seconds = sum((_seconds(x) for x in measured_video_seconds), Decimal(0))
-    seconds += 45 if payload["duration"] == -1 else payload["duration"]
-    return int((seconds * STANDARD_CREDITS_PER_SECOND[payload["resolution"]]).to_integral_value(rounding=ROUND_CEILING))
+    input_seconds = sum((_seconds(x) for x in measured_video_seconds), Decimal(0))
+    mode = _normalize_happywan_pricing_mode(payload["reference_task_type"])
+    output_seconds = _happywan_output_reserved_seconds(
+        mode=mode, duration=payload["duration"], input_seconds=input_seconds
+    )
+    billable_seconds = input_seconds + output_seconds
+    return int((billable_seconds * STANDARD_CREDITS_PER_SECOND[payload["resolution"]]).to_integral_value(rounding=ROUND_CEILING))
 
 
-def happywan_tokens_for_seconds(*, resolution="720P", duration=5, input_video_seconds=0, tier="standard") -> Dict[str, Any]:
+def happywan_tokens_for_seconds(
+    *, resolution="720P", duration=5, input_video_seconds=0, mode="auto", tier="standard"
+) -> Dict[str, Any]:
     """Quote the approved NABEX retail tariff; provider credits remain separate."""
     if not HAPPYWAN_TARIFF_APPROVED:
         raise ValueError("HappyWan retail tariff is not approved")
@@ -215,10 +249,13 @@ def happywan_tokens_for_seconds(*, resolution="720P", duration=5, input_video_se
         raise ValueError("HappyWan Prime rates are not verified")
     normalized_resolution = normalize_happywan_resolution(resolution)
     normalized_duration = normalize_happywan_duration(duration)
+    normalized_mode = _normalize_happywan_pricing_mode(mode)
     input_seconds = Decimal(str(input_video_seconds or 0))
     if not input_seconds.is_finite() or input_seconds < 0 or input_seconds > 45:
         raise ValueError("HappyWan input video duration must be between 0 and 45 seconds")
-    output_seconds = Decimal(45 if normalized_duration == -1 else normalized_duration)
+    output_seconds = _happywan_output_reserved_seconds(
+        mode=normalized_mode, duration=normalized_duration, input_seconds=input_seconds
+    )
     billable_seconds = input_seconds + output_seconds
     if billable_seconds > 90:
         raise ValueError("HappyWan combined input and output duration exceeds 90 seconds")
@@ -229,7 +266,7 @@ def happywan_tokens_for_seconds(*, resolution="720P", duration=5, input_video_se
         "tokens": tokens,
         "resolution": normalized_resolution,
         "input_video_seconds": float(input_seconds),
-        "output_reserved_seconds": int(output_seconds),
+        "output_reserved_seconds": float(output_seconds),
         "billable_seconds": float(billable_seconds),
         "tokens_per_second": float(rate),
         "provider_credits_reserved": provider_credits,
@@ -245,6 +282,7 @@ def happywan_tokens_for_run(*, measured_video_seconds=(), **options) -> Dict[str
         resolution=request["input"]["resolution"],
         duration=request["input"]["duration"],
         input_video_seconds=float(input_seconds),
+        mode=request["input"]["reference_task_type"],
         tier="standard",
     )
 
