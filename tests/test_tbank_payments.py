@@ -286,6 +286,21 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         call.assert_not_awaited()
         self.refund_snapshot.assert_not_called()
 
+    async def test_refund_requires_successful_authoritative_getstate(self):
+        order = dict(ORDER, state="applied", next_check_at=None)
+        self.lookup.return_value = order
+        notice = proof(Status="REFUNDED", Amount=0)
+        notice["Token"] = bank.signature(notice, "fake-secret")
+        bad_proof = proof(Status="REFUNDED", Amount=0)
+        bad_proof["Success"] = False
+        bad_proof["ErrorCode"] = "1"
+        with patch.object(bank, "bank_call", new=AsyncMock(return_value=bad_proof)), patch.dict(
+            os.environ, {"TBANK_REFUNDS_WEBHOOK_ENABLED": "1"}
+        ):
+            with self.assertRaisesRegex(RuntimeError, "successful refund state"):
+                await bank.handle_notice(notice)
+        self.refund_snapshot.assert_not_called()
+
     async def test_partial_refund_before_token_credit_requires_manual_reconciliation(self):
         self.lookup.return_value = dict(ORDER, state="pending")
         notice = proof(Status="PARTIAL_REFUNDED", Amount=7500)
