@@ -5,6 +5,8 @@ billing database, or paid generation is contacted.
 """
 import asyncio
 import os
+import sys
+import types
 import unittest
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -182,7 +184,10 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_real_worker_consumer_persists_task_id_and_acks_job(self):
         import happywan_worker
-        import app.services.workspace_worker_jobs as workspace_worker_jobs
+
+        workspace_worker_jobs = types.ModuleType("app.services.workspace_worker_jobs")
+        workspace_worker_jobs.process_workspace_video_job = None
+        workspace_worker_jobs.process_tg_happywan_video_job = AsyncMock(return_value=False)
 
         processed = asyncio.Event()
         seen = {}
@@ -203,17 +208,15 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
         }
         stream = queue_redis._reliable_stream_key(self.queue_name)
 
+        workspace_worker_jobs.process_workspace_video_job = fake_process_workspace_job
+
         with (
+            patch.dict(sys.modules, {"app.services.workspace_worker_jobs": workspace_worker_jobs}),
             patch("happywan_worker.HAPPYWAN_QUEUE_NAME", self.queue_name),
             patch("happywan_worker.load_happywan_task_id", return_value=""),
             patch("happywan_worker.is_happywan_provider_submission_started", return_value=False),
             patch("happywan_worker.persist_happywan_task_id", return_value=True),
             patch("happywan_worker.wan3_release_enqueue_marker", new=AsyncMock(return_value=True)),
-            patch.object(
-                workspace_worker_jobs,
-                "process_workspace_video_job",
-                side_effect=fake_process_workspace_job,
-            ),
         ):
             await queue_redis.enqueue_reliable_job(
                 job, self.queue_name, dedupe_ttl_sec=0
