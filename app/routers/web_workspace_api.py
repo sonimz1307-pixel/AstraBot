@@ -96,12 +96,22 @@ from app.services.legal_consent_service import (
     revoke_personal_data_consent,
 )
 from billing_db import add_tokens, ensure_user_row, get_balance, get_balance_history, ledger_ref_exists
-from queue_redis import get_redis
+from queue_redis import enqueue_reliable_job, get_redis, reliable_job_was_enqueued
 from seedance25_billing import refund_seedance25_once
 from wan3_billing import (
     Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending, refund_wan3_once,
 )
 from wan3_queue_guard import wan3_queue_conflicts
+from happywan_config import HAPPYWAN_QUEUE_NAME
+from happywan_queue_guard import happywan_queue_conflicts
+from happywan_billing import (
+    HappyWanBillingUnconfirmed, HappyWanInsufficientBalance,
+    charge_happywan_once, prepare_happywan_charge, refund_happywan_once,
+)
+from happywan_kie import (
+    normalize_happywan_aspect_ratio, normalize_happywan_duration,
+    normalize_happywan_resolution, happywan_tokens_for_seconds,
+)
 from subscriptions_db import get_current_subscription, get_subscription_plan
 from free_plan_limits import (
     FEATURE_CHAT,
