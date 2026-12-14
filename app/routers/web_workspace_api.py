@@ -3250,6 +3250,44 @@ async def _run_workspace_video_job(
             _update_workspace_generation(generation_id, {"task_id": str(pixverse_video_id), "status": "processing"})
             provider_video_url = await wait_for_pixverse_video(pixverse_video_id)
 
+        elif provider == "happywan":
+            from happywan_kie import run_happywan_video
+            direct_images = [str(x or "").strip() for x in (reference_image_urls_direct or []) if str(x or "").strip()]
+            direct_videos = [str(x or "").strip() for x in (reference_video_urls_direct or []) if str(x or "").strip()]
+            direct_audios = [str(x or "").strip() for x in (reference_audio_urls_direct or []) if str(x or "").strip()]
+            happywan_mode = {
+                "text_to_video": "auto",
+                "image_to_video": "auto",
+                "omni_reference": "reference",
+                "video_edit": "edit",
+                "video_extend": "extend",
+            }.get(str(mode or "").strip().lower(), str(mode or "auto").strip().lower())
+            happywan_duration = -1 if happywan_mode == "edit" else normalize_happywan_duration(duration)
+            provider_video_url = await run_happywan_video(
+                user_id=int(user_id),
+                job_id=str(job_id or generation_id),
+                charge_ref_id=str(charge_ref_id or ""),
+                prompt=prompt,
+                resolution=normalize_happywan_resolution(resolution or "720P"),
+                duration=happywan_duration,
+                aspect_ratio=normalize_happywan_aspect_ratio(aspect_ratio or "adaptive"),
+                audio=bool(enable_audio),
+                mode=happywan_mode,
+                tier=str(tier or "standard").strip().lower() or "standard",
+                first_frame=start_frame if mode == "image_to_video" else None,
+                last_frame=last_frame if mode == "image_to_video" else None,
+                first_frame_url=str(start_frame_url or "") if mode == "image_to_video" else "",
+                last_frame_url=str(last_frame_url or "") if mode == "image_to_video" else "",
+                reference_image_urls=direct_images if mode in {"omni_reference", "reference"} else None,
+                reference_video_urls=direct_videos if mode in {"omni_reference", "reference", "video_edit", "video_extend"} else None,
+                reference_audio_urls=direct_audios if mode in {"omni_reference", "reference"} else None,
+                measured_video_seconds=list(measured_video_seconds or []),
+                measured_audio_seconds=list(measured_audio_seconds or []),
+                on_task_id=_persist_seedance_kie_task_id,
+                resume_task_id=seedance25_task_id,
+                initial_submission=bool(initial_submission),
+            )
+
         elif provider == "wan3":
             direct_images = [str(x or "").strip() for x in (reference_image_urls_direct or []) if str(x or "").strip()]
             direct_videos = [str(x or "").strip() for x in (reference_video_urls_direct or []) if str(x or "").strip()]
