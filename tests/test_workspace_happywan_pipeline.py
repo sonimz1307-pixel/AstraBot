@@ -80,6 +80,22 @@ class _Request:
 
 
 class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
+    def test_workspace_edit_quote_uses_source_duration_for_output_reservation(self):
+        quote = workspace_api._workspace_video_charge_spec(
+            provider="happywan",
+            model="happywan/video",
+            mode="video_edit",
+            duration=-1,
+            resolution="720P",
+            enable_audio=True,
+            quality="standard",
+            happywan_video_reference_duration_sec=10.5,
+        )
+        self.assertEqual(quote["tokens"], 42)
+        self.assertEqual(quote["meta"]["input_video_seconds"], 10.5)
+        self.assertEqual(quote["meta"]["output_reserved_seconds"], 10.5)
+        self.assertEqual(quote["meta"]["billable_seconds"], 21.0)
+
     async def asyncSetUp(self):
         if not os.getenv("REDIS_URL"):
             self.skipTest("REDIS_URL must point to the isolated GitHub Actions Redis service")
