@@ -6671,10 +6671,10 @@ async def workspace_video_run(
     mode = str(form.get("mode") or "").strip().lower()
     prompt = str(form.get("prompt") or "").strip()
     duration = _parse_form_int(form.get("duration"), 5)
-    aspect_ratio = str(form.get("aspect_ratio") or "16:9").strip() or "16:9"
+    aspect_ratio = str(form.get("aspect_ratio") or ("adaptive" if provider == "happywan" else "16:9")).strip() or ("adaptive" if provider == "happywan" else "16:9")
     resolution = _normalize_workspace_video_resolution(provider, model, form.get("resolution"))
     provider_mode = str(form.get("provider_mode") or form.get("grok_provider_mode") or "normal").strip().lower() or "normal"
-    enable_audio = _parse_form_bool(form.get("enable_audio"))
+    enable_audio = _parse_form_bool(form.get("enable_audio")) if form.get("enable_audio") is not None else (provider == "happywan")
     quality = str(form.get("quality") or "pro").strip().lower() or "pro"
     client_request_id = _normalize_workspace_video_client_request_id(form.get("client_request_id"))
     kling3_kie_multi_shots = normalize_kling3_kie_shots(_parse_json_list_form(form.get("multi_shots_json") or form.get("multi_prompt") or form.get("multi_shots")))
@@ -6686,13 +6686,21 @@ async def workspace_video_run(
         raise HTTPException(status_code=400, detail="Missing model")
     if not mode:
         raise HTTPException(status_code=400, detail="Missing mode")
-    if not prompt:
+    if not prompt and not (provider == "happywan" and mode in {"video_edit", "video_extend"}):
         raise HTTPException(status_code=400, detail="Missing prompt")
 
-    supported = {"kling", "veo", "grok", "google", "seedance", "seedance_kie", "seedance25", "wan3", "sora", "switchx", "pixverse_c1"}
+    supported = {"kling", "veo", "grok", "google", "seedance", "seedance_kie", "seedance25", "wan3", "happywan", "sora", "switchx", "pixverse_c1"}
     if provider not in supported:
         raise HTTPException(status_code=400, detail=f"Provider {provider} is not supported in /video/run yet")
     seedance_price_limit = _workspace_seedance_price_limit(provider, form.get("max_tokens"))
+    if provider == "happywan":
+        queue_conflicts = happywan_queue_conflicts(HAPPYWAN_QUEUE_NAME)
+        if queue_conflicts:
+            raise HTTPException(status_code=503, detail="HappyWan queue misconfigured: " + ", ".join(queue_conflicts) + ". Tokens were not charged.")
+        try:
+            happywan_tokens_for_seconds(resolution=resolution, duration=duration, input_video_seconds=0.0, tier="standard")
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
     if provider == "wan3":
         queue_conflicts = _wan3_queue_conflicts()
         if queue_conflicts:
@@ -6707,7 +6715,15 @@ async def workspace_video_run(
 
     requested_generation_id = ""
     requested_wan3_job_id = ""
+    requested_happywan_job_id = ""
     requested_charge_ref_id = ""
+    if provider == "happywan":
+        client_request_id = client_request_id or str(uuid4())
+        requested_generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:{uid}:{client_request_id}"))
+        requested_happywan_job_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:job:{uid}:{client_request_id}"))
+        existing_generation = get_workspace_generation_row(uid, requested_generation_id)
+        if existing_generation:
+            return _workspace_video_idempotent_replay(uid, existing_generation)
     if provider == "wan3" and client_request_id:
         requested_generation_id, requested_wan3_job_id, requested_charge_ref_id = _workspace_wan3_submission_ids(
             uid,
@@ -6727,6 +6743,12 @@ async def workspace_video_run(
     ref_files = [f for f in form.getlist("reference_images") if getattr(f, "filename", None)]
     ref_audio_files = [f for f in form.getlist("reference_audios") if getattr(f, "filename", None)]
     ref_video_files = [f for f in form.getlist("reference_videos") if getattr(f, "filename", None)]
+    if provider == "happywan" and mode in {"video_edit", "video_extend"}:
+        if not source_video_file or not getattr(source_video_file, "filename", None):
+            raise HTTPException(status_code=400, detail="HappyWan Edit / Extend requires a source video upload.")
+        if ref_video_files:
+            raise HTTPException(status_code=400, detail="HappyWan Edit / Extend accepts one source video; remove extra video references.")
+        ref_video_files = [source_video_file]
     wan3_reference_link_url = str(form.get("reference_link_url") or "").strip()
     wan3_reference_file = form.get("reference_file")
     source_video_upload_id = str(form.get("source_video_upload_id") or "").strip()
@@ -6755,7 +6777,7 @@ async def workspace_video_run(
         if motion_duration > 0:
             duration = _billable_motion_reference_seconds(motion_duration)
             motion_duration_detected = True
-    source_video = await _read_optional(source_video_file)
+    source_video = await _read_optional(source_video_file) if provider != "happywan" else None
     switchx_select_mask = await _read_optional(switchx_select_mask_file)
     wan3_reference_file_raw = await _read_optional(wan3_reference_file) if provider == "wan3" else None
     print("[switchx form]", {
