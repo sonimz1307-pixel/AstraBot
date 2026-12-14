@@ -269,6 +269,9 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
             client.posts[0][0],
             "https://api.kie.ai/api/v1/jobs/createTask",
         )
+        self.assertEqual(client.posts[0][1]["json"]["model"], "happywan/video")
+        self.assertEqual(client.posts[0][1]["json"]["input"]["resolution"], "720P")
+        self.assertEqual(client.posts[0][1]["json"]["input"]["duration"], 5)
 
     async def test_telegram_reliable_worker_to_fake_kie_and_video_delivery(self):
         user_id = 5252
@@ -326,6 +329,9 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
         client = _FakeKieAsyncClient.instances[-1]
         self.assertEqual(len(client.posts), 1)
         self.assertEqual(len(client.gets), 1)
+        self.assertEqual(client.posts[0][1]["json"]["model"], "happywan/video")
+        self.assertEqual(client.posts[0][1]["json"]["input"]["resolution"], "720P")
+        self.assertEqual(client.posts[0][1]["json"]["input"]["duration"], 5)
 
     async def test_workspace_generation_gate_rejects_before_billing_or_queue(self):
         request = _Request({
