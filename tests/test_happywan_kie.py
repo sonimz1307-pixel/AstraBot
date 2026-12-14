@@ -1,4 +1,8 @@
-import unittest\nfrom unittest.mock import patch\n\nimport happywan_kie\nfrom happywan_kie import build_happywan_request, quote_happywan_provider_credits
+import unittest
+from unittest.mock import patch
+
+import happywan_kie
+from happywan_kie import build_happywan_request, quote_happywan_provider_credits
 
 URL = "https://example.com/reference.mp4"
 
