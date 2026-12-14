@@ -1208,6 +1208,8 @@ def _is_nav_or_menu_text(t: str) -> bool:
         "озвучить текст", "для pro", "промпты",
         "баланс", "профиль", "тарифы", "оплата", "пополнить",
         "статистика", "рассылка",
+        "🤝 партнёрка", "партнёрка", "партнёрская программа", "моя реферальная ссылка",
+        "/partner", "/referral",
         # submenus you use in keyboards
         "фото/афиши", "нейро фотосессии", "картинка+картинка", "2 фото", "nano banana", "nano banana 2",
         "nano banana pro", "nano banana pro new", "nano banana pro - new",
@@ -1860,13 +1862,16 @@ def _tg_account_ref_links_for(user_id: int) -> Tuple[str, str, str]:
         except Exception:
             pass
 
-    if ref_code:
-        site_ref = f"{NABEX_PUBLIC_SITE_URL}/?ref={urllib.parse.quote(ref_code)}"
-        bot_ref = f"{NABEX_PARTNER_TELEGRAM_LINK_BASE}/{NABEX_PARTNER_BOT_USERNAME}?start=ref_{urllib.parse.quote(ref_code)}" if NABEX_PARTNER_BOT_USERNAME else ""
-    else:
-        # Fallback: links stay usable for display even if partner tables are temporarily unavailable.
-        site_ref = f"{NABEX_PUBLIC_SITE_URL}/?ref={int(user_id)}"
-        bot_ref = f"{NABEX_PARTNER_TELEGRAM_LINK_BASE}/{NABEX_PARTNER_BOT_USERNAME}?start={int(user_id)}" if NABEX_PARTNER_BOT_USERNAME else ""
+    if not ref_code:
+        # Never publish a numeric fallback: the /start handler accepts only
+        # issued partner codes, so such links would look valid but not bind.
+        return "", "", ""
+
+    site_ref = f"{NABEX_PUBLIC_SITE_URL}/?ref={urllib.parse.quote(ref_code)}"
+    bot_ref = (
+        f"{NABEX_PARTNER_TELEGRAM_LINK_BASE}/{NABEX_PARTNER_BOT_USERNAME}?start=ref_{urllib.parse.quote(ref_code)}"
+        if NABEX_PARTNER_BOT_USERNAME else ""
+    )
     return ref_code, site_ref, bot_ref
 
 
@@ -1922,37 +1927,23 @@ def _tg_partner_balance_for(user_id: int) -> Dict[str, Any]:
 
 
 def _tg_user_id_from_request(request: Request, payload: Optional[Dict[str, Any]] = None) -> int:
-    """Resolve Telegram user_id from verified WebApp initData, then fallback query/body uid."""
+    """Resolve identity only from fresh, signed Telegram WebApp initData.
+
+    Client-controlled query/body user IDs are deliberately ignored. The optional
+    payload argument remains for call-site compatibility, but is never trusted.
+    """
     init_data = request.headers.get("X-Telegram-Init-Data", "")
     tg_user = _verify_telegram_webapp_init_data(init_data)
+    if not tg_user:
+        return 0
 
-    user_id = 0
-    if tg_user and tg_user.get("id"):
-        try:
-            user_id = int(tg_user.get("id") or 0)
-        except Exception:
-            user_id = 0
-
-    if user_id > 0:
-        return user_id
-
-    payload = payload if isinstance(payload, dict) else {}
-    for value in (
-        payload.get("uid"),
-        payload.get("tg_user_id"),
-        payload.get("user_id"),
-        request.query_params.get("uid"),
-        request.query_params.get("tg_user_id"),
-        request.query_params.get("user_id"),
-    ):
-        try:
-            user_id = int(value or 0)
-        except Exception:
-            user_id = 0
-        if user_id > 0:
-            return user_id
-
-    return 0
+    try:
+        user_id = int(tg_user.get("id") or 0)
+        auth_date = int(dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True)).get("auth_date") or 0)
+        age = time.time() - auth_date
+        return user_id if user_id > 0 and -60 <= age <= 86400 else 0
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def _subscription_public_payload_for_tg(user_id: int) -> Dict[str, Any]:
@@ -2107,45 +2098,12 @@ def _veo31_fast_relax_queue_note(delay_sec: int) -> str:
 
 @app.get("/api/tg/account")
 async def tg_account_info(request: Request):
-    init_data = request.headers.get("X-Telegram-Init-Data", "")
-    tg_user = _verify_telegram_webapp_init_data(init_data)
-
-    user_id = 0
-    if tg_user and tg_user.get("id"):
-        try:
-            user_id = int(tg_user.get("id") or 0)
-        except Exception:
-            user_id = 0
-
-    # Fallback for testing in browser and for old Telegram clients.
-    if user_id <= 0:
-        for key in ("uid", "tg_user_id", "user_id"):
-            try:
-                user_id = int(request.query_params.get(key) or 0)
-            except Exception:
-                user_id = 0
-            if user_id > 0:
-                break
-
+    user_id = _tg_user_id_from_request(request)
     if user_id <= 0:
         return {
             "ok": False,
-            "error": "user_id_required",
-            "balance": 0,
-            "site_ref": "",
-            "bot_ref": "",
-            "payout_bot_url": _partner_payout_bot_url(),
-            "site_url": NABEX_PUBLIC_SITE_URL,
-            "ref_cabinet_url": f"{NABEX_PUBLIC_SITE_URL}/#workspace",
-            "topup_url": f"{NABEX_PUBLIC_SITE_URL}/tariffs.html?v=20261208-tbank",
-            "account_webapp_url": WEBAPP_ACCOUNT_URL,
-            "topup_webapp_url": WEBAPP_TOPUP_URL,
-            "support_url": NABEX_SUPPORT_URL,
-            "offer_url": f"{NABEX_PUBLIC_SITE_URL}/terms.html",
-            "policy_url": f"{NABEX_PUBLIC_SITE_URL}/privacy.html",
-            "contact_email": "",
-            "subscription": _subscription_public_payload_for_tg(0),
-            "partner_balance": _tg_partner_balance_for(0),
+            "error": "telegram_auth_required",
+            "message": "Откройте личный кабинет из Telegram-бота командой /cabinet.",
         }
 
     balance = 0
@@ -2194,10 +2152,10 @@ async def tg_balance_history(request: Request, limit: int = 50):
     if user_id <= 0:
         return {
             "ok": False,
-            "error": "user_id_required",
+            "error": "telegram_auth_required",
             "items": [],
             "balance_tokens": 0,
-            "message": "Откройте личный кабинет из Telegram-бота.",
+            "message": "Откройте личный кабинет из Telegram-бота командой /cabinet.",
         }
 
     try:
@@ -2295,7 +2253,7 @@ async def tg_subscription_create(request: Request):
 
     user_id = _tg_user_id_from_request(request, payload)
     if user_id <= 0:
-        return {"ok": False, "error": "user_id_required", "message": "Откройте личный кабинет из Telegram-бота."}
+        return {"ok": False, "error": "telegram_auth_required", "message": "Откройте личный кабинет из Telegram-бота командой /cabinet."}
 
     plan_code = str(payload.get("plan_code") or "").strip().lower()
     plan = _public_subscription_plan_for_tg(plan_code)
@@ -2389,9 +2347,6 @@ async def tg_subscription_create(request: Request):
 @app.post("/api/tg/topup/create")
 async def tg_topup_create(request: Request):
     """Create a top-up payment directly from the Telegram account WebApp."""
-    init_data = request.headers.get("X-Telegram-Init-Data", "")
-    tg_user = _verify_telegram_webapp_init_data(init_data)
-
     try:
         payload = await request.json()
         if not isinstance(payload, dict):
@@ -2399,35 +2354,12 @@ async def tg_topup_create(request: Request):
     except Exception:
         payload = {}
 
-    user_id = 0
-    if tg_user and tg_user.get("id"):
-        try:
-            user_id = int(tg_user.get("id") or 0)
-        except Exception:
-            user_id = 0
-
-    # Fallback for local browser testing only. In Telegram initData is used.
-    if user_id <= 0:
-        for value in (
-            payload.get("uid"),
-            payload.get("tg_user_id"),
-            payload.get("user_id"),
-            request.query_params.get("uid"),
-            request.query_params.get("tg_user_id"),
-            request.query_params.get("user_id"),
-        ):
-            try:
-                user_id = int(value or 0)
-            except Exception:
-                user_id = 0
-            if user_id > 0:
-                break
-
+    user_id = _tg_user_id_from_request(request, payload)
     if user_id <= 0:
         return {
             "ok": False,
-            "error": "user_id_required",
-            "message": "Откройте личный кабинет из Telegram-бота.",
+            "error": "telegram_auth_required",
+            "message": "Откройте личный кабинет из Telegram-бота командой /cabinet.",
         }
 
     try:
@@ -3841,7 +3773,7 @@ async def tg_yookassa_payment_status(request: Request):
 
     user_id = _tg_user_id_from_request(request, payload)
     if user_id <= 0:
-        return {"ok": False, "error": "user_id_required", "message": "Откройте личный кабинет из Telegram-бота."}
+        return Response(status_code=403, content="forbidden")
 
     payment_id = str(payload.get("payment_id") or "").strip()
     if not payment_id:
@@ -5121,6 +5053,7 @@ def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -
         # Reply-keyboard WebApps have no signed initData. Send an inline
         # WebApp launch button when this ordinary text button is pressed.
         [{"text": "💰 Баланс"}, {"text": "👤 Кабинет"}],
+        [{"text": "🤝 Партнёрка"}],
     ]
     if is_admin:
         rows.append([{"text": "📊 Статистика"}, {"text": "📣 Рассылка"}])
@@ -5136,6 +5069,73 @@ def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -
 
 def _main_menu_for(user_id: int) -> dict:
     return _main_menu_keyboard(_is_admin(user_id), user_id=user_id)
+
+
+async def _handle_partner_referral_message(message: Dict[str, Any]) -> bool:
+    """Show the current user's issued partner links in a private Telegram chat."""
+    text = _telegram_message_text(message).strip()
+    parts = text.split(maxsplit=1)
+    command = parts[0].split("@", 1)[0].lower() if parts else ""
+    normalized = text.lower()
+    requested = command in {"/partner", "/referral"} or normalized in {
+        "🤝 партнёрка",
+        "партнёрка",
+        "партнёрская программа",
+        "моя реферальная ссылка",
+    }
+    if not requested:
+        return False
+
+    chat = message.get("chat") or {}
+    sender = message.get("from") or {}
+    chat_id = int(chat.get("id") or 0)
+    user_id = int(sender.get("id") or 0)
+    if str(chat.get("type") or "").strip().lower() != "private" or chat_id != user_id or user_id <= 0:
+        if chat_id:
+            await tg_send_message(chat_id, "🔒 Персональные партнёрские ссылки доступны только в личном чате с ботом.")
+        return True
+
+    try:
+        ref_code, site_ref, bot_ref = await asyncio.to_thread(_tg_account_ref_links_for, user_id)
+    except Exception as exc:
+        print(f"[partner] referral link lookup failed for user_id={user_id}: {type(exc).__name__}", flush=True)
+        ref_code, site_ref, bot_ref = "", "", ""
+
+    if not ref_code or not (site_ref or bot_ref):
+        await tg_send_message(
+            chat_id,
+            "⚠️ Сейчас не удалось получить вашу партнёрскую ссылку. Попробуйте немного позже или откройте личный кабинет.",
+            reply_markup={"inline_keyboard": [[{
+                "text": "👤 Открыть кабинет",
+                "web_app": {"url": _with_uid(WEBAPP_ACCOUNT_URL, user_id)},
+            }]]},
+        )
+        return True
+
+    lines = ["🤝 Ваша персональная партнёрская ссылка", f"Код: {ref_code}"]
+    buttons = []
+    if site_ref:
+        lines.extend(["", "🌐 Ссылка на сайт:", site_ref])
+        buttons.append({"text": "🌐 Открыть NABEX", "url": site_ref})
+    if bot_ref:
+        lines.extend(["", "🤖 Ссылка на Telegram:", bot_ref])
+        buttons.append({"text": "🤖 Открыть AstraBot", "url": bot_ref})
+    lines.extend([
+        "",
+        "Отправляйте одну из ссылок новым пользователям. Их регистрации будут учитываться в партнёрской программе.",
+        "Статистику, начисления и выплаты можно посмотреть в личном кабинете.",
+    ])
+    await tg_send_message(
+        chat_id,
+        "\n".join(lines),
+        reply_markup={
+            "inline_keyboard": [
+                buttons,
+                [{"text": "👤 Открыть кабинет", "web_app": {"url": _with_uid(WEBAPP_ACCOUNT_URL, user_id)}}],
+            ]
+        },
+    )
+    return True
 
 
 async def _handle_account_entry_message(message: Dict[str, Any]) -> bool:
@@ -12408,6 +12408,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
     # Handle cabinet entry before generation/email/payout states consume it.
     if await _handle_account_entry_message(message):
+        return {"ok": True}
+
+    if await _handle_partner_referral_message(message):
         return {"ok": True}
 
     # --- Direct Telegram payout commands / deep link ---
