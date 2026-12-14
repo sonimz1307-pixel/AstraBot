@@ -3733,6 +3733,27 @@ async def _run_workspace_video_job(
                 raise pending_cls(f"{provider} terminal failure refund is pending: {refund_exc}") from refund_exc
         return False
     except (Kling3Error, KlingFlowError, VeoFlowError, Veo31FastRelaxError, GrokVideoError, PixVerseC1Error, SwitchXError, ValueError, RuntimeError, TimeoutError) as e:
+        if provider == "happywan":
+            from happywan_billing import is_happywan_provider_submission_started
+            marker_started = await asyncio.to_thread(is_happywan_provider_submission_started, charge_ref_id)
+            if seedance25_task_id or str(provider_video_url or "").strip() or marker_started:
+                try:
+                    patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
+                    if seedance25_task_id:
+                        patch["task_id"] = seedance25_task_id
+                    if provider_video_url:
+                        patch["provider_video_url"] = str(provider_video_url)
+                    _update_workspace_generation(generation_id, patch)
+                except Exception:
+                    pass
+                raise HappyWanTaskPendingError(f"HappyWan task/result needs retry without refund: {e}") from e
+            _mark_workspace_generation_failed(generation_id, str(e), error_code="provider_error")
+            if int(charge_tokens or 0) > 0:
+                await _workspace_happywan_refund_or_pending(
+                    charge=happywan_charge, charge_ref_id=charge_ref_id,
+                    generation_id=generation_id, stage="before_provider_task", error=e,
+                )
+            return False
         if provider in {"seedance25", "wan3", "grok", "veo"} and (seedance25_task_id or str(provider_video_url or "").strip()):
             # Unknown/local error after createTask or after provider success. KIE may
             # already have charged us; preserve processing state and retry/resume.
@@ -3779,6 +3800,27 @@ async def _run_workspace_video_job(
                     pass
         return False
     except Exception as e:
+        if provider == "happywan":
+            from happywan_billing import is_happywan_provider_submission_started
+            marker_started = await asyncio.to_thread(is_happywan_provider_submission_started, charge_ref_id)
+            if seedance25_task_id or str(provider_video_url or "").strip() or marker_started:
+                try:
+                    patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
+                    if seedance25_task_id:
+                        patch["task_id"] = seedance25_task_id
+                    if provider_video_url:
+                        patch["provider_video_url"] = str(provider_video_url)
+                    _update_workspace_generation(generation_id, patch)
+                except Exception:
+                    pass
+                raise HappyWanTaskPendingError(f"HappyWan internal post-task error needs retry without refund: {e}") from e
+            _mark_workspace_generation_failed(generation_id, f"Internal run error: {e}", error_code="internal_error")
+            if int(charge_tokens or 0) > 0:
+                await _workspace_happywan_refund_or_pending(
+                    charge=happywan_charge, charge_ref_id=charge_ref_id,
+                    generation_id=generation_id, stage="before_provider_task", error=e,
+                )
+            return False
         if provider in {"seedance25", "wan3", "grok", "veo"} and (seedance25_task_id or str(provider_video_url or "").strip()):
             try:
                 patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
