@@ -1,4 +1,4 @@
-"""Release contract for newly introduced NABEX image models.
+"""Release contract for newly introduced NABEX AI models.
 
 Every new model must be wired on both the website and Telegram surfaces.
 Update this registry in the same change as the provider implementation.
