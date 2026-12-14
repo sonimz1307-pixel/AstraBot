@@ -169,7 +169,7 @@ jobs:
       - name: Verify HappyWan Workspace API, Redis Worker and Telegram paths with fake KIE
         env:
           REDIS_URL: redis://127.0.0.1:6379/15
-        run: python -m unittest discover -s tests -p 'test_happywan_pipeline.py' -v
+        run: python -m unittest discover -s tests -p 'test_workspace_happywan_pipeline.py' -v
       - name: Verify KIE API key (read-only credit check)
         env:
           KIE_API_TOKEN: ${{ secrets.KIE_API_TOKEN }}
