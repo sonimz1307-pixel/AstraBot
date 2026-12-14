@@ -128,6 +128,8 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn('"max_images": (50 if flow in {"omni", "edit", "extend"}', main)
         self.assertIn('"max_audios": (10 if flow in {"omni", "edit", "extend"}', main)
         self.assertIn('"max_total_refs": (70 if flow == "omni" else (61 if flow in {"edit", "extend"}', main)
+        self.assertIn('if mode_now == "seedance_omni":', main[main.index('if provider_kind == "happywan":', main.index("seedance_input_video_sec = 0.0")):])
+        self.assertIn("total_audio_sec = 0.0", main)
         self.assertIn("validate_happywan_telegram_references(", main)
         self.assertIn("def validate_happywan_telegram_references(", backend)
         self.assertIn("fields: ['sourceVideo', 'referenceImages', 'referenceAudios', 'prompt'", frontend)

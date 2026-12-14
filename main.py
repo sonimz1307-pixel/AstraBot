@@ -6628,6 +6628,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 )
                 return {"ok": True}
         if provider_kind == "happywan":
+            total_audio_sec = 0.0
             if mode_now == "seedance_omni":
                 so_happywan = st.get("seedance_omni") or {}
                 video_ids_for_wan = [x for x in (so_happywan.get("video_file_ids") or []) if str(x or "").strip()]
@@ -6640,16 +6641,16 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                     await tg_send_message(chat_id, "❌ HappyWan: не удалось проверить длительность одного из audio references. Удали его и отправь заново.")
                     return {"ok": True}
                 total_audio_sec = float(sum(float(x or 0.0) for x in audio_durations_for_happywan[:len(audio_ids_for_happywan)]))
-            try:
-                validate_happywan_telegram_references(
-                    mode=happywan_mode,
-                    image_count=len(image_ids),
-                    video_count=len(video_ids_for_wan),
-                    audio_count=len(audio_ids),
-                )
-            except ValueError as exc:
-                await tg_send_message(chat_id, f"❌ HappyWan: {exc}")
-                return {"ok": True}
+                try:
+                    validate_happywan_telegram_references(
+                        mode=happywan_mode,
+                        image_count=len(image_ids),
+                        video_count=len(video_ids_for_wan),
+                        audio_count=len(audio_ids),
+                    )
+                except ValueError as exc:
+                    await tg_send_message(chat_id, f"❌ HappyWan: {exc}")
+                    return {"ok": True}
             if seedance_input_video_sec > 45.0 or total_audio_sec > 45.0 or seedance_input_video_sec + (45.0 if duration == -1 else float(duration)) > 90.0:
                 await tg_send_message(chat_id, "❌ HappyWan: входные видео/аудио до 45 сек. и сумма входного видео с результатом до 90 сек.")
                 return {"ok": True}
