@@ -12135,18 +12135,21 @@ function handleInputChange(target, eventType = 'change') {
     case 'video_durationSeedance':
     case 'video_durationSora':
     case 'video_durationGrok':
-    case 'video_durationPixVerse': state.video.duration = value; break;
+    case 'video_durationPixVerse':
+    case 'video_durationHappyWan': state.video.duration = value; break;
     case 'video_resolution':
     case 'video_resolutionGrok':
     case 'video_resolutionSwitchx':
-    case 'video_resolutionPixVerse': state.video.resolution = value; break;
+    case 'video_resolutionPixVerse':
+    case 'video_resolutionHappyWan': state.video.resolution = value; break;
     case 'video_providerModeGrok': state.video.providerMode = value; break;
     case 'video_aspectRatio':
     case 'video_aspectRatioVeo':
     case 'video_aspectRatioSeedance':
     case 'video_aspectRatioSora':
     case 'video_aspectRatioGrok':
-    case 'video_aspectRatioPixVerse': state.video.aspectRatio = value; break;
+    case 'video_aspectRatioPixVerse':
+    case 'video_aspectRatioHappyWan': state.video.aspectRatio = value; break;
     case 'video_enableAudio':
     case 'video_generateAudio': state.video.enableAudio = checked; break;
     case 'video_seedanceUseStartFrame':
