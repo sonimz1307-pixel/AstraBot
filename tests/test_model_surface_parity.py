@@ -136,6 +136,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("['omni_reference', 'video_edit', 'video_extend'].includes(state.video.mode)", frontend)
         self.assertIn("addUpload('Image references', 'video_referenceImages', 'До 50 изображений дополнительно к исходному видео.'", frontend)
         self.assertIn("addUpload('Audio references', 'video_referenceAudios', 'До 10 MP3/WAV, суммарно до 45 секунд.'", frontend)
+        self.assertIn("const aspectRatioField = ['video_edit', 'video_extend'].includes(mode) ? '' : fieldSelect(", frontend)
         workspace_api = _read("app/routers/web_workspace_api.py")
         self.assertIn("validate_happywan_reference_counts(", workspace_api)
         self.assertNotIn("HappyWan Edit / Extend accepts one source video and an optional prompt only.", workspace_api)
