@@ -300,7 +300,7 @@ async def process_workspace_video_job(job: Dict[str, Any], on_provider_task_id: 
     reference_audio_urls_direct: List[str] = []
     reference_video_urls_direct: List[str] = []
 
-    if provider_name in {"seedance25", "wan3"}:
+    if provider_name in {"seedance25", "wan3", "happywan"}:
         # KIE refs are already persisted before the job is queued. Pass
         # URLs through directly so this worker does not download up to hundreds
         # of MB into RAM and then keep those bytes alive during KIE polling.
