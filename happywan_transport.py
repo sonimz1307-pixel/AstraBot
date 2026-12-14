@@ -61,6 +61,13 @@ return {'new', ''}
         )
         return tuple(v.decode() if isinstance(v, bytes) else str(v) for v in raw)
 
+    async def get_task_id(self, job_id):
+        """Recover the provider taskId if it was saved before the worker died."""
+        raw = await self.redis.hget(self._key(job_id), "task_id")
+        if isinstance(raw, bytes):
+            return raw.decode().strip()
+        return str(raw or "").strip()
+
     async def save_task_id(self, job_id, fingerprint, task_id):
         script = """
 if redis.call('HGET', KEYS[1], 'fingerprint') ~= ARGV[1] then return 0 end
