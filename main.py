@@ -16961,7 +16961,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             duration_hint = float(vid.get("duration") or 0)
             settings = st.get("seedance_settings") or {}
             provider_kind = str(settings.get("provider_kind") or "").strip().lower()
-            max_single_video = 30.0 if provider_kind == "seedance25" else (15.0 if provider_kind == "wan3" else 15.4)
+            max_single_video = 45.0 if provider_kind == "happywan" else (30.0 if provider_kind == "seedance25" else (15.0 if provider_kind == "wan3" else 15.4))
             try:
                 video_size_bytes = int(vid.get("file_size") or 0)
             except Exception:
@@ -16970,6 +16970,22 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             # Telegram exposes message.video.duration as integer seconds. For Seedance 2.5
             # pricing and the 30-second refs cap must use the real media duration instead.
             duration_sec = float(duration_hint or 0.0)
+            if provider_kind == "happywan":
+                if video_size_bytes and video_size_bytes > 100 * 1024 * 1024:
+                    await tg_send_message(chat_id, "HappyWan: video reference максимум 100 МБ на файл.", reply_markup=_seedance_refs_collect_kb())
+                    return {"ok": True}
+                try:
+                    file_path = await tg_get_file_path(file_id)
+                    raw_video = await tg_download_file_bytes(file_path)
+                    duration_sec = float(_probe_video_duration_from_bytes(raw_video, "mp4") or 0.0)
+                except Exception:
+                    duration_sec = 0.0
+                if duration_sec <= 0:
+                    await tg_send_message(chat_id, "HappyWan: не удалось определить длительность video reference. Пришли корректный MP4/MOV ещё раз.", reply_markup=_seedance_refs_collect_kb())
+                    return {"ok": True}
+                if duration_sec < 2.0:
+                    await tg_send_message(chat_id, "HappyWan: video reference должен быть не короче 2 секунд.", reply_markup=_seedance_refs_collect_kb())
+                    return {"ok": True}
             if provider_kind == "wan3":
                 if video_size_bytes and video_size_bytes > 100 * 1024 * 1024:
                     await tg_send_message(chat_id, "Wan 3.0: video reference максимум 100 МБ на файл.", reply_markup=_seedance_refs_collect_kb())
@@ -17022,13 +17038,19 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 return {"ok": True}
             if file_id not in video_ids:
                 video_ids.append(file_id)
-                video_durations.append(float(duration_sec or (30.0 if provider_kind == "seedance25" else (15.0 if provider_kind == "wan3" else 15.4))))
+                video_durations.append(float(duration_sec or (45.0 if provider_kind == "happywan" else (30.0 if provider_kind == "seedance25" else (15.0 if provider_kind == "wan3" else 15.4)))))
             total_video_duration = sum(float(x or 0) for x in video_durations)
             if provider_kind == "seedance25" and total_video_duration > 30.0:
                 await tg_send_message(chat_id, "Суммарная длительность video references Seedance 2.5 не может превышать 30 секунд.", reply_markup=_seedance_refs_collect_kb())
                 return {"ok": True}
+            if provider_kind == "happywan" and total_video_duration > 45.0:
+                await tg_send_message(chat_id, "HappyWan: суммарная длительность video references не может превышать 45 секунд.", reply_markup=_seedance_refs_collect_kb())
+                return {"ok": True}
             if provider_kind == "wan3" and total_video_duration > 15.0:
                 await tg_send_message(chat_id, "Wan 3.0: суммарная длительность video references не может превышать 15 секунд.", reply_markup=_seedance_refs_collect_kb())
+                return {"ok": True}
+            if provider_kind == "happywan" and total_video_duration + (45.0 if happywan_mode == "edit" else float(settings.get("duration") or 5)) > 90.0:
+                await tg_send_message(chat_id, "HappyWan: входное видео и результат суммарно не могут превышать 90 секунд.", reply_markup=_seedance_refs_collect_kb())
                 return {"ok": True}
             if provider_kind == "wan3" and float(settings.get("duration") or 5) + total_video_duration > 30.0:
                 await tg_send_message(chat_id, "Wan 3.0: длительность результата + video references не должна превышать 30 секунд.", reply_markup=_seedance_refs_collect_kb())
