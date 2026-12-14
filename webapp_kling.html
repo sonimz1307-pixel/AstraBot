@@ -613,6 +613,13 @@
           <div class="ptxt"><div class="pname">Wan 3.0</div><div class="pnote">KIE</div></div>
         </label>
 
+        <input id="provider_happywan" type="radio" name="provider" value="happywan">
+        <label for="provider_happywan" aria-label="HappyWan">
+          <div class="pimg" style="background:linear-gradient(135deg,#7c5cff,#28b8a8);"></div>
+          <div class="poverlay"></div>
+          <div class="ptxt"><div class="pname">HappyWan</div><div class="pnote">Preview</div></div>
+        </label>
+
         <input id="provider_sora" type="radio" name="provider" value="sora">
         <label for="provider_sora" aria-label="Sora 2">
           <img class="pimg" src="/static/img/providers/sora2.png" alt="Sora 2">
@@ -1171,6 +1178,48 @@
           </select>
         </div>
         <div class="toggle" style="margin-top:12px;"><div class="left"><div class="tname">Генерировать звук</div><div class="tdesc">Не меняет нашу цену.</div></div><input id="wan3_audio" type="checkbox" checked></div>
+      </div>
+    </div>
+
+    <!-- ===================== HAPPYWAN BLOCK ===================== -->
+    <div id="happywanBlock" style="display:none;">
+      <div class="card">
+        <h3>HappyWan · Preview</h3>
+        <div class="hint">Text / Image → Video, Omni Reference, Video Edit и Extend. До 45 сек., 480p / 720p / 1080p, синхронизированный звук.</div>
+        <div class="hint" style="color:#d8b46b;">Тариф NABEX проходит проверку. Платные генерации пока отключены.</div>
+      </div>
+      <div class="card">
+        <h3>Режим</h3>
+        <div class="seg" role="radiogroup" aria-label="Режим HappyWan">
+          <input id="happywan_flow_text" type="radio" name="happywan_flow" value="text" checked>
+          <label for="happywan_flow_text"><span class="name">Text → Video</span><span class="desc">Генерация по промпту</span></label>
+          <input id="happywan_flow_image" type="radio" name="happywan_flow" value="image">
+          <label for="happywan_flow_image"><span class="name">Image → Video</span><span class="desc">Первый и последний кадр</span></label>
+          <input id="happywan_flow_omni" type="radio" name="happywan_flow" value="omni">
+          <label for="happywan_flow_omni"><span class="name">Omni Reference</span><span class="desc">Изображения, видео, аудио</span></label>
+          <input id="happywan_flow_edit" type="radio" name="happywan_flow" value="edit">
+          <label for="happywan_flow_edit"><span class="name">Video Edit</span><span class="desc">Редактирование исходного видео</span></label>
+          <input id="happywan_flow_extend" type="radio" name="happywan_flow" value="extend">
+          <label for="happywan_flow_extend"><span class="name">Video Extend</span><span class="desc">Продление исходного видео</span></label>
+        </div>
+        <div class="hint">Omni: до 50 изображений, 10 видео и 10 аудио. Входное видео/аудио суммарно до 45 сек. Edit / Extend — одно исходное видео.</div>
+      </div>
+      <div class="card">
+        <h3>Параметры</h3>
+        <div class="row">
+          <select id="happywan_duration" aria-label="Длительность HappyWan">
+            <option value="2">2 секунды</option><option value="5" selected>5 секунд</option><option value="10">10 секунд</option><option value="15">15 секунд</option><option value="20">20 секунд</option><option value="30">30 секунд</option><option value="45">45 секунд</option>
+          </select>
+          <select id="happywan_resolution" aria-label="Разрешение HappyWan">
+            <option value="480P">480p</option><option value="720P" selected>720p</option><option value="1080P">1080p</option>
+          </select>
+        </div>
+        <div class="row" style="margin-top:10px;">
+          <select id="happywan_aspect" aria-label="Формат HappyWan">
+            <option value="adaptive" selected>Adaptive</option><option value="21:9">21:9</option><option value="16:9">16:9</option><option value="4:3">4:3</option><option value="1:1">1:1</option><option value="3:4">3:4</option><option value="9:16">9:16</option>
+          </select>
+        </div>
+        <div class="toggle" style="margin-top:12px;"><div class="left"><div class="tname">Генерировать звук</div><div class="tdesc">Синхронизированный звук, если доступен в режиме.</div></div><input id="happywan_audio" type="checkbox" checked></div>
       </div>
     </div>
 
