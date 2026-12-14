@@ -292,12 +292,15 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('не удалось получить', self.send.call_args.args[1].lower())
         self.assertNotIn('?start=42', self.send.call_args.args[1])
 
-    def test_partner_button_is_in_the_main_menu(self):
+    def test_partner_button_is_in_the_main_menu_and_is_navigation(self):
         menu = self.scope['_main_menu_keyboard'](user_id=42)
         self.assertTrue(any(
             button.get('text') == '🤝 Партнёрка'
             for row in menu['keyboard'] for button in row
         ))
+        source = (ROOT / 'main.py').read_text(encoding='utf-8')
+        self.assertIn('"🤝 партнёрка"', source)
+        self.assertIn('"/partner"', source)
 
     def test_referral_profile_failure_never_builds_numeric_fallback(self):
         source = (ROOT / 'main.py').read_text(encoding='utf-8')
