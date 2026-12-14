@@ -14532,7 +14532,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                             reply_markup=_seedance_refs_collect_kb(),
                         )
                         return {"ok": True}
-                    if audio_ids and not (image_ids or video_ids) and provider_kind not in {"seedance25", "wan3"}:
+                    if audio_ids and not (image_ids or video_ids) and provider_kind not in {"seedance25", "wan3", "happywan"}:
                         await tg_send_message(chat_id, "Для Omni Reference аудио нельзя отправлять отдельно. Добавь хотя бы фото или видео reference.", reply_markup=_seedance_refs_collect_kb())
                         return {"ok": True}
                     so["step"] = "need_prompt"
@@ -17060,7 +17060,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             if provider_kind == "wan3" and float(settings.get("duration") or 5) + total_video_duration > 30.0:
                 await tg_send_message(chat_id, "Wan 3.0: длительность результата + video references не должна превышать 30 секунд.", reply_markup=_seedance_refs_collect_kb())
                 return {"ok": True}
-            if provider_kind not in {"seedance25", "wan3"} and total_video_duration > 15.4:
+            if provider_kind not in {"seedance25", "wan3", "happywan"} and total_video_duration > 15.4:
                 await tg_send_message(chat_id, "Для Seedance 2.0 суммарная длина всех video references должна быть не больше 15.4 секунды.", reply_markup=_seedance_refs_collect_kb())
                 return {"ok": True}
             so["video_file_ids"] = video_ids[:video_limit]
