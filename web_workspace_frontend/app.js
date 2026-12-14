@@ -8747,6 +8747,8 @@ function renderVideoModeFields(model) {
       addUpload('Audio references', 'video_referenceAudios', 'До 10 MP3/WAV, суммарно до 45 секунд.', true, '.mp3,.wav,audio/mpeg,audio/wav,audio/x-wav');
     } else if (mode === 'video_edit' || mode === 'video_extend') {
       addUpload('Source video', 'video_sourceVideo', 'Одно исходное видео MP4/MOV, до 45 секунд.', false, 'video/mp4,video/quicktime');
+      addUpload('Image references', 'video_referenceImages', 'До 50 изображений дополнительно к исходному видео.', true, 'image/*');
+      addUpload('Audio references', 'video_referenceAudios', 'До 10 MP3/WAV, суммарно до 45 секунд.', true, '.mp3,.wav,audio/mpeg,audio/wav,audio/x-wav');
     }
     const durationField = mode === 'video_edit' ? '' : fieldSelect(
       'Duration', 'video_durationHappyWan', state.video.duration || '5',
