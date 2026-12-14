@@ -9,7 +9,6 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Sequence
 from urllib.parse import urlsplit
 
-import httpx
 
 from happywan_transport import HappyWanFailed, HappyWanPending, RedisHappyWanJournal, poll_happywan, submit_happywan
 
@@ -286,7 +285,7 @@ async def run_happywan_video(
         raise HappyWanKieError("HappyWan job ID and charge reference are required")
 
     task_id = str(resume_task_id or "").strip()
-    timeout = httpx.Timeout(max(60.0, HAPPYWAN_TIMEOUT_SECONDS + 120.0), connect=60.0)
+    import httpx\n    timeout = httpx.Timeout(max(60.0, HAPPYWAN_TIMEOUT_SECONDS + 120.0), connect=60.0)
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
         if task_id:
             await _notify_task_id(on_task_id, task_id)
