@@ -2,7 +2,7 @@ name: NABEX analytics verification
 on:
   workflow_dispatch:
   push:
-    branches: [feature/nabex-analytics]
+    branches: [feature/nabex-analytics, feature/partner-program-telegram-ux-security]
 permissions:
   contents: read
 jobs:
@@ -113,6 +113,8 @@ jobs:
       - run: python -m py_compile worker_chat.py tests/test_partner_events_reliable_worker.py
       - run: python -m py_compile app/services/partner_program.py tests/test_partner_program.py
       - run: python -m unittest discover -s tests -p 'test_tbank*.py' -v
+      - run: python -m unittest discover -s tests -p 'test_telegram_cabinet_auth.py' -v
+      - run: python -m py_compile main.py tests/test_telegram_cabinet_auth.py
       - run: python -m unittest discover -s tests -p 'test_seedance25_worker_processor.py' -v
       - run: python -m unittest discover -s tests -p 'test_kling3_kie_reliable_worker.py' -v
       - run: python -m unittest discover -s tests -p 'test_workspace_music_reliable.py' -v
