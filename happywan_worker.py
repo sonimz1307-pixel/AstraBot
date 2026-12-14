@@ -3,15 +3,24 @@ from __future__ import annotations
 
 import asyncio
 import os
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
+from uuid import uuid4
 
 from happywan_billing import (
+    HAPPYWAN_REFUND_REASON,
+    happywan_refund_exists,
     is_happywan_provider_submission_started,
+    list_happywan_recovery_charges,
     load_happywan_task_id,
+    mark_happywan_refund_pending,
+    mark_happywan_refund_reconciled,
     persist_happywan_task_id,
+    refund_happywan_once,
 )
 from happywan_config import (
     HAPPYWAN_CONCURRENCY,
+    HAPPYWAN_ORPHAN_GRACE_SEC,
     HAPPYWAN_QUEUE_NAME,
     HAPPYWAN_RELIABLE_STALE_SEC,
     HAPPYWAN_RELIABLE_TOUCH_SEC,
@@ -24,6 +33,7 @@ from queue_redis import (
     get_redis,
     get_reliable_job_state,
     requeue_reliable_job,
+    reliable_job_was_enqueued,
     set_reliable_job_state,
     touch_reliable_job,
 )
@@ -93,6 +103,212 @@ async def _happywan_quarantine_unknown_submission(job: Dict[str, Any]) -> None:
     )
     print(f"[workspace_media/happywan] submission outcome unknown; quarantined job={job_id}", flush=True)
     await ack_reliable_job(queue_name=HAPPYWAN_QUEUE_NAME, job=job)
+
+
+_HAPPYWAN_RECOVERY_LOCK_KEY = "nabex:happywan:recovery:reconciler_lock"
+_HAPPYWAN_RECOVERY_LOCK_TTL_SEC = 600
+_HAPPYWAN_RECOVERY_RELEASE_LUA = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
+
+async def _happywan_reconcile_charge_row(
+    row: Dict[str, Any],
+    *,
+    now: Optional[datetime] = None,
+    grace_sec: int = HAPPYWAN_ORPHAN_GRACE_SEC,
+) -> str:
+    """Refund only a proven orphan charge that never crossed the KIE boundary."""
+    if not isinstance(row, dict):
+        return "skip"
+    meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+    if meta.get("happywan_recovery_open") is not True:
+        return "skip"
+
+    ref_id = str(row.get("ref_id") or "").strip()
+    job_id = str(meta.get("happywan_job_id") or "").strip()
+    queue_name = str(meta.get("happywan_queue_name") or HAPPYWAN_QUEUE_NAME).strip()
+    if not ref_id or not job_id or queue_name != HAPPYWAN_QUEUE_NAME:
+        return "missing_identity"
+
+    try:
+        if await asyncio.to_thread(happywan_refund_exists, ref_id):
+            await asyncio.to_thread(
+                mark_happywan_refund_reconciled, ref_id,
+                stage="recovery_existing_refund",
+            )
+            return "already_refunded"
+    except Exception:
+        return "refund_lookup_unknown"
+
+    try:
+        task_id = await asyncio.to_thread(load_happywan_task_id, ref_id)
+    except Exception:
+        task_id = ""
+    if task_id:
+        try:
+            await asyncio.to_thread(persist_happywan_task_id, ref_id, task_id, job_id)
+        except Exception:
+            pass
+        return "task_id_found"
+
+    try:
+        state = await get_reliable_job_state(queue_name=queue_name, job_id=job_id)
+    except Exception:
+        state = None
+    state = state if isinstance(state, dict) else {}
+    state_task_id = str(state.get("task_id") or "").strip()
+    if state_task_id:
+        try:
+            saved = await asyncio.to_thread(persist_happywan_task_id, ref_id, state_task_id, job_id)
+            return "task_id_restored" if saved else "task_id_restore_pending"
+        except Exception:
+            return "task_id_restore_pending"
+
+    terminal = str(state.get("terminal") or "").strip().lower()
+    if terminal in {"manual_review", "completed"}:
+        return "terminal_requires_review"
+
+    try:
+        enqueued = await reliable_job_was_enqueued(queue_name=queue_name, job_id=job_id)
+    except Exception:
+        enqueued = None
+    if enqueued is not False:
+        return "queued_or_unknown"
+
+    try:
+        provider_started = await asyncio.to_thread(is_happywan_provider_submission_started, ref_id)
+    except Exception:
+        provider_started = True
+    if provider_started:
+        return "provider_submission_unknown"
+
+    created_raw = row.get("created_at")
+    try:
+        if isinstance(created_raw, datetime):
+            created = created_raw
+        else:
+            created = datetime.fromisoformat(str(created_raw).replace("Z", "+00:00"))
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        check_now = now or datetime.now(timezone.utc)
+        if check_now.tzinfo is None:
+            check_now = check_now.replace(tzinfo=timezone.utc)
+        age_seconds = (check_now - created).total_seconds()
+    except Exception:
+        return "created_at_unknown"
+    if age_seconds < max(0, int(grace_sec)):
+        return "grace_period"
+
+    try:
+        user_id = int(row.get("telegram_user_id") or 0)
+        delta = int(row.get("delta_tokens") or 0)
+        amount = abs(delta)
+    except Exception:
+        return "charge_row_invalid"
+    fingerprint = str(meta.get("request_fingerprint") or "")
+    model = str(meta.get("model") or "")
+    resolution = str(meta.get("resolution") or "")
+    origin = str(meta.get("origin") or "")
+    if (
+        user_id <= 0 or delta >= 0 or amount <= 0
+        or len(fingerprint) != 64 or any(ch not in "0123456789abcdef" for ch in fingerprint)
+        or model not in {"happywan/video", "happywan/video-prime"}
+        or resolution not in {"480P", "720P", "1080P"}
+        or origin not in {"workspace_video", "telegram_video"}
+    ):
+        return "charge_metadata_invalid"
+
+    charge = {
+        "user_id": user_id,
+        "amount": amount,
+        "ref_id": ref_id,
+        "fingerprint": fingerprint,
+        "model": model,
+        "resolution": resolution,
+        "origin": origin,
+    }
+    try:
+        await asyncio.to_thread(
+            refund_happywan_once,
+            charge,
+            meta={
+                "origin": origin,
+                "stage": "orphan_enqueue_missing",
+                "job_id": job_id,
+                "queue_name": queue_name,
+                "reconciler": "happywan_worker",
+            },
+        )
+        refunded = await asyncio.to_thread(happywan_refund_exists, ref_id)
+        if refunded:
+            await asyncio.to_thread(
+                mark_happywan_refund_reconciled, ref_id,
+                stage="orphan_enqueue_missing",
+            )
+            return "refunded"
+        raise RuntimeError("HappyWan refund ledger row was not confirmed")
+    except Exception as exc:
+        try:
+            await asyncio.to_thread(
+                mark_happywan_refund_pending,
+                ref_id,
+                job_id=job_id,
+                queue_name=queue_name,
+                tokens=amount,
+                stage="orphan_reconciler_refund_failed",
+                error=str(exc),
+            )
+        except Exception:
+            pass
+        return "refund_pending"
+
+
+async def _happywan_reconcile_open_charges_once() -> None:
+    redis = await get_redis()
+    lock_token = uuid4().hex
+    acquired = await redis.set(
+        _HAPPYWAN_RECOVERY_LOCK_KEY,
+        lock_token,
+        nx=True,
+        ex=_HAPPYWAN_RECOVERY_LOCK_TTL_SEC,
+    )
+    if not acquired:
+        return
+    try:
+        rows = await asyncio.to_thread(list_happywan_recovery_charges, batch_size=250)
+        for row in rows:
+            try:
+                status = await _happywan_reconcile_charge_row(row)
+                if status not in {"skip", "grace_period", "queued_or_unknown", "provider_submission_unknown"}:
+                    print(
+                        f"[workspace_media/happywan] recovery ref={row.get('ref_id')} status={status}",
+                        flush=True,
+                    )
+            except Exception as exc:
+                print(
+                    f"[workspace_media/happywan] recovery row failed ref={row.get('ref_id')}: {exc}",
+                    flush=True,
+                )
+    finally:
+        try:
+            await redis.eval(_HAPPYWAN_RECOVERY_RELEASE_LUA, 1, _HAPPYWAN_RECOVERY_LOCK_KEY, lock_token)
+        except Exception:
+            pass
+
+
+async def _happywan_recovery_loop() -> None:
+    while True:
+        try:
+            await _happywan_reconcile_open_charges_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"[workspace_media/happywan] recovery loop error: {exc}", flush=True)
+        await asyncio.sleep(60)
 
 
 async def _happywan_worker_slot(slot: int) -> None:
@@ -260,5 +476,6 @@ async def run_happywan_worker() -> None:
     assert_happywan_queue_isolated(HAPPYWAN_QUEUE_NAME)
     for slot in range(1, HAPPYWAN_CONCURRENCY + 1):
         asyncio.create_task(_happywan_worker_slot(slot))
+    asyncio.create_task(_happywan_recovery_loop())
     while True:
         await asyncio.sleep(3600)

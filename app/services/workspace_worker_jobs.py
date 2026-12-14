@@ -641,6 +641,7 @@ async def process_tg_happywan_video_job(
     from happywan_billing import (
         get_happywan_charge_amount,
         is_happywan_provider_submission_started,
+        mark_happywan_refund_reconciled,
         refund_happywan_once,
     )
     from happywan_kie import (
@@ -696,6 +697,13 @@ async def process_tg_happywan_video_job(
             meta={"origin": "telegram_happywan", "job_id": job_id,
                   "stage": stage, "error": str(error)[:300]},
         )
+        marked = await asyncio.to_thread(
+            mark_happywan_refund_reconciled,
+            charge_ref_id,
+            stage=f"telegram_{stage}",
+        )
+        if not marked:
+            raise RuntimeError("HappyWan refund ledger exists but recovery marker was not closed")
 
     try:
         first_frame = None
