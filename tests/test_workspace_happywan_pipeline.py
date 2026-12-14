@@ -360,6 +360,101 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.posts[0][1]["json"]["input"]["resolution"], "720P")
         self.assertEqual(client.posts[0][1]["json"]["input"]["duration"], 5)
 
+    async def test_telegram_edit_with_image_and_audio_references_reach_fake_kie(self):
+        user_id = 5353
+        chat_id = 5353
+        job_id = "tg-happywan-edit-" + uuid4().hex
+        charge_ref_id = str(uuid4())
+        queue_name = self._new_queue()
+        self.created_jobs.append((queue_name, job_id))
+        job = {
+            "job_id": job_id,
+            "kind": "tg_happywan_video_run",
+            "provider": "happywan",
+            "chat_id": chat_id,
+            "user_id": user_id,
+            "prompt": "Edit the source video using the supplied visual and audio references",
+            "mode": "video_edit",
+            "duration": -1,
+            "resolution": "720P",
+            "aspect_ratio": "adaptive",
+            "enable_audio": True,
+            "charge_tokens": 100,
+            "charge_ref_id": charge_ref_id,
+            "happywan_charge": {
+                "user_id": user_id,
+                "amount": 100,
+                "ref_id": charge_ref_id,
+                "fingerprint": "c" * 64,
+                "model": "happywan/video",
+                "resolution": "720P",
+                "origin": "telegram_video",
+            },
+            "initial_submission": True,
+            "tier": "standard",
+            "image_file_ids": ["telegram-image-1"],
+            "video_file_ids": ["telegram-source-video-1"],
+            "audio_file_ids": ["telegram-audio-1"],
+        }
+        await queue_redis.enqueue_reliable_job(
+            job, queue_name=queue_name, dedupe_ttl_sec=0
+        )
+
+        downloads = {
+            "telegram-image-1": (b"image-reference-bytes", "reference.jpg"),
+            "telegram-source-video-1": (b"source-video-bytes", "source.mp4"),
+            "telegram-audio-1": (b"audio-reference-bytes", "reference.mp3"),
+        }
+
+        async def fake_download(file_id, *, timeout=600.0):
+            return downloads[file_id]
+
+        durations = {
+            b"source-video-bytes": 6.0,
+            b"audio-reference-bytes": 4.0,
+        }
+
+        def fake_duration(raw, suffix=".mp4"):
+            return durations[raw]
+
+        def fake_upload(_user_id, media_type, index, _raw, filename=None):
+            return f"https://cdn.example.test/{media_type}-{index}"
+
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            send_video = stack.enter_context(patch.object(
+                workspace_worker_jobs, "_tg_send_video_url", new=AsyncMock(return_value=None)
+            ))
+            stack.enter_context(patch.object(
+                workspace_worker_jobs, "_tg_download_file_id",
+                new=AsyncMock(side_effect=fake_download),
+            ))
+            stack.enter_context(patch("video_duration.get_duration_seconds_from_bytes", side_effect=fake_duration))
+            stack.enter_context(patch.object(
+                happywan_kie, "upload_happywan_reference_bytes", side_effect=fake_upload
+            ))
+            self._worker_patches(stack, queue_name)
+            state = await self._run_worker_until_terminal(queue_name, job_id)
+
+        send_video.assert_awaited_once_with(
+            chat_id, _FakeKieAsyncClient.result_url, caption="✅ HappyWan готов"
+        )
+        self.assertEqual(state.get("task_id"), _FakeKieAsyncClient.task_id)
+        client = _FakeKieAsyncClient.instances[-1]
+        self.assertEqual(len(client.posts), 1)
+        payload = client.posts[0][1]["json"]
+        self.assertEqual(payload["input"]["reference_task_type"], "edit")
+        self.assertEqual(payload["input"]["duration"], -1)
+        self.assertEqual(payload["input"]["reference_image_urls"], [
+            "https://cdn.example.test/image-1"
+        ])
+        self.assertEqual(payload["input"]["reference_video_urls"], [
+            "https://cdn.example.test/video-1"
+        ])
+        self.assertEqual(payload["input"]["reference_audio_urls"], [
+            "https://cdn.example.test/audio-1"
+        ])
+
     async def test_workspace_generation_gate_rejects_before_billing_or_queue(self):
         request = _Request({
             "provider": "happywan",

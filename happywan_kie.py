@@ -91,6 +91,32 @@ def normalize_happywan_aspect_ratio(value: Any, default: str = "adaptive") -> st
     return raw if raw in RATIOS else default
 
 
+def validate_happywan_telegram_references(
+    *,
+    mode: str,
+    image_count: int = 0,
+    video_count: int = 0,
+    audio_count: int = 0,
+) -> None:
+    """Validate Telegram reference counts without excluding Edit/Extend media refs."""
+    normalized_mode = str(mode or "").strip().lower()
+    counts = (image_count, video_count, audio_count)
+    if any(type(count) is not int or count < 0 for count in counts):
+        raise ValueError("Reference counts must be non-negative integers")
+    if normalized_mode not in {"omni", "edit", "extend"}:
+        raise ValueError("Unsupported HappyWan reference mode")
+    if image_count > 50:
+        raise ValueError("maximum 50 image references")
+    if video_count > 10:
+        raise ValueError("maximum 10 video references")
+    if audio_count > 10:
+        raise ValueError("maximum 10 audio references")
+    if normalized_mode in {"edit", "extend"} and video_count != 1:
+        raise ValueError("Edit / Extend requires exactly one source video")
+    if normalized_mode == "omni" and image_count + video_count + audio_count < 1:
+        raise ValueError("Omni Reference requires at least one reference")
+
+
 def build_happywan_request(
     *, tier="standard", prompt="", resolution="720P", duration=5,
     aspect_ratio="adaptive", audio=True, mode="auto", first_frame_url="",

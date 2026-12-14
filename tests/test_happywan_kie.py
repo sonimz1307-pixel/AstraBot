@@ -3,7 +3,11 @@ import unittest
 from unittest.mock import patch
 
 import happywan_kie
-from happywan_kie import build_happywan_request, quote_happywan_provider_credits
+from happywan_kie import (
+    build_happywan_request,
+    quote_happywan_provider_credits,
+    validate_happywan_telegram_references,
+)
 
 URL = "https://example.com/reference.mp4"
 
@@ -30,6 +34,53 @@ class HappyWanContractTests(unittest.TestCase):
 
     def test_automatic_duration_reserved_at_maximum(self):
         self.assertEqual(quote_happywan_provider_credits(prompt="edit", mode="edit", duration=-1, reference_video_urls=[URL], measured_video_seconds=[10]), 1100)
+
+    def test_edit_and_extend_allow_image_and_audio_references_with_one_source_video(self):
+        for mode, duration in (("edit", -1), ("extend", 10)):
+            with self.subTest(mode=mode):
+                validate_happywan_telegram_references(
+                    mode=mode, image_count=2, video_count=1, audio_count=3
+                )
+                request = build_happywan_request(
+                    prompt="Preserve the subject and style",
+                    mode=mode,
+                    duration=duration,
+                    aspect_ratio="adaptive",
+                    reference_image_urls=[URL, "https://example.com/reference-2.jpg"],
+                    reference_video_urls=[URL],
+                    reference_audio_urls=[URL],
+                    measured_video_seconds=[5],
+                    measured_audio_seconds=[3],
+                )
+                self.assertEqual(request["input"]["reference_task_type"], mode)
+                self.assertEqual(len(request["input"]["reference_image_urls"]), 2)
+                self.assertEqual(len(request["input"]["reference_video_urls"]), 1)
+                self.assertEqual(len(request["input"]["reference_audio_urls"]), 1)
+
+    def test_edit_and_extend_still_require_exactly_one_source_video(self):
+        for mode in ("edit", "extend"):
+            with self.subTest(mode=mode, video_count=0), self.assertRaises(ValueError):
+                validate_happywan_telegram_references(
+                    mode=mode, image_count=1, video_count=0, audio_count=1
+                )
+            with self.subTest(mode=mode, video_count=2), self.assertRaises(ValueError):
+                validate_happywan_telegram_references(
+                    mode=mode, image_count=1, video_count=2, audio_count=1
+                )
+
+    def test_happywan_reference_limits_and_omni_requirement(self):
+        with self.assertRaises(ValueError):
+            validate_happywan_telegram_references(
+                mode="edit", image_count=51, video_count=1, audio_count=0
+            )
+        with self.assertRaises(ValueError):
+            validate_happywan_telegram_references(
+                mode="extend", image_count=0, video_count=1, audio_count=11
+            )
+        with self.assertRaises(ValueError):
+            validate_happywan_telegram_references(
+                mode="omni", image_count=0, video_count=0, audio_count=0
+            )
 
     def test_approved_retail_tariff_rates_are_exact_and_separate_from_provider_credits(self):
         self.assertTrue(happywan_kie.HAPPYWAN_TARIFF_APPROVED)

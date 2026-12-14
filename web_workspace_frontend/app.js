@@ -760,8 +760,8 @@ const VIDEO_REGISTRY = {
           text_to_video: { name: 'Text → Video', fields: ['prompt', 'durationHappyWan', 'resolutionHappyWan', 'aspectRatioHappyWan', 'enableAudio'] },
           image_to_video: { name: 'Image → Video', fields: ['startFrame', 'lastFrame', 'prompt', 'durationHappyWan', 'resolutionHappyWan', 'aspectRatioHappyWan', 'enableAudio'] },
           omni_reference: { name: 'Omni Reference', fields: ['prompt', 'referenceImages', 'referenceVideos', 'referenceAudios', 'durationHappyWan', 'resolutionHappyWan', 'aspectRatioHappyWan', 'enableAudio'] },
-          video_edit: { name: 'Video Edit', fields: ['sourceVideo', 'prompt', 'resolutionHappyWan', 'enableAudio'] },
-          video_extend: { name: 'Video Extend', fields: ['sourceVideo', 'prompt', 'durationHappyWan', 'resolutionHappyWan', 'enableAudio'] },
+          video_edit: { name: 'Video Edit', fields: ['sourceVideo', 'referenceImages', 'referenceAudios', 'prompt', 'resolutionHappyWan', 'enableAudio'] },
+          video_extend: { name: 'Video Extend', fields: ['sourceVideo', 'referenceImages', 'referenceAudios', 'prompt', 'durationHappyWan', 'resolutionHappyWan', 'enableAudio'] },
         },
       },
     },
@@ -10594,6 +10594,14 @@ async function runVideo() {
         return;
       }
     }
+    if (['video_edit', 'video_extend'].includes(state.video.mode)) {
+      const imageCount = Array.isArray(refs) ? refs.filter((item) => item?.file).length : 0;
+      const audioCount = Array.isArray(audioRefs) ? audioRefs.filter((item) => item?.file).length : 0;
+      if (imageCount > 50 || audioCount > 10) {
+        toast('error', 'Слишком много референсов', 'HappyWan Edit / Extend: максимум 50 изображений и 10 аудиофайлов дополнительно к исходному видео.');
+        return;
+      }
+    }
   }
   if (state.video.provider === 'seedance_kie' && state.video.mode === 'image_to_video') {
     const imageRefCount = (Array.isArray(refs) ? refs.length : 0) + (state.video.seedanceUseStartFrame && startFrame?.file ? 1 : 0) + (state.video.seedanceUseLastFrame && lastFrame?.file ? 1 : 0);
@@ -10634,7 +10642,7 @@ async function runVideo() {
     }
   }
   if (videoModeUsesField('referenceImages') && Array.isArray(refs)) refs.forEach((item) => item?.file && form.append('reference_images', item.file, item.name || item.file.name || 'ref.jpg'));
-  if ((state.video.provider === 'seedance_kie' && ['image_to_video', 'omni_reference'].includes(state.video.mode)) || (state.video.provider === 'happywan' && state.video.mode === 'omni_reference')) {
+  if ((state.video.provider === 'seedance_kie' && ['image_to_video', 'omni_reference'].includes(state.video.mode)) || (state.video.provider === 'happywan' && ['omni_reference', 'video_edit', 'video_extend'].includes(state.video.mode))) {
     if (Array.isArray(audioRefs)) audioRefs.forEach((item) => item?.file && form.append('reference_audios', item.file, item.name || item.file.name || 'ref_audio'));
   }
   if (((state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference') || (state.video.provider === 'happywan' && state.video.mode === 'omni_reference')) && Array.isArray(videoRefs)) videoRefs.forEach((item) => item?.file && form.append('reference_videos', item.file, item.name || item.file.name || 'ref_video'));

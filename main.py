@@ -221,7 +221,7 @@ from happywan_queue_guard import happywan_queue_conflicts
 from happywan_kie import (
     HAPPYWAN_GENERATION_ENABLED, happywan_tokens_for_seconds, happywan_tariff_summary,
     normalize_happywan_aspect_ratio, normalize_happywan_duration,
-    normalize_happywan_resolution,
+    normalize_happywan_resolution, validate_happywan_telegram_references,
 )
 from happywan_billing import (
     HappyWanInsufficientBalance, HappyWanBillingUnconfirmed,
@@ -6640,14 +6640,15 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                     await tg_send_message(chat_id, "❌ HappyWan: не удалось проверить длительность одного из audio references. Удали его и отправь заново.")
                     return {"ok": True}
                 total_audio_sec = float(sum(float(x or 0.0) for x in audio_durations_for_happywan[:len(audio_ids_for_happywan)]))
-            if happywan_mode in {"edit", "extend"} and (len(video_ids_for_wan) != 1 or image_ids or audio_ids):
-                await tg_send_message(chat_id, "❌ HappyWan Edit / Extend требует ровно одно исходное видео без дополнительных референсов.")
-                return {"ok": True}
-            if happywan_mode == "omni" and (len(image_ids) + len(video_ids_for_wan) + len(audio_ids) < 1):
-                await tg_send_message(chat_id, "❌ HappyWan Omni Reference требует хотя бы один референс.")
-                return {"ok": True}
-            if len(image_ids) > 50 or len(video_ids_for_wan) > 10 or len(audio_ids) > 10:
-                await tg_send_message(chat_id, "❌ HappyWan: максимум 50 изображений, 10 видео и 10 аудиофайлов.")
+            try:
+                validate_happywan_telegram_references(
+                    mode=happywan_mode,
+                    image_count=len(image_ids),
+                    video_count=len(video_ids_for_wan),
+                    audio_count=len(audio_ids),
+                )
+            except ValueError as exc:
+                await tg_send_message(chat_id, f"❌ HappyWan: {exc}")
                 return {"ok": True}
             if seedance_input_video_sec > 45.0 or total_audio_sec > 45.0 or seedance_input_video_sec + (45.0 if duration == -1 else float(duration)) > 90.0:
                 await tg_send_message(chat_id, "❌ HappyWan: входные видео/аудио до 45 сек. и сумма входного видео с результатом до 90 сек.")
@@ -12611,8 +12612,8 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         settings = st.get("seedance_settings") or {}
         provider_kind = str(settings.get("provider_kind") or "").strip().lower()
         happywan_mode = str(settings.get("happywan_mode") or "").strip().lower()
-        if provider_kind == "happywan" and happywan_mode != "omni":
-            await tg_send_message(chat_id, "HappyWan audio references доступны только в режиме Omni Reference.", reply_markup=_seedance_refs_collect_kb())
+        if provider_kind == "happywan" and happywan_mode not in {"omni", "edit", "extend"}:
+            await tg_send_message(chat_id, "HappyWan audio references доступны в Omni, Edit и Extend.", reply_markup=_seedance_refs_collect_kb())
             return {"ok": True}
         max_audio_duration = 45 if provider_kind == "happywan" else (30 if provider_kind == "seedance25" else 15)
         max_audio_bytes = 15 * 1024 * 1024 if provider_kind in {"seedance25", "wan3", "happywan"} else SEEDANCE_AUDIO_MAX_UPLOAD_BYTES
@@ -13033,10 +13034,10 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 "aspect_ratio": aspect_ratio,
                 "enable_audio": enable_audio,
                 "tier": "standard",
-                "max_images": (50 if flow == "omni" else (2 if flow == "image" else 0)),
+                "max_images": (50 if flow in {"omni", "edit", "extend"} else (2 if flow == "image" else 0)),
                 "max_videos": (10 if flow == "omni" else (1 if flow in {"edit", "extend"} else 0)),
-                "max_audios": (10 if flow == "omni" else 0),
-                "max_total_refs": (70 if flow == "omni" else (2 if flow == "image" else (1 if flow in {"edit", "extend"} else 0))),
+                "max_audios": (10 if flow in {"omni", "edit", "extend"} else 0),
+                "max_total_refs": (70 if flow == "omni" else (61 if flow in {"edit", "extend"} else (2 if flow == "image" else 0))),
                 "prompt_limit": 20000,
             }
             st["ts"] = _now()
@@ -16662,9 +16663,6 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             settings = st.get("seedance_settings") or {}
             provider_kind = str(settings.get("provider_kind") or "seedance").strip().lower() or "seedance"
             happywan_mode = str(settings.get("happywan_mode") or "").strip().lower()
-            if provider_kind == "happywan" and st.get("mode") == "seedance_omni" and happywan_mode in {"edit", "extend"}:
-                await tg_send_message(chat_id, "HappyWan Edit / Extend принимает только одно исходное видео. Фото references в этом режиме не поддерживаются.", reply_markup=_seedance_refs_collect_kb())
-                return {"ok": True}
             limit = int(settings.get("max_images") or (7 if _seedance_uses_kie_backend(settings) else 2))
             total_limit = int(settings.get("max_total_refs") or 12)
 
@@ -17357,11 +17355,8 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             settings = st.get("seedance_settings") or {}
             provider_kind = str(settings.get("provider_kind") or "").strip().lower()
             happywan_mode = str(settings.get("happywan_mode") or "").strip().lower()
-            if provider_kind == "happywan" and happywan_mode in {"edit", "extend"} and (is_image_document or is_audio_document):
-                await tg_send_message(chat_id, "HappyWan Edit / Extend принимает только одно исходное видео. Фото и аудио references не поддерживаются.", reply_markup=_seedance_refs_collect_kb())
-                return {"ok": True}
-            if provider_kind == "happywan" and is_audio_document and happywan_mode != "omni":
-                await tg_send_message(chat_id, "HappyWan audio references доступны только в Omni Reference.", reply_markup=_seedance_refs_collect_kb())
+            if provider_kind == "happywan" and is_audio_document and happywan_mode not in {"omni", "edit", "extend"}:
+                await tg_send_message(chat_id, "HappyWan audio references доступны в Omni, Edit и Extend.", reply_markup=_seedance_refs_collect_kb())
                 return {"ok": True}
             if is_image_document and provider_kind == "wan3" and not (mime in ("image/jpeg", "image/jpg", "image/png", "image/webp", "image/bmp") or filename_l.endswith((".jpg", ".jpeg", ".png", ".webp", ".bmp"))):
                 await tg_send_message(chat_id, "Для Wan 3.0 image reference отправь JPG, PNG, WEBP или BMP.", reply_markup=_seedance_refs_collect_kb())

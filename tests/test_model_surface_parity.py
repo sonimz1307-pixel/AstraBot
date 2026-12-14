@@ -121,6 +121,19 @@ class ModelSurfaceParityTests(unittest.TestCase):
             telegram_webapp,
         )
 
+    def test_happywan_edit_extend_reference_controls_match_telegram_and_workspace(self):
+        main = _read("main.py")
+        frontend = _read("web_workspace_frontend/app.js")
+        backend = _read("happywan_kie.py")
+        self.assertIn('"max_images": (50 if flow in {"omni", "edit", "extend"}', main)
+        self.assertIn('"max_audios": (10 if flow in {"omni", "edit", "extend"}', main)
+        self.assertIn('"max_total_refs": (70 if flow == "omni" else (61 if flow in {"edit", "extend"}', main)
+        self.assertIn("validate_happywan_telegram_references(", main)
+        self.assertIn("def validate_happywan_telegram_references(", backend)
+        self.assertIn("fields: ['sourceVideo', 'referenceImages', 'referenceAudios', 'prompt'", frontend)
+        self.assertIn("['omni_reference', 'video_edit', 'video_extend'].includes(state.video.mode)", frontend)
+        self.assertNotIn("Фото и аудио references не поддерживаются", main)
+
     def test_happywan_generation_gates_run_before_any_charge_or_provider_submission(self):
         api = _read("app/routers/web_workspace_api.py").split('@router.post("/video/run")', 1)[1]
         telegram = _read("main.py").split("async def _seedance_start_generation_from_prompt", 1)[1]
