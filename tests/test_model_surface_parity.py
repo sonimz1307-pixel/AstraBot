@@ -72,10 +72,21 @@ class ModelSurfaceParityTests(unittest.TestCase):
     def test_happywan_worker_is_started_by_existing_media_worker(self):
         media_worker = _read("worker_workspace_media.py")
         happywan_worker = _read("happywan_worker.py")
+        config = _read("happywan_config.py")
+        self.assertIn(
+            'HAPPYWAN_WORKER_ENABLED = (os.getenv("HAPPYWAN_WORKER_ENABLED", "false")',
+            config,
+        )
+        self.assertIn("from happywan_config import HAPPYWAN_WORKER_ENABLED", media_worker)
+        self.assertIn("if HAPPYWAN_WORKER_ENABLED:", media_worker)
         self.assertIn("from happywan_worker import run_happywan_worker", media_worker)
         self.assertIn(
             "consumers.append(asyncio.create_task(run_happywan_worker()))",
             media_worker,
+        )
+        self.assertLess(
+            media_worker.index("if HAPPYWAN_WORKER_ENABLED:"),
+            media_worker.index("from happywan_worker import run_happywan_worker"),
         )
         self.assertIn(
             "assert_happywan_queue_isolated(HAPPYWAN_QUEUE_NAME)",
