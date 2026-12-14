@@ -106,9 +106,10 @@ class HappyWanTelegramHandlerE2ETests(unittest.IsolatedAsyncioTestCase):
         send_message = AsyncMock(return_value=7002)
         clear_after_enqueue = AsyncMock(return_value=None)
 
-        def tokens_for_seconds(*, resolution, duration, input_video_seconds=0, tier="standard"):
+        def tokens_for_seconds(*, resolution, duration, input_video_seconds=0, mode="auto", tier="standard"):
             rates = {"480P": 1, "720P": 2, "1080P": 4}
-            return {"tokens": int(duration) * rates[str(resolution).upper()]}
+            output_seconds = input_video_seconds if mode == "edit" else (45 if duration == -1 else duration)
+            return {"tokens": int(input_video_seconds + output_seconds) * rates[str(resolution).upper()]}
 
         def setting_int(settings, key, default, *, minimum=0, maximum=100000):
             try:
