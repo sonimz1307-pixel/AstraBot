@@ -1935,6 +1935,9 @@ async def main() -> None:
             "Telegram TTS jobs will share an existing Redis queue.",
             flush=True,
         )
+    # HappyWan shares this existing Render media worker but has its own reliable queue.
+    from happywan_worker import run_happywan_worker
+    consumers.append(asyncio.create_task(run_happywan_worker()))
     # Wan 3.0 has a separate reliable queue and semaphore, but stays inside
     # this existing worker process. It never consumes regular video/Seedance slots.
     for slot in range(1, WAN3_CONCURRENCY + 1):
