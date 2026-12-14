@@ -6804,6 +6804,9 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
     elif provider_kind == "wan3":
         job_id, charge_ref_id = _wan3_submission_ids(user_id, seedance25_submission_nonce)
         seedance25_owner_token = ""
+    elif provider_kind == "happywan":
+        job_id, expected_charge_ref_id = _happywan_submission_ids(user_id, seedance25_submission_nonce)
+        seedance25_owner_token = ""
     else:
         charge_ref_id = ""
         job_id = ""
@@ -6818,8 +6821,12 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
     seedance25_enqueue_started = False
     seedance25_enqueue_confirmed = False
     seedance25_resume_charged = False
+    happywan_charge = None
+    happywan_enqueue_started = False
+    happywan_enqueue_confirmed = False
+    happywan_recovery_pending = False
     try:
-        if provider_kind != "seedance25":
+        if provider_kind not in {"seedance25", "happywan"}:
             try:
                 ensure_user_row(user_id)
                 bal = int(get_balance(user_id) or 0)
@@ -6844,6 +6851,42 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             "aspect_ratio": aspect_ratio,
             "cost_tokens": int(cost_tokens),
         }
+        if provider_kind == "happywan":
+            happywan_payload = {
+                "model": "happywan/video",
+                "mode": happywan_mode,
+                "prompt": prompt,
+                "duration": int(duration),
+                "resolution": normalize_happywan_resolution(settings.get("resolution") or "720P"),
+                "aspect_ratio": aspect_ratio,
+                "audio": bool(settings.get("enable_audio", True)),
+                "image_file_ids": list((st.get("seedance_i2v") or {}).get("image_file_ids") or []) if mode_now == "seedance_i2v" else list((st.get("seedance_omni") or {}).get("image_file_ids") or []),
+                "video_file_ids": list((st.get("seedance_omni") or {}).get("video_file_ids") or []),
+                "audio_file_ids": list((st.get("seedance_omni") or {}).get("audio_file_ids") or []),
+                "video_durations_sec": list((st.get("seedance_omni") or {}).get("video_durations_sec") or []),
+                "audio_durations_sec": list((st.get("seedance_omni") or {}).get("audio_durations_sec") or []),
+            }
+            happywan_charge = prepare_happywan_charge(
+                int(user_id), seedance25_submission_nonce, int(cost_tokens),
+                happywan_payload, origin="telegram_video",
+            )
+            charge_ref_id = str(happywan_charge.get("ref_id") or "")
+            if charge_ref_id != expected_charge_ref_id:
+                raise RuntimeError("HappyWan stable charge reference mismatch")
+        if provider_kind == "happywan":
+            charge_meta.update({
+                "origin": "telegram_video",
+                "provider": "kie",
+                "model": "happywan/video",
+                "happywan_mode": happywan_mode,
+                "resolution": normalize_happywan_resolution(settings.get("resolution") or "720P"),
+                "happywan_job_id": job_id,
+                "happywan_queue_name": HAPPYWAN_QUEUE_NAME,
+                "happywan_refund_reason": "happywan_video_refund",
+                "happywan_refund_tokens": int(cost_tokens),
+                "happywan_refund_pending": False,
+                "happywan_recovery_open": True,
+            })
         if provider_kind == "wan3":
             charge_meta.update({
                 "wan3_job_id": job_id,
@@ -6856,7 +6899,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
         # For Wan 3.0 the durable charge is intentionally delayed until the job
         # is completely built and local/session cleanup has succeeded. This keeps
         # the charge -> atomic Redis enqueue window to only the debit + Lua call.
-        if provider_kind != "wan3":
+        if provider_kind not in {"wan3", "happywan"}:
             if provider_kind == "seedance25":
                 seedance25_wait_message_id = await _seedance25_send_required(
                     chat_id,
