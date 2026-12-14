@@ -199,6 +199,8 @@ def build_happywan_request(
 def _normalize_happywan_pricing_mode(mode: Any) -> str:
     normalized = str(mode or "auto").strip().lower()
     normalized = {
+        "text": "auto",
+        "image": "auto",
         "text_to_video": "auto",
         "image_to_video": "auto",
         "omni": "reference",
