@@ -6651,13 +6651,19 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 except ValueError as exc:
                     await tg_send_message(chat_id, f"❌ HappyWan: {exc}")
                     return {"ok": True}
-            if seedance_input_video_sec > 45.0 or total_audio_sec > 45.0 or seedance_input_video_sec + (45.0 if duration == -1 else float(duration)) > 90.0:
+            happywan_output_reserved_seconds = (
+                seedance_input_video_sec
+                if happywan_mode == "edit"
+                else (45.0 if duration == -1 else float(duration))
+            )
+            if seedance_input_video_sec > 45.0 or total_audio_sec > 45.0 or seedance_input_video_sec + happywan_output_reserved_seconds > 90.0:
                 await tg_send_message(chat_id, "❌ HappyWan: входные видео/аудио до 45 сек. и сумма входного видео с результатом до 90 сек.")
                 return {"ok": True}
             cost_tokens = int(happywan_tokens_for_seconds(
                 resolution=normalize_happywan_resolution(settings.get("resolution") or "720P"),
                 duration=duration,
                 input_video_seconds=seedance_input_video_sec,
+                mode=happywan_mode,
                 tier="standard",
             )["tokens"])
         elif provider_kind == "wan3":
@@ -6753,7 +6759,10 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             mode_label = "Video Editing"
             duration_label = f"как исходное видео ({seedance_input_video_sec:g} сек)"
         if provider_kind == "happywan" and duration == -1:
-            duration_label = f"автоматически (резерв 45 сек; исходное видео {seedance_input_video_sec:g} сек)"
+            if happywan_mode == "edit":
+                duration_label = f"как исходное видео (~{seedance_input_video_sec:g} сек; тарификация вход + результат)"
+            else:
+                duration_label = f"автоматически (резерв 45 сек; исходное видео {seedance_input_video_sec:g} сек)"
         refs_line = ""
         if mode_now == "seedance_omni":
             refs_line = (
