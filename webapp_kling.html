@@ -3007,6 +3007,19 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
             aspect_ratio: (qs('#wan3_aspect')?.value || 'adaptive'),
             enable_audio: !!qs('#wan3_audio')?.checked
           };
+        } else if (provider === 'happywan'){
+          const flow = getHappyWanFlow();
+          payload = {
+            type: 'happywan_settings',
+            provider: 'happywan',
+            model: 'happywan/video',
+            flow,
+            duration: flow === 'edit' ? -1 : parseInt((qs('#happywan_duration')?.value || '5'), 10),
+            resolution: (qs('#happywan_resolution')?.value || '720P'),
+            aspect_ratio: (flow === 'edit' || flow === 'extend') ? 'adaptive' : (qs('#happywan_aspect')?.value || 'adaptive'),
+            enable_audio: !!qs('#happywan_audio')?.checked,
+            tier: 'standard'
+          };
         } else if (provider === 'seedance'){
           const variant = getSeedanceVariant();
           const duration = parseInt((qs('#seedance_duration')?.value || "5"), 10);
