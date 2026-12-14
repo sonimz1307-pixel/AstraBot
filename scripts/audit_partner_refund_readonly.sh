@@ -41,6 +41,7 @@ SELECT n.nspname AS schema_name,
   FROM pg_catalog.pg_proc p
   JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
  WHERE n.nspname = 'public'
+   AND p.prokind IN ('f', 'p')
    AND (p.proname ILIKE '%partner%'
         OR p.proname ILIKE '%tbank%'
         OR p.proname ILIKE '%refund%'
@@ -123,6 +124,7 @@ SELECT p.oid::regprocedure::text AS function_signature,
   FROM pg_catalog.pg_proc p
   JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
  WHERE n.nspname = 'public'
+   AND p.prokind IN ('f', 'p')
    AND (
        p.proname = 'partner_apply_topup_commission'
        OR p.proname = 'nabex_apply_tbank_order'
