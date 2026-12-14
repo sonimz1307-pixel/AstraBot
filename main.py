@@ -6577,6 +6577,11 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             )
             return {"ok": True}
 
+    image_ids: List[str] = []
+    video_ids: List[str] = []
+    audio_ids: List[str] = []
+    video_ids_for_wan: List[str] = []
+    total_audio_sec = 0.0
     if mode_now == "seedance_omni":
         so = st.get("seedance_omni") or {}
         image_ids = [x for x in (so.get("image_file_ids") or []) if str(x or "").strip()]
@@ -6615,7 +6620,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 while len(video_durations_for_price) < len(video_ids_for_price):
                     video_durations_for_price.append(fallback_sec)
                 seedance_input_video_sec = float(sum(float(x or 0.0) for x in video_durations_for_price[:len(video_ids_for_price)]))
-        if provider_kind in {"wan3", "happywan"} and mode_now == "seedance_omni":
+        if provider_kind == "wan3" and mode_now == "seedance_omni":
             so_wan = st.get("seedance_omni") or {}
             audio_ids_for_wan = [x for x in (so_wan.get("audio_file_ids") or []) if str(x or "").strip()]
             audio_durations_for_wan = list(so_wan.get("audio_durations_sec") or [])
@@ -6637,6 +6642,18 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 )
                 return {"ok": True}
         if provider_kind == "happywan":
+            if mode_now == "seedance_omni":
+                so_happywan = st.get("seedance_omni") or {}
+                video_ids_for_wan = [x for x in (so_happywan.get("video_file_ids") or []) if str(x or "").strip()]
+                audio_ids_for_happywan = [x for x in (so_happywan.get("audio_file_ids") or []) if str(x or "").strip()]
+                audio_durations_for_happywan = list(so_happywan.get("audio_durations_sec") or [])
+                if video_ids_for_wan and len(list(so_happywan.get("video_durations_sec") or [])) < len(video_ids_for_wan):
+                    await tg_send_message(chat_id, "❌ HappyWan: не удалось проверить длительность одного из video references. Удали его и отправь заново.")
+                    return {"ok": True}
+                if audio_ids_for_happywan and len(audio_durations_for_happywan) < len(audio_ids_for_happywan):
+                    await tg_send_message(chat_id, "❌ HappyWan: не удалось проверить длительность одного из audio references. Удали его и отправь заново.")
+                    return {"ok": True}
+                total_audio_sec = float(sum(float(x or 0.0) for x in audio_durations_for_happywan[:len(audio_ids_for_happywan)]))
             if happywan_mode in {"edit", "extend"} and (len(video_ids_for_wan) != 1 or image_ids or audio_ids):
                 await tg_send_message(chat_id, "❌ HappyWan Edit / Extend требует ровно одно исходное видео без дополнительных референсов.")
                 return {"ok": True}
