@@ -153,28 +153,46 @@ def quote_happywan_provider_credits(*, measured_video_seconds=(), **options):
     return int((seconds * STANDARD_CREDITS_PER_SECOND[payload["resolution"]]).to_integral_value(rounding=ROUND_CEILING))
 
 
-def happywan_tokens_for_run(*, measured_video_seconds=(), **options) -> Dict[str, Any]:
-    """Server tariff gate. Candidate rates mirror Wan 3.0 but remain disabled until approved."""
+def happywan_tokens_for_seconds(*, resolution="720P", duration=5, input_video_seconds=0, tier="standard") -> Dict[str, Any]:
+    """Retail quote using candidate rates; blocked until explicit tariff approval."""
     if not HAPPYWAN_TARIFF_ENABLED:
         raise ValueError("HappyWan retail tariff is not approved/enabled")
-    request = build_happywan_request(measured_video_seconds=measured_video_seconds, **options)
-    if request["model"] != MODELS["standard"]:
-        raise ValueError("HappyWan Prime retail/provider rates are not verified")
-    input_seconds = sum((_seconds(x) for x in measured_video_seconds), Decimal(0))
-    output_seconds = Decimal(45 if request["input"]["duration"] == -1 else request["input"]["duration"])
+    if tier != "standard":
+        raise ValueError("HappyWan Prime rates are not verified")
+    normalized_resolution = normalize_happywan_resolution(resolution)
+    normalized_duration = normalize_happywan_duration(duration)
+    input_seconds = Decimal(str(input_video_seconds or 0))
+    if not input_seconds.is_finite() or input_seconds < 0 or input_seconds > 45:
+        raise ValueError("HappyWan input video duration must be between 0 and 45 seconds")
+    output_seconds = Decimal(45 if normalized_duration == -1 else normalized_duration)
     billable_seconds = input_seconds + output_seconds
-    rate = Decimal(str(HAPPYWAN_NABEX_TOKENS_PER_SECOND[request["input"]["resolution"]]))
+    if billable_seconds > 90:
+        raise ValueError("HappyWan combined input and output duration exceeds 90 seconds")
+    rate = Decimal(str(HAPPYWAN_NABEX_TOKENS_PER_SECOND[normalized_resolution]))
     tokens = int((billable_seconds * rate).to_integral_value(rounding=ROUND_CEILING))
-    provider_credits = int((billable_seconds * STANDARD_CREDITS_PER_SECOND[request["input"]["resolution"]]).to_integral_value(rounding=ROUND_CEILING))
+    provider_credits = int((billable_seconds * STANDARD_CREDITS_PER_SECOND[normalized_resolution]).to_integral_value(rounding=ROUND_CEILING))
     return {
         "tokens": tokens,
-        "resolution": request["input"]["resolution"],
+        "resolution": normalized_resolution,
         "input_video_seconds": float(input_seconds),
         "output_reserved_seconds": int(output_seconds),
         "billable_seconds": float(billable_seconds),
         "tokens_per_second": float(rate),
         "provider_credits_reserved": provider_credits,
     }
+
+
+def happywan_tokens_for_run(*, measured_video_seconds=(), **options) -> Dict[str, Any]:
+    request = build_happywan_request(measured_video_seconds=measured_video_seconds, **options)
+    if request["model"] != MODELS["standard"]:
+        raise ValueError("HappyWan Prime retail/provider rates are not verified")
+    input_seconds = sum((_seconds(x) for x in measured_video_seconds), Decimal(0))
+    return happywan_tokens_for_seconds(
+        resolution=request["input"]["resolution"],
+        duration=request["input"]["duration"],
+        input_video_seconds=float(input_seconds),
+        tier="standard",
+    )
 
 
 def _guess_media(raw: bytes, kind: str, filename: str = "") -> tuple[str, str]:
