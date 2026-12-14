@@ -1,0 +1,186 @@
+"""Real Redis contract tests for HappyWan, using only a fake KIE HTTP client.
+
+The workflow supplies an ephemeral Redis service container. No external provider,
+billing database, or paid generation is contacted.
+"""
+import asyncio
+import os
+import unittest
+from uuid import uuid4
+
+import queue_redis
+from happywan_transport import HappyWanPending, RedisHappyWanJournal, submit_happywan
+
+
+class _Response:
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return {"code": 200, "data": {"taskId": "kie-task-test-1"}}
+
+
+class _FakeKieClient:
+    def __init__(self):
+        self.posts = []
+
+    async def post(self, url, **kwargs):
+        self.posts.append((url, kwargs))
+        await asyncio.sleep(0.02)
+        return _Response()
+
+
+class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        if not os.getenv("REDIS_URL"):
+            self.skipTest("REDIS_URL is supplied by the isolated GitHub Actions Redis service")
+        await queue_redis._reset_redis_client()
+        self.redis = await queue_redis.get_redis()
+        await self.redis.ping()
+        suffix = uuid4().hex
+        self.queue_name = "happywan-ci-" + suffix
+        self.job_id = "queue-job-" + suffix
+        self.provider_job_id = "provider-job-" + suffix
+
+    async def asyncTearDown(self):
+        if not hasattr(self, "redis"):
+            return
+        try:
+            await self.redis.delete(
+                queue_redis._reliable_stream_key(self.queue_name),
+                queue_redis._reliable_dedupe_key(self.queue_name, self.job_id),
+                queue_redis._reliable_state_key(self.queue_name, self.job_id),
+                RedisHappyWanJournal(self.redis)._key(self.provider_job_id),
+            )
+        finally:
+            await queue_redis._reset_redis_client()
+
+    async def test_reliable_queue_dedupe_requeue_state_and_ack(self):
+        job = {
+            "job_id": self.job_id,
+            "kind": "workspace_video_run",
+            "provider": "happywan",
+            "prompt": "offline contract test only",
+        }
+        stream = queue_redis._reliable_stream_key(self.queue_name)
+
+        self.assertEqual(
+            await queue_redis.enqueue_reliable_job(job, self.queue_name, dedupe_ttl_sec=0),
+            self.job_id,
+        )
+        self.assertTrue(
+            await queue_redis.reliable_job_was_enqueued(
+                queue_name=self.queue_name, job_id=self.job_id
+            )
+        )
+        self.assertEqual(await self.redis.xlen(stream), 1)
+
+        # A duplicate submission is acknowledged by the existing durable
+        # dedupe receipt and must not append a second stream entry.
+        await queue_redis.enqueue_reliable_job(job, self.queue_name, dedupe_ttl_sec=0)
+        self.assertEqual(await self.redis.xlen(stream), 1)
+
+        first = await queue_redis.dequeue_reliable_job(
+            queue_name=self.queue_name,
+            consumer_name="happywan-ci-worker-a",
+            timeout_sec=1,
+            stale_after_sec=300,
+        )
+        self.assertIsNotNone(first)
+        self.assertEqual(first["job_id"], self.job_id)
+        self.assertTrue(await queue_redis.touch_reliable_job(queue_name=self.queue_name, job=first))
+
+        state = await queue_redis.set_reliable_job_state(
+            queue_name=self.queue_name,
+            job_id=self.job_id,
+            updates={"phase": "provider_running", "task_id": "kie-task-test-1"},
+        )
+        self.assertEqual(state["task_id"], "kie-task-test-1")
+        self.assertEqual(
+            (await queue_redis.get_reliable_job_state(
+                queue_name=self.queue_name, job_id=self.job_id
+            ))["phase"],
+            "provider_running",
+        )
+
+        # Simulate a worker restart: requeue atomically ACKs/removes the old
+        # delivery and creates one replacement without losing the job payload.
+        self.assertTrue(
+            await queue_redis.requeue_reliable_job(queue_name=self.queue_name, job=first)
+        )
+        self.assertEqual(await self.redis.xlen(stream), 1)
+
+        second = await queue_redis.dequeue_reliable_job(
+            queue_name=self.queue_name,
+            consumer_name="happywan-ci-worker-b",
+            timeout_sec=1,
+            stale_after_sec=300,
+        )
+        self.assertIsNotNone(second)
+        self.assertEqual(second["job_id"], self.job_id)
+        self.assertTrue(
+            await queue_redis.ack_reliable_job(queue_name=self.queue_name, job=second)
+        )
+        self.assertFalse(
+            await queue_redis.ack_reliable_job(queue_name=self.queue_name, job=second)
+        )
+        self.assertEqual(await self.redis.xlen(stream), 0)
+
+        # The permanent receipt survives ACK, so an old callback cannot
+        # resurrect a completed request.
+        await queue_redis.enqueue_reliable_job(job, self.queue_name, dedupe_ttl_sec=0)
+        self.assertEqual(await self.redis.xlen(stream), 0)
+        self.assertTrue(
+            await queue_redis.reliable_job_was_enqueued(
+                queue_name=self.queue_name, job_id=self.job_id
+            )
+        )
+
+    async def test_real_redis_provider_journal_allows_only_one_fake_kie_post(self):
+        journal = RedisHappyWanJournal(self.redis)
+        client = _FakeKieClient()
+        payload = {
+            "model": "happywan/video",
+            "input": {"prompt": "offline contract test only", "resolution": "720P"},
+        }
+
+        results = await asyncio.gather(
+            *[
+                submit_happywan(
+                    client=client,
+                    journal=journal,
+                    job_id=self.provider_job_id,
+                    payload=payload,
+                    token="fake-test-token",
+                    initial_submission=True,
+                )
+                for _ in range(8)
+            ],
+            return_exceptions=True,
+        )
+
+        self.assertEqual(len(client.posts), 1)
+        self.assertEqual(client.posts[0][0], "https://api.kie.ai/api/v1/jobs/createTask")
+        self.assertIn("kie-task-test-1", results)
+        self.assertTrue(
+            all(
+                result == "kie-task-test-1" or isinstance(result, HappyWanPending)
+                for result in results
+            )
+        )
+
+        # A recovery call reuses the saved task ID; it never creates another POST.
+        recovered = await submit_happywan(
+            client=client,
+            journal=journal,
+            job_id=self.provider_job_id,
+            payload=payload,
+            token="fake-test-token",
+            initial_submission=False,
+        )
+        self.assertEqual(recovered, "kie-task-test-1")
+        self.assertEqual(len(client.posts), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
