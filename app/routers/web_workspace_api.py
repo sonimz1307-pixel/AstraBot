@@ -3318,7 +3318,9 @@ async def _run_workspace_video_job(
                 measured_video_seconds=list(measured_video_seconds or []),
                 measured_audio_seconds=list(measured_audio_seconds or []),
                 on_task_id=_persist_seedance_kie_task_id,
-                resume_task_id=seedance25_task_id,
+                # HappyWan has its own durable taskId in the reliable job state;
+                # do not route it through the Seedance/Wan task-id variable.
+                resume_task_id=str(resume_task_id or "").strip(),
                 initial_submission=bool(initial_submission),
             )
 
