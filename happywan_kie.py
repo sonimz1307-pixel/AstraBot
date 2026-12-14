@@ -16,12 +16,18 @@ MODELS = {"standard": "happywan/video", "prime": "happywan/video-prime"}
 STANDARD_CREDITS_PER_SECOND = {"480P": 10, "720P": 20, "1080P": 40}
 RATIOS = {"adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}
 MODES = {"auto", "reference", "edit", "extend"}
-HAPPYWAN_TARIFF_ENABLED = str(os.getenv("HAPPYWAN_TARIFF_ENABLED", "0")).strip().lower() in {"1", "true", "yes", "on"}
-HAPPYWAN_NABEX_TOKENS_PER_SECOND = {
-    "480P": float(os.getenv("HAPPYWAN_TOKENS_PER_SEC_480", "1") or "1"),
-    "720P": float(os.getenv("HAPPYWAN_TOKENS_PER_SEC_720", "2") or "2"),
-    "1080P": float(os.getenv("HAPPYWAN_TOKENS_PER_SEC_1080", "4") or "4"),
-}
+HAPPYWAN_TARIFF_APPROVED = True
+# Deliberate hard stop: keep generation off until staging safety verification is complete.
+HAPPYWAN_GENERATION_ENABLED = False
+HAPPYWAN_NABEX_TOKENS_PER_SECOND = {"480P": 1, "720P": 2, "1080P": 4}
+
+
+def happywan_tariff_summary() -> str:
+    rates = ", ".join(
+        f"{resolution.lower()} — {tokens}"
+        for resolution, tokens in HAPPYWAN_NABEX_TOKENS_PER_SECOND.items()
+    )
+    return f"{rates} токена/сек"
 KIE_API_TOKEN = (os.getenv("KIE_API_TOKEN") or os.getenv("KIE_API_KEY") or os.getenv("KIE_AI_API_KEY") or "").strip()
 HAPPYWAN_TIMEOUT_SECONDS = max(120.0, float(os.getenv("HAPPYWAN_TIMEOUT_SECONDS", "7200") or "7200"))
 HAPPYWAN_POLL_SECONDS = max(2.0, float(os.getenv("HAPPYWAN_POLL_SECONDS", "6") or "6"))
@@ -154,9 +160,9 @@ def quote_happywan_provider_credits(*, measured_video_seconds=(), **options):
 
 
 def happywan_tokens_for_seconds(*, resolution="720P", duration=5, input_video_seconds=0, tier="standard") -> Dict[str, Any]:
-    """Retail quote using candidate rates; blocked until explicit tariff approval."""
-    if not HAPPYWAN_TARIFF_ENABLED:
-        raise ValueError("HappyWan retail tariff is not approved/enabled")
+    """Quote the approved NABEX retail tariff; provider credits remain separate."""
+    if not HAPPYWAN_TARIFF_APPROVED:
+        raise ValueError("HappyWan retail tariff is not approved")
     if tier != "standard":
         raise ValueError("HappyWan Prime rates are not verified")
     normalized_resolution = normalize_happywan_resolution(resolution)
@@ -299,8 +305,8 @@ async def run_happywan_video(
     resume_task_id: str = "",
     initial_submission: bool = False,
 ) -> str:
-    if not HAPPYWAN_TARIFF_ENABLED:
-        raise HappyWanKieError("HappyWan generation is disabled until the NABEX tariff is approved")
+    if not HAPPYWAN_GENERATION_ENABLED:
+        raise HappyWanKieError("HappyWan generation is disabled pending safety verification")
     if tier != "standard":
         raise HappyWanKieError("HappyWan Prime is disabled until its separate input/output rates are verified")
     if not KIE_API_TOKEN:
