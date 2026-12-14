@@ -10,7 +10,7 @@ import hmac
 import logging
 import copy
 import tempfile
-from uuid import uuid4, uuid5, NAMESPACE_URL
+from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 from io import BytesIO
 from typing import Optional, Literal, Dict, Any, Tuple, List, Union
 
@@ -5907,7 +5907,7 @@ def _happywan_submission_ids(user_id: int, submission_nonce: str) -> Tuple[str, 
     nonce = str(submission_nonce or "").strip()
     if not nonce:
         raise ValueError("HappyWan submission nonce is missing")
-    nonce_uuid = uuid4() if False else __import__("uuid").UUID(nonce)
+    nonce_uuid = UUID(nonce)
     job_uuid = uuid5(NAMESPACE_URL, f"nabex:happywan:job:{int(user_id)}:{nonce_uuid}")
     charge_uuid = uuid5(NAMESPACE_URL, f"nabex:happywan:telegram_video:{int(user_id)}:{nonce_uuid}")
     return job_uuid.hex, str(charge_uuid)
