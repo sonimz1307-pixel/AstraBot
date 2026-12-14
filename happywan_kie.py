@@ -91,15 +91,21 @@ def normalize_happywan_aspect_ratio(value: Any, default: str = "adaptive") -> st
     return raw if raw in RATIOS else default
 
 
-def validate_happywan_telegram_references(
+def validate_happywan_reference_counts(
     *,
     mode: str,
     image_count: int = 0,
     video_count: int = 0,
     audio_count: int = 0,
 ) -> None:
-    """Validate Telegram reference counts without excluding Edit/Extend media refs."""
+    """Validate reference counts shared by Workspace and Telegram HappyWan flows."""
     normalized_mode = str(mode or "").strip().lower()
+    normalized_mode = {
+        "omni_reference": "omni",
+        "reference": "omni",
+        "video_edit": "edit",
+        "video_extend": "extend",
+    }.get(normalized_mode, normalized_mode)
     counts = (image_count, video_count, audio_count)
     if any(type(count) is not int or count < 0 for count in counts):
         raise ValueError("Reference counts must be non-negative integers")
@@ -115,6 +121,22 @@ def validate_happywan_telegram_references(
         raise ValueError("Edit / Extend requires exactly one source video")
     if normalized_mode == "omni" and image_count + video_count + audio_count < 1:
         raise ValueError("Omni Reference requires at least one reference")
+
+
+def validate_happywan_telegram_references(
+    *,
+    mode: str,
+    image_count: int = 0,
+    video_count: int = 0,
+    audio_count: int = 0,
+) -> None:
+    """Backward-compatible Telegram wrapper around the shared reference contract."""
+    validate_happywan_reference_counts(
+        mode=mode,
+        image_count=image_count,
+        video_count=video_count,
+        audio_count=audio_count,
+    )
 
 
 def build_happywan_request(
