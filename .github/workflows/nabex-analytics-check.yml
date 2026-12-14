@@ -2,7 +2,9 @@ name: NABEX analytics verification
 on:
   workflow_dispatch:
   push:
-    branches: [feature/nabex-analytics, feature/partner-program-telegram-ux-security]
+    branches: [feature/nabex-analytics, feature/partner-program-telegram-ux-security, feature/nabex-analytics-happywan]
+    paths-ignore:
+      - '.github/workflows/**'
 permissions:
   contents: read
 jobs:
