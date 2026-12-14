@@ -113,6 +113,7 @@ from happywan_kie import (
     HappyWanTaskFailedError, HappyWanTaskPendingError,
     normalize_happywan_aspect_ratio, normalize_happywan_duration,
     normalize_happywan_resolution, happywan_tokens_for_seconds, validate_happywan_image_bytes,
+    validate_happywan_reference_counts,
 )
 from subscriptions_db import get_current_subscription, get_subscription_plan
 from free_plan_limits import (
@@ -3313,9 +3314,9 @@ async def _run_workspace_video_job(
                 last_frame=last_frame if mode == "image_to_video" else None,
                 first_frame_url=str(start_frame_url or "") if mode == "image_to_video" else "",
                 last_frame_url=str(last_frame_url or "") if mode == "image_to_video" else "",
-                reference_image_urls=direct_images if mode in {"omni_reference", "reference"} else None,
+                reference_image_urls=direct_images if mode in {"omni_reference", "reference", "video_edit", "video_extend"} else None,
                 reference_video_urls=direct_videos if mode in {"omni_reference", "reference", "video_edit", "video_extend"} else None,
-                reference_audio_urls=direct_audios if mode in {"omni_reference", "reference"} else None,
+                reference_audio_urls=direct_audios if mode in {"omni_reference", "reference", "video_edit", "video_extend"} else None,
                 measured_video_seconds=list(measured_video_seconds or []),
                 measured_audio_seconds=list(measured_audio_seconds or []),
                 on_task_id=_persist_seedance_kie_task_id,
@@ -7069,10 +7070,22 @@ async def workspace_video_run(
             raise HTTPException(status_code=400, detail="HappyWan prompt maximum is 20,000 characters.")
         if mode in {"video_edit", "video_extend"}:
             aspect_ratio = "adaptive"
-            if len(reference_videos) != 1:
-                raise HTTPException(status_code=400, detail="HappyWan Edit / Extend requires exactly one source video.")
-            if reference_images or reference_audios or start_frame or last_frame:
-                raise HTTPException(status_code=400, detail="HappyWan Edit / Extend accepts one source video and an optional prompt only.")
+            try:
+                validate_happywan_reference_counts(
+                    mode=mode,
+                    image_count=len(reference_images),
+                    video_count=len(reference_videos),
+                    audio_count=len(reference_audios),
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=f"HappyWan Edit / Extend: {exc}") from None
+            if start_frame or end_frame or last_frame:
+                raise HTTPException(status_code=400, detail="HappyWan Edit / Extend uses one source video, not first/last keyframes.")
+            if reference_video_total_duration_sec > 45.0 or reference_audio_total_duration_sec > 45.0:
+                raise HTTPException(status_code=400, detail="HappyWan Edit / Extend input video/audio references cannot exceed 45 seconds.")
+            output_reserved_seconds = 45.0 if duration == -1 else float(duration)
+            if reference_video_total_duration_sec + output_reserved_seconds > 90.0:
+                raise HTTPException(status_code=400, detail="HappyWan Edit / Extend combined input and output video duration cannot exceed 90 seconds.")
         elif mode == "omni_reference":
             if start_frame or last_frame:
                 raise HTTPException(status_code=400, detail="HappyWan keyframes cannot be combined with Omni Reference media.")
