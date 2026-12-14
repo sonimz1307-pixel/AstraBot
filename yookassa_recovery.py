@@ -27,6 +27,12 @@ from yookassa_store import (
 PUBLIC_SUBSCRIPTION_PLAN_CODES = {"spark", "pulse", "nexus"}
 
 
+def apply_payment_refund(**kwargs):
+    """Lazy-load partner accounting so read-only payment recovery imports stay lightweight."""
+    from app.services.partner_program import apply_payment_refund as _apply_payment_refund
+    return _apply_payment_refund(**kwargs)
+
+
 def _safe_int(value: Any, default: int = 0) -> int:
     try:
         return int(float(value))
@@ -387,6 +393,19 @@ async def reconcile_yookassa_refund(
         raise RuntimeError("YooKassa refund amount is invalid")
     if not amount.is_finite() or amount <= 0 or amount != Decimal(str(amount_obj.get("value")).strip()):
         raise RuntimeError("YooKassa refund amount is invalid")
+    try:
+        payment_amount = Decimal(str(refund.get("_originating_payment_amount") or "").strip()).quantize(
+            Decimal("0.01")
+        )
+    except (InvalidOperation, ValueError):
+        raise RuntimeError("YooKassa originating payment amount is invalid")
+    if (
+        not payment_amount.is_finite()
+        or payment_amount <= 0
+        or payment_amount != Decimal(str(refund.get("_originating_payment_amount")).strip())
+        or amount > payment_amount
+    ):
+        raise RuntimeError("YooKassa originating payment amount is invalid")
 
     result = record_yookassa_refund(
         refund_id=str(refund["id"]),
@@ -400,14 +419,33 @@ async def reconcile_yookassa_refund(
         provider_created_at=refund.get("created_at"),
         provider_updated_at=refund.get("updated_at"),
     )
+    final_status = str(result.get("status") or status)
+    partner_reversal = None
+    if final_status == "succeeded":
+        # The provider refund is verified against the originating captured payment.
+        # The partner RPC is independently idempotent and can wait for a late
+        # partner commission event without losing the refund.
+        partner_reversal = await asyncio.to_thread(
+            apply_payment_refund,
+            payment_provider="yookassa",
+            provider_account=shop.shop_id,
+            refund_id=str(refund["id"]),
+            source_payment_id=payment_id,
+            refund_amount_rub=format(amount, ".2f"),
+            payment_amount_rub=format(payment_amount, ".2f"),
+            currency=currency,
+            status=final_status,
+            meta={"shop_account": account, "shop_id": shop.shop_id},
+        )
     return {
         "ok": True,
         "refund_id": str(refund["id"]),
         "payment_id": payment_id,
         "shop_account": account,
-        "status": str(result.get("status") or status),
+        "status": final_status,
         "amount": format(amount, ".2f"),
         "currency": currency,
         "inserted": bool(result.get("inserted")),
+        "partner_commission_reversal": partner_reversal,
         "token_balance_changed": False,
     }

@@ -80,7 +80,7 @@ class PartnerProgramTests(unittest.TestCase):
             )
         self.assertTrue(result["ok"])
         sb.rpc.assert_called_once_with(
-            "partner_apply_topup_commission",
+            "partner_apply_topup_commission_v2",
             {
                 "p_referred_user_id": 99,
                 "p_source_payment_id": "payment-unique-001",
@@ -117,6 +117,80 @@ class PartnerProgramTests(unittest.TestCase):
         self.assertEqual(
             [params["p_payment_amount_rub"] for params in rpc_params],
             [1250.0, 1250.0],
+        )
+
+    def test_verified_payment_refund_uses_idempotent_partner_rpc(self):
+        sb = MagicMock()
+        sb.rpc.return_value.execute.return_value = SimpleNamespace(
+            data={"ok": True, "reversed_now_rub": 25, "commission_reversed_rub": 25}
+        )
+        with patch.object(partner, "_require_supabase", return_value=sb):
+            result = partner.apply_payment_refund(
+                payment_provider="yookassa",
+                provider_account="10001",
+                refund_id="refund-100",
+                source_payment_id="payment-100",
+                refund_amount_rub="25.00",
+                payment_amount_rub="100.00",
+                status="succeeded",
+                meta={"shop_account": "legacy"},
+            )
+        self.assertTrue(result["ok"])
+        sb.rpc.assert_called_once_with(
+            "partner_record_payment_refund",
+            {
+                "p_payment_provider": "yookassa",
+                "p_provider_account": "10001",
+                "p_refund_id": "refund-100",
+                "p_source_payment_id": "payment-100",
+                "p_refund_amount_rub": 25.0,
+                "p_payment_amount_rub": 100.0,
+                "p_currency": "RUB",
+                "p_status": "succeeded",
+                "p_meta": {"shop_account": "legacy"},
+            },
+        )
+
+    def test_payment_refund_rejects_amount_over_original_before_rpc(self):
+        sb = MagicMock()
+        with patch.object(partner, "_require_supabase", return_value=sb):
+            with self.assertRaises(partner.PartnerProgramError):
+                partner.apply_payment_refund(
+                    payment_provider="yookassa",
+                    provider_account="10001",
+                    refund_id="refund-101",
+                    source_payment_id="payment-101",
+                    refund_amount_rub="100.01",
+                    payment_amount_rub="100.00",
+                )
+        sb.rpc.assert_not_called()
+
+    def test_tbank_cumulative_refund_snapshot_uses_stable_snapshot_identity(self):
+        sb = MagicMock()
+        sb.rpc.return_value.execute.return_value = SimpleNamespace(
+            data={"ok": True, "reversed_now_rub": 12.5}
+        )
+        with patch.object(partner, "_require_supabase", return_value=sb):
+            result = partner.apply_payment_refund_snapshot(
+                provider_account="primary",
+                snapshot_id="cumulative-1250",
+                source_payment_id="tb-order-1",
+                cumulative_refunded_amount_rub="12.50",
+                payment_amount_rub="100.00",
+                meta={"refund_status": "PARTIAL_REFUNDED"},
+            )
+        self.assertTrue(result["ok"])
+        sb.rpc.assert_called_once_with(
+            "partner_record_payment_refund_snapshot",
+            {
+                "p_provider_account": "primary",
+                "p_snapshot_id": "cumulative-1250",
+                "p_source_payment_id": "tb-order-1",
+                "p_cumulative_refunded_amount_rub": 12.5,
+                "p_payment_amount_rub": 100.0,
+                "p_currency": "RUB",
+                "p_meta": {"refund_status": "PARTIAL_REFUNDED"},
+            },
         )
 
     def test_invalid_topup_does_not_call_commission_rpc(self):

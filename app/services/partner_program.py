@@ -254,7 +254,7 @@ def apply_topup_event(
         return {"ok": False, "reason": "bad_payment_amount"}
 
     res = sb.rpc(
-        "partner_apply_topup_commission",
+        "partner_apply_topup_commission_v2",
         {
             "p_referred_user_id": int(referred_user_id),
             "p_source_payment_id": str(source_payment_id).strip(),
@@ -268,6 +268,112 @@ def apply_topup_event(
     if isinstance(data, dict):
         return data
     return {"ok": True, "data": data}
+
+
+def _refund_money(value: Any, field: str) -> float:
+    try:
+        amount = Decimal(str(value)).quantize(Decimal("0.01"))
+    except Exception as exc:
+        raise PartnerProgramError(f"Некорректная сумма {field}.") from exc
+    if not amount.is_finite() or amount <= 0 or amount != Decimal(str(value)):
+        raise PartnerProgramError(f"Некорректная сумма {field}.")
+    return float(amount)
+
+
+def apply_payment_refund(
+    *,
+    payment_provider: str,
+    provider_account: str,
+    refund_id: str,
+    source_payment_id: str,
+    refund_amount_rub: Any,
+    payment_amount_rub: Any,
+    currency: str = "RUB",
+    status: str = "succeeded",
+    meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Record a provider-verified refund and reverse the matching partner commission once."""
+    sb = _require_supabase()
+    provider = str(payment_provider or "").strip().lower()
+    account = str(provider_account or "").strip()
+    rid = str(refund_id or "").strip()
+    payment_id = str(source_payment_id or "").strip()
+    state = str(status or "").strip().lower()
+    curr = str(currency or "").strip().upper()
+    refund_amount = _refund_money(refund_amount_rub, "возврата")
+    payment_amount = _refund_money(payment_amount_rub, "исходного платежа")
+    if provider not in {"tbank", "yookassa"} or not account or len(account) > 128:
+        raise PartnerProgramError("Некорректный платёжный провайдер или аккаунт.")
+    if not rid or len(rid) > 255 or not payment_id or len(payment_id) > 255:
+        raise PartnerProgramError("Некорректный идентификатор возврата или платежа.")
+    if refund_amount > payment_amount or curr != "RUB":
+        raise PartnerProgramError("Сумма или валюта возврата не совпадает с исходным платежом.")
+    if state not in {"pending", "succeeded", "canceled"}:
+        raise PartnerProgramError("Некорректный статус возврата.")
+
+    result = sb.rpc(
+        "partner_record_payment_refund",
+        {
+            "p_payment_provider": provider,
+            "p_provider_account": account,
+            "p_refund_id": rid,
+            "p_source_payment_id": payment_id,
+            "p_refund_amount_rub": refund_amount,
+            "p_payment_amount_rub": payment_amount,
+            "p_currency": curr,
+            "p_status": state,
+            "p_meta": meta or {},
+        },
+    ).execute()
+    data = getattr(result, "data", None)
+    if isinstance(data, list):
+        data = data[0] if data else None
+    if not isinstance(data, dict) or data.get("ok") is not True:
+        raise RuntimeError("Partner refund RPC returned an invalid response")
+    return data
+
+
+def apply_payment_refund_snapshot(
+    *,
+    provider_account: str,
+    snapshot_id: str,
+    source_payment_id: str,
+    cumulative_refunded_amount_rub: Any,
+    payment_amount_rub: Any,
+    currency: str = "RUB",
+    meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Record a cumulative T-Bank refund snapshot as an idempotent incremental delta."""
+    sb = _require_supabase()
+    account = str(provider_account or "").strip()
+    snapshot = str(snapshot_id or "").strip()
+    payment_id = str(source_payment_id or "").strip()
+    cumulative = _refund_money(cumulative_refunded_amount_rub, "накопленного возврата")
+    payment_amount = _refund_money(payment_amount_rub, "исходного платежа")
+    curr = str(currency or "").strip().upper()
+    if not account or len(account) > 128 or not snapshot or len(snapshot) > 255:
+        raise PartnerProgramError("Некорректный аккаунт или идентификатор возврата Т-Банка.")
+    if not payment_id or len(payment_id) > 255 or cumulative > payment_amount or curr != "RUB":
+        raise PartnerProgramError("Некорректная сумма, валюта или идентификатор платежа Т-Банка.")
+
+    result = sb.rpc(
+        "partner_record_payment_refund_snapshot",
+        {
+            "p_provider_account": account,
+            "p_snapshot_id": snapshot,
+            "p_source_payment_id": payment_id,
+            "p_cumulative_refunded_amount_rub": cumulative,
+            "p_payment_amount_rub": payment_amount,
+            "p_currency": curr,
+            "p_meta": meta or {},
+        },
+    ).execute()
+    data = getattr(result, "data", None)
+    if isinstance(data, list):
+        data = data[0] if data else None
+    if not isinstance(data, dict) or data.get("ok") is not True:
+        raise RuntimeError("Partner T-Bank refund snapshot RPC returned an invalid response")
+    return data
 
 
 def _count(table: str, **filters: Any) -> int:
@@ -305,7 +411,7 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
     )
     commission_rows = (
         sb.table("partner_commissions")
-        .select("id,referred_user_id,source_payment_id,payment_provider,payment_amount_rub,purchased_tokens,commission_percent,commission_amount_rub,period_days,status,created_at")
+        .select("id,referred_user_id,source_payment_id,payment_provider,payment_amount_rub,purchased_tokens,commission_percent,commission_amount_rub,refunded_amount_rub,reversed_commission_amount_rub,period_days,status,created_at")
         .eq("partner_user_id", uid)
         .order("created_at", desc=True)
         .limit(30)
@@ -344,6 +450,12 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
                 "purchased_tokens": row.get("purchased_tokens"),
                 "commission_percent": _money(row.get("commission_percent")),
                 "commission_amount_rub": _money(row.get("commission_amount_rub")),
+                "refunded_amount_rub": _money(row.get("refunded_amount_rub")),
+                "reversed_commission_amount_rub": _money(row.get("reversed_commission_amount_rub")),
+                "net_commission_amount_rub": max(
+                    0.0,
+                    _money(row.get("commission_amount_rub")) - _money(row.get("reversed_commission_amount_rub")),
+                ),
                 "period_days": _int(row.get("period_days")),
                 "status": row.get("status") or "approved",
                 "created_at": row.get("created_at"),
@@ -377,6 +489,7 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
             "available_balance_rub": _money(balance.get("available_balance_rub")),
             "pending_payout_balance_rub": _money(balance.get("pending_payout_balance_rub")),
             "paid_total_rub": _money(balance.get("paid_total_rub")),
+            "reversal_debt_rub": _money(balance.get("reversal_debt_rub")),
             "min_payout_rub": PARTNER_MIN_PAYOUT_RUB,
         },
         "referrals": referrals,

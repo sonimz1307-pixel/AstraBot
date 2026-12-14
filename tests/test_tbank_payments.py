@@ -39,6 +39,7 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(bank, "resolve_billing_user_id", side_effect=lambda n: n))
         self.apply = self.enterContext(patch.object(bank, "apply_confirmed"))
         self.partner = self.enterContext(patch.object(bank, "deliver_partner"))
+        self.refund_snapshot = self.enterContext(patch.object(bank, "apply_payment_refund_snapshot"))
         self.confirm_message = self.enterContext(patch.object(bank.tbank_chat, "confirm_if_registered", new_callable=AsyncMock))
         self.finish = self.enterContext(patch.object(bank, "finish_delivery"))
         self.lookup = self.enterContext(patch.object(bank, "lookup", return_value=dict(ORDER)))
@@ -215,6 +216,113 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         self.confirm_message.side_effect = None
         await bank.reconcile(order)
         self.finish.assert_called_once_with(order)
+        self.apply.assert_not_called()
+
+    async def test_full_refund_reverses_partner_commission_without_recrediting_order(self):
+        order = dict(ORDER, state="applied", next_check_at=None)
+        self.lookup.return_value = order
+        notice = proof(Status="REFUNDED", Amount=0)
+        notice["Token"] = bank.signature(notice, "fake-secret")
+        proof_call = AsyncMock(return_value=proof(Status="REFUNDED", Amount=0))
+        with patch.object(bank, "bank_call", proof_call), patch.dict(os.environ, {"TBANK_REFUNDS_WEBHOOK_ENABLED": "1"}):
+            await bank.handle_notice(notice)
+        proof_call.assert_awaited_once_with("GetState", {"PaymentId": ORDER["bank_payment_id"]})
+        self.refund_snapshot.assert_called_once_with(
+            provider_account="primary",
+            snapshot_id="cumulative-10000",
+            source_payment_id="tb-" + OID,
+            cumulative_refunded_amount_rub=100.0,
+            payment_amount_rub=100.0,
+            currency="RUB",
+            meta={"refund_status": "REFUNDED", "cumulative_refunded_kopecks": 10000},
+        )
+        self.apply.assert_not_called()
+        self.partner.assert_not_called()
+
+    async def test_partial_refund_uses_verified_cumulative_remaining_amount(self):
+        order = dict(ORDER, state="applied", next_check_at=None)
+        self.lookup.return_value = order
+        notice = proof(Status="PARTIAL_REFUNDED", Amount=7500)
+        notice["Token"] = bank.signature(notice, "fake-secret")
+        proof_call = AsyncMock(return_value=proof(Status="PARTIAL_REFUNDED", Amount=7500))
+        with patch.object(bank, "bank_call", proof_call), patch.dict(os.environ, {"TBANK_REFUNDS_WEBHOOK_ENABLED": "true"}):
+            await bank.handle_notice(notice)
+        self.refund_snapshot.assert_called_once_with(
+            provider_account="primary",
+            snapshot_id="cumulative-2500",
+            source_payment_id="tb-" + OID,
+            cumulative_refunded_amount_rub=25.0,
+            payment_amount_rub=100.0,
+            currency="RUB",
+            meta={"refund_status": "PARTIAL_REFUNDED", "cumulative_refunded_kopecks": 2500},
+        )
+        self.apply.assert_not_called()
+        self.partner.assert_not_called()
+
+    async def test_repeated_partial_refund_notice_reuses_same_snapshot_identity(self):
+        order = dict(ORDER, state="applied", next_check_at=None)
+        self.lookup.return_value = order
+        notice = proof(Status="PARTIAL_REFUNDED", Amount=7500)
+        notice["Token"] = bank.signature(notice, "fake-secret")
+        with patch.object(bank, "bank_call", new=AsyncMock(return_value=proof(Status="PARTIAL_REFUNDED", Amount=7500))), patch.dict(
+            os.environ, {"TBANK_REFUNDS_WEBHOOK_ENABLED": "1"}
+        ):
+            await bank.handle_notice(notice)
+            await bank.handle_notice(notice)
+        self.assertEqual(self.refund_snapshot.call_count, 2)
+        self.assertEqual(
+            [call.kwargs["snapshot_id"] for call in self.refund_snapshot.call_args_list],
+            ["cumulative-2500", "cumulative-2500"],
+        )
+
+    async def test_refund_notice_fails_closed_until_migration_flag_is_enabled(self):
+        order = dict(ORDER, state="applied")
+        self.lookup.return_value = order
+        notice = proof(Status="REFUNDED", Amount=0)
+        notice["Token"] = bank.signature(notice, "fake-secret")
+        with patch.object(bank, "bank_call", new=AsyncMock()) as call, patch.dict(os.environ, {"TBANK_REFUNDS_WEBHOOK_ENABLED": "0"}):
+            with self.assertRaisesRegex(RuntimeError, "refund reconciliation is disabled"):
+                await bank.handle_notice(notice)
+        call.assert_not_awaited()
+        self.refund_snapshot.assert_not_called()
+
+    async def test_refund_requires_successful_authoritative_getstate(self):
+        order = dict(ORDER, state="applied", next_check_at=None)
+        self.lookup.return_value = order
+        notice = proof(Status="REFUNDED", Amount=0)
+        notice["Token"] = bank.signature(notice, "fake-secret")
+        bad_proof = proof(Status="REFUNDED", Amount=0)
+        bad_proof["Success"] = False
+        bad_proof["ErrorCode"] = "1"
+        with patch.object(bank, "bank_call", new=AsyncMock(return_value=bad_proof)), patch.dict(
+            os.environ, {"TBANK_REFUNDS_WEBHOOK_ENABLED": "1"}
+        ):
+            with self.assertRaisesRegex(RuntimeError, "successful refund state"):
+                await bank.handle_notice(notice)
+        self.refund_snapshot.assert_not_called()
+
+    async def test_partial_refund_before_token_credit_requires_manual_reconciliation(self):
+        self.lookup.return_value = dict(ORDER, state="pending")
+        notice = proof(Status="PARTIAL_REFUNDED", Amount=7500)
+        notice["Token"] = bank.signature(notice, "fake-secret")
+        with patch.object(bank, "bank_call", new=AsyncMock(return_value=proof(Status="PARTIAL_REFUNDED", Amount=7500))), patch.dict(
+            os.environ, {"TBANK_REFUNDS_WEBHOOK_ENABLED": "1"}
+        ):
+            with self.assertRaisesRegex(RuntimeError, "before payment credit"):
+                await bank.handle_notice(notice)
+        self.refund_snapshot.assert_not_called()
+        self.apply.assert_not_called()
+
+    async def test_full_refund_before_token_credit_cancels_pending_order(self):
+        self.lookup.return_value = dict(ORDER, state="pending")
+        notice = proof(Status="REFUNDED", Amount=0)
+        notice["Token"] = bank.signature(notice, "fake-secret")
+        with patch.object(bank, "bank_call", new=AsyncMock(return_value=proof(Status="REFUNDED", Amount=0))), patch.dict(
+            os.environ, {"TBANK_REFUNDS_WEBHOOK_ENABLED": "1"}
+        ), patch.object(bank, "cancel_pending") as canceled:
+            await bank.handle_notice(notice)
+        canceled.assert_called_once()
+        self.refund_snapshot.assert_not_called()
         self.apply.assert_not_called()
 
     def test_chat_return_opens_bot_without_start_command(self):

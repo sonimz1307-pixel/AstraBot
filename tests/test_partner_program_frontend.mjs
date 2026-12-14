@@ -33,3 +33,13 @@ test('public partner page does not promise an unverified fixed commission rate',
   assert.match(landing, /current commission rate is shown in the partner dashboard/i);
   assert.match(landing, /Минимальная сумма вывода/);
 });
+
+
+test('partner refund accounting is visible and payout is blocked while debt remains', () => {
+  assert.match(app, /const refundDebt = Math\.max\(0, Number\(stats\.reversal_debt_rub \|\| 0\)\)/);
+  assert.match(app, /refundDebt <= 0 && Number\(stats\.available_balance_rub/);
+  assert.match(app, /net_commission_amount_rub \?\? item\.commission_amount_rub/);
+  assert.match(app, /Задолженность по возвратам/);
+  assert.match(app, /reversed_commission_amount_rub/);
+  assert.match(app, /−/);
+});
