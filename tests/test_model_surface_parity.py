@@ -42,12 +42,13 @@ class ModelSurfaceParityTests(unittest.TestCase):
                 self.assertIn(tg["queue_marker"], _read(tg["queue_path"]))
 
     def test_billing_and_failure_settlement_are_present(self):
-        main = _read("main.py")
-        worker = _read("worker_workspace_image.py")
         for model, contract in MODEL_SURFACE_CONTRACTS.items():
+            billing = contract["billing"]
+            charge_source = _read(billing.get("charge_path", "main.py"))
+            refund_source = _read(billing.get("refund_path", "worker_workspace_image.py"))
             with self.subTest(model=model):
-                self.assertIn(contract["billing"]["bot_charge_marker"], main)
-                self.assertIn(contract["billing"]["worker_refund_marker"], worker)
+                self.assertIn(billing["bot_charge_marker"], charge_source)
+                self.assertIn(billing["worker_refund_marker"], refund_source)
 
     def test_new_model_launches_are_gated(self):
         main = _read("main.py")
@@ -56,6 +57,13 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("NABEX_GPT_IMAGE_26_TELEGRAM_ENABLED", worker)
         self.assertIn("nb3_generation_enabled()", main)
         self.assertIn("nb3_worker_enabled()", worker)
+
+        happywan = _read("happywan_kie.py")
+        frontend = _read("web_workspace_frontend/app.js")
+        self.assertIn('os.getenv("HAPPYWAN_TARIFF_ENABLED", "0")', happywan)
+        self.assertIn("if not HAPPYWAN_TARIFF_ENABLED:", happywan)
+        self.assertIn("if not HAPPYWAN_TARIFF_ENABLED:", main)
+        self.assertIn("const HAPPYWAN_PREVIEW = true", frontend)
 
 
     def test_telegram_settings_match_the_supported_model_controls(self):
