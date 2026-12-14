@@ -7302,6 +7302,7 @@ async def workspace_video_run(
         quality=quality,
         has_seedance_video_reference=bool(reference_videos),
         seedance_video_reference_duration_sec=reference_video_total_duration_sec,
+        happywan_video_reference_duration_sec=reference_video_total_duration_sec if provider == "happywan" else 0.0,
         kling3_kie_multi_shots=kling3_kie_multi_shots,
     )
     cost_tokens = int(charge.get("tokens") or 0)
@@ -7316,11 +7317,33 @@ async def workspace_video_run(
     charge_reason = str(charge.get("charge_reason") or "")
     refund_reason = str(charge.get("refund_reason") or "workspace_video_refund")
     charge_meta = dict(charge.get("meta") or {})
-    charge_ref_id = (
-        requested_charge_ref_id
-        if provider == "wan3" and requested_charge_ref_id and cost_tokens > 0 and charge_reason
-        else (uuid4().hex if cost_tokens > 0 and charge_reason else "")
-    )
+    happywan_charge = None
+    if provider == "happywan" and cost_tokens > 0 and charge_reason:
+        billing_payload = {
+            "model": "happywan/video",
+            "resolution": resolution,
+            "duration": duration,
+            "mode": mode,
+            "prompt": prompt,
+            "aspect_ratio": aspect_ratio,
+            "enable_audio": bool(enable_audio),
+            "reference_image_upload_count": len(reference_images),
+            "reference_video_upload_count": len(reference_videos),
+            "reference_audio_upload_count": len(reference_audios),
+            "reference_video_durations_sec": list(reference_video_durations_sec),
+            "reference_audio_durations_sec": list(reference_audio_durations_sec),
+        }
+        happywan_charge = prepare_happywan_charge(
+            uid, client_request_id or str(uuid4()), int(cost_tokens), billing_payload,
+            origin="workspace_video",
+        )
+        charge_ref_id = str(happywan_charge["ref_id"])
+    else:
+        charge_ref_id = (
+            requested_charge_ref_id
+            if provider == "wan3" and requested_charge_ref_id and cost_tokens > 0 and charge_reason
+            else (uuid4().hex if cost_tokens > 0 and charge_reason else "")
+        )
 
     if cost_tokens > 0 and balance < cost_tokens:
         raise HTTPException(status_code=402, detail=f"Недостаточно токенов. Нужно: {cost_tokens} ток.")
@@ -7332,9 +7355,22 @@ async def workspace_video_run(
         charge_meta["generation_id"] = generation_id
     generation_inserted = False
     wan3_job_id = (requested_wan3_job_id or uuid4().hex) if provider == "wan3" else ""
+    happywan_job_id = (requested_happywan_job_id or uuid4().hex) if provider == "happywan" else ""
     wan3_enqueue_started = False
     wan3_enqueue_confirmed = False
+    happywan_enqueue_started = False
+    happywan_enqueue_confirmed = False
+    happywan_recovery_pending = False
     try:
+        if provider == "happywan":
+            charge_meta.update({
+                "happywan_job_id": happywan_job_id,
+                "happywan_queue_name": HAPPYWAN_QUEUE_NAME,
+                "happywan_refund_pending": False,
+                "happywan_refund_reason": refund_reason,
+                "happywan_refund_tokens": int(cost_tokens),
+                "happywan_recovery_open": True,
+            })
         if provider == "wan3":
             charge_meta.update({
                 "wan3_job_id": wan3_job_id,
@@ -7345,7 +7381,7 @@ async def workspace_video_run(
         # Wan 3.0 uploads can be large. Build/persist all inputs before charging so
         # the charged->enqueue interval stays tiny and the orphan reconciler can
         # safely treat a missing Redis marker as a genuinely unqueued charge.
-        if provider != "wan3" and cost_tokens > 0 and charge_reason:
+        if provider not in {"wan3", "happywan"} and cost_tokens > 0 and charge_reason:
             try:
                 add_tokens(uid, -int(cost_tokens), reason=charge_reason, ref_id=charge_ref_id, meta=charge_meta)
             except TypeError:
@@ -7360,7 +7396,7 @@ async def workspace_video_run(
             "prompt": prompt,
             "status": "queued",
             "aspect_ratio": aspect_ratio,
-            "duration_sec": (int(charge_meta["output_seconds"]) if provider == "seedance25" and duration == -1 else int(duration or 0)),
+            "duration_sec": (int(charge_meta["output_reserved_seconds"]) if provider == "happywan" else (int(charge_meta["output_seconds"]) if provider == "seedance25" and duration == -1 else int(duration or 0))),
             "resolution": resolution,
             "enable_audio": bool(enable_audio),
             "origin": "workspace",
@@ -7375,7 +7411,7 @@ async def workspace_video_run(
             # before either response reaches the UI. The deterministic primary
             # key lets the loser return the first generation instead of charging
             # or enqueueing a second provider task.
-            if provider == "wan3" and requested_generation_id:
+            if provider in {"wan3", "happywan"} and requested_generation_id:
                 existing_generation = get_workspace_generation_row(uid, requested_generation_id)
                 if existing_generation:
                     return _workspace_video_idempotent_replay(uid, existing_generation)
@@ -7477,7 +7513,7 @@ async def workspace_video_run(
             kling3_kie_elements = normalize_kling3_kie_elements(enriched_elements)
 
         job = {
-            "job_id": (wan3_job_id or uuid4().hex),
+            "job_id": (happywan_job_id if provider == "happywan" else (wan3_job_id or uuid4().hex)),
             "kind": "workspace_video_run",
             "generation_id": generation_id,
             "user_id": uid,
@@ -7508,11 +7544,16 @@ async def workspace_video_run(
             "charge_tokens": int(cost_tokens) if charged else 0,
             "charge_ref_id": charge_ref_id,
             "refund_reason": refund_reason,
+            "happywan_charge": happywan_charge,
+            "initial_submission": bool(provider == "happywan"),
+            "tier": "standard",
+            "reference_video_durations_sec": list(reference_video_durations_sec),
+            "reference_audio_durations_sec": list(reference_audio_durations_sec),
             "origin": "workspace",
             "delayed_start_sec": int(veo_relax_delay_sec or 0),
         }
 
-        if provider in {"seedance25", "wan3"}:
+        if provider in {"seedance25", "wan3", "happywan"}:
             # KIE refs are persisted in storage/upload records at
             # this point. Release request-body bytes before enqueueing so the
             # web process does not retain large Omni media longer than needed.
