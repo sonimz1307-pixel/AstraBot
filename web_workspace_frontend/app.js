@@ -5711,6 +5711,7 @@ function renderVideoWorkspace() {
     videoModeUsesField('motionVideo') ? mediaCard('Motion video', getFile('video.motionVideo'), true, false, 'contain') : '',
     videoModeUsesField('referenceImages') ? mediaCard('Reference images', getFile('video.referenceImages'), false, true) : '',
     videoModeUsesField('referenceVideos') ? mediaCard('Reference videos', getFile('video.referenceVideos'), true, true, 'contain') : '',
+    videoModeUsesField('referenceAudios') ? mediaCard('Reference audios', getFile('video.referenceAudios'), true, true, 'contain') : '',
     switchxRefCard,
   ].filter(Boolean).join('');
 
@@ -8722,6 +8723,31 @@ function renderVideoModeFields(model) {
   if (state.video.provider === 'veo' && state.video.model === 'veo-3.1-pro' && mode === 'image_to_video') addUpload('Reference images', 'video_referenceImages', 'До 3 референсов.', true, 'image/*');
 
   addPrompt();
+
+  if (state.video.provider === 'happywan') {
+    if (mode === 'image_to_video') {
+      addUpload('First frame', 'video_startFrame', 'Первый кадр ролика. Второй кадр можно добавить как Last frame.');
+      addUpload('Last frame', 'video_lastFrame', 'Необязательный последний кадр.');
+    } else if (mode === 'omni_reference') {
+      addUpload('Image references', 'video_referenceImages', 'До 50 изображений.', true, 'image/*');
+      addUpload('Video references', 'video_referenceVideos', 'До 10 видео, суммарно до 45 секунд.', true, 'video/mp4,video/quicktime');
+      addUpload('Audio references', 'video_referenceAudios', 'До 10 MP3/WAV, суммарно до 45 секунд.', true, '.mp3,.wav,audio/mpeg,audio/wav,audio/x-wav');
+    } else if (mode === 'video_edit' || mode === 'video_extend') {
+      addUpload('Source video', 'video_sourceVideo', 'Одно исходное видео MP4/MOV, до 45 секунд.', false, 'video/mp4,video/quicktime');
+    }
+    const durationField = mode === 'video_edit' ? '' : fieldSelect(
+      'Duration', 'video_durationHappyWan', state.video.duration || '5',
+      [['2','2 sec'],['5','5 sec'],['10','10 sec'],['15','15 sec'],['20','20 sec'],['30','30 sec'],['45','45 sec']]
+    );
+    addFields(
+      durationField +
+      fieldSelect('Resolution', 'video_resolutionHappyWan', state.video.resolution || '720P', [['480P','480p'],['720P','720p'],['1080P','1080p']]) +
+      fieldSelect('Aspect ratio', 'video_aspectRatioHappyWan', state.video.aspectRatio || 'adaptive', [['adaptive','Adaptive'],['21:9','21:9'],['16:9','16:9'],['4:3','4:3'],['1:1','1:1'],['3:4','3:4'],['9:16','9:16']])
+    );
+    parts.push(`<div class="inspector-card">${fieldTogglePanel('Generate audio', 'video_enableAudio', state.video.enableAudio, 'Управляет генерацией звука HappyWan.', state.video.enableAudio ? 'Аудио включено' : 'Аудио отключено')}</div>`);
+    parts.push('<div class="inspector-card"><div class="help-text">HappyWan: 2–45 сек., до 1080p, синхронизированный звук, референсы и редактирование. Тариф ещё согласуется; платные запуски временно отключены.</div></div>');
+    return parts.join('');
+  }
 
   if (state.video.provider === 'grok') {
     addFields(`${fieldSelect('Mode', 'video_providerModeGrok', state.video.providerMode || 'normal', [['fun','Fun'],['normal','Normal'],['spicy','Spicy']])}${fieldSelect('Duration', 'video_durationGrok', state.video.duration || '6', grokDurationOptions())}${fieldSelect('Resolution', 'video_resolutionGrok', state.video.resolution || '480p', [['480p','480p'],['720p','720p']])}${fieldSelect('Aspect ratio', 'video_aspectRatioGrok', state.video.aspectRatio || '16:9', [['2:3','2:3'],['3:2','3:2'],['1:1','1:1'],['16:9','16:9'],['9:16','9:16']])}`);
