@@ -12653,7 +12653,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         except Exception:
             size_bytes = 0
         if size_bytes and size_bytes > max_audio_bytes:
-            await tg_send_message(chat_id, f"Голосовой audio reference слишком большой. Лимит: до {15 if provider_kind in {'seedance25', 'wan3'} else SEEDANCE_AUDIO_MAX_UPLOAD_MB} МБ.", reply_markup=_seedance_refs_collect_kb())
+            await tg_send_message(chat_id, f"Голосовой audio reference слишком большой. Лимит: до {15 if provider_kind in {'seedance25', 'wan3', 'happywan'} else SEEDANCE_AUDIO_MAX_UPLOAD_MB} МБ.", reply_markup=_seedance_refs_collect_kb())
             return {"ok": True}
         audio_limit = int(settings.get("max_audios") or 3)
         total_limit = int(settings.get("max_total_refs") or 12)
@@ -17301,13 +17301,20 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 return {"ok": True}
             settings = st.get("seedance_settings") or {}
             provider_kind = str(settings.get("provider_kind") or "").strip().lower()
+            happywan_mode = str(settings.get("happywan_mode") or "").strip().lower()
+            if provider_kind == "happywan" and happywan_mode in {"edit", "extend"} and (is_image_document or is_audio_document):
+                await tg_send_message(chat_id, "HappyWan Edit / Extend принимает только одно исходное видео. Фото и аудио references не поддерживаются.", reply_markup=_seedance_refs_collect_kb())
+                return {"ok": True}
+            if provider_kind == "happywan" and is_audio_document and happywan_mode != "omni":
+                await tg_send_message(chat_id, "HappyWan audio references доступны только в Omni Reference.", reply_markup=_seedance_refs_collect_kb())
+                return {"ok": True}
             if is_image_document and provider_kind == "wan3" and not (mime in ("image/jpeg", "image/jpg", "image/png", "image/webp", "image/bmp") or filename_l.endswith((".jpg", ".jpeg", ".png", ".webp", ".bmp"))):
                 await tg_send_message(chat_id, "Для Wan 3.0 image reference отправь JPG, PNG, WEBP или BMP.", reply_markup=_seedance_refs_collect_kb())
                 return {"ok": True}
-            if is_video_document and provider_kind == "wan3" and not (mime in ("video/mp4", "video/quicktime") or filename_l.endswith((".mp4", ".mov"))):
+            if is_video_document and provider_kind in {"wan3", "happywan"} and not (mime in ("video/mp4", "video/quicktime") or filename_l.endswith((".mp4", ".mov"))):
                 await tg_send_message(chat_id, "Для Wan 3.0 video reference отправь MP4 или MOV.", reply_markup=_seedance_refs_collect_kb())
                 return {"ok": True}
-            if is_audio_document and provider_kind == "wan3" and not (mime in ("audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/wave") or filename_l.endswith((".mp3", ".wav"))):
+            if is_audio_document and provider_kind in {"wan3", "happywan"} and not (mime in ("audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/wave") or filename_l.endswith((".mp3", ".wav"))):
                 await tg_send_message(chat_id, "Для Wan 3.0 audio reference отправь только MP3 или WAV.", reply_markup=_seedance_refs_collect_kb())
                 return {"ok": True}
             if is_image_document and provider_kind == "seedance25" and not (mime in ("image/jpeg", "image/jpg", "image/png") or filename_l.endswith((".jpg", ".jpeg", ".png"))):
@@ -17319,15 +17326,15 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             if is_audio_document and provider_kind == "seedance25" and not (mime in ("audio/mpeg", "audio/mp3", "audio/wav", "audio/x-wav", "audio/wave") or filename_l.endswith((".mp3", ".wav"))):
                 await tg_send_message(chat_id, "Для Seedance 2.5 audio reference отправь только MP3 или WAV.", reply_markup=_seedance_refs_collect_kb())
                 return {"ok": True}
-            if is_video_document and provider_kind not in {"seedance25", "wan3"} and not (mime in ("video/mp4", "video/quicktime") or filename_l.endswith((".mp4", ".mov"))):
+            if is_video_document and provider_kind not in {"seedance25", "wan3", "happywan"} and not (mime in ("video/mp4", "video/quicktime") or filename_l.endswith((".mp4", ".mov"))):
                 await tg_send_message(chat_id, "Видео reference отправь в MP4 или MOV.", reply_markup=_seedance_refs_collect_kb())
                 return {"ok": True}
             try:
                 doc_size = int(doc.get("file_size") or 0)
             except Exception:
                 doc_size = 0
-            audio_max_bytes = 15 * 1024 * 1024 if provider_kind in {"seedance25", "wan3"} else SEEDANCE_AUDIO_MAX_UPLOAD_BYTES
-            image_max_bytes = (20 * 1024 * 1024 if provider_kind == "wan3" else (30 * 1024 * 1024 if provider_kind == "seedance25" else 100 * 1024 * 1024))
+            audio_max_bytes = 15 * 1024 * 1024 if provider_kind in {"seedance25", "wan3", "happywan"} else SEEDANCE_AUDIO_MAX_UPLOAD_BYTES
+            image_max_bytes = (30 * 1024 * 1024 if provider_kind == "happywan" else (20 * 1024 * 1024 if provider_kind == "wan3" else (30 * 1024 * 1024 if provider_kind == "seedance25" else 100 * 1024 * 1024)))
             video_max_bytes = SEEDANCE25_TG_VIDEO_MAX_UPLOAD_BYTES if provider_kind == "seedance25" else 100 * 1024 * 1024
             if is_audio_document and doc_size and doc_size > audio_max_bytes:
                 await tg_send_message(chat_id, f"Audio reference слишком большой. Лимит: до {15 if provider_kind in {'seedance25', 'wan3'} else SEEDANCE_AUDIO_MAX_UPLOAD_MB} МБ.", reply_markup=_seedance_refs_collect_kb())
@@ -17340,9 +17347,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 return {"ok": True}
 
             settings = st.get("seedance_settings") or {}
-            image_limit = int(settings.get("max_images") or 7)
-            video_limit = int(settings.get("max_videos") or 3)
-            audio_limit = int(settings.get("max_audios") or 3)
+            image_limit = int(settings.get("max_images") if settings.get("max_images") is not None else 7)
+            video_limit = int(settings.get("max_videos") if settings.get("max_videos") is not None else 3)
+            audio_limit = int(settings.get("max_audios") if settings.get("max_audios") is not None else 3)
             total_limit = int(settings.get("max_total_refs") or 12)
             image_ids = list(so.get("image_file_ids") or [])
             video_ids = list(so.get("video_file_ids") or [])
@@ -17372,9 +17379,12 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     duration_sec = float(_probe_video_duration_from_bytes(raw_video, ext) or 0.0)
                 except Exception:
                     duration_sec = 0.0
-                max_single_video = 30.0 if provider_kind == "seedance25" else (15.0 if provider_kind == "wan3" else 15.4)
-                if provider_kind == "wan3" and duration_sec <= 0:
+                max_single_video = 45.0 if provider_kind == "happywan" else (30.0 if provider_kind == "seedance25" else (15.0 if provider_kind == "wan3" else 15.4))
+                if provider_kind in {"wan3", "happywan"} and duration_sec <= 0:
                     await tg_send_message(chat_id, "Wan 3.0: не удалось определить длительность video reference. Пришли корректный MP4/MOV.", reply_markup=_seedance_refs_collect_kb())
+                    return {"ok": True}
+                if provider_kind == "happywan" and duration_sec < 2.0:
+                    await tg_send_message(chat_id, "HappyWan: video reference должен быть не короче 2 секунд.", reply_markup=_seedance_refs_collect_kb())
                     return {"ok": True}
                 if provider_kind == "wan3" and duration_sec < 1.0:
                     await tg_send_message(chat_id, "Wan 3.0: video reference должен быть не короче 1 секунды.", reply_markup=_seedance_refs_collect_kb())
@@ -17401,13 +17411,19 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 if provider_kind == "seedance25" and total_video_duration > 30.0:
                     await tg_send_message(chat_id, "Суммарная длительность video references Seedance 2.5 не может превышать 30 секунд.", reply_markup=_seedance_refs_collect_kb())
                     return {"ok": True}
+                if provider_kind == "happywan" and total_video_duration > 45.0:
+                    await tg_send_message(chat_id, "HappyWan: суммарная длительность video references не может превышать 45 секунд.", reply_markup=_seedance_refs_collect_kb())
+                    return {"ok": True}
                 if provider_kind == "wan3" and total_video_duration > 15.0:
                     await tg_send_message(chat_id, "Wan 3.0: суммарная длительность video references не может превышать 15 секунд.", reply_markup=_seedance_refs_collect_kb())
+                    return {"ok": True}
+                if provider_kind == "happywan" and total_video_duration + (45.0 if happywan_mode == "edit" else float(settings.get("duration") or 5)) > 90.0:
+                    await tg_send_message(chat_id, "HappyWan: входное видео и результат суммарно не могут превышать 90 секунд.", reply_markup=_seedance_refs_collect_kb())
                     return {"ok": True}
                 if provider_kind == "wan3" and float(settings.get("duration") or 5) + total_video_duration > 30.0:
                     await tg_send_message(chat_id, "Wan 3.0: длительность результата + video references не должна превышать 30 секунд.", reply_markup=_seedance_refs_collect_kb())
                     return {"ok": True}
-                if provider_kind not in {"seedance25", "wan3"} and total_video_duration > 15.4:
+                if provider_kind not in {"seedance25", "wan3", "happywan"} and total_video_duration > 15.4:
                     await tg_send_message(chat_id, "Для Seedance 2.0 суммарная длина всех video references должна быть не больше 15.4 секунды.", reply_markup=_seedance_refs_collect_kb())
                     return {"ok": True}
                 so["video_file_ids"] = video_ids[:video_limit]
@@ -17419,7 +17435,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     return {"ok": True}
                 audio_durations = list(so.get("audio_durations_sec") or [])
                 audio_duration_sec = 0.0
-                if provider_kind in {"seedance25", "wan3"}:
+                if provider_kind in {"seedance25", "wan3", "happywan"}:
                     try:
                         file_path = await tg_get_file_path(str(file_id))
                         raw_audio = await tg_download_file_bytes(file_path)
@@ -17427,11 +17443,17 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         audio_duration_sec = float(_probe_video_duration_from_bytes(raw_audio, ext_guess) or 0.0)
                     except Exception:
                         audio_duration_sec = 0.0
-                    if provider_kind == "wan3" and audio_duration_sec <= 0:
+                    if provider_kind in {"wan3", "happywan"} and audio_duration_sec <= 0:
                         await tg_send_message(chat_id, "Wan 3.0: не удалось определить длительность audio reference. Пришли корректный MP3/WAV.", reply_markup=_seedance_refs_collect_kb())
+                        return {"ok": True}
+                    if provider_kind == "happywan" and audio_duration_sec < 2.0:
+                        await tg_send_message(chat_id, "HappyWan: audio reference должен быть не короче 2 секунд.", reply_markup=_seedance_refs_collect_kb())
                         return {"ok": True}
                     if provider_kind == "wan3" and audio_duration_sec < 1.0:
                         await tg_send_message(chat_id, "Wan 3.0: audio reference должен быть не короче 1 секунды.", reply_markup=_seedance_refs_collect_kb())
+                        return {"ok": True}
+                    if provider_kind == "happywan" and audio_duration_sec > 45.0:
+                        await tg_send_message(chat_id, "HappyWan: один audio reference максимум 45 секунд.", reply_markup=_seedance_refs_collect_kb())
                         return {"ok": True}
                     if provider_kind == "wan3" and audio_duration_sec > 15.0:
                         await tg_send_message(chat_id, "Wan 3.0: один audio reference максимум 15 секунд.", reply_markup=_seedance_refs_collect_kb())
@@ -17444,10 +17466,13 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         return {"ok": True}
                 if file_id not in audio_ids:
                     audio_ids.append(str(file_id))
-                    audio_durations.append(float(audio_duration_sec or (30.0 if provider_kind == "seedance25" else 15.0)))
+                    audio_durations.append(float(audio_duration_sec or (30.0 if provider_kind == "seedance25" else (45.0 if provider_kind == "happywan" else 15.0))))
                 total_audio_duration = sum(float(x or 0) for x in audio_durations)
                 if provider_kind == "seedance25" and total_audio_duration > 30.0:
                     await tg_send_message(chat_id, "Суммарная длительность audio references Seedance 2.5 не может превышать 30 секунд.", reply_markup=_seedance_refs_collect_kb())
+                    return {"ok": True}
+                if provider_kind == "happywan" and total_audio_duration > 45.0:
+                    await tg_send_message(chat_id, "HappyWan: суммарная длительность audio references не может превышать 45 секунд.", reply_markup=_seedance_refs_collect_kb())
                     return {"ok": True}
                 if provider_kind == "wan3" and total_audio_duration > 15.0:
                     await tg_send_message(chat_id, "Wan 3.0: суммарная длительность audio references не может превышать 15 секунд.", reply_markup=_seedance_refs_collect_kb())
