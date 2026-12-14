@@ -7580,11 +7580,13 @@ async def workspace_video_run(
             target_queue = SEEDANCE25_QUEUE_NAME
         elif provider == "wan3":
             target_queue = WAN3_QUEUE_NAME
+        elif provider == "happywan":
+            target_queue = HAPPYWAN_QUEUE_NAME
         else:
             target_queue = WORKSPACE_MEDIA_QUEUE_NAME
         if int(veo_relax_delay_sec or 0) > 0:
             await enqueue_job_delayed(job, delay_sec=int(veo_relax_delay_sec or 0), queue_name=target_queue)
-        elif provider in {"seedance25", "wan3"}:
+        elif provider in {"seedance25", "wan3", "happywan"}:
             if provider == "wan3":
                 # Charge only after all reference uploads and job construction have
                 # succeeded. From here to the atomic Redis XADD+dedupe marker there
@@ -7608,6 +7610,35 @@ async def workspace_video_run(
                 wan3_enqueue_started = True
                 await enqueue_reliable_job(job, queue_name=target_queue, dedupe_ttl_sec=0)
                 wan3_enqueue_confirmed = True
+            elif provider == "happywan":
+                if cost_tokens > 0 and charge_reason:
+                    try:
+                        await asyncio.to_thread(charge_happywan_once, happywan_charge, meta=charge_meta)
+                    except HappyWanInsufficientBalance as charge_exc:
+                        _mark_workspace_generation_failed(generation_id, str(charge_exc), error_code="insufficient_balance")
+                        raise HTTPException(
+                            status_code=402,
+                            detail=f"Недостаточно токенов. Нужно: {charge_exc.required} ток. Баланс: {charge_exc.balance} ток.",
+                        ) from charge_exc
+                    except HappyWanBillingUnconfirmed as charge_exc:
+                        happywan_recovery_pending = True
+                        try:
+                            _update_workspace_generation(generation_id, {
+                                "status": "queued",
+                                "error_code": "billing_reconcile_pending",
+                                "error_message": str(charge_exc)[:1000],
+                            })
+                        except Exception:
+                            pass
+                        raise HTTPException(
+                            status_code=503,
+                            detail="HappyWan списание требует сверки. Повторно запрос не отправляй; статус будет восстановлен автоматически.",
+                        ) from charge_exc
+                    charged = True
+                    job["charge_tokens"] = int(cost_tokens)
+                happywan_enqueue_started = True
+                await enqueue_reliable_job(job, queue_name=target_queue, dedupe_ttl_sec=0)
+                happywan_enqueue_confirmed = True
             else:
                 await enqueue_reliable_job(job, queue_name=target_queue)
         else:
