@@ -60,11 +60,30 @@ class ModelSurfaceParityTests(unittest.TestCase):
 
         happywan = _read("happywan_kie.py")
         frontend = _read("web_workspace_frontend/app.js")
-        self.assertIn('os.getenv("HAPPYWAN_TARIFF_ENABLED", "0")', happywan)
-        self.assertIn("if not HAPPYWAN_TARIFF_ENABLED:", happywan)
-        self.assertIn("if not HAPPYWAN_TARIFF_ENABLED:", main)
+        workspace_api = _read("app/routers/web_workspace_api.py")
+        self.assertIn("HAPPYWAN_TARIFF_APPROVED = True", happywan)
+        self.assertIn("HAPPYWAN_GENERATION_ENABLED = False", happywan)
+        self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", happywan)
+        self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", main)
+        self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", workspace_api)
         self.assertIn("const HAPPYWAN_PREVIEW = true", frontend)
 
+
+    def test_happywan_approved_rates_match_website_backend_and_telegram(self):
+        backend = _read("happywan_kie.py")
+        frontend = _read("web_workspace_frontend/app.js")
+        main = _read("main.py")
+        self.assertIn(
+            'HAPPYWAN_NABEX_TOKENS_PER_SECOND = {"480P": 1, "720P": 2, "1080P": 4}',
+            backend,
+        )
+        self.assertIn(
+            "const HAPPYWAN_NABEX_TOKENS_PER_SECOND = { '480P': 1, '720P': 2, '1080P': 4 };",
+            frontend,
+        )
+        self.assertIn("def happywan_tariff_summary()", backend)
+        self.assertIn("happywan_tariff_summary()", main)
+        self.assertIn("Тариф Standard утверждён", main)
 
     def test_telegram_settings_match_the_supported_model_controls(self):
         main = _read("main.py")
