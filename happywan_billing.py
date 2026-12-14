@@ -340,6 +340,58 @@ def load_happywan_task_id(ref_id: str) -> str:
         return ""
 
 
+def mark_happywan_submission_started(ref_id: str, *, job_id: str) -> bool:
+    """Persist the one-shot provider boundary before the first KIE POST.
+
+    Returns True only for the process that first establishes the marker.
+    A retry may recover a taskId from Redis/ledger, but must never recreate
+    a missing provider task after this marker is present.
+    """
+    db = supabase
+    if db is None:
+        return False
+    try:
+        ref = str(uuid.UUID(str(ref_id)))
+        response = (
+            db.table("bot_balance_ledger")
+            .select("id,meta")
+            .eq("reason", HAPPYWAN_CHARGE_REASON)
+            .eq("ref_id", ref)
+            .limit(2)
+            .execute()
+        )
+        rows = getattr(response, "data", None) or []
+        if len(rows) != 1 or not isinstance(rows[0], dict) or not rows[0].get("id"):
+            return False
+        old = rows[0].get("meta") if isinstance(rows[0].get("meta"), dict) else {}
+        if old.get("happywan_provider_submission_started") or old.get("happywan_task_id"):
+            return False
+        updates = {
+            "happywan_provider_submission_started": True,
+            "happywan_provider_submission_started_at": datetime.now(timezone.utc).isoformat(),
+            "happywan_job_id": str(job_id or ""),
+            "happywan_recovery_open": True,
+        }
+        merged = dict(old)
+        merged.update(updates)
+        db.table("bot_balance_ledger").update({"meta": merged}).eq("id", rows[0]["id"]).execute()
+        check = (
+            db.table("bot_balance_ledger")
+            .select("meta")
+            .eq("reason", HAPPYWAN_CHARGE_REASON)
+            .eq("ref_id", ref)
+            .limit(1)
+            .execute()
+        )
+        verified = getattr(check, "data", None) or []
+        meta = verified[0].get("meta") if verified and isinstance(verified[0].get("meta"), dict) else {}
+        return bool(meta.get("happywan_provider_submission_started")
+                    and not meta.get("happywan_task_id")
+                    and meta.get("happywan_job_id") == str(job_id or ""))
+    except Exception:
+        return False
+
+
 def persist_happywan_task_id(ref_id: str, task_id: str, job_id: str) -> bool:
     task = str(task_id or "").strip()
     if not task:
