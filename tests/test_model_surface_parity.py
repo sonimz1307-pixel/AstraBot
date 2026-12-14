@@ -69,6 +69,19 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("const HAPPYWAN_PREVIEW = true", frontend)
 
 
+    def test_happywan_worker_is_started_by_existing_media_worker(self):
+        media_worker = _read("worker_workspace_media.py")
+        happywan_worker = _read("happywan_worker.py")
+        self.assertIn("from happywan_worker import run_happywan_worker", media_worker)
+        self.assertIn(
+            "consumers.append(asyncio.create_task(run_happywan_worker()))",
+            media_worker,
+        )
+        self.assertIn(
+            "assert_happywan_queue_isolated(HAPPYWAN_QUEUE_NAME)",
+            happywan_worker,
+        )
+
     def test_happywan_approved_rates_match_website_backend_and_telegram(self):
         backend = _read("happywan_kie.py")
         frontend = _read("web_workspace_frontend/app.js")
