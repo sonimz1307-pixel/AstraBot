@@ -6,6 +6,7 @@ billing database, or paid generation is contacted.
 import asyncio
 import os
 import unittest
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import queue_redis
@@ -51,6 +52,7 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 queue_redis._reliable_dedupe_key(self.queue_name, self.job_id),
                 queue_redis._reliable_state_key(self.queue_name, self.job_id),
                 RedisHappyWanJournal(self.redis)._key(self.provider_job_id),
+                RedisHappyWanJournal(self.redis)._key(self.job_id),
             )
         finally:
             await queue_redis._reset_redis_client()
@@ -176,6 +178,67 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             await queue_redis.ack_reliable_job(queue_name=self.queue_name, job=recovered)
         )
+
+
+    async def test_real_worker_consumer_persists_task_id_and_acks_job(self):
+        import happywan_worker
+
+        processed = asyncio.Event()
+        seen = {}
+
+        async def fake_process_workspace_job(job, *, on_provider_task_id):
+            seen.update(job)
+            await on_provider_task_id("kie-task-worker-ci-1")
+            processed.set()
+            return True
+
+        charge_ref_id = str(uuid4())
+        job = {
+            "job_id": self.job_id,
+            "charge_ref_id": charge_ref_id,
+            "kind": "workspace_video_run",
+            "provider": "happywan",
+            "prompt": "offline worker consumer test only",
+        }
+        stream = queue_redis._reliable_stream_key(self.queue_name)
+
+        with patch("happywan_worker.HAPPYWAN_QUEUE_NAME", self.queue_name), \\
+             patch("happywan_worker.load_happywan_task_id", return_value=""), \\
+             patch("happywan_worker.is_happywan_provider_submission_started", return_value=False), \\
+             patch("happywan_worker.persist_happywan_task_id", return_value=True), \\
+             patch("happywan_worker.wan3_release_enqueue_marker", new=AsyncMock(return_value=True)), \\
+             patch(
+                 "app.services.workspace_worker_jobs.process_workspace_video_job",
+                 side_effect=fake_process_workspace_job,
+             ):
+            await queue_redis.enqueue_reliable_job(
+                job, self.queue_name, dedupe_ttl_sec=0
+            )
+            worker_task = asyncio.create_task(happywan_worker._happywan_worker_slot(1))
+            try:
+                await asyncio.wait_for(processed.wait(), timeout=5)
+                state = {}
+                stream_length = 1
+                for _ in range(100):
+                    state = await queue_redis.get_reliable_job_state(
+                        queue_name=self.queue_name, job_id=self.job_id
+                    )
+                    stream_length = await self.redis.xlen(stream)
+                    if state.get("terminal") == "completed" and stream_length == 0:
+                        break
+                    await asyncio.sleep(0.02)
+
+                self.assertTrue(seen.get("initial_submission"))
+                self.assertEqual(state.get("task_id"), "kie-task-worker-ci-1")
+                self.assertEqual(state.get("terminal"), "completed")
+                self.assertEqual(state.get("phase"), "completed")
+                self.assertEqual(stream_length, 0)
+            finally:
+                worker_task.cancel()
+                try:
+                    await worker_task
+                except asyncio.CancelledError:
+                    pass
 
     async def test_real_redis_provider_journal_allows_only_one_fake_kie_post(self):
         journal = RedisHappyWanJournal(self.redis)
