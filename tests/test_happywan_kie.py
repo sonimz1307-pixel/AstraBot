@@ -191,7 +191,7 @@ class HappyWanContractTests(unittest.TestCase):
                 ) as poll,
                 patch.object(
                     happywan_kie, "submit_happywan",
-                    new=__import__("unittest").mock.AsyncMock(),
+                    new=AsyncMock(),
                 ) as submit,
             ):
                 result = await happywan_kie.run_happywan_video(
