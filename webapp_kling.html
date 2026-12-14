@@ -613,6 +613,13 @@
           <div class="ptxt"><div class="pname">Wan 3.0</div><div class="pnote">KIE</div></div>
         </label>
 
+        <input id="provider_happywan" type="radio" name="provider" value="happywan">
+        <label for="provider_happywan" aria-label="HappyWan">
+          <div class="pimg" style="background:linear-gradient(135deg,#7c5cff,#28b8a8);"></div>
+          <div class="poverlay"></div>
+          <div class="ptxt"><div class="pname">HappyWan</div><div class="pnote">Preview</div></div>
+        </label>
+
         <input id="provider_sora" type="radio" name="provider" value="sora">
         <label for="provider_sora" aria-label="Sora 2">
           <img class="pimg" src="/static/img/providers/sora2.png" alt="Sora 2">
@@ -1171,6 +1178,48 @@
           </select>
         </div>
         <div class="toggle" style="margin-top:12px;"><div class="left"><div class="tname">Генерировать звук</div><div class="tdesc">Не меняет нашу цену.</div></div><input id="wan3_audio" type="checkbox" checked></div>
+      </div>
+    </div>
+
+    <!-- ===================== HAPPYWAN BLOCK ===================== -->
+    <div id="happywanBlock" style="display:none;">
+      <div class="card">
+        <h3>HappyWan · Preview</h3>
+        <div class="hint">Text / Image → Video, Omni Reference, Video Edit и Extend. До 45 сек., 480p / 720p / 1080p, синхронизированный звук.</div>
+        <div class="hint" style="color:#d8b46b;">Тариф NABEX проходит проверку. Платные генерации пока отключены.</div>
+      </div>
+      <div class="card">
+        <h3>Режим</h3>
+        <div class="seg" role="radiogroup" aria-label="Режим HappyWan">
+          <input id="happywan_flow_text" type="radio" name="happywan_flow" value="text" checked>
+          <label for="happywan_flow_text"><span class="name">Text → Video</span><span class="desc">Генерация по промпту</span></label>
+          <input id="happywan_flow_image" type="radio" name="happywan_flow" value="image">
+          <label for="happywan_flow_image"><span class="name">Image → Video</span><span class="desc">Первый и последний кадр</span></label>
+          <input id="happywan_flow_omni" type="radio" name="happywan_flow" value="omni">
+          <label for="happywan_flow_omni"><span class="name">Omni Reference</span><span class="desc">Изображения, видео, аудио</span></label>
+          <input id="happywan_flow_edit" type="radio" name="happywan_flow" value="edit">
+          <label for="happywan_flow_edit"><span class="name">Video Edit</span><span class="desc">Редактирование исходного видео</span></label>
+          <input id="happywan_flow_extend" type="radio" name="happywan_flow" value="extend">
+          <label for="happywan_flow_extend"><span class="name">Video Extend</span><span class="desc">Продление исходного видео</span></label>
+        </div>
+        <div class="hint">Omni: до 50 изображений, 10 видео и 10 аудио. Входное видео/аудио суммарно до 45 сек. Edit / Extend — одно исходное видео.</div>
+      </div>
+      <div class="card">
+        <h3>Параметры</h3>
+        <div class="row">
+          <select id="happywan_duration" aria-label="Длительность HappyWan">
+            <option value="2">2 секунды</option><option value="5" selected>5 секунд</option><option value="10">10 секунд</option><option value="15">15 секунд</option><option value="20">20 секунд</option><option value="30">30 секунд</option><option value="45">45 секунд</option>
+          </select>
+          <select id="happywan_resolution" aria-label="Разрешение HappyWan">
+            <option value="480P">480p</option><option value="720P" selected>720p</option><option value="1080P">1080p</option>
+          </select>
+        </div>
+        <div class="row" style="margin-top:10px;">
+          <select id="happywan_aspect" aria-label="Формат HappyWan">
+            <option value="adaptive" selected>Adaptive</option><option value="21:9">21:9</option><option value="16:9">16:9</option><option value="4:3">4:3</option><option value="1:1">1:1</option><option value="3:4">3:4</option><option value="9:16">9:16</option>
+          </select>
+        </div>
+        <div class="toggle" style="margin-top:12px;"><div class="left"><div class="tname">Генерировать звук</div><div class="tdesc">Синхронизированный звук, если доступен в режиме.</div></div><input id="happywan_audio" type="checkbox" checked></div>
       </div>
     </div>
 
@@ -1867,6 +1916,17 @@
         setSelectOptions(dur, opts, dur.value || '5');
       }
     }
+    function getHappyWanFlow(){ return qs('input[name="happywan_flow"]:checked')?.value || "text"; }
+    function updateHappyWanUI(){
+      const flow = getHappyWanFlow();
+      const duration = qs('#happywan_duration');
+      const aspect = qs('#happywan_aspect');
+      if (duration) duration.disabled = flow === 'edit';
+      if (aspect) {
+        if (flow === 'edit' || flow === 'extend') aspect.value = 'adaptive';
+        aspect.disabled = flow === 'edit' || flow === 'extend';
+      }
+    }
 
     // Seedance promo clocks. Backend remains authoritative for actual charging.
     // UI syncs against the server HTTP Date header; device time is only a fallback if the sync request fails.
@@ -2228,6 +2288,7 @@
       const omniFlashBlock = qs('#omniFlashBlock');
       const soraBlock = qs('#soraBlock');
       const wan3Block = qs('#wan3Block');
+      const happywanBlock = qs('#happywanBlock');
 
       if (klingBlock) klingBlock.style.display = (provider === 'kling') ? 'block' : 'none';
       if (veoBlock) veoBlock.style.display   = (provider === 'veo')   ? 'block' : 'none';
@@ -2236,6 +2297,7 @@
       if (omniFlashBlock) omniFlashBlock.style.display = (provider === 'google') ? 'block' : 'none';
       if (soraBlock) soraBlock.style.display = (provider === 'sora') ? 'block' : 'none';
       if (wan3Block) wan3Block.style.display = (provider === 'wan3') ? 'block' : 'none';
+      if (happywanBlock) happywanBlock.style.display = (provider === 'happywan') ? 'block' : 'none';
 
       if (provider === 'kling'){
         updateKlingUI();
@@ -2249,6 +2311,8 @@
         updateOmniUI();
       } else if (provider === 'wan3') {
         updateWan3UI();
+      } else if (provider === 'happywan') {
+        updateHappyWanUI();
       }
       updateCostUI();
     }
@@ -2283,6 +2347,8 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
     qsa('input[name="grok_flow"]').forEach(el => el.addEventListener('change', () => { updateGrokUI(); updateCostUI(); }));
     qsa('input[name="omni_flow"]').forEach(el => el.addEventListener('change', () => { updateOmniUI(); updateCostUI(); }));
     qsa('input[name="wan3_flow"]').forEach(el => el.addEventListener('change', () => { updateWan3UI(); updateCostUI(); }));
+    qsa('input[name="happywan_flow"]').forEach(el => el.addEventListener('change', () => { updateHappyWanUI(); updateCostUI(); persistRememberedSettings(); }));
+    ['#happywan_duration','#happywan_resolution','#happywan_aspect','#happywan_audio'].forEach(sel => { const el=qs(sel); if(el) el.addEventListener('change', () => { updateCostUI(); persistRememberedSettings(); }); });
     ['#wan3_duration','#wan3_resolution','#wan3_aspect','#wan3_audio'].forEach(sel => { const el=qs(sel); if(el) el.addEventListener('change', () => { updateCostUI(); persistRememberedSettings(); }); });
     ['#veo_duration', '#veo_resolution', '#veo_aspect', '#omni_duration', '#omni_resolution', '#omni_aspect'].forEach(sel => {
       const el = qs(sel);
@@ -2395,6 +2461,7 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
       if (provider === 'google') return 'google::gemini-omni-video';
       if (provider === 'sora') return 'sora::sora-2';
       if (provider === 'wan3') return 'wan3::wan3.0-video';
+      if (provider === 'happywan') return 'happywan::happywan/video';
       return provider;
     }
 
@@ -2468,6 +2535,15 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
         payload.resolution = (qs('#wan3_resolution')?.value || '720p');
         payload.aspect_ratio = (qs('#wan3_aspect')?.value || 'adaptive');
         payload.enable_audio = !!qs('#wan3_audio')?.checked;
+      } else if (provider === 'happywan') {
+        payload.flow = getHappyWanFlow();
+        payload.duration = payload.flow === 'edit' ? -1 : parseInt((qs('#happywan_duration')?.value || '5'), 10);
+        payload.resolution = (qs('#happywan_resolution')?.value || '720P');
+        payload.aspect_ratio = (payload.flow === 'edit' || payload.flow === 'extend') ? 'adaptive' : (qs('#happywan_aspect')?.value || 'adaptive');
+        payload.enable_audio = !!qs('#happywan_audio')?.checked;
+        payload.tier = 'standard';
+        payload.model = 'happywan/video';
+        payload.type = 'happywan_settings';
       } else if (provider === 'sora') {
         payload.duration = parseInt((qs('#sora_duration')?.value || '4'), 10);
         payload.aspect_ratio = (qs('#sora_aspect')?.value || '16:9');
@@ -2580,6 +2656,13 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
         if (payload.aspect_ratio) setSelectValue('wan3_aspect', payload.aspect_ratio);
         const wa = qs('#wan3_audio'); if (wa) wa.checked = payload.enable_audio !== false;
         updateWan3UI();
+      } else if (provider === 'happywan') {
+        if (payload.flow) setRadioValue('happywan_flow', payload.flow);
+        if (payload.duration && Number(payload.duration) !== -1) setSelectValue('happywan_duration', payload.duration);
+        if (payload.resolution) setSelectValue('happywan_resolution', payload.resolution);
+        if (payload.aspect_ratio) setSelectValue('happywan_aspect', payload.aspect_ratio);
+        const ha = qs('#happywan_audio'); if (ha) ha.checked = payload.enable_audio !== false;
+        updateHappyWanUI();
       } else if (provider === 'sora') {
         if (payload.duration) setSelectValue('sora_duration', payload.duration);
         if (payload.aspect_ratio) setSelectValue('sora_aspect', payload.aspect_ratio);
@@ -2667,6 +2750,9 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
         const resolution = String(qs('#wan3_resolution')?.value || '720p').toLowerCase();
         const rate = resolution === '480p' ? 1 : (resolution === '1080p' ? 4 : 2);
         return { known:true, tokens:Math.ceil(seconds * rate), note:`Wan 3.0 ${resolution} · ${rate} ток/сек` };
+      }
+      if (provider === 'happywan'){
+        return { known:false, tokens:null, note:'тариф согласуется; генерации пока отключены' };
       }
 
       if (provider === 'sora'){
@@ -2920,6 +3006,19 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
             resolution: (qs('#wan3_resolution')?.value || '720p'),
             aspect_ratio: (qs('#wan3_aspect')?.value || 'adaptive'),
             enable_audio: !!qs('#wan3_audio')?.checked
+          };
+        } else if (provider === 'happywan'){
+          const flow = getHappyWanFlow();
+          payload = {
+            type: 'happywan_settings',
+            provider: 'happywan',
+            model: 'happywan/video',
+            flow,
+            duration: flow === 'edit' ? -1 : parseInt((qs('#happywan_duration')?.value || '5'), 10),
+            resolution: (qs('#happywan_resolution')?.value || '720P'),
+            aspect_ratio: (flow === 'edit' || flow === 'extend') ? 'adaptive' : (qs('#happywan_aspect')?.value || 'adaptive'),
+            enable_audio: !!qs('#happywan_audio')?.checked,
+            tier: 'standard'
           };
         } else if (provider === 'seedance'){
           const variant = getSeedanceVariant();
