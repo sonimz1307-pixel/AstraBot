@@ -6511,19 +6511,8 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
     if provider_kind == "seedance25" and duration == -1:
         aspect_ratio = "adaptive"
     if provider_kind == "happywan":
+        # HappyWan has its own 2–45s validation below; do not apply Seedance 2.5's 4–30s edit limits.
         aspect_ratio = normalize_happywan_aspect_ratio("adaptive" if happywan_mode in {"edit", "extend"} else aspect_ratio)
-        edit_refs = st.get("seedance_omni") or {}
-        edit_videos = [x for x in (edit_refs.get("video_file_ids") or []) if str(x or "").strip()]
-        edit_durations = list(edit_refs.get("video_durations_sec") or [])
-        try:
-            validate_seedance25_video_edit(
-                duration=duration, mode="omni_reference" if mode_now == "seedance_omni" else "text_to_video",
-                video_count=len(edit_videos),
-                input_video_duration_sec=edit_durations[0] if len(edit_durations) == 1 else 0,
-            )
-        except Seedance25KieError as exc:
-            await _seedance25_send_required(chat_id, str(exc), reply_markup=_seedance_refs_collect_kb())
-            return {"ok": True}
     max_images = _seedance_setting_int(
         settings,
         "max_images",
@@ -6535,7 +6524,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
     prompt_limit = _seedance_prompt_limit_from_settings(settings)
 
     prompt = str(prompt or "").strip()
-    if not prompt and not (provider_kind == "happywan" and happywan_mode in {"edit", "extend"}):
+    if not prompt and not (provider_kind == "happywan" and happywan_mode == "edit"):
         if provider_kind == "seedance25":
             await _seedance25_send_required(
                 chat_id,
@@ -6654,8 +6643,8 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                     await tg_send_message(chat_id, "❌ HappyWan: не удалось проверить длительность одного из audio references. Удали его и отправь заново.")
                     return {"ok": True}
                 total_audio_sec = float(sum(float(x or 0.0) for x in audio_durations_for_happywan[:len(audio_ids_for_happywan)]))
-            if happywan_mode in {"edit", "extend"} and (len(video_ids_for_wan) != 1 or image_ids or audio_ids):
-                await tg_send_message(chat_id, "❌ HappyWan Edit / Extend требует ровно одно исходное видео без дополнительных референсов.")
+            if happywan_mode in {"edit", "extend"} and len(video_ids_for_wan) != 1:
+                await tg_send_message(chat_id, "❌ HappyWan Edit / Extend требует ровно одно исходное видео. Дополнительные image/audio references разрешены в рамках лимитов KIE.")
                 return {"ok": True}
             if happywan_mode == "omni" and (len(image_ids) + len(video_ids_for_wan) + len(audio_ids) < 1):
                 await tg_send_message(chat_id, "❌ HappyWan Omni Reference требует хотя бы один референс.")
@@ -6744,6 +6733,10 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             # before a debit, including sessions with no stored quoted amount.
             if confirmed and confirmation.get("cost_tokens") != int(cost_tokens):
                 confirmed = False
+
+    if provider_kind == "happywan" and confirmed and confirmation.get("cost_tokens") != int(cost_tokens):
+        # A stale confirmation must never authorize a different retail amount.
+        confirmed = False
 
     # Seedance 2.5 always gets a final price screen BEFORE any token charge.
     # Bind both the draft and the quoted total to the confirmation button.
@@ -7189,7 +7182,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             se["task_type"] = task_type
             st["seedance_extend"] = se
 
-        if provider_kind not in {"wan3", "seedance25"}:
+        if provider_kind not in {"wan3", "seedance25", "happywan"}:
             # Preserve the legacy Seedance 2.0 ordering.  This patch is scoped
             # to Seedance 2.5 only.
             st.pop("seedance_t2v", None)
@@ -7305,6 +7298,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 try:
                     await asyncio.to_thread(charge_happywan_once, happywan_charge, meta=charge_meta)
                 except HappyWanInsufficientBalance as charge_exc:
+                    _busy_end(user_id)
                     await tg_send_message(
                         chat_id,
                         f"❌ Недостаточно токенов.\nНужно: {charge_exc.required}\nБаланс: {charge_exc.balance}",
@@ -7314,6 +7308,15 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 except HappyWanBillingUnconfirmed as charge_exc:
                     happywan_recovery_pending = True
                     logging.error("HappyWan atomic charge outcome unknown user=%s ref=%s: %s", user_id, charge_ref_id, charge_exc)
+                    try:
+                        await asyncio.to_thread(
+                            mark_happywan_refund_pending, charge_ref_id,
+                            job_id=job_id, queue_name=HAPPYWAN_QUEUE_NAME,
+                            tokens=int(cost_tokens), stage="telegram_charge_outcome_unknown",
+                            error=str(charge_exc),
+                        )
+                    except Exception as marker_exc:
+                        logging.error("HappyWan charge-pending marker failed ref=%s: %s", charge_ref_id, marker_exc)
                     await tg_send_message(
                         chat_id,
                         "⚠️ Списание HappyWan требует сверки. Не отправляй этот запрос повторно; сначала проверим статус операции. Токены повторно не спишутся.",
@@ -7324,6 +7327,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 happywan_enqueue_started = True
                 await enqueue_reliable_job(job, queue_name=HAPPYWAN_QUEUE_NAME, dedupe_ttl_sec=0)
                 happywan_enqueue_confirmed = True
+                await _seedance_clear_session_after_enqueue(chat_id, user_id, st)
                 try:
                     await tg_send_message(
                         chat_id,
@@ -7374,6 +7378,9 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                               "job_id": job_id, "error": str(e)[:300]},
                     )
                     await asyncio.to_thread(mark_happywan_refund_reconciled, charge_ref_id, stage="enqueue_not_confirmed")
+                    st.pop("seedance25_confirmation", None)
+                    st["ts"] = _now()
+                    _busy_end(user_id)
                     await tg_send_message(
                         chat_id,
                         "⚠️ HappyWan не попал в очередь. Списание отменено, токены возвращены. Можешь повторить запрос.",
@@ -7396,6 +7403,15 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                     )
                 return {"ok": True}
             if seedance_charged and happywan_enqueue_started and enqueue_proof is None:
+                try:
+                    await asyncio.to_thread(
+                        mark_happywan_refund_pending, charge_ref_id,
+                        job_id=job_id, queue_name=HAPPYWAN_QUEUE_NAME,
+                        tokens=int(cost_tokens), stage="telegram_enqueue_outcome_unknown",
+                        error=str(e),
+                    )
+                except Exception as marker_exc:
+                    logging.error("HappyWan enqueue-pending marker failed ref=%s: %s", charge_ref_id, marker_exc)
                 logging.error("HappyWan enqueue outcome unknown job=%s ref=%s; leaving debit open for reconciliation", job_id, charge_ref_id)
                 await tg_send_message(
                     chat_id,
@@ -10972,7 +10988,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 await tg_send_message(chat_id, "Настройки модели уже изменились или были сброшены. Открой модель заново.", reply_markup=_main_menu_for(user_id))
                 return {"ok": True}
             if action == "back":
-                if confirm_provider == "seedance25":
+                if confirm_provider in {"seedance25", "happywan"}:
                     # Returning to the draft is the explicit boundary that may
                     # create a fresh nonce/charge after a settled refund.
                     st.pop("seedance25_confirmation", None)
@@ -10988,7 +11004,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 prompt = _seedance_prompt_text_from_state(st)
                 confirmed = (
                     _seedance25_confirmation_matches_callback(st, data)
-                    if confirm_provider == "seedance25"
+                    if confirm_provider in {"seedance25", "happywan"}
                     else data == "seedance25_confirm:run"
                 )
                 return await _seedance_start_generation_from_prompt(chat_id, user_id, st, prompt, confirmed=confirmed)
