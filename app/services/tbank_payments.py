@@ -254,6 +254,8 @@ async def reconcile(order, *, confirmed_notice=False, refund_notice=False):
         if not refunds_enabled():
             raise RuntimeError("T-Bank refund reconciliation is disabled until the staging migration is applied.")
         proof = await bank_call("GetState", {"PaymentId": order["bank_payment_id"]})
+        if proof.get("Success") is not True or str(proof.get("ErrorCode")) != "0":
+            raise RuntimeError("T-Bank did not confirm a successful refund state.")
         if not matches_order(proof, order):
             raise RuntimeError("T-Bank refund proof does not match the order.")
         refund_status = proof.get("Status")
