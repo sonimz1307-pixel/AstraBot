@@ -7301,6 +7301,37 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                         user_id,
                         notify_exc,
                     )
+            elif provider_kind == "happywan":
+                try:
+                    await asyncio.to_thread(charge_happywan_once, happywan_charge, meta=charge_meta)
+                except HappyWanInsufficientBalance as charge_exc:
+                    await tg_send_message(
+                        chat_id,
+                        f"❌ Недостаточно токенов.\nНужно: {charge_exc.required}\nБаланс: {charge_exc.balance}",
+                        reply_markup=_topup_balance_inline_kb(),
+                    )
+                    return {"ok": True}
+                except HappyWanBillingUnconfirmed as charge_exc:
+                    happywan_recovery_pending = True
+                    logging.error("HappyWan atomic charge outcome unknown user=%s ref=%s: %s", user_id, charge_ref_id, charge_exc)
+                    await tg_send_message(
+                        chat_id,
+                        "⚠️ Списание HappyWan требует сверки. Не отправляй этот запрос повторно; сначала проверим статус операции. Токены повторно не спишутся.",
+                        reply_markup=_help_menu_for(user_id),
+                    )
+                    return {"ok": True}
+                seedance_charged = True
+                happywan_enqueue_started = True
+                await enqueue_reliable_job(job, queue_name=HAPPYWAN_QUEUE_NAME, dedupe_ttl_sec=0)
+                happywan_enqueue_confirmed = True
+                try:
+                    await tg_send_message(
+                        chat_id,
+                        "⏳ HappyWan принял задачу. Генерация может занять несколько минут; пришлю видео автоматически.",
+                        reply_markup=_help_menu_for(user_id),
+                    )
+                except Exception as notify_exc:
+                    logging.warning("HappyWan queued but progress message failed job=%s: %s", job_id, notify_exc)
             else:
                 # Preserve the legacy Seedance 2.0 message/enqueue order.
                 await tg_send_message(
