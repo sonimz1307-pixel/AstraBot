@@ -3287,6 +3287,9 @@ function getKling3NewElements() {
 
 function getVideoRunCost() {
   syncVideoSelection();
+  if (state.video.provider === 'happywan') {
+    return { known: false, label: '🔒 Тариф ожидает согласования', helper: 'HappyWan подключается к NABEX. Тарифы и списание проверяются; генерации пока отключены.' };
+  }
   const duration = Number(state.video.duration || 0);
   const quality = String(state.video.quality || 'pro').toLowerCase();
   const model = state.video.model;
@@ -3386,10 +3389,11 @@ function getVideoRunCost() {
 
 function isVideoRunLocked() {
   const status = String(state.video.lastStatus || '').toLowerCase();
-  return !!state.video.isGenerating || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
+  return !!state.video.isGenerating || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
 }
 
 function videoRunButtonLabel() {
+  if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) return '🔒 Тариф ожидает согласования';
   if (isVideoRunLocked()) return '⏳ Генерация...';
   const cost = getVideoRunCost();
   if (cost.known) return cost.label;
