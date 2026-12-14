@@ -80,6 +80,7 @@ SELECT coalesce(string_agg(expected.view_name, ', ' ORDER BY expected.view_name)
       ('daily_revenue'),
       ('daily_paid_generations'),
       ('daily_provider_evidence'),
+      ('daily_provider_usage'),
       ('daily_provider_usage_cost_estimate'),
       ('daily_tbank_receipts')
   ) expected(view_name)
@@ -122,6 +123,7 @@ SELECT
               ('daily_revenue'),
               ('daily_paid_generations'),
               ('daily_provider_evidence'),
+              ('daily_provider_usage'),
               ('daily_provider_usage_cost_estimate'),
               ('daily_tbank_receipts')
           ) expected(view_name)
@@ -203,7 +205,7 @@ SELECT
                'daily_payment_reconciliation', 'daily_cash_refunds',
                'daily_token_refunds', 'daily_provider_estimates', 'daily_revenue',
                'daily_paid_generations', 'daily_provider_evidence',
-               'daily_provider_usage_cost_estimate', 'daily_tbank_receipts'
+               'daily_provider_usage', 'daily_provider_usage_cost_estimate', 'daily_tbank_receipts'
            )
            AND has_table_privilege('nabex_analytics_mcp', c.oid, 'SELECT')
     )
