@@ -214,12 +214,13 @@ REVOKE ALL ON FUNCTION public.nabex_wan3_charge_once(bigint,integer,text,uuid,js
 REVOKE EXECUTE ON FUNCTION public.nabex_wan3_charge_once(bigint,integer,text,uuid,jsonb,uuid) FROM anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.nabex_wan3_charge_once(bigint,integer,text,uuid,jsonb,uuid) TO service_role;
 
+SAVEPOINT happywan_billing_test;
+
 DO $test$
 DECLARE
     v_user_id bigint;
     v_balance_before bigint;
     v_balance_after bigint;
-    v_updated_at_before timestamptz;
     v_ref uuid := gen_random_uuid();
     v_fingerprint text := repeat('a', 64);
     v_meta jsonb := jsonb_build_object(
@@ -236,8 +237,8 @@ DECLARE
     v_refund_rows integer;
 BEGIN
     BEGIN
-        SELECT telegram_user_id, balance_tokens, updated_at
-          INTO v_user_id, v_balance_before, v_updated_at_before
+        SELECT telegram_user_id, balance_tokens
+          INTO v_user_id, v_balance_before
           FROM public.bot_user_balance
          WHERE balance_tokens >= 1
          ORDER BY balance_tokens DESC
@@ -245,7 +246,7 @@ BEGIN
          FOR UPDATE SKIP LOCKED;
 
         IF NOT FOUND THEN
-            RAISE EXCEPTION 'No unlocked staging balance row available for reversible billing test';
+            RAISE EXCEPTION 'No unlocked staging balance row available for rollback-only billing test';
         END IF;
 
         v_charge_first := public.nabex_wan3_charge_once(
@@ -326,20 +327,15 @@ BEGIN
             RAISE EXCEPTION 'HappyWan ledger idempotency test produced duplicate rows';
         END IF;
 
-        -- Restore the exact original balance and timestamp and remove both
-        -- synthetic ledger entries before the outer COMMIT.
-        DELETE FROM public.bot_balance_ledger
-         WHERE telegram_user_id = v_user_id
-           AND reason IN ('happywan_video', 'happywan_video_refund')
-           AND ref_id = v_ref;
-        UPDATE public.bot_user_balance
-           SET balance_tokens = v_balance_before, updated_at = v_updated_at_before
-         WHERE telegram_user_id = v_user_id;
+        -- Synthetic balance and ledger writes are rolled back to the savepoint
+        -- immediately after this DO block succeeds.
     EXCEPTION WHEN OTHERS THEN
-        RAISE EXCEPTION 'HappyWan reversible billing test failed: %', SQLERRM;
+        RAISE EXCEPTION 'HappyWan rollback-only billing test failed: %', SQLERRM;
     END;
 END
 $test$;
+
+ROLLBACK TO SAVEPOINT happywan_billing_test;
 
 DO $verify$
 DECLARE
