@@ -1194,6 +1194,8 @@ def _is_nav_or_menu_text(t: str) -> bool:
         "озвучить текст", "для pro", "промпты",
         "баланс", "профиль", "тарифы", "оплата", "пополнить",
         "статистика", "рассылка",
+        "🤝 партнёрка", "партнёрка", "партнёрская программа", "моя реферальная ссылка",
+        "/partner", "/referral",
         # submenus you use in keyboards
         "фото/афиши", "нейро фотосессии", "картинка+картинка", "2 фото", "nano banana", "nano banana 2",
         "nano banana pro", "nano banana pro new", "nano banana pro - new",
