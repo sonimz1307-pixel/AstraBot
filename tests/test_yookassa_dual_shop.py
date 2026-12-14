@@ -652,4 +652,60 @@ class NativeTelegramTests(unittest.IsolatedAsyncioTestCase):
         self.create.assert_not_awaited()
 
 
+class RefundReconciliationTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.env = patch.dict(os.environ, {
+            "YOOKASSA_SHOP_ID": "10001",
+            "YOOKASSA_SECRET_KEY": "live_fake_old",
+        }, clear=True)
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    async def test_succeeded_refund_reverses_partner_commission_after_ledger_upsert(self):
+        refund = {
+            "id": "refund-101",
+            "payment_id": "payment-101",
+            "status": "succeeded",
+            "amount": {"value": "25.00", "currency": "RUB"},
+            "_originating_payment_amount": "100.00",
+        }
+        with patch.object(recovery, "fetch_yookassa_refund", new=AsyncMock(return_value=refund)), patch.object(
+            recovery, "record_yookassa_refund", return_value={"refund_id": "refund-101", "status": "succeeded", "inserted": True}
+        ) as record, patch.object(
+            recovery, "apply_payment_refund", return_value={"ok": True, "reversed_now_rub": 2.5}
+        ) as reverse:
+            result = await recovery.reconcile_yookassa_refund("refund-101", expected_account="legacy")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["status"], "succeeded")
+        self.assertEqual(result["partner_commission_reversal"]["reversed_now_rub"], 2.5)
+        record.assert_called_once()
+        reverse.assert_called_once_with(
+            payment_provider="yookassa",
+            provider_account="10001",
+            refund_id="refund-101",
+            source_payment_id="payment-101",
+            refund_amount_rub="25.00",
+            payment_amount_rub="100.00",
+            currency="RUB",
+            status="succeeded",
+            meta={"shop_account": "legacy", "shop_id": "10001"},
+        )
+
+    async def test_pending_refund_is_recorded_but_does_not_reverse_commission(self):
+        refund = {
+            "id": "refund-102",
+            "payment_id": "payment-102",
+            "status": "pending",
+            "amount": {"value": "10.00", "currency": "RUB"},
+            "_originating_payment_amount": "100.00",
+        }
+        with patch.object(recovery, "fetch_yookassa_refund", new=AsyncMock(return_value=refund)), patch.object(
+            recovery, "record_yookassa_refund", return_value={"refund_id": "refund-102", "status": "pending", "inserted": True}
+        ), patch.object(recovery, "apply_payment_refund") as reverse:
+            result = await recovery.reconcile_yookassa_refund("refund-102", expected_account="legacy")
+        self.assertIsNone(result["partner_commission_reversal"])
+        reverse.assert_not_called()
+
+
 if __name__ == '__main__': unittest.main()
