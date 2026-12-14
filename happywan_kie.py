@@ -393,7 +393,10 @@ async def run_happywan_video(
     resume_task_id: str = "",
     initial_submission: bool = False,
 ) -> str:
-    if not HAPPYWAN_GENERATION_ENABLED:
+    # Turning off generation must stop new provider submissions, but an already
+    # accepted KIE task still needs polling so we do not refund a live provider job.
+    task_id = str(resume_task_id or "").strip()
+    if not HAPPYWAN_GENERATION_ENABLED and not task_id:
         raise HappyWanKieError("HappyWan generation is disabled pending safety verification")
     if tier != "standard":
         raise HappyWanKieError("HappyWan Prime is disabled until its separate input/output rates are verified")
@@ -402,7 +405,6 @@ async def run_happywan_video(
     if not str(job_id or "").strip() or not str(charge_ref_id or "").strip():
         raise HappyWanKieError("HappyWan job ID and charge reference are required")
 
-    task_id = str(resume_task_id or "").strip()
     import httpx
     timeout = httpx.Timeout(max(60.0, HAPPYWAN_TIMEOUT_SECONDS + 120.0), connect=60.0)
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
