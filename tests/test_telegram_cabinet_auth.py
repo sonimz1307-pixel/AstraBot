@@ -256,7 +256,10 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(account['balance'], 15)
         self.assertTrue(history['ok'])
         self.assertEqual(history['items'], [{'delta': 5}])
-        self.scope['ensure_user_row'].assert_called_once_with(42)
+        self.assertEqual(
+            [call.args for call in self.scope['ensure_user_row'].call_args_list],
+            [(42,), (42,)],
+        )
         self.scope['get_balance_history'].assert_called_once_with(42, limit=50)
 
     async def test_partner_referral_command_shows_personal_site_and_bot_links(self):
