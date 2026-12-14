@@ -2,6 +2,14 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 import uuid
+import sys
+import types
+
+_billing_db_stub = types.ModuleType("billing_db")
+_billing_db_stub.ledger_ref_exists = lambda **kwargs: False
+_billing_db_stub.resolve_billing_user_id = lambda user_id: user_id
+_billing_db_stub.supabase = None
+sys.modules["billing_db"] = _billing_db_stub
 
 import happywan_billing as billing
 
@@ -30,8 +38,14 @@ class Query:
                     if row.get("id") == self.filters.get("id"):
                         row.update(self.update_data)
             return SimpleNamespace(data=[])
-        key = (self.filters.get("telegram_user_id"), self.filters.get("reason"), self.filters.get("ref_id"))
-        rows = self.db.ledger.get(key, [])
+        if self.filters.get("telegram_user_id") is not None:
+            key = (self.filters.get("telegram_user_id"), self.filters.get("reason"), self.filters.get("ref_id"))
+            rows = list(self.db.ledger.get(key, []))
+        else:
+            rows = [row for group in self.db.ledger.values() for row in group]
+            rows = [row for row in rows
+                    if row.get("reason") == self.filters.get("reason")
+                    and row.get("ref_id") == self.filters.get("ref_id")]
         if "meta" in self.filters:
             rows = [r for r in rows if all((r.get("meta") or {}).get(k) == v for k, v in self.filters["meta"].items())]
         return SimpleNamespace(data=rows[:2])
@@ -60,7 +74,11 @@ class FakeDB:
                 old = self.ledger.get(key, [])
                 if old:
                     row = old[0]
-                    if row["delta_tokens"] != -args["p_amount"] or row["meta"] != args["p_meta"]:
+                    old_meta = row["meta"]
+                    new_meta = args["p_meta"]
+                    if (row["delta_tokens"] != -args["p_amount"]
+                        or any(old_meta.get(k) != new_meta.get(k) for k in
+                               ("request_fingerprint", "resolution", "provider", "model", "origin"))):
                         raise RuntimeError("WAN3_IDEMPOTENCY_CONFLICT")
                     result = {"ok": True, "charged": False, "already_charged": True,
                               "ledger_id": row["id"], "balance_tokens": self.balance[user]}
