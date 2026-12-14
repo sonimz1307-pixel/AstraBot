@@ -46,6 +46,12 @@ class TimewebStagingSetupTests(unittest.TestCase):
         ):
             self.assertIn(f"('{view}')", self.script)
 
+    def test_preflight_checks_view_owner_select_on_all_required_dependencies(self):
+        self.assertIn("pg_catalog.pg_depend", self.script)
+        self.assertIn("pg_catalog.pg_rewrite", self.script)
+        self.assertIn("'nabex_analytics_view_owner', source_class.oid, 'SELECT'", self.script)
+        self.assertIn("view-owner source access", self.script)
+
     def test_budget_database_is_private_and_table_is_not_granted(self):
         self.assertIn("PUBLIC CONNECT", self.script)
         self.assertIn("ALLOW_CONNECTIONS true", self.script)
