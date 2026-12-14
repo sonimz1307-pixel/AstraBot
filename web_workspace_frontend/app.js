@@ -10421,7 +10421,13 @@ async function runVideo() {
   if (!requireAuth()) return;
   syncVideoSelection();
   if (state.video.isGenerating) return;
-  if (!(state.video.model === 'kling-3.0-new' && state.video.mode === 'multi_shot') && !state.video.prompt.trim()) {
+  if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) {
+    toast('info', 'HappyWan почти готов', 'Осталось согласовать тариф и завершить проверку биллинга. Генерации пока отключены.');
+    return;
+  }
+  if (!(state.video.model === 'kling-3.0-new' && state.video.mode === 'multi_shot') &&
+      !state.video.prompt.trim() &&
+      !(state.video.provider === 'happywan' && ['video_edit', 'video_extend'].includes(state.video.mode))) {
     toast('error', 'Нужен prompt', 'Введи prompt для генерации видео.');
     return;
   }
@@ -10430,10 +10436,38 @@ async function runVideo() {
   form.append('model', state.video.model);
   form.append('mode', state.video.mode);
   form.append('prompt', state.video.prompt.trim());
-  form.append('duration', String(state.video.duration || ''));
+  form.append('duration', String(state.video.provider === 'happywan' && state.video.mode === 'video_edit' ? -1 : (state.video.duration || '')));
   form.append('resolution', String(state.video.resolution || ''));
   form.append('aspect_ratio', String(state.video.aspectRatio || ''));
   form.append('enable_audio', state.video.enableAudio ? '1' : '0');
+  if (state.video.provider === 'happywan') {
+    state.video.clientRequestId = state.video.clientRequestId || (window.crypto?.randomUUID ? window.crypto.randomUUID() : ('happywan-' + Date.now() + '-' + Math.random().toString(16).slice(2)));
+    form.append('client_request_id', state.video.clientRequestId);
+    if (state.video.mode === 'video_edit' || state.video.mode === 'video_extend') {
+      if (!sourceVideo?.file) {
+        toast('error', 'Нужно исходное видео', 'Для HappyWan Edit / Extend загрузи один исходный ролик.');
+        return;
+      }
+      form.append('source_video', sourceVideo.file, sourceVideo.name || sourceVideo.file.name || 'source.mp4');
+    }
+    if (state.video.mode === 'image_to_video' && !startFrame?.file) {
+      toast('error', 'Нужен первый кадр', 'Для HappyWan Image → Video загрузи первый кадр.');
+      return;
+    }
+    if (state.video.mode === 'omni_reference') {
+      const imageCount = Array.isArray(refs) ? refs.filter((item) => item?.file).length : 0;
+      const videoCount = Array.isArray(videoRefs) ? videoRefs.filter((item) => item?.file).length : 0;
+      const audioCount = Array.isArray(audioRefs) ? audioRefs.filter((item) => item?.file).length : 0;
+      if (!imageCount && !videoCount && !audioCount) {
+        toast('error', 'Нужны референсы', 'Для HappyWan Omni Reference добавь хотя бы один image, video или audio reference.');
+        return;
+      }
+      if (imageCount > 50 || videoCount > 10 || audioCount > 10) {
+        toast('error', 'Слишком много референсов', 'HappyWan: максимум 50 изображений, 10 видео и 10 аудиофайлов.');
+        return;
+      }
+    }
+  }
   form.append('quality', String(state.video.quality || ''));
   if (state.video.provider === 'grok') form.append('provider_mode', String(state.video.providerMode || 'normal'));
 
@@ -10589,8 +10623,10 @@ async function runVideo() {
     }
   }
   if (videoModeUsesField('referenceImages') && Array.isArray(refs)) refs.forEach((item) => item?.file && form.append('reference_images', item.file, item.name || item.file.name || 'ref.jpg'));
-  if (state.video.provider === 'seedance_kie' && Array.isArray(audioRefs) && ['image_to_video', 'omni_reference'].includes(state.video.mode)) audioRefs.forEach((item) => item?.file && form.append('reference_audios', item.file, item.name || item.file.name || 'ref_audio'));
-  if (state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference' && Array.isArray(videoRefs)) videoRefs.forEach((item) => item?.file && form.append('reference_videos', item.file, item.name || item.file.name || 'ref_video'));
+  if ((state.video.provider === 'seedance_kie' && ['image_to_video', 'omni_reference'].includes(state.video.mode)) || (state.video.provider === 'happywan' && state.video.mode === 'omni_reference')) {
+    if (Array.isArray(audioRefs)) audioRefs.forEach((item) => item?.file && form.append('reference_audios', item.file, item.name || item.file.name || 'ref_audio'));
+  }
+  if (((state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference') || (state.video.provider === 'happywan' && state.video.mode === 'omni_reference')) && Array.isArray(videoRefs)) videoRefs.forEach((item) => item?.file && form.append('reference_videos', item.file, item.name || item.file.name || 'ref_video'));
 
   state.video.isGenerating = true;
   state.video.outputUrl = '';
