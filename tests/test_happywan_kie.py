@@ -167,8 +167,46 @@ class HappyWanContractTests(unittest.TestCase):
         self.assertFalse(happywan_kie.HAPPYWAN_GENERATION_ENABLED)
         with self.assertRaises(happywan_kie.HappyWanKieError):
             asyncio.run(happywan_kie.run_happywan_video(
-                user_id=42, job_id="job-1", charge_ref_id="charge-1", prompt="test"
+                user_id=42, job_id="job-1", charge_ref_id="charge-1",
+                prompt="test", initial_submission=True,
             ))
+
+    def test_disabled_generation_still_polls_an_already_submitted_task(self):
+        class _Client:
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *_args):
+                return False
+
+        async def scenario():
+            with (
+                patch.object(happywan_kie, "HAPPYWAN_GENERATION_ENABLED", False),
+                patch.object(happywan_kie, "KIE_API_TOKEN", "test-token"),
+                patch("httpx.AsyncClient", return_value=_Client()),
+                patch.object(
+                    happywan_kie, "poll_happywan",
+                    new=__import__("unittest").mock.AsyncMock(
+                        return_value={"result_urls": ["https://cdn.example.test/already-submitted.mp4"]}
+                    ),
+                ) as poll,
+                patch.object(
+                    happywan_kie, "submit_happywan",
+                    new=__import__("unittest").mock.AsyncMock(),
+                ) as submit,
+            ):
+                result = await happywan_kie.run_happywan_video(
+                    user_id=42,
+                    job_id="job-already-submitted",
+                    charge_ref_id="charge-already-submitted",
+                    prompt="test",
+                    resume_task_id="kie-task-already-submitted",
+                    initial_submission=False,
+                )
+                self.assertEqual(result, "https://cdn.example.test/already-submitted.mp4")
+                poll.assert_awaited_once()
+                submit.assert_not_awaited()
+
+        asyncio.run(scenario())
 
     def test_invalid_inputs_rejected(self):
         cases = [
