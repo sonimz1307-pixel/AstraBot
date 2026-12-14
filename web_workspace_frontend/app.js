@@ -7971,7 +7971,7 @@ function renderPartnerWorkspace() {
         <div class="profile-card" style="margin-top:16px;">
           <h3>Вывести средства</h3>
           <p class="muted">Минимальная сумма вывода — ${escapeHtml(formatRub(stats.min_payout_rub || 1000))}. После отправки заявка уходит админу, срок выплаты — до 3 рабочих дней.</p>
-          ${refundDebt > 0 ? `<p class="muted" role="status">Вывод временно недоступен: задолженность по возвратам ${escapeHtml(formatRub(refundDebt))}. Она будет погашаться из будущих партнёрских начислений.</p>` : ''}
+          ${refundDebt > 0 ? `<p class="muted" role="status"><span>Вывод временно недоступен: задолженность по возвратам</span> ${escapeHtml(formatRub(refundDebt))}. <span>Она будет погашаться из будущих партнёрских начислений.</span></p>` : ''}
           <div class="upload-grid two">
             <div class="input-group"><label class="label">Сумма вывода, ₽</label><input id="partnerPayoutAmount" type="number" min="1000" step="100" placeholder="1000" ${canPayout ? '' : 'disabled'}></div>
             <div class="input-group"><label class="label">Номер карты</label><input id="partnerPayoutCard" inputmode="numeric" placeholder="2200 0000 0000 0000" ${canPayout ? '' : 'disabled'}></div>
@@ -7985,7 +7985,7 @@ function renderPartnerWorkspace() {
           <h3>Последние начисления</h3>
           <div class="tableish" style="margin-top:12px;">
             ${commissions.length ? commissions.map((item) => `
-              <div class="table-row"><span>${escapeHtml(item.referral_label || 'Реферал')}</span><span>${escapeHtml(formatRub(item.net_commission_amount_rub ?? item.commission_amount_rub))}</span><span class="badge ${Number(item.reversed_commission_amount_rub || 0) > 0 ? 'warn' : 'ok'}">${Number(item.reversed_commission_amount_rub || 0) > 0 ? `сторно ${escapeHtml(formatRub(item.reversed_commission_amount_rub))}` : `${escapeHtml(String(item.commission_percent || 0))}%`}</span></div>
+              <div class="table-row"><span>${escapeHtml(item.referral_label || 'Реферал')}</span><span>${escapeHtml(formatRub(item.net_commission_amount_rub ?? item.commission_amount_rub))}</span><span class="badge ${Number(item.reversed_commission_amount_rub || 0) > 0 ? 'warn' : 'ok'}">${Number(item.reversed_commission_amount_rub || 0) > 0 ? `−${escapeHtml(formatRub(item.reversed_commission_amount_rub))}` : `${escapeHtml(String(item.commission_percent || 0))}%`}</span></div>
             `).join('') : `<div class="help-text">Начислений пока нет.</div>`}
           </div>
         </div>
