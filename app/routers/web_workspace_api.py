@@ -6813,17 +6813,19 @@ async def workspace_video_run(
     reference_audio_names: List[str] = []
     reference_audio_types: List[str] = []
     reference_audio_total_duration_sec = 0.0
+    reference_audio_durations_sec: List[float] = []
     for idx, af in enumerate(ref_audio_files, start=1):
         raw = await af.read()
         if not raw:
             continue
         normalized_audio, normalized_ext, _duration_sec = _prepare_seedance_audio_file(
-            af, raw, max_duration_sec=(15.0 if provider == "wan3" else (30.0 if provider == "seedance25" else SEEDANCE_AUDIO_MAX_DURATION_SEC)),
-            min_duration_sec=(1.0 if provider == "wan3" else (2.0 if provider == "seedance25" else 0.0)), strict_mp3_wav=(provider in {"seedance25", "wan3"}),
-            max_upload_bytes=(15 * 1024 * 1024 if provider in {"seedance25", "wan3"} else None),
+            af, raw, max_duration_sec=(45.0 if provider == "happywan" else (15.0 if provider == "wan3" else (30.0 if provider == "seedance25" else SEEDANCE_AUDIO_MAX_DURATION_SEC))),
+            min_duration_sec=(2.0 if provider == "happywan" else (1.0 if provider == "wan3" else (2.0 if provider == "seedance25" else 0.0))), strict_mp3_wav=(provider in {"seedance25", "wan3", "happywan"}),
+            max_upload_bytes=(15 * 1024 * 1024 if provider in {"seedance25", "wan3", "happywan"} else None),
         )
         reference_audios.append(normalized_audio)
         reference_audio_total_duration_sec += float(_duration_sec or 0.0)
+        reference_audio_durations_sec.append(float(_duration_sec or 0.0))
         base_name = Path(str(getattr(af, "filename", None) or f"seedance_ref_audio_{idx}")).stem or f"seedance_ref_audio_{idx}"
         reference_audio_names.append(f"{base_name}.{normalized_ext}")
         reference_audio_types.append("audio/mpeg" if normalized_ext == "mp3" else "audio/wav")
@@ -6832,14 +6834,15 @@ async def workspace_video_run(
     reference_video_names: List[str] = []
     reference_video_types: List[str] = []
     reference_video_total_duration_sec = 0.0
+    reference_video_durations_sec: List[float] = []
     for idx, vf in enumerate(ref_video_files, start=1):
         raw = await vf.read()
         if not raw:
             continue
         normalized_video, normalized_ext, duration_sec = _prepare_seedance_video_file(
-            vf, raw, max_duration_sec=(15.0 if provider == "wan3" else (30.0 if provider == "seedance25" else SEEDANCE_VIDEO_TOTAL_MAX_DURATION_SEC)),
-            min_duration_sec=(1.0 if provider == "wan3" else (2.0 if provider == "seedance25" else 0.0)), mp4_only=(provider == "seedance25"),
-            max_upload_bytes=(100 * 1024 * 1024 if provider == "wan3" else (200 * 1024 * 1024 if provider == "seedance25" else None)),
+            vf, raw, max_duration_sec=(45.0 if provider == "happywan" else (15.0 if provider == "wan3" else (30.0 if provider == "seedance25" else SEEDANCE_VIDEO_TOTAL_MAX_DURATION_SEC))),
+            min_duration_sec=(2.0 if provider == "happywan" else (1.0 if provider == "wan3" else (2.0 if provider == "seedance25" else 0.0))), mp4_only=(provider == "seedance25"),
+            max_upload_bytes=(100 * 1024 * 1024 if provider in {"wan3", "happywan"} else (200 * 1024 * 1024 if provider == "seedance25" else None)),
             strict_seedance25_media=(provider == "seedance25"),
         )
         reference_videos.append(normalized_video)
@@ -6847,6 +6850,7 @@ async def workspace_video_run(
         reference_video_names.append(f"{base_name}.{normalized_ext}")
         reference_video_types.append("video/mp4" if normalized_ext == "mp4" else "video/quicktime")
         reference_video_total_duration_sec += float(duration_sec or 0.0)
+        reference_video_durations_sec.append(float(duration_sec or 0.0))
 
     source_upload_row: Optional[Dict[str, Any]] = None
     google_requested_mode = normalize_gemini_omni_mode(mode) if provider == "google" else ""
