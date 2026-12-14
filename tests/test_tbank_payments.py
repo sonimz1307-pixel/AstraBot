@@ -18,6 +18,8 @@ with patch.dict(sys.modules, billing_db=Mock(), yookassa_store=Mock(),
                 **{"app.services.partner_program": Mock()}):
     spec.loader.exec_module(bank)
 
+DELIVER_PARTNER = bank.deliver_partner
+
 OID = "bb1cf703-dc09-46c0-ae80-9e254e27f1fd"
 ORDER = {"id": OID, "user_id": 42, "amount_kopecks": 10000, "tokens": 10, "bank_payment_id": "31015",
          "plan_code": None, "duration_days": None, "terminal_key": "live-unit", "state": "pending", "next_check_at": "due"}
@@ -186,7 +188,7 @@ class Payments(unittest.IsolatedAsyncioTestCase):
 
     def test_partner_delivery_uses_stable_tbank_payment_identity(self):
         bank.apply_topup_event.reset_mock()
-        bank.deliver_partner(ORDER)
+        DELIVER_PARTNER(ORDER)
         bank.apply_topup_event.assert_called_once_with(
             referred_user_id=42,
             source_payment_id="tb-" + OID,
