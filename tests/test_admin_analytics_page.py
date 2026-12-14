@@ -120,6 +120,11 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertIn("conflicting_amount_keys", html)
         self.assertIn("Нет полного итога", html)
         self.assertIn("До возвратов, комиссий и себестоимости; не прибыль", html)
+        self.assertIn('id="kie-cost-rub"', html)
+        self.assertIn('id="kie-model-costs"', html)
+        self.assertIn("calculateKieCosts", html)
+        self.assertIn("KIE_PURCHASE_RUB=115880", html)
+        self.assertIn("KIE_PURCHASE_CREDITS=275000", html)
         helper = html.split("function sumRecordedGrossReceipts", 1)[1].split("function pick", 1)[0]
         self.assertNotIn("estimated_", helper)
 

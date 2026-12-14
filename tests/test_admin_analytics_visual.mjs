@@ -18,7 +18,11 @@ const fixtures = {
   payment_reconciliation: [{ day_msk: "2026-12-01", unique_payment_keys: 3, priced_payment_keys: 3, duplicate_rows: 1, conflicting_amount_keys: 0, unresolved_amount_keys: 0, deduplicated_recorded_rub: 12500 }],
   token_refunds: [{ day_msk: "2026-12-01", refund_entries: 2, refunded_tokens: 40 }],
   provider_evidence: [{ day_msk: "2026-12-01", provider: "kie", model: "Seedance 2.5", status: "success", task_count: 7 }],
-  provider_usage: [{ day_msk: "2026-12-01", provider: "kie", model: "veo3_lite", resolution: "1080p", usage_unit: "kie_credit", task_count: 7, total_usage: 245, distinct_customers: 6 }],
+  provider_usage: [
+    { day_msk: "2026-12-01", provider: "kie", model: "veo3_lite", resolution: "1080p", usage_unit: "kie_credit", task_count: 7, total_usage: 245, distinct_customers: 6 },
+    { day_msk: "2026-12-02", provider: "kie", model: "veo3_lite", resolution: "720p", usage_unit: "kie_credit", task_count: 3, total_usage: 90, distinct_customers: 3 },
+    { day_msk: "2026-12-02", provider: "kie", model: "bytedance/seedance-2-5", resolution: "1080p", usage_unit: "kie_credit", task_count: 2, total_usage: 150, distinct_customers: 2 },
+  ],
 };
 
 try {
@@ -68,9 +72,22 @@ try {
   if (!(await desktop.locator("#costs").textContent()).includes("$")) {
     throw new Error("Provider estimate is not formatted as USD");
   }
-  if (!(await desktop.locator("#provider-credits").textContent()).includes("245")) {
+  if (!(await desktop.locator("#provider-credits").textContent()).includes("485")) {
     throw new Error("Provider-reported KIE credits did not render separately from money");
   }
+  if ((await desktop.locator("#kie-cost-rub").textContent()).replace(/[^0-9,₽]/g, "") !== "204,37₽") {
+    throw new Error("KIE purchase-price cost did not render from saved usage");
+  }
+  const kieModelCosts = await desktop.locator("#kie-model-costs").innerText();
+  if (!kieModelCosts.includes("veo3_lite") || !kieModelCosts.includes("bytedance/seedance-2-5")) {
+    throw new Error("KIE cost table did not aggregate usage by model");
+  }
+  fixtures.provider_usage[0].total_usage = null;
+  await desktop.locator("#refresh").click();
+  await desktop.waitForFunction(() => document.querySelector("#kie-cost-rub")?.textContent === "Нет полного расчёта");
+  fixtures.provider_usage[0].total_usage = 245;
+  await desktop.locator("#refresh").click();
+  await desktop.waitForFunction(() => (document.querySelector("#kie-cost-rub")?.textContent || "").includes("204"));
   if (!(await desktop.locator("#provider-usage").innerText()).includes("kie_credit")) {
     throw new Error("Provider usage detail table did not render");
   }
