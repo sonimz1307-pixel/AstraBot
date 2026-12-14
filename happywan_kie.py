@@ -285,7 +285,8 @@ async def run_happywan_video(
         raise HappyWanKieError("HappyWan job ID and charge reference are required")
 
     task_id = str(resume_task_id or "").strip()
-    import httpx\n    timeout = httpx.Timeout(max(60.0, HAPPYWAN_TIMEOUT_SECONDS + 120.0), connect=60.0)
+    import httpx
+    timeout = httpx.Timeout(max(60.0, HAPPYWAN_TIMEOUT_SECONDS + 120.0), connect=60.0)
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
         if task_id:
             await _notify_task_id(on_task_id, task_id)
