@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from unittest.mock import patch
 
@@ -30,16 +31,29 @@ class HappyWanContractTests(unittest.TestCase):
     def test_automatic_duration_reserved_at_maximum(self):
         self.assertEqual(quote_happywan_provider_credits(prompt="edit", mode="edit", duration=-1, reference_video_urls=[URL], measured_video_seconds=[10]), 1100)
 
-    def test_retail_tariff_is_disabled_until_approved(self):
-        with patch.object(happywan_kie, "HAPPYWAN_TARIFF_ENABLED", False):
+    def test_approved_retail_tariff_rates_are_exact_and_separate_from_provider_credits(self):
+        self.assertTrue(happywan_kie.HAPPYWAN_TARIFF_APPROVED)
+        expected = (("480P", 1, 10), ("720P", 2, 20), ("1080P", 4, 40))
+        for resolution, retail_rate, provider_rate in expected:
+            with self.subTest(resolution=resolution):
+                quote = happywan_kie.happywan_tokens_for_run(
+                    prompt="test", duration=10, resolution=resolution
+                )
+                self.assertEqual(quote["tokens"], retail_rate * 10)
+                self.assertEqual(quote["tokens_per_second"], retail_rate)
+                self.assertEqual(quote["provider_credits_reserved"], provider_rate * 10)
+
+    def test_unapproved_retail_tariff_fails_closed(self):
+        with patch.object(happywan_kie, "HAPPYWAN_TARIFF_APPROVED", False):
             with self.assertRaises(ValueError):
                 happywan_kie.happywan_tokens_for_run(prompt="test", duration=10, resolution="720P")
 
-    def test_candidate_retail_quote_is_separate_from_provider_credits(self):
-        with patch.object(happywan_kie, "HAPPYWAN_TARIFF_ENABLED", True):
-            quote = happywan_kie.happywan_tokens_for_run(prompt="test", duration=10, resolution="720P")
-        self.assertEqual(quote["tokens"], 20)
-        self.assertEqual(quote["provider_credits_reserved"], 200)
+    def test_generation_is_hard_disabled_until_safety_verification(self):
+        self.assertFalse(happywan_kie.HAPPYWAN_GENERATION_ENABLED)
+        with self.assertRaises(happywan_kie.HappyWanKieError):
+            asyncio.run(happywan_kie.run_happywan_video(
+                user_id=42, job_id="job-1", charge_ref_id="charge-1", prompt="test"
+            ))
 
     def test_invalid_inputs_rejected(self):
         cases = [
