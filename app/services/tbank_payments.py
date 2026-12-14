@@ -18,7 +18,7 @@ import httpx
 
 from billing_db import resolve_billing_user_id, supabase
 from app.services import tbank_chat
-from app.services.partner_program import apply_topup_event
+from app.services.partner_program import apply_payment_refund_snapshot, apply_topup_event
 from yookassa_store import claim_yookassa_subscription_user_lock, release_yookassa_subscription_user_lock
 
 BANK = "https://securepay.tinkoff.ru/v2"
@@ -26,7 +26,8 @@ NOTIFY = "https://astrabot-tchj.onrender.com/api/workspace/payment/tbank/notify"
 TABLE = "nabex_tbank_orders"
 TAXATION = {"osn", "usn_income", "usn_income_outcome", "esn", "patent"}
 VAT = {"none", "vat0", "vat5", "vat7", "vat10", "vat22", "vat105", "vat107", "vat110", "vat122"}
-CANCELED = {"CANCELED", "REJECTED", "DEADLINE_EXPIRED", "REVERSED", "REFUNDED"}
+CANCELED = {"CANCELED", "REJECTED", "DEADLINE_EXPIRED", "REVERSED"}
+REFUND_STATUSES = {"REFUNDED", "PARTIAL_REFUNDED"}
 log = logging.getLogger(__name__)
 
 
@@ -42,6 +43,10 @@ def has_terminal():
 def checkout_available():
     return (has_terminal() and env("TBANK_TAXATION") in TAXATION and env("TBANK_VAT") in VAT
             and env("TBANK_CHECKOUT_ENABLED").lower() not in {"0", "off", "false", "no"})
+
+
+def refunds_enabled():
+    return env("TBANK_REFUNDS_WEBHOOK_ENABLED").lower() in {"1", "true", "yes", "on"}
 
 
 def signature(body, password):
@@ -159,7 +164,7 @@ def matches_order(data, order):
     expected = order["amount_kopecks"]
     # GetState may report the remaining amount after a reversal or refund.
     amount_ok = int(amount) == expected
-    if data.get("Status") in {"REVERSED", "REFUNDED", "PARTIAL_REFUNDED"}:
+    if data.get("Status") in {"REVERSED"} | REFUND_STATUSES:
         amount_ok = int(amount) <= expected
     return (data.get("TerminalKey") == order["terminal_key"]
             and data.get("OrderId") == bank_order_id(order)
@@ -242,8 +247,54 @@ def cancel_pending(order):
         "id", order["id"]).eq("state", "pending").execute()
 
 
-async def reconcile(order, *, confirmed_notice=False):
+async def reconcile(order, *, confirmed_notice=False, refund_notice=False):
     state = order["state"]
+
+    if refund_notice:
+        if not refunds_enabled():
+            raise RuntimeError("T-Bank refund reconciliation is disabled until the staging migration is applied.")
+        proof = await bank_call("GetState", {"PaymentId": order["bank_payment_id"]})
+        if not matches_order(proof, order):
+            raise RuntimeError("T-Bank refund proof does not match the order.")
+        refund_status = proof.get("Status")
+        if refund_status not in REFUND_STATUSES:
+            raise RuntimeError("T-Bank has not confirmed a final refund status.")
+
+        if state != "applied":
+            if refund_status == "REFUNDED":
+                await asyncio.to_thread(cancel_pending, order)
+                return {"ok": True, "payment_id": "tb-" + order["id"], "status": "canceled",
+                        "reason": "fully_refunded_before_credit"}
+            raise RuntimeError("Partial T-Bank refund arrived before payment credit; manual reconciliation required.")
+
+        original_kopecks = int(order["amount_kopecks"])
+        if refund_status == "REFUNDED":
+            cumulative_refunded_kopecks = original_kopecks
+        else:
+            remaining_kopecks = int(proof.get("Amount", -1))
+            if remaining_kopecks <= 0 or remaining_kopecks >= original_kopecks:
+                raise RuntimeError("T-Bank partial refund amount is invalid or ambiguous.")
+            cumulative_refunded_kopecks = original_kopecks - remaining_kopecks
+
+        cumulative_rub = cumulative_refunded_kopecks / 100
+        partner_result = await asyncio.to_thread(
+            apply_payment_refund_snapshot,
+            provider_account="primary",
+            snapshot_id=f"cumulative-{cumulative_refunded_kopecks}",
+            source_payment_id="tb-" + order["id"],
+            cumulative_refunded_amount_rub=cumulative_rub,
+            payment_amount_rub=original_kopecks / 100,
+            currency="RUB",
+            meta={"refund_status": refund_status, "cumulative_refunded_kopecks": cumulative_refunded_kopecks},
+        )
+        return {
+            "ok": True,
+            "payment_id": "tb-" + order["id"],
+            "status": "refunded" if refund_status == "REFUNDED" else "partially_refunded",
+            "cumulative_refunded_kopecks": cumulative_refunded_kopecks,
+            "partner_commission_reversal": partner_result,
+            "token_balance_changed": False,
+        }
     if state == "pending" or (confirmed_notice and state == "canceled"):
         proof = await bank_call("GetState", {"PaymentId": order["bank_payment_id"]})
         if not matches_order(proof, order):
@@ -314,7 +365,7 @@ async def handle_notice(body):
         raise PermissionError("Неверная подпись.")
     order_ref = str(body.get("OrderId", ""))
     status = body.get("Status")
-    if not order_ref.startswith("nbx-") or status not in CANCELED | {"CONFIRMED"}:
+    if not order_ref.startswith("nbx-") or status not in CANCELED | REFUND_STATUSES | {"CONFIRMED"}:
         return
     oid = str(UUID(order_ref[4:]))
     order = await asyncio.to_thread(lookup, oid)
@@ -322,7 +373,11 @@ async def handle_notice(body):
         raise RuntimeError("Уведомление не совпадает с заказом.")
     if status == "CONFIRMED" and (body.get("Success") is not True or str(body.get("ErrorCode")) != "0"):
         raise ValueError("Некорректное подтверждение.")
-    await reconcile(order, confirmed_notice=status == "CONFIRMED")
+    await reconcile(
+        order,
+        confirmed_notice=status == "CONFIRMED",
+        refund_notice=status in REFUND_STATUSES,
+    )
 
 
 def due_orders():
