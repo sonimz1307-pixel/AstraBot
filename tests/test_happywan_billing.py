@@ -84,7 +84,8 @@ class FakeDB:
                               "ledger_id": row["id"], "balance_tokens": self.balance[user]}
                 elif self.commit:
                     if self.balance[user] < args["p_amount"]:
-                        raise RuntimeError(f"WAN3_INSUFFICIENT_BALANCE:{self.balance[user]}:{args['p_amount']}")
+                        prefix = "HAPPYWAN" if reason == billing.HAPPYWAN_CHARGE_REASON else "WAN3"
+                        raise RuntimeError(f"{prefix}_INSUFFICIENT_BALANCE:{self.balance[user]}:{args['p_amount']}")
                     self.balance[user] -= args["p_amount"]
                     self.next_id += 1
                     self.ledger[key] = [{"id": str(self.next_id), "telegram_user_id": user,
@@ -137,8 +138,10 @@ class HappyWanBillingTests(unittest.TestCase):
                 billing.prepare_happywan_charge(42, REQUEST, amount, PAYLOAD, origin="workspace_video")
         with self.assertRaises(ValueError):
             billing.prepare_happywan_charge(42, "not-uuid", 2, PAYLOAD, origin="workspace_video")
+        normalized = billing.prepare_happywan_charge(42, REQUEST, 2, {**PAYLOAD, "resolution": "720p"}, origin="workspace_video")
+        self.assertEqual(normalized["resolution"], "720P")
         with self.assertRaises(ValueError):
-            billing.prepare_happywan_charge(42, REQUEST, 2, {**PAYLOAD, "resolution": "720p"}, origin="workspace_video")
+            billing.prepare_happywan_charge(42, REQUEST, 2, {**PAYLOAD, "resolution": "4K"}, origin="workspace_video")
         with self.assertRaises(ValueError):
             billing.prepare_happywan_charge(42, REQUEST, 2, PAYLOAD, origin="production")
 
