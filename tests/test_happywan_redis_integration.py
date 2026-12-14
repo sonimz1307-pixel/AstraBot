@@ -182,6 +182,7 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_real_worker_consumer_persists_task_id_and_acks_job(self):
         import happywan_worker
+        import app.services.workspace_worker_jobs as workspace_worker_jobs
 
         processed = asyncio.Event()
         seen = {}
@@ -208,8 +209,9 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
             patch("happywan_worker.is_happywan_provider_submission_started", return_value=False),
             patch("happywan_worker.persist_happywan_task_id", return_value=True),
             patch("happywan_worker.wan3_release_enqueue_marker", new=AsyncMock(return_value=True)),
-            patch(
-                "app.services.workspace_worker_jobs.process_workspace_video_job",
+            patch.object(
+                workspace_worker_jobs,
+                "process_workspace_video_job",
                 side_effect=fake_process_workspace_job,
             ),
         ):
