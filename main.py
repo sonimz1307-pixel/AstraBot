@@ -6472,6 +6472,20 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
 
     settings = st.get("seedance_settings") or {}
     provider_kind = str(settings.get("provider_kind") or "seedance").strip().lower() or "seedance"
+    happywan_mode = str(settings.get("happywan_mode") or "text").strip().lower()
+    if provider_kind == "happywan":
+        conflicts = happywan_queue_conflicts(HAPPYWAN_QUEUE_NAME)
+        if conflicts:
+            await tg_send_message(chat_id, "❌ HappyWan queue misconfigured: " + ", ".join(conflicts) + ". Токены не списаны.")
+            return {"ok": True}
+        if not HAPPYWAN_TARIFF_ENABLED:
+            await tg_send_message(
+                chat_id,
+                "🎬 HappyWan подготовлен для NABEX и Telegram, но тариф ещё проходит согласование и проверку биллинга. "
+                "Платные генерации пока отключены; токены не списываются.",
+                reply_markup=_help_menu_for(user_id),
+            )
+            return {"ok": True}
     if provider_kind == "wan3":
         queue_conflicts = wan3_queue_conflicts(WAN3_QUEUE_NAME)
         if queue_conflicts:
@@ -6483,16 +6497,21 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 reply_markup=_main_menu_for(user_id),
             )
             return {"ok": True}
-    seedance_model = str(settings.get("seedance_model") or ("seedance-kie-480p" if provider_kind == "seedance_kie" else "preview")).strip()
-    task_type = str(settings.get("task_type") or ("seedance-2-fast" if seedance_model == "seedance-kie-480p" else ("seedance-2" if provider_kind == "seedance_kie" else "seedance-2-preview"))).strip()
+    seedance_model = str(settings.get("seedance_model") or ("happywan/video" if provider_kind == "happywan" else ("seedance-kie-480p" if provider_kind == "seedance_kie" else "preview"))).strip()
+    task_type = str(settings.get("task_type") or ("happywan/video" if provider_kind == "happywan" else ("seedance-2-fast" if seedance_model == "seedance-kie-480p" else ("seedance-2" if provider_kind == "seedance_kie" else "seedance-2-preview")))).strip()
     if seedance_model.lower() in {"seedance-kie-mini", "seedance-2-mini", "seedance-mini", "mini"} or task_type.lower() == "seedance-2-mini":
         seedance_model = "seedance-kie-mini"
         task_type = "seedance-2-mini"
     duration = (normalize_seedance25_duration(settings.get("duration", 5)) if provider_kind == "seedance25"
+                else normalize_happywan_duration(settings.get("duration", 5)) if provider_kind == "happywan"
                 else _seedance_setting_int(settings, "duration", 5, minimum=4, maximum=30))
-    aspect_ratio = str(settings.get("aspect_ratio") or "16:9").strip()
+    if provider_kind == "happywan" and happywan_mode == "edit":
+        duration = -1
+    aspect_ratio = str(settings.get("aspect_ratio") or ("adaptive" if provider_kind == "happywan" else "16:9")).strip()
     if provider_kind == "seedance25" and duration == -1:
         aspect_ratio = "adaptive"
+    if provider_kind == "happywan":
+        aspect_ratio = normalize_happywan_aspect_ratio("adaptive" if happywan_mode in {"edit", "extend"} else aspect_ratio)
         edit_refs = st.get("seedance_omni") or {}
         edit_videos = [x for x in (edit_refs.get("video_file_ids") or []) if str(x or "").strip()]
         edit_durations = list(edit_refs.get("video_durations_sec") or [])
@@ -6516,7 +6535,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
     prompt_limit = _seedance_prompt_limit_from_settings(settings)
 
     prompt = str(prompt or "").strip()
-    if not prompt:
+    if not prompt and not (provider_kind == "happywan" and happywan_mode in {"edit", "extend"}):
         if provider_kind == "seedance25":
             await _seedance25_send_required(
                 chat_id,
@@ -6571,7 +6590,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 reply_markup=_seedance_refs_collect_kb(),
             )
             return {"ok": True}
-        if audio_ids and not (image_ids or video_ids) and provider_kind not in {"seedance25", "wan3"}:
+        if audio_ids and not (image_ids or video_ids) and provider_kind not in {"seedance25", "wan3", "happywan"}:
             await tg_send_message(chat_id, "Для Omni Reference аудио нельзя отправлять отдельно. Добавь хотя бы фото или видео reference.", reply_markup=_seedance_refs_collect_kb())
             return {"ok": True}
 
@@ -6592,11 +6611,11 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             video_ids_for_price = [x for x in (so_price.get("video_file_ids") or []) if str(x or "").strip()]
             video_durations_for_price = list(so_price.get("video_durations_sec") or [])
             if video_ids_for_price:
-                fallback_sec = 30.0 if provider_kind == "seedance25" else (15.0 if provider_kind == "wan3" else 15.4)
+                fallback_sec = 30.0 if provider_kind == "seedance25" else (45.0 if provider_kind == "happywan" else (15.0 if provider_kind == "wan3" else 15.4))
                 while len(video_durations_for_price) < len(video_ids_for_price):
                     video_durations_for_price.append(fallback_sec)
                 seedance_input_video_sec = float(sum(float(x or 0.0) for x in video_durations_for_price[:len(video_ids_for_price)]))
-        if provider_kind == "wan3" and mode_now == "seedance_omni":
+        if provider_kind in {"wan3", "happywan"} and mode_now == "seedance_omni":
             so_wan = st.get("seedance_omni") or {}
             audio_ids_for_wan = [x for x in (so_wan.get("audio_file_ids") or []) if str(x or "").strip()]
             audio_durations_for_wan = list(so_wan.get("audio_durations_sec") or [])
@@ -6617,7 +6636,26 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                     reply_markup=_seedance_refs_collect_kb(),
                 )
                 return {"ok": True}
-        if provider_kind == "wan3":
+        if provider_kind == "happywan":
+            if happywan_mode in {"edit", "extend"} and (len(video_ids_for_wan) != 1 or image_ids or audio_ids):
+                await tg_send_message(chat_id, "❌ HappyWan Edit / Extend требует ровно одно исходное видео без дополнительных референсов.")
+                return {"ok": True}
+            if happywan_mode == "omni" and (len(image_ids) + len(video_ids_for_wan) + len(audio_ids) < 1):
+                await tg_send_message(chat_id, "❌ HappyWan Omni Reference требует хотя бы один референс.")
+                return {"ok": True}
+            if len(image_ids) > 50 or len(video_ids_for_wan) > 10 or len(audio_ids) > 10:
+                await tg_send_message(chat_id, "❌ HappyWan: максимум 50 изображений, 10 видео и 10 аудиофайлов.")
+                return {"ok": True}
+            if seedance_input_video_sec > 45.0 or total_audio_sec > 45.0 or seedance_input_video_sec + (45.0 if duration == -1 else float(duration)) > 90.0:
+                await tg_send_message(chat_id, "❌ HappyWan: входные видео/аудио до 45 сек. и сумма входного видео с результатом до 90 сек.")
+                return {"ok": True}
+            cost_tokens = int(happywan_tokens_for_seconds(
+                resolution=normalize_happywan_resolution(settings.get("resolution") or "720P"),
+                duration=duration,
+                input_video_seconds=seedance_input_video_sec,
+                tier="standard",
+            )["tokens"])
+        elif provider_kind == "wan3":
             cost_tokens = int(wan3_tokens_for_run(settings.get("resolution") or "720p", duration))
         elif provider_kind == "seedance25":
             cost_tokens = int(seedance25_tokens_for_run(
@@ -6637,7 +6675,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
         cost_tokens = int(preview_price_map.get(int(duration), preview_price_map[5])) + SEEDANCE_KIE_RETAIL_EXTRA_TOKENS
 
     seedance25_submission_nonce = ""
-    if provider_kind in {"seedance25", "wan3"}:
+    if provider_kind in {"seedance25", "wan3", "happywan"}:
         confirmation = _seedance25_confirmation_for_draft(
             st,
             mode=mode_now,
@@ -6649,7 +6687,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             stale_text = (
                 "⚠️ Подтверждение Wan 3.0 устарело. Нажми «Запустить», чтобы заново проверить цену."
                 if provider_kind == "wan3"
-                else "⚠️ Подтверждение Seedance 2.5 устарело. Нажми «Запустить», чтобы заново проверить цену."
+                else ("⚠️ Подтверждение HappyWan устарело. Нажми «Запустить», чтобы заново проверить цену." if provider_kind == "happywan" else "⚠️ Подтверждение Seedance 2.5 устарело. Нажми «Запустить», чтобы заново проверить цену.")
             )
             await _seedance_send_for_provider(
                 provider_kind,
@@ -6692,19 +6730,21 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
 
     # Seedance 2.5 always gets a final price screen BEFORE any token charge.
     # Bind both the draft and the quoted total to the confirmation button.
-    if provider_kind in {"seedance25", "wan3"} and not confirmed:
+    if provider_kind in {"seedance25", "wan3", "happywan"} and not confirmed:
         image_count = video_count = audio_count = 0
         if mode_now == "seedance_omni":
             so_preview = st.get("seedance_omni") or {}
             image_count = len([x for x in (so_preview.get("image_file_ids") or []) if str(x or "").strip()])
             video_count = len([x for x in (so_preview.get("video_file_ids") or []) if str(x or "").strip()])
             audio_count = len([x for x in (so_preview.get("audio_file_ids") or []) if str(x or "").strip()])
-        resolution_label = normalize_wan3_resolution(settings.get("resolution") or "720p") if provider_kind == "wan3" else seedance25_resolution_from_model(seedance_model)
-        mode_label = "Omni Reference" if mode_now == "seedance_omni" else ("First / Last Frame" if mode_now == "seedance_i2v" else "Text → Video")
+        resolution_label = (normalize_happywan_resolution(settings.get("resolution") or "720P") if provider_kind == "happywan" else (normalize_wan3_resolution(settings.get("resolution") or "720p") if provider_kind == "wan3" else seedance25_resolution_from_model(seedance_model)))
+        mode_label = ({"text": "Text → Video", "image": "Image → Video", "omni": "Omni Reference", "edit": "Video Edit", "extend": "Video Extend"}.get(happywan_mode, "Text → Video") if provider_kind == "happywan" else ("Omni Reference" if mode_now == "seedance_omni" else ("First / Last Frame" if mode_now == "seedance_i2v" else "Text → Video")))
         duration_label = f"{int(duration)} сек"
         if provider_kind == "seedance25" and duration == -1:
             mode_label = "Video Editing"
             duration_label = f"как исходное видео ({seedance_input_video_sec:g} сек)"
+        if provider_kind == "happywan" and duration == -1:
+            duration_label = f"автоматически (резерв 45 сек; исходное видео {seedance_input_video_sec:g} сек)"
         refs_line = ""
         if mode_now == "seedance_omni":
             refs_line = (
@@ -6712,7 +6752,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 f"\nВходное video: {seedance_input_video_sec:g} сек"
             )
         confirmation_text = (
-            ("🎬 Wan 3.0 — подтверждение\n\n" if provider_kind == "wan3" else "🎬 Seedance 2.5 — подтверждение\n\n")
+            (("🎬 HappyWan — подтверждение\n\n" if provider_kind == "happywan" else "🎬 Wan 3.0 — подтверждение\n\n") if provider_kind in {"happywan", "wan3"} else "🎬 Seedance 2.5 — подтверждение\n\n")
             + f"Режим: {mode_label}\n"
             f"Качество: {resolution_label}\n"
             f"Длительность результата: {duration_label}\n"
@@ -6722,7 +6762,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             f"💳 Стоимость: {int(cost_tokens)} токенов\n\n"
             "Токены будут списаны только после нажатия кнопки ниже."
         )
-        if provider_kind == "seedance25":
+        if provider_kind in {"seedance25", "happywan"}:
             confirmation["cost_tokens"] = int(cost_tokens)
             await _seedance25_send_required(
                 chat_id,
