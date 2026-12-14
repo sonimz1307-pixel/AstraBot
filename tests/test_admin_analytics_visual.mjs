@@ -34,6 +34,13 @@ try {
   });
   await desktop.goto("http://127.0.0.1:4173/admin_analytics.html");
   await desktop.waitForFunction(() => document.querySelector("#status")?.textContent.includes("9 из 9"));
+  if ((await desktop.locator("#gross-receipts").textContent()).replace(/[^0-9,₽]/g, "") !== "13734,56₽") throw new Error("Combined recorded gross receipts did not reconcile to the T-Bank and deduplicated YooKassa fixtures");
+  fixtures.payment_reconciliation[0].unresolved_amount_keys = 1;
+  await desktop.locator("#refresh").click();
+  await desktop.waitForFunction(() => document.querySelector("#gross-receipts")?.textContent === "Нет полного итога");
+  fixtures.payment_reconciliation[0].unresolved_amount_keys = 0;
+  await desktop.locator("#refresh").click();
+  await desktop.waitForFunction(() => (document.querySelector("#gross-receipts")?.textContent || "").includes("13"));
   if (await desktop.locator("#net-profit").textContent() !== "Нет данных") throw new Error("Unverified net profit must remain unavailable");
   if (await desktop.locator("#profit-margin").textContent() !== "Нет данных") throw new Error("Unverified profit margin must remain unavailable");
   if ((await desktop.locator("[data-status=\"evidence-required\"]").count()) < 3) throw new Error("Financial evidence-required states are not visible");

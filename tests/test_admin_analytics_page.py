@@ -111,6 +111,18 @@ class AdminAnalyticsPageTests(unittest.TestCase):
         self.assertIn("Нативные единицы из ответов провайдера", html)
         self.assertIn("total_usage", html)
 
+    def test_dashboard_shows_complete_combined_recorded_receipts_without_calling_them_profit(self):
+        html = Path("admin_analytics.html").read_text(encoding="utf-8")
+        self.assertIn('id="gross-receipts"', html)
+        self.assertIn("sumRecordedGrossReceipts", html)
+        self.assertIn("deduplicated_recorded_rub", html)
+        self.assertIn("unresolved_amount_keys", html)
+        self.assertIn("conflicting_amount_keys", html)
+        self.assertIn("Нет полного итога", html)
+        self.assertIn("До возвратов, комиссий и себестоимости; не прибыль", html)
+        helper = html.split("function sumRecordedGrossReceipts", 1)[1].split("function pick", 1)[0]
+        self.assertNotIn("estimated_", helper)
+
     def test_dashboard_surfaces_duplicate_and_unresolved_payment_kpis(self):
         html = Path("admin_analytics.html").read_text(encoding="utf-8")
         self.assertIn('id="duplicate-payments"', html)
