@@ -2903,6 +2903,7 @@ async def _run_workspace_video_job(
     reference_audio_clips: List[bytes],
     reference_video_clips: List[bytes],
     start_frame_url: Optional[str] = None,
+    last_frame_url: Optional[str] = None,
     source_video_upload_id: Optional[str] = None,
     reference_image_url: Optional[str] = None,
     reference_image_urls_direct: Optional[List[str]] = None,
