@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import happywan_kie
 from happywan_kie import (
@@ -185,7 +185,7 @@ class HappyWanContractTests(unittest.TestCase):
                 patch("httpx.AsyncClient", return_value=_Client()),
                 patch.object(
                     happywan_kie, "poll_happywan",
-                    new=__import__("unittest").mock.AsyncMock(
+                    new=AsyncMock(
                         return_value={"result_urls": ["https://cdn.example.test/already-submitted.mp4"]}
                     ),
                 ) as poll,
