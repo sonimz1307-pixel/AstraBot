@@ -5482,7 +5482,7 @@ def _seedance_uses_kie_backend(settings: Optional[Dict[str, Any]]) -> bool:
     seedance_model = str(settings.get("seedance_model") or "").strip().lower()
     task_type = str(settings.get("task_type") or "").strip().lower()
     return (
-        provider_kind in {"seedance_kie", "seedance25", "wan3"}
+        provider_kind in {"seedance_kie", "seedance25", "wan3", "happywan"}
         or seedance_model in {"seedance-kie-mini", "seedance-2-mini", "seedance-mini", "mini"}
         or task_type == "seedance-2-mini"
     )
