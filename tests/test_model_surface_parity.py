@@ -42,12 +42,13 @@ class ModelSurfaceParityTests(unittest.TestCase):
                 self.assertIn(tg["queue_marker"], _read(tg["queue_path"]))
 
     def test_billing_and_failure_settlement_are_present(self):
-        main = _read("main.py")
-        worker = _read("worker_workspace_image.py")
         for model, contract in MODEL_SURFACE_CONTRACTS.items():
+            billing = contract["billing"]
+            charge_source = _read(billing.get("charge_path", "main.py"))
+            refund_source = _read(billing.get("refund_path", "worker_workspace_image.py"))
             with self.subTest(model=model):
-                self.assertIn(contract["billing"]["bot_charge_marker"], main)
-                self.assertIn(contract["billing"]["worker_refund_marker"], worker)
+                self.assertIn(billing["bot_charge_marker"], charge_source)
+                self.assertIn(billing["worker_refund_marker"], refund_source)
 
     def test_new_model_launches_are_gated(self):
         main = _read("main.py")
@@ -57,6 +58,40 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("nb3_generation_enabled()", main)
         self.assertIn("nb3_worker_enabled()", worker)
 
+        happywan = _read("happywan_kie.py")
+        frontend = _read("web_workspace_frontend/app.js")
+        workspace_api = _read("app/routers/web_workspace_api.py")
+        self.assertIn("HAPPYWAN_TARIFF_APPROVED = True", happywan)
+        self.assertIn("HAPPYWAN_GENERATION_ENABLED = False", happywan)
+        self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", happywan)
+        self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", main)
+        self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", workspace_api)
+        self.assertIn("const HAPPYWAN_PREVIEW = true", frontend)
+
+
+    def test_happywan_approved_rates_match_website_backend_and_telegram(self):
+        backend = _read("happywan_kie.py")
+        frontend = _read("web_workspace_frontend/app.js")
+        main = _read("main.py")
+        self.assertIn(
+            'HAPPYWAN_NABEX_TOKENS_PER_SECOND = {"480P": 1, "720P": 2, "1080P": 4}',
+            backend,
+        )
+        self.assertIn(
+            "const HAPPYWAN_NABEX_TOKENS_PER_SECOND = { '480P': 1, '720P': 2, '1080P': 4 };",
+            frontend,
+        )
+        self.assertIn("def happywan_tariff_summary()", backend)
+        self.assertIn("happywan_tariff_summary()", main)
+        self.assertIn("Тариф Standard утверждён", main)
+
+    def test_happywan_generation_gates_run_before_any_charge_or_provider_submission(self):
+        api = _read("app/routers/web_workspace_api.py").split('@router.post("/video/run")', 1)[1]
+        telegram = _read("main.py").split("async def _seedance_start_generation_from_prompt", 1)[1]
+        provider = _read("happywan_kie.py").split("async def run_happywan_video", 1)[1]
+        self.assertLess(api.index("if not HAPPYWAN_GENERATION_ENABLED:"), api.index("prepare_happywan_charge("))
+        self.assertLess(telegram.index("if not HAPPYWAN_GENERATION_ENABLED:"), telegram.index("charge_happywan_once"))
+        self.assertLess(provider.index("if not HAPPYWAN_GENERATION_ENABLED:"), provider.index("submit_happywan("))
 
     def test_telegram_settings_match_the_supported_model_controls(self):
         main = _read("main.py")
