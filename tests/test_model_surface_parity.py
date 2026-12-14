@@ -85,6 +85,14 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("happywan_tariff_summary()", main)
         self.assertIn("Тариф Standard утверждён", main)
 
+    def test_happywan_generation_gates_run_before_any_charge_or_provider_submission(self):
+        api = _read("app/routers/web_workspace_api.py").split('@router.post("/video/run")', 1)[1]
+        telegram = _read("main.py").split("async def _seedance_start_generation_from_prompt", 1)[1]
+        provider = _read("happywan_kie.py").split("async def run_happywan_video", 1)[1]
+        self.assertLess(api.index("if not HAPPYWAN_GENERATION_ENABLED:"), api.index("prepare_happywan_charge("))
+        self.assertLess(telegram.index("if not HAPPYWAN_GENERATION_ENABLED:"), telegram.index("charge_happywan_once"))
+        self.assertLess(provider.index("if not HAPPYWAN_GENERATION_ENABLED:"), provider.index("submit_happywan("))
+
     def test_telegram_settings_match_the_supported_model_controls(self):
         main = _read("main.py")
         self.assertIn("_gpt_image_26_settings_inline_kb", main)
