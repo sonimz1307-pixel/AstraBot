@@ -7050,6 +7050,50 @@ async def workspace_video_run(
             reference_images = []; reference_audios = []; reference_videos = []
             wan3_reference_link_url = ""; wan3_reference_file_raw = None
 
+    if provider == "happywan":
+        if mode not in {"text_to_video", "image_to_video", "omni_reference", "video_edit", "video_extend"}:
+            raise HTTPException(status_code=400, detail="HappyWan supports Text→Video, Image→Video, Reference, Edit and Extend.")
+        model = "happywan/video"
+        resolution = normalize_happywan_resolution(resolution or "720P")
+        duration = -1 if mode == "video_edit" else normalize_happywan_duration(duration)
+        aspect_ratio = normalize_happywan_aspect_ratio(aspect_ratio or "adaptive")
+        if len(prompt) > 20000:
+            raise HTTPException(status_code=400, detail="HappyWan prompt maximum is 20,000 characters.")
+        if mode in {"video_edit", "video_extend"}:
+            aspect_ratio = "adaptive"
+            if len(reference_videos) != 1:
+                raise HTTPException(status_code=400, detail="HappyWan Edit / Extend requires exactly one source video.")
+            if reference_images or reference_audios or start_frame or last_frame:
+                raise HTTPException(status_code=400, detail="HappyWan Edit / Extend accepts one source video and an optional prompt only.")
+        elif mode == "omni_reference":
+            if start_frame or last_frame:
+                raise HTTPException(status_code=400, detail="HappyWan keyframes cannot be combined with Omni Reference media.")
+            if len(reference_images) + len(reference_videos) + len(reference_audios) < 1:
+                raise HTTPException(status_code=400, detail="HappyWan Reference mode requires at least one image, video or audio reference.")
+            if len(reference_videos) > 10 or len(reference_audios) > 10 or len(reference_images) > 50:
+                raise HTTPException(status_code=400, detail="HappyWan supports up to 50 images, 10 videos and 10 audio references.")
+            if reference_video_total_duration_sec > 45.0 or reference_audio_total_duration_sec > 45.0:
+                raise HTTPException(status_code=400, detail="HappyWan total input video/audio reference duration cannot exceed 45 seconds.")
+            if reference_video_total_duration_sec + (45.0 if duration == -1 else float(duration)) > 90.0:
+                raise HTTPException(status_code=400, detail="HappyWan combined input and output video duration cannot exceed 90 seconds.")
+            if start_frame or last_frame:
+                raise HTTPException(status_code=400, detail="HappyWan first/last frame cannot be combined with reference media.")
+        elif mode == "image_to_video":
+            if not start_frame:
+                raise HTTPException(status_code=400, detail="HappyWan Image→Video requires a first frame.")
+            if reference_images or reference_videos or reference_audios:
+                raise HTTPException(status_code=400, detail="HappyWan Image→Video uses first/last frames, not Omni Reference uploads.")
+            end_frame = None
+        else:
+            if not prompt:
+                raise HTTPException(status_code=400, detail="HappyWan Text→Video requires a prompt.")
+            if reference_images or reference_videos or reference_audios or start_frame or last_frame:
+                raise HTTPException(status_code=400, detail="HappyWan Text→Video does not accept reference uploads.")
+        if source_video_upload_id:
+            raise HTTPException(status_code=400, detail="HappyWan source videos must be uploaded in this request.")
+        if wan3_reference_link_url or wan3_reference_file:
+            raise HTTPException(status_code=400, detail="HappyWan does not support Wan 3.0 webpage/document references.")
+
     if provider == "seedance25":
         mode = normalize_seedance25_mode(mode)
         duration = normalize_seedance25_duration(duration)
