@@ -596,7 +596,8 @@ function renderStudioIcon(iconKey) {
 }
 
 
-const HAPPYWAN_PREVIEW = true; // Keep generation disabled until the retail tariff is approved.
+const HAPPYWAN_NABEX_TOKENS_PER_SECOND = { '480P': 1, '720P': 2, '1080P': 4 };
+const HAPPYWAN_PREVIEW = true; // Hard lock until provider, queue, billing and refund safety checks pass.
 
 const VIDEO_REGISTRY = {
   kling: {
@@ -3288,7 +3289,14 @@ function getKling3NewElements() {
 function getVideoRunCost() {
   syncVideoSelection();
   if (state.video.provider === 'happywan') {
-    return { known: false, label: '🔒 Тариф ожидает согласования', helper: 'HappyWan подключается к NABEX. Тарифы и списание проверяются; генерации пока отключены.' };
+    const resolution = String(state.video.resolution || '720P').toUpperCase();
+    const rate = HAPPYWAN_NABEX_TOKENS_PER_SECOND[resolution] || HAPPYWAN_NABEX_TOKENS_PER_SECOND['720P'];
+    const tariff = `480p — ${HAPPYWAN_NABEX_TOKENS_PER_SECOND['480P']}, 720p — ${HAPPYWAN_NABEX_TOKENS_PER_SECOND['720P']}, 1080p — ${HAPPYWAN_NABEX_TOKENS_PER_SECOND['1080P']} токена/сек`;
+    return {
+      known: false,
+      label: `🔒 ${rate} ток./сек`,
+      helper: `Тариф Standard утверждён: ${tariff}. Для Edit/Extend и видео-референсов дополнительно учитывается длительность входного видео. Генерации отключены до проверки безопасности.`,
+    };
   }
   const duration = Number(state.video.duration || 0);
   const quality = String(state.video.quality || 'pro').toLowerCase();
@@ -3393,7 +3401,7 @@ function isVideoRunLocked() {
 }
 
 function videoRunButtonLabel() {
-  if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) return '🔒 Тариф ожидает согласования';
+  if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) return getVideoRunCost().label;
   if (isVideoRunLocked()) return '⏳ Генерация...';
   const cost = getVideoRunCost();
   if (cost.known) return cost.label;
@@ -8750,7 +8758,7 @@ function renderVideoModeFields(model) {
       fieldSelect('Aspect ratio', 'video_aspectRatioHappyWan', state.video.aspectRatio || 'adaptive', [['adaptive','Adaptive'],['21:9','21:9'],['16:9','16:9'],['4:3','4:3'],['1:1','1:1'],['3:4','3:4'],['9:16','9:16']])
     );
     parts.push(`<div class="inspector-card">${fieldTogglePanel('Generate audio', 'video_enableAudio', state.video.enableAudio, 'Управляет генерацией звука HappyWan.', state.video.enableAudio ? 'Аудио включено' : 'Аудио отключено')}</div>`);
-    parts.push('<div class="inspector-card"><div class="help-text">HappyWan: 2–45 сек., до 1080p, синхронизированный звук, референсы и редактирование. Тариф ещё согласуется; платные запуски временно отключены.</div></div>');
+    parts.push('<div class="inspector-card"><div class="help-text">HappyWan Standard: 480p — 1, 720p — 2, 1080p — 4 токена/сек. Для Edit/Extend и видео-референсов учитывается длительность входного видео. Платные генерации заблокированы до завершения безопасной проверки.</div></div>');
     return parts.join('');
   }
 
@@ -10423,7 +10431,7 @@ async function runVideo() {
   syncVideoSelection();
   if (state.video.isGenerating) return;
   if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) {
-    toast('info', 'HappyWan почти готов', 'Осталось согласовать тариф и завершить проверку биллинга. Генерации пока отключены.');
+    toast('info', 'Тариф HappyWan утверждён', '480p — 1, 720p — 2, 1080p — 4 токена/сек. Генерации останутся отключёнными до завершения безопасной проверки.');
     return;
   }
   if (!(state.video.model === 'kling-3.0-new' && state.video.mode === 'multi_shot') &&
