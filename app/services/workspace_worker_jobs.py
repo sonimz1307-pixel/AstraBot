@@ -283,9 +283,9 @@ async def process_workspace_video_job(job: Dict[str, Any], on_provider_task_id: 
 
     provider_name = str(job.get("provider") or "").strip()
     start_frame_url = str(job.get("start_frame_url") or "").strip() or None
-    start_frame = None if provider_name == "grok" else await _download_optional_bytes(start_frame_url)
+    start_frame = None if provider_name in {"grok", "happywan"} else await _download_optional_bytes(start_frame_url)
     end_frame = await _download_optional_bytes(job.get("end_frame_url"))
-    last_frame = await _download_optional_bytes(job.get("last_frame_url"))
+    last_frame = None if provider_name == "happywan" else await _download_optional_bytes(job.get("last_frame_url"))
     avatar_image = await _download_optional_bytes(job.get("avatar_image_url"))
 
     motion_video = None
@@ -345,12 +345,13 @@ async def process_workspace_video_job(job: Dict[str, Any], on_provider_task_id: 
         prompt=str(job.get("prompt") or ""),
         duration=int(job.get("duration") or 0),
         resolution=str(job.get("resolution") or "").strip(),
-        aspect_ratio=str(job.get("aspect_ratio") or "").strip() or "16:9",
+        aspect_ratio=str(job.get("aspect_ratio") or "").strip() or ("adaptive" if provider_name == "happywan" else "16:9"),
         enable_audio=bool(job.get("enable_audio")),
         quality=str(job.get("quality") or "pro").strip().lower() or "pro",
         provider_mode=str(job.get("provider_mode") or "normal").strip().lower() or "normal",
         start_frame=start_frame,
         start_frame_url=start_frame_url,
+        last_frame_url=str(job.get("last_frame_url") or "").strip() or None,
         end_frame=end_frame,
         last_frame=last_frame,
         avatar_image=avatar_image,
@@ -369,6 +370,8 @@ async def process_workspace_video_job(job: Dict[str, Any], on_provider_task_id: 
         measured_audio_seconds=[float(x) for x in (job.get("reference_audio_durations_sec") or [])],
         initial_submission=bool(job.get("initial_submission")),
         tier=str(job.get("tier") or "standard").strip().lower() or "standard",
+        job_id=str(job.get("job_id") or generation_id),
+        happywan_charge=job.get("happywan_charge") if isinstance(job.get("happywan_charge"), dict) else None,
         switchx_alpha_mode=str(job.get("switchx_alpha_mode") or "").strip() or None,
         switchx_select_mask_url=str(job.get("switchx_select_mask_url") or "").strip() or None,
         charge_tokens=int(job.get("charge_tokens") or 0),
