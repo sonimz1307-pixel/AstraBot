@@ -111,7 +111,7 @@ from happywan_billing import (
 from happywan_kie import (
     HappyWanTaskFailedError, HappyWanTaskPendingError,
     normalize_happywan_aspect_ratio, normalize_happywan_duration,
-    normalize_happywan_resolution, happywan_tokens_for_seconds,
+    normalize_happywan_resolution, happywan_tokens_for_seconds, validate_happywan_image_bytes,
 )
 from subscriptions_db import get_current_subscription, get_subscription_plan
 from free_plan_limits import (
@@ -6764,6 +6764,13 @@ async def workspace_video_run(
     start_frame = await _read_optional(start_file)
     end_frame = await _read_optional(end_file)
     last_frame = await _read_optional(last_file)
+    if provider == "happywan":
+        for frame_name, frame_raw, frame_upload in (("first", start_frame, start_file), ("last", last_frame, last_file)):
+            if frame_raw:
+                try:
+                    validate_happywan_image_bytes(frame_raw, getattr(frame_upload, "filename", None) or "")
+                except Exception as exc:
+                    raise HTTPException(status_code=400, detail=f"HappyWan {frame_name} frame: {exc}") from None
     avatar_image = await _read_optional(avatar_file)
     motion_video = await _read_optional(motion_file)
     motion_duration_detected = False
@@ -6791,10 +6798,17 @@ async def workspace_video_run(
         "mask_bytes": len(switchx_select_mask or b""),
         "mask_filename": getattr(switchx_select_mask_file, "filename", None),
     }, flush=True)
+    if provider == "happywan" and len(ref_files) > 50:
+        raise HTTPException(status_code=400, detail="HappyWan supports at most 50 image references.")
     reference_images: List[bytes] = []
     for rf in ref_files:
         raw = await rf.read()
         if raw:
+            if provider == "happywan":
+                try:
+                    validate_happywan_image_bytes(raw, getattr(rf, "filename", None) or "")
+                except Exception as exc:
+                    raise HTTPException(status_code=400, detail=f"HappyWan image reference: {exc}") from None
             if provider == "wan3":
                 is_wan_image = (
                     raw.startswith(b"\x89PNG\r\n\x1a\n")
