@@ -136,6 +136,47 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
+    async def test_lost_worker_lease_cannot_be_refreshed_by_old_consumer(self):
+        job = {
+            "job_id": self.job_id,
+            "kind": "workspace_video_run",
+            "provider": "happywan",
+            "prompt": "offline lease ownership test only",
+        }
+        stream, group = (
+            queue_redis._reliable_stream_key(self.queue_name),
+            queue_redis._reliable_group_name(self.queue_name),
+        )
+        await queue_redis.enqueue_reliable_job(job, self.queue_name, dedupe_ttl_sec=0)
+        first = await queue_redis.dequeue_reliable_job(
+            queue_name=self.queue_name,
+            consumer_name="happywan-ci-worker-old",
+            timeout_sec=1,
+            stale_after_sec=300,
+        )
+        self.assertIsNotNone(first)
+
+        claimed = await self.redis.xclaim(
+            stream,
+            group,
+            "happywan-ci-worker-new",
+            min_idle_time=0,
+            message_ids=[first["_reliable_stream_id"]],
+        )
+        self.assertEqual(len(claimed), 1)
+        self.assertFalse(
+            await queue_redis.touch_reliable_job(queue_name=self.queue_name, job=first)
+        )
+
+        recovered = dict(first)
+        recovered["_reliable_consumer"] = "happywan-ci-worker-new"
+        self.assertTrue(
+            await queue_redis.touch_reliable_job(queue_name=self.queue_name, job=recovered)
+        )
+        self.assertTrue(
+            await queue_redis.ack_reliable_job(queue_name=self.queue_name, job=recovered)
+        )
+
     async def test_real_redis_provider_journal_allows_only_one_fake_kie_post(self):
         journal = RedisHappyWanJournal(self.redis)
         client = _FakeKieClient()
