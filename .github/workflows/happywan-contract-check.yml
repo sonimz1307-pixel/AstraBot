@@ -1,7 +1,7 @@
 name: HappyWan offline contract verification
 on:
   push:
-    branches: [feature/happywan-integration, feature/nabex-analytics-happywan]
+    branches: [feature/happywan-integration]
   workflow_dispatch:
 permissions:
   contents: read
