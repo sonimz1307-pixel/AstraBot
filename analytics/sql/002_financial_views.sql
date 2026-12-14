@@ -14,7 +14,7 @@ WITH rows AS (
    ELSE 'ledger:' || id::text
  END AS payment_key
  FROM public.bot_balance_ledger
- WHERE delta_tokens > 0 AND reason IN ('yookassa_topup','yookassa_subscription')
+ WHERE delta_tokens > 0 AND reason IN ('yookassa_topup','yookassa_subscription','tbank_topup','tbank_subscription')
 ), amounts AS (
  SELECT *, (SELECT val::numeric FROM unnest(ARRAY[
  m->>'amount_rub',m->>'rub',m->>'amount',
