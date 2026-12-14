@@ -1,7 +1,9 @@
+import asyncio
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
+import happywan_worker
 from happywan_worker import _happywan_reconcile_charge_row
 
 
@@ -26,6 +28,51 @@ def _row(now=None, *, age_seconds=3600, queue_name="happywan"):
 
 
 class HappyWanRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_supervisor_validates_queue_and_starts_slots_and_recovery(self):
+        slot_started = asyncio.Event()
+        recovery_started = asyncio.Event()
+        started_slots = []
+        child_tasks = []
+        real_create_task = asyncio.create_task
+
+        async def fake_slot(slot):
+            started_slots.append(slot)
+            slot_started.set()
+            await asyncio.Event().wait()
+
+        async def fake_recovery_loop():
+            recovery_started.set()
+            await asyncio.Event().wait()
+
+        def capture_child_task(coro):
+            task = real_create_task(coro)
+            child_tasks.append(task)
+            return task
+
+        supervisor = None
+        with patch.object(happywan_worker, "HAPPYWAN_CONCURRENCY", 2), \
+             patch.object(happywan_worker, "assert_happywan_queue_isolated") as queue_guard, \
+             patch.object(happywan_worker, "_happywan_worker_slot", side_effect=fake_slot), \
+             patch.object(happywan_worker, "_happywan_recovery_loop", side_effect=fake_recovery_loop), \
+             patch.object(asyncio, "create_task", side_effect=capture_child_task):
+            try:
+                supervisor = real_create_task(happywan_worker.run_happywan_worker())
+                await asyncio.wait_for(
+                    asyncio.gather(slot_started.wait(), recovery_started.wait()),
+                    timeout=2,
+                )
+                self.assertEqual(set(started_slots), {1, 2})
+                queue_guard.assert_called_once_with(happywan_worker.HAPPYWAN_QUEUE_NAME)
+                self.assertEqual(len(child_tasks), 3)
+            finally:
+                if supervisor is not None:
+                    supervisor.cancel()
+                    await asyncio.gather(supervisor, return_exceptions=True)
+                for task in child_tasks:
+                    task.cancel()
+                if child_tasks:
+                    await asyncio.gather(*child_tasks, return_exceptions=True)
+
     async def test_old_proven_orphan_is_refunded_and_closed(self):
         now = datetime.now(timezone.utc)
         with patch("happywan_worker.happywan_refund_exists", side_effect=[False, True]), \
