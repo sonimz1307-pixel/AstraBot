@@ -40,6 +40,7 @@ class TimewebStagingSetupTests(unittest.TestCase):
             "daily_revenue",
             "daily_paid_generations",
             "daily_provider_evidence",
+            "daily_provider_usage",
             "daily_provider_usage_cost_estimate",
             "daily_tbank_receipts",
         ):
