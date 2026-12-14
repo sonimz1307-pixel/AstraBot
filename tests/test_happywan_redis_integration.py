@@ -202,15 +202,17 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
         }
         stream = queue_redis._reliable_stream_key(self.queue_name)
 
-        with patch("happywan_worker.HAPPYWAN_QUEUE_NAME", self.queue_name), \\
-             patch("happywan_worker.load_happywan_task_id", return_value=""), \\
-             patch("happywan_worker.is_happywan_provider_submission_started", return_value=False), \\
-             patch("happywan_worker.persist_happywan_task_id", return_value=True), \\
-             patch("happywan_worker.wan3_release_enqueue_marker", new=AsyncMock(return_value=True)), \\
-             patch(
-                 "app.services.workspace_worker_jobs.process_workspace_video_job",
-                 side_effect=fake_process_workspace_job,
-             ):
+        with (
+            patch("happywan_worker.HAPPYWAN_QUEUE_NAME", self.queue_name),
+            patch("happywan_worker.load_happywan_task_id", return_value=""),
+            patch("happywan_worker.is_happywan_provider_submission_started", return_value=False),
+            patch("happywan_worker.persist_happywan_task_id", return_value=True),
+            patch("happywan_worker.wan3_release_enqueue_marker", new=AsyncMock(return_value=True)),
+            patch(
+                "app.services.workspace_worker_jobs.process_workspace_video_job",
+                side_effect=fake_process_workspace_job,
+            ),
+        ):
             await queue_redis.enqueue_reliable_job(
                 job, self.queue_name, dedupe_ttl_sec=0
             )
