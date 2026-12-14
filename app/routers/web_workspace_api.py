@@ -7664,7 +7664,44 @@ async def workspace_video_run(
     except Exception as e:
         wan3_recovery_pending = False
         if charged and cost_tokens > 0:
-            if provider == "wan3":
+            if provider == "happywan":
+                enqueue_state = None
+                if happywan_enqueue_started and not happywan_enqueue_confirmed:
+                    try:
+                        enqueue_state = await reliable_job_was_enqueued(
+                            queue_name=HAPPYWAN_QUEUE_NAME, job_id=happywan_job_id
+                        )
+                    except Exception:
+                        enqueue_state = None
+                if enqueue_state is True:
+                    happywan_recovery_pending = True
+                elif enqueue_state is None and happywan_enqueue_started and not happywan_enqueue_confirmed:
+                    happywan_recovery_pending = True
+                else:
+                    try:
+                        if not isinstance(happywan_charge, dict):
+                            raise RuntimeError("HappyWan route refund missing original charge")
+                        await asyncio.to_thread(
+                            refund_happywan_once,
+                            happywan_charge,
+                            meta={"origin": "workspace_video", "stage": "route", "job_id": happywan_job_id,
+                                  "error": str(e)[:300]},
+                        )
+                        from happywan_billing import mark_happywan_refund_reconciled
+                        await asyncio.to_thread(mark_happywan_refund_reconciled, charge_ref_id, stage="route_enqueue_not_confirmed")
+                    except Exception as refund_exc:
+                        happywan_recovery_pending = True
+                        try:
+                            from happywan_billing import mark_happywan_refund_pending
+                            await asyncio.to_thread(
+                                mark_happywan_refund_pending, charge_ref_id,
+                                job_id=happywan_job_id, queue_name=HAPPYWAN_QUEUE_NAME,
+                                tokens=int(cost_tokens), stage="workspace_route_refund_failed",
+                                error=str(refund_exc),
+                            )
+                        except Exception as marker_exc:
+                            print(f"[workspace/happywan] refund-pending marker failed ref={charge_ref_id}: {marker_exc}", flush=True)
+            elif provider == "wan3":
                 if wan3_enqueue_started and not wan3_enqueue_confirmed:
                     # The Redis Lua enqueue is atomic, but the network response can
                     # be lost after commit. Defer the decision to the reconciler,
@@ -7703,7 +7740,16 @@ async def workspace_video_run(
                 except Exception:
                     pass
         if generation_id and generation_inserted:
-            if provider == "wan3" and charged and wan3_enqueue_started and not wan3_enqueue_confirmed:
+            if provider == "happywan" and charged and happywan_recovery_pending:
+                try:
+                    _update_workspace_generation(generation_id, {
+                        "status": "queued",
+                        "error_code": "queue_reconcile_pending",
+                        "error_message": str(e)[:1000],
+                    })
+                except Exception:
+                    pass
+            elif provider == "wan3" and charged and wan3_enqueue_started and not wan3_enqueue_confirmed:
                 # The request does not know whether Redis committed. Keep the DB
                 # record non-terminal: the reliable worker may already own it.
                 try:
@@ -7720,6 +7766,11 @@ async def workspace_video_run(
                     str(e),
                     error_code=("refund_pending" if provider == "wan3" and wan3_recovery_pending else "queue_error"),
                 )
+        if provider == "happywan" and happywan_recovery_pending:
+            raise HTTPException(
+                status_code=503,
+                detail="HappyWan queue or refund state is being reconciled automatically. Do not resubmit the same generation.",
+            )
         if provider == "wan3" and wan3_recovery_pending:
             raise HTTPException(
                 status_code=503,
