@@ -6502,6 +6502,7 @@ def _workspace_video_charge_spec(
             resolution=normalized_resolution,
             duration=normalized_duration,
             input_video_seconds=input_video_seconds,
+            mode=normalized_mode,
             tier="standard",
         )
         return {
@@ -7083,7 +7084,11 @@ async def workspace_video_run(
                 raise HTTPException(status_code=400, detail="HappyWan Edit / Extend uses one source video, not first/last keyframes.")
             if reference_video_total_duration_sec > 45.0 or reference_audio_total_duration_sec > 45.0:
                 raise HTTPException(status_code=400, detail="HappyWan Edit / Extend input video/audio references cannot exceed 45 seconds.")
-            output_reserved_seconds = 45.0 if duration == -1 else float(duration)
+            output_reserved_seconds = (
+                reference_video_total_duration_sec
+                if mode == "video_edit"
+                else (45.0 if duration == -1 else float(duration))
+            )
             if reference_video_total_duration_sec + output_reserved_seconds > 90.0:
                 raise HTTPException(status_code=400, detail="HappyWan Edit / Extend combined input and output video duration cannot exceed 90 seconds.")
         elif mode == "omni_reference":
@@ -7417,7 +7422,7 @@ async def workspace_video_run(
             "prompt": prompt,
             "status": "queued",
             "aspect_ratio": aspect_ratio,
-            "duration_sec": (int(charge_meta["output_reserved_seconds"]) if provider == "happywan" else (int(charge_meta["output_seconds"]) if provider == "seedance25" and duration == -1 else int(duration or 0))),
+            "duration_sec": (int(math.ceil(float(charge_meta["output_reserved_seconds"]))) if provider == "happywan" else (int(charge_meta["output_seconds"]) if provider == "seedance25" and duration == -1 else int(duration or 0))),
             "resolution": resolution,
             "enable_audio": bool(enable_audio),
             "origin": "workspace",
