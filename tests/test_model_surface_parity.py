@@ -107,6 +107,10 @@ class ModelSurfaceParityTests(unittest.TestCase):
         )
         self.assertIn("def happywan_tariff_summary()", backend)
         self.assertIn("happywan_tariff_summary()", main)
+        self.assertIn("mode=happywan_mode,", main)
+        self.assertIn("mode=normalized_mode,", _read("app/routers/web_workspace_api.py"))
+        self.assertIn('if mode == "edit":', backend)
+        self.assertIn("return input_seconds", backend)
         self.assertIn("Тариф Standard утверждён", main)
 
         telegram_webapp = _read("webapp_kling.html")
