@@ -360,6 +360,83 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.posts[0][1]["json"]["input"]["resolution"], "720P")
         self.assertEqual(client.posts[0][1]["json"]["input"]["duration"], 5)
 
+    async def test_workspace_edit_with_image_and_audio_references_reach_fake_kie(self):
+        user_id = 6464
+        generation_id = str(uuid4())
+        job_id = "workspace-happywan-edit-" + uuid4().hex
+        charge_ref_id = str(uuid4())
+        queue_name = self._new_queue()
+        self.created_jobs.append((queue_name, job_id))
+        image_url = "https://cdn.example.test/workspace-edit-image.jpg"
+        source_video_url = "https://cdn.example.test/workspace-edit-source.mp4"
+        audio_url = "https://cdn.example.test/workspace-edit-audio.mp3"
+        upload_urls = {
+            "workspace-source-video": source_video_url,
+            "workspace-audio-reference": audio_url,
+        }
+        job = {
+            "job_id": job_id,
+            "kind": "workspace_video_run",
+            "generation_id": generation_id,
+            "user_id": user_id,
+            "provider": "happywan",
+            "model": "happywan/video",
+            "mode": "video_edit",
+            "prompt": "Edit the source video using the supplied visual and audio references",
+            "duration": -1,
+            "resolution": "720P",
+            "aspect_ratio": "adaptive",
+            "enable_audio": True,
+            "charge_tokens": 102,
+            "charge_ref_id": charge_ref_id,
+            "happywan_charge": {
+                "user_id": user_id,
+                "amount": 102,
+                "ref_id": charge_ref_id,
+                "fingerprint": "d" * 64,
+                "model": "happywan/video",
+                "resolution": "720P",
+                "origin": "workspace_video",
+            },
+            "initial_submission": True,
+            "tier": "standard",
+            "reference_image_urls": [image_url],
+            "reference_video_upload_ids": ["workspace-source-video"],
+            "reference_audio_upload_ids": ["workspace-audio-reference"],
+            "reference_video_durations_sec": [6.0],
+            "reference_audio_durations_sec": [4.0],
+        }
+        await queue_redis.enqueue_reliable_job(
+            job, queue_name=queue_name, dedupe_ttl_sec=0
+        )
+
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(
+                workspace_worker_jobs, "_workspace_upload_url",
+                side_effect=lambda _uid, upload_id: upload_urls[upload_id],
+            ))
+            stack.enter_context(patch.object(workspace_worker_jobs.ww, "supabase", None))
+            stack.enter_context(patch.object(
+                workspace_worker_jobs.ww, "_update_workspace_generation", return_value=None
+            ))
+            stack.enter_context(patch.object(
+                workspace_worker_jobs.ww, "_finalize_workspace_generation_from_url",
+                new=AsyncMock(return_value=None),
+            ))
+            self._worker_patches(stack, queue_name)
+            state = await self._run_worker_until_terminal(queue_name, job_id)
+
+        self.assertEqual(state.get("task_id"), _FakeKieAsyncClient.task_id)
+        client = _FakeKieAsyncClient.instances[-1]
+        self.assertEqual(len(client.posts), 1)
+        payload = client.posts[0][1]["json"]
+        self.assertEqual(payload["input"]["reference_task_type"], "edit")
+        self.assertEqual(payload["input"]["duration"], -1)
+        self.assertEqual(payload["input"]["reference_image_urls"], [image_url])
+        self.assertEqual(payload["input"]["reference_video_urls"], [source_video_url])
+        self.assertEqual(payload["input"]["reference_audio_urls"], [audio_url])
+
     async def test_telegram_edit_with_image_and_audio_references_reach_fake_kie(self):
         user_id = 5353
         chat_id = 5353
