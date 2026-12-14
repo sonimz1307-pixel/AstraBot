@@ -7673,7 +7673,7 @@ async def workspace_video_run(
                         )
                     except Exception:
                         enqueue_state = None
-                if enqueue_state is True:
+                if happywan_enqueue_confirmed or enqueue_state is True:
                     happywan_recovery_pending = True
                 elif enqueue_state is None and happywan_enqueue_started and not happywan_enqueue_confirmed:
                     happywan_recovery_pending = True
