@@ -183,29 +183,6 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
             "client_request_id": client_request_id,
         })
 
-        async def fake_workspace_provider(**kwargs):
-            self.assertEqual(kwargs["provider"], "happywan")
-            return await happywan_kie.run_happywan_video(
-                user_id=kwargs["user_id"],
-                job_id=kwargs["job_id"],
-                charge_ref_id=kwargs["charge_ref_id"],
-                prompt=kwargs["prompt"],
-                resolution=kwargs["resolution"],
-                duration=kwargs["duration"],
-                aspect_ratio=kwargs["aspect_ratio"],
-                audio=kwargs["enable_audio"],
-                mode="auto",
-                tier=kwargs["tier"],
-                reference_image_urls=kwargs["reference_image_urls_direct"] or [],
-                reference_video_urls=kwargs["reference_video_urls_direct"] or [],
-                reference_audio_urls=kwargs["reference_audio_urls_direct"] or [],
-                measured_video_seconds=kwargs["measured_video_seconds"],
-                measured_audio_seconds=kwargs["measured_audio_seconds"],
-                on_task_id=kwargs["provider_task_id_callback"],
-                resume_task_id=kwargs["resume_task_id"],
-                initial_submission=kwargs["initial_submission"],
-            )
-
         from contextlib import ExitStack
         with ExitStack() as stack:
             stack.enter_context(patch.object(workspace_api, "HAPPYWAN_GENERATION_ENABLED", True))
@@ -229,12 +206,14 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(patch.object(
                 workspace_api, "prepare_happywan_charge", return_value=charge
             ))
+            # Keep the application database completely out of this CI test.
+            stack.enter_context(patch.object(workspace_api, "supabase", None))
             stack.enter_context(patch.object(
                 workspace_worker_jobs.ww, "_update_workspace_generation", return_value=None
             ))
             stack.enter_context(patch.object(
-                workspace_worker_jobs.ww, "_run_workspace_video_job",
-                side_effect=fake_workspace_provider,
+                workspace_worker_jobs.ww, "_finalize_workspace_generation_from_url",
+                new=AsyncMock(return_value=None),
             ))
             self._worker_patches(stack, queue_name)
 
