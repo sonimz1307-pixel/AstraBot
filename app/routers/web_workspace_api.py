@@ -109,6 +109,7 @@ from happywan_billing import (
     charge_happywan_once, prepare_happywan_charge, refund_happywan_once,
 )
 from happywan_kie import (
+    HappyWanTaskFailedError, HappyWanTaskPendingError,
     normalize_happywan_aspect_ratio, normalize_happywan_duration,
     normalize_happywan_resolution, happywan_tokens_for_seconds,
 )
@@ -3554,6 +3555,43 @@ async def _run_workspace_video_job(
         # The result was generated, so refunding it would be incorrect. Reliable
         # queues may retry; the DB scanner also recovers its persisted URL.
         raise
+    except HappyWanTaskPendingError as e:
+        if provider == "happywan":
+            try:
+                patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
+                if seedance25_task_id:
+                    patch["task_id"] = seedance25_task_id
+                if provider_video_url:
+                    patch["provider_video_url"] = provider_video_url
+                _update_workspace_generation(generation_id, patch)
+            except Exception:
+                pass
+        raise
+    except HappyWanTaskFailedError as e:
+        _mark_workspace_generation_failed(generation_id, str(e), error_code="provider_error")
+        if int(charge_tokens or 0) > 0:
+            try:
+                if not isinstance(happywan_charge, dict):
+                    raise RuntimeError("HappyWan terminal refund requires the original billing charge")
+                await asyncio.to_thread(
+                    refund_happywan_once,
+                    happywan_charge,
+                    meta={"origin": "workspace_video", "generation_id": generation_id,
+                          "stage": "provider_terminal_fail", "error": str(e)[:300]},
+                )
+                from happywan_billing import mark_happywan_refund_reconciled
+                await asyncio.to_thread(mark_happywan_refund_reconciled, charge_ref_id, stage="provider_terminal_fail")
+            except Exception as refund_exc:
+                try:
+                    _update_workspace_generation(
+                        generation_id,
+                        {"status": "failed", "error_code": "refund_pending",
+                         "error_message": f"{str(e)[:650]} | HappyWan token refund pending: {str(refund_exc)[:250]}"},
+                    )
+                except Exception:
+                    pass
+                raise HappyWanTaskPendingError(f"HappyWan terminal failure refund is pending: {refund_exc}") from refund_exc
+        return False
     except Wan3TaskPendingError as e:
         if provider == "wan3":
             try:
