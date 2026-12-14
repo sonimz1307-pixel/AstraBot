@@ -229,6 +229,12 @@ def _guess_media(raw: bytes, kind: str, filename: str = "") -> tuple[str, str]:
     raise HappyWanKieError("Unsupported HappyWan reference kind")
 
 
+def validate_happywan_image_bytes(raw: bytes, filename: str = "") -> tuple[str, str]:
+    if not raw or len(raw) > 30 * 1024 * 1024:
+        raise HappyWanKieError("HappyWan image reference must be non-empty and no larger than 30 MB")
+    return _guess_media(bytes(raw), "image", filename)
+
+
 def upload_happywan_reference_bytes(user_id: int, kind: str, idx: int, raw: bytes, *, filename: str = "") -> str:
     if not raw:
         raise HappyWanKieError("HappyWan reference file is empty")
