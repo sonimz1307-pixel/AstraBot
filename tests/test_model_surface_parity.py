@@ -82,6 +82,17 @@ class ModelSurfaceParityTests(unittest.TestCase):
             happywan_worker,
         )
 
+    def test_happywan_client_request_id_rotates_after_server_acceptance(self):
+        run_video = _read("web_workspace_frontend/app.js").split("async function runVideo()", 1)[1].split("async function runImage()", 1)[0]
+        accepted = "state.video.providerTaskId = data.task_id || data.generation_id || '';"
+        generation_guard = "if (!state.video.generationId)"
+        rotate = "if (state.video.provider === 'happywan') state.video.clientRequestId = '';"
+        self.assertIn(accepted, run_video)
+        self.assertIn(generation_guard, run_video)
+        self.assertIn(rotate, run_video)
+        self.assertLess(run_video.index(accepted), run_video.index(generation_guard))
+        self.assertLess(run_video.index(generation_guard), run_video.index(rotate))
+
     def test_happywan_approved_rates_match_website_backend_and_telegram(self):
         backend = _read("happywan_kie.py")
         frontend = _read("web_workspace_frontend/app.js")

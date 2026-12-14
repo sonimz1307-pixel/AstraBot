@@ -10670,6 +10670,9 @@ async function runVideo() {
       toast('error', 'Ошибка запуска', state.video.errorText);
       return;
     }
+    // The accepted request is now durable server-side. Rotate the key so a
+    // deliberate later run with identical settings creates a new generation.
+    if (state.video.provider === 'happywan') state.video.clientRequestId = '';
     state.video.statusText = data.status_text || 'Генерация началась.';
     if (data.source_video_upload_id) state.video.switchxSourceUploadId = data.source_video_upload_id;
     if (state.video.provider === 'switchx' && hasManualRef) {
