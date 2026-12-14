@@ -16606,6 +16606,10 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         if st.get("mode") in ("seedance_i2v", "seedance_omni"):
             settings = st.get("seedance_settings") or {}
             provider_kind = str(settings.get("provider_kind") or "seedance").strip().lower() or "seedance"
+            happywan_mode = str(settings.get("happywan_mode") or "").strip().lower()
+            if provider_kind == "happywan" and st.get("mode") == "seedance_omni" and happywan_mode in {"edit", "extend"}:
+                await tg_send_message(chat_id, "HappyWan Edit / Extend принимает только одно исходное видео. Фото references в этом режиме не поддерживаются.", reply_markup=_seedance_refs_collect_kb())
+                return {"ok": True}
             limit = int(settings.get("max_images") or (7 if _seedance_uses_kie_backend(settings) else 2))
             total_limit = int(settings.get("max_total_refs") or 12)
 
@@ -16961,6 +16965,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             duration_hint = float(vid.get("duration") or 0)
             settings = st.get("seedance_settings") or {}
             provider_kind = str(settings.get("provider_kind") or "").strip().lower()
+            happywan_mode = str(settings.get("happywan_mode") or "").strip().lower()
             max_single_video = 45.0 if provider_kind == "happywan" else (30.0 if provider_kind == "seedance25" else (15.0 if provider_kind == "wan3" else 15.4))
             try:
                 video_size_bytes = int(vid.get("file_size") or 0)
