@@ -280,7 +280,7 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         self.lookup.return_value = order
         notice = proof(Status="REFUNDED", Amount=0)
         notice["Token"] = bank.signature(notice, "fake-secret")
-        with patch.object(bank, "bank_call", new=AsyncMock()) as call, patch.dict(os.environ, {}, clear=True):
+        with patch.object(bank, "bank_call", new=AsyncMock()) as call, patch.dict(os.environ, {"TBANK_REFUNDS_WEBHOOK_ENABLED": "0"}):
             with self.assertRaisesRegex(RuntimeError, "refund reconciliation is disabled"):
                 await bank.handle_notice(notice)
         call.assert_not_awaited()
