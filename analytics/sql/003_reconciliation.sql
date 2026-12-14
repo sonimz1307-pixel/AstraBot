@@ -12,7 +12,7 @@ WITH p AS (
    ELSE 'ledger:' || id::text
  END AS payment_key,
  (SELECT val::numeric FROM unnest(ARRAY[meta::jsonb->>'amount_rub',meta::jsonb->>'rub',meta::jsonb->>'amount',meta::jsonb->'metadata'->>'amount_rub',meta::jsonb->'metadata'->>'rub',meta::jsonb->'metadata'->>'amount']) WITH ORDINALITY AS a(val,n) WHERE CASE WHEN val ~ '^[0-9]{1,18}(\.[0-9]{1,8})?$' THEN val::numeric > 0 ELSE false END ORDER BY n LIMIT 1) AS amount
- FROM public.bot_balance_ledger WHERE delta_tokens > 0 AND reason IN ('yookassa_topup','yookassa_subscription')
+ FROM public.bot_balance_ledger WHERE delta_tokens > 0 AND reason IN ('yookassa_topup','yookassa_subscription','tbank_topup','tbank_subscription')
 ), ranked AS (
  SELECT *,
         row_number() OVER (PARTITION BY payment_key ORDER BY created_at,id) AS rn,
