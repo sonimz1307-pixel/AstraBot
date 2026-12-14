@@ -2089,7 +2089,7 @@ async def tg_account_info(request: Request):
         return {
             "ok": False,
             "error": "telegram_auth_required",
-            "message": "Откройте личный кабинет из Telegram-бота.",
+            "message": "Откройте личный кабинет из Telegram-бота командой /cabinet.",
         }
 
     balance = 0
@@ -2141,7 +2141,7 @@ async def tg_balance_history(request: Request, limit: int = 50):
             "error": "telegram_auth_required",
             "items": [],
             "balance_tokens": 0,
-            "message": "Откройте личный кабинет из Telegram-бота.",
+            "message": "Откройте личный кабинет из Telegram-бота командой /cabinet.",
         }
 
     try:
@@ -2239,7 +2239,7 @@ async def tg_subscription_create(request: Request):
 
     user_id = _tg_user_id_from_request(request, payload)
     if user_id <= 0:
-        return {"ok": False, "error": "telegram_auth_required", "message": "Откройте личный кабинет из Telegram-бота."}
+        return {"ok": False, "error": "telegram_auth_required", "message": "Откройте личный кабинет из Telegram-бота командой /cabinet."}
 
     plan_code = str(payload.get("plan_code") or "").strip().lower()
     plan = _public_subscription_plan_for_tg(plan_code)
@@ -2345,7 +2345,7 @@ async def tg_topup_create(request: Request):
         return {
             "ok": False,
             "error": "telegram_auth_required",
-            "message": "Откройте личный кабинет из Telegram-бота.",
+            "message": "Откройте личный кабинет из Telegram-бота командой /cabinet.",
         }
 
     try:
@@ -3759,7 +3759,7 @@ async def tg_yookassa_payment_status(request: Request):
 
     user_id = _tg_user_id_from_request(request, payload)
     if user_id <= 0:
-        return {"ok": False, "error": "user_id_required", "message": "Откройте личный кабинет из Telegram-бота."}
+        return Response(status_code=403, content="forbidden")
 
     payment_id = str(payload.get("payment_id") or "").strip()
     if not payment_id:
