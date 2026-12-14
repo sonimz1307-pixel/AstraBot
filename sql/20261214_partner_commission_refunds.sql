@@ -469,8 +469,8 @@ BEGIN
         IF v_existing.source_payment_id <> p_source_payment_id
            OR v_existing.payment_amount_rub <> p_payment_amount_rub
            OR v_existing.currency <> upper(p_currency)
-           OR coalesce(v_existing.meta->>'cumulative_refunded_amount_rub', '') <>
-              p_cumulative_refunded_amount_rub::text THEN
+           OR coalesce(nullif(v_existing.meta->>'cumulative_refunded_amount_rub', '')::numeric, -1) <>
+              p_cumulative_refunded_amount_rub THEN
             RAISE EXCEPTION 'conflicting T-Bank refund snapshot identity';
         END IF;
         v_result := public.partner_reconcile_payment_refunds('tbank', p_source_payment_id);
@@ -536,6 +536,9 @@ BEGIN
 
     IF v_result IS NULL OR jsonb_typeof(v_result) <> 'object' THEN
         RAISE EXCEPTION 'existing partner commission RPC returned an invalid result';
+    END IF;
+    IF v_result->>'ok' IS DISTINCT FROM 'true' THEN
+        RETURN v_result;
     END IF;
 
     v_refund_result := public.partner_reconcile_payment_refunds(
