@@ -63,7 +63,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
         workspace_api = _read("app/routers/web_workspace_api.py")
         self.assertIn("HAPPYWAN_TARIFF_APPROVED = True", happywan)
         self.assertIn("HAPPYWAN_GENERATION_ENABLED = False", happywan)
-        self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", happywan)
+        self.assertIn("if not HAPPYWAN_GENERATION_ENABLED and not task_id:", happywan)
         self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", main)
         self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", workspace_api)
         self.assertIn("const HAPPYWAN_PREVIEW = true", frontend)
@@ -154,7 +154,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
         provider = _read("happywan_kie.py").split("async def run_happywan_video", 1)[1]
         self.assertLess(api.index("if not HAPPYWAN_GENERATION_ENABLED:"), api.index("prepare_happywan_charge("))
         self.assertLess(telegram.index("if not HAPPYWAN_GENERATION_ENABLED:"), telegram.index("charge_happywan_once"))
-        self.assertLess(provider.index("if not HAPPYWAN_GENERATION_ENABLED:"), provider.index("submit_happywan("))
+        self.assertLess(provider.index("if not HAPPYWAN_GENERATION_ENABLED and not task_id:"), provider.index("submit_happywan("))
 
     def test_telegram_settings_match_the_supported_model_controls(self):
         main = _read("main.py")
