@@ -12740,6 +12740,61 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
         
 
+        # ----- WebApp data (HappyWan settings) -----
+        if str(payload.get("type") or "").lower().strip() == "happywan_settings" or str(payload.get("provider") or provider_raw or "").lower().strip() == "happywan":
+            flow = str(payload.get("flow") or "text").lower().strip()
+            if flow not in {"text", "image", "omni", "edit", "extend"}:
+                flow = "text"
+            duration = -1 if flow == "edit" else normalize_happywan_duration(payload.get("duration") or 5)
+            resolution = normalize_happywan_resolution(payload.get("resolution") or "720P")
+            aspect_ratio = normalize_happywan_aspect_ratio(payload.get("aspect_ratio") or "adaptive")
+            if flow in {"edit", "extend"}:
+                aspect_ratio = "adaptive"
+            enable_audio = payload.get("enable_audio", True)
+            if not isinstance(enable_audio, bool):
+                enable_audio = str(enable_audio).lower().strip() not in {"0", "false", "no", "off"}
+            st.pop("seedance25_confirmation", None)
+            st.pop("seedance_last_submission", None)
+            st.pop("seedance_last_error", None)
+            st["seedance_settings"] = {
+                "provider_kind": "happywan",
+                "seedance_model": "happywan/video",
+                "task_type": "happywan/video",
+                "happywan_mode": flow,
+                "flow": flow,
+                "duration": duration,
+                "resolution": resolution,
+                "aspect_ratio": aspect_ratio,
+                "enable_audio": enable_audio,
+                "tier": "standard",
+                "max_images": (50 if flow == "omni" else (2 if flow == "image" else 0)),
+                "max_videos": (10 if flow == "omni" else (1 if flow in {"edit", "extend"} else 0)),
+                "max_audios": (10 if flow == "omni" else 0),
+                "max_total_refs": (70 if flow == "omni" else (2 if flow == "image" else (1 if flow in {"edit", "extend"} else 0))),
+                "prompt_limit": 20000,
+            }
+            st["ts"] = _now()
+            if flow == "text":
+                _set_mode(chat_id, user_id, "seedance_t2v")
+                st["seedance_t2v"] = {"step": "need_prompt"}
+                await tg_send_message(chat_id, f"✅ HappyWan Text → Video сохранён: {resolution}, {duration} сек. Тариф проходит проверку; платные запуски пока отключены.\n\nПришли промпт после включения модели.", reply_markup=_seedance_prompt_collect_kb("seedance_t2v"))
+                return {"ok": True}
+            if flow == "image":
+                _set_mode(chat_id, user_id, "seedance_i2v")
+                st["seedance_i2v"] = {"step": "need_images", "image_file_ids": [], "prompt": None}
+                await tg_send_message(chat_id, f"✅ HappyWan Image → Video сохранён: {resolution}, {duration} сек. После включения пришли 1–2 кадра и промпт.", reply_markup=_seedance_refs_collect_kb())
+                return {"ok": True}
+            _set_mode(chat_id, user_id, "seedance_omni")
+            st["seedance_omni"] = {"step": "collect_refs", "image_file_ids": [], "video_file_ids": [], "video_durations_sec": [], "audio_file_ids": [], "audio_durations_sec": [], "prompt": None}
+            if flow == "omni":
+                note = "После включения можно будет отправить до 50 изображений, 10 видео и 10 MP3/WAV. Входные видео и аудио суммарно до 45 сек."
+            elif flow == "edit":
+                note = "После включения отправь одно исходное видео MP4/MOV (до 45 сек). Промпт можно добавить."
+            else:
+                note = "После включения отправь одно исходное видео MP4/MOV (до 45 сек) и промпт для продления."
+            await tg_send_message(chat_id, f"✅ HappyWan {flow.title()} сохранён: {resolution}, {'автоматическая длительность' if duration == -1 else str(duration) + ' сек'}.\n\n{note}\nПлатные запуски пока отключены.", reply_markup=_seedance_refs_collect_kb())
+            return {"ok": True}
+
         # ----- WebApp data (Wan 3.0 settings) -----
         if str(payload.get("type") or "").lower().strip() == "wan3_settings" or str(payload.get("provider") or provider_raw or "").lower().strip() == "wan3":
             flow = str(payload.get("flow") or "text").lower().strip()
