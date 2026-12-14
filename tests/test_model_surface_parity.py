@@ -91,6 +91,11 @@ class ModelSurfaceParityTests(unittest.TestCase):
             telegram_webapp,
         )
         self.assertIn("Генерации отключены до безопасной проверки", telegram_webapp)
+        self.assertIn("<h3>HappyWan Standard · Preview</h3>", telegram_webapp)
+        self.assertIn(
+            "note:'Standard: 480p — 1, 720p — 2, 1080p — 4 токена/сек; запуск отключён до проверки'",
+            telegram_webapp,
+        )
 
     def test_happywan_generation_gates_run_before_any_charge_or_provider_submission(self):
         api = _read("app/routers/web_workspace_api.py").split('@router.post("/video/run")', 1)[1]
