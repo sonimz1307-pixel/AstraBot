@@ -186,17 +186,31 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
         import happywan_worker
 
         workspace_worker_jobs = types.ModuleType("app.services.workspace_worker_jobs")
-        workspace_worker_jobs.process_workspace_video_job = None
         workspace_worker_jobs.process_tg_happywan_video_job = AsyncMock(return_value=False)
 
         processed = asyncio.Event()
         seen = {}
+        client = _FakeKieClient()
+        payload = {
+            "model": "happywan/video",
+            "input": {"prompt": "offline worker consumer test only", "resolution": "720P"},
+        }
 
         async def fake_process_workspace_job(job, *, on_provider_task_id):
             seen.update(job)
-            await on_provider_task_id("kie-task-worker-ci-1")
+            task_id = await submit_happywan(
+                client=client,
+                journal=RedisHappyWanJournal(self.redis),
+                job_id=job["job_id"],
+                payload=payload,
+                token="fake-test-token",
+                initial_submission=bool(job.get("initial_submission")),
+            )
+            await on_provider_task_id(task_id)
             processed.set()
             return True
+
+        workspace_worker_jobs.process_workspace_video_job = fake_process_workspace_job
 
         charge_ref_id = str(uuid4())
         job = {
@@ -207,8 +221,6 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "prompt": "offline worker consumer test only",
         }
         stream = queue_redis._reliable_stream_key(self.queue_name)
-
-        workspace_worker_jobs.process_workspace_video_job = fake_process_workspace_job
 
         with (
             patch.dict(sys.modules, {"app.services.workspace_worker_jobs": workspace_worker_jobs}),
@@ -236,7 +248,9 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.sleep(0.02)
 
                 self.assertTrue(seen.get("initial_submission"))
-                self.assertEqual(state.get("task_id"), "kie-task-worker-ci-1")
+                self.assertEqual(len(client.posts), 1)
+                self.assertEqual(client.posts[0][0], "https://api.kie.ai/api/v1/jobs/createTask")
+                self.assertEqual(state.get("task_id"), "kie-task-test-1")
                 self.assertEqual(state.get("terminal"), "completed")
                 self.assertEqual(state.get("phase"), "completed")
                 self.assertEqual(stream_length, 0)
