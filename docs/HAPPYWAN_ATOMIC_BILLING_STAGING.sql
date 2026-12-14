@@ -26,7 +26,7 @@ BEGIN
         RAISE EXCEPTION 'HappyWan billing: audited atomic charge/refund RPC is missing';
     END IF;
 
-    IF md5(regexp_replace(btrim(replace(pg_get_functiondef(charge_rpc), chr(13), ''), E'\\n '), E'\\n+', E'\\n', 'g'))
+    IF md5(regexp_replace(btrim(replace(pg_get_functiondef(charge_rpc), chr(13), ''), E'\n '), E'\n+', E'\n', 'g'))
        NOT IN ('c4ddc70292934b48afc4d3cd2925529d', 'e6b2609ea28e3c76b378301c085c1b26') THEN
         RAISE EXCEPTION 'HappyWan billing: charge RPC definition changed; review before migration';
     END IF;
