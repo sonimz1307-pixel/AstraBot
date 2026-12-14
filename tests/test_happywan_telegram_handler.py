@@ -287,10 +287,10 @@ class HappyWanTelegramHandlerE2ETests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["ok"])
         send_message.assert_awaited_once()
         self.assertIn("токены не списываются", send_message.await_args.args[1])
-        queue_conflicts.assert_not_awaited()
-        prepare_charge.assert_not_awaited()
-        charge.assert_not_awaited()
-        enqueue.assert_not_awaited()
+        queue_conflicts.assert_not_called()
+        prepare_charge.assert_not_called()
+        charge.assert_not_called()
+        enqueue.assert_not_called()
 
 
 if __name__ == "__main__":
