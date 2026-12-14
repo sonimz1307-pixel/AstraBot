@@ -216,6 +216,19 @@ from wan3_billing import (
     Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending, refund_wan3_once,
 )
 from wan3_queue_guard import wan3_queue_conflicts
+from happywan_config import HAPPYWAN_QUEUE_NAME
+from happywan_queue_guard import happywan_queue_conflicts
+from happywan_kie import (
+    HAPPYWAN_TARIFF_ENABLED, happywan_tokens_for_seconds,
+    normalize_happywan_aspect_ratio, normalize_happywan_duration,
+    normalize_happywan_resolution,
+)
+from happywan_billing import (
+    HappyWanInsufficientBalance, HappyWanBillingUnconfirmed,
+    prepare_happywan_charge, charge_happywan_once,
+    get_happywan_charge_amount, refund_happywan_once,
+    mark_happywan_refund_pending, mark_happywan_refund_reconciled,
+)
 from app.routers.tts import router as tts_router
 from app.services.video_editor_service import create_workspace_upload_record, probe_media
 
@@ -5887,6 +5900,16 @@ def _seedance25_submission_ids(user_id: int, submission_nonce: str) -> Tuple[str
     identity = f"{int(user_id)}:{nonce}"
     job_uuid = uuid5(NAMESPACE_URL, f"nabex:seedance25:job:{identity}")
     charge_uuid = uuid5(NAMESPACE_URL, f"nabex:seedance25:charge:{identity}")
+    return job_uuid.hex, str(charge_uuid)
+
+
+def _happywan_submission_ids(user_id: int, submission_nonce: str) -> Tuple[str, str]:
+    nonce = str(submission_nonce or "").strip()
+    if not nonce:
+        raise ValueError("HappyWan submission nonce is missing")
+    nonce_uuid = uuid4() if False else __import__("uuid").UUID(nonce)
+    job_uuid = uuid5(NAMESPACE_URL, f"nabex:happywan:job:{int(user_id)}:{nonce_uuid}")
+    charge_uuid = uuid5(NAMESPACE_URL, f"nabex:happywan:telegram_video:{int(user_id)}:{nonce_uuid}")
     return job_uuid.hex, str(charge_uuid)
 
 
