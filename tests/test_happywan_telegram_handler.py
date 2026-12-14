@@ -251,5 +251,47 @@ class HappyWanTelegramHandlerE2ETests(unittest.IsolatedAsyncioTestCase):
         ))
 
 
+    async def test_generation_gate_blocks_before_billing_or_queue(self):
+        send_message = AsyncMock(return_value=7003)
+        queue_conflicts = AsyncMock(return_value=[])
+        prepare_charge = AsyncMock()
+        charge = AsyncMock()
+        enqueue = AsyncMock()
+
+        scope = {
+            "Any": Any,
+            "Dict": Dict,
+            "_now": time.time,
+            "HAPPYWAN_GENERATION_ENABLED": False,
+            "happywan_tariff_summary": lambda: "480p — 1, 720p — 2, 1080p — 4 токена/сек",
+            "_help_menu_for": lambda _uid: {"keyboard": []},
+            "tg_send_message": send_message,
+            "happywan_queue_conflicts": queue_conflicts,
+            "prepare_happywan_charge": prepare_charge,
+            "charge_happywan_once": charge,
+            "enqueue_reliable_job": enqueue,
+        }
+        _extract_main_functions({"_seedance_start_generation_from_prompt"}, scope)
+
+        state = {
+            "mode": "seedance_t2v",
+            "seedance_settings": {
+                "provider_kind": "happywan",
+                "happywan_mode": "text",
+            },
+        }
+        result = await scope["_seedance_start_generation_from_prompt"](
+            8181, 8181, state, "must remain blocked", confirmed=True,
+        )
+
+        self.assertTrue(result["ok"])
+        send_message.assert_awaited_once()
+        self.assertIn("токены не списываются", send_message.await_args.args[1])
+        queue_conflicts.assert_not_awaited()
+        prepare_charge.assert_not_awaited()
+        charge.assert_not_awaited()
+        enqueue.assert_not_awaited()
+
+
 if __name__ == "__main__":
     unittest.main()
