@@ -252,6 +252,54 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.posts[0][1]["json"]["input"]["resolution"], "720P")
         self.assertEqual(client.posts[0][1]["json"]["input"]["duration"], 5)
 
+    async def test_workspace_worker_resumes_persisted_task_id_without_new_submission(self):
+        existing_task_id = "happywan-already-created-task"
+        job = {
+            "job_id": "workspace-resume-" + uuid4().hex,
+            "generation_id": str(uuid4()),
+            "user_id": 7373,
+            "provider": "happywan",
+            "model": "happywan/video",
+            "mode": "text_to_video",
+            "prompt": "resume existing provider task",
+            "duration": 5,
+            "resolution": "720P",
+            "aspect_ratio": "16:9",
+            "enable_audio": True,
+            "initial_submission": False,
+            "resume_task_id": existing_task_id,
+            "charge_ref_id": str(uuid4()),
+            "charge_tokens": 10,
+            "happywan_charge": {"ref_id": str(uuid4()), "amount": 10},
+            "refund_reason": "happywan_video_refund",
+            "tier": "standard",
+        }
+        run_provider = AsyncMock(return_value=_FakeKieAsyncClient.result_url)
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(workspace_api, "supabase", None))
+            stack.enter_context(patch.object(
+                workspace_api, "_update_workspace_generation", return_value=None
+            ))
+            stack.enter_context(patch.object(
+                workspace_api, "_finalize_workspace_generation_from_url",
+                new=AsyncMock(return_value=None),
+            ))
+            stack.enter_context(patch.object(
+                happywan_kie, "run_happywan_video", new=run_provider
+            ))
+            result = await workspace_worker_jobs.process_workspace_video_job(
+                job, on_provider_task_id=AsyncMock()
+            )
+
+        self.assertTrue(result)
+        run_provider.assert_awaited_once()
+        self.assertEqual(
+            run_provider.await_args.kwargs["resume_task_id"],
+            existing_task_id,
+        )
+        self.assertFalse(run_provider.await_args.kwargs["initial_submission"])
+
     async def test_telegram_reliable_worker_to_fake_kie_and_video_delivery(self):
         user_id = 5252
         chat_id = 5252
