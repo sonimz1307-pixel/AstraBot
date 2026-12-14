@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import happywan_kie
@@ -179,10 +180,14 @@ class HappyWanContractTests(unittest.TestCase):
                 return False
 
         async def scenario():
+            fake_httpx = SimpleNamespace(
+                Timeout=lambda *args, **kwargs: None,
+                AsyncClient=lambda **kwargs: _Client(),
+            )
             with (
+                patch.dict("sys.modules", {"httpx": fake_httpx}),
                 patch.object(happywan_kie, "HAPPYWAN_GENERATION_ENABLED", False),
                 patch.object(happywan_kie, "KIE_API_TOKEN", "test-token"),
-                patch("httpx.AsyncClient", return_value=_Client()),
                 patch.object(
                     happywan_kie, "poll_happywan",
                     new=AsyncMock(
