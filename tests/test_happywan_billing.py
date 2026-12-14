@@ -198,6 +198,12 @@ class HappyWanBillingTests(unittest.TestCase):
             billing.refund_happywan_once(changed)
         self.assertEqual(self.db.balance[42], 80)
 
+    def test_provider_submission_marker_is_one_shot(self):
+        billing.charge_happywan_once(self.charge)
+        self.assertTrue(billing.mark_happywan_submission_started(self.charge["ref_id"], job_id="job-1"))
+        self.assertFalse(billing.mark_happywan_submission_started(self.charge["ref_id"], job_id="job-1"))
+        self.assertTrue(billing.is_happywan_provider_submission_started(self.charge["ref_id"]))
+
     def test_worker_charge_lookup_is_exact(self):
         self.assertIsNone(billing.get_happywan_charge_amount(42, ref_id=self.charge["ref_id"]))
         billing.charge_happywan_once(self.charge)
