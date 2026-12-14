@@ -2380,6 +2380,8 @@ def _normalize_workspace_video_resolution(provider: str, model: str, resolution:
         return normalize_seedance25_resolution("480p" if "480" in str(model or "").lower() else "720p")
     if provider == "wan3":
         return normalize_wan3_resolution(value or "720p")
+    if provider == "happywan":
+        return normalize_happywan_resolution(resolution or "720P")
     if provider == "seedance_kie":
         normalized_model = normalize_seedance_kie_model(model)
         return seedance_kie_resolution(normalized_model)
@@ -6117,9 +6119,11 @@ def _workspace_video_charge_spec(
     quality: str,
     has_seedance_video_reference: bool = False,
     seedance_video_reference_duration_sec: float = 0.0,
+    happywan_video_reference_duration_sec: float = 0.0,
     kling3_kie_multi_shots: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     duration = (normalize_seedance25_duration(duration) if provider == "seedance25"
+                else normalize_happywan_duration(duration) if provider == "happywan"
                 else max(1, int(duration or 0)))
 
     if provider == "kling":
@@ -6316,6 +6320,46 @@ def _workspace_video_charge_spec(
                 "duration": normalized_duration,
                 "resolution": normalized_quality,
                 "generate_audio": True,
+            },
+        }
+
+    if provider == "happywan":
+        mode_map = {
+            "text_to_video": "auto", "image_to_video": "auto",
+            "omni_reference": "reference", "reference": "reference",
+            "video_edit": "edit", "edit": "edit",
+            "video_extend": "extend", "extend": "extend",
+        }
+        normalized_mode = mode_map.get(str(mode or "").strip().lower())
+        if not normalized_mode:
+            raise HTTPException(status_code=400, detail="Unsupported HappyWan generation mode")
+        normalized_duration = -1 if normalized_mode == "edit" else normalize_happywan_duration(duration)
+        normalized_resolution = normalize_happywan_resolution(resolution or "720P")
+        input_video_seconds = float(happywan_video_reference_duration_sec or 0.0)
+        breakdown = happywan_tokens_for_seconds(
+            resolution=normalized_resolution,
+            duration=normalized_duration,
+            input_video_seconds=input_video_seconds,
+            tier="standard",
+        )
+        return {
+            "tokens": int(breakdown["tokens"]),
+            "charge_reason": "happywan_video",
+            "refund_reason": "happywan_video_refund",
+            "meta": {
+                "origin": "workspace_video",
+                "provider": "kie",
+                "model": "happywan/video",
+                "mode": normalized_mode,
+                "duration": normalized_duration,
+                "resolution": normalized_resolution,
+                "enable_audio": bool(enable_audio),
+                "input_video_seconds": breakdown["input_video_seconds"],
+                "output_reserved_seconds": breakdown["output_reserved_seconds"],
+                "billable_seconds": breakdown["billable_seconds"],
+                "provider_credits_reserved": breakdown["provider_credits_reserved"],
+                "candidate_tokens_per_second": breakdown["tokens_per_second"],
+                "tariff_gate": "approval_required",
             },
         }
 
