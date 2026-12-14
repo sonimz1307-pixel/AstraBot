@@ -7143,8 +7143,8 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
 
         job: Dict[str, Any] = {
             "job_id": job_id,
-            "type": ("wan3_video" if provider_kind == "wan3" else ("seedance25_video" if provider_kind == "seedance25" else "seedance_video")),
-            "kind": ("tg_wan3_video_run" if provider_kind == "wan3" else ""),
+            "type": ("happywan_video" if provider_kind == "happywan" else ("wan3_video" if provider_kind == "wan3" else ("seedance25_video" if provider_kind == "seedance25" else "seedance_video"))),
+            "kind": ("tg_happywan_video_run" if provider_kind == "happywan" else ("tg_wan3_video_run" if provider_kind == "wan3" else "")),
             "chat_id": int(chat_id),
             "user_id": int(user_id),
             "provider_kind": provider_kind,
@@ -7153,14 +7153,18 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             "prompt": prompt,
             "duration": int(duration),
             "aspect_ratio": aspect_ratio,
-            "resolution": (normalize_wan3_resolution(settings.get("resolution") or "720p") if provider_kind == "wan3" else (seedance25_resolution_from_model(seedance_model) if provider_kind == "seedance25" else None)),
+            "resolution": (normalize_happywan_resolution(settings.get("resolution") or "720P") if provider_kind == "happywan" else (normalize_wan3_resolution(settings.get("resolution") or "720p") if provider_kind == "wan3" else (seedance25_resolution_from_model(seedance_model) if provider_kind == "seedance25" else None))),
             "enable_audio": bool(settings.get("enable_audio", True)),
             "charge_tokens": int(cost_tokens),
             "charge_ref_id": charge_ref_id,
-            "refund_reason": ("wan3_video_refund" if provider_kind == "wan3" else ("seedance25_video_refund" if provider_kind == "seedance25" else "seedance_video_refund")),
+            "refund_reason": ("happywan_video_refund" if provider_kind == "happywan" else ("wan3_video_refund" if provider_kind == "wan3" else ("seedance25_video_refund" if provider_kind == "seedance25" else "seedance_video_refund"))),
         }
-        if provider_kind in {"seedance25", "wan3"}:
+        if provider_kind in {"seedance25", "wan3", "happywan"}:
             job["submission_nonce"] = seedance25_submission_nonce
+        if provider_kind == "happywan":
+            job["happywan_charge"] = happywan_charge
+            job["initial_submission"] = True
+            job["tier"] = "standard"
 
         if mode_now == "seedance_i2v":
             si = st.get("seedance_i2v") or {}
@@ -7168,7 +7172,10 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             job["image_file_ids"] = list(si.get("image_file_ids") or [])[:max_images]
         elif mode_now == "seedance_omni":
             so = st.get("seedance_omni") or {}
-            job["mode"] = "omni_reference"
+            job["mode"] = (
+                {"omni": "omni_reference", "edit": "video_edit", "extend": "video_extend"}.get(happywan_mode, "omni_reference")
+                if provider_kind == "happywan" else "omni_reference"
+            )
             job["image_file_ids"] = list(so.get("image_file_ids") or [])[:max_images]
             job["video_file_ids"] = list(so.get("video_file_ids") or [])[:max_videos]
             job["video_durations_sec"] = list(so.get("video_durations_sec") or [])[:max_videos]
