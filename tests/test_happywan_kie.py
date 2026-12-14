@@ -48,6 +48,15 @@ class HappyWanContractTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 happywan_kie.happywan_tokens_for_run(prompt="test", duration=10, resolution="720P")
 
+    def test_input_video_seconds_are_included_in_retail_quote(self):
+        quote = happywan_kie.happywan_tokens_for_run(
+            prompt="extend", duration=5, resolution="720P",
+            reference_video_urls=[URL], measured_video_seconds=[10],
+        )
+        self.assertEqual(quote["billable_seconds"], 15.0)
+        self.assertEqual(quote["tokens"], 30)
+        self.assertEqual(quote["provider_credits_reserved"], 300)
+
     def test_generation_is_hard_disabled_until_safety_verification(self):
         self.assertFalse(happywan_kie.HAPPYWAN_GENERATION_ENABLED)
         with self.assertRaises(happywan_kie.HappyWanKieError):
