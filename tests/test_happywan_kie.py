@@ -7,6 +7,7 @@ from happywan_kie import (
     build_happywan_request,
     quote_happywan_provider_credits,
     validate_happywan_telegram_references,
+    validate_happywan_reference_counts,
 )
 
 URL = "https://example.com/reference.mp4"
@@ -56,6 +57,25 @@ class HappyWanContractTests(unittest.TestCase):
                 self.assertEqual(len(request["input"]["reference_image_urls"]), 2)
                 self.assertEqual(len(request["input"]["reference_video_urls"]), 1)
                 self.assertEqual(len(request["input"]["reference_audio_urls"]), 1)
+
+    def test_workspace_edit_extend_accept_additional_image_and_audio_references(self):
+        for mode in ("video_edit", "video_extend"):
+            with self.subTest(mode=mode):
+                validate_happywan_reference_counts(
+                    mode=mode, image_count=50, video_count=1, audio_count=10
+                )
+        with self.assertRaises(ValueError):
+            validate_happywan_reference_counts(
+                mode="video_edit", image_count=51, video_count=1, audio_count=0
+            )
+        with self.assertRaises(ValueError):
+            validate_happywan_reference_counts(
+                mode="video_extend", image_count=0, video_count=1, audio_count=11
+            )
+        with self.assertRaises(ValueError):
+            validate_happywan_reference_counts(
+                mode="video_edit", image_count=1, video_count=0, audio_count=1
+            )
 
     def test_edit_and_extend_still_require_exactly_one_source_video(self):
         for mode in ("edit", "extend"):
