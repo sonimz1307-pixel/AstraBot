@@ -3,7 +3,7 @@ import time
 from datetime import date
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from starlette.testclient import TestClient
@@ -52,7 +52,7 @@ class RemoteTests(unittest.TestCase):
         with patch.dict(os.environ, {"NABEX_ANALYTICS_MCP_DSN": "dbname=fixture"}), patch(
             "psycopg.connect", return_value=conn
         ):
-            with self.assertRaisesRegex(RuntimeError, "dedicated login"):
+            with self.assertRaisesRegex(RuntimeError, "runtime login"):
                 _mcp_database_connection()
         conn.execute.assert_not_called()
         conn.close.assert_called_once()
@@ -80,7 +80,116 @@ class RemoteTests(unittest.TestCase):
                             _mcp_database_connection()
                         conn.close.assert_called_once()
                 self.assertEqual(conn.execute.call_args_list[0].args, ("SET TRANSACTION READ ONLY",))
-                self.assertEqual(conn.execute.call_args_list[1].args[1], ("nabex_analytics_mcp",))
+                self.assertEqual(
+                    conn.execute.call_args_list[1].args[1],
+                    ("nabex_analytics_mcp", "nabex_analytics_mcp",
+                     "nabex_analytics_mcp", "nabex_analytics_mcp"),
+                )
+
+    def test_runtime_login_assumes_the_separate_nologin_permission_role(self):
+        from contextlib import nullcontext
+        import os
+        from unittest.mock import patch
+        from analytics.remote_mcp import _mcp_database_connection
+
+        conn = Mock()
+        conn.info.user = "nabex_analytics_runtime"
+        conn.transaction.return_value = nullcontext()
+        conn.execute.return_value.fetchone.return_value = (True,)
+        config = {
+            "NABEX_ANALYTICS_MCP_DSN": "dbname=staging",
+            "NABEX_ANALYTICS_MCP_LOGIN_ROLE": "nabex_analytics_runtime",
+        }
+        with patch.dict(os.environ, config, clear=True), patch(
+            "psycopg.connect", return_value=conn
+        ):
+            self.assertIs(_mcp_database_connection(), conn)
+
+        self.assertEqual(conn.execute.call_args_list[0].args, ("SET ROLE nabex_analytics_mcp",))
+        conn.commit.assert_called_once()
+        self.assertEqual(conn.execute.call_args_list[1].args, ("SET TRANSACTION READ ONLY",))
+        self.assertEqual(
+            conn.execute.call_args_list[2].args[1],
+            ("nabex_analytics_runtime", "nabex_analytics_mcp",
+             "nabex_analytics_runtime", "nabex_analytics_mcp"),
+        )
+        permission_check = conn.execute.call_args_list[2].args[0]
+        self.assertIn("m.roleid = permission.oid", permission_check)
+        self.assertIn("m.member <> login.oid", permission_check)
+        conn.close.assert_not_called()
+
+    def test_runtime_login_is_closed_when_the_permission_role_check_fails(self):
+        from contextlib import nullcontext
+        import os
+        from unittest.mock import patch
+        from analytics.remote_mcp import _mcp_database_connection
+
+        conn = Mock()
+        conn.info.user = "nabex_analytics_runtime"
+        conn.transaction.return_value = nullcontext()
+        conn.execute.return_value.fetchone.return_value = (False,)
+        config = {
+            "NABEX_ANALYTICS_MCP_DSN": "dbname=staging",
+            "NABEX_ANALYTICS_MCP_LOGIN_ROLE": "nabex_analytics_runtime",
+        }
+        with patch.dict(os.environ, config, clear=True), patch(
+            "psycopg.connect", return_value=conn
+        ):
+            with self.assertRaisesRegex(RuntimeError, "unexpected identity or privileges"):
+                _mcp_database_connection()
+        conn.close.assert_called_once()
+
+    def test_budget_and_metrics_can_use_separate_databases(self):
+        from analytics import remote_mcp
+
+        metrics_conn = Mock()
+        budget_conn = MagicMock()
+        budget_conn.__enter__.return_value = budget_conn
+        cursor = budget_conn.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = (True,)
+        config = {
+            "NABEX_ANALYTICS_MCP_DSN": "dbname=metrics",
+            "NABEX_ANALYTICS_MCP_BUDGET_DSN": "dbname=budget",
+            "NABEX_ANALYTICS_SUBJECT_HMAC_KEY": "x" * 32,
+        }
+
+        def open_database(dsn_environment=remote_mcp.MCP_METRICS_DSN_ENV):
+            return {"dbname=metrics": metrics_conn, "dbname=budget": budget_conn}[os.environ[dsn_environment]]
+
+        with patch.dict(os.environ, config, clear=True), patch.object(
+            remote_mcp, "_mcp_database_connection", side_effect=open_database,
+        ) as connect, patch.object(remote_mcp, "query") as query:
+            self.assertTrue(remote_mcp.consume_persistent_query_budget("subject", "clients"))
+            connect.assert_called_once_with(remote_mcp.MCP_BUDGET_DSN_ENV)
+            cursor.execute.assert_called_once()
+            self.assertIn("consume_query_budget", cursor.execute.call_args.args[0])
+            metrics_conn.cursor.assert_not_called()
+
+            remote_mcp._read_with_mcp_role("clients")
+            query.assert_called_once_with("clients", None, None, connect=connect)
+            self.assertIs(query.call_args.kwargs["connect"](), metrics_conn)
+            connect.assert_called_with()
+
+    def test_budget_connection_failure_never_retries_with_another_database(self):
+        from analytics import remote_mcp
+
+        config = {
+            "NABEX_ANALYTICS_MCP_DSN": "dbname=metrics",
+            "NABEX_ANALYTICS_SUBJECT_HMAC_KEY": "x" * 32,
+        }
+        for separate_dsn in (None, "dbname=offline"):
+            with self.subTest(separate_dsn=separate_dsn):
+                settings = config.copy()
+                expected_dsn_environment = remote_mcp.MCP_METRICS_DSN_ENV
+                if separate_dsn is not None:
+                    expected_dsn_environment = remote_mcp.MCP_BUDGET_DSN_ENV
+                    settings[expected_dsn_environment] = separate_dsn
+                with patch.dict(os.environ, settings, clear=True), patch.object(
+                    remote_mcp, "_mcp_database_connection", side_effect=OSError("connection failed"),
+                ) as connect:
+                    with self.assertRaisesRegex(RuntimeError, "^Analytics query budget unavailable$"):
+                        remote_mcp.consume_persistent_query_budget("subject", "clients")
+                    connect.assert_called_once_with(expected_dsn_environment)
 
     def test_startup_checks_database_and_hmac_configuration_before_running_server(self):
         import os
@@ -94,12 +203,14 @@ class RemoteTests(unittest.TestCase):
             "NABEX_OAUTH_ALLOWED_CLIENT_IDS": "nabex-test-client",
             "NABEX_OAUTH_REQUIRED_ROLE": "nabex_admin",
             "NABEX_OAUTH_ALLOWED_ORG_IDS": "org_nabex",
-            "NABEX_ANALYTICS_MCP_DSN": "postgresql://nabex_analytics_mcp@localhost/db",
+            "NABEX_ANALYTICS_MCP_DSN": "postgresql://nabex_analytics_runtime@localhost/db",
+            "NABEX_ANALYTICS_MCP_LOGIN_ROLE": "nabex_analytics_runtime",
             "NABEX_ANALYTICS_SUBJECT_HMAC_KEY": "é" * 16,
         }
         cases = (
             ("NABEX_ANALYTICS_MCP_DSN", None, KeyError),
             ("NABEX_ANALYTICS_MCP_DSN", " ", ValueError),
+            ("NABEX_ANALYTICS_MCP_LOGIN_ROLE", " ", ValueError),
             ("NABEX_ANALYTICS_SUBJECT_HMAC_KEY", None, KeyError),
             ("NABEX_ANALYTICS_SUBJECT_HMAC_KEY", " ", ValueError),
             ("NABEX_ANALYTICS_SUBJECT_HMAC_KEY", "é" * 15, ValueError),

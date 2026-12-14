@@ -18,7 +18,10 @@ from analytics.mcp_server import query
 
 SCOPE = "analytics:read"
 MCP_RESOURCE_PATH = "/mcp"
-MCP_DATABASE_ROLE = "nabex_analytics_mcp"
+MCP_DATABASE_ROLE = "nabex_analytics_mcp"  # NOLOGIN permission role on Timeweb; legacy login on Render staging
+MCP_RUNTIME_LOGIN_ROLE_ENV = "NABEX_ANALYTICS_MCP_LOGIN_ROLE"
+MCP_METRICS_DSN_ENV = "NABEX_ANALYTICS_MCP_DSN"
+MCP_BUDGET_DSN_ENV = "NABEX_ANALYTICS_MCP_BUDGET_DSN"
 logger = logging.getLogger(__name__)
 
 class VerifiedAccessToken(AccessToken):
@@ -44,28 +47,72 @@ def _required_environment_value(name):
     return value
 
 
-def _mcp_database_connection():
-    """Connect only as the dedicated, least-privilege MCP database role."""
+def _mcp_database_connection(dsn_environment=MCP_METRICS_DSN_ENV):
+    """Connect with the narrow runtime login, then assume the NOLOGIN permission role."""
     import psycopg
-    conn = psycopg.connect(_required_environment_value("NABEX_ANALYTICS_MCP_DSN"), connect_timeout=5)
+
+    runtime_login_role = (
+        _required_environment_value(MCP_RUNTIME_LOGIN_ROLE_ENV)
+        if MCP_RUNTIME_LOGIN_ROLE_ENV in os.environ
+        else MCP_DATABASE_ROLE
+    )
+    conn = psycopg.connect(_required_environment_value(dsn_environment), connect_timeout=5)
     try:
-        if conn.info.user != MCP_DATABASE_ROLE:
-            raise RuntimeError("Analytics MCP database role is not the dedicated login")
+        if conn.info.user != runtime_login_role:
+            raise RuntimeError("Analytics MCP DSN must use the dedicated login role (runtime login)")
+        if runtime_login_role != MCP_DATABASE_ROLE:
+            # SET ROLE is session-scoped. Commit it before the read-only verification
+            # transaction so the effective permission role remains active for the
+            # subsequent metric read or SECURITY DEFINER budget-function call.
+            conn.execute("SET ROLE " + MCP_DATABASE_ROLE)
+            conn.commit()
         with conn.transaction():
             conn.execute("SET TRANSACTION READ ONLY")
             role = conn.execute(
                 """
-                SELECT session_user = current_user
-                       AND rolcanlogin
-                       AND NOT (rolsuper OR rolbypassrls OR rolinherit
-                                OR rolcreatedb OR rolcreaterole OR rolreplication)
-                       AND NOT EXISTS (
-                           SELECT 1 FROM pg_catalog.pg_auth_members WHERE member = r.oid
+                SELECT session_user = %s
+                       AND current_user = %s
+                       AND login.rolcanlogin
+                       AND NOT (login.rolsuper OR login.rolbypassrls OR login.rolinherit
+                                OR login.rolcreatedb OR login.rolcreaterole OR login.rolreplication)
+                       AND NOT (permission.rolsuper OR permission.rolbypassrls
+                                OR permission.rolinherit OR permission.rolcreatedb
+                                OR permission.rolcreaterole OR permission.rolreplication)
+                       AND (login.oid = permission.oid OR NOT permission.rolcanlogin)
+                       AND (
+                           login.oid = permission.oid
+                           OR NOT has_schema_privilege(login.oid, 'nabex_analytics', 'USAGE')
                        )
-                  FROM pg_catalog.pg_roles r
-                 WHERE r.rolname = current_user AND r.rolname = %s
+                       AND NOT EXISTS (
+                           SELECT 1 FROM pg_catalog.pg_auth_members m
+                            WHERE m.member = login.oid
+                              AND m.roleid <> permission.oid
+                       )
+                       AND (
+                           login.oid = permission.oid
+                           OR EXISTS (
+                               SELECT 1 FROM pg_catalog.pg_auth_members m
+                                WHERE m.member = login.oid
+                                  AND m.roleid = permission.oid
+                                  AND NOT m.admin_option
+                           )
+                       )
+                       AND NOT EXISTS (
+                           SELECT 1 FROM pg_catalog.pg_auth_members m
+                            WHERE m.member = permission.oid
+                       )
+                       AND NOT EXISTS (
+                           SELECT 1 FROM pg_catalog.pg_auth_members m
+                            WHERE m.roleid = permission.oid
+                              AND m.member <> login.oid
+                       )
+                  FROM pg_catalog.pg_roles login
+                  CROSS JOIN pg_catalog.pg_roles permission
+                 WHERE login.rolname = %s
+                   AND permission.rolname = %s
                 """,
-                (MCP_DATABASE_ROLE,),
+                (runtime_login_role, MCP_DATABASE_ROLE,
+                 runtime_login_role, MCP_DATABASE_ROLE),
             ).fetchone()
         if role != (True,):
             raise RuntimeError("Analytics MCP database role has an unexpected identity or privileges")
@@ -84,10 +131,15 @@ def consume_persistent_query_budget(subject, metric, start=None, end=None, *, co
     fingerprint = _subject_fingerprint(
         subject, _required_environment_value("NABEX_ANALYTICS_SUBJECT_HMAC_KEY").encode("utf-8")
     )
-    if connect is None:
-        connect = _mcp_database_connection
     try:
-        with connect() as conn:
+        if connect is None:
+            dsn_environment = (
+                MCP_BUDGET_DSN_ENV if MCP_BUDGET_DSN_ENV in os.environ else MCP_METRICS_DSN_ENV
+            )
+            connection = _mcp_database_connection(dsn_environment)
+        else:
+            connection = connect()
+        with connection as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     "SELECT nabex_analytics.consume_query_budget(%s, %s, %s, %s)",
@@ -360,7 +412,11 @@ def build_server(issuer, resource, verifier, *, reader=_read_with_mcp_role, budg
     return server
 
 def main():
-    _required_environment_value("NABEX_ANALYTICS_MCP_DSN")
+    _required_environment_value(MCP_METRICS_DSN_ENV)
+    if MCP_BUDGET_DSN_ENV in os.environ:
+        _required_environment_value(MCP_BUDGET_DSN_ENV)
+    if MCP_RUNTIME_LOGIN_ROLE_ENV in os.environ:
+        _required_environment_value(MCP_RUNTIME_LOGIN_ROLE_ENV)
     _validate_subject_hmac_key(
         _required_environment_value("NABEX_ANALYTICS_SUBJECT_HMAC_KEY").encode("utf-8")
     )
