@@ -340,6 +340,30 @@ def load_happywan_task_id(ref_id: str) -> str:
         return ""
 
 
+def is_happywan_provider_submission_started(ref_id: str) -> bool:
+    db = supabase
+    if db is None:
+        return True
+    try:
+        ref = str(uuid.UUID(str(ref_id)))
+        response = (
+            db.table("bot_balance_ledger")
+            .select("meta")
+            .eq("reason", HAPPYWAN_CHARGE_REASON)
+            .eq("ref_id", ref)
+            .limit(2)
+            .execute()
+        )
+        rows = getattr(response, "data", None) or []
+        if len(rows) != 1:
+            return True
+        meta = rows[0].get("meta") if isinstance(rows[0].get("meta"), dict) else {}
+        return bool(meta.get("happywan_provider_submission_started") or meta.get("happywan_task_id"))
+    except Exception:
+        # Unknown marker state is treated as started: never risk a duplicate paid POST.
+        return True
+
+
 def mark_happywan_submission_started(ref_id: str, *, job_id: str) -> bool:
     """Persist the one-shot provider boundary before the first KIE POST.
 
