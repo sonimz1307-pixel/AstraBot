@@ -116,7 +116,12 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
                 state = await queue_redis.get_reliable_job_state(
                     queue_name=queue_name, job_id=job_id
                 )
-                if state.get("terminal") in {"completed", "failed", "manual_review"}:
+                stream_length = await self.redis.xlen(
+                    queue_redis._reliable_stream_key(queue_name)
+                )
+                if state.get("terminal") in {"failed", "manual_review"}:
+                    break
+                if state.get("terminal") == "completed" and stream_length == 0:
                     break
                 await asyncio.sleep(0.02)
             self.assertEqual(state.get("terminal"), "completed", state)
