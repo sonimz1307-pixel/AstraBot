@@ -19,6 +19,7 @@ fi
 echo "READ-ONLY target verified: nabex-supabase-stage / supabase-db / postgres."
 docker exec -i -u postgres supabase-db psql -X -w -U supabase_admin -d postgres -v ON_ERROR_STOP=1 <<'HAPPYWAN_READONLY_SQL'
 \pset pager off
+BEGIN READ ONLY;
 WITH
 charge AS (
     SELECT to_regprocedure('public.nabex_wan3_charge_once(bigint,integer,text,uuid,jsonb,uuid)') AS fn
@@ -60,4 +61,5 @@ SELECT
          THEN has_function_privilege('service_role', refund.fn, 'EXECUTE')
          ELSE NULL END AS service_role_can_execute_refund
 FROM charge CROSS JOIN refund;
+COMMIT;
 HAPPYWAN_READONLY_SQL
