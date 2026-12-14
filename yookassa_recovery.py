@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional
 from uuid import NAMESPACE_URL, uuid5
 
 from billing_db import resolve_billing_user_id
+from app.services.partner_program import apply_payment_refund
 from subscriptions_db import get_subscription_plan
 from yookassa_flow import fetch_yookassa_payment, fetch_yookassa_refund
 from yookassa_accounts import account_name, get_shop, intent_account, validate_provider_shop
@@ -400,14 +401,33 @@ async def reconcile_yookassa_refund(
         provider_created_at=refund.get("created_at"),
         provider_updated_at=refund.get("updated_at"),
     )
+    final_status = str(result.get("status") or status)
+    partner_reversal = None
+    if final_status == "succeeded":
+        # The provider refund is verified against the originating captured payment.
+        # The partner RPC is independently idempotent and can wait for a late
+        # partner commission event without losing the refund.
+        partner_reversal = await asyncio.to_thread(
+            apply_payment_refund,
+            payment_provider="yookassa",
+            provider_account=shop.shop_id,
+            refund_id=str(refund["id"]),
+            source_payment_id=payment_id,
+            refund_amount_rub=format(amount, ".2f"),
+            payment_amount_rub=format(payment_amount, ".2f"),
+            currency=currency,
+            status=final_status,
+            meta={"shop_account": account, "shop_id": shop.shop_id},
+        )
     return {
         "ok": True,
         "refund_id": str(refund["id"]),
         "payment_id": payment_id,
         "shop_account": account,
-        "status": str(result.get("status") or status),
+        "status": final_status,
         "amount": format(amount, ".2f"),
         "currency": currency,
         "inserted": bool(result.get("inserted")),
+        "partner_commission_reversal": partner_reversal,
         "token_balance_changed": False,
     }
