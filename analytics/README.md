@@ -9,7 +9,7 @@ The analytics reader uses a dedicated PostgreSQL login and fixed, aggregate-only
 ## Available aggregate metrics
 
 - Current unique client counts with Telegram linkage.
-- Daily positive YooKassa token-credit ledger entries (not by themselves proof of cash receipts).
+- Daily positive T-Bank and legacy YooKassa token-credit ledger entries (not by themselves proof of cash receipts); T-Bank gross receipts are separately verified by `daily_tbank_receipts`.
 - Daily completed free-usage events.
 - Daily paid-generation charge events grouped by recognized model; unknown classifications remain visible.
 - Daily payment reconciliation, including duplicate and conflicting/unresolved amount indicators.
