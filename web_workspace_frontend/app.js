@@ -8754,10 +8754,14 @@ function renderVideoModeFields(model) {
       'Duration', 'video_durationHappyWan', state.video.duration || '5',
       [['2','2 sec'],['5','5 sec'],['10','10 sec'],['15','15 sec'],['20','20 sec'],['30','30 sec'],['45','45 sec']]
     );
+    const aspectRatioField = ['video_edit', 'video_extend'].includes(mode) ? '' : fieldSelect(
+      'Aspect ratio', 'video_aspectRatioHappyWan', state.video.aspectRatio || 'adaptive',
+      [['adaptive','Adaptive'],['21:9','21:9'],['16:9','16:9'],['4:3','4:3'],['1:1','1:1'],['3:4','3:4'],['9:16','9:16']]
+    );
     addFields(
       durationField +
       fieldSelect('Resolution', 'video_resolutionHappyWan', state.video.resolution || '720P', [['480P','480p'],['720P','720p'],['1080P','1080p']]) +
-      fieldSelect('Aspect ratio', 'video_aspectRatioHappyWan', state.video.aspectRatio || 'adaptive', [['adaptive','Adaptive'],['21:9','21:9'],['16:9','16:9'],['4:3','4:3'],['1:1','1:1'],['3:4','3:4'],['9:16','9:16']])
+      aspectRatioField
     );
     parts.push(`<div class="inspector-card">${fieldTogglePanel('Generate audio', 'video_enableAudio', state.video.enableAudio, 'Управляет генерацией звука HappyWan.', state.video.enableAudio ? 'Аудио включено' : 'Аудио отключено')}</div>`);
     parts.push('<div class="inspector-card"><div class="help-text">HappyWan Standard: 480p — 1, 720p — 2, 1080p — 4 токена/сек. Для Edit/Extend и видео-референсов учитывается длительность входного видео. Платные генерации заблокированы до завершения безопасной проверки.</div></div>');
