@@ -134,6 +134,13 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("def validate_happywan_telegram_references(", backend)
         self.assertIn("fields: ['sourceVideo', 'referenceImages', 'referenceAudios', 'prompt'", frontend)
         self.assertIn("['omni_reference', 'video_edit', 'video_extend'].includes(state.video.mode)", frontend)
+        self.assertIn("addUpload('Image references', 'video_referenceImages', 'До 50 изображений дополнительно к исходному видео.'", frontend)
+        self.assertIn("addUpload('Audio references', 'video_referenceAudios', 'До 10 MP3/WAV, суммарно до 45 секунд.'", frontend)
+        workspace_api = _read("app/routers/web_workspace_api.py")
+        self.assertIn("validate_happywan_reference_counts(", workspace_api)
+        self.assertNotIn("HappyWan Edit / Extend accepts one source video and an optional prompt only.", workspace_api)
+        self.assertIn('reference_image_urls=direct_images if mode in {"omni_reference", "reference", "video_edit", "video_extend"} else None', workspace_api)
+        self.assertIn('reference_audio_urls=direct_audios if mode in {"omni_reference", "reference", "video_edit", "video_extend"} else None', workspace_api)
         self.assertNotIn("Фото и аудио references не поддерживаются", main)
 
     def test_happywan_generation_gates_run_before_any_charge_or_provider_submission(self):
