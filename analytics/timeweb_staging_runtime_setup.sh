@@ -157,6 +157,38 @@ SELECT
                    AND src.relkind IN ('r','p')
             )
     )
+    -- A view owner's SELECT on the view itself is not enough: ordinary
+    -- PostgreSQL views execute against dependencies with the view owner's
+    -- privileges. Refuse setup if any required view dependency is unreadable.
+    AND NOT EXISTS (
+        SELECT 1
+          FROM pg_catalog.pg_class view_class
+          JOIN pg_catalog.pg_namespace view_schema
+            ON view_schema.oid = view_class.relnamespace
+          JOIN pg_catalog.pg_rewrite rewrite_rule
+            ON rewrite_rule.ev_class = view_class.oid
+          JOIN pg_catalog.pg_depend dependency
+            ON dependency.classid = 'pg_catalog.pg_rewrite'::regclass
+           AND dependency.objid = rewrite_rule.oid
+           AND dependency.refclassid = 'pg_catalog.pg_class'::regclass
+          JOIN pg_catalog.pg_class source_class
+            ON source_class.oid = dependency.refobjid
+         WHERE view_schema.nspname = 'nabex_analytics'
+           AND view_class.relkind = 'v'
+           AND view_class.relname IN (
+               'client_totals', 'daily_payment_ledger', 'daily_free_usage',
+               'daily_payment_reconciliation', 'daily_cash_refunds',
+               'daily_token_refunds', 'daily_provider_estimates', 'daily_revenue',
+               'daily_paid_generations', 'daily_provider_evidence',
+               'daily_provider_usage', 'daily_provider_usage_cost_estimate',
+               'daily_tbank_receipts'
+           )
+           AND source_class.relkind IN ('r','p','v','m','f')
+           AND dependency.refobjid <> view_class.oid
+           AND NOT has_table_privilege(
+               'nabex_analytics_view_owner', source_class.oid, 'SELECT'
+           )
+    )
     AND NOT EXISTS (
         SELECT 1
           FROM pg_catalog.pg_class c
@@ -227,7 +259,7 @@ SELECT
            AND NOT d.datallowconn
     );
 ")"
-[[ "$source_ready" == "t" ]] || stop "Source-view or closed-budget-database preflight failed. No role was created."
+[[ "$source_ready" == "t" ]] || stop "Source-view, view-owner source access, or closed-budget-database preflight failed. No role was created."
 
 BUDGET_OPENED=0
 ROLE_CREATED=0
