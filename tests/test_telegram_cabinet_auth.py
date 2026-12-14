@@ -14,7 +14,7 @@ import time
 import types
 import unittest
 import urllib.parse
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 from unittest.mock import AsyncMock, Mock, patch
 
 from test_yookassa_dual_shop import ROOT, ENV, accounts, extract_functions, with_tg_payments
@@ -42,17 +42,28 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
         self.create = AsyncMock(return_value=('offline-payment', 'https://checkout.example.invalid/paid'))
         self.scope = extract_functions({
             '_verify_telegram_webapp_init_data', '_tg_payment_authenticated', '_tg_user_id_from_request',
-            'tg_topup_create', 'tg_subscription_create', '_handle_account_entry_message',
-            '_main_menu_keyboard',
+            'tg_topup_create', 'tg_subscription_create', 'tg_account_info', 'tg_balance_history',
+            '_handle_account_entry_message', '_handle_partner_referral_message', '_main_menu_keyboard',
         }, dict(
-            Any=Any, Dict=Dict, Optional=Optional, Request=object, asyncio=asyncio, logging=logging,
+            Any=Any, Dict=Dict, Optional=Optional, Tuple=Tuple, Request=object, asyncio=asyncio, logging=logging,
             urllib=urllib, json=json, time=time, hmac=hmac, hashlib=hashlib,
             TELEGRAM_BOT_TOKEN=TOKEN, WEBAPP_ACCOUNT_URL='https://app.example.invalid/webapp/account',
             WEBAPP_KLING_URL='https://app.example.invalid/webapp/kling',
             WEBAPP_MUSIC_URL='https://app.example.invalid/webapp/music',
             WEBAPP_PROMPTS_URL='https://app.example.invalid/webapp/prompts',
+            WEBAPP_TOPUP_URL='https://app.example.invalid/webapp/topup',
+            NABEX_PUBLIC_SITE_URL='https://nabex.ru',
+            NABEX_SUPPORT_URL='https://t.me/HelpNeiroAstra',
             _with_uid=lambda url, uid: url + '?' + urllib.parse.urlencode({'uid': uid}),
             _telegram_message_text=lambda message: message.get('text', ''),
+            _tg_account_ref_links_for=Mock(return_value=(
+                'NABABC123', 'https://nabex.ru/?ref=NABABC123',
+                'https://t.me/NeiroAstraBot?start=ref_NABABC123',
+            )),
+            _tg_partner_balance_for=Mock(return_value={'available_balance_rub': 0}),
+            _partner_payout_bot_url=lambda: '',
+            ensure_user_row=Mock(), get_balance=Mock(return_value=15),
+            get_balance_history=Mock(return_value=[{'delta': 5}]),
             tg_send_message=self.send, _yookassa_enabled=lambda: True,
             _find_pack_by_tokens=lambda tokens: {'tokens': 5, 'rub': 65, 'stars': 33} if tokens == 5 else None,
             checkout_shop=accounts.checkout_shop, create_yookassa_payment=self.create,
@@ -213,8 +224,98 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
     def test_entry_dispatch_precedes_existing_webapp_and_state_handlers(self):
         source = (ROOT / 'main.py').read_text()
         entry = source.index('if await _handle_account_entry_message(message):')
+        partner = source.index('if await _handle_partner_referral_message(message):')
+        payout = source.index('# --- Direct Telegram payout commands / deep link ---')
+        self.assertLess(entry, partner)
+        self.assertLess(partner, payout)
         self.assertLess(entry, source.index('# --- Telegram WebApp -> ordinary bot: partner payout ---'))
         ast.parse(source)
+
+    async def test_user_id_resolution_ignores_client_uid_and_requires_fresh_signed_init_data(self):
+        self.assertEqual(self.scope['_tg_user_id_from_request'](self.request(''), {'uid': 777}), 0)
+        self.assertEqual(self.scope['_tg_user_id_from_request'](self.request(signed_data(age=90000))), 0)
+        self.assertEqual(self.scope['_tg_user_id_from_request'](self.request(signed_data())), 42)
+
+    async def test_account_and_balance_history_reject_unsigned_client_uid(self):
+        request = self.request('')
+        account = await self.scope['tg_account_info'](request)
+        history = await self.scope['tg_balance_history'](request)
+        self.assertFalse(account['ok'])
+        self.assertEqual(account['error'], 'telegram_auth_required')
+        self.assertFalse(history['ok'])
+        self.assertEqual(history['error'], 'telegram_auth_required')
+        self.scope['ensure_user_row'].assert_not_called()
+        self.scope['get_balance_history'].assert_not_called()
+
+    async def test_signed_account_and_history_use_signed_user_not_query_uid(self):
+        request = self.request(signed_data())
+        account = await self.scope['tg_account_info'](request)
+        history = await self.scope['tg_balance_history'](request)
+        self.assertTrue(account['ok'])
+        self.assertEqual(account['user_id'], 42)
+        self.assertEqual(account['balance'], 15)
+        self.assertTrue(history['ok'])
+        self.assertEqual(history['items'], [{'delta': 5}])
+        self.scope['ensure_user_row'].assert_called_once_with(42)
+        self.scope['get_balance_history'].assert_called_once_with(42, limit=50)
+
+    async def test_partner_referral_command_shows_personal_site_and_bot_links(self):
+        self.assertTrue(await self.scope['_handle_partner_referral_message'](
+            self.message('/partner@ExampleBot')
+        ))
+        self.scope['_tg_account_ref_links_for'].assert_called_once_with(42)
+        chat_id, text = self.send.call_args.args[:2]
+        self.assertEqual(chat_id, 42)
+        self.assertIn('NABABC123', text)
+        self.assertIn('https://nabex.ru/?ref=NABABC123', text)
+        self.assertIn('https://t.me/NeiroAstraBot?start=ref_NABABC123', text)
+        keyboard = self.send.call_args.kwargs['reply_markup']['inline_keyboard']
+        self.assertEqual(keyboard[0][0]['url'], 'https://nabex.ru/?ref=NABABC123')
+        self.assertEqual(keyboard[0][1]['url'], 'https://t.me/NeiroAstraBot?start=ref_NABABC123')
+        self.assertEqual(keyboard[1][0]['text'], '👤 Открыть кабинет')
+
+    async def test_partner_referral_command_is_private_chat_only(self):
+        self.assertTrue(await self.scope['_handle_partner_referral_message'](
+            self.message('/referral', private=False)
+        ))
+        self.scope['_tg_account_ref_links_for'].assert_not_called()
+        self.assertIn('личном чате', self.send.call_args.args[1])
+
+    async def test_partner_referral_command_does_not_show_broken_fallback_link(self):
+        self.scope['_tg_account_ref_links_for'].return_value = ('', '', '')
+        self.assertTrue(await self.scope['_handle_partner_referral_message'](
+            self.message('🤝 Партнёрка')
+        ))
+        self.assertIn('не удалось получить', self.send.call_args.args[1].lower())
+        self.assertNotIn('?start=42', self.send.call_args.args[1])
+
+    def test_partner_button_is_in_the_main_menu(self):
+        menu = self.scope['_main_menu_keyboard'](user_id=42)
+        self.assertTrue(any(
+            button.get('text') == '🤝 Партнёрка'
+            for row in menu['keyboard'] for button in row
+        ))
+
+    def test_referral_profile_failure_never_builds_numeric_fallback(self):
+        source = (ROOT / 'main.py').read_text(encoding='utf-8')
+        tree = ast.parse(source)
+        node = next(
+            item for item in ast.walk(tree)
+            if isinstance(item, ast.FunctionDef) and item.name == '_tg_account_ref_links_for'
+        )
+        scope = {
+            'Tuple': Tuple,
+            'urllib': urllib,
+            '_resolve_partner_referred_user_id': lambda uid: uid,
+            'ensure_partner_profile': Mock(side_effect=RuntimeError('offline')),
+            'NABEX_PUBLIC_SITE_URL': 'https://nabex.ru',
+            'NABEX_PARTNER_TELEGRAM_LINK_BASE': 'https://t.me',
+            'NABEX_PARTNER_BOT_USERNAME': 'NeiroAstraBot',
+        }
+        exec(compile(ast.Module(body=[node], type_ignores=[]), 'main.py', 'exec'), scope)
+        self.assertEqual(scope['_tg_account_ref_links_for'](42), ('', '', ''))
+
+
 
 
 if __name__ == '__main__':
