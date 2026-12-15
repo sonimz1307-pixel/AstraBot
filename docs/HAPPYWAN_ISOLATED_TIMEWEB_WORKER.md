@@ -48,6 +48,11 @@ If the fresh preflight is safe, the isolated design is:
   directory and bounded memory.
 - Dedicated `happywan-worker.service` running only
   `happywan_staging_worker.py` with concurrency 1.
+- The dedicated staging entrypoint starts the consumer with
+  `enable_recovery=False` for the first smoke test. This prevents the recovery
+  reconciler from settling old staging charges while verifying the isolated
+  process/Redis connection. Recovery behavior remains covered by the offline
+  CI tests and remains enabled by default in the normal shared Worker.
 - Staging-only Supabase credentials and exact staging Supabase hostname.
 - No shared ports, Redis data, service units, working directories, or
   environment files with Media Downloader.
