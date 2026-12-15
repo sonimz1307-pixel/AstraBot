@@ -89,22 +89,22 @@ restart for that documentation-only change.
 
 ## CI verification
 
-Latest code-bearing commit:
-`8413233334195d9bf4619e21d0fc69d5600e9720`.
+Latest verified code head:
+`79f10c50892867ba3fe0c2269aee59126fbcd59a`.
 
-The successful CI runs below were attached to the subsequent documentation-only
-commit `fa6c4202d9e434e5e9a1ba43d62def9e3401b6a9`; the application code in that
-commit was identical to `8413233`.
+- HappyWan offline contract workflow, run `49595121868`: SUCCESS — 93
+  HappyWan tests and 12 model-surface parity tests.
+- NABEX analytics verification workflow, run `49595121867`: SUCCESS —
+  474 analytics tests and the 7-test Workspace API → ephemeral Redis →
+  HappyWan Worker → fake KIE pipeline, including the Telegram worker path.
+- The latest tests include a real ephemeral Redis test for the dedicated
+  HappyWan client and a guard test proving an invalid staging Redis is
+  rejected before Telegram billing or enqueue.
+- CI uses ephemeral Redis/PostgreSQL and mocked KIE for generation-path tests.
+  The separate KIE credential check is read-only; no `createTask` is called.
 
-- HappyWan offline contract workflow: SUCCESS — 82 HappyWan tests and 12
-  model-surface parity tests.
-- NABEX analytics verification workflow: SUCCESS — includes the 7-test
-  Workspace → ephemeral Redis → HappyWan Worker → fake KIE pipeline and
-  Telegram worker path.
-- The only later commits on this branch update this runbook; no application
-  code changed after the successful code verification.
-- CI uses ephemeral Redis and mocked KIE for generation-path tests. The
-  separate KIE authentication check is read-only; no `createTask` is called.
+The code head above is in the Draft PR branch only. It has not been deployed
+to Production or to the isolated Timeweb Worker.
 
 ## What is not yet verified
 
@@ -116,13 +116,27 @@ them incurs charges, so leave them suspended.
 ### Exact API-to-Worker network boundary
 
 The Workspace API and Telegram bot enqueue HappyWan jobs through
-`queue_redis.get_redis()`, which currently obtains its Redis connection from
-the process-level `REDIS_URL`. That same global client is used by other model
-queues. Replacing `REDIS_URL` with the isolated HappyWan Redis would therefore
-redirect unrelated model queues as well; do not do this.
+`queue_redis.get_redis()`. The feature branch now supports the dedicated
+`HAPPYWAN_REDIS_URL` connection for the `happywan` queue only; all other
+model queues continue to use the existing global `REDIS_URL`. If
+`HAPPYWAN_REDIS_URL` is unset, HappyWan falls back to `REDIS_URL`, preserving
+the current deployment behavior.
 
-The isolated Timeweb Worker runs as its own process and uses its own
-`REDIS_URL`, set to authenticated loopback Redis at `127.0.0.1:6380`.
+When `HAPPYWAN_STAGING_MODE=true`, the HappyWan queue client fails closed
+unless `HAPPYWAN_STAGING_CONFIRMATION=I_CONFIRM_HAPPYWAN_STAGING_ONLY` and
+the effective HappyWan Redis URL points to loopback or exactly matches
+`HAPPYWAN_STAGING_REDIS_HOST`. The known Production Redis host is rejected.
+Workspace API and Telegram both run this check before billing, and the queue
+client repeats the guard before connecting. The tests verify that other model
+queues stay on `REDIS_URL`.
+
+The isolated Timeweb Worker runs as its own process and currently uses its
+own `REDIS_URL`, set to authenticated loopback Redis at `127.0.0.1:6380`.
+Its installed checkout remains at commit
+`8413233334195d9bf4619e21d0fc69d5600e9720`; the newer feature-branch
+Redis-client changes have **not** been deployed to that host. No Timeweb
+environment file or systemd unit was changed by these code commits.
+
 A Render-hosted API cannot reach a Redis listener bound to Timeweb loopback.
 The current Render staging API/Worker/Redis are suspended. Production NABEX
 Workspace is served from Timeweb `nabex-site-new`, whose `/api/` requests
@@ -130,13 +144,12 @@ proxy to the Render Production AstraBot API on `main`; the ordinary
 Telegram Workers also run from Production `main`. Do not use either
 Production path for staging tests.
 
-The safe architecture needs a HappyWan-specific Redis connection isolated
-from the global client, and a separate staging-only API/Telegram producer
-path that can reach the private Timeweb queue through an explicitly approved
-secure network route. A local staging API process on Timeweb could share
-loopback Redis, but it would be an additional service and would not by itself
-prove a real Workspace/Telegram request. A full live channel test also needs
-a staging Workspace route and a separate staging Telegram bot/webhook.
+The remaining architecture work is a separate staging-only API/Telegram
+producer path that can reach the private Timeweb queue through an explicitly
+approved secure network route. A local staging API process on Timeweb could
+share loopback Redis, but it would be an additional service and would not by
+itself prove a real Workspace/Telegram request. A full live channel test also
+needs a staging Workspace route and a separate staging Telegram bot/webhook.
 No such end-to-end staging ingress/bot is currently documented or active.
 
 A fresh read-only resource check on the small shared Timeweb host and explicit
