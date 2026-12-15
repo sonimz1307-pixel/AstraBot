@@ -1,4 +1,4 @@
-"""Environment validation tests for the isolated HappyWan staging entrypoint."""
+"""Environment validation tests for the shared HappyWan staging entrypoint."""
 import unittest
 
 from happywan_staging_worker import (
@@ -25,6 +25,15 @@ class HappyWanStagingEntrypointTests(unittest.TestCase):
     def test_explicit_isolated_staging_environment_is_accepted(self):
         validate_staging_environment(self._env())
 
+    def test_remote_render_staging_redis_is_accepted_with_exact_host_allowlist(self):
+        host = "nabex-stage-redis.example.net"
+        validate_staging_environment(
+            self._env(
+                REDIS_URL=f"rediss://:{'test-password'}@{host}:6379/0",
+                HAPPYWAN_STAGING_REDIS_HOST=host,
+            )
+        )
+
     def test_missing_staging_confirmation_is_rejected(self):
         with self.assertRaisesRegex(RuntimeError, "confirmation"):
             validate_staging_environment(self._env(HAPPYWAN_STAGING_CONFIRMATION=""))
@@ -35,10 +44,20 @@ class HappyWanStagingEntrypointTests(unittest.TestCase):
                 self._env(HAPPYWAN_STAGING_SUPABASE_HOST="production.example.net")
             )
 
-    def test_remote_redis_is_rejected(self):
+    def test_remote_redis_without_allowlist_is_rejected(self):
         with self.assertRaisesRegex(RuntimeError, "loopback REDIS_URL"):
             validate_staging_environment(
                 self._env(REDIS_URL="rediss://production-redis.example.net:6379/0")
+            )
+
+    def test_known_production_redis_is_rejected_even_if_allowlisted(self):
+        host = "red-d6hlu6tm5p6s73bm7910"
+        with self.assertRaisesRegex(RuntimeError, "loopback REDIS_URL"):
+            validate_staging_environment(
+                self._env(
+                    REDIS_URL=f"rediss://{host}:6379/0",
+                    HAPPYWAN_STAGING_REDIS_HOST=host,
+                )
             )
 
     def test_worker_must_be_explicitly_enabled(self):
