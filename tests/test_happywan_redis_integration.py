@@ -150,7 +150,10 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
         state_key = queue_redis._reliable_state_key(queue_name, job_id)
 
         try:
-            with patch.dict(os.environ, {"HAPPYWAN_REDIS_URL": dedicated_url}):
+            with patch.dict(
+                os.environ,
+                {"HAPPYWAN_REDIS_URL": dedicated_url, "HAPPYWAN_STAGING_MODE": "false"},
+            ):
                 dedicated_client = await queue_redis.get_redis(queue_name)
                 self.assertIsNot(dedicated_client, self.redis)
                 await dedicated_client.ping()
