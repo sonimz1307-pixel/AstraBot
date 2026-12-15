@@ -146,40 +146,38 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
         job_id = "dedicated-client-" + uuid4().hex
         queue_name = HAPPYWAN_QUEUE_NAME
         stream = queue_redis._reliable_stream_key(queue_name)
-        dedicated_client = None
+        dedupe_key = queue_redis._reliable_dedupe_key(queue_name, job_id)
+        state_key = queue_redis._reliable_state_key(queue_name, job_id)
 
-        with patch.dict(os.environ, {"HAPPYWAN_REDIS_URL": dedicated_url}):
-            dedicated_client = await queue_redis.get_redis(queue_name)
-            self.assertIsNot(dedicated_client, self.redis)
-            await dedicated_client.ping()
+        try:
+            with patch.dict(os.environ, {"HAPPYWAN_REDIS_URL": dedicated_url}):
+                dedicated_client = await queue_redis.get_redis(queue_name)
+                self.assertIsNot(dedicated_client, self.redis)
+                await dedicated_client.ping()
 
-            job = {"job_id": job_id, "kind": "workspace_video_run", "provider": "happywan"}
-            await queue_redis.enqueue_reliable_job(job, queue_name, dedupe_ttl_sec=0)
-            self.assertEqual(await dedicated_client.xlen(stream), 1)
+                job = {"job_id": job_id, "kind": "workspace_video_run", "provider": "happywan"}
+                await queue_redis.enqueue_reliable_job(job, queue_name, dedupe_ttl_sec=0)
+                self.assertEqual(await dedicated_client.xlen(stream), 1)
 
-            received = await queue_redis.dequeue_reliable_job(
-                queue_name=queue_name,
-                consumer_name="happywan-dedicated-client-test",
-                timeout_sec=1,
-                stale_after_sec=300,
-            )
-            self.assertIsNotNone(received)
-            self.assertEqual(received["job_id"], job_id)
-            await queue_redis.set_reliable_job_state(
-                queue_name=queue_name, job_id=job_id, updates={"phase": "smoke_test"}
-            )
-            self.assertEqual(
-                (await queue_redis.get_reliable_job_state(queue_name=queue_name, job_id=job_id))["phase"],
-                "smoke_test",
-            )
-            self.assertTrue(await queue_redis.ack_reliable_job(queue_name=queue_name, job=received))
-            self.assertEqual(await dedicated_client.xlen(stream), 0)
-
-        await self.redis.delete(
-            stream,
-            queue_redis._reliable_dedupe_key(queue_name, job_id),
-            queue_redis._reliable_state_key(queue_name, job_id),
-        )
+                received = await queue_redis.dequeue_reliable_job(
+                    queue_name=queue_name,
+                    consumer_name="happywan-dedicated-client-test",
+                    timeout_sec=1,
+                    stale_after_sec=300,
+                )
+                self.assertIsNotNone(received)
+                self.assertEqual(received["job_id"], job_id)
+                await queue_redis.set_reliable_job_state(
+                    queue_name=queue_name, job_id=job_id, updates={"phase": "smoke_test"}
+                )
+                self.assertEqual(
+                    (await queue_redis.get_reliable_job_state(queue_name=queue_name, job_id=job_id))["phase"],
+                    "smoke_test",
+                )
+                self.assertTrue(await queue_redis.ack_reliable_job(queue_name=queue_name, job=received))
+                self.assertEqual(await dedicated_client.xlen(stream), 0)
+        finally:
+            await self.redis.delete(stream, dedupe_key, state_key)
 
     async def test_lost_worker_lease_cannot_be_refreshed_by_old_consumer(self):
         job = {
