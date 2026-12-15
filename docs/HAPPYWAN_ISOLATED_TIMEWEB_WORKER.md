@@ -89,13 +89,16 @@ restart for that documentation-only change.
 
 ## CI verification
 
-Latest verification on PR head `fa6c4202d9e434e5e9a1ba43d62def9e3401b6a9`:
+Latest code-bearing commit verified by CI:
+`fa6c4202d9e434e5e9a1ba43d62def9e3401b6a9`.
 
 - HappyWan offline contract workflow: SUCCESS — 82 HappyWan tests and 12
   model-surface parity tests.
 - NABEX analytics verification workflow: SUCCESS — includes the 7-test
   Workspace → ephemeral Redis → HappyWan Worker → fake KIE pipeline and
   Telegram worker path.
+- The only subsequent commits on this branch update this runbook; no
+  application code changed after the successful code verification.
 - CI uses ephemeral Redis and mocked KIE for generation-path tests. The
   separate KIE authentication check is read-only; no `createTask` is called.
 
