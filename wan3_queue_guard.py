@@ -28,6 +28,7 @@ _RESERVED_QUEUE_ENVS: Tuple[Tuple[str, str], ...] = (
     ("PARTNER_EVENTS_QUEUE_NAME", "partner_events"),
     ("SITE_QUEUE_NAME", "site"),
     ("SEEDANCE25_QUEUE_NAME", "seedance25"),
+    ("HAPPYWAN_QUEUE_NAME", "happywan"),
     ("KLING3_KIE_QUEUE_NAME", "kling3_kie"),
     ("WORKSPACE_MEDIA_QUEUE_NAME", "workspace_media"),
     ("WORKSPACE_GROK15_QUEUE_NAME", "workspace_grok15"),
