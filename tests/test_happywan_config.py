@@ -34,7 +34,7 @@ class HappyWanWorkerStartupPolicyTests(unittest.TestCase):
         self.assertFalse(happywan_worker_startup_allowed(self._env(REDIS_URL="")))
 
     def test_malformed_redis_url_is_rejected(self):
-        self.assertFalse(happywan_worker_startup_allowed(self._env(REDIS_URL="redis://[::1"))
+        self.assertFalse(happywan_worker_startup_allowed(self._env(REDIS_URL="redis://[::1")))
 
 
 if __name__ == "__main__":
