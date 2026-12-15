@@ -101,6 +101,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn(validation_call, entrypoint)
         self.assertIn(provider_guard, entrypoint)
         self.assertIn(worker_import, entrypoint)
+        self.assertIn("run_happywan_worker(enable_recovery=False)", entrypoint)
         self.assertLess(entrypoint.index(validation_call), entrypoint.index(provider_guard))
         self.assertLess(entrypoint.index(provider_guard), entrypoint.index(worker_import))
         self.assertNotIn("worker_workspace_media.main", entrypoint)
