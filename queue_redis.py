@@ -33,10 +33,18 @@ try:
 except Exception:
     _SEEDANCE25_DRAFT_TTL_SEC = 86_400
 
+from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed
+
 _REDIS_CLIENT: Optional[redis.Redis] = None
+_HAPPYWAN_REDIS_CLIENT: Optional[redis.Redis] = None
 
 
-def _redis_url() -> str:
+def _redis_url(queue_name: Optional[str] = None) -> str:
+    if queue_name == HAPPYWAN_QUEUE_NAME:
+        url = os.getenv("HAPPYWAN_REDIS_URL") or os.getenv("REDIS_URL")
+        if not url:
+            raise RuntimeError("HAPPYWAN_REDIS_URL or REDIS_URL is not set")
+        return url
     url = os.getenv("REDIS_URL")
     if not url:
         raise RuntimeError("REDIS_URL is not set")
@@ -296,9 +304,22 @@ return 0
     raise RuntimeError(f"Redis lock release failed after {_REDIS_ENQUEUE_ATTEMPTS} attempts: {last_exc}")
 
 
-async def get_redis() -> "redis.Redis":
-    """Return a shared async Redis client for this process."""
-    global _REDIS_CLIENT
+async def get_redis(queue_name: Optional[str] = None) -> "redis.Redis":
+    """Return the shared Redis client, isolating HappyWan when its URL is configured."""
+    global _REDIS_CLIENT, _HAPPYWAN_REDIS_CLIENT
+    if queue_name == HAPPYWAN_QUEUE_NAME:
+        if not happywan_queue_redis_url_allowed():
+            raise RuntimeError("HappyWan staging Redis URL is not allowlisted")
+        if _HAPPYWAN_REDIS_CLIENT is None:
+            _HAPPYWAN_REDIS_CLIENT = redis.from_url(
+                _redis_url(queue_name),
+                decode_responses=True,
+                socket_timeout=_REDIS_SOCKET_TIMEOUT_SEC,
+                socket_connect_timeout=_REDIS_CONNECT_TIMEOUT_SEC,
+                health_check_interval=_REDIS_HEALTH_CHECK_INTERVAL_SEC,
+                retry_on_timeout=True,
+            )
+        return _HAPPYWAN_REDIS_CLIENT
     if _REDIS_CLIENT is None:
         # decode_responses=True -> str keys/values (we store JSON strings)
         _REDIS_CLIENT = redis.from_url(
@@ -312,15 +333,24 @@ async def get_redis() -> "redis.Redis":
     return _REDIS_CLIENT
 
 
-async def _reset_redis_client() -> None:
-    global _REDIS_CLIENT
-    client = _REDIS_CLIENT
-    _REDIS_CLIENT = None
-    if client is not None:
-        try:
-            await client.aclose()
-        except Exception:
-            pass
+async def _reset_redis_client(queue_name: Optional[str] = None) -> None:
+    global _REDIS_CLIENT, _HAPPYWAN_REDIS_CLIENT
+    if queue_name is None:
+        clients = (_REDIS_CLIENT, _HAPPYWAN_REDIS_CLIENT)
+        _REDIS_CLIENT = None
+        _HAPPYWAN_REDIS_CLIENT = None
+    elif queue_name == HAPPYWAN_QUEUE_NAME:
+        clients = (_HAPPYWAN_REDIS_CLIENT,)
+        _HAPPYWAN_REDIS_CLIENT = None
+    else:
+        clients = (_REDIS_CLIENT,)
+        _REDIS_CLIENT = None
+    for client in clients:
+        if client is not None:
+            try:
+                await client.aclose()
+            except Exception:
+                pass
 
 
 async def enqueue_job(job: Dict[str, Any], queue_name: Optional[str] = None) -> str:
@@ -389,7 +419,7 @@ async def enqueue_job_delayed(
 
     for attempt in range(1, _REDIS_ENQUEUE_ATTEMPTS + 1):
         try:
-            r = await get_redis()
+            r = await get_redis(queue_name)
             await r.zadd(key, {payload: due_ts})
             return job_id
         except (RedisTimeoutError, RedisConnectionError) as exc:
@@ -399,7 +429,7 @@ async def enqueue_job_delayed(
                 f"queue={key}: {exc}",
                 flush=True,
             )
-            await _reset_redis_client()
+            await _reset_redis_client(queue_name)
             if attempt < _REDIS_ENQUEUE_ATTEMPTS:
                 await asyncio.sleep(_REDIS_RECONNECT_SLEEP_SEC)
 
@@ -434,14 +464,14 @@ return moved
 """
 
     try:
-        r = await get_redis()
+        r = await get_redis(queue_name)
         moved = int(await r.eval(script, 2, delayed_key, ready_key, now, batch_limit) or 0)
         if moved:
             print(f"[queue_redis] promoted delayed jobs queue={queue_name or _DEFAULT_QUEUE_NAME} count={moved}", flush=True)
         return moved
     except (RedisTimeoutError, RedisConnectionError) as exc:
         print(f"[queue_redis] Redis delayed promote error queue={delayed_key}: {exc}", flush=True)
-        await _reset_redis_client()
+        await _reset_redis_client(queue_name)
         await asyncio.sleep(_REDIS_RECONNECT_SLEEP_SEC)
         return 0
 
@@ -463,11 +493,11 @@ async def dequeue_job(
         keys = [_queue_key(queue_name)]
 
     try:
-        r = await get_redis()
+        r = await get_redis(queue_name)
         res = await r.blpop(keys, timeout=timeout_sec)
     except (RedisTimeoutError, RedisConnectionError) as exc:
         print(f"[queue_redis] Redis dequeue error queues={keys}: {exc}", flush=True)
-        await _reset_redis_client()
+        await _reset_redis_client(queue_name)
         await asyncio.sleep(_REDIS_RECONNECT_SLEEP_SEC)
         return None
 
@@ -533,7 +563,7 @@ def _reliable_user_settlement_key(queue_name: str, user_id: int) -> str:
 async def _ensure_reliable_group(queue_name: str) -> tuple[str, str]:
     stream = _reliable_stream_key(queue_name)
     group = _reliable_group_name(queue_name)
-    r = await get_redis()
+    r = await get_redis(queue_name)
     try:
         await r.xgroup_create(stream, group, id="0-0", mkstream=True)
     except Exception as exc:
@@ -563,7 +593,7 @@ async def enqueue_reliable_job(
     last_exc: Optional[BaseException] = None
     for attempt in range(1, _REDIS_ENQUEUE_ATTEMPTS + 1):
         try:
-            r = await get_redis()
+            r = await get_redis(queue_name)
             dedupe_key = _reliable_dedupe_key(queue_name, job_id)
             script = """
 if redis.call('EXISTS', KEYS[2]) == 1 then
@@ -582,7 +612,7 @@ return 1
             return job_id
         except (RedisTimeoutError, RedisConnectionError) as exc:
             last_exc = exc
-            await _reset_redis_client()
+            await _reset_redis_client(queue_name)
             if attempt < _REDIS_ENQUEUE_ATTEMPTS:
                 await asyncio.sleep(_REDIS_RECONNECT_SLEEP_SEC)
     raise RuntimeError(f"Redis reliable enqueue failed after {_REDIS_ENQUEUE_ATTEMPTS} attempts: {last_exc}")
@@ -601,7 +631,7 @@ async def reliable_job_was_enqueued(*, queue_name: str, job_id: str) -> Optional
     dedupe_key = _reliable_dedupe_key(queue_name, job_id)
     for attempt in range(1, _REDIS_ENQUEUE_ATTEMPTS + 1):
         try:
-            r = await get_redis()
+            r = await get_redis(queue_name)
             return bool(await r.exists(dedupe_key))
         except (RedisTimeoutError, RedisConnectionError) as exc:
             print(
@@ -609,7 +639,7 @@ async def reliable_job_was_enqueued(*, queue_name: str, job_id: str) -> Optional
                 f"key={dedupe_key}: {exc}",
                 flush=True,
             )
-            await _reset_redis_client()
+            await _reset_redis_client(queue_name)
             if attempt < _REDIS_ENQUEUE_ATTEMPTS:
                 await asyncio.sleep(_REDIS_RECONNECT_SLEEP_SEC)
         except Exception as exc:
@@ -671,7 +701,7 @@ if (current_status == 'claimed' or current_status == 'charged')
 end
 return {current_status, '0', tostring(current_updated_at), redis.call('HGET', KEYS[1], 'owner_token') or ''}
 """
-    r = await get_redis()
+    r = await get_redis(queue_name)
     result = await r.eval(
         script,
         1,
@@ -700,7 +730,7 @@ return {current_status, '0', tostring(current_updated_at), redis.call('HGET', KE
 async def get_reliable_submission_status(*, queue_name: str, job_id: str) -> Dict[str, Any]:
     """Read the durable submission state used by V5 reconciliation."""
     key = _reliable_submission_key(queue_name, job_id)
-    r = await get_redis()
+    r = await get_redis(queue_name)
     raw = await r.hgetall(key)
     return dict(raw or {})
 
@@ -740,7 +770,7 @@ redis.call('HSET', KEYS[2], 'updated_at', ARGV[4])
 redis.call('EXPIRE', KEYS[2], ARGV[5])
 return 1
 """
-    r = await get_redis()
+    r = await get_redis(queue_name)
     return bool(int(await r.eval(
         script,
         2,
@@ -835,7 +865,7 @@ end
 redis.call('EXPIRE', KEYS[1], ARGV[4])
 return 1
 """
-    r = await get_redis()
+    r = await get_redis(queue_name)
     changed = int(await r.eval(
         script,
         1,
@@ -898,7 +928,7 @@ return {'enqueued', '1'}
     last_exc: Optional[BaseException] = None
     for attempt in range(1, _REDIS_ENQUEUE_ATTEMPTS + 1):
         try:
-            r = await get_redis()
+            r = await get_redis(queue_name)
             result = await r.eval(
                 script,
                 3,
@@ -918,7 +948,7 @@ return {'enqueued', '1'}
             return {"status": status, "enqueued": status == "enqueued", "inserted": inserted}
         except (RedisTimeoutError, RedisConnectionError) as exc:
             last_exc = exc
-            await _reset_redis_client()
+            await _reset_redis_client(queue_name)
             if attempt < _REDIS_ENQUEUE_ATTEMPTS:
                 await asyncio.sleep(_REDIS_RECONNECT_SLEEP_SEC)
     raise RuntimeError(
@@ -977,7 +1007,7 @@ redis.call('HSET', KEYS[2],
 redis.call('EXPIRE', KEYS[2], ARGV[5])
 return {'reconciling', '1', nonce, submission_status}
 """
-    r = await get_redis()
+    r = await get_redis(queue_name)
     result = await r.eval(
         script,
         2,
@@ -1005,7 +1035,7 @@ async def get_reliable_user_settlement_block(
 ) -> Dict[str, Any]:
     """Return a durable per-user block for an unresolved paid submission."""
     key = _reliable_user_settlement_key(queue_name, user_id)
-    r = await get_redis()
+    r = await get_redis(queue_name)
     raw = await r.hgetall(key)
     return dict(raw or {})
 
@@ -1040,7 +1070,7 @@ redis.call('HSET', KEYS[1],
 redis.call('EXPIRE', KEYS[1], ARGV[5])
 return 1
 """
-    r = await get_redis()
+    r = await get_redis(queue_name)
     stored = int(await r.eval(
         script,
         1,
@@ -1076,7 +1106,7 @@ end
 redis.call('DEL', KEYS[1])
 return 1
 """
-    r = await get_redis()
+    r = await get_redis(queue_name)
     return bool(int(await r.eval(script, 1, key, jid) or 0))
 
 
@@ -1091,7 +1121,7 @@ redis.call('XADD', KEYS[2], '*', 'payload', payload, 'job_id', '')
 return 1
 """
     try:
-        r = await get_redis()
+        r = await get_redis(queue_name)
         return bool(int(await r.eval(script, 2, legacy, stream) or 0))
     except Exception:
         return False
@@ -1101,7 +1131,7 @@ async def _claim_stale_reliable_job(
     *, queue_name: str, consumer_name: str, stale_after_sec: int
 ) -> Optional[Dict[str, Any]]:
     stream, group = await _ensure_reliable_group(queue_name)
-    r = await get_redis()
+    r = await get_redis(queue_name)
     stale_ms = max(30_000, int(stale_after_sec) * 1000)
     try:
         pending = await r.xpending_range(stream, group, min="-", max="+", count=10, idle=stale_ms)
@@ -1174,7 +1204,7 @@ async def dequeue_reliable_job(
         if stale:
             return stale
         stream, group = await _ensure_reliable_group(queue_name)
-        r = await get_redis()
+        r = await get_redis(queue_name)
         rows = await r.xreadgroup(
             group,
             consumer_name,
@@ -1184,7 +1214,7 @@ async def dequeue_reliable_job(
         )
     except (RedisTimeoutError, RedisConnectionError) as exc:
         print(f"[queue_redis] reliable dequeue error queue={queue_name}: {exc}", flush=True)
-        await _reset_redis_client()
+        await _reset_redis_client(queue_name)
         await asyncio.sleep(_REDIS_RECONNECT_SLEEP_SEC)
         return None
 
@@ -1238,12 +1268,12 @@ end
 return 0
 """
     try:
-        r = await get_redis()
+        r = await get_redis(queue_name)
         result = int(await r.eval(script, 1, stream, group, message_id, consumer) or 0)
         return result == 1
     except (RedisTimeoutError, RedisConnectionError) as exc:
         print(f"[queue_redis] reliable touch transient error queue={queue_name} id={message_id}: {exc}", flush=True)
-        await _reset_redis_client()
+        await _reset_redis_client(queue_name)
         return None
     except Exception as exc:
         print(f"[queue_redis] reliable touch failed queue={queue_name} id={message_id}: {exc}", flush=True)
@@ -1255,7 +1285,7 @@ async def ack_reliable_job(*, queue_name: str, job: Dict[str, Any]) -> bool:
     if not message_id:
         return False
     stream, group = await _ensure_reliable_group(queue_name)
-    r = await get_redis()
+    r = await get_redis(queue_name)
     acked = int(await r.xack(stream, group, message_id) or 0)
     try:
         await r.xdel(stream, message_id)
@@ -1279,14 +1309,14 @@ redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
 redis.call('XDEL', KEYS[1], ARGV[2])
 return 1
 """
-    r = await get_redis()
+    r = await get_redis(queue_name)
     return bool(int(await r.eval(script, 1, stream, group, message_id, payload, job_id) or 0))
 
 
 async def get_reliable_job_state(*, queue_name: str, job_id: str) -> Dict[str, Any]:
     key = _reliable_state_key(queue_name, job_id)
     try:
-        r = await get_redis()
+        r = await get_redis(queue_name)
         raw = await r.get(key)
         if not raw:
             return {}
@@ -1303,14 +1333,14 @@ async def set_reliable_job_state(
     current = await get_reliable_job_state(queue_name=queue_name, job_id=job_id)
     current.update(dict(updates or {}))
     current["updated_at"] = time.time()
-    r = await get_redis()
+    r = await get_redis(queue_name)
     await r.set(key, json.dumps(current, ensure_ascii=False), ex=max(3600, int(ttl_sec)))
     return current
 
 
 async def delete_reliable_job_state(*, queue_name: str, job_id: str) -> None:
     try:
-        r = await get_redis()
+        r = await get_redis(queue_name)
         await r.delete(_reliable_state_key(queue_name, job_id))
     except Exception:
         pass
