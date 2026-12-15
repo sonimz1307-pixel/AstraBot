@@ -164,7 +164,7 @@ class HappyWanContractTests(unittest.TestCase):
         self.assertEqual(quote["tokens"], 30)
         self.assertEqual(quote["provider_credits_reserved"], 300)
 
-    def test_generation_is_hard_disabled_until_safety_verification(self):
+    def test_generation_is_disabled_by_default(self):
         self.assertFalse(happywan_kie.HAPPYWAN_GENERATION_ENABLED)
         with self.assertRaises(happywan_kie.HappyWanKieError):
             asyncio.run(happywan_kie.run_happywan_video(
