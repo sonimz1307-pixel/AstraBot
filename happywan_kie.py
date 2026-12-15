@@ -17,8 +17,8 @@ STANDARD_CREDITS_PER_SECOND = {"480P": 10, "720P": 20, "1080P": 40}
 RATIOS = {"adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}
 MODES = {"auto", "reference", "edit", "extend"}
 HAPPYWAN_TARIFF_APPROVED = True
-# Deliberate hard stop: keep generation off until staging safety verification is complete.
-HAPPYWAN_GENERATION_ENABLED = False
+# Explicit opt-in; disabled by default in every deployment.
+HAPPYWAN_GENERATION_ENABLED = os.getenv("HAPPYWAN_GENERATION_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
 HAPPYWAN_NABEX_TOKENS_PER_SECOND = {"480P": 1, "720P": 2, "1080P": 4}
 
 
