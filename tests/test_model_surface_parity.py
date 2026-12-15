@@ -42,12 +42,13 @@ class ModelSurfaceParityTests(unittest.TestCase):
                 self.assertIn(tg["queue_marker"], _read(tg["queue_path"]))
 
     def test_billing_and_failure_settlement_are_present(self):
-        main = _read("main.py")
-        worker = _read("worker_workspace_image.py")
         for model, contract in MODEL_SURFACE_CONTRACTS.items():
+            billing = contract["billing"]
+            charge_source = _read(billing.get("charge_path", "main.py"))
+            refund_source = _read(billing.get("refund_path", "worker_workspace_image.py"))
             with self.subTest(model=model):
-                self.assertIn(contract["billing"]["bot_charge_marker"], main)
-                self.assertIn(contract["billing"]["worker_refund_marker"], worker)
+                self.assertIn(billing["bot_charge_marker"], charge_source)
+                self.assertIn(billing["worker_refund_marker"], refund_source)
 
     def test_new_model_launches_are_gated(self):
         main = _read("main.py")
@@ -56,6 +57,131 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("NABEX_GPT_IMAGE_26_TELEGRAM_ENABLED", worker)
         self.assertIn("nb3_telegram_generation_enabled()", main)
         self.assertIn("nb3_worker_enabled()", worker)
+
+        happywan = _read("happywan_kie.py")
+        frontend = _read("web_workspace_frontend/app.js")
+        workspace_api = _read("app/routers/web_workspace_api.py")
+        self.assertIn("HAPPYWAN_TARIFF_APPROVED = True", happywan)
+        self.assertIn("HAPPYWAN_GENERATION_ENABLED = False", happywan)
+        self.assertIn("if not HAPPYWAN_GENERATION_ENABLED and not task_id:", happywan)
+        self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", main)
+        self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", workspace_api)
+        self.assertIn("const HAPPYWAN_PREVIEW = true", frontend)
+
+
+    def test_happywan_worker_is_started_by_existing_media_worker(self):
+        media_worker = _read("worker_workspace_media.py")
+        happywan_worker = _read("happywan_worker.py")
+        config = _read("happywan_config.py")
+        self.assertIn("def happywan_worker_startup_allowed(env=None)", config)
+        self.assertIn("from happywan_config import happywan_worker_startup_allowed", media_worker)
+        self.assertIn("if happywan_worker_startup_allowed():", media_worker)
+        self.assertIn("from happywan_worker import run_happywan_worker", media_worker)
+        self.assertIn(
+            "consumers.append(asyncio.create_task(run_happywan_worker()))",
+            media_worker,
+        )
+        self.assertLess(
+            media_worker.index("if happywan_worker_startup_allowed():"),
+            media_worker.index("from happywan_worker import run_happywan_worker"),
+        )
+        self.assertIn(
+            "assert_happywan_queue_isolated(HAPPYWAN_QUEUE_NAME)",
+            happywan_worker,
+        )
+
+    def test_happywan_staging_entrypoint_isolated_and_fail_closed(self):
+        entrypoint = _read("happywan_staging_worker.py")
+        validation_call = "    validate_staging_environment()"
+        provider_guard = "    if HAPPYWAN_GENERATION_ENABLED:"
+        worker_import = "    from happywan_worker import run_happywan_worker"
+        self.assertIn("HAPPYWAN_STAGING_SUPABASE_HOST", entrypoint)
+        self.assertIn("HAPPYWAN_STAGING_CONFIRMATION", entrypoint)
+        self.assertIn("loopback REDIS_URL", entrypoint)
+        self.assertIn(validation_call, entrypoint)
+        self.assertIn(provider_guard, entrypoint)
+        self.assertIn(worker_import, entrypoint)
+        self.assertIn("run_happywan_worker(enable_recovery=False)", entrypoint)
+        self.assertLess(entrypoint.index(validation_call), entrypoint.index(provider_guard))
+        self.assertLess(entrypoint.index(provider_guard), entrypoint.index(worker_import))
+        self.assertNotIn("worker_workspace_media.main", entrypoint)
+
+
+    def test_happywan_client_request_id_rotates_after_server_acceptance(self):
+        run_video = _read("web_workspace_frontend/app.js").split("async function runVideo()", 1)[1].split("async function runImage()", 1)[0]
+        accepted = "state.video.providerTaskId = data.task_id || data.generation_id || '';"
+        generation_guard = "if (!state.video.generationId)"
+        rotate = "if (state.video.provider === 'happywan') state.video.clientRequestId = '';"
+        self.assertIn(accepted, run_video)
+        self.assertIn(generation_guard, run_video)
+        self.assertIn(rotate, run_video)
+        self.assertLess(run_video.index(accepted), run_video.index(generation_guard))
+        self.assertLess(run_video.index(generation_guard), run_video.index(rotate))
+
+    def test_happywan_approved_rates_match_website_backend_and_telegram(self):
+        backend = _read("happywan_kie.py")
+        frontend = _read("web_workspace_frontend/app.js")
+        main = _read("main.py")
+        self.assertIn(
+            'HAPPYWAN_NABEX_TOKENS_PER_SECOND = {"480P": 1, "720P": 2, "1080P": 4}',
+            backend,
+        )
+        self.assertIn(
+            "const HAPPYWAN_NABEX_TOKENS_PER_SECOND = { '480P': 1, '720P': 2, '1080P': 4 };",
+            frontend,
+        )
+        self.assertIn("def happywan_tariff_summary()", backend)
+        self.assertIn("happywan_tariff_summary()", main)
+        self.assertIn("mode=happywan_mode,", main)
+        self.assertIn("mode=normalized_mode,", _read("app/routers/web_workspace_api.py"))
+        self.assertIn('if mode == "edit":', backend)
+        self.assertIn("return input_seconds", backend)
+        self.assertIn("Тариф Standard утверждён", main)
+
+        telegram_webapp = _read("webapp_kling.html")
+        self.assertIn(
+            "Тариф Standard: 480p — 1, 720p — 2, 1080p — 4 токена/сек.",
+            telegram_webapp,
+        )
+        self.assertIn("Генерации отключены до безопасной проверки", telegram_webapp)
+        self.assertIn("<h3>HappyWan Standard · Preview</h3>", telegram_webapp)
+        self.assertIn(
+            "note:'Standard: 480p — 1, 720p — 2, 1080p — 4 токена/сек; запуск отключён до проверки'",
+            telegram_webapp,
+        )
+
+    def test_happywan_edit_extend_reference_controls_match_telegram_and_workspace(self):
+        main = _read("main.py")
+        frontend = _read("web_workspace_frontend/app.js")
+        backend = _read("happywan_kie.py")
+        self.assertIn('"max_images": (50 if flow in {"omni", "edit", "extend"}', main)
+        self.assertIn('"max_audios": (10 if flow in {"omni", "edit", "extend"}', main)
+        self.assertIn('"max_total_refs": (70 if flow == "omni" else (61 if flow in {"edit", "extend"}', main)
+        self.assertIn('if mode_now == "seedance_omni":', main[main.index('if provider_kind == "happywan":', main.index("seedance_input_video_sec = 0.0")):])
+        self.assertIn("total_audio_sec = 0.0", main)
+        self.assertIn("validate_happywan_telegram_references(", main)
+        self.assertIn("def validate_happywan_telegram_references(", backend)
+        self.assertIn("fields: ['sourceVideo', 'referenceImages', 'referenceAudios', 'prompt'", frontend)
+        self.assertIn("['omni_reference', 'video_edit', 'video_extend'].includes(state.video.mode)", frontend)
+        self.assertIn("addUpload('Image references', 'video_referenceImages', 'До 50 изображений дополнительно к исходному видео.'", frontend)
+        self.assertIn("addUpload('Audio references', 'video_referenceAudios', 'До 10 MP3/WAV, суммарно до 45 секунд.'", frontend)
+        self.assertIn("const aspectRatioField = ['video_edit', 'video_extend'].includes(mode) ? '' : fieldSelect(", frontend)
+        workspace_api = _read("app/routers/web_workspace_api.py")
+        self.assertIn("validate_happywan_reference_counts(", workspace_api)
+        self.assertNotIn("HappyWan Edit / Extend accepts one source video and an optional prompt only.", workspace_api)
+        self.assertIn('reference_image_urls=direct_images if mode in {"omni_reference", "reference", "video_edit", "video_extend"} else None', workspace_api)
+        self.assertIn('reference_audio_urls=direct_audios if mode in {"omni_reference", "reference", "video_edit", "video_extend"} else None', workspace_api)
+        self.assertNotIn("Фото и аудио references не поддерживаются", main)
+
+    def test_happywan_generation_gates_run_before_any_charge_or_provider_submission(self):
+        api = _read("app/routers/web_workspace_api.py").split('@router.post("/video/run")', 1)[1]
+        telegram = _read("main.py").split("async def _seedance_start_generation_from_prompt", 1)[1]
+        provider = _read("happywan_kie.py").split("async def run_happywan_video", 1)[1]
+        self.assertLess(api.index("if not HAPPYWAN_GENERATION_ENABLED:"), api.index("prepare_happywan_charge("))
+        self.assertLess(telegram.index("if not HAPPYWAN_GENERATION_ENABLED:"), telegram.index("charge_happywan_once"))
+        self.assertLess(api.index("if not happywan_queue_redis_url_allowed():"), api.index("prepare_happywan_charge("))
+        self.assertLess(telegram.index("if not happywan_queue_redis_url_allowed():"), telegram.index("charge_happywan_once"))
+        self.assertLess(provider.index("if not HAPPYWAN_GENERATION_ENABLED and not task_id:"), provider.index("submit_happywan("))
 
     def test_telegram_settings_match_the_supported_model_controls(self):
         main = _read("main.py")
