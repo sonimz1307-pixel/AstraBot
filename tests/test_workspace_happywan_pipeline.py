@@ -1,0 +1,576 @@
+"""HappyWan end-to-end application pipeline tests with real ephemeral Redis and fake KIE HTTP.
+
+These tests exercise the real Workspace API queue handoff, the real reliable
+worker consumer, the real HappyWan KIE transport/journal, and the Telegram
+worker processor. They never call the external KIE API or generate paid media.
+"""
+import asyncio
+import os
+import unittest
+from uuid import NAMESPACE_URL, uuid4, uuid5
+from unittest.mock import AsyncMock, patch
+
+import httpx
+
+import happywan_billing
+import happywan_kie
+import happywan_worker
+import queue_redis
+from happywan_transport import RedisHappyWanJournal
+from app.routers import web_workspace_api as workspace_api
+from app.services import workspace_worker_jobs
+
+
+class _FakeResponse:
+    def __init__(self, payload):
+        self.payload = payload
+
+    def raise_for_status(self):
+        return None
+
+    def json(self):
+        return self.payload
+
+
+class _FakeKieAsyncClient:
+    """Drop-in async HTTP client: createTask + recordInfo, no network access."""
+
+    instances = []
+    task_id = "happywan-ci-task-1"
+    result_url = "https://cdn.example.test/happywan-ci-video.mp4"
+
+    def __init__(self, *args, **kwargs):
+        self.posts = []
+        self.gets = []
+        type(self).instances.append(self)
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+    async def post(self, url, **kwargs):
+        self.posts.append((url, kwargs))
+        return _FakeResponse({"code": 200, "data": {"taskId": self.task_id}})
+
+    async def get(self, url, **kwargs):
+        self.gets.append((url, kwargs))
+        return _FakeResponse({
+            "code": 200,
+            "data": {
+                "taskId": self.task_id,
+                "state": "success",
+                "resultJson": {"resultUrls": [self.result_url]},
+            },
+        })
+
+
+class _Form(dict):
+    def getlist(self, key):
+        return []
+
+
+class _Request:
+    def __init__(self, values):
+        self.values = _Form(values)
+
+    async def form(self):
+        return self.values
+
+
+class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
+    def test_workspace_edit_quote_uses_source_duration_for_output_reservation(self):
+        quote = workspace_api._workspace_video_charge_spec(
+            provider="happywan",
+            model="happywan/video",
+            mode="video_edit",
+            duration=-1,
+            resolution="720P",
+            enable_audio=True,
+            quality="standard",
+            happywan_video_reference_duration_sec=10.5,
+        )
+        self.assertEqual(quote["tokens"], 42)
+        self.assertEqual(quote["meta"]["input_video_seconds"], 10.5)
+        self.assertEqual(quote["meta"]["output_reserved_seconds"], 10.5)
+        self.assertEqual(quote["meta"]["billable_seconds"], 21.0)
+
+    async def asyncSetUp(self):
+        if not os.getenv("REDIS_URL"):
+            self.skipTest("REDIS_URL must point to the isolated GitHub Actions Redis service")
+        await queue_redis._reset_redis_client()
+        self.redis = await queue_redis.get_redis()
+        await self.redis.ping()
+        self.created_queues = []
+        self.created_jobs = []
+        _FakeKieAsyncClient.instances.clear()
+
+    async def asyncTearDown(self):
+        try:
+            for queue_name, job_id in self.created_jobs:
+                journal = RedisHappyWanJournal(self.redis)
+                await self.redis.delete(
+                    queue_redis._reliable_stream_key(queue_name),
+                    queue_redis._reliable_dedupe_key(queue_name, job_id),
+                    queue_redis._reliable_state_key(queue_name, job_id),
+                    journal._key(job_id),
+                )
+        finally:
+            await queue_redis._reset_redis_client()
+
+    def _new_queue(self):
+        name = "happywan-pipeline-ci-" + uuid4().hex
+        self.created_queues.append(name)
+        return name
+
+    async def _run_worker_until_terminal(self, queue_name, job_id):
+        worker_task = asyncio.create_task(happywan_worker._happywan_worker_slot(1))
+        try:
+            state = {}
+            for _ in range(300):
+                state = await queue_redis.get_reliable_job_state(
+                    queue_name=queue_name, job_id=job_id
+                )
+                stream_length = await self.redis.xlen(
+                    queue_redis._reliable_stream_key(queue_name)
+                )
+                if state.get("terminal") in {"failed", "manual_review"}:
+                    break
+                if state.get("terminal") == "completed" and stream_length == 0:
+                    break
+                await asyncio.sleep(0.02)
+            self.assertEqual(state.get("terminal"), "completed", state)
+            self.assertEqual(
+                await self.redis.xlen(queue_redis._reliable_stream_key(queue_name)),
+                0,
+            )
+            return state
+        finally:
+            worker_task.cancel()
+            await asyncio.gather(worker_task, return_exceptions=True)
+
+    def _worker_patches(self, stack, queue_name):
+        stack.enter_context(patch.object(happywan_worker, "HAPPYWAN_QUEUE_NAME", queue_name))
+        stack.enter_context(patch.object(happywan_worker, "load_happywan_task_id", return_value=""))
+        stack.enter_context(patch.object(happywan_worker, "is_happywan_provider_submission_started", return_value=False))
+        stack.enter_context(patch.object(happywan_worker, "persist_happywan_task_id", return_value=True))
+        stack.enter_context(patch.object(
+            happywan_worker, "wan3_release_enqueue_marker", new=AsyncMock(return_value=True)
+        ))
+        stack.enter_context(patch.object(happywan_billing, "mark_happywan_submission_started", return_value=True))
+        stack.enter_context(patch.object(happywan_kie, "HAPPYWAN_GENERATION_ENABLED", True))
+        stack.enter_context(patch.object(happywan_kie, "KIE_API_TOKEN", "ci-fake-kie-token"))
+        stack.enter_context(patch.object(httpx, "AsyncClient", _FakeKieAsyncClient))
+
+    async def test_workspace_api_to_real_redis_worker_and_fake_kie(self):
+        user_id = 4242
+        client_request_id = str(uuid4())
+        generation_id = str(uuid5(
+            NAMESPACE_URL,
+            f"nabex:workspace:happywan:generation:{user_id}:{client_request_id}",
+        ))
+        job_id = str(uuid5(
+            NAMESPACE_URL,
+            f"nabex:workspace:happywan:job:{user_id}:{client_request_id}",
+        ))
+        charge_ref_id = str(uuid4())
+        queue_name = self._new_queue()
+        self.created_jobs.append((queue_name, job_id))
+        charge = {
+            "user_id": user_id,
+            "amount": 10,
+            "ref_id": charge_ref_id,
+            "fingerprint": "a" * 64,
+            "model": "happywan/video",
+            "resolution": "720P",
+            "origin": "workspace_video",
+        }
+        stored_generations = {}
+        request = _Request({
+            "provider": "happywan",
+            "model": "happywan/video",
+            "mode": "text_to_video",
+            "prompt": "CI-only mock provider pipeline",
+            "duration": "5",
+            "resolution": "720P",
+            "aspect_ratio": "16:9",
+            "enable_audio": "true",
+            "client_request_id": client_request_id,
+        })
+
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(workspace_api, "HAPPYWAN_GENERATION_ENABLED", True))
+            stack.enter_context(patch.object(workspace_api, "HAPPYWAN_QUEUE_NAME", queue_name))
+            stack.enter_context(patch.object(workspace_api, "happywan_queue_conflicts", return_value=[]))
+            stack.enter_context(patch.object(workspace_api, "ensure_user_row", return_value=None))
+            stack.enter_context(patch.object(workspace_api, "get_balance", return_value=100))
+            stack.enter_context(patch.object(
+                workspace_api,
+                "get_workspace_generation_row",
+                side_effect=lambda _uid, row_id: stored_generations.get(str(row_id)),
+            ))
+            stack.enter_context(patch.object(
+                workspace_api,
+                "_insert_workspace_generation",
+                side_effect=lambda row: stored_generations.setdefault(str(row["id"]), dict(row))["id"],
+            ))
+            charge_mock = stack.enter_context(patch.object(
+                workspace_api, "charge_happywan_once", return_value=charge_ref_id
+            ))
+            stack.enter_context(patch.object(
+                workspace_api, "prepare_happywan_charge", return_value=charge
+            ))
+            # Keep the application database completely out of this CI test.
+            stack.enter_context(patch.object(workspace_api, "supabase", None))
+            stack.enter_context(patch.object(
+                workspace_worker_jobs.ww, "_update_workspace_generation", return_value=None
+            ))
+            stack.enter_context(patch.object(
+                workspace_worker_jobs.ww, "_finalize_workspace_generation_from_url",
+                new=AsyncMock(return_value=None),
+            ))
+            self._worker_patches(stack, queue_name)
+
+            result = await workspace_api.workspace_video_run(
+                request, {"telegram_user_id": user_id}
+            )
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["generation_id"], generation_id)
+            self.assertEqual(result["cost_tokens"], 10)
+            self.assertTrue(await queue_redis.reliable_job_was_enqueued(
+                queue_name=queue_name, job_id=job_id
+            ))
+
+            # Repeating the same client request must return the original
+            # generation without a second debit or a second queue entry.
+            replay = await workspace_api.workspace_video_run(
+                request, {"telegram_user_id": user_id}
+            )
+            self.assertTrue(replay.get("idempotent_replay"))
+            self.assertEqual(replay["generation_id"], generation_id)
+            charge_mock.assert_called_once()
+
+            state = await self._run_worker_until_terminal(queue_name, job_id)
+            self.assertEqual(state.get("task_id"), _FakeKieAsyncClient.task_id)
+            journal_task_id = await RedisHappyWanJournal(self.redis).get_task_id(job_id)
+            self.assertEqual(journal_task_id, _FakeKieAsyncClient.task_id)
+
+        client = _FakeKieAsyncClient.instances[-1]
+        self.assertEqual(len(client.posts), 1)
+        self.assertEqual(len(client.gets), 1)
+        self.assertEqual(
+            client.posts[0][0],
+            "https://api.kie.ai/api/v1/jobs/createTask",
+        )
+        self.assertEqual(client.posts[0][1]["json"]["model"], "happywan/video")
+        self.assertEqual(client.posts[0][1]["json"]["input"]["resolution"], "720P")
+        self.assertEqual(client.posts[0][1]["json"]["input"]["duration"], 5)
+
+    async def test_workspace_worker_resumes_persisted_task_id_without_new_submission(self):
+        existing_task_id = "happywan-already-created-task"
+        job = {
+            "job_id": "workspace-resume-" + uuid4().hex,
+            "generation_id": str(uuid4()),
+            "user_id": 7373,
+            "provider": "happywan",
+            "model": "happywan/video",
+            "mode": "text_to_video",
+            "prompt": "resume existing provider task",
+            "duration": 5,
+            "resolution": "720P",
+            "aspect_ratio": "16:9",
+            "enable_audio": True,
+            "initial_submission": False,
+            "resume_task_id": existing_task_id,
+            "charge_ref_id": str(uuid4()),
+            "charge_tokens": 10,
+            "happywan_charge": {"ref_id": str(uuid4()), "amount": 10},
+            "refund_reason": "happywan_video_refund",
+            "tier": "standard",
+        }
+        run_provider = AsyncMock(return_value=_FakeKieAsyncClient.result_url)
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(workspace_api, "supabase", None))
+            stack.enter_context(patch.object(
+                workspace_api, "_update_workspace_generation", return_value=None
+            ))
+            stack.enter_context(patch.object(
+                workspace_api, "_finalize_workspace_generation_from_url",
+                new=AsyncMock(return_value=None),
+            ))
+            stack.enter_context(patch.object(
+                happywan_kie, "run_happywan_video", new=run_provider
+            ))
+            result = await workspace_worker_jobs.process_workspace_video_job(
+                job, on_provider_task_id=AsyncMock()
+            )
+
+        self.assertTrue(result)
+        run_provider.assert_awaited_once()
+        self.assertEqual(
+            run_provider.await_args.kwargs["resume_task_id"],
+            existing_task_id,
+        )
+        self.assertFalse(run_provider.await_args.kwargs["initial_submission"])
+
+    async def test_telegram_reliable_worker_to_fake_kie_and_video_delivery(self):
+        user_id = 5252
+        chat_id = 5252
+        job_id = "tg-happywan-" + uuid4().hex
+        charge_ref_id = str(uuid4())
+        queue_name = self._new_queue()
+        self.created_jobs.append((queue_name, job_id))
+        job = {
+            "job_id": job_id,
+            "kind": "tg_happywan_video_run",
+            "provider": "happywan",
+            "chat_id": chat_id,
+            "user_id": user_id,
+            "prompt": "CI-only Telegram mock provider pipeline",
+            "mode": "text_to_video",
+            "duration": 5,
+            "resolution": "720P",
+            "aspect_ratio": "16:9",
+            "enable_audio": True,
+            "charge_tokens": 10,
+            "charge_ref_id": charge_ref_id,
+            "happywan_charge": {
+                "user_id": user_id,
+                "amount": 10,
+                "ref_id": charge_ref_id,
+                "fingerprint": "b" * 64,
+                "model": "happywan/video",
+                "resolution": "720P",
+                "origin": "telegram_video",
+            },
+            "initial_submission": True,
+            "tier": "standard",
+        }
+        await queue_redis.enqueue_reliable_job(
+            job, queue_name=queue_name, dedupe_ttl_sec=0
+        )
+
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            send_video = stack.enter_context(patch.object(
+                workspace_worker_jobs, "_tg_send_video_url", new=AsyncMock(return_value=None)
+            ))
+            self._worker_patches(stack, queue_name)
+            state = await self._run_worker_until_terminal(queue_name, job_id)
+            send_video.assert_awaited_once_with(
+                chat_id, _FakeKieAsyncClient.result_url, caption="✅ HappyWan готов"
+            )
+            self.assertEqual(state.get("task_id"), _FakeKieAsyncClient.task_id)
+            self.assertEqual(
+                await RedisHappyWanJournal(self.redis).get_task_id(job_id),
+                _FakeKieAsyncClient.task_id,
+            )
+
+        client = _FakeKieAsyncClient.instances[-1]
+        self.assertEqual(len(client.posts), 1)
+        self.assertEqual(len(client.gets), 1)
+        self.assertEqual(client.posts[0][1]["json"]["model"], "happywan/video")
+        self.assertEqual(client.posts[0][1]["json"]["input"]["resolution"], "720P")
+        self.assertEqual(client.posts[0][1]["json"]["input"]["duration"], 5)
+
+    async def test_workspace_edit_with_image_and_audio_references_reach_fake_kie(self):
+        user_id = 6464
+        generation_id = str(uuid4())
+        job_id = "workspace-happywan-edit-" + uuid4().hex
+        charge_ref_id = str(uuid4())
+        queue_name = self._new_queue()
+        self.created_jobs.append((queue_name, job_id))
+        image_url = "https://cdn.example.test/workspace-edit-image.jpg"
+        source_video_url = "https://cdn.example.test/workspace-edit-source.mp4"
+        audio_url = "https://cdn.example.test/workspace-edit-audio.mp3"
+        upload_urls = {
+            "workspace-source-video": source_video_url,
+            "workspace-audio-reference": audio_url,
+        }
+        job = {
+            "job_id": job_id,
+            "kind": "workspace_video_run",
+            "generation_id": generation_id,
+            "user_id": user_id,
+            "provider": "happywan",
+            "model": "happywan/video",
+            "mode": "video_edit",
+            "prompt": "Edit the source video using the supplied visual and audio references",
+            "duration": -1,
+            "resolution": "720P",
+            "aspect_ratio": "adaptive",
+            "enable_audio": True,
+            "charge_tokens": 102,
+            "charge_ref_id": charge_ref_id,
+            "happywan_charge": {
+                "user_id": user_id,
+                "amount": 102,
+                "ref_id": charge_ref_id,
+                "fingerprint": "d" * 64,
+                "model": "happywan/video",
+                "resolution": "720P",
+                "origin": "workspace_video",
+            },
+            "initial_submission": True,
+            "tier": "standard",
+            "reference_image_urls": [image_url],
+            "reference_video_upload_ids": ["workspace-source-video"],
+            "reference_audio_upload_ids": ["workspace-audio-reference"],
+            "reference_video_durations_sec": [6.0],
+            "reference_audio_durations_sec": [4.0],
+        }
+        await queue_redis.enqueue_reliable_job(
+            job, queue_name=queue_name, dedupe_ttl_sec=0
+        )
+
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(
+                workspace_worker_jobs, "_workspace_upload_url",
+                side_effect=lambda _uid, upload_id: upload_urls[upload_id],
+            ))
+            stack.enter_context(patch.object(workspace_worker_jobs.ww, "supabase", None))
+            stack.enter_context(patch.object(
+                workspace_worker_jobs.ww, "_update_workspace_generation", return_value=None
+            ))
+            stack.enter_context(patch.object(
+                workspace_worker_jobs.ww, "_finalize_workspace_generation_from_url",
+                new=AsyncMock(return_value=None),
+            ))
+            self._worker_patches(stack, queue_name)
+            state = await self._run_worker_until_terminal(queue_name, job_id)
+
+        self.assertEqual(state.get("task_id"), _FakeKieAsyncClient.task_id)
+        client = _FakeKieAsyncClient.instances[-1]
+        self.assertEqual(len(client.posts), 1)
+        payload = client.posts[0][1]["json"]
+        self.assertEqual(payload["input"]["reference_task_type"], "edit")
+        self.assertEqual(payload["input"]["duration"], -1)
+        self.assertEqual(payload["input"]["reference_image_urls"], [image_url])
+        self.assertEqual(payload["input"]["reference_video_urls"], [source_video_url])
+        self.assertEqual(payload["input"]["reference_audio_urls"], [audio_url])
+
+    async def test_telegram_edit_with_image_and_audio_references_reach_fake_kie(self):
+        user_id = 5353
+        chat_id = 5353
+        job_id = "tg-happywan-edit-" + uuid4().hex
+        charge_ref_id = str(uuid4())
+        queue_name = self._new_queue()
+        self.created_jobs.append((queue_name, job_id))
+        job = {
+            "job_id": job_id,
+            "kind": "tg_happywan_video_run",
+            "provider": "happywan",
+            "chat_id": chat_id,
+            "user_id": user_id,
+            "prompt": "Edit the source video using the supplied visual and audio references",
+            "mode": "video_edit",
+            "duration": -1,
+            "resolution": "720P",
+            "aspect_ratio": "adaptive",
+            "enable_audio": True,
+            "charge_tokens": 100,
+            "charge_ref_id": charge_ref_id,
+            "happywan_charge": {
+                "user_id": user_id,
+                "amount": 100,
+                "ref_id": charge_ref_id,
+                "fingerprint": "c" * 64,
+                "model": "happywan/video",
+                "resolution": "720P",
+                "origin": "telegram_video",
+            },
+            "initial_submission": True,
+            "tier": "standard",
+            "image_file_ids": ["telegram-image-1"],
+            "video_file_ids": ["telegram-source-video-1"],
+            "audio_file_ids": ["telegram-audio-1"],
+        }
+        await queue_redis.enqueue_reliable_job(
+            job, queue_name=queue_name, dedupe_ttl_sec=0
+        )
+
+        downloads = {
+            "telegram-image-1": (b"image-reference-bytes", "reference.jpg"),
+            "telegram-source-video-1": (b"source-video-bytes", "source.mp4"),
+            "telegram-audio-1": (b"audio-reference-bytes", "reference.mp3"),
+        }
+
+        async def fake_download(file_id, *, timeout=600.0):
+            return downloads[file_id]
+
+        durations = {
+            b"source-video-bytes": 6.0,
+            b"audio-reference-bytes": 4.0,
+        }
+
+        def fake_duration(raw, suffix=".mp4"):
+            return durations[raw]
+
+        def fake_upload(_user_id, media_type, index, _raw, filename=None):
+            return f"https://cdn.example.test/{media_type}-{index}"
+
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            send_video = stack.enter_context(patch.object(
+                workspace_worker_jobs, "_tg_send_video_url", new=AsyncMock(return_value=None)
+            ))
+            stack.enter_context(patch.object(
+                workspace_worker_jobs, "_tg_download_file_id",
+                new=AsyncMock(side_effect=fake_download),
+            ))
+            stack.enter_context(patch("video_duration.get_duration_seconds_from_bytes", side_effect=fake_duration))
+            stack.enter_context(patch.object(
+                happywan_kie, "upload_happywan_reference_bytes", side_effect=fake_upload
+            ))
+            self._worker_patches(stack, queue_name)
+            state = await self._run_worker_until_terminal(queue_name, job_id)
+
+        send_video.assert_awaited_once_with(
+            chat_id, _FakeKieAsyncClient.result_url, caption="✅ HappyWan готов"
+        )
+        self.assertEqual(state.get("task_id"), _FakeKieAsyncClient.task_id)
+        client = _FakeKieAsyncClient.instances[-1]
+        self.assertEqual(len(client.posts), 1)
+        payload = client.posts[0][1]["json"]
+        self.assertEqual(payload["input"]["reference_task_type"], "edit")
+        self.assertEqual(payload["input"]["duration"], -1)
+        self.assertEqual(payload["input"]["reference_image_urls"], [
+            "https://cdn.example.test/image-1"
+        ])
+        self.assertEqual(payload["input"]["reference_video_urls"], [
+            "https://cdn.example.test/video-1"
+        ])
+        self.assertEqual(payload["input"]["reference_audio_urls"], [
+            "https://cdn.example.test/audio-1"
+        ])
+
+    async def test_workspace_generation_gate_rejects_before_billing_or_queue(self):
+        request = _Request({
+            "provider": "happywan",
+            "model": "happywan/video",
+            "mode": "text_to_video",
+            "prompt": "must stay blocked",
+            "duration": "5",
+            "resolution": "720P",
+            "client_request_id": str(uuid4()),
+        })
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(workspace_api, "HAPPYWAN_GENERATION_ENABLED", False))
+            charge = stack.enter_context(patch.object(workspace_api, "charge_happywan_once"))
+            enqueue = stack.enter_context(patch.object(workspace_api, "enqueue_reliable_job"))
+            with self.assertRaises(workspace_api.HTTPException) as raised:
+                await workspace_api.workspace_video_run(
+                    request, {"telegram_user_id": 6262}
+                )
+        self.assertEqual(raised.exception.status_code, 503)
+        charge.assert_not_called()
+        enqueue.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
