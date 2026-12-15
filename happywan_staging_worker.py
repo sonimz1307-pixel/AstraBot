@@ -49,8 +49,14 @@ def validate_staging_environment(env=None) -> None:
 
 async def main() -> None:
     validate_staging_environment()
-    # Deferred import: no HappyWan worker modules or Redis clients are loaded
-    # until all staging-only environment checks have passed.
+    # Keep this staging entrypoint non-billable. A real provider smoke test
+    # requires a separate explicit decision and must not be enabled here.
+    from happywan_kie import HAPPYWAN_GENERATION_ENABLED
+    if HAPPYWAN_GENERATION_ENABLED:
+        raise RuntimeError("Staging entrypoint refuses to run while provider submissions are enabled.")
+
+    # Deferred import: no HappyWan worker or Redis clients are loaded until
+    # all staging-only and no-provider-submission checks have passed.
     from happywan_worker import run_happywan_worker
 
     await run_happywan_worker()
