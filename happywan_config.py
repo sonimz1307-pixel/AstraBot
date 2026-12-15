@@ -57,7 +57,10 @@ def happywan_worker_startup_allowed(env=None) -> bool:
     ):
         return False
 
-    redis_host = _url_host(values.get("REDIS_URL"), {"redis", "rediss"})
+    # HappyWan may use a dedicated queue Redis without changing REDIS_URL for
+    # every other model queue in the same API / Telegram process.
+    redis_url = values.get("HAPPYWAN_REDIS_URL") or values.get("REDIS_URL")
+    redis_host = _url_host(redis_url, {"redis", "rediss"})
     if not redis_host or _is_known_production_redis_host(redis_host):
         return False
     if redis_host in _LOOPBACK_REDIS_HOSTS:
