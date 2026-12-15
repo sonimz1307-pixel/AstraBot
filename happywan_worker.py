@@ -268,7 +268,7 @@ async def _happywan_reconcile_charge_row(
 
 
 async def _happywan_reconcile_open_charges_once() -> None:
-    redis = await get_redis()
+    redis = await get_redis(HAPPYWAN_QUEUE_NAME)
     lock_token = uuid4().hex
     acquired = await redis.set(
         _HAPPYWAN_RECOVERY_LOCK_KEY,
@@ -356,7 +356,7 @@ async def _happywan_worker_slot(slot: int) -> None:
                 resume_task_id = await asyncio.to_thread(load_happywan_task_id, charge_ref)
             if not resume_task_id and job_id:
                 try:
-                    journal = RedisHappyWanJournal(await get_redis())
+                    journal = RedisHappyWanJournal(await get_redis(HAPPYWAN_QUEUE_NAME))
                     resume_task_id = await journal.get_task_id(job_id)
                 except Exception:
                     resume_task_id = ""
