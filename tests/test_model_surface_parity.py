@@ -179,6 +179,8 @@ class ModelSurfaceParityTests(unittest.TestCase):
         provider = _read("happywan_kie.py").split("async def run_happywan_video", 1)[1]
         self.assertLess(api.index("if not HAPPYWAN_GENERATION_ENABLED:"), api.index("prepare_happywan_charge("))
         self.assertLess(telegram.index("if not HAPPYWAN_GENERATION_ENABLED:"), telegram.index("charge_happywan_once"))
+        self.assertLess(api.index("if not happywan_queue_redis_url_allowed():"), api.index("prepare_happywan_charge("))
+        self.assertLess(telegram.index("if not happywan_queue_redis_url_allowed():"), telegram.index("charge_happywan_once"))
         self.assertLess(provider.index("if not HAPPYWAN_GENERATION_ENABLED and not task_id:"), provider.index("submit_happywan("))
 
     def test_telegram_settings_match_the_supported_model_controls(self):
