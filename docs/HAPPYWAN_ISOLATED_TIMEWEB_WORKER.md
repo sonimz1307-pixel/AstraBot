@@ -115,24 +115,35 @@ them incurs charges, so leave them suspended.
 
 ### Exact API-to-Worker network boundary
 
-The Workspace API enqueues HappyWan jobs through `queue_redis.get_redis()`,
-which obtains its Redis connection from the process-level `REDIS_URL`.
-The isolated Timeweb Worker uses the same queue implementation and its own
+The Workspace API and Telegram bot enqueue HappyWan jobs through
+`queue_redis.get_redis()`, which currently obtains its Redis connection from
+the process-level `REDIS_URL`. That same global client is used by other model
+queues. Replacing `REDIS_URL` with the isolated HappyWan Redis would therefore
+redirect unrelated model queues as well; do not do this.
+
+The isolated Timeweb Worker runs as its own process and uses its own
 `REDIS_URL`, set to authenticated loopback Redis at `127.0.0.1:6380`.
+A Render-hosted API cannot reach a Redis listener bound to Timeweb loopback.
+The current Render staging API/Worker/Redis are suspended. Production NABEX
+Workspace is served from Timeweb `nabex-site-new`, whose `/api/` requests
+proxy to the Render Production AstraBot API on `main`; the ordinary
+Telegram Workers also run from Production `main`. Do not use either
+Production path for staging tests.
 
-This is intentionally private: a Render-hosted API cannot reach a Redis
-listener bound to Timeweb loopback. The current Render staging API is
-suspended, and the Timeweb host has no authorized external HappyWan ingress.
-Do not expose Redis publicly, change the existing Media Downloader/Nginx
-routing, or repoint any Production service.
+The safe architecture needs a HappyWan-specific Redis connection isolated
+from the global client, and a separate staging-only API/Telegram producer
+path that can reach the private Timeweb queue through an explicitly approved
+secure network route. A local staging API process on Timeweb could share
+loopback Redis, but it would be an additional service and would not by itself
+prove a real Workspace/Telegram request. A full live channel test also needs
+a staging Workspace route and a separate staging Telegram bot/webhook.
+No such end-to-end staging ingress/bot is currently documented or active.
 
-A local staging API process on Timeweb could share loopback Redis, but it
-would be an additional service and would not by itself prove a real
-Workspace/Telegram request. A full live channel test needs an explicitly
-approved secure ingress or an approved staging API deployment, plus a
-fresh read-only resource check on the small shared Timeweb host. Neither has
-been performed or authorized. Do not install or expose either as an
-assumption.
+A fresh read-only resource check on the small shared Timeweb host and explicit
+approval for any additional API, tunnel, DNS, or Telegram staging setup are
+required before implementing that deployment. Do not expose Redis publicly,
+change the existing Media Downloader/Nginx routing, repoint any Production
+service, or assume these additional components are authorized.
 
 Therefore the current evidence proves code-level Workspace/Telegram
 integration, mocked end-to-end paths, atomic staging billing readiness, and
