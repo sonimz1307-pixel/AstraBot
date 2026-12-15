@@ -40,6 +40,8 @@ def happywan_queue_redis_url_allowed(env=None) -> bool:
     values = os.environ if env is None else env
     if not _env_enabled(values.get("HAPPYWAN_STAGING_MODE")):
         return True
+    if values.get("HAPPYWAN_STAGING_CONFIRMATION") != _STAGING_CONFIRMATION:
+        return False
 
     redis_url = values.get("HAPPYWAN_REDIS_URL") or values.get("REDIS_URL")
     redis_host = _url_host(redis_url, {"redis", "rediss"})
