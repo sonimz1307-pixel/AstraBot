@@ -47,6 +47,57 @@ class HappyWanRedisIsolationTests(unittest.IsolatedAsyncioTestCase):
             "rediss://happywan-staging.example.net:6379/0",
         )
 
+    async def test_reliable_happywan_enqueue_uses_dedicated_client(self):
+        class QueueRedis(_FakeRedisClient):
+            def __init__(self):
+                super().__init__()
+                self.groups = []
+                self.scripts = []
+
+            async def xgroup_create(self, *args, **kwargs):
+                self.groups.append((args, kwargs))
+
+            async def eval(self, *args, **kwargs):
+                self.scripts.append((args, kwargs))
+                return 1
+
+        shared = QueueRedis()
+        happywan = QueueRedis()
+        with patch.dict(
+            os.environ,
+            {
+                "REDIS_URL": "rediss://shared-staging.example.net:6379/0",
+                "HAPPYWAN_REDIS_URL": "rediss://happywan-staging.example.net:6379/0",
+            },
+        ):
+            with patch.object(queue_redis.redis, "from_url", side_effect=[shared, happywan]):
+                await queue_redis.enqueue_reliable_job(
+                    {"job_id": "isolated-test-job"}, "happywan", dedupe_ttl_sec=0
+                )
+                await queue_redis.enqueue_reliable_job(
+                    {"job_id": "shared-test-job"}, "workspace_media", dedupe_ttl_sec=0
+                )
+
+        self.assertEqual(len(happywan.groups), 1)
+        self.assertEqual(len(happywan.scripts), 1)
+        self.assertEqual(len(shared.groups), 1)
+        self.assertEqual(len(shared.scripts), 1)
+
+    async def test_staging_mode_refuses_production_redis_before_connecting(self):
+        with patch.dict(
+            os.environ,
+            {
+                "REDIS_URL": "redis://127.0.0.1:6380/0",
+                "HAPPYWAN_REDIS_URL": "rediss://red-d6hlu6tm5p6s73bm7910:6379/0",
+                "HAPPYWAN_STAGING_MODE": "true",
+                "HAPPYWAN_STAGING_REDIS_HOST": "red-d6hlu6tm5p6s73bm7910",
+            },
+        ):
+            with patch.object(queue_redis.redis, "from_url") as factory:
+                with self.assertRaisesRegex(RuntimeError, "not allowlisted"):
+                    await queue_redis.get_redis("happywan")
+                factory.assert_not_called()
+
     async def test_happywan_queue_falls_back_to_shared_url_when_dedicated_url_is_absent(self):
         shared = _FakeRedisClient()
         with patch.dict(
