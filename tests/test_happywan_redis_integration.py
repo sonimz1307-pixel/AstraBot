@@ -152,7 +152,15 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
         try:
             with patch.dict(
                 os.environ,
-                {"HAPPYWAN_REDIS_URL": dedicated_url, "HAPPYWAN_STAGING_MODE": "false"},
+                {
+                    "HAPPYWAN_REDIS_URL": dedicated_url,
+                    "HAPPYWAN_STAGING_MODE": "true",
+                    "HAPPYWAN_STAGING_CONFIRMATION": "I_CONFIRM_HAPPYWAN_STAGING_ONLY",
+                    "SUPABASE_URL": "https://stage.example.net",
+                    "HAPPYWAN_STAGING_SUPABASE_HOST": "stage.example.net",
+                    "SUPABASE_SERVICE_KEY": "test-stage-key",
+                    "KIE_API_TOKEN": "test-kie-token",
+                },
             ):
                 dedicated_client = await queue_redis.get_redis(queue_name)
                 self.assertIsNot(dedicated_client, self.redis)

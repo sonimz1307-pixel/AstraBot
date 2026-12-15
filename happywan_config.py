@@ -1,4 +1,4 @@
-"""Shared HappyWan queue settings for NABEX and AstraBot."""
+"""Shared HappyWan queue settings and fail-closed environment policy."""
 import os
 from urllib.parse import urlsplit
 
@@ -10,6 +10,7 @@ HAPPYWAN_RELIABLE_TOUCH_SEC = max(15, int(os.getenv("HAPPYWAN_RELIABLE_TOUCH_SEC
 HAPPYWAN_ORPHAN_GRACE_SEC = max(300, int(os.getenv("HAPPYWAN_ORPHAN_GRACE_SEC", "900") or "900"))
 
 _STAGING_CONFIRMATION = "I_CONFIRM_HAPPYWAN_STAGING_ONLY"
+_PRODUCTION_CONFIRMATION = "I_CONFIRM_HAPPYWAN_PRODUCTION_ONLY"
 _LOOPBACK_REDIS_HOSTS = {"127.0.0.1", "localhost", "::1"}
 # Known Render Production Key Value resource (astrabot-queue). Never allow it
 # even if someone accidentally copies its hostname into the staging allowlist.
@@ -35,12 +36,30 @@ def _is_known_production_redis_host(host: str) -> bool:
     return any(marker in normalized for marker in _PRODUCTION_REDIS_HOST_MARKERS)
 
 
-def happywan_queue_redis_url_allowed(env=None) -> bool:
-    """In staging mode, fail closed unless HappyWan Redis is loopback or exactly allowlisted."""
-    values = os.environ if env is None else env
+def _has_worker_credentials(values) -> bool:
+    return bool(
+        any(
+            str(values.get(key) or "").strip()
+            for key in ("SUPABASE_SERVICE_KEY", "SUPABASE_SERVICE_ROLE_KEY")
+        )
+        and any(
+            str(values.get(key) or "").strip()
+            for key in ("KIE_API_TOKEN", "KIE_API_KEY", "KIE_AI_API_KEY")
+        )
+    )
+
+
+def _staging_queue_environment_allowed(values) -> bool:
     if not _env_enabled(values.get("HAPPYWAN_STAGING_MODE")):
-        return True
+        return False
+    if _env_enabled(values.get("HAPPYWAN_PRODUCTION_MODE")):
+        return False
     if values.get("HAPPYWAN_STAGING_CONFIRMATION") != _STAGING_CONFIRMATION:
+        return False
+
+    supabase_host = _url_host(values.get("SUPABASE_URL"), {"http", "https"})
+    expected_supabase_host = str(values.get("HAPPYWAN_STAGING_SUPABASE_HOST") or "").strip().lower().rstrip(".")
+    if not supabase_host or not expected_supabase_host or supabase_host != expected_supabase_host:
         return False
 
     redis_url = values.get("HAPPYWAN_REDIS_URL") or values.get("REDIS_URL")
@@ -54,26 +73,69 @@ def happywan_queue_redis_url_allowed(env=None) -> bool:
     return bool(expected_redis_host and redis_host == expected_redis_host)
 
 
-def happywan_worker_startup_allowed(env=None) -> bool:
-    """Fail closed; allow loopback staging Redis or an exact allowlisted staging Redis host."""
-    values = os.environ if env is None else env
-    if not _env_enabled(values.get("HAPPYWAN_WORKER_ENABLED")):
+def _production_queue_environment_allowed(values) -> bool:
+    if not _env_enabled(values.get("HAPPYWAN_PRODUCTION_MODE")):
         return False
-    if not _env_enabled(values.get("HAPPYWAN_STAGING_MODE")):
+    if _env_enabled(values.get("HAPPYWAN_STAGING_MODE")):
         return False
-    if values.get("HAPPYWAN_STAGING_CONFIRMATION") != _STAGING_CONFIRMATION:
+    if values.get("HAPPYWAN_PRODUCTION_CONFIRMATION") != _PRODUCTION_CONFIRMATION:
         return False
 
     supabase_host = _url_host(values.get("SUPABASE_URL"), {"http", "https"})
-    expected_supabase_host = str(values.get("HAPPYWAN_STAGING_SUPABASE_HOST") or "").strip().lower().rstrip(".")
+    expected_supabase_host = str(values.get("HAPPYWAN_PRODUCTION_SUPABASE_HOST") or "").strip().lower().rstrip(".")
     if not supabase_host or not expected_supabase_host or supabase_host != expected_supabase_host:
         return False
-    if not str(values.get("SUPABASE_SERVICE_KEY") or "").strip():
-        return False
-    if not any(
-        str(values.get(key) or "").strip()
-        for key in ("KIE_API_TOKEN", "KIE_API_KEY", "KIE_AI_API_KEY")
-    ):
+    staging_supabase_host = str(values.get("HAPPYWAN_STAGING_SUPABASE_HOST") or "").strip().lower().rstrip(".")
+    if staging_supabase_host and supabase_host == staging_supabase_host:
         return False
 
-    return happywan_queue_redis_url_allowed(values)
+    # Production must use the existing shared REDIS_URL. A dedicated override
+    # is reserved for isolated staging and is rejected in Production.
+    if str(values.get("HAPPYWAN_REDIS_URL") or "").strip():
+        return False
+    redis_host = _url_host(values.get("REDIS_URL"), {"redis", "rediss"})
+    expected_redis_host = str(values.get("HAPPYWAN_PRODUCTION_REDIS_HOST") or "").strip().lower().rstrip(".")
+    staging_redis_host = str(values.get("HAPPYWAN_STAGING_REDIS_HOST") or "").strip().lower().rstrip(".")
+    if not redis_host or redis_host in _LOOPBACK_REDIS_HOSTS:
+        return False
+    if not expected_redis_host or redis_host != expected_redis_host:
+        return False
+    if staging_redis_host and redis_host == staging_redis_host:
+        return False
+    return True
+
+
+def _staging_worker_environment_allowed(values) -> bool:
+    return (
+        _staging_queue_environment_allowed(values)
+        and _has_worker_credentials(values)
+    )
+
+
+def _production_worker_environment_allowed(values) -> bool:
+    return (
+        _production_queue_environment_allowed(values)
+        and _has_worker_credentials(values)
+    )
+
+
+def happywan_queue_redis_url_allowed(env=None) -> bool:
+    """Allow producers only in explicitly confirmed staging or Production with exact host allowlists."""
+    values = os.environ if env is None else env
+    if _env_enabled(values.get("HAPPYWAN_STAGING_MODE")):
+        return _staging_queue_environment_allowed(values)
+    if _env_enabled(values.get("HAPPYWAN_PRODUCTION_MODE")):
+        return _production_queue_environment_allowed(values)
+    return False
+
+
+def happywan_worker_startup_allowed(env=None) -> bool:
+    """Require worker opt-in, provider credentials, and exact environment allowlists."""
+    values = os.environ if env is None else env
+    if not _env_enabled(values.get("HAPPYWAN_WORKER_ENABLED")):
+        return False
+    if _env_enabled(values.get("HAPPYWAN_STAGING_MODE")):
+        return _staging_worker_environment_allowed(values)
+    if _env_enabled(values.get("HAPPYWAN_PRODUCTION_MODE")):
+        return _production_worker_environment_allowed(values)
+    return False

@@ -99,6 +99,20 @@ class HappyWanPipelineTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         if not os.getenv("REDIS_URL"):
             self.skipTest("REDIS_URL must point to the isolated GitHub Actions Redis service")
+        self._staging_env_patch = patch.dict(
+            os.environ,
+            {
+                "HAPPYWAN_STAGING_MODE": "true",
+                "HAPPYWAN_STAGING_CONFIRMATION": "I_CONFIRM_HAPPYWAN_STAGING_ONLY",
+                "HAPPYWAN_REDIS_URL": "",
+                "SUPABASE_URL": "https://stage.example.net",
+                "HAPPYWAN_STAGING_SUPABASE_HOST": "stage.example.net",
+                "SUPABASE_SERVICE_KEY": "test-stage-key",
+                "KIE_API_TOKEN": "test-kie-token",
+            },
+        )
+        self._staging_env_patch.start()
+        self.addCleanup(self._staging_env_patch.stop)
         await queue_redis._reset_redis_client()
         self.redis = await queue_redis.get_redis()
         await self.redis.ping()

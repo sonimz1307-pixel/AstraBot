@@ -29,6 +29,13 @@ class HappyWanRedisIsolationTests(unittest.IsolatedAsyncioTestCase):
             {
                 "REDIS_URL": "rediss://shared-staging.example.net:6379/0",
                 "HAPPYWAN_REDIS_URL": "rediss://happywan-staging.example.net:6379/0",
+                "HAPPYWAN_STAGING_MODE": "true",
+                "HAPPYWAN_STAGING_CONFIRMATION": "I_CONFIRM_HAPPYWAN_STAGING_ONLY",
+                "HAPPYWAN_STAGING_REDIS_HOST": "happywan-staging.example.net",
+                "SUPABASE_URL": "https://stage.example.net",
+                "HAPPYWAN_STAGING_SUPABASE_HOST": "stage.example.net",
+                "SUPABASE_SERVICE_KEY": "test-stage-key",
+                "KIE_API_TOKEN": "test-kie-token",
             },
         ):
             with patch.object(queue_redis.redis, "from_url", side_effect=[shared, happywan]) as factory:
@@ -68,6 +75,13 @@ class HappyWanRedisIsolationTests(unittest.IsolatedAsyncioTestCase):
             {
                 "REDIS_URL": "rediss://shared-staging.example.net:6379/0",
                 "HAPPYWAN_REDIS_URL": "rediss://happywan-staging.example.net:6379/0",
+                "HAPPYWAN_STAGING_MODE": "true",
+                "HAPPYWAN_STAGING_CONFIRMATION": "I_CONFIRM_HAPPYWAN_STAGING_ONLY",
+                "HAPPYWAN_STAGING_REDIS_HOST": "happywan-staging.example.net",
+                "SUPABASE_URL": "https://stage.example.net",
+                "HAPPYWAN_STAGING_SUPABASE_HOST": "stage.example.net",
+                "SUPABASE_SERVICE_KEY": "test-stage-key",
+                "KIE_API_TOKEN": "test-kie-token",
             },
         ):
             with patch.object(queue_redis.redis, "from_url", side_effect=[happywan, shared]):
@@ -92,6 +106,10 @@ class HappyWanRedisIsolationTests(unittest.IsolatedAsyncioTestCase):
                 "HAPPYWAN_STAGING_MODE": "true",
                 "HAPPYWAN_STAGING_CONFIRMATION": "I_CONFIRM_HAPPYWAN_STAGING_ONLY",
                 "HAPPYWAN_STAGING_REDIS_HOST": "red-d6hlu6tm5p6s73bm7910",
+                "SUPABASE_URL": "https://stage.example.net",
+                "HAPPYWAN_STAGING_SUPABASE_HOST": "stage.example.net",
+                "SUPABASE_SERVICE_KEY": "test-stage-key",
+                "KIE_API_TOKEN": "test-kie-token",
             },
         ):
             with patch.object(queue_redis.redis, "from_url") as factory:
@@ -106,6 +124,13 @@ class HappyWanRedisIsolationTests(unittest.IsolatedAsyncioTestCase):
             {
                 "REDIS_URL": "redis://shared-staging.example.net:6379/0",
                 "HAPPYWAN_REDIS_URL": "",
+                "HAPPYWAN_STAGING_MODE": "true",
+                "HAPPYWAN_STAGING_CONFIRMATION": "I_CONFIRM_HAPPYWAN_STAGING_ONLY",
+                "HAPPYWAN_STAGING_REDIS_HOST": "shared-staging.example.net",
+                "SUPABASE_URL": "https://stage.example.net",
+                "HAPPYWAN_STAGING_SUPABASE_HOST": "stage.example.net",
+                "SUPABASE_SERVICE_KEY": "test-stage-key",
+                "KIE_API_TOKEN": "test-kie-token",
             },
         ):
             with patch.object(queue_redis.redis, "from_url", return_value=shared) as factory:
@@ -124,6 +149,13 @@ class HappyWanRedisIsolationTests(unittest.IsolatedAsyncioTestCase):
             {
                 "REDIS_URL": "redis://shared-staging.example.net:6379/0",
                 "HAPPYWAN_REDIS_URL": "redis://happywan-staging.example.net:6379/0",
+                "HAPPYWAN_STAGING_MODE": "true",
+                "HAPPYWAN_STAGING_CONFIRMATION": "I_CONFIRM_HAPPYWAN_STAGING_ONLY",
+                "HAPPYWAN_STAGING_REDIS_HOST": "happywan-staging.example.net",
+                "SUPABASE_URL": "https://stage.example.net",
+                "HAPPYWAN_STAGING_SUPABASE_HOST": "stage.example.net",
+                "SUPABASE_SERVICE_KEY": "test-stage-key",
+                "KIE_API_TOKEN": "test-kie-token",
             },
         ):
             with patch.object(queue_redis.redis, "from_url", side_effect=[shared, happywan]):
