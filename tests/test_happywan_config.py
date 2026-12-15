@@ -225,6 +225,10 @@ class HappyWanWorkerStartupPolicyTests(unittest.TestCase):
         self.assertTrue(happywan_queue_redis_url_allowed(env))
         self.assertFalse(happywan_worker_startup_allowed(env))
 
+    def test_production_accepts_supabase_service_role_key(self):
+        env = self._production_env(SUPABASE_SERVICE_KEY="", SUPABASE_SERVICE_ROLE_KEY="test-role-key")
+        self.assertTrue(happywan_worker_startup_allowed(env))
+
 
 if __name__ == "__main__":
     unittest.main()
