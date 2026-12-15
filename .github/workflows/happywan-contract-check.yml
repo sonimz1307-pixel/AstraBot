@@ -31,6 +31,6 @@ jobs:
       - run: python -m pip install "redis>=5.0.0"
       - run: python -m unittest discover -s tests -p 'test_happywan*.py' -v
       - run: python -m unittest discover -s tests -p 'test_model_surface_parity.py' -v
-      - run: python -m py_compile happywan_kie.py happywan_transport.py happywan_billing.py happywan_config.py happywan_queue_guard.py happywan_worker.py wan3_queue_guard.py worker_workspace_media.py main.py app/services/workspace_worker_jobs.py app/routers/web_workspace_api.py tests/test_happywan_kie.py tests/test_happywan_transport.py tests/test_happywan_billing.py tests/test_happywan_queue_guard.py tests/test_happywan_worker_recovery.py
+      - run: python -m py_compile happywan_kie.py happywan_transport.py happywan_billing.py happywan_config.py happywan_queue_guard.py happywan_worker.py happywan_staging_worker.py wan3_queue_guard.py worker_workspace_media.py main.py app/services/workspace_worker_jobs.py app/routers/web_workspace_api.py tests/test_happywan_kie.py tests/test_happywan_transport.py tests/test_happywan_billing.py tests/test_happywan_queue_guard.py tests/test_happywan_worker_recovery.py tests/test_happywan_config.py tests/test_happywan_staging_worker.py tests/test_model_surface_parity.py
       - run: bash -n scripts/apply_happywan_billing_staging.sh
       - run: bash -n scripts/check_happywan_billing_staging_readonly.sh
