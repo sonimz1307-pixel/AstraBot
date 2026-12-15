@@ -472,10 +472,17 @@ async def _happywan_worker_slot(slot: int) -> None:
             await asyncio.sleep(2.0)
 
 
-async def run_happywan_worker() -> None:
+async def run_happywan_worker(*, enable_recovery: bool = True) -> None:
+    """Start the HappyWan consumer; recovery can be disabled for an empty staging smoke test."""
     assert_happywan_queue_isolated(HAPPYWAN_QUEUE_NAME)
     for slot in range(1, HAPPYWAN_CONCURRENCY + 1):
         asyncio.create_task(_happywan_worker_slot(slot))
-    asyncio.create_task(_happywan_recovery_loop())
+    if enable_recovery:
+        asyncio.create_task(_happywan_recovery_loop())
+    else:
+        print(
+            "[workspace_media/happywan] recovery loop disabled for isolated staging smoke test",
+            flush=True,
+        )
     while True:
         await asyncio.sleep(3600)
