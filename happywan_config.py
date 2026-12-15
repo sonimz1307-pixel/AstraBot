@@ -38,7 +38,10 @@ def _is_known_production_redis_host(host: str) -> bool:
 
 def _has_provider_credentials(values) -> bool:
     return bool(
-        str(values.get("SUPABASE_SERVICE_KEY") or "").strip()
+        any(
+            str(values.get(key) or "").strip()
+            for key in ("SUPABASE_SERVICE_KEY", "SUPABASE_SERVICE_ROLE_KEY")
+        )
         and any(
             str(values.get(key) or "").strip()
             for key in ("KIE_API_TOKEN", "KIE_API_KEY", "KIE_AI_API_KEY")
