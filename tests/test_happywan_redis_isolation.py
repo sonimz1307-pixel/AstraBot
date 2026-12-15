@@ -70,7 +70,7 @@ class HappyWanRedisIsolationTests(unittest.IsolatedAsyncioTestCase):
                 "HAPPYWAN_REDIS_URL": "rediss://happywan-staging.example.net:6379/0",
             },
         ):
-            with patch.object(queue_redis.redis, "from_url", side_effect=[shared, happywan]):
+            with patch.object(queue_redis.redis, "from_url", side_effect=[happywan, shared]):
                 await queue_redis.enqueue_reliable_job(
                     {"job_id": "isolated-test-job"}, "happywan", dedupe_ttl_sec=0
                 )
