@@ -102,7 +102,7 @@ from wan3_billing import (
     Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending, refund_wan3_once,
 )
 from wan3_queue_guard import wan3_queue_conflicts
-from happywan_config import HAPPYWAN_QUEUE_NAME
+from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed
 from happywan_queue_guard import happywan_queue_conflicts
 from happywan_billing import (
     HappyWanBillingUnconfirmed, HappyWanInsufficientBalance,
@@ -6703,6 +6703,11 @@ async def workspace_video_run(
             raise HTTPException(
                 status_code=503,
                 detail="HappyWan Standard tariff is approved, but generation is disabled pending safety verification. Tokens were not charged.",
+            )
+        if not happywan_queue_redis_url_allowed():
+            raise HTTPException(
+                status_code=503,
+                detail="HappyWan staging Redis failed its isolation check. Tokens were not charged.",
             )
         queue_conflicts = happywan_queue_conflicts(HAPPYWAN_QUEUE_NAME)
         if queue_conflicts:
