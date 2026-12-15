@@ -113,6 +113,27 @@ to a staging Workspace API or staging Telegram webhook. The existing Render
 staging Backend, Worker, and Redis are suspended Starter resources; resuming
 them incurs charges, so leave them suspended.
 
+### Exact API-to-Worker network boundary
+
+The Workspace API enqueues HappyWan jobs through `queue_redis.get_redis()`,
+which obtains its Redis connection from the process-level `REDIS_URL`.
+The isolated Timeweb Worker uses the same queue implementation and its own
+`REDIS_URL`, set to authenticated loopback Redis at `127.0.0.1:6380`.
+
+This is intentionally private: a Render-hosted API cannot reach a Redis
+listener bound to Timeweb loopback. The current Render staging API is
+suspended, and the Timeweb host has no authorized external HappyWan ingress.
+Do not expose Redis publicly, change the existing Media Downloader/Nginx
+routing, or repoint any Production service.
+
+A local staging API process on Timeweb could share loopback Redis, but it
+would be an additional service and would not by itself prove a real
+Workspace/Telegram request. A full live channel test needs an explicitly
+approved secure ingress or an approved staging API deployment, plus a
+fresh read-only resource check on the small shared Timeweb host. Neither has
+been performed or authorized. Do not install or expose either as an
+assumption.
+
 Therefore the current evidence proves code-level Workspace/Telegram
 integration, mocked end-to-end paths, atomic staging billing readiness, and
 the isolated Timeweb Worker startup. It does **not** prove a live
