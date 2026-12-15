@@ -130,13 +130,36 @@ been completed on the isolated candidate host:
 - The staging Supabase endpoint `https://storage.nabex.ru` was resolved and
   authenticated with a staging service key (HTTP 200). The key was not saved
   in the shell environment.
-- At the latest screenshot, `/etc/nabex-happywan-worker.env` and
-  `happywan-worker.service` were still absent; the existing Media Downloader
-  and Nginx services were active.
+- The installer `scripts/install_happywan_timeweb_worker.sh` was subsequently
+  executed successfully and printed `HAPPYWAN_TIMEWEB_WORKER_SETUP_COMPLETE`.
+- The dedicated `/etc/nabex-happywan-worker.env` and
+  `/etc/systemd/system/happywan-worker.service` now exist. The environment
+  file is root-only (mode 600); secret values were not printed or shared.
+- `happywan-worker.service` is active and enabled at boot, runs as the
+  dedicated `nabex-happywan` user, and its startup log reports
+  `happywan reliable slot=1 queue=happywan`.
+- `redis-happywan.service` is active, authenticated Redis responds with
+  `PONG`, listens only on `127.0.0.1:6380`, and its dedicated DB0 had one
+  queue metadata key after startup. The HappyWan stream was empty and its
+  consumer group had no pending entries during the read-only queue check.
+- The worker log explicitly reports that the recovery loop is disabled for
+  this first isolated staging smoke test. This is intentional; do not enable
+  the recovery reconciler for this idle check.
+- The final host check confirmed the expected branch and commit
+  `8413233334195d9bf4619e21d0fc69d5600e9720`, with
+  `happywan-worker.service`, `redis-happywan.service`,
+  `nabex-media-downloader.service`, and `nginx.service` all active.
+- The installer performed read-only authentication checks only:
+  staging Supabase HTTP 200 and KIE credit endpoint HTTP 200 / API code 200.
+  `HAPPYWAN_GENERATION_ENABLED=False`, `KIE_CREATE_TASK=NOT_CALLED`, and
+  `PAID_GENERATIONS=0`.
 
-The remaining host setup is automated by
-`scripts/install_happywan_timeweb_worker.sh`. After updating the existing
-checkout to the latest PR branch, run that installer once as root. It:
+**Important: the Timeweb installer is complete. Do not run it again and do
+not recreate or overwrite its environment file or systemd unit.** The current
+Timeweb worker is an isolated idle staging consumer; it does not prove a live
+Workspace/Telegram-to-provider generation, because provider submissions
+remain disabled.
+
 
 - Rechecks the branch, service user, venv, Media Downloader/Nginx status,
   dedicated Redis bind/authentication, and empty Redis DB.
