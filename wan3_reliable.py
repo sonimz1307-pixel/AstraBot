@@ -26,7 +26,7 @@ async def wan3_reliable_enqueue_known(*, queue_name: str, job_id: str, make_dura
     """
     key = wan3_reliable_dedupe_key(queue_name, job_id)
     try:
-        redis = await get_redis()
+        redis = await get_redis(queue_name)
         exists = bool(await redis.exists(key))
         if exists and make_durable:
             await redis.persist(key)
@@ -43,7 +43,7 @@ async def wan3_release_enqueue_marker(*, queue_name: str, job_id: str) -> bool:
     successful-job dedupe keys alive forever.
     """
     key = wan3_reliable_dedupe_key(queue_name, job_id)
-    redis = await get_redis()
+    redis = await get_redis(queue_name)
     ttl = int(await redis.ttl(key))
     if ttl == -2:
         return False
