@@ -4,8 +4,10 @@
 
 Use the same deployment pattern as Nano Banana 3 and GPT Image 2.6:
 reuse the existing NABEX staging Backend, media Worker, and staging Redis.
-Do not create a new persistent Worker or Redis service, and do not repurpose
-the Timeweb Media Downloader host.
+Do not create a new paid Render Worker or Redis service. A separate local
+Timeweb Worker/Redis test was explicitly authorized, but only after a fresh
+read-only preflight and only as a fully separate process that leaves the
+existing Media Downloader application untouched.
 
 ## Intended topology
 
@@ -19,9 +21,41 @@ the Timeweb Media Downloader host.
 - The Production `AstraBot-SiteMedia` Worker and `astrabot-queue` Redis are
   not staging resources and must never be used for HappyWan tests.
 
-The Timeweb host `nabex-media-downloader-new` is a separate Nginx/Uvicorn
-Media Downloader application. It is not part of this deployment path and must
-remain untouched.
+## Authorized Timeweb isolated test path
+
+The user explicitly authorized a read-only Timeweb preflight followed, only if
+the current resource check is safe, by a separate local Redis instance and a
+separate HappyWan worker process. This does **not** authorize changing,
+restarting, replacing, or reconfiguring the existing Media Downloader,
+Nginx, or Uvicorn application.
+
+The only confirmed candidate host is `nabex-media-downloader-new`
+(Timeweb server ID `9769587`). The latest historical inventory reported
+1 CPU, 2 GB RAM, 30 GB disk, Python 3.12.3, approximately 1.5 GB RAM and
+19 GB disk free, no Docker, no local Redis, the existing
+`nabex-media-downloader.service`, and Uvicorn on port 8000. This is a
+historical snapshot, not current confirmation.
+
+A read-only preflight script is available at
+`scripts/happywan_timeweb_preflight.sh`. It prints host resources, listening
+ports, relevant service/process names, Redis/Docker availability, and whether
+the dedicated HappyWan paths already exist. It does not read environment
+values, install packages, write files, or restart services.
+
+If the fresh preflight is safe, the isolated design is:
+- Dedicated checkout/venv under `/opt/nabex-happywan-worker`.
+- Dedicated local Redis bound only to `127.0.0.1:6380`, with its own data
+  directory and bounded memory.
+- Dedicated `happywan-worker.service` running only
+  `happywan_staging_worker.py` with concurrency 1.
+- Staging-only Supabase credentials and exact staging Supabase hostname.
+- No shared ports, Redis data, service units, working directories, or
+  environment files with Media Downloader.
+
+Do not proceed if available RAM/disk is insufficient, port 6380 is occupied,
+the proposed paths already belong to another application, or the staging
+Supabase hostname/credentials cannot be positively identified. Never use
+Production Supabase, Production Redis, or the Timeweb production site.
 
 ## Fail-closed startup requirements
 
@@ -68,25 +102,25 @@ task.
 ## Current cost boundary
 
 The existing `nabex-backend-stage`, `nabex-worker-stage`, and
-`nabex-redis-stage` resources are Render Starter services and are currently
-suspended. Resuming them incurs compute charges. Under the no-additional-cost
-constraint, leave them suspended and use the GitHub Actions ephemeral Redis
-container and mocked KIE tests for now.
+`nabex-redis-stage` resources are Render Starter services and are suspended.
+Resuming them incurs compute charges; leave them suspended.
 
-A live Render staging Worker check requires a separate explicit decision to
-resume the existing paid staging resources. Do not create a replacement
-service, do not use Production Redis, and do not deploy this branch to the
-Production `AstraBot-SiteMedia` Worker.
+The Timeweb isolated path is the only currently authorized live-worker
+candidate under the no-new-Render-cost constraint. The fresh read-only
+preflight must pass before any installation. The existing Timeweb Media
+Downloader service must remain operational and unchanged. If preflight fails,
+stop and retain GitHub Actions ephemeral Redis + mocked KIE as the verified
+no-cost end-to-end test.
 
 ## Start and rollback
 
-After a separately approved staging resume/deploy, the existing service start
-command runs `worker_workspace_media.py`; its startup guard will launch only
-the dedicated HappyWan consumer when the staging allowlist passes.
-
-To disable HappyWan on staging, set `HAPPYWAN_WORKER_ENABLED=false` and
-redeploy only the staging Worker. Do not stop or restart Production services,
-the Timeweb Media Downloader, or Production Redis.
+For the authorized Timeweb test, run the read-only preflight first. Only after
+reviewing its output may the separate Redis and HappyWan systemd unit be
+installed. The worker must use `happywan_staging_worker.py`, never the shared
+Media Downloader process. To roll back, stop and disable only
+`happywan-worker.service` and the dedicated Redis instance; do not stop or
+restart `nabex-media-downloader.service`, Nginx, Uvicorn, Production
+services, or Production Redis.
 
 ## Release boundary
 
