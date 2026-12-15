@@ -1,9 +1,9 @@
 name: HappyWan offline contract verification
 on:
+  pull_request:
+    branches: [feature/nabex-analytics]
   push:
     branches: [feature/happywan-integration, feature/nabex-analytics-happywan]
-    paths-ignore:
-      - '.github/workflows/**'
   workflow_dispatch:
 permissions:
   contents: read
