@@ -1937,13 +1937,13 @@ async def main() -> None:
         )
     # HappyWan must be explicitly opted in so a normal Production deploy never
     # starts a consumer against the Production Redis instance by default.
-    from happywan_config import HAPPYWAN_WORKER_ENABLED
-    if HAPPYWAN_WORKER_ENABLED:
+    from happywan_config import happywan_worker_startup_allowed
+    if happywan_worker_startup_allowed():
         from happywan_worker import run_happywan_worker
         consumers.append(asyncio.create_task(run_happywan_worker()))
     else:
         print(
-            "[workspace_media] HappyWan worker disabled; set HAPPYWAN_WORKER_ENABLED=true only on an isolated staging worker.",
+            "[workspace_media] HappyWan worker disabled; requires explicit worker + staging flags and a loopback REDIS_URL.",
             flush=True,
         )
     # Wan 3.0 has a separate reliable queue and semaphore, but stays inside
