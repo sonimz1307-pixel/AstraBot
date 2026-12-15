@@ -41,7 +41,7 @@ COMMIT="$(git -c safe.directory="$APP" -C "$APP" rev-parse --short HEAD)"
 USER_ID="$(id -u nabex-happywan 2>/dev/null || true)"
 [[ -n "$USER_ID" ]] || stop "Dedicated service user nabex-happywan is missing."
 runuser -u nabex-happywan -- test -r "$APP/happywan_staging_worker.py" || stop "Service user cannot read the HappyWan entrypoint."
-runuser -u nabex-happywan -- "$APP/.venv/bin/python" - <<'PY'
+runuser -u nabex-happywan -- sh -c 'cd /opt/nabex-happywan-worker && exec .venv/bin/python -' <<'PY'
 from happywan_kie import HAPPYWAN_GENERATION_ENABLED
 from happywan_staging_worker import validate_staging_environment
 from happywan_worker import run_happywan_worker
@@ -95,10 +95,7 @@ if ! KIE_RESPONSE="$(curl -sS -w '\nHTTP_STATUS:%{http_code}' --connect-timeout 
   'https://api.kie.ai/api/v1/chat/credit')"; then
   stop "KIE read-only authentication request failed. No env/service files were written."
 fi
-KIE_CHECK="$(printf '%s' "$KIE_RESPONSE" | "$APP/.venv/bin/python" -c 'import json,sys; s=sys.stdin.read(); body,sep,status=s.rpartition("\nHTTP_STATUS:");
-try: code=json.loads(body).get("code")
-except Exception: code=None
-print((status.strip() if sep else "") + " " + str(code))')"
+KIE_CHECK="$(printf '%s' "$KIE_RESPONSE" | "$APP/.venv/bin/python" -c 'import json,sys; s=sys.stdin.read(); body,sep,status=s.rpartition("\nHTTP_STATUS:"); print((status.strip() if sep else "") + " " + str(json.loads(body).get("code")))')"
 unset KIE_RESPONSE
 [[ "$KIE_CHECK" == "200 200" ]] || stop "KIE read-only authentication check failed ($KIE_CHECK). No env/service files were written."
 
@@ -176,12 +173,14 @@ if ! systemd-analyze verify "$UNIT_FILE"; then
 fi
 systemctl daemon-reload
 if ! systemctl enable --now happywan-worker.service; then
+  systemctl disable --now happywan-worker.service >/dev/null 2>&1 || true
   printf '\n===== HappyWan worker diagnostic logs =====\n'
   journalctl -u happywan-worker.service -n 50 --no-pager 2>/dev/null || true
   stop "Worker unit was created but did not start. Do not repeat the installer; send this output."
 fi
 sleep 3
 systemctl is-active --quiet happywan-worker.service || {
+  systemctl disable --now happywan-worker.service >/dev/null 2>&1 || true
   journalctl -u happywan-worker.service -n 50 --no-pager 2>/dev/null || true
   stop "Worker did not remain active. Do not repeat the installer; send this output."
 }
