@@ -117,6 +117,42 @@ Downloader service must remain operational and unchanged. If preflight fails,
 stop and retain GitHub Actions ephemeral Redis + mocked KIE as the verified
 no-cost end-to-end test.
 
+## Timeweb host progress — 2026-12-15
+
+The user's Timeweb console screenshots confirm the following work has already
+been completed on the isolated candidate host:
+
+- Redis 7.0.15 was installed separately from the system Redis package.
+- The dedicated `redis-happywan.service` is active on loopback TCP port 6380.
+- The dedicated `nabex-happywan` service account exists.
+- The HappyWan branch was cloned to `/opt/nabex-happywan-worker`; Python 3.12.3,
+  its virtual environment, dependencies, and worker imports were verified.
+- The staging Supabase endpoint `https://storage.nabex.ru` was resolved and
+  authenticated with a staging service key (HTTP 200). The key was not saved
+  in the shell environment.
+- At the latest screenshot, `/etc/nabex-happywan-worker.env` and
+  `happywan-worker.service` were still absent; the existing Media Downloader
+  and Nginx services were active.
+
+The remaining host setup is automated by
+`scripts/install_happywan_timeweb_worker.sh`. After updating the existing
+checkout to the latest PR branch, run that installer once as root. It:
+
+- Rechecks the branch, service user, venv, Media Downloader/Nginx status,
+  dedicated Redis bind/authentication, and empty Redis DB.
+- Requests the staging Supabase service key and KIE API token through hidden
+  terminal input; it never prints either value or sends them to ChatGPT.
+- Performs only read-only authentication checks against the staging Supabase
+  REST root and KIE `GET /api/v1/chat/credit`.
+- Writes a root-only environment file and a separate
+  `happywan-worker.service`, then starts only that worker.
+- Keeps `HAPPYWAN_GENERATION_ENABLED=False`, skips the recovery reconciler
+  for the first idle smoke test, and never calls KIE `createTask`.
+
+The installer refuses to overwrite an existing environment file or systemd
+unit. If it stops or reports an existing file, do not rerun it; inspect the
+reported state first. Never send secrets in chat.
+
 ## Start and rollback
 
 For the authorized Timeweb test, run the read-only preflight first. Only after
