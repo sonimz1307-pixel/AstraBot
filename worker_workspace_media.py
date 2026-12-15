@@ -1943,7 +1943,7 @@ async def main() -> None:
         consumers.append(asyncio.create_task(run_happywan_worker()))
     else:
         print(
-            "[workspace_media] HappyWan worker disabled; requires explicit worker + staging flags and a loopback REDIS_URL.",
+            "[workspace_media] HappyWan worker disabled; requires explicit staging confirmation, matching staging Supabase host, and loopback or exact allowlisted staging Redis.",
             flush=True,
         )
     # Wan 3.0 has a separate reliable queue and semaphore, but stays inside
