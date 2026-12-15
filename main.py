@@ -216,7 +216,7 @@ from wan3_billing import (
     Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending, refund_wan3_once,
 )
 from wan3_queue_guard import wan3_queue_conflicts
-from happywan_config import HAPPYWAN_QUEUE_NAME
+from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed
 from happywan_queue_guard import happywan_queue_conflicts
 from happywan_kie import (
     HAPPYWAN_GENERATION_ENABLED, happywan_tokens_for_seconds, happywan_tariff_summary,
@@ -6481,6 +6481,13 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 f"🎬 HappyWan Standard. Тариф утверждён: {happywan_tariff_summary()}. "
                 "Генерации пока заблокированы до завершения безопасной проверки; токены не списываются. "
                 "Для Edit/Extend и видео-референсов учитывается длительность входного видео.",
+                reply_markup=_help_menu_for(user_id),
+            )
+            return {"ok": True}
+        if not happywan_queue_redis_url_allowed():
+            await tg_send_message(
+                chat_id,
+                "❌ HappyWan staging Redis не прошёл проверку изоляции. Токены не списаны.",
                 reply_markup=_help_menu_for(user_id),
             )
             return {"ok": True}
