@@ -138,6 +138,7 @@ class HappyWanTelegramHandlerE2ETests(unittest.IsolatedAsyncioTestCase):
             "HAPPYWAN_GENERATION_ENABLED": True,
             "HAPPYWAN_QUEUE_NAME": self.queue_name,
             "happywan_queue_conflicts": lambda _queue: [],
+            "happywan_queue_redis_url_allowed": lambda: True,
             "happywan_tariff_summary": lambda: "480p — 1, 720p — 2, 1080p — 4 токена/сек",
             "normalize_happywan_duration": lambda value: int(float(value or 5)),
             "normalize_happywan_aspect_ratio": lambda value: str(value or "adaptive"),
