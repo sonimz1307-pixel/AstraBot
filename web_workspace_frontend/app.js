@@ -561,6 +561,9 @@ function renderStudioIcon(iconKey) {
 }
 
 
+const HAPPYWAN_NABEX_TOKENS_PER_SECOND = { '480P': 1, '720P': 2, '1080P': 4 };
+const HAPPYWAN_PREVIEW = true; // Hard lock until provider, queue, billing and refund safety checks pass.
+
 const VIDEO_REGISTRY = {
   kling: {
     name: 'Kling',
@@ -708,6 +711,22 @@ const VIDEO_REGISTRY = {
         backend: 'live',
         modes: {
           text_to_video: { name: 'Text → Video', fields: ['prompt', 'durationSora', 'aspectRatioSora'] },
+        },
+      },
+    },
+  },
+  happywan: {
+    name: 'HappyWan · Preview',
+    models: {
+      'happywan-standard': {
+        name: 'HappyWan',
+        backend: 'preview',
+        modes: {
+          text_to_video: { name: 'Text → Video', fields: ['prompt', 'durationHappyWan', 'resolutionHappyWan', 'aspectRatioHappyWan', 'enableAudio'] },
+          image_to_video: { name: 'Image → Video', fields: ['startFrame', 'lastFrame', 'prompt', 'durationHappyWan', 'resolutionHappyWan', 'aspectRatioHappyWan', 'enableAudio'] },
+          omni_reference: { name: 'Omni Reference', fields: ['prompt', 'referenceImages', 'referenceVideos', 'referenceAudios', 'durationHappyWan', 'resolutionHappyWan', 'aspectRatioHappyWan', 'enableAudio'] },
+          video_edit: { name: 'Video Edit', fields: ['sourceVideo', 'referenceImages', 'referenceAudios', 'prompt', 'resolutionHappyWan', 'enableAudio'] },
+          video_extend: { name: 'Video Extend', fields: ['sourceVideo', 'referenceImages', 'referenceAudios', 'prompt', 'durationHappyWan', 'resolutionHappyWan', 'enableAudio'] },
         },
       },
     },
@@ -3127,6 +3146,16 @@ function getKling3NewElements() {
 
 function getVideoRunCost() {
   syncVideoSelection();
+  if (state.video.provider === 'happywan') {
+    const resolution = String(state.video.resolution || '720P').toUpperCase();
+    const rate = HAPPYWAN_NABEX_TOKENS_PER_SECOND[resolution] || HAPPYWAN_NABEX_TOKENS_PER_SECOND['720P'];
+    const tariff = `480p — ${HAPPYWAN_NABEX_TOKENS_PER_SECOND['480P']}, 720p — ${HAPPYWAN_NABEX_TOKENS_PER_SECOND['720P']}, 1080p — ${HAPPYWAN_NABEX_TOKENS_PER_SECOND['1080P']} токена/сек`;
+    return {
+      known: false,
+      label: `🔒 ${rate} ток./сек`,
+      helper: `Тариф Standard утверждён: ${tariff}. Для Edit/Extend и видео-референсов дополнительно учитывается длительность входного видео. Генерации отключены до проверки безопасности.`,
+    };
+  }
   const duration = Number(state.video.duration || 0);
   const quality = String(state.video.quality || 'pro').toLowerCase();
   const model = state.video.model;
@@ -3226,10 +3255,11 @@ function getVideoRunCost() {
 
 function isVideoRunLocked() {
   const status = String(state.video.lastStatus || '').toLowerCase();
-  return !!state.video.isGenerating || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
+  return !!state.video.isGenerating || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
 }
 
 function videoRunButtonLabel() {
+  if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) return getVideoRunCost().label;
   if (isVideoRunLocked()) return '⏳ Генерация...';
   const cost = getVideoRunCost();
   if (cost.known) return cost.label;
@@ -5377,6 +5407,7 @@ function clearVideoRunState({ keepPrompt = true } = {}) {
   state.video.percent = null;
   state.video.generationId = '';
   state.video.providerTaskId = '';
+  state.video.clientRequestId = '';
   state.video.errorText = '';
   state.video.lastStatus = 'idle';
   state.video.isGenerating = false;
@@ -5520,6 +5551,7 @@ function renderVideoWorkspace() {
     videoModeUsesField('motionVideo') ? mediaCard('Motion video', getFile('video.motionVideo'), true, false, 'contain') : '',
     videoModeUsesField('referenceImages') ? mediaCard('Reference images', getFile('video.referenceImages'), false, true) : '',
     videoModeUsesField('referenceVideos') ? mediaCard('Reference videos', getFile('video.referenceVideos'), true, true, 'contain') : '',
+    videoModeUsesField('referenceAudios') ? mediaCard('Reference audios', getFile('video.referenceAudios'), true, true, 'contain') : '',
     switchxRefCard,
   ].filter(Boolean).join('');
 
@@ -8183,6 +8215,37 @@ function renderVideoModeFields(model) {
 
   addPrompt();
 
+  if (state.video.provider === 'happywan') {
+    if (mode === 'image_to_video') {
+      addUpload('First frame', 'video_startFrame', 'Первый кадр ролика. Второй кадр можно добавить как Last frame.');
+      addUpload('Last frame', 'video_lastFrame', 'Необязательный последний кадр.');
+    } else if (mode === 'omni_reference') {
+      addUpload('Image references', 'video_referenceImages', 'До 50 изображений.', true, 'image/*');
+      addUpload('Video references', 'video_referenceVideos', 'До 10 видео, суммарно до 45 секунд.', true, 'video/mp4,video/quicktime');
+      addUpload('Audio references', 'video_referenceAudios', 'До 10 MP3/WAV, суммарно до 45 секунд.', true, '.mp3,.wav,audio/mpeg,audio/wav,audio/x-wav');
+    } else if (mode === 'video_edit' || mode === 'video_extend') {
+      addUpload('Source video', 'video_sourceVideo', 'Одно исходное видео MP4/MOV, до 45 секунд.', false, 'video/mp4,video/quicktime');
+      addUpload('Image references', 'video_referenceImages', 'До 50 изображений дополнительно к исходному видео.', true, 'image/*');
+      addUpload('Audio references', 'video_referenceAudios', 'До 10 MP3/WAV, суммарно до 45 секунд.', true, '.mp3,.wav,audio/mpeg,audio/wav,audio/x-wav');
+    }
+    const durationField = mode === 'video_edit' ? '' : fieldSelect(
+      'Duration', 'video_durationHappyWan', state.video.duration || '5',
+      [['2','2 sec'],['5','5 sec'],['10','10 sec'],['15','15 sec'],['20','20 sec'],['30','30 sec'],['45','45 sec']]
+    );
+    const aspectRatioField = ['video_edit', 'video_extend'].includes(mode) ? '' : fieldSelect(
+      'Aspect ratio', 'video_aspectRatioHappyWan', state.video.aspectRatio || 'adaptive',
+      [['adaptive','Adaptive'],['21:9','21:9'],['16:9','16:9'],['4:3','4:3'],['1:1','1:1'],['3:4','3:4'],['9:16','9:16']]
+    );
+    addFields(
+      durationField +
+      fieldSelect('Resolution', 'video_resolutionHappyWan', state.video.resolution || '720P', [['480P','480p'],['720P','720p'],['1080P','1080p']]) +
+      aspectRatioField
+    );
+    parts.push(`<div class="inspector-card">${fieldTogglePanel('Generate audio', 'video_enableAudio', state.video.enableAudio, 'Управляет генерацией звука HappyWan.', state.video.enableAudio ? 'Аудио включено' : 'Аудио отключено')}</div>`);
+    parts.push('<div class="inspector-card"><div class="help-text">HappyWan Standard: 480p — 1, 720p — 2, 1080p — 4 токена/сек. Для Edit/Extend и видео-референсов учитывается длительность входного видео. Платные генерации заблокированы до завершения безопасной проверки.</div></div>');
+    return parts.join('');
+  }
+
   if (state.video.provider === 'grok') {
     addFields(`${fieldSelect('Mode', 'video_providerModeGrok', state.video.providerMode || 'normal', [['fun','Fun'],['normal','Normal'],['spicy','Spicy']])}${fieldSelect('Duration', 'video_durationGrok', state.video.duration || '6', grokDurationOptions())}${fieldSelect('Resolution', 'video_resolutionGrok', state.video.resolution || '480p', [['480p','480p'],['720p','720p']])}${fieldSelect('Aspect ratio', 'video_aspectRatioGrok', state.video.aspectRatio || '16:9', [['2:3','2:3'],['3:2','3:2'],['1:1','1:1'],['16:9','16:9'],['9:16','9:16']])}`);
     parts.push(`<div class="inspector-card"><div class="help-text">Fun / Normal / Spicy, resolution = 480p / 720p, длительности 6 / 12 / 18 / 24 / 30 сек.</div></div>`);
@@ -9762,7 +9825,13 @@ async function runVideo() {
   if (!requireAuth()) return;
   syncVideoSelection();
   if (state.video.isGenerating) return;
-  if (!(state.video.model === 'kling-3.0-new' && state.video.mode === 'multi_shot') && !state.video.prompt.trim()) {
+  if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) {
+    toast('info', 'Тариф HappyWan утверждён', '480p — 1, 720p — 2, 1080p — 4 токена/сек. Генерации останутся отключёнными до завершения безопасной проверки.');
+    return;
+  }
+  if (!(state.video.model === 'kling-3.0-new' && state.video.mode === 'multi_shot') &&
+      !state.video.prompt.trim() &&
+      !(state.video.provider === 'happywan' && ['video_edit', 'video_extend'].includes(state.video.mode))) {
     toast('error', 'Нужен prompt', 'Введи prompt для генерации видео.');
     return;
   }
@@ -9771,10 +9840,14 @@ async function runVideo() {
   form.append('model', state.video.model);
   form.append('mode', state.video.mode);
   form.append('prompt', state.video.prompt.trim());
-  form.append('duration', String(state.video.duration || ''));
+  form.append('duration', String(state.video.provider === 'happywan' && state.video.mode === 'video_edit' ? -1 : (state.video.duration || '')));
   form.append('resolution', String(state.video.resolution || ''));
   form.append('aspect_ratio', String(state.video.aspectRatio || ''));
   form.append('enable_audio', state.video.enableAudio ? '1' : '0');
+  if (state.video.provider === 'happywan') {
+    state.video.clientRequestId = state.video.clientRequestId || (window.crypto?.randomUUID ? window.crypto.randomUUID() : ('happywan-' + Date.now() + '-' + Math.random().toString(16).slice(2)));
+    form.append('client_request_id', state.video.clientRequestId);
+  }
   form.append('quality', String(state.video.quality || ''));
   if (state.video.provider === 'grok') form.append('provider_mode', String(state.video.providerMode || 'normal'));
 
@@ -9891,6 +9964,40 @@ async function runVideo() {
   }
   const audioRefs = getFile('video.referenceAudios');
   const videoRefs = getFile('video.referenceVideos');
+  if (state.video.provider === 'happywan') {
+    if (state.video.mode === 'video_edit' || state.video.mode === 'video_extend') {
+      if (!sourceVideo?.file) {
+        toast('error', 'Нужно исходное видео', 'Для HappyWan Edit / Extend загрузи один исходный ролик.');
+        return;
+      }
+      form.append('source_video', sourceVideo.file, sourceVideo.name || sourceVideo.file.name || 'source.mp4');
+    }
+    if (state.video.mode === 'image_to_video' && !startFrame?.file) {
+      toast('error', 'Нужен первый кадр', 'Для HappyWan Image → Video загрузи первый кадр.');
+      return;
+    }
+    if (state.video.mode === 'omni_reference') {
+      const imageCount = Array.isArray(refs) ? refs.filter((item) => item?.file).length : 0;
+      const videoCount = Array.isArray(videoRefs) ? videoRefs.filter((item) => item?.file).length : 0;
+      const audioCount = Array.isArray(audioRefs) ? audioRefs.filter((item) => item?.file).length : 0;
+      if (!imageCount && !videoCount && !audioCount) {
+        toast('error', 'Нужны референсы', 'Для HappyWan Omni Reference добавь хотя бы один image, video или audio reference.');
+        return;
+      }
+      if (imageCount > 50 || videoCount > 10 || audioCount > 10) {
+        toast('error', 'Слишком много референсов', 'HappyWan: максимум 50 изображений, 10 видео и 10 аудиофайлов.');
+        return;
+      }
+    }
+    if (['video_edit', 'video_extend'].includes(state.video.mode)) {
+      const imageCount = Array.isArray(refs) ? refs.filter((item) => item?.file).length : 0;
+      const audioCount = Array.isArray(audioRefs) ? audioRefs.filter((item) => item?.file).length : 0;
+      if (imageCount > 50 || audioCount > 10) {
+        toast('error', 'Слишком много референсов', 'HappyWan Edit / Extend: максимум 50 изображений и 10 аудиофайлов дополнительно к исходному видео.');
+        return;
+      }
+    }
+  }
   if (state.video.provider === 'seedance_kie' && state.video.mode === 'image_to_video') {
     const imageRefCount = (Array.isArray(refs) ? refs.length : 0) + (state.video.seedanceUseStartFrame && startFrame?.file ? 1 : 0) + (state.video.seedanceUseLastFrame && lastFrame?.file ? 1 : 0);
     const audioRefCount = Array.isArray(audioRefs) ? audioRefs.length : 0;
@@ -9930,8 +10037,10 @@ async function runVideo() {
     }
   }
   if (videoModeUsesField('referenceImages') && Array.isArray(refs)) refs.forEach((item) => item?.file && form.append('reference_images', item.file, item.name || item.file.name || 'ref.jpg'));
-  if (state.video.provider === 'seedance_kie' && Array.isArray(audioRefs) && ['image_to_video', 'omni_reference'].includes(state.video.mode)) audioRefs.forEach((item) => item?.file && form.append('reference_audios', item.file, item.name || item.file.name || 'ref_audio'));
-  if (state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference' && Array.isArray(videoRefs)) videoRefs.forEach((item) => item?.file && form.append('reference_videos', item.file, item.name || item.file.name || 'ref_video'));
+  if ((state.video.provider === 'seedance_kie' && ['image_to_video', 'omni_reference'].includes(state.video.mode)) || (state.video.provider === 'happywan' && ['omni_reference', 'video_edit', 'video_extend'].includes(state.video.mode))) {
+    if (Array.isArray(audioRefs)) audioRefs.forEach((item) => item?.file && form.append('reference_audios', item.file, item.name || item.file.name || 'ref_audio'));
+  }
+  if (((state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference') || (state.video.provider === 'happywan' && state.video.mode === 'omni_reference')) && Array.isArray(videoRefs)) videoRefs.forEach((item) => item?.file && form.append('reference_videos', item.file, item.name || item.file.name || 'ref_video'));
 
   state.video.isGenerating = true;
   state.video.outputUrl = '';
@@ -9964,6 +10073,9 @@ async function runVideo() {
       toast('error', 'Ошибка запуска', state.video.errorText);
       return;
     }
+    // The accepted request is now durable server-side. Rotate the key so a
+    // deliberate later run with identical settings creates a new generation.
+    if (state.video.provider === 'happywan') state.video.clientRequestId = '';
     state.video.statusText = data.status_text || 'Генерация началась.';
     if (data.source_video_upload_id) state.video.switchxSourceUploadId = data.source_video_upload_id;
     if (state.video.provider === 'switchx' && hasManualRef) {
@@ -11200,6 +11312,7 @@ function handleInputChange(target, eventType = 'change') {
       normalizedFiles = valid;
     }
     setFile(key, normalizedFiles, effectiveMultiple);
+    if (id.startsWith('video_')) state.video.clientRequestId = '';
     if (id === 'image_sourceImage' && state.image.provider === 'nano_banana_3') {
       const refs = getFile('image.sourceImage');
       if (Array.isArray(refs) && refs.length > 14) {
@@ -11381,6 +11494,8 @@ function handleInputChange(target, eventType = 'change') {
 
     case 'video_provider':
       state.video.provider = value;
+      state.video.clientRequestId = '';
+      if (value === 'happywan') { state.video.duration = '5'; state.video.resolution = '720P'; state.video.aspectRatio = 'adaptive'; state.video.enableAudio = true; }
       state.video.model = Object.keys(VIDEO_REGISTRY[value].models)[0];
       state.video.mode = Object.keys(VIDEO_REGISTRY[value].models[state.video.model].modes)[0];
       state.video.panel = 'params';
@@ -11393,11 +11508,12 @@ function handleInputChange(target, eventType = 'change') {
       resetVideoTransientState({ keepPrompt: false, keepFiles: false });
       break;
     case 'video_mode':
+      state.video.clientRequestId = '';
       state.video.mode = value;
       state.video.panel = 'params';
       resetVideoTransientState({ keepPrompt: false, keepFiles: false });
       break;
-    case 'video_prompt': state.video.prompt = value; break;
+    case 'video_prompt': state.video.prompt = value; state.video.clientRequestId = ''; break;
     case 'video_switchxRefPrompt': state.video.switchxRefPrompt = value; break;
     case 'video_switchxAlphaMode':
       state.video.switchxAlphaMode = ['auto', 'fill'].includes(String(value || '').toLowerCase()) ? String(value).toLowerCase() : 'auto';
@@ -11409,18 +11525,21 @@ function handleInputChange(target, eventType = 'change') {
     case 'video_durationSeedance':
     case 'video_durationSora':
     case 'video_durationGrok':
-    case 'video_durationPixVerse': state.video.duration = value; break;
+    case 'video_durationPixVerse':
+    case 'video_durationHappyWan': state.video.duration = value; break;
     case 'video_resolution':
     case 'video_resolutionGrok':
     case 'video_resolutionSwitchx':
-    case 'video_resolutionPixVerse': state.video.resolution = value; break;
+    case 'video_resolutionPixVerse':
+    case 'video_resolutionHappyWan': state.video.resolution = value; break;
     case 'video_providerModeGrok': state.video.providerMode = value; break;
     case 'video_aspectRatio':
     case 'video_aspectRatioVeo':
     case 'video_aspectRatioSeedance':
     case 'video_aspectRatioSora':
     case 'video_aspectRatioGrok':
-    case 'video_aspectRatioPixVerse': state.video.aspectRatio = value; break;
+    case 'video_aspectRatioPixVerse':
+    case 'video_aspectRatioHappyWan': state.video.aspectRatio = value; break;
     case 'video_enableAudio':
     case 'video_generateAudio': state.video.enableAudio = checked; break;
     case 'video_seedanceUseStartFrame':
