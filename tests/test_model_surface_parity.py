@@ -90,6 +90,19 @@ class ModelSurfaceParityTests(unittest.TestCase):
             happywan_worker,
         )
 
+    def test_happywan_staging_entrypoint_isolated_and_fail_closed(self):
+        entrypoint = _read("happywan_staging_worker.py")
+        validation_call = "    validate_staging_environment()"
+        worker_import = "    from happywan_worker import run_happywan_worker"
+        self.assertIn("HAPPYWAN_STAGING_SUPABASE_HOST", entrypoint)
+        self.assertIn("HAPPYWAN_STAGING_CONFIRMATION", entrypoint)
+        self.assertIn("loopback REDIS_URL", entrypoint)
+        self.assertIn(validation_call, entrypoint)
+        self.assertIn(worker_import, entrypoint)
+        self.assertLess(entrypoint.index(validation_call), entrypoint.index(worker_import))
+        self.assertNotIn("worker_workspace_media.main", entrypoint)
+
+
     def test_happywan_client_request_id_rotates_after_server_acceptance(self):
         run_video = _read("web_workspace_frontend/app.js").split("async function runVideo()", 1)[1].split("async function runImage()", 1)[0]
         accepted = "state.video.providerTaskId = data.task_id || data.generation_id || '';"
