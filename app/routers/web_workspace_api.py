@@ -101,6 +101,19 @@ from wan3_billing import (
     Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending, refund_wan3_once,
 )
 from wan3_queue_guard import wan3_queue_conflicts
+from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed
+from happywan_queue_guard import happywan_queue_conflicts
+from happywan_billing import (
+    HappyWanBillingUnconfirmed, HappyWanInsufficientBalance,
+    charge_happywan_once, prepare_happywan_charge, refund_happywan_once,
+)
+from happywan_kie import (
+    HAPPYWAN_GENERATION_ENABLED,
+    HappyWanTaskFailedError, HappyWanTaskPendingError,
+    normalize_happywan_aspect_ratio, normalize_happywan_duration,
+    normalize_happywan_resolution, happywan_tokens_for_seconds, validate_happywan_image_bytes,
+    validate_happywan_reference_counts,
+)
 from subscriptions_db import get_current_subscription, get_subscription_plan
 from free_plan_limits import (
     FEATURE_CHAT,
@@ -471,7 +484,7 @@ from nano_banana_3_request import parse_request as parse_nb3_request
 from nano_banana_3_submission import submit_nb3
 from nano_banana_3_queue import enqueue_nb3_job
 from nano_banana_3_feature_flags import generation_enabled as nb3_generation_enabled
-from queue_redis import get_redis as get_nb3_redis
+from queue_redis import enqueue_reliable_job, get_redis, reliable_job_was_enqueued as get_nb3_redis
 from billing_db import resolve_billing_user_id as resolve_nb3_billing_user, supabase as nb3_billing_client
 from chat_job_store import create_chat_job_status, get_chat_job_status, set_chat_job_status
 from nano_banana import run_nano_banana
@@ -2346,6 +2359,8 @@ def _normalize_workspace_video_resolution(provider: str, model: str, resolution:
         return normalize_seedance25_resolution("480p" if "480" in str(model or "").lower() else "720p")
     if provider == "wan3":
         return normalize_wan3_resolution(value or "720p")
+    if provider == "happywan":
+        return normalize_happywan_resolution(resolution or "720P")
     if provider == "seedance_kie":
         normalized_model = normalize_seedance_kie_model(model)
         return seedance_kie_resolution(normalized_model)
@@ -2684,6 +2699,27 @@ async def _finalize_workspace_generation_from_url(
             },
         )
     except Exception as e:
+        if provider == "happywan":
+            from happywan_billing import is_happywan_provider_submission_started
+            marker_started = await asyncio.to_thread(is_happywan_provider_submission_started, charge_ref_id)
+            if seedance25_task_id or str(provider_video_url or "").strip() or marker_started:
+                try:
+                    patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
+                    if seedance25_task_id:
+                        patch["task_id"] = seedance25_task_id
+                    if provider_video_url:
+                        patch["provider_video_url"] = str(provider_video_url)
+                    _update_workspace_generation(generation_id, patch)
+                except Exception:
+                    pass
+                raise HappyWanTaskPendingError(f"HappyWan internal post-task error needs retry without refund: {e}") from e
+            _mark_workspace_generation_failed(generation_id, f"Internal run error: {e}", error_code="internal_error")
+            if int(charge_tokens or 0) > 0:
+                await _workspace_happywan_refund_or_pending(
+                    charge=happywan_charge, charge_ref_id=charge_ref_id,
+                    generation_id=generation_id, stage="before_provider_task", error=e,
+                )
+            return False
         # Provider execution is finished. The durable archive outbox, not a
         # fresh generation or refund, owns retries from this point onwards.
         await _defer_workspace_video_archive(
@@ -2809,6 +2845,39 @@ async def _workspace_wan3_refund_or_pending(
         ) from refund_exc
 
 
+async def _workspace_happywan_refund_or_pending(
+    *, charge: Optional[Dict[str, Any]], charge_ref_id: str, generation_id: str,
+    stage: str, error: BaseException
+) -> None:
+    """Refund a verified HappyWan debit once, or keep the reliable job retryable."""
+    try:
+        if not isinstance(charge, dict):
+            raise RuntimeError("HappyWan refund requires the original billing charge")
+        stable_ref = str(charge_ref_id or charge.get("ref_id") or "").strip()
+        if not stable_ref:
+            raise RuntimeError("HappyWan refund requires charge_ref_id")
+        await asyncio.to_thread(
+            refund_happywan_once,
+            charge,
+            meta={"origin": "workspace_video", "generation_id": generation_id,
+                  "stage": stage, "error": str(error)[:300]},
+        )
+        from happywan_billing import mark_happywan_refund_reconciled
+        await asyncio.to_thread(mark_happywan_refund_reconciled, stable_ref, stage=stage)
+    except Exception as refund_exc:
+        try:
+            _update_workspace_generation(
+                generation_id,
+                {"status": "failed", "error_code": "refund_pending",
+                 "error_message": f"{str(error)[:650]} | HappyWan refund pending: {str(refund_exc)[:250]}"},
+            )
+        except Exception:
+            pass
+        raise HappyWanTaskPendingError(
+            f"HappyWan token refund is pending and the reliable job must retry: {refund_exc}"
+        ) from refund_exc
+
+
 async def _run_workspace_video_job(
     *,
     generation_id: str,
@@ -2832,6 +2901,7 @@ async def _run_workspace_video_job(
     reference_audio_clips: List[bytes],
     reference_video_clips: List[bytes],
     start_frame_url: Optional[str] = None,
+    last_frame_url: Optional[str] = None,
     source_video_upload_id: Optional[str] = None,
     reference_image_url: Optional[str] = None,
     reference_image_urls_direct: Optional[List[str]] = None,
@@ -2846,8 +2916,14 @@ async def _run_workspace_video_job(
     refund_reason: str = "workspace_video_refund",
     resume_task_id: str = "",
     provider_task_id_callback: Optional[Any] = None,
+    job_id: str = "",
+    initial_submission: bool = False,
+    tier: str = "standard",
+    measured_video_seconds: Optional[List[float]] = None,
+    measured_audio_seconds: Optional[List[float]] = None,
+    happywan_charge: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    if provider in {"seedance25", "wan3"} and supabase is not None:
+    if provider in {"seedance25", "wan3", "happywan"} and supabase is not None:
         row = {}
         try:
             existing = (
@@ -2872,7 +2948,7 @@ async def _run_workspace_video_job(
             return True
         if not str(resume_task_id or "").strip():
             resume_task_id = str(row.get("task_id") or "").strip()
-    seedance25_task_id = str(resume_task_id or "").strip() if provider in {"seedance25", "wan3"} else ""
+    seedance25_task_id = str(resume_task_id or "").strip() if provider in {"seedance25", "wan3", "happywan"} else ""
     try:
         provider_mode = normalize_grok_provider_mode(provider_mode or "normal")
         provider_video_url: Optional[str] = None
@@ -3199,6 +3275,46 @@ async def _run_workspace_video_job(
             _update_workspace_generation(generation_id, {"task_id": str(pixverse_video_id), "status": "processing"})
             provider_video_url = await wait_for_pixverse_video(pixverse_video_id)
 
+        elif provider == "happywan":
+            from happywan_kie import run_happywan_video
+            direct_images = [str(x or "").strip() for x in (reference_image_urls_direct or []) if str(x or "").strip()]
+            direct_videos = [str(x or "").strip() for x in (reference_video_urls_direct or []) if str(x or "").strip()]
+            direct_audios = [str(x or "").strip() for x in (reference_audio_urls_direct or []) if str(x or "").strip()]
+            happywan_mode = {
+                "text_to_video": "auto",
+                "image_to_video": "auto",
+                "omni_reference": "reference",
+                "video_edit": "edit",
+                "video_extend": "extend",
+            }.get(str(mode or "").strip().lower(), str(mode or "auto").strip().lower())
+            happywan_duration = -1 if happywan_mode == "edit" else normalize_happywan_duration(duration)
+            provider_video_url = await run_happywan_video(
+                user_id=int(user_id),
+                job_id=str(job_id or generation_id),
+                charge_ref_id=str(charge_ref_id or ""),
+                prompt=prompt,
+                resolution=normalize_happywan_resolution(resolution or "720P"),
+                duration=happywan_duration,
+                aspect_ratio=normalize_happywan_aspect_ratio(aspect_ratio or "adaptive"),
+                audio=bool(enable_audio),
+                mode=happywan_mode,
+                tier=str(tier or "standard").strip().lower() or "standard",
+                first_frame=start_frame if mode == "image_to_video" else None,
+                last_frame=last_frame if mode == "image_to_video" else None,
+                first_frame_url=str(start_frame_url or "") if mode == "image_to_video" else "",
+                last_frame_url=str(last_frame_url or "") if mode == "image_to_video" else "",
+                reference_image_urls=direct_images if mode in {"omni_reference", "reference", "video_edit", "video_extend"} else None,
+                reference_video_urls=direct_videos if mode in {"omni_reference", "reference", "video_edit", "video_extend"} else None,
+                reference_audio_urls=direct_audios if mode in {"omni_reference", "reference", "video_edit", "video_extend"} else None,
+                measured_video_seconds=list(measured_video_seconds or []),
+                measured_audio_seconds=list(measured_audio_seconds or []),
+                on_task_id=_persist_seedance_kie_task_id,
+                # HappyWan has its own durable taskId in the reliable job state;
+                # do not route it through the Seedance/Wan task-id variable.
+                resume_task_id=str(resume_task_id or "").strip(),
+                initial_submission=bool(initial_submission),
+            )
+
         elif provider == "wan3":
             direct_images = [str(x or "").strip() for x in (reference_image_urls_direct or []) if str(x or "").strip()]
             direct_videos = [str(x or "").strip() for x in (reference_video_urls_direct or []) if str(x or "").strip()]
@@ -3465,6 +3581,43 @@ async def _run_workspace_video_job(
         # The result was generated, so refunding it would be incorrect. Reliable
         # queues may retry; the DB scanner also recovers its persisted URL.
         raise
+    except HappyWanTaskPendingError as e:
+        if provider == "happywan":
+            try:
+                patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
+                if seedance25_task_id:
+                    patch["task_id"] = seedance25_task_id
+                if provider_video_url:
+                    patch["provider_video_url"] = provider_video_url
+                _update_workspace_generation(generation_id, patch)
+            except Exception:
+                pass
+        raise
+    except HappyWanTaskFailedError as e:
+        _mark_workspace_generation_failed(generation_id, str(e), error_code="provider_error")
+        if int(charge_tokens or 0) > 0:
+            try:
+                if not isinstance(happywan_charge, dict):
+                    raise RuntimeError("HappyWan terminal refund requires the original billing charge")
+                await asyncio.to_thread(
+                    refund_happywan_once,
+                    happywan_charge,
+                    meta={"origin": "workspace_video", "generation_id": generation_id,
+                          "stage": "provider_terminal_fail", "error": str(e)[:300]},
+                )
+                from happywan_billing import mark_happywan_refund_reconciled
+                await asyncio.to_thread(mark_happywan_refund_reconciled, charge_ref_id, stage="provider_terminal_fail")
+            except Exception as refund_exc:
+                try:
+                    _update_workspace_generation(
+                        generation_id,
+                        {"status": "failed", "error_code": "refund_pending",
+                         "error_message": f"{str(e)[:650]} | HappyWan token refund pending: {str(refund_exc)[:250]}"},
+                    )
+                except Exception:
+                    pass
+                raise HappyWanTaskPendingError(f"HappyWan terminal failure refund is pending: {refund_exc}") from refund_exc
+        return False
     except Wan3TaskPendingError as e:
         if provider == "wan3":
             try:
@@ -3520,6 +3673,27 @@ async def _run_workspace_video_job(
                 pass
         return False
     except (Kling3Error, KlingFlowError, VeoFlowError, Veo31FastRelaxError, GrokVideoError, PixVerseC1Error, SwitchXError, ValueError, RuntimeError, TimeoutError) as e:
+        if provider == "happywan":
+            from happywan_billing import is_happywan_provider_submission_started
+            marker_started = await asyncio.to_thread(is_happywan_provider_submission_started, charge_ref_id)
+            if seedance25_task_id or str(provider_video_url or "").strip() or marker_started:
+                try:
+                    patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
+                    if seedance25_task_id:
+                        patch["task_id"] = seedance25_task_id
+                    if provider_video_url:
+                        patch["provider_video_url"] = str(provider_video_url)
+                    _update_workspace_generation(generation_id, patch)
+                except Exception:
+                    pass
+                raise HappyWanTaskPendingError(f"HappyWan task/result needs retry without refund: {e}") from e
+            _mark_workspace_generation_failed(generation_id, str(e), error_code="provider_error")
+            if int(charge_tokens or 0) > 0:
+                await _workspace_happywan_refund_or_pending(
+                    charge=happywan_charge, charge_ref_id=charge_ref_id,
+                    generation_id=generation_id, stage="before_provider_task", error=e,
+                )
+            return False
         if provider in {"seedance25", "wan3"} and (seedance25_task_id or str(provider_video_url or "").strip()):
             # Unknown/local error after createTask or after provider success. KIE may
             # already have charged us; preserve processing state and retry/resume.
@@ -5899,9 +6073,11 @@ def _workspace_video_charge_spec(
     quality: str,
     has_seedance_video_reference: bool = False,
     seedance_video_reference_duration_sec: float = 0.0,
+    happywan_video_reference_duration_sec: float = 0.0,
     kling3_kie_multi_shots: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     duration = (normalize_seedance25_duration(duration) if provider == "seedance25"
+                else normalize_happywan_duration(duration) if provider == "happywan"
                 else max(1, int(duration or 0)))
 
     if provider == "kling":
@@ -6101,6 +6277,47 @@ def _workspace_video_charge_spec(
             },
         }
 
+    if provider == "happywan":
+        mode_map = {
+            "text_to_video": "auto", "image_to_video": "auto",
+            "omni_reference": "reference", "reference": "reference",
+            "video_edit": "edit", "edit": "edit",
+            "video_extend": "extend", "extend": "extend",
+        }
+        normalized_mode = mode_map.get(str(mode or "").strip().lower())
+        if not normalized_mode:
+            raise HTTPException(status_code=400, detail="Unsupported HappyWan generation mode")
+        normalized_duration = -1 if normalized_mode == "edit" else normalize_happywan_duration(duration)
+        normalized_resolution = normalize_happywan_resolution(resolution or "720P")
+        input_video_seconds = float(happywan_video_reference_duration_sec or 0.0)
+        breakdown = happywan_tokens_for_seconds(
+            resolution=normalized_resolution,
+            duration=normalized_duration,
+            input_video_seconds=input_video_seconds,
+            mode=normalized_mode,
+            tier="standard",
+        )
+        return {
+            "tokens": int(breakdown["tokens"]),
+            "charge_reason": "happywan_video",
+            "refund_reason": "happywan_video_refund",
+            "meta": {
+                "origin": "workspace_video",
+                "provider": "kie",
+                "model": "happywan/video",
+                "mode": normalized_mode,
+                "duration": normalized_duration,
+                "resolution": normalized_resolution,
+                "enable_audio": bool(enable_audio),
+                "input_video_seconds": breakdown["input_video_seconds"],
+                "output_reserved_seconds": breakdown["output_reserved_seconds"],
+                "billable_seconds": breakdown["billable_seconds"],
+                "provider_credits_reserved": breakdown["provider_credits_reserved"],
+                "tokens_per_second": breakdown["tokens_per_second"],
+                "tariff_version": "happywan_standard_v1",
+            },
+        }
+
     if provider == "wan3":
         normalized_mode = normalize_wan3_mode(mode)
         normalized_duration = normalize_wan3_duration(duration)
@@ -6233,7 +6450,7 @@ def _workspace_seedance_price_limit(provider: str, raw_value: Any) -> Optional[i
     if not value.isascii() or not value.isdigit() or len(value) > 9 or int(value) <= 0:
         raise HTTPException(
             status_code=422,
-            detail="Обновите страницу перед запуском Seedance и проверьте стоимость. Токены не списаны.",
+            detail="Обновите страницу перед запуском модели и проверьте стоимость. Токены не списаны.",
         )
     return int(value)
 
@@ -6251,10 +6468,10 @@ async def workspace_video_run(
     mode = str(form.get("mode") or "").strip().lower()
     prompt = str(form.get("prompt") or "").strip()
     duration = _parse_form_int(form.get("duration"), 5)
-    aspect_ratio = str(form.get("aspect_ratio") or "16:9").strip() or "16:9"
+    aspect_ratio = str(form.get("aspect_ratio") or ("adaptive" if provider == "happywan" else "16:9")).strip() or ("adaptive" if provider == "happywan" else "16:9")
     resolution = _normalize_workspace_video_resolution(provider, model, form.get("resolution"))
     provider_mode = str(form.get("provider_mode") or form.get("grok_provider_mode") or "normal").strip().lower() or "normal"
-    enable_audio = _parse_form_bool(form.get("enable_audio"))
+    enable_audio = _parse_form_bool(form.get("enable_audio")) if form.get("enable_audio") is not None else (provider == "happywan")
     quality = str(form.get("quality") or "pro").strip().lower() or "pro"
     client_request_id = _normalize_workspace_video_client_request_id(form.get("client_request_id"))
     kling3_kie_multi_shots = normalize_kling3_kie_shots(_parse_json_list_form(form.get("multi_shots_json") or form.get("multi_prompt") or form.get("multi_shots")))
@@ -6266,13 +6483,31 @@ async def workspace_video_run(
         raise HTTPException(status_code=400, detail="Missing model")
     if not mode:
         raise HTTPException(status_code=400, detail="Missing mode")
-    if not prompt:
+    if not prompt and not (provider == "happywan" and mode in {"video_edit", "video_extend"}):
         raise HTTPException(status_code=400, detail="Missing prompt")
 
-    supported = {"kling", "veo", "grok", "google", "seedance", "seedance_kie", "seedance25", "wan3", "sora", "switchx", "pixverse_c1"}
+    supported = {"kling", "veo", "grok", "google", "seedance", "seedance_kie", "seedance25", "wan3", "happywan", "sora", "switchx", "pixverse_c1"}
     if provider not in supported:
         raise HTTPException(status_code=400, detail=f"Provider {provider} is not supported in /video/run yet")
     seedance_price_limit = _workspace_seedance_price_limit(provider, form.get("max_tokens"))
+    if provider == "happywan":
+        if not HAPPYWAN_GENERATION_ENABLED:
+            raise HTTPException(
+                status_code=503,
+                detail="HappyWan Standard tariff is approved, but generation is disabled pending safety verification. Tokens were not charged.",
+            )
+        if not happywan_queue_redis_url_allowed():
+            raise HTTPException(
+                status_code=503,
+                detail="HappyWan staging Redis failed its isolation check. Tokens were not charged.",
+            )
+        queue_conflicts = happywan_queue_conflicts(HAPPYWAN_QUEUE_NAME)
+        if queue_conflicts:
+            raise HTTPException(status_code=503, detail="HappyWan queue misconfigured: " + ", ".join(queue_conflicts) + ". Tokens were not charged.")
+        try:
+            happywan_tokens_for_seconds(resolution=resolution, duration=duration, input_video_seconds=0.0, tier="standard")
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from None
     if provider == "wan3":
         queue_conflicts = _wan3_queue_conflicts()
         if queue_conflicts:
@@ -6287,7 +6522,15 @@ async def workspace_video_run(
 
     requested_generation_id = ""
     requested_wan3_job_id = ""
+    requested_happywan_job_id = ""
     requested_charge_ref_id = ""
+    if provider == "happywan":
+        client_request_id = client_request_id or str(uuid4())
+        requested_generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:generation:{uid}:{client_request_id}"))
+        requested_happywan_job_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:job:{uid}:{client_request_id}"))
+        existing_generation = get_workspace_generation_row(uid, requested_generation_id)
+        if existing_generation:
+            return _workspace_video_idempotent_replay(uid, existing_generation)
     if provider == "wan3" and client_request_id:
         requested_generation_id, requested_wan3_job_id, requested_charge_ref_id = _workspace_wan3_submission_ids(
             uid,
@@ -6307,6 +6550,12 @@ async def workspace_video_run(
     ref_files = [f for f in form.getlist("reference_images") if getattr(f, "filename", None)]
     ref_audio_files = [f for f in form.getlist("reference_audios") if getattr(f, "filename", None)]
     ref_video_files = [f for f in form.getlist("reference_videos") if getattr(f, "filename", None)]
+    if provider == "happywan" and mode in {"video_edit", "video_extend"}:
+        if not source_video_file or not getattr(source_video_file, "filename", None):
+            raise HTTPException(status_code=400, detail="HappyWan Edit / Extend requires a source video upload.")
+        if ref_video_files:
+            raise HTTPException(status_code=400, detail="HappyWan Edit / Extend accepts one source video; remove extra video references.")
+        ref_video_files = [source_video_file]
     wan3_reference_link_url = str(form.get("reference_link_url") or "").strip()
     wan3_reference_file = form.get("reference_file")
     source_video_upload_id = str(form.get("source_video_upload_id") or "").strip()
@@ -6322,6 +6571,13 @@ async def workspace_video_run(
     start_frame = await _read_optional(start_file)
     end_frame = await _read_optional(end_file)
     last_frame = await _read_optional(last_file)
+    if provider == "happywan":
+        for frame_name, frame_raw, frame_upload in (("first", start_frame, start_file), ("last", last_frame, last_file)):
+            if frame_raw:
+                try:
+                    validate_happywan_image_bytes(frame_raw, getattr(frame_upload, "filename", None) or "")
+                except Exception as exc:
+                    raise HTTPException(status_code=400, detail=f"HappyWan {frame_name} frame: {exc}") from None
     avatar_image = await _read_optional(avatar_file)
     motion_video = await _read_optional(motion_file)
     motion_duration_detected = False
@@ -6335,7 +6591,7 @@ async def workspace_video_run(
         if motion_duration > 0:
             duration = _billable_motion_reference_seconds(motion_duration)
             motion_duration_detected = True
-    source_video = await _read_optional(source_video_file)
+    source_video = await _read_optional(source_video_file) if provider != "happywan" else None
     switchx_select_mask = await _read_optional(switchx_select_mask_file)
     wan3_reference_file_raw = await _read_optional(wan3_reference_file) if provider == "wan3" else None
     print("[switchx form]", {
@@ -6349,10 +6605,17 @@ async def workspace_video_run(
         "mask_bytes": len(switchx_select_mask or b""),
         "mask_filename": getattr(switchx_select_mask_file, "filename", None),
     }, flush=True)
+    if provider == "happywan" and len(ref_files) > 50:
+        raise HTTPException(status_code=400, detail="HappyWan supports at most 50 image references.")
     reference_images: List[bytes] = []
     for rf in ref_files:
         raw = await rf.read()
         if raw:
+            if provider == "happywan":
+                try:
+                    validate_happywan_image_bytes(raw, getattr(rf, "filename", None) or "")
+                except Exception as exc:
+                    raise HTTPException(status_code=400, detail=f"HappyWan image reference: {exc}") from None
             if provider == "wan3":
                 is_wan_image = (
                     raw.startswith(b"\x89PNG\r\n\x1a\n")
@@ -6371,17 +6634,19 @@ async def workspace_video_run(
     reference_audio_names: List[str] = []
     reference_audio_types: List[str] = []
     reference_audio_total_duration_sec = 0.0
+    reference_audio_durations_sec: List[float] = []
     for idx, af in enumerate(ref_audio_files, start=1):
         raw = await af.read()
         if not raw:
             continue
         normalized_audio, normalized_ext, _duration_sec = _prepare_seedance_audio_file(
-            af, raw, max_duration_sec=(15.0 if provider == "wan3" else (30.0 if provider == "seedance25" else SEEDANCE_AUDIO_MAX_DURATION_SEC)),
-            min_duration_sec=(1.0 if provider == "wan3" else (2.0 if provider == "seedance25" else 0.0)), strict_mp3_wav=(provider in {"seedance25", "wan3"}),
-            max_upload_bytes=(15 * 1024 * 1024 if provider in {"seedance25", "wan3"} else None),
+            af, raw, max_duration_sec=(45.0 if provider == "happywan" else (15.0 if provider == "wan3" else (30.0 if provider == "seedance25" else SEEDANCE_AUDIO_MAX_DURATION_SEC))),
+            min_duration_sec=(2.0 if provider == "happywan" else (1.0 if provider == "wan3" else (2.0 if provider == "seedance25" else 0.0))), strict_mp3_wav=(provider in {"seedance25", "wan3", "happywan"}),
+            max_upload_bytes=(15 * 1024 * 1024 if provider in {"seedance25", "wan3", "happywan"} else None),
         )
         reference_audios.append(normalized_audio)
         reference_audio_total_duration_sec += float(_duration_sec or 0.0)
+        reference_audio_durations_sec.append(float(_duration_sec or 0.0))
         base_name = Path(str(getattr(af, "filename", None) or f"seedance_ref_audio_{idx}")).stem or f"seedance_ref_audio_{idx}"
         reference_audio_names.append(f"{base_name}.{normalized_ext}")
         reference_audio_types.append("audio/mpeg" if normalized_ext == "mp3" else "audio/wav")
@@ -6390,14 +6655,15 @@ async def workspace_video_run(
     reference_video_names: List[str] = []
     reference_video_types: List[str] = []
     reference_video_total_duration_sec = 0.0
+    reference_video_durations_sec: List[float] = []
     for idx, vf in enumerate(ref_video_files, start=1):
         raw = await vf.read()
         if not raw:
             continue
         normalized_video, normalized_ext, duration_sec = _prepare_seedance_video_file(
-            vf, raw, max_duration_sec=(15.0 if provider == "wan3" else (30.0 if provider == "seedance25" else SEEDANCE_VIDEO_TOTAL_MAX_DURATION_SEC)),
-            min_duration_sec=(1.0 if provider == "wan3" else (2.0 if provider == "seedance25" else 0.0)), mp4_only=(provider == "seedance25"),
-            max_upload_bytes=(100 * 1024 * 1024 if provider == "wan3" else (200 * 1024 * 1024 if provider == "seedance25" else None)),
+            vf, raw, max_duration_sec=(45.0 if provider == "happywan" else (15.0 if provider == "wan3" else (30.0 if provider == "seedance25" else SEEDANCE_VIDEO_TOTAL_MAX_DURATION_SEC))),
+            min_duration_sec=(2.0 if provider == "happywan" else (1.0 if provider == "wan3" else (2.0 if provider == "seedance25" else 0.0))), mp4_only=(provider == "seedance25"),
+            max_upload_bytes=(100 * 1024 * 1024 if provider in {"wan3", "happywan"} else (200 * 1024 * 1024 if provider == "seedance25" else None)),
             strict_seedance25_media=(provider == "seedance25"),
         )
         reference_videos.append(normalized_video)
@@ -6405,6 +6671,7 @@ async def workspace_video_run(
         reference_video_names.append(f"{base_name}.{normalized_ext}")
         reference_video_types.append("video/mp4" if normalized_ext == "mp4" else "video/quicktime")
         reference_video_total_duration_sec += float(duration_sec or 0.0)
+        reference_video_durations_sec.append(float(duration_sec or 0.0))
 
     source_upload_row: Optional[Dict[str, Any]] = None
     google_requested_mode = normalize_gemini_omni_mode(mode) if provider == "google" else ""
@@ -6589,6 +6856,66 @@ async def workspace_video_run(
             start_frame = None; end_frame = None; last_frame = None
             reference_images = []; reference_audios = []; reference_videos = []
             wan3_reference_link_url = ""; wan3_reference_file_raw = None
+
+    if provider == "happywan":
+        if mode not in {"text_to_video", "image_to_video", "omni_reference", "video_edit", "video_extend"}:
+            raise HTTPException(status_code=400, detail="HappyWan supports Text→Video, Image→Video, Reference, Edit and Extend.")
+        model = "happywan/video"
+        resolution = normalize_happywan_resolution(resolution or "720P")
+        duration = -1 if mode == "video_edit" else normalize_happywan_duration(duration)
+        aspect_ratio = normalize_happywan_aspect_ratio(aspect_ratio or "adaptive")
+        if len(prompt) > 20000:
+            raise HTTPException(status_code=400, detail="HappyWan prompt maximum is 20,000 characters.")
+        if mode in {"video_edit", "video_extend"}:
+            aspect_ratio = "adaptive"
+            try:
+                validate_happywan_reference_counts(
+                    mode=mode,
+                    image_count=len(reference_images),
+                    video_count=len(reference_videos),
+                    audio_count=len(reference_audios),
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=f"HappyWan Edit / Extend: {exc}") from None
+            if start_frame or end_frame or last_frame:
+                raise HTTPException(status_code=400, detail="HappyWan Edit / Extend uses one source video, not first/last keyframes.")
+            if reference_video_total_duration_sec > 45.0 or reference_audio_total_duration_sec > 45.0:
+                raise HTTPException(status_code=400, detail="HappyWan Edit / Extend input video/audio references cannot exceed 45 seconds.")
+            output_reserved_seconds = (
+                reference_video_total_duration_sec
+                if mode == "video_edit"
+                else (45.0 if duration == -1 else float(duration))
+            )
+            if reference_video_total_duration_sec + output_reserved_seconds > 90.0:
+                raise HTTPException(status_code=400, detail="HappyWan Edit / Extend combined input and output video duration cannot exceed 90 seconds.")
+        elif mode == "omni_reference":
+            if start_frame or last_frame:
+                raise HTTPException(status_code=400, detail="HappyWan keyframes cannot be combined with Omni Reference media.")
+            if len(reference_images) + len(reference_videos) + len(reference_audios) < 1:
+                raise HTTPException(status_code=400, detail="HappyWan Reference mode requires at least one image, video or audio reference.")
+            if len(reference_videos) > 10 or len(reference_audios) > 10 or len(reference_images) > 50:
+                raise HTTPException(status_code=400, detail="HappyWan supports up to 50 images, 10 videos and 10 audio references.")
+            if reference_video_total_duration_sec > 45.0 or reference_audio_total_duration_sec > 45.0:
+                raise HTTPException(status_code=400, detail="HappyWan total input video/audio reference duration cannot exceed 45 seconds.")
+            if reference_video_total_duration_sec + (45.0 if duration == -1 else float(duration)) > 90.0:
+                raise HTTPException(status_code=400, detail="HappyWan combined input and output video duration cannot exceed 90 seconds.")
+            if start_frame or last_frame:
+                raise HTTPException(status_code=400, detail="HappyWan first/last frame cannot be combined with reference media.")
+        elif mode == "image_to_video":
+            if not start_frame:
+                raise HTTPException(status_code=400, detail="HappyWan Image→Video requires a first frame.")
+            if reference_images or reference_videos or reference_audios:
+                raise HTTPException(status_code=400, detail="HappyWan Image→Video uses first/last frames, not Omni Reference uploads.")
+            end_frame = None
+        else:
+            if not prompt:
+                raise HTTPException(status_code=400, detail="HappyWan Text→Video requires a prompt.")
+            if reference_images or reference_videos or reference_audios or start_frame or last_frame:
+                raise HTTPException(status_code=400, detail="HappyWan Text→Video does not accept reference uploads.")
+        if source_video_upload_id:
+            raise HTTPException(status_code=400, detail="HappyWan source videos must be uploaded in this request.")
+        if wan3_reference_link_url or wan3_reference_file:
+            raise HTTPException(status_code=400, detail="HappyWan does not support Wan 3.0 webpage/document references.")
 
     if provider == "seedance25":
         mode = normalize_seedance25_mode(mode)
@@ -6798,6 +7125,7 @@ async def workspace_video_run(
         quality=quality,
         has_seedance_video_reference=bool(reference_videos),
         seedance_video_reference_duration_sec=reference_video_total_duration_sec,
+        happywan_video_reference_duration_sec=reference_video_total_duration_sec if provider == "happywan" else 0.0,
         kling3_kie_multi_shots=kling3_kie_multi_shots,
     )
     cost_tokens = int(charge.get("tokens") or 0)
@@ -6812,11 +7140,33 @@ async def workspace_video_run(
     charge_reason = str(charge.get("charge_reason") or "")
     refund_reason = str(charge.get("refund_reason") or "workspace_video_refund")
     charge_meta = dict(charge.get("meta") or {})
-    charge_ref_id = (
-        requested_charge_ref_id
-        if provider == "wan3" and requested_charge_ref_id and cost_tokens > 0 and charge_reason
-        else (uuid4().hex if cost_tokens > 0 and charge_reason else "")
-    )
+    happywan_charge = None
+    if provider == "happywan" and cost_tokens > 0 and charge_reason:
+        billing_payload = {
+            "model": "happywan/video",
+            "resolution": resolution,
+            "duration": duration,
+            "mode": mode,
+            "prompt": prompt,
+            "aspect_ratio": aspect_ratio,
+            "enable_audio": bool(enable_audio),
+            "reference_image_upload_count": len(reference_images),
+            "reference_video_upload_count": len(reference_videos),
+            "reference_audio_upload_count": len(reference_audios),
+            "reference_video_durations_sec": list(reference_video_durations_sec),
+            "reference_audio_durations_sec": list(reference_audio_durations_sec),
+        }
+        happywan_charge = prepare_happywan_charge(
+            uid, client_request_id or str(uuid4()), int(cost_tokens), billing_payload,
+            origin="workspace_video",
+        )
+        charge_ref_id = str(happywan_charge["ref_id"])
+    else:
+        charge_ref_id = (
+            requested_charge_ref_id
+            if provider == "wan3" and requested_charge_ref_id and cost_tokens > 0 and charge_reason
+            else (uuid4().hex if cost_tokens > 0 and charge_reason else "")
+        )
 
     if cost_tokens > 0 and balance < cost_tokens:
         raise HTTPException(status_code=402, detail=f"Недостаточно токенов. Нужно: {cost_tokens} ток.")
@@ -6828,9 +7178,22 @@ async def workspace_video_run(
         charge_meta["generation_id"] = generation_id
     generation_inserted = False
     wan3_job_id = (requested_wan3_job_id or uuid4().hex) if provider == "wan3" else ""
+    happywan_job_id = (requested_happywan_job_id or uuid4().hex) if provider == "happywan" else ""
     wan3_enqueue_started = False
     wan3_enqueue_confirmed = False
+    happywan_enqueue_started = False
+    happywan_enqueue_confirmed = False
+    happywan_recovery_pending = False
     try:
+        if provider == "happywan":
+            charge_meta.update({
+                "happywan_job_id": happywan_job_id,
+                "happywan_queue_name": HAPPYWAN_QUEUE_NAME,
+                "happywan_refund_pending": False,
+                "happywan_refund_reason": refund_reason,
+                "happywan_refund_tokens": int(cost_tokens),
+                "happywan_recovery_open": True,
+            })
         if provider == "wan3":
             charge_meta.update({
                 "wan3_job_id": wan3_job_id,
@@ -6841,7 +7204,7 @@ async def workspace_video_run(
         # Wan 3.0 uploads can be large. Build/persist all inputs before charging so
         # the charged->enqueue interval stays tiny and the orphan reconciler can
         # safely treat a missing Redis marker as a genuinely unqueued charge.
-        if provider != "wan3" and cost_tokens > 0 and charge_reason:
+        if provider not in {"wan3", "happywan"} and cost_tokens > 0 and charge_reason:
             try:
                 add_tokens(uid, -int(cost_tokens), reason=charge_reason, ref_id=charge_ref_id, meta=charge_meta)
             except TypeError:
@@ -6856,7 +7219,7 @@ async def workspace_video_run(
             "prompt": prompt,
             "status": "queued",
             "aspect_ratio": aspect_ratio,
-            "duration_sec": (int(charge_meta["output_seconds"]) if provider == "seedance25" and duration == -1 else int(duration or 0)),
+            "duration_sec": (int(math.ceil(float(charge_meta["output_reserved_seconds"]))) if provider == "happywan" else (int(charge_meta["output_seconds"]) if provider == "seedance25" and duration == -1 else int(duration or 0))),
             "resolution": resolution,
             "enable_audio": bool(enable_audio),
             "origin": "workspace",
@@ -6871,7 +7234,7 @@ async def workspace_video_run(
             # before either response reaches the UI. The deterministic primary
             # key lets the loser return the first generation instead of charging
             # or enqueueing a second provider task.
-            if provider == "wan3" and requested_generation_id:
+            if provider in {"wan3", "happywan"} and requested_generation_id:
                 existing_generation = get_workspace_generation_row(uid, requested_generation_id)
                 if existing_generation:
                     return _workspace_video_idempotent_replay(uid, existing_generation)
@@ -6973,7 +7336,7 @@ async def workspace_video_run(
             kling3_kie_elements = normalize_kling3_kie_elements(enriched_elements)
 
         job = {
-            "job_id": (wan3_job_id or uuid4().hex),
+            "job_id": (happywan_job_id if provider == "happywan" else (wan3_job_id or uuid4().hex)),
             "kind": "workspace_video_run",
             "generation_id": generation_id,
             "user_id": uid,
@@ -7004,11 +7367,16 @@ async def workspace_video_run(
             "charge_tokens": int(cost_tokens) if charged else 0,
             "charge_ref_id": charge_ref_id,
             "refund_reason": refund_reason,
+            "happywan_charge": happywan_charge,
+            "initial_submission": bool(provider == "happywan"),
+            "tier": "standard",
+            "reference_video_durations_sec": list(reference_video_durations_sec),
+            "reference_audio_durations_sec": list(reference_audio_durations_sec),
             "origin": "workspace",
             "delayed_start_sec": int(veo_relax_delay_sec or 0),
         }
 
-        if provider in {"seedance25", "wan3"}:
+        if provider in {"seedance25", "wan3", "happywan"}:
             # KIE refs are persisted in storage/upload records at
             # this point. Release request-body bytes before enqueueing so the
             # web process does not retain large Omni media longer than needed.
@@ -7035,11 +7403,13 @@ async def workspace_video_run(
             target_queue = SEEDANCE25_QUEUE_NAME
         elif provider == "wan3":
             target_queue = WAN3_QUEUE_NAME
+        elif provider == "happywan":
+            target_queue = HAPPYWAN_QUEUE_NAME
         else:
             target_queue = WORKSPACE_MEDIA_QUEUE_NAME
         if int(veo_relax_delay_sec or 0) > 0:
             await enqueue_job_delayed(job, delay_sec=int(veo_relax_delay_sec or 0), queue_name=target_queue)
-        elif provider in {"seedance25", "wan3"}:
+        elif provider in {"seedance25", "wan3", "happywan"}:
             if provider == "wan3":
                 # Charge only after all reference uploads and job construction have
                 # succeeded. From here to the atomic Redis XADD+dedupe marker there
@@ -7063,6 +7433,35 @@ async def workspace_video_run(
                 wan3_enqueue_started = True
                 await enqueue_reliable_job(job, queue_name=target_queue, dedupe_ttl_sec=0)
                 wan3_enqueue_confirmed = True
+            elif provider == "happywan":
+                if cost_tokens > 0 and charge_reason:
+                    try:
+                        await asyncio.to_thread(charge_happywan_once, happywan_charge, meta=charge_meta)
+                    except HappyWanInsufficientBalance as charge_exc:
+                        _mark_workspace_generation_failed(generation_id, str(charge_exc), error_code="insufficient_balance")
+                        raise HTTPException(
+                            status_code=402,
+                            detail=f"Недостаточно токенов. Нужно: {charge_exc.required} ток. Баланс: {charge_exc.balance} ток.",
+                        ) from charge_exc
+                    except HappyWanBillingUnconfirmed as charge_exc:
+                        happywan_recovery_pending = True
+                        try:
+                            _update_workspace_generation(generation_id, {
+                                "status": "queued",
+                                "error_code": "billing_reconcile_pending",
+                                "error_message": str(charge_exc)[:1000],
+                            })
+                        except Exception:
+                            pass
+                        raise HTTPException(
+                            status_code=503,
+                            detail="HappyWan списание требует сверки. Повторно запрос не отправляй; статус будет восстановлен автоматически.",
+                        ) from charge_exc
+                    charged = True
+                    job["charge_tokens"] = int(cost_tokens)
+                happywan_enqueue_started = True
+                await enqueue_reliable_job(job, queue_name=target_queue, dedupe_ttl_sec=0)
+                happywan_enqueue_confirmed = True
             else:
                 await enqueue_reliable_job(job, queue_name=target_queue)
         else:
@@ -7088,7 +7487,44 @@ async def workspace_video_run(
     except Exception as e:
         wan3_recovery_pending = False
         if charged and cost_tokens > 0:
-            if provider == "wan3":
+            if provider == "happywan":
+                enqueue_state = None
+                if happywan_enqueue_started and not happywan_enqueue_confirmed:
+                    try:
+                        enqueue_state = await reliable_job_was_enqueued(
+                            queue_name=HAPPYWAN_QUEUE_NAME, job_id=happywan_job_id
+                        )
+                    except Exception:
+                        enqueue_state = None
+                if happywan_enqueue_confirmed or enqueue_state is True:
+                    happywan_recovery_pending = True
+                elif enqueue_state is None and happywan_enqueue_started and not happywan_enqueue_confirmed:
+                    happywan_recovery_pending = True
+                else:
+                    try:
+                        if not isinstance(happywan_charge, dict):
+                            raise RuntimeError("HappyWan route refund missing original charge")
+                        await asyncio.to_thread(
+                            refund_happywan_once,
+                            happywan_charge,
+                            meta={"origin": "workspace_video", "stage": "route", "job_id": happywan_job_id,
+                                  "error": str(e)[:300]},
+                        )
+                        from happywan_billing import mark_happywan_refund_reconciled
+                        await asyncio.to_thread(mark_happywan_refund_reconciled, charge_ref_id, stage="route_enqueue_not_confirmed")
+                    except Exception as refund_exc:
+                        happywan_recovery_pending = True
+                        try:
+                            from happywan_billing import mark_happywan_refund_pending
+                            await asyncio.to_thread(
+                                mark_happywan_refund_pending, charge_ref_id,
+                                job_id=happywan_job_id, queue_name=HAPPYWAN_QUEUE_NAME,
+                                tokens=int(cost_tokens), stage="workspace_route_refund_failed",
+                                error=str(refund_exc),
+                            )
+                        except Exception as marker_exc:
+                            print(f"[workspace/happywan] refund-pending marker failed ref={charge_ref_id}: {marker_exc}", flush=True)
+            elif provider == "wan3":
                 if wan3_enqueue_started and not wan3_enqueue_confirmed:
                     # The Redis Lua enqueue is atomic, but the network response can
                     # be lost after commit. Defer the decision to the reconciler,
@@ -7127,7 +7563,16 @@ async def workspace_video_run(
                 except Exception:
                     pass
         if generation_id and generation_inserted:
-            if provider == "wan3" and charged and wan3_enqueue_started and not wan3_enqueue_confirmed:
+            if provider == "happywan" and charged and happywan_recovery_pending:
+                try:
+                    _update_workspace_generation(generation_id, {
+                        "status": "queued",
+                        "error_code": "queue_reconcile_pending",
+                        "error_message": str(e)[:1000],
+                    })
+                except Exception:
+                    pass
+            elif provider == "wan3" and charged and wan3_enqueue_started and not wan3_enqueue_confirmed:
                 # The request does not know whether Redis committed. Keep the DB
                 # record non-terminal: the reliable worker may already own it.
                 try:
@@ -7144,6 +7589,11 @@ async def workspace_video_run(
                     str(e),
                     error_code=("refund_pending" if provider == "wan3" and wan3_recovery_pending else "queue_error"),
                 )
+        if provider == "happywan" and happywan_recovery_pending:
+            raise HTTPException(
+                status_code=503,
+                detail="HappyWan queue or refund state is being reconciled automatically. Do not resubmit the same generation.",
+            )
         if provider == "wan3" and wan3_recovery_pending:
             raise HTTPException(
                 status_code=503,
