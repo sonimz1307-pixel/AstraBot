@@ -35,6 +35,23 @@ def _is_known_production_redis_host(host: str) -> bool:
     return any(marker in normalized for marker in _PRODUCTION_REDIS_HOST_MARKERS)
 
 
+def happywan_queue_redis_url_allowed(env=None) -> bool:
+    """In staging mode, fail closed unless HappyWan Redis is loopback or exactly allowlisted."""
+    values = os.environ if env is None else env
+    if not _env_enabled(values.get("HAPPYWAN_STAGING_MODE")):
+        return True
+
+    redis_url = values.get("HAPPYWAN_REDIS_URL") or values.get("REDIS_URL")
+    redis_host = _url_host(redis_url, {"redis", "rediss"})
+    if not redis_host or _is_known_production_redis_host(redis_host):
+        return False
+    if redis_host in _LOOPBACK_REDIS_HOSTS:
+        return True
+
+    expected_redis_host = str(values.get("HAPPYWAN_STAGING_REDIS_HOST") or "").strip().lower().rstrip(".")
+    return bool(expected_redis_host and redis_host == expected_redis_host)
+
+
 def happywan_worker_startup_allowed(env=None) -> bool:
     """Fail closed; allow loopback staging Redis or an exact allowlisted staging Redis host."""
     values = os.environ if env is None else env
@@ -57,14 +74,4 @@ def happywan_worker_startup_allowed(env=None) -> bool:
     ):
         return False
 
-    # HappyWan may use a dedicated queue Redis without changing REDIS_URL for
-    # every other model queue in the same API / Telegram process.
-    redis_url = values.get("HAPPYWAN_REDIS_URL") or values.get("REDIS_URL")
-    redis_host = _url_host(redis_url, {"redis", "rediss"})
-    if not redis_host or _is_known_production_redis_host(redis_host):
-        return False
-    if redis_host in _LOOPBACK_REDIS_HOSTS:
-        return True
-
-    expected_redis_host = str(values.get("HAPPYWAN_STAGING_REDIS_HOST") or "").strip().lower().rstrip(".")
-    return bool(expected_redis_host and redis_host == expected_redis_host)
+    return happywan_queue_redis_url_allowed(values)
