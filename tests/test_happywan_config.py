@@ -74,6 +74,30 @@ class HappyWanWorkerStartupPolicyTests(unittest.TestCase):
             )
         )
 
+    def test_happywan_specific_remote_redis_uses_its_own_staging_allowlist(self):
+        host = "happywan-stage.example.net"
+        self.assertTrue(
+            happywan_worker_startup_allowed(
+                self._env(
+                    REDIS_URL="rediss://shared-staging.example.net:6379/0",
+                    HAPPYWAN_REDIS_URL=f"rediss://{host}:6379/0",
+                    HAPPYWAN_STAGING_REDIS_HOST=host,
+                )
+            )
+        )
+
+    def test_happywan_specific_production_redis_is_rejected(self):
+        host = "red-d6hlu6tm5p6s73bm7910"
+        self.assertFalse(
+            happywan_worker_startup_allowed(
+                self._env(
+                    REDIS_URL="redis://127.0.0.1:6379/0",
+                    HAPPYWAN_REDIS_URL=f"rediss://{host}:6379/0",
+                    HAPPYWAN_STAGING_REDIS_HOST=host,
+                )
+            )
+        )
+
     def test_explicit_staging_opt_in_with_loopback_redis_is_allowed(self):
         self.assertTrue(happywan_worker_startup_allowed(self._env()))
 
