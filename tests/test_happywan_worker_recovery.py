@@ -73,6 +73,46 @@ class HappyWanRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 if child_tasks:
                     await asyncio.gather(*child_tasks, return_exceptions=True)
 
+    async def test_supervisor_can_disable_recovery_for_staging_smoke_test(self):
+        slot_started = asyncio.Event()
+        child_tasks = []
+        real_create_task = asyncio.create_task
+
+        async def fake_slot(slot):
+            slot_started.set()
+            await asyncio.Event().wait()
+
+        def capture_child_task(coro):
+            task = real_create_task(coro)
+            child_tasks.append(task)
+            return task
+
+        supervisor = None
+        with patch.object(happywan_worker, "HAPPYWAN_CONCURRENCY", 1), \
+             patch.object(happywan_worker, "assert_happywan_queue_isolated") as queue_guard, \
+             patch.object(happywan_worker, "_happywan_worker_slot", side_effect=fake_slot), \
+             patch.object(
+                 happywan_worker,
+                 "_happywan_recovery_loop",
+                 side_effect=AssertionError("staging smoke test must not start recovery"),
+             ), \
+             patch.object(asyncio, "create_task", side_effect=capture_child_task):
+            try:
+                supervisor = real_create_task(
+                    happywan_worker.run_happywan_worker(enable_recovery=False)
+                )
+                await asyncio.wait_for(slot_started.wait(), timeout=2)
+                queue_guard.assert_called_once_with(happywan_worker.HAPPYWAN_QUEUE_NAME)
+                self.assertEqual(len(child_tasks), 1)
+            finally:
+                if supervisor is not None:
+                    supervisor.cancel()
+                    await asyncio.gather(supervisor, return_exceptions=True)
+                for task in child_tasks:
+                    task.cancel()
+                if child_tasks:
+                    await asyncio.gather(*child_tasks, return_exceptions=True)
+
     async def test_old_proven_orphan_is_refunded_and_closed(self):
         now = datetime.now(timezone.utc)
         with patch("happywan_worker.happywan_refund_exists", side_effect=[False, True]), \
