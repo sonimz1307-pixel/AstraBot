@@ -34,7 +34,7 @@ try:
 except Exception:
     _SEEDANCE25_DRAFT_TTL_SEC = 86_400
 
-from happywan_config import HAPPYWAN_QUEUE_NAME
+from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed
 
 _REDIS_CLIENT: Optional[redis.Redis] = None
 _HAPPYWAN_REDIS_CLIENT: Optional[redis.Redis] = None
@@ -309,6 +309,8 @@ async def get_redis(queue_name: Optional[str] = None) -> "redis.Redis":
     """Return the shared Redis client, isolating HappyWan when its URL is configured."""
     global _REDIS_CLIENT, _HAPPYWAN_REDIS_CLIENT
     if queue_name == HAPPYWAN_QUEUE_NAME:
+        if not happywan_queue_redis_url_allowed():
+            raise RuntimeError("HappyWan staging Redis URL is not allowlisted")
         if _HAPPYWAN_REDIS_CLIENT is None:
             _HAPPYWAN_REDIS_CLIENT = redis.from_url(
                 _redis_url(queue_name),
