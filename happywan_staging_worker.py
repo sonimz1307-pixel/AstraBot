@@ -19,7 +19,9 @@ def validate_staging_environment(env=None) -> None:
     if not happywan_worker_startup_allowed(values):
         raise RuntimeError(
             "HappyWan staging worker is disabled: require HAPPYWAN_WORKER_ENABLED=true, "
-            "HAPPYWAN_STAGING_MODE=true and loopback REDIS_URL."
+            "HAPPYWAN_STAGING_MODE=true, explicit staging confirmation, matching staging "
+            "Supabase host, and either loopback REDIS_URL or a remote Redis hostname exactly "
+            "matching HAPPYWAN_STAGING_REDIS_HOST."
         )
 
     supabase_url = str(values.get("SUPABASE_URL") or "").strip()
