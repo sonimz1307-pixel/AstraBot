@@ -172,6 +172,24 @@ class HappyWanWorkerStartupPolicyTests(unittest.TestCase):
         self.assertTrue(happywan_queue_redis_url_allowed(env))
         self.assertFalse(happywan_worker_startup_allowed(env))
 
+    def test_production_queue_producer_does_not_require_worker_only_credentials(self):
+        env = self._production_env(
+            HAPPYWAN_WORKER_ENABLED="false",
+            SUPABASE_SERVICE_KEY="",
+            KIE_API_TOKEN="",
+        )
+        self.assertTrue(happywan_queue_redis_url_allowed(env))
+        self.assertFalse(happywan_worker_startup_allowed(env))
+
+    def test_staging_queue_producer_does_not_require_worker_only_credentials(self):
+        env = self._staging_env(
+            HAPPYWAN_WORKER_ENABLED="false",
+            SUPABASE_SERVICE_KEY="",
+            KIE_API_TOKEN="",
+        )
+        self.assertTrue(happywan_queue_redis_url_allowed(env))
+        self.assertFalse(happywan_worker_startup_allowed(env))
+
     def test_production_mode_without_confirmation_is_rejected(self):
         env = self._production_env(HAPPYWAN_PRODUCTION_CONFIRMATION="")
         self.assertFalse(happywan_queue_redis_url_allowed(env))
