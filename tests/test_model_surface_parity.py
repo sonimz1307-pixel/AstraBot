@@ -82,7 +82,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
             media_worker,
         )
         self.assertLess(
-            media_worker.index("if HAPPYWAN_WORKER_ENABLED:"),
+            media_worker.index("if happywan_worker_startup_allowed():"),
             media_worker.index("from happywan_worker import run_happywan_worker"),
         )
         self.assertIn(
