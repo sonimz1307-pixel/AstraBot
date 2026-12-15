@@ -90,6 +90,7 @@ class HappyWanRedisIsolationTests(unittest.IsolatedAsyncioTestCase):
                 "REDIS_URL": "redis://127.0.0.1:6380/0",
                 "HAPPYWAN_REDIS_URL": "rediss://red-d6hlu6tm5p6s73bm7910:6379/0",
                 "HAPPYWAN_STAGING_MODE": "true",
+                "HAPPYWAN_STAGING_CONFIRMATION": "I_CONFIRM_HAPPYWAN_STAGING_ONLY",
                 "HAPPYWAN_STAGING_REDIS_HOST": "red-d6hlu6tm5p6s73bm7910",
             },
         ):
