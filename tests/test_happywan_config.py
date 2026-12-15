@@ -1,7 +1,7 @@
 """Fail-closed startup policy tests for the shared HappyWan staging worker."""
 import unittest
 
-from happywan_config import happywan_worker_startup_allowed
+from happywan_config import happywan_queue_redis_url_allowed, happywan_worker_startup_allowed
 
 
 class HappyWanWorkerStartupPolicyTests(unittest.TestCase):
@@ -94,6 +94,28 @@ class HappyWanWorkerStartupPolicyTests(unittest.TestCase):
                     REDIS_URL="redis://127.0.0.1:6379/0",
                     HAPPYWAN_REDIS_URL=f"rediss://{host}:6379/0",
                     HAPPYWAN_STAGING_REDIS_HOST=host,
+                )
+            )
+        )
+
+    def test_staging_producer_rejects_production_redis_even_if_allowlisted(self):
+        host = "red-d6hlu6tm5p6s73bm7910"
+        self.assertFalse(
+            happywan_queue_redis_url_allowed(
+                self._env(
+                    REDIS_URL="redis://127.0.0.1:6379/0",
+                    HAPPYWAN_REDIS_URL=f"rediss://{host}:6379/0",
+                    HAPPYWAN_STAGING_REDIS_HOST=host,
+                )
+            )
+        )
+
+    def test_production_mode_does_not_apply_staging_allowlist(self):
+        self.assertTrue(
+            happywan_queue_redis_url_allowed(
+                self._env(
+                    HAPPYWAN_STAGING_MODE="false",
+                    REDIS_URL="rediss://red-d6hlu6tm5p6s73bm7910:6379/0",
                 )
             )
         )
