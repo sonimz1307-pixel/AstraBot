@@ -66,7 +66,10 @@ async def main() -> None:
     # all staging-only and no-provider-submission checks have passed.
     from happywan_worker import run_happywan_worker
 
-    await run_happywan_worker()
+    # Do not run the recovery reconciler during the first isolated Timeweb
+    # smoke test: it can settle old staging charges. Recovery is already
+    # covered by the offline CI suite and remains enabled in the normal worker.
+    await run_happywan_worker(enable_recovery=False)
 
 
 if __name__ == "__main__":
