@@ -89,16 +89,20 @@ restart for that documentation-only change.
 
 ## CI verification
 
-Latest code-bearing commit verified by CI:
-`fa6c4202d9e434e5e9a1ba43d62def9e3401b6a9`.
+Latest code-bearing commit:
+`8413233334195d9bf4619e21d0fc69d5600e9720`.
+
+The successful CI runs below were attached to the subsequent documentation-only
+commit `fa6c4202d9e434e5e9a1ba43d62def9e3401b6a9`; the application code in that
+commit was identical to `8413233`.
 
 - HappyWan offline contract workflow: SUCCESS — 82 HappyWan tests and 12
   model-surface parity tests.
 - NABEX analytics verification workflow: SUCCESS — includes the 7-test
   Workspace → ephemeral Redis → HappyWan Worker → fake KIE pipeline and
   Telegram worker path.
-- The only subsequent commits on this branch update this runbook; no
-  application code changed after the successful code verification.
+- The only later commits on this branch update this runbook; no application
+  code changed after the successful code verification.
 - CI uses ephemeral Redis and mocked KIE for generation-path tests. The
   separate KIE authentication check is read-only; no `createTask` is called.
 
