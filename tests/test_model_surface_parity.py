@@ -143,12 +143,16 @@ class ModelSurfaceParityTests(unittest.TestCase):
             "Тариф Standard: 480p — 1, 720p — 2, 1080p — 4 токена/сек.",
             telegram_webapp,
         )
-        self.assertIn("Генерации отключены до безопасной проверки", telegram_webapp)
-        self.assertIn("<h3>HappyWan Standard · Preview</h3>", telegram_webapp)
-        self.assertIn(
-            "note:'Standard: 480p — 1, 720p — 2, 1080p — 4 токена/сек; запуск отключён до проверки'",
-            telegram_webapp,
-        )
+        self.assertIn("<h3>HappyWan Standard</h3>", telegram_webapp)
+        self.assertNotIn("HappyWan Standard · Preview", telegram_webapp)
+        self.assertNotIn("запуск отключён до проверки", telegram_webapp)
+        happywan_cost = telegram_webapp.split("if (provider === 'happywan'){", 1)[1].split("if (provider === 'sora')", 1)[0]
+        self.assertIn("resolution === '480p' ? 1 : (resolution === '1080p' ? 4 : 2)", happywan_cost)
+        self.assertIn("tokens:Math.ceil(seconds * rate)", happywan_cost)
+        self.assertIn("['omni','edit','extend'].includes(flow)", happywan_cost)
+        self.assertIn("known:false, tokens:null", happywan_cost)
+        self.assertIn("happywan_available = HAPPYWAN_GENERATION_ENABLED and happywan_queue_redis_url_allowed() and not happywan_queue_conflicts(HAPPYWAN_QUEUE_NAME)", main)
+        self.assertIn("Генерация временно недоступна; токены не списываются.", main)
 
     def test_happywan_edit_extend_reference_controls_match_telegram_and_workspace(self):
         main = _read("main.py")
