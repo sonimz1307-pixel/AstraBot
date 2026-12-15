@@ -61,11 +61,11 @@ class HappyWanStagingEntrypointTests(unittest.TestCase):
             )
 
     def test_worker_must_be_explicitly_enabled(self):
-        with self.assertRaisesRegex(RuntimeError, "loopback REDIS_URL"):
+        with self.assertRaisesRegex(RuntimeError, "HAPPYWAN_WORKER_ENABLED=true"):
             validate_staging_environment(self._env(HAPPYWAN_WORKER_ENABLED="false"))
 
     def test_staging_mode_must_be_explicit(self):
-        with self.assertRaisesRegex(RuntimeError, "loopback REDIS_URL"):
+        with self.assertRaisesRegex(RuntimeError, "HAPPYWAN_STAGING_MODE=true"):
             validate_staging_environment(self._env(HAPPYWAN_STAGING_MODE="false"))
 
     def test_staging_service_key_is_required(self):
