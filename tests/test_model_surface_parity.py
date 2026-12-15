@@ -62,7 +62,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
         frontend = _read("web_workspace_frontend/app.js")
         workspace_api = _read("app/routers/web_workspace_api.py")
         self.assertIn("HAPPYWAN_TARIFF_APPROVED = True", happywan)
-        self.assertIn("HAPPYWAN_GENERATION_ENABLED = False", happywan)
+        self.assertIn('HAPPYWAN_GENERATION_ENABLED = os.getenv("HAPPYWAN_GENERATION_ENABLED", "false")', happywan)
         self.assertIn("if not HAPPYWAN_GENERATION_ENABLED and not task_id:", happywan)
         self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", main)
         self.assertIn("if not HAPPYWAN_GENERATION_ENABLED:", workspace_api)
