@@ -77,6 +77,20 @@ The Timeweb console checks and final screenshot confirm:
   and its consumer group had no pending entries during the read-only check.
 - Worker logs report `happywan reliable slot=1 queue=happywan` and confirm
   that the recovery loop is disabled for this first idle smoke test.
+- Post-install read-only health verification on Dec 15 at 15:54 UTC confirmed
+  `happywan-worker.service`, `redis-happywan.service`, Media Downloader,
+  and Nginx active; Worker enabled at boot, zero restarts, exit code 0; Redis
+  PING returned PONG; no Worker errors or Tracebacks were reported.
+- Redis memory snapshot: 418.59 KB of its configured 128 MB limit, with
+  `noeviction`, AOF enabled, and localhost binding.
+- The latest recorded full host-capacity figures are from before installation:
+  1 CPU, about 1.5 GB available RAM, 19 GB free disk, load average
+  0.02/0.01/0.00, 395 MB RAM used, and no swap use. Media Downloader used
+  about 54 MB and had 2 tasks at that time. These are a baseline, not a
+  post-install capacity measurement.
+- A post-install health check was completed, but it did not record updated
+  host-wide free RAM/disk/load or per-service memory consumption. Capture
+  only those current resource figures before adding any further process.
 - Staging Supabase read-only authentication returned HTTP 200; KIE credit
   endpoint read-only authentication returned HTTP 200 / API code 200.
 - `HAPPYWAN_GENERATION_ENABLED=False`,
@@ -152,11 +166,15 @@ itself prove a real Workspace/Telegram request. A full live channel test also
 needs a staging Workspace route and a separate staging Telegram bot/webhook.
 No such end-to-end staging ingress/bot is currently documented or active.
 
-A fresh read-only resource check on the small shared Timeweb host and explicit
-approval for any additional API, tunnel, DNS, or Telegram staging setup are
-required before implementing that deployment. Do not expose Redis publicly,
-change the existing Media Downloader/Nginx routing, repoint any Production
-service, or assume these additional components are authorized.
+The pre-install capacity check and post-install service-health check are
+already documented above; do not repeat the installer, Redis setup, billing
+migration, or the full preflight. Before adding an API process, obtain one
+targeted read-only post-install snapshot of current host free RAM/disk/load
+and per-service resource usage. Any API, tunnel, DNS, or Telegram staging
+setup must remain within the existing host and receive explicit approval
+before it is implemented. Do not expose Redis publicly, change the existing
+Media Downloader/Nginx routing, repoint any Production service, or assume
+additional components are authorized.
 
 Therefore the current evidence proves code-level Workspace/Telegram
 integration, mocked end-to-end paths, atomic staging billing readiness, and
