@@ -48,9 +48,9 @@ def validate_staging_environment(env=None) -> None:
 
     if not happywan_worker_startup_allowed(values):
         raise RuntimeError(
-            "HappyWan staging worker is disabled: REDIS_URL must be loopback or its "
-            "hostname must exactly match HAPPYWAN_STAGING_REDIS_HOST; known Production "
-            "Redis is denied."
+            "HappyWan staging worker is disabled: loopback REDIS_URL is allowed, or a "
+            "remote Redis hostname must exactly match HAPPYWAN_STAGING_REDIS_HOST; known "
+            "Production Redis is denied."
         )
 
 
