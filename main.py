@@ -12933,15 +12933,17 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 "prompt_limit": 20000,
             }
             st["ts"] = _now()
+            happywan_available = HAPPYWAN_GENERATION_ENABLED and happywan_queue_redis_url_allowed() and not happywan_queue_conflicts(HAPPYWAN_QUEUE_NAME)
+            happywan_status = ("Пришли необходимые материалы и нажми «✅ Запустить»." if happywan_available else "Генерация временно недоступна; токены не списываются.")
             if flow == "text":
                 _set_mode(chat_id, user_id, "seedance_t2v")
                 st["seedance_t2v"] = {"step": "need_prompt"}
-                await tg_send_message(chat_id, f"✅ HappyWan Text → Video сохранён: {resolution}, {duration} сек.\nТариф Standard утверждён: {happywan_tariff_summary()}.\nГенерации заблокированы до завершения безопасной проверки. Для Edit/Extend и видео-референсов учитывается длительность входного видео. Можешь подготовить промпт, но запуск пока недоступен.", reply_markup=_seedance_prompt_collect_kb("seedance_t2v"))
+                await tg_send_message(chat_id, f"✅ HappyWan Text → Video сохранён: {resolution}, {duration} сек.\nТариф Standard утверждён: {happywan_tariff_summary()}.\n{happywan_status} Для Edit/Extend и видео-референсов учитывается длительность входного видео.", reply_markup=_seedance_prompt_collect_kb("seedance_t2v"))
                 return {"ok": True}
             if flow == "image":
                 _set_mode(chat_id, user_id, "seedance_i2v")
                 st["seedance_i2v"] = {"step": "need_images", "image_file_ids": [], "prompt": None}
-                await tg_send_message(chat_id, f"✅ HappyWan Image → Video сохранён: {resolution}, {duration} сек.\nТариф Standard утверждён: {happywan_tariff_summary()}. Генерация пока заблокирована до завершения безопасной проверки; можешь подготовить 1–2 кадра и промпт. Для Edit/Extend и видео-референсов учитывается длительность входного видео.", reply_markup=_seedance_refs_collect_kb())
+                await tg_send_message(chat_id, f"✅ HappyWan Image → Video сохранён: {resolution}, {duration} сек.\nТариф Standard утверждён: {happywan_tariff_summary()}. {happywan_status} Подготовь 1–2 кадра и промпт. Для Edit/Extend и видео-референсов учитывается длительность входного видео.", reply_markup=_seedance_refs_collect_kb())
                 return {"ok": True}
             _set_mode(chat_id, user_id, "seedance_omni")
             st["seedance_omni"] = {"step": "collect_refs", "image_file_ids": [], "video_file_ids": [], "video_durations_sec": [], "audio_file_ids": [], "audio_durations_sec": [], "prompt": None}
@@ -12951,7 +12953,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 note = "Подготовь одно исходное видео MP4/MOV (до 45 сек). Промпт можно добавить."
             else:
                 note = "Подготовь одно исходное видео MP4/MOV (до 45 сек) и промпт для продления."
-            await tg_send_message(chat_id, f"✅ HappyWan {flow.title()} сохранён: {resolution}, {'автоматическая длительность' if duration == -1 else str(duration) + ' сек'}.\n\n{note}\nТариф Standard утверждён: {happywan_tariff_summary()}. Генерации заблокированы до завершения безопасной проверки. Для Edit/Extend и видео-референсов учитывается длительность входного видео.", reply_markup=_seedance_refs_collect_kb())
+            await tg_send_message(chat_id, f"✅ HappyWan {flow.title()} сохранён: {resolution}, {'автоматическая длительность' if duration == -1 else str(duration) + ' сек'}.\n\n{note}\nТариф Standard утверждён: {happywan_tariff_summary()}. {happywan_status} Для Edit/Extend и видео-референсов учитывается длительность входного видео.", reply_markup=_seedance_refs_collect_kb())
             return {"ok": True}
 
         # ----- WebApp data (Wan 3.0 settings) -----
