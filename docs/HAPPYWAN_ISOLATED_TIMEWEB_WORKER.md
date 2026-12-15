@@ -30,9 +30,10 @@ Media Downloader service, its Nginx/Uvicorn configuration, or its environment.
   The expected hostname must be supplied separately in
   `HAPPYWAN_STAGING_SUPABASE_HOST`; the entrypoint compares it exactly with
   the hostname parsed from `SUPABASE_URL`.
-- KIE credentials are required for polling an already accepted task, but the
-  current code-level `HAPPYWAN_GENERATION_ENABLED = False` prevents creating
-  new provider tasks. No paid generation is enabled by this runbook.
+- KIE credentials are required for polling an already accepted task.
+  The entrypoint explicitly refuses to start if the code-level
+  `HAPPYWAN_GENERATION_ENABLED` flag is ever turned on; new provider tasks
+  therefore remain blocked. No paid generation is enabled by this runbook.
 - Do not use the shared `worker_workspace_media.py` entrypoint for this
   isolated process: it starts other model consumers. Use only
   `happywan_staging_worker.py`.
