@@ -1,0 +1,47 @@
+name: HappyWan offline contract verification
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [feature/happywan-main-port]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      REDIS_URL: redis://127.0.0.1:6379/15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install repository dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Verify HappyWan unit, billing, Redis and recovery contracts
+        run: python -m unittest discover -s tests -p 'test_happywan*.py' -v
+      - name: Verify Workspace API, Redis Worker and Telegram paths with fake KIE
+        run: python -m unittest discover -s tests -p 'test_workspace_happywan_pipeline.py' -v
+      - name: Verify website and Telegram model parity
+        run: python -m unittest discover -s tests -p 'test_model_surface_parity.py' -v
+      - name: Compile HappyWan integration
+        run: >-
+          python -m py_compile happywan_kie.py happywan_transport.py happywan_billing.py
+          happywan_config.py happywan_queue_guard.py happywan_worker.py
+          happywan_staging_worker.py wan3_queue_guard.py wan3_reliable.py
+          queue_redis.py worker_workspace_media.py main.py
+          app/services/workspace_worker_jobs.py app/routers/web_workspace_api.py
+      - name: Check frontend syntax
+        run: node --check web_workspace_frontend/app.js
