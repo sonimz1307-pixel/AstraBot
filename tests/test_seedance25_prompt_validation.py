@@ -182,6 +182,43 @@ class Seedance25PromptLimitTests(unittest.IsolatedAsyncioTestCase):
         debit.assert_not_called()
 
 
+    async def test_workspace_api_blocks_unapproved_workspace_tariff_before_billing_or_enqueue(self):
+        request = FakeRequest({
+            "provider": "seedance25",
+            "model": "seedance25-720p",
+            "mode": "text_to_video",
+            "prompt": "A calm cinematic landscape.",
+            "duration": "5",
+            "resolution": "720p",
+            "aspect_ratio": "16:9",
+            "max_tokens": "24",
+            "client_request_id": "seedance25-tariff-not-approved-001",
+        })
+
+        with patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_TARIFF_APPROVED", False), \
+             patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", True), \
+             patch.object(web_workspace_api, "get_workspace_generation_row", return_value=None), \
+             patch.object(web_workspace_api, "ensure_user_row") as ensure_user, \
+             patch.object(web_workspace_api, "get_balance") as get_balance, \
+             patch.object(web_workspace_api, "_workspace_video_charge_spec") as quote, \
+             patch.object(web_workspace_api, "charge_seedance25_once") as atomic_charge, \
+             patch.object(web_workspace_api, "add_tokens") as debit, \
+             patch.object(web_workspace_api, "enqueue_reliable_job") as enqueue:
+            with self.assertRaises(HTTPException) as raised:
+                await web_workspace_api.workspace_video_run(
+                    request, {"telegram_user_id": 123}
+                )
+
+        self.assertEqual(raised.exception.status_code, 503)
+        self.assertIn("ещё не согласован", str(raised.exception.detail))
+        ensure_user.assert_not_called()
+        get_balance.assert_not_called()
+        quote.assert_not_called()
+        atomic_charge.assert_not_called()
+        debit.assert_not_called()
+        enqueue.assert_not_awaited()
+
+
     async def test_workspace_api_blocks_valid_seedance25_request_before_billing_or_enqueue(self):
         request = FakeRequest({
             "provider": "seedance25",
@@ -194,7 +231,8 @@ class Seedance25PromptLimitTests(unittest.IsolatedAsyncioTestCase):
             "max_tokens": "24",
         })
 
-        with patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", False), \
+        with patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_TARIFF_APPROVED", True), \
+             patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", False), \
              patch.object(web_workspace_api, "ensure_user_row") as ensure_user, \
              patch.object(web_workspace_api, "get_balance") as get_balance, \
              patch.object(web_workspace_api, "_workspace_video_charge_spec") as quote, \
@@ -228,7 +266,8 @@ class Seedance25PromptLimitTests(unittest.IsolatedAsyncioTestCase):
             "max_tokens": "24",
         })
 
-        with patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", True), \
+        with patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_TARIFF_APPROVED", True), \
+             patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", True), \
              patch.object(web_workspace_api, "ensure_user_row") as ensure_user, \
              patch.object(web_workspace_api, "get_balance") as get_balance, \
              patch.object(web_workspace_api, "_workspace_video_charge_spec") as quote, \
@@ -261,7 +300,8 @@ class Seedance25PromptLimitTests(unittest.IsolatedAsyncioTestCase):
             "client_request_id": "seedance25-already-charged-001",
         })
 
-        with patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", True), \
+        with patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_TARIFF_APPROVED", True), \
+             patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", True), \
              patch.object(web_workspace_api, "get_workspace_generation_row", return_value=None) as get_generation, \
              patch.object(web_workspace_api, "ensure_user_row"), \
              patch.object(web_workspace_api, "get_balance", return_value=1000), \
@@ -308,7 +348,8 @@ class Seedance25PromptLimitTests(unittest.IsolatedAsyncioTestCase):
             "client_request_id": "seedance25-unconfirmed-charge-001",
         })
 
-        with patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", True), \
+        with patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_TARIFF_APPROVED", True), \
+             patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", True), \
              patch.object(web_workspace_api, "get_workspace_generation_row", return_value=None), \
              patch.object(web_workspace_api, "ensure_user_row"), \
              patch.object(web_workspace_api, "get_balance", return_value=1000), \
