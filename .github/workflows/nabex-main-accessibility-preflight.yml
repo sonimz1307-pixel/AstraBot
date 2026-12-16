@@ -1,4 +1,4 @@
-name: NABEX main accessibility preflight
+name: NABEX frontend accessibility and mobile preflight
 
 on:
   push:
