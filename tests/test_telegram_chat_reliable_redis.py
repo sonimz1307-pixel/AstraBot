@@ -6,10 +6,12 @@ import pathlib
 import unittest
 from uuid import uuid4
 
-os.environ.setdefault(
-    "REDIS_URL",
-    os.getenv("NABEX_TEST_REDIS_URL", "redis://127.0.0.1:6379/15"),
-)
+TEST_REDIS_URL = os.getenv("NABEX_TEST_REDIS_URL", "").strip()
+if TEST_REDIS_URL:
+    # Never inherit a developer/production REDIS_URL in this integration test.
+    os.environ["REDIS_URL"] = TEST_REDIS_URL
+else:
+    os.environ.pop("REDIS_URL", None)
 
 import queue_redis
 
@@ -24,6 +26,7 @@ def _function(tree, name):
     )
 
 
+@unittest.skipUnless(TEST_REDIS_URL, "isolated NABEX_TEST_REDIS_URL is required")
 class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         suffix = uuid4().hex
