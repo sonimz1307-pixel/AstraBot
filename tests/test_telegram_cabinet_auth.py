@@ -14,7 +14,10 @@ import time
 import types
 import unittest
 import urllib.parse
+from uuid import uuid4
 from typing import Any, Dict, Optional, Tuple
+
+import tg_update_queue
 from unittest.mock import AsyncMock, Mock, call, patch
 
 from test_yookassa_dual_shop import ROOT, ENV, accounts, extract_functions, with_tg_payments
@@ -321,7 +324,132 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
         exec(compile(ast.Module(body=[node], type_ignores=[]), 'main.py', 'exec'), scope)
         self.assertEqual(scope['_tg_account_ref_links_for'](42), ('', '', ''))
 
+@unittest.skipUnless(os.getenv('NABEX_TEST_REDIS_URL'), 'requires the isolated GitHub Actions Redis service')
+class TelegramUpdateQueueIdempotencyTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from redis.asyncio import Redis
 
+        self.redis = Redis.from_url(os.environ['NABEX_TEST_REDIS_URL'], decode_responses=True)
+        self.queue_name = f'tg_update_test_{uuid4().hex}'
+        self.keys = tg_update_queue._keys(self.queue_name)
+        self.job_ids = []
+        self.redis_patch = patch.object(
+            tg_update_queue,
+            'get_redis',
+            new=AsyncMock(return_value=self.redis),
+        )
+        self.redis_patch.start()
+        await self.redis.ping()
+
+    async def asyncTearDown(self):
+        if getattr(self, 'redis', None) is not None:
+            cleanup_keys = list(self.keys.values())
+            cleanup_keys.extend(
+                f"{self.keys['completed']}:{job_id}" for job_id in self.job_ids
+            )
+            await self.redis.delete(*cleanup_keys)
+        if getattr(self, 'redis_patch', None) is not None:
+            self.redis_patch.stop()
+        if getattr(self, 'redis', None) is not None:
+            await self.redis.aclose()
+
+    def make_job(self, update_id, text):
+        job_id = f'tg_update:{update_id}'
+        self.job_ids.append(job_id)
+        return {
+            'job_id': job_id,
+            'update_id': update_id,
+            'update': {'message': {'text': text}},
+        }
+
+    async def test_successful_ack_suppresses_same_update_id_after_job_is_deleted(self):
+        job = self.make_job(10001, 'original')
+        await tg_update_queue.enqueue_tg_update_job(job, queue_name=self.queue_name)
+
+        leased = await tg_update_queue.dequeue_tg_update_job(
+            timeout_sec=0.2, queue_name=self.queue_name
+        )
+        self.assertIsNotNone(leased)
+        await tg_update_queue.ack_tg_update_job(
+            leased['_queue_job_id'], queue_name=self.queue_name
+        )
+
+        # Simulate Telegram retrying the same update after the original ACK.
+        await tg_update_queue.enqueue_tg_update_job(job, queue_name=self.queue_name)
+        stats = await tg_update_queue.get_tg_update_queue_stats(queue_name=self.queue_name)
+
+        self.assertEqual(stats['ready'], 0)
+        self.assertEqual(stats['processing'], 0)
+        self.assertEqual(stats['stored_jobs'], 0)
+        completed_key = f"{self.keys['completed']}:{job['job_id']}"
+        self.assertGreater(await self.redis.ttl(completed_key), 0)
+
+    async def test_active_duplicate_does_not_add_or_overwrite_the_accepted_payload(self):
+        original = self.make_job(10002, 'original payload')
+        duplicate = {
+            **original,
+            'update': {'message': {'text': 'replayed payload'}},
+        }
+        await tg_update_queue.enqueue_tg_update_job(original, queue_name=self.queue_name)
+        await tg_update_queue.enqueue_tg_update_job(duplicate, queue_name=self.queue_name)
+
+        first = await tg_update_queue.dequeue_tg_update_job(
+            timeout_sec=0.2, queue_name=self.queue_name
+        )
+        self.assertEqual(first['update']['message']['text'], 'original payload')
+
+        outcome = await tg_update_queue.fail_tg_update_job(
+            first, error='temporary failure', max_attempts=3, queue_name=self.queue_name
+        )
+        self.assertEqual(outcome, 'retry')
+        await tg_update_queue.enqueue_tg_update_job(duplicate, queue_name=self.queue_name)
+
+        stats = await tg_update_queue.get_tg_update_queue_stats(queue_name=self.queue_name)
+        self.assertEqual(stats['ready'], 1)
+        second = await tg_update_queue.dequeue_tg_update_job(
+            timeout_sec=0.2, queue_name=self.queue_name
+        )
+        self.assertEqual(second['update']['message']['text'], 'original payload')
+        self.assertEqual(second['_attempt'], 2)
+
+    async def test_terminal_dead_letter_suppresses_later_webhook_replay(self):
+        job = self.make_job(10003, 'will fail')
+        await tg_update_queue.enqueue_tg_update_job(job, queue_name=self.queue_name)
+        leased = await tg_update_queue.dequeue_tg_update_job(
+            timeout_sec=0.2, queue_name=self.queue_name
+        )
+        outcome = await tg_update_queue.fail_tg_update_job(
+            leased, error='terminal failure', max_attempts=1, queue_name=self.queue_name
+        )
+        self.assertEqual(outcome, 'dead')
+
+        await tg_update_queue.enqueue_tg_update_job(job, queue_name=self.queue_name)
+        stats = await tg_update_queue.get_tg_update_queue_stats(queue_name=self.queue_name)
+        self.assertEqual(stats['ready'], 0)
+        self.assertEqual(stats['dead'], 1)
+        self.assertEqual(stats['stored_jobs'], 0)
+
+    async def test_stale_terminal_job_is_also_marked_completed(self):
+        job = self.make_job(10004, 'stale job')
+        await tg_update_queue.enqueue_tg_update_job(job, queue_name=self.queue_name)
+        leased = await tg_update_queue.dequeue_tg_update_job(
+            timeout_sec=0.2, queue_name=self.queue_name
+        )
+        await self.redis.zadd(
+            self.keys['processing'],
+            {leased['_queue_job_id']: time.time() - 120},
+        )
+
+        result = await tg_update_queue.requeue_stale_tg_updates(
+            stale_after_sec=60, max_attempts=1, queue_name=self.queue_name
+        )
+        self.assertEqual(result, {'requeued': 0, 'dead': 1})
+
+        await tg_update_queue.enqueue_tg_update_job(job, queue_name=self.queue_name)
+        stats = await tg_update_queue.get_tg_update_queue_stats(queue_name=self.queue_name)
+        self.assertEqual(stats['ready'], 0)
+        self.assertEqual(stats['dead'], 1)
+        self.assertEqual(stats['stored_jobs'], 0)
 
 
 if __name__ == '__main__':
