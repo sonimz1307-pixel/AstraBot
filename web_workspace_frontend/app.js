@@ -8105,6 +8105,9 @@ function applyProfilePreferences() {
   document.querySelectorAll('[data-label-ru][data-label-en]').forEach((element) => {
     element.textContent = language === 'en' ? element.dataset.labelEn : element.dataset.labelRu;
   });
+  document.querySelectorAll('[data-accessible-label-ru][data-accessible-label-en]').forEach((element) => {
+    element.setAttribute('aria-label', language === 'en' ? element.dataset.accessibleLabelEn : element.dataset.accessibleLabelRu);
+  });
   const showcaseBrand = document.querySelector('.site-topbar__brand');
   if (showcaseBrand) showcaseBrand.setAttribute('aria-label', language === 'en' ? 'NABEX — Home' : 'NABEX — главная');
   const showcaseNav = document.querySelector('.site-primary-nav');
@@ -14152,6 +14155,7 @@ function initShowcaseMedia() {
     const ariaLabel = (button.getAttribute('aria-label') || '').trim();
     if (labelledByHasText(button)) return;
     if (button.hasAttribute('aria-labelledby')) button.removeAttribute('aria-labelledby');
+    if (!ariaLabel && button.hasAttribute('aria-label')) button.removeAttribute('aria-label');
     if (ariaLabel || (button.getAttribute('title') || '').trim() || meaningfulText(button)) return;
 
     const action = button.getAttribute('data-action') || '';
@@ -14199,9 +14203,12 @@ function initShowcaseMedia() {
   }
 
   function labelFrame(frame) {
-    if ((frame.getAttribute('title') || '').trim()) return;
+    const currentTitle = (frame.getAttribute('title') || '').trim();
     const src = frame.getAttribute('src') || '';
-    let label = localized('Встроенный компонент NABEX', 'Embedded NABEX component');
+    const genericRu = 'Встроенный компонент NABEX';
+    const genericEn = 'Embedded NABEX component';
+    let label = '';
+
     if (/telegram/i.test(src)) {
       label = localized('Виджет авторизации Telegram', 'Telegram sign-in widget');
     } else if (/youtube|youtu\.be/i.test(src)) {
@@ -14209,7 +14216,15 @@ function initShowcaseMedia() {
     } else if (/recaptcha|captcha/i.test(src)) {
       label = localized('Проверка безопасности', 'Security verification');
     }
-    frame.setAttribute('title', label);
+
+    if (label) {
+      if (!currentTitle || currentTitle === genericRu || currentTitle === genericEn) {
+        frame.setAttribute('title', label);
+      }
+      return;
+    }
+
+    if (!currentTitle) frame.setAttribute('title', localized(genericRu, genericEn));
   }
 
   function labelDialog(dialog) {
