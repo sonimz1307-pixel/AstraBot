@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
+const htmlSource = await readFile(new URL('../web_workspace_frontend/index.html', import.meta.url), 'utf8');
+const staticFeaturedButtons = Array.from(htmlSource.matchAll(/<button\\b(?=[^>]*class="[^"]*\\bfeatured-card\\b)[^>]*>/g), (match) => match[0]);
+assert.equal(staticFeaturedButtons.length, 3, 'Expected exactly three static featured model cards');
+assert.deepEqual(staticFeaturedButtons.map((tag) => tag.match(/aria-label="([^"]+)"/)?.[1]), [
+  'Открыть Video Studio — Seedance 2.0',
+  'Открыть Image Studio — Nano Banana',
+  'Открыть Video Studio — Kling 3.0',
+], 'Featured cards must be labelled in the source HTML before JavaScript runs');
+
 const browser = await chromium.launch({ headless: true });
 
 try {
@@ -25,9 +35,20 @@ try {
   );
   assert.deepEqual(featuredLabels.slice(0, 3), [
     'Открыть Video Studio — Seedance 2.0',
-    'Открыть Image Studio — Nano Banana 2.6',
+    'Открыть Image Studio — Nano Banana',
     'Открыть Video Studio — Kling 3.0',
   ]);
+
+  await page.locator('.language-option[data-language="en"]').click();
+  const englishFeaturedLabels = await page.locator('.featured-card').evaluateAll((buttons) =>
+    buttons.map((button) => button.getAttribute('aria-label'))
+  );
+  assert.deepEqual(englishFeaturedLabels.slice(0, 3), [
+    'Open Video Studio — Seedance 2.0',
+    'Open Image Studio — Nano Banana',
+    'Open Video Studio — Kling 3.0',
+  ]);
+  await page.locator('.language-option[data-language="ru"]').click();
 
   const unnamedVisibleButtons = await page.evaluate(() => {
     function hasAccessibleName(button) {
@@ -72,6 +93,16 @@ try {
     frame.id = 'nabex-a11y-test-frame';
     document.body.appendChild(frame);
 
+    const telegramFrame = document.createElement('iframe');
+    telegramFrame.id = 'nabex-a11y-test-telegram-frame';
+    telegramFrame.src = 'https://oauth.telegram.org/embed/test';
+    document.body.appendChild(telegramFrame);
+
+    const delayedFrame = document.createElement('iframe');
+    delayedFrame.id = 'nabex-a11y-test-delayed-frame';
+    document.body.appendChild(delayedFrame);
+    delayedFrame.src = 'https://oauth.telegram.org/embed/delayed';
+
     const dialog = document.createElement('div');
     dialog.id = 'nabex-a11y-test-dialog';
     dialog.setAttribute('role', 'dialog');
@@ -95,10 +126,14 @@ try {
 
   await page.waitForFunction(() => {
     const frame = document.getElementById('nabex-a11y-test-frame');
+    const telegramFrame = document.getElementById('nabex-a11y-test-telegram-frame');
+    const delayedFrame = document.getElementById('nabex-a11y-test-delayed-frame');
     const dialog = document.getElementById('nabex-a11y-test-dialog');
     const alertDialog = document.getElementById('nabex-a11y-test-alertdialog');
     const button = document.getElementById('nabex-a11y-test-button');
     return !!(frame?.getAttribute('title') || '').trim()
+      && !!(telegramFrame?.getAttribute('title') || '').trim()
+      && !!(delayedFrame?.getAttribute('title') || '').trim()
       && !!(dialog?.getAttribute('aria-labelledby') || '').trim()
       && !!(alertDialog?.getAttribute('aria-label') || '').trim()
       && !!(button?.getAttribute('aria-label') || '').trim();
@@ -106,6 +141,8 @@ try {
 
   const dynamicLabels = await page.evaluate(() => ({
     frameTitle: document.getElementById('nabex-a11y-test-frame')?.getAttribute('title'),
+    telegramFrameTitle: document.getElementById('nabex-a11y-test-telegram-frame')?.getAttribute('title'),
+    delayedFrameTitle: document.getElementById('nabex-a11y-test-delayed-frame')?.getAttribute('title'),
     dialogLabelledBy: document.getElementById('nabex-a11y-test-dialog')?.getAttribute('aria-labelledby'),
     dialogHeadingId: document.querySelector('#nabex-a11y-test-dialog h2')?.id,
     alertDialogLabel: document.getElementById('nabex-a11y-test-alertdialog')?.getAttribute('aria-label'),
@@ -113,11 +150,25 @@ try {
   }));
 
   assert.equal(dynamicLabels.frameTitle, 'Встроенный компонент NABEX');
+  assert.equal(dynamicLabels.telegramFrameTitle, 'Виджет авторизации Telegram');
+  assert.equal(dynamicLabels.delayedFrameTitle, 'Виджет авторизации Telegram');
   assert.equal(dynamicLabels.dialogLabelledBy, dynamicLabels.dialogHeadingId);
   assert.equal(dynamicLabels.alertDialogLabel, 'Диалог NABEX');
   assert.equal(dynamicLabels.buttonLabel, 'Открыть Video Studio');
 
-  console.log('Desktop accessibility smoke passed: buttons, iframe/frame titles and dialog names.');
+  await page.evaluate(() => {
+    if (typeof window.openAuthModal !== 'function') throw new Error('Auth modal entry point is unavailable');
+    window.openAuthModal('login');
+  });
+  await page.waitForFunction(() => {
+    const dialog = document.querySelector('#authModalRoot [role="dialog"]');
+    const labelledBy = dialog?.getAttribute('aria-labelledby') || '';
+    return !!labelledBy && !!document.getElementById(labelledBy)?.textContent.trim();
+  }, { timeout: 10000 });
+  const authDialogName = await page.locator('#authModalRoot [role="dialog"]').getAttribute('aria-labelledby');
+  assert.equal(authDialogName, 'authModalTitle');
+
+  console.log('Desktop accessibility smoke passed: static buttons, RU/EN names, Telegram iframe titles and dialog names.');
   await page.close();
 } finally {
   await browser.close();
