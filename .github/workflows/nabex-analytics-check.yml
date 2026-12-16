@@ -130,6 +130,8 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_telegram_chat_redis_lock.py' -v
       - run: python -m unittest discover -s tests -p 'test_telegram_chat_memory_idempotency.py' -v
       - run: python -m unittest discover -s tests -p 'test_telegram_chat_reliable_worker.py' -v
+      - name: Verify Telegram AI chat Streams, legacy promotion and restart recovery in Redis
+        run: python -m unittest discover -s tests -p 'test_telegram_chat_reliable_redis.py' -v
       - run: node --test tests/test_telegram_suno_webapp.mjs
       - run: python -m unittest discover -s tests -p 'test_staging_worker_launcher.py' -v
       - run: python -m unittest discover -s tests -p 'test_kling3_turbo_reliable_worker.py' -v
