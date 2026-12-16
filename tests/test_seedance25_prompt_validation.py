@@ -10,6 +10,7 @@ from typing import Any, Dict, Tuple
 from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
+from app.routers import web_workspace_api as workspace_api
 from starlette.datastructures import FormData
 
 import seedance_25_kie as kie
@@ -491,6 +492,35 @@ class Seedance25EarlyUploadValidationTests(unittest.IsolatedAsyncioTestCase):
                 )
 
 
+class Seedance25WorkspaceEarlyGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_workspace_launch_is_rejected_before_upload_billing_or_enqueue(self):
+        self.assertFalse(workspace_api.SEEDANCE25_WORKSPACE_GENERATION_ENABLED)
+        request = FakeRequest({
+            "provider": "seedance25",
+            "model": "seedance25-720p",
+            "mode": "text_to_video",
+            "prompt": "must remain blocked",
+        })
+        with (
+            patch.object(workspace_api, "add_tokens") as debit,
+            patch.object(workspace_api, "_workspace_video_charge_spec") as price,
+            patch.object(workspace_api, "enqueue_job") as enqueue,
+            patch.object(workspace_api, "create_workspace_upload_record") as upload_record,
+            patch.object(workspace_api, "_upload_workspace_input_image") as upload_image,
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                await workspace_api.workspace_video_run(
+                    request, {"telegram_user_id": 123}
+                )
+        self.assertEqual(raised.exception.status_code, 503)
+        self.assertIn("Tokens were not charged", raised.exception.detail)
+        debit.assert_not_called()
+        price.assert_not_called()
+        enqueue.assert_not_called()
+        upload_record.assert_not_called()
+        upload_image.assert_not_called()
+
+
 class Seedance25MediaReferenceTests(unittest.TestCase):
     def test_mp4_reference_is_probed_and_strict_metadata_validated(self):
         self.assertIsNotNone(shutil.which("ffmpeg"), "ffmpeg must be installed for media-reference tests")
@@ -557,26 +587,29 @@ class Seedance25MediaReferenceTests(unittest.TestCase):
         self.assertLessEqual(duration, 30.0)
 
 
-class Seedance25WorkspaceLaunchGateTests(unittest.IsolatedAsyncioTestCase):
-    async def test_workspace_launch_is_rejected_before_upload_billing_or_enqueue(self):
-        self.assertFalse(web_workspace_api.SEEDANCE25_WORKSPACE_GENERATION_ENABLED)
 
-        request = FakeRequest({
+class _Seedance25GateRequest:
+    async def form(self):
+        return {
             "provider": "seedance25",
             "model": "seedance25-720p",
             "mode": "text_to_video",
             "prompt": "must remain blocked",
-        })
+        }
+
+
+class Seedance25WorkspaceLaunchGateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_workspace_launch_is_rejected_before_billing_or_enqueue(self):
+        self.assertFalse(workspace_api.SEEDANCE25_WORKSPACE_GENERATION_ENABLED)
+
         with (
-            patch.object(web_workspace_api, "add_tokens") as debit,
-            patch.object(web_workspace_api, "_workspace_video_charge_spec") as price,
-            patch.object(web_workspace_api, "enqueue_job") as enqueue,
-            patch.object(web_workspace_api, "create_workspace_upload_record") as upload_record,
-            patch.object(web_workspace_api, "_upload_workspace_input_image") as upload_image,
+            patch.object(workspace_api, "add_tokens") as debit,
+            patch.object(workspace_api, "_workspace_video_charge_spec") as price,
+            patch.object(workspace_api, "enqueue_job") as enqueue,
         ):
             with self.assertRaises(HTTPException) as raised:
-                await web_workspace_api.workspace_video_run(
-                    request, {"telegram_user_id": 123}
+                await workspace_api.workspace_video_run(
+                    _Seedance25GateRequest(), {"telegram_user_id": 123}
                 )
 
         self.assertEqual(raised.exception.status_code, 503)
@@ -584,8 +617,6 @@ class Seedance25WorkspaceLaunchGateTests(unittest.IsolatedAsyncioTestCase):
         debit.assert_not_called()
         price.assert_not_called()
         enqueue.assert_not_called()
-        upload_record.assert_not_called()
-        upload_image.assert_not_called()
 
 
 if __name__ == "__main__":
