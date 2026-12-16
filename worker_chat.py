@@ -84,7 +84,7 @@ PARTNER_EVENTS_RETRY_MAX_SEC = max(
 )
 TG_CHAT_RELIABLE_STALE_SEC = max(60, int(os.getenv("TG_CHAT_RELIABLE_STALE_SEC", "300") or "300"))
 TG_CHAT_RELIABLE_TOUCH_SEC = max(5.0, float(os.getenv("TG_CHAT_RELIABLE_TOUCH_SEC", "30") or "30"))
-TG_CHAT_JOB_STATE_TTL_SEC = max(3600, int(os.getenv("TG_CHAT_JOB_STATE_TTL_SEC", str(30 * 24 * 3600)) or str(30 * 24 * 3600)))
+TG_CHAT_JOB_STATE_TTL_SEC = max(3600, int(os.getenv("TG_CHAT_JOB_STATE_TTL_SEC", str(7 * 24 * 3600)) or str(7 * 24 * 3600)))
 TG_CHAT_JOB_STATE_PREFIX = (os.getenv("TG_CHAT_JOB_STATE_PREFIX", "astrabot:tgchat:job") or "astrabot:tgchat:job").strip().rstrip(":")
 TG_BROADCAST_QUEUE_NAME = (os.getenv("TG_BROADCAST_QUEUE_NAME", "tg_broadcast") or "tg_broadcast").strip() or "tg_broadcast"
 ADMIN_IDS = set(
@@ -801,10 +801,13 @@ async def _settle_tg_chat_failure(
     stage: str,
     error: str,
 ) -> bool:
+    error_text = str(error or "неизвестная ошибка")[:700]
+    if not error_text.startswith(("❌", "⚠️")):
+        error_text = f"❌ Чат временно не ответил: {error_text}"
     state = {
         "phase": "failed",
         "stage": str(stage or "tg_worker_exception"),
-        "error": f"❌ Чат временно не ответил: {str(error or 'неизвестная ошибка')[:700]}",
+        "error": error_text,
         "refund_pending": True,
         "notified": False,
         "delivery_started": False,
@@ -963,6 +966,9 @@ async def process_tg_ai_chat_job(job: Dict[str, Any]) -> bool:
 
             state["phase"] = "completed"
             state["notified"] = True
+            # The result is no longer needed once delivery is confirmed; keep only the replay fence.
+            state.pop("answer", None)
+            state.pop("memory_user", None)
             await _write_tg_chat_job_state(lease, job_id, state)
             try:
                 await log_free_usage_event_async(
@@ -1560,7 +1566,7 @@ async def _tg_chat_reliable_lease_heartbeat(
 
 async def _tg_chat_reliable_worker_slot(queue_name: str, slot: int) -> None:
     """Consume Telegram AI chat jobs with Redis Streams ACK and stale-job recovery."""
-    consumer = f"chat_worker:tg_chat:{os.getpid()}:{slot}"
+    consumer = f"chat_worker:tg_chat:{os.getpid()}:{slot}:{uuid.uuid4().hex[:10]}"
     print(f"[chat_worker] Telegram AI chat reliable slot={slot} queue={queue_name}", flush=True)
     while True:
         stop = asyncio.Event()
