@@ -4847,9 +4847,9 @@ function renderAuthModal() {
   const resetPending = state.authUi.resetPendingEmail || '';
   root.innerHTML = `
     <div class="auth-modal-backdrop" id="authModalBackdrop">
-      <div class="auth-modal-card" role="dialog" aria-modal="true" aria-label="Вход в AstraBot Workspace">
+      <div class="auth-modal-card" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
         <button class="auth-modal-close" type="button" data-action="close-auth-modal" aria-label="Закрыть">×</button>
-        <div class="auth-modal-title">${tab === 'register' ? 'Создать аккаунт' : tab === 'reset' ? 'Сбросить пароль' : 'С возвращением'}</div>
+        <div class="auth-modal-title" id="authModalTitle">${tab === 'register' ? 'Создать аккаунт' : tab === 'reset' ? 'Сбросить пароль' : 'С возвращением'}</div>
         <div class="auth-modal-subtitle">${tab === 'register' ? 'Зарегистрируйся, чтобы создавать контент' : tab === 'reset' ? 'Получите код на почту и задайте новый пароль' : 'Войдите, чтобы создавать'}</div>
 
         ${tab !== 'reset' ? `
@@ -7166,10 +7166,10 @@ function renderPromptItemModal() {
     : (openItemPreview ? `<div style="margin-bottom:14px; border-radius:22px; overflow:hidden; border:1px solid rgba(255,255,255,0.08); background:rgba(6,10,20,0.92); padding:10px;"><img src="${escapeHtml(openItemPreview)}" alt="${escapeHtml(openItem.title || 'Карточка')}" style="width:100%; max-height:360px; object-fit:contain; object-position:center top; display:block; border-radius:16px;"></div>` : '');
   root.innerHTML = `
     <div class="auth-modal-backdrop" id="promptLibraryModalBackdrop" style="z-index:1200; padding:56px 20px 20px;">
-      <div class="prompt-library-modal-card" role="dialog" aria-modal="true" aria-label="Карточка промпта" style="position:relative; width:min(100%, 620px); max-height:calc(100dvh - 76px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; border-radius:28px; padding:18px; border:1px solid rgba(255,255,255,0.1); background:linear-gradient(180deg, rgba(7,11,28,0.985), rgba(8,12,24,0.985)); box-shadow:0 32px 80px rgba(0,0,0,0.45);">
+      <div class="prompt-library-modal-card" role="dialog" aria-modal="true" aria-labelledby="promptLibraryModalTitle" style="position:relative; width:min(100%, 620px); max-height:calc(100dvh - 76px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; border-radius:28px; padding:18px; border:1px solid rgba(255,255,255,0.1); background:linear-gradient(180deg, rgba(7,11,28,0.985), rgba(8,12,24,0.985)); box-shadow:0 32px 80px rgba(0,0,0,0.45);">
         <div class="field-head" style="margin-bottom:14px; align-items:flex-start; gap:12px;">
           <div style="min-width:0;">
-            <div style="font-size:22px; font-weight:800; line-height:1.2;">${escapeHtml(openItem.title || 'Карточка')}</div>
+            <div id="promptLibraryModalTitle" style="font-size:22px; font-weight:800; line-height:1.2;">${escapeHtml(openItem.title || 'Карточка')}</div>
             <div style="margin-top:6px; color:rgba(255,255,255,0.62); font-size:13px;">${escapeHtml(openItem.model_hint || 'Без model hint')}</div>
           </div>
           <button class="btn ghost small" data-action="close-prompt-item">Закрыть</button>
@@ -14098,7 +14098,7 @@ function initShowcaseMedia() {
 }
 
 
-/* NABEX ACCESSIBILITY NAME FALLBACK V1 */
+/* NABEX ACCESSIBILITY NAME FALLBACK V2 — desktop only */
 (function installNabexAccessibilityNames() {
   const actionLabels = {
     'editor-merge-up': 'Переместить фрагмент выше',
@@ -14109,56 +14109,128 @@ function initShowcaseMedia() {
     'select-mj-image': 'Выбрать изображение Midjourney',
     'switchxMaskClearBtn': 'Очистить маску',
     'switchxMaskFillBtn': 'Заполнить маску',
+    'open-auth-modal': 'Открыть окно входа',
+    'close-auth-modal': 'Закрыть окно входа',
   };
 
-  function meaningfulText(el) {
-    return (el.innerText || el.textContent || '')
+  const studioLabels = {
+    image: { ru: 'Image Studio', en: 'Image Studio' },
+    video: { ru: 'Video Studio', en: 'Video Studio' },
+    music: { ru: 'Music Studio', en: 'Music Studio' },
+    voice: { ru: 'Voice Studio', en: 'Voice Studio' },
+    profile: { ru: 'профиль', en: 'profile' },
+    history: { ru: 'историю', en: 'history' },
+    billing: { ru: 'баланс и оплату', en: 'billing' },
+    partner: { ru: 'партнёрскую программу', en: 'partner program' },
+    chat: { ru: 'чат', en: 'chat' },
+  };
+
+  const localized = (ru, en) => (
+    typeof isEnglishInterface === 'function' && isEnglishInterface() ? en : ru
+  );
+
+  function meaningfulText(element) {
+    if (!element) return '';
+    const clone = element.cloneNode(true);
+    clone.querySelectorAll('[aria-hidden="true"], svg, script, style').forEach((node) => node.remove());
+    return (clone.innerText || clone.textContent || '')
       .replace(/[\s\u200B-\u200D\uFEFF]/g, '')
       .replace(/[↑↓←→✕×☰⋮⋯＋+−\-]/g, '')
       .trim();
   }
 
-  function labelButton(button) {
-    if (button.hasAttribute('aria-label') ||
-        button.hasAttribute('aria-labelledby') ||
-        button.title ||
-        meaningfulText(button)) return;
+  function labelledByHasText(element) {
+    const ids = (element.getAttribute('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean);
+    if (!ids.length) return false;
+    return ids.some((id) => {
+      const target = document.getElementById(id);
+      return !!target && meaningfulText(target).length > 0;
+    });
+  }
 
-    const action = button.getAttribute('data-action');
-    const id = button.id;
-    const label = actionLabels[action] || actionLabels[id];
-    if (label) {
-      button.setAttribute('aria-label', label);
-      return;
+  function labelButton(button) {
+    const ariaLabel = (button.getAttribute('aria-label') || '').trim();
+    if (labelledByHasText(button)) return;
+    if (button.hasAttribute('aria-labelledby')) button.removeAttribute('aria-labelledby');
+    if (ariaLabel || (button.getAttribute('title') || '').trim() || meaningfulText(button)) return;
+
+    const action = button.getAttribute('data-action') || '';
+    const id = button.id || '';
+    const mediaSrc = button.querySelector('video')?.getAttribute('src') || '';
+    let label = actionLabels[action] || actionLabels[id] || '';
+
+    if (action === 'open-workspace' || action === 'switch-studio') {
+      if (/wizzgen-seedance/i.test(mediaSrc)) {
+        label = localized('Открыть Video Studio — Seedance 2.0', 'Open Video Studio — Seedance 2.0');
+      } else if (/nano(?:%20|\s|_)banana/i.test(mediaSrc)) {
+        label = localized('Открыть Image Studio — Nano Banana 2.6', 'Open Image Studio — Nano Banana 2.6');
+      } else if (/kling(?:%20|\s|_)3(?:\.0)?/i.test(mediaSrc)) {
+        label = localized('Открыть Video Studio — Kling 3.0', 'Open Video Studio — Kling 3.0');
+      } else {
+        const studio = studioLabels[button.dataset.studio];
+        if (studio) {
+          label = localized('Открыть ' + studio.ru, 'Open ' + studio.en);
+        }
+      }
     }
-    const glyph = (button.textContent || '').trim();
-    const glyphLabels = { '↑': 'Переместить выше', '↓': 'Переместить ниже',
-      '×': 'Закрыть', '✕': 'Закрыть', '☰': 'Открыть меню',
-      '⋮': 'Дополнительные действия', '⋯': 'Дополнительные действия' };
-    if (glyphLabels[glyph]) button.setAttribute('aria-label', glyphLabels[glyph]);
+
+    if (!label) {
+      label = button.getAttribute('data-accessible-label')
+        || button.getAttribute('data-tooltip')
+        || button.getAttribute('data-title')
+        || '';
+    }
+
+    if (!label) {
+      const glyph = (button.textContent || '').trim();
+      const glyphLabels = {
+        '↑': localized('Переместить выше', 'Move up'),
+        '↓': localized('Переместить ниже', 'Move down'),
+        '×': localized('Закрыть', 'Close'),
+        '✕': localized('Закрыть', 'Close'),
+        '☰': localized('Открыть меню', 'Open menu'),
+        '⋮': localized('Дополнительные действия', 'More actions'),
+        '⋯': localized('Дополнительные действия', 'More actions'),
+      };
+      label = glyphLabels[glyph] || '';
+    }
+
+    if (label) button.setAttribute('aria-label', label);
   }
 
   function labelFrame(frame) {
-    if (frame.hasAttribute('title') && frame.getAttribute('title').trim()) return;
+    if ((frame.getAttribute('title') || '').trim()) return;
     const src = frame.getAttribute('src') || '';
-    let label = 'Встроенный компонент NABEX';
-    if (/telegram/i.test(src)) label = 'Виджет авторизации Telegram';
-    else if (/youtube|youtu\.be/i.test(src)) label = 'Видеоплеер YouTube';
-    else if (/recaptcha|captcha/i.test(src)) label = 'Проверка безопасности';
+    let label = localized('Встроенный компонент NABEX', 'Embedded NABEX component');
+    if (/telegram/i.test(src)) {
+      label = localized('Виджет авторизации Telegram', 'Telegram sign-in widget');
+    } else if (/youtube|youtu\.be/i.test(src)) {
+      label = localized('Видеоплеер YouTube', 'YouTube video player');
+    } else if (/recaptcha|captcha/i.test(src)) {
+      label = localized('Проверка безопасности', 'Security verification');
+    }
     frame.setAttribute('title', label);
   }
 
   function labelDialog(dialog) {
-    if (dialog.hasAttribute('aria-label') ||
-        dialog.hasAttribute('aria-labelledby')) return;
+    if (labelledByHasText(dialog)) return;
+    if (dialog.hasAttribute('aria-labelledby')) dialog.removeAttribute('aria-labelledby');
+
+    const ariaLabel = (dialog.getAttribute('aria-label') || '').trim();
+    if (ariaLabel) return;
+    if (dialog.hasAttribute('aria-label')) dialog.removeAttribute('aria-label');
+
     const heading = dialog.querySelector('h1,h2,h3,[data-dialog-title],.modal-title');
-    if (heading) {
-      if (!heading.id) heading.id = 'nabex-dialog-title-' +
-        Math.random().toString(36).slice(2, 10);
+    if (heading && meaningfulText(heading)) {
+      if (!heading.id) {
+        heading.id = 'nabex-dialog-title-' + Math.random().toString(36).slice(2, 10);
+      }
       dialog.setAttribute('aria-labelledby', heading.id);
-    } else {
-      dialog.setAttribute('aria-label', 'Диалог NABEX');
+      return;
     }
+
+    const explicitLabel = (dialog.getAttribute('data-dialog-label') || dialog.getAttribute('title') || '').trim();
+    dialog.setAttribute('aria-label', explicitLabel || localized('Диалог NABEX', 'NABEX dialog'));
   }
 
   function isDesktopViewport() {
@@ -14169,10 +14241,14 @@ function initShowcaseMedia() {
 
   function scan(root) {
     if (!isDesktopViewport()) return;
-    if (!root || root.nodeType !== 1 && root.nodeType !== 9) return;
-    if (root.matches && root.matches('button')) labelButton(root);
-    if (root.matches && root.matches('iframe,frame')) labelFrame(root);
-    if (root.matches && root.matches('[role="dialog"],[role="alertdialog"]')) labelDialog(root);
+    if (!root || ![1, 9, 11].includes(root.nodeType)) return;
+
+    if (root.nodeType === 1) {
+      if (root.matches('button')) labelButton(root);
+      if (root.matches('iframe,frame')) labelFrame(root);
+      if (root.matches('[role="dialog"],[role="alertdialog"]')) labelDialog(root);
+    }
+
     root.querySelectorAll?.('button').forEach(labelButton);
     root.querySelectorAll?.('iframe,frame').forEach(labelFrame);
     root.querySelectorAll?.('[role="dialog"],[role="alertdialog"]').forEach(labelDialog);
@@ -14182,22 +14258,28 @@ function initShowcaseMedia() {
     const scanDesktop = () => {
       if (isDesktopViewport()) scan(document);
     };
+
     scanDesktop();
-    const observer = new MutationObserver(records => {
+    const observer = new MutationObserver((records) => {
       for (const record of records) {
         if (record.type === 'childList') {
-          record.addedNodes.forEach(node => {
-            if (node.nodeType === 1) scan(node);
+          record.addedNodes.forEach((node) => {
+            if (node.nodeType === 1 || node.nodeType === 11) scan(node);
           });
         } else if (record.type === 'attributes' && record.target.nodeType === 1) {
           scan(record.target);
         }
       }
     });
+
     observer.observe(document.documentElement, {
-      subtree: true, childList: true, attributes: true,
-      attributeFilter: ['role', 'src']
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['role', 'src', 'title', 'aria-label', 'aria-labelledby'],
     });
+
+    window.addEventListener('load', scanDesktop, { once: true });
     window.addEventListener('resize', scanDesktop, { passive: true });
   };
 
