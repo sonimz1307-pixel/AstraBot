@@ -143,7 +143,7 @@ try {
       assert.equal(omni.runDisabled, true, 'Omni Reference preview must keep generation locked');
       assert.match(
         await page.locator('.studio-run-card .help-text').textContent(),
-        /Для видео-референсов стоимость зависит от длительности входного видео.*4\.5 ток\.\/сек \+ 1 токен за запуск/,
+        /Для видео-референсов стоимость зависит от длительности входного и выходного видео.*Отдельный тариф Omni Reference будет подтверждён перед выпуском/,
       );
 
       await page.locator('#video_referenceImages').setInputFiles({
