@@ -86,6 +86,42 @@ try {
           ?.textContent?.includes('2 / 20 480 UTF-16')
       );
 
+      await page.locator('#video_mode').selectOption('omni_reference');
+      await page.waitForFunction(() =>
+        state.video.mode === 'omni_reference'
+          && !!document.querySelector('#video_referenceImages')
+          && !!document.querySelector('#video_referenceVideos')
+          && !!document.querySelector('#video_referenceAudios')
+      );
+      const omni = await page.evaluate(() => {
+        const input = (id) => document.querySelector('#' + id);
+        const label = (id) => input(id)?.closest('.input-group')?.querySelector('.upload-trigger-copy small')?.textContent?.trim();
+        return {
+          mode: state.video.mode,
+          imageAccept: input('video_referenceImages')?.accept,
+          videoAccept: input('video_referenceVideos')?.accept,
+          audioAccept: input('video_referenceAudios')?.accept,
+          imageLabel: label('video_referenceImages'),
+          videoLabel: label('video_referenceVideos'),
+          audioLabel: label('video_referenceAudios'),
+          imageHint: input('video_referenceImages')?.closest('.input-group')?.querySelector('.help-text')?.textContent?.trim(),
+          videoHint: input('video_referenceVideos')?.closest('.input-group')?.querySelector('.help-text')?.textContent?.trim(),
+          audioHint: input('video_referenceAudios')?.closest('.input-group')?.querySelector('.help-text')?.textContent?.trim(),
+          runDisabled: !!document.querySelector('#videoRunPrimaryBtn')?.disabled,
+        };
+      });
+      assert.equal(omni.mode, 'omni_reference');
+      assert.equal(omni.imageAccept, 'image/png,image/jpeg');
+      assert.equal(omni.videoAccept, 'video/mp4');
+      assert.equal(omni.audioAccept, '.mp3,.wav,audio/mpeg,audio/wav,audio/x-wav');
+      assert.equal(omni.imageLabel, 'PNG / JPG');
+      assert.equal(omni.videoLabel, 'MP4');
+      assert.equal(omni.audioLabel, 'MP3 / WAV');
+      assert.match(omni.imageHint, /30 изображений/);
+      assert.match(omni.videoHint, /10 видео MP4.*30 секунд/);
+      assert.match(omni.audioHint, /10 MP3\/WAV.*30 секунд/);
+      assert.equal(omni.runDisabled, true, 'Omni Reference preview must keep generation locked');
+
       assert.deepEqual(telegramRequests, [], 'Preview must not request the external Telegram widget');
       assert.deepEqual(apiRequests, [], 'Preview must not call API endpoints or start a generation');
       assert.deepEqual(pageErrors, [], 'Preview must not produce browser JavaScript errors');
