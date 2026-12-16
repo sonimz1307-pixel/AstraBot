@@ -58,6 +58,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_nano_banana_3_*.py' -v
       - name: Test website and Telegram model parity contract
         run: python -m unittest discover -s tests -p 'test_model_surface_parity.py' -v
+      - name: Test Seedance 2.5 Workspace refund confirmation without Supabase
+        run: python -m unittest discover -s tests -p 'test_seedance25_refund_safety.py' -v
       - name: Test shared Seedance 2.5 prompt limit for Telegram, Workspace API and KIE adapter
         run: python -m unittest discover -s tests -p 'test_seedance25_prompt_validation.py' -v
       - name: Test Seedance 2.5 Telegram worker mode routing
