@@ -8729,7 +8729,9 @@ function renderWorkspacePromptCard(label, id, value, placeholder = '', help = ''
       <div class="input-group">
         <div class="field-head workspace-prompt-head">
           <label class="label" for="${id}" style="margin:0;">${escapeHtml(label)}</label>
-          <span class="workspace-prompt-counter">${escapeHtml(String((value || '').length))} симв.</span>
+          <span class="workspace-prompt-counter">${state.video.provider === 'seedance25' && id === 'video_prompt'
+            ? `${(value || '').length.toLocaleString('ru-RU')} / 20 480 UTF-16`
+            : `${(value || '').length.toLocaleString('ru-RU')} симв.`}</span>
         </div>
         <textarea id="${id}" class="workspace-prompt-textarea" rows="7"${id === 'video_prompt' && state.video.provider === 'seedance25' ? ' maxlength="20480"' : ''} placeholder="${escapeHtml(placeholder)}">${escapeHtml(value || '')}</textarea>
       </div>
@@ -11336,6 +11338,12 @@ function isAllowedSeedanceVideoFile(file) {
 function handleInputChange(target, eventType = 'change') {
   const { id, value, type, checked, files } = target;
   if (!id) return;
+
+  // Keep the Seedance counter live without re-rendering the whole Workspace.
+  if (id === 'video_prompt' && state.video.provider === 'seedance25') {
+    const counter = target.closest('.workspace-prompt-card')?.querySelector('.workspace-prompt-counter');
+    if (counter) counter.textContent = `${String(value || '').length.toLocaleString('ru-RU')} / 20 480 UTF-16`;
+  }
 
   const fileConfig = FILE_INPUT_MAP[id];
   if (fileConfig) {
