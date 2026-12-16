@@ -1,8 +1,42 @@
+import ast
 import os
 import unittest
+from pathlib import Path
+from typing import Any, Dict, Tuple
 from unittest.mock import patch
 
+from fastapi import HTTPException
+from starlette.datastructures import FormData
+
 import seedance_25_kie as kie
+from app.routers import web_workspace_api
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class FakeRequest:
+    def __init__(self, fields):
+        self.fields = fields
+
+    async def form(self):
+        return FormData(list(self.fields.items()))
+
+
+def _telegram_prompt_helpers():
+    tree = ast.parse((ROOT / "main.py").read_text(encoding="utf-8"))
+    wanted = {"_seedance_prompt_state_key", "_seedance_prompt_append_part"}
+    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in wanted]
+    if {node.name for node in nodes} != wanted:
+        raise AssertionError("Telegram Seedance prompt helpers changed; update this test deliberately.")
+    namespace = {
+        "Dict": Dict,
+        "Any": Any,
+        "Tuple": Tuple,
+        "seedance25_prompt_length": kie.seedance25_prompt_length,
+        "_now": lambda: 1,
+    }
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), "main.py", "exec"), namespace)
+    return namespace["_seedance_prompt_append_part"]
 
 
 class Seedance25PromptLimitTests(unittest.TestCase):
@@ -67,6 +101,67 @@ class Seedance25PromptLimitTests(unittest.TestCase):
             self.assertEqual(20480, kie.seedance25_prompt_length("😀" * 10240))
             with self.assertRaises(kie.Seedance25KieError):
                 kie.validate_seedance25_prompt("😀" * 10241)
+
+
+    def test_telegram_prompt_collection_accepts_exact_utf16_limit_and_rejects_overflow(self):
+        append_part = _telegram_prompt_helpers()
+        state = {"mode": "seedance_t2v"}
+        exact_limit_prompt = "😀" * 10240
+
+        ok, error, parts, measured = append_part(
+            state, exact_limit_prompt, 20480, utf16_count=True
+        )
+        self.assertTrue(ok, error)
+        self.assertEqual(parts, 1)
+        self.assertEqual(measured, 20480)
+
+        ok, error, parts, measured = append_part(
+            state, "x", 20480, utf16_count=True
+        )
+        self.assertFalse(ok)
+        self.assertIn("20483", error)
+        self.assertEqual(parts, 1)
+        self.assertEqual(measured, 20480)
+        self.assertEqual(
+            state["seedance_t2v"]["prompt"],
+            exact_limit_prompt,
+            "Rejected overflow must not mutate the saved Telegram prompt.",
+        )
+
+    def test_telegram_seedance25_handler_enables_utf16_measurement(self):
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        self.assertIn(
+            "utf16_count=provider_kind == \"seedance25\"",
+            source,
+            "Seedance 2.5 Telegram prompt parts must use UTF-16 code units.",
+        )
+
+    async def test_workspace_api_rejects_over_limit_before_billing_or_enqueue(self):
+        request = FakeRequest({
+            "provider": "seedance25",
+            "model": "seedance25-720p",
+            "mode": "text_to_video",
+            "prompt": "x" * 20481,
+            "duration": "5",
+            "resolution": "720p",
+            "aspect_ratio": "16:9",
+        })
+
+        with patch.object(web_workspace_api, "ensure_user_row") as ensure_user, \
+             patch.object(web_workspace_api, "get_balance") as get_balance, \
+             patch.object(web_workspace_api, "_workspace_video_charge_spec") as quote, \
+             patch.object(web_workspace_api, "add_tokens") as debit:
+            with self.assertRaises(HTTPException) as raised:
+                await web_workspace_api.workspace_video_run(
+                    request, {"telegram_user_id": 123}
+                )
+
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertIn("20480", str(raised.exception.detail).replace(" ", ""))
+        ensure_user.assert_not_called()
+        get_balance.assert_not_called()
+        quote.assert_not_called()
+        debit.assert_not_called()
 
 
 if __name__ == "__main__":
