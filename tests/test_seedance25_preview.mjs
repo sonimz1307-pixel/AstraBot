@@ -143,7 +143,7 @@ try {
       assert.equal(omni.runDisabled, true, 'Omni Reference preview must keep generation locked');
       assert.match(
         await page.locator('.studio-run-card .help-text').textContent(),
-        /Для видео-референсов стоимость зависит от длительности входного и выходного видео.*Отдельный тариф Omni Reference будет подтверждён перед выпуском/,
+        /4\.5 ток\.\/сек \+ 1 токен за запуск/,
       );
 
       await page.locator('#video_referenceImages').setInputFiles({
@@ -152,6 +152,25 @@ try {
       await page.locator('#video_referenceVideos').setInputFiles({
         name: 'reference.mp4', mimeType: 'video/mp4', buffer: Buffer.from('mp4-test')
       });
+      await page.waitForFunction(() =>
+        document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 2.75 ток./сек'
+        && document.querySelector('.studio-run-card .help-text')?.textContent?.includes('2.75 ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск')
+      );
+      await page.locator('#video_model').evaluate((select) => {
+        select.value = 'seedance25-480p';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await page.waitForFunction(() =>
+        document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 1.25 ток./сек'
+      );
+      assert.equal(await page.locator('#videoRunPrimaryBtn').evaluate((button) => button.disabled), true);
+      await page.locator('#video_model').evaluate((select) => {
+        select.value = 'seedance25-720p';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await page.waitForFunction(() =>
+        document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 2.75 ток./сек'
+      );
       await page.locator('#video_referenceAudios').setInputFiles([
         { name: 'reference.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('mp3-test') },
         { name: 'reference.wav', mimeType: 'audio/wav', buffer: Buffer.from('wav-test') },
