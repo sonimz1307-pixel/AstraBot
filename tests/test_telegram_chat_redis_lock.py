@@ -5,6 +5,7 @@ import unittest
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 
@@ -23,6 +24,7 @@ def _load_lock_helpers(redis):
     assert {node.name for node in nodes} == names
     namespace = {
         "asyncio": asyncio,
+        "Any": Any,
         "asynccontextmanager": asynccontextmanager,
         "uuid": SimpleNamespace(uuid4=lambda: "test-owner"),
         "time": SimpleNamespace(time=lambda: 100.0),
