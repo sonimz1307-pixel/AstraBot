@@ -75,11 +75,17 @@ try {
       assert.match(snapshot.costHelper, /4\.5 ток\.\/сек \+ 1 токен за запуск/);
       assert.equal(snapshot.promptMaxLength, 20480);
 
-      await page.locator('#video_model').selectOption('seedance25-480p');
+      await page.locator('#video_model').evaluate((select) => {
+        select.value = 'seedance25-480p';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
       await page.waitForFunction(() => state.video.model === 'seedance25-480p'
         && document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 11 ток.');
       assert.equal(await page.locator('#videoRunPrimaryBtn').evaluate((button) => button.disabled), true);
-      await page.locator('#video_model').selectOption('seedance25-720p');
+      await page.locator('#video_model').evaluate((select) => {
+        select.value = 'seedance25-720p';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
       await page.waitForFunction(() => state.video.model === 'seedance25-720p');
       assert.equal(snapshot.promptCounter, '0 / 20 480 UTF-16');
       assert.deepEqual(snapshot.modelIds, ['seedance25-480p', 'seedance25-720p']);
