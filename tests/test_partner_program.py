@@ -94,21 +94,24 @@ class PartnerProgramTests(unittest.TestCase):
     def test_topup_retry_reuses_payment_identity_for_rpc_idempotency(self):
         sb = MagicMock()
         sb.rpc.return_value.execute.side_effect = [
-            SimpleNamespace(data={"ok": True, "created": True}),
-            SimpleNamespace(data={"ok": True, "created": False, "reason": "duplicate"}),
+            SimpleNamespace(data={"ok": True, "commission_id": "commission-001"}),
+            SimpleNamespace(data={"ok": True, "duplicate": True, "commission_id": "commission-001"}),
         ]
         payment_id = "payment-retry-stable-001"
+        results = []
         with patch.object(partner, "_require_supabase", return_value=sb):
             for _ in range(2):
-                partner.apply_topup_event(
+                results.append(partner.apply_topup_event(
                     referred_user_id=99,
                     source_payment_id=payment_id,
                     payment_amount_rub=1250,
                     purchased_tokens=125,
                     payment_provider="yookassa",
-                )
+                ))
 
         self.assertEqual(sb.rpc.call_count, 2)
+        self.assertEqual(sb.rpc.call_args_list[0].args[0], "partner_apply_topup_commission_guarded")
+        self.assertTrue(results[1]["duplicate"])
         rpc_params = [call.args[1] for call in sb.rpc.call_args_list]
         self.assertEqual(
             [params["p_source_payment_id"] for params in rpc_params],
