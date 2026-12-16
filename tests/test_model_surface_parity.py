@@ -114,6 +114,19 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertNotIn("worker_workspace_media.main", entrypoint)
 
 
+    def test_seedance25_workspace_tariff_is_hidden_until_explicit_approval(self):
+        frontend = _read("web_workspace_frontend/app.js")
+        workspace_api = _read("app/routers/web_workspace_api.py")
+        self.assertIn("const SEEDANCE25_WORKSPACE_TARIFF_APPROVED = false;", frontend)
+        self.assertIn("if (!SEEDANCE25_WORKSPACE_TARIFF_APPROVED)", frontend)
+        self.assertIn("label: '🔒 Тариф уточняется'", frontend)
+        self.assertIn("SEEDANCE25_WORKSPACE_TARIFF_APPROVED = False", workspace_api)
+        self.assertIn(
+            'if provider == "seedance25" and not SEEDANCE25_WORKSPACE_TARIFF_APPROVED:',
+            workspace_api,
+        )
+
+
     def test_workspace_video_client_request_id_is_sent_and_rotated_after_acceptance(self):
         run_video = _read("web_workspace_frontend/app.js").split("async function runVideo()", 1)[1].split("async function runImage()", 1)[0]
         accepted = "state.video.providerTaskId = data.task_id || data.generation_id || '';"
