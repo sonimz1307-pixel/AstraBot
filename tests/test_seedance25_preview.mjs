@@ -125,6 +125,45 @@ try {
       assert.match(omni.audioHint, /10 MP3\/WAV.*30 секунд/);
       assert.equal(omni.runDisabled, true, 'Omni Reference preview must keep generation locked');
 
+      await page.locator('#video_referenceImages').setInputFiles({
+        name: 'reference.png', mimeType: 'image/png', buffer: Buffer.from('png-test')
+      });
+      await page.locator('#video_referenceVideos').setInputFiles({
+        name: 'reference.mp4', mimeType: 'video/mp4', buffer: Buffer.from('mp4-test')
+      });
+      await page.locator('#video_referenceAudios').setInputFiles({
+        name: 'reference.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('mp3-test')
+      });
+      const selectedNames = await page.evaluate(() => {
+        const name = (id) => document.querySelector('#' + id)
+          ?.closest('.input-group')?.querySelector('.upload-file-name')?.textContent?.trim();
+        return {
+          image: name('video_referenceImages'),
+          video: name('video_referenceVideos'),
+          audio: name('video_referenceAudios'),
+        };
+      });
+      assert.deepEqual(selectedNames, {
+        image: 'reference.png', video: 'reference.mp4', audio: 'reference.mp3'
+      });
+
+      await page.locator('#video_referenceImages').setInputFiles({
+        name: 'unsupported.webp', mimeType: 'image/webp', buffer: Buffer.from('webp-test')
+      });
+      await page.locator('#video_referenceVideos').setInputFiles({
+        name: 'unsupported.mov', mimeType: 'video/quicktime', buffer: Buffer.from('mov-test')
+      });
+      const retainedNames = await page.evaluate(() => {
+        const name = (id) => document.querySelector('#' + id)
+          ?.closest('.input-group')?.querySelector('.upload-file-name')?.textContent?.trim();
+        return {
+          image: name('video_referenceImages'),
+          video: name('video_referenceVideos'),
+        };
+      });
+      assert.deepEqual(retainedNames, { image: 'reference.png', video: 'reference.mp4' });
+      assert.equal(!!document.querySelector('#videoRunPrimaryBtn')?.disabled, true);
+
       assert.deepEqual(telegramRequests, [], 'Preview must not request the external Telegram widget');
       assert.deepEqual(apiRequests, [], 'Preview must not call API endpoints or start a generation');
       assert.deepEqual(pageErrors, [], 'Preview must not produce browser JavaScript errors');
