@@ -560,6 +560,7 @@ KLING3_KIE_QUEUE_NAME = (os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kl
 WORKSPACE_VEO_RELAX_QUEUE_NAME = (os.getenv("WORKSPACE_VEO_RELAX_QUEUE_NAME", "workspace_veo_relax") or "workspace_veo_relax").strip() or "workspace_veo_relax"
 SEEDANCE25_QUEUE_NAME = (os.getenv("SEEDANCE25_QUEUE_NAME", "seedance25") or "seedance25").strip() or "seedance25"
 
+SEEDANCE25_WORKSPACE_TARIFF_APPROVED = False
 SEEDANCE25_WORKSPACE_GENERATION_ENABLED = (
     str(os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0") or "0").strip().lower()
     in {"1", "true", "yes", "on"}
@@ -7021,6 +7022,11 @@ async def workspace_video_run(
             reference_images = []; reference_audios = []; reference_videos = []
             start_frame = None; end_frame = None; last_frame = None
 
+    if provider == "seedance25" and not SEEDANCE25_WORKSPACE_TARIFF_APPROVED:
+        raise HTTPException(
+            status_code=503,
+            detail="Тариф Seedance 2.5 для Workspace ещё не согласован. Токены не списаны.",
+        )
     if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:
         raise HTTPException(
             status_code=503,
