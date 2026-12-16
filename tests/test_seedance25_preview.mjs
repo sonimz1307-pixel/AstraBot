@@ -167,13 +167,13 @@ try {
       });
       assert.deepEqual(retainedNames, { image: 'reference.png', video: 'reference.mp4' });
       const manyImages = Array.from({ length: 35 }, (_, index) => ({
-        name: \`image-\${index + 1}.png\`, mimeType: 'image/png', buffer: Buffer.from('png-test')
+        name: `image-${index + 1}.png`, mimeType: 'image/png', buffer: Buffer.from('png-test')
       }));
       const manyVideos = Array.from({ length: 12 }, (_, index) => ({
-        name: \`video-\${index + 1}.mp4\`, mimeType: 'video/mp4', buffer: Buffer.from('mp4-test')
+        name: `video-${index + 1}.mp4`, mimeType: 'video/mp4', buffer: Buffer.from('mp4-test')
       }));
       const manyAudios = Array.from({ length: 12 }, (_, index) => ({
-        name: \`audio-\${index + 1}.mp3\`, mimeType: 'audio/mpeg', buffer: Buffer.from('mp3-test')
+        name: `audio-${index + 1}.mp3`, mimeType: 'audio/mpeg', buffer: Buffer.from('mp3-test')
       }));
       await page.locator('#video_referenceImages').setInputFiles(manyImages);
       await page.locator('#video_referenceVideos').setInputFiles(manyVideos);
