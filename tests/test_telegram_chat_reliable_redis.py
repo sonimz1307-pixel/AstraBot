@@ -154,6 +154,7 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
 
         async def handler(recovered_job):
             handled.append(recovered_job)
+            return True
 
         namespace = {
             "Any": __import__("typing").Any,
