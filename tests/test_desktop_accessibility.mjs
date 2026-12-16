@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import axe from 'axe-core';
 import { chromium } from 'playwright';
 
 const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
@@ -168,7 +169,37 @@ try {
   const authDialogName = await page.locator('#authModalRoot [role="dialog"]').getAttribute('aria-labelledby');
   assert.equal(authDialogName, 'authModalTitle');
 
-  console.log('Desktop accessibility smoke passed: static buttons, RU/EN names, Telegram iframe titles and dialog names.');
+  await page.addScriptTag({ content: axe.source });
+  const lighthouseEquivalentAudit = await page.evaluate(async () => {
+    const results = await window.axe.run(document, {
+      runOnly: {
+        type: 'rule',
+        values: ['button-name', 'frame-title', 'aria-dialog-name'],
+      },
+    });
+    return {
+      violations: results.violations.map((violation) => ({
+        id: violation.id,
+        impact: violation.impact,
+        nodes: violation.nodes.map((node) => ({
+          target: node.target,
+          summary: node.failureSummary,
+        })),
+      })),
+      passes: results.passes.map((rule) => rule.id),
+    };
+  });
+
+  assert.deepEqual(
+    lighthouseEquivalentAudit.violations,
+    [],
+    'PageSpeed-equivalent button-name, frame-title and aria-dialog-name rules must have zero violations'
+  );
+  assert.ok(lighthouseEquivalentAudit.passes.includes('button-name'));
+  assert.ok(lighthouseEquivalentAudit.passes.includes('frame-title'));
+  assert.ok(lighthouseEquivalentAudit.passes.includes('aria-dialog-name'));
+
+  console.log('Desktop accessibility passed: PageSpeed-equivalent button-name, frame-title and aria-dialog-name audits.');
   await page.close();
 } finally {
   await browser.close();
