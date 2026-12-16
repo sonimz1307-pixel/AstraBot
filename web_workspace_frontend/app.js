@@ -3203,7 +3203,7 @@ function getVideoRunCost() {
     const rate = model === 'seedance25-480p' ? 2 : 4.5;
     const videoRefs = getFile('video.referenceVideos');
     const hasVideoReference = state.video.mode === 'omni_reference' && Array.isArray(videoRefs) && videoRefs.some((item) => item?.file);
-    if (hasVideoReference) return { known: false, label: '🔒 Нужен расчёт', helper: `Для видео-референсов стоимость зависит от длительности входного видео. Тариф: ${rate} ток./сек + 1 токен за запуск. Генерации отключены до проверки безопасности.` };
+    if (hasVideoReference) return { known: false, label: '🔒 Нужен расчёт', helper: 'Для видео-референсов стоимость зависит от длительности входного и выходного видео. Отдельный тариф Omni Reference будет подтверждён перед выпуском. Генерации отключены до проверки безопасности.' };
     const tokens = Math.ceil(Math.max(4, Math.min(30, duration || 5)) * rate) + 1;
     return { known: true, tokens, label: `🔒 ${tokens} ток.`, helper: `Seedance 2.5 · ${model === 'seedance25-480p' ? '480p' : '720p'} · ${rate} ток./сек + 1 токен за запуск. Предпросмотр: генерации отключены.` };
   }
