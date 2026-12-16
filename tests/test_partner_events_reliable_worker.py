@@ -114,6 +114,7 @@ class PartnerEventsBehaviorTests(unittest.IsolatedAsyncioTestCase):
                    get_reliable_job_state=AsyncMock(return_value={}),
                    set_reliable_job_state=AsyncMock(),
                    ack_reliable_job=AsyncMock(return_value=True),
+                   touch_reliable_job=AsyncMock(return_value=True),
                    requeue_reliable_job=AsyncMock(return_value=True),
                    enqueue_reliable_job=AsyncMock(),
                    _partner_events_lease_heartbeat=heartbeat,
@@ -130,14 +131,34 @@ class PartnerEventsBehaviorTests(unittest.IsolatedAsyncioTestCase):
         env = self.make_worker([{"job_id": "test-1"}], handle)
         async def state(**kwargs):
             order.append("state")
+        async def touch(**kwargs):
+            order.append("touch")
+            return True
         async def ack(**kwargs):
             order.append("ack")
             return True
+        env["touch_reliable_job"] = AsyncMock(side_effect=touch)
         env["set_reliable_job_state"] = AsyncMock(side_effect=state)
         env["ack_reliable_job"] = AsyncMock(side_effect=ack)
         with self.assertRaises(asyncio.CancelledError):
             await env["_partner_events_worker_slot"](0)
-        self.assertEqual(order, ["handle", "state", "ack"])
+        self.assertEqual(order, ["handle", "touch", "state", "ack"])
+
+    async def test_uncertain_final_lease_leaves_job_pending_without_state_or_ack(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        job = {"job_id": "test-lease-uncertain"}
+        handler = AsyncMock()
+        env = self.make_worker([job], handler)
+        env["touch_reliable_job"] = AsyncMock(return_value=None)
+
+        with self.assertRaises(asyncio.CancelledError):
+            await env["_partner_events_worker_slot"](0)
+
+        handler.assert_awaited_once()
+        env["set_reliable_job_state"].assert_not_awaited()
+        env["ack_reliable_job"].assert_not_awaited()
+        env["requeue_reliable_job"].assert_not_awaited()
 
     async def test_timeout_requeues_without_ack(self):
         import asyncio
