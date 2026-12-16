@@ -30,6 +30,7 @@ try {
     const headers = new Map();
     let blockedRequests = 0;
     let pageErrors = 0;
+    let controlInventory = [];
 
     page.on('pageerror', () => { pageErrors += 1; });
     await page.route('**/*', async (route) => {
@@ -92,6 +93,25 @@ try {
         window.scrollTo(0, 0);
       });
       await page.waitForTimeout(700);
+      controlInventory = await page.locator('button, [role="button"], a, input, select, textarea').evaluateAll((elements) =>
+        elements.slice(0, 250).map((element) => {
+          const style = getComputedStyle(element);
+          const rect = element.getBoundingClientRect();
+          return {
+            tag: element.tagName.toLowerCase(),
+            text: (element.innerText || element.value || '').trim().replace(/\\s+/g, ' ').slice(0, 100),
+            ariaLabel: element.getAttribute('aria-label'),
+            title: element.getAttribute('title'),
+            id: element.id || null,
+            className: typeof element.className === 'string' ? element.className.slice(0, 160) : null,
+            type: element.getAttribute('type'),
+            dataAction: element.getAttribute('data-action'),
+            dataTheme: element.getAttribute('data-theme'),
+            href: element.getAttribute('href'),
+            visible: rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden',
+          };
+        })
+      );
     } catch (error) {
       scenarioError = String(error?.message || error).slice(0, 500);
     }
@@ -189,6 +209,7 @@ try {
       })),
       blockedRequests,
       pageErrors,
+      controls: controlInventory,
       error: scenarioError,
     });
 
