@@ -8262,8 +8262,8 @@ function renderVideoModeFields(model) {
   if (state.video.provider === 'seedance25') {
     if (mode === 'omni_reference') {
       addUpload('Image references', 'video_referenceImages', 'До 30 изображений. PNG/JPG, до 30 МБ на файл.', true, 'image/png,image/jpeg');
-      addUpload('Video references', 'video_referenceVideos', 'До 10 видео MP4, суммарно до 30 секунд.', true, 'video/mp4');
-      addUpload('Audio references', 'video_referenceAudios', 'До 10 MP3/WAV, суммарно до 30 секунд.', true, '.mp3,.wav,audio/mpeg,audio/wav,audio/x-wav');
+      addUpload('Video references', 'video_referenceVideos', 'До 10 видео MP4, 2–30 сек каждое; суммарно до 30 сек; до 200 МБ на файл.', true, 'video/mp4');
+      addUpload('Audio references', 'video_referenceAudios', 'До 10 MP3/WAV, 2–30 сек каждый; суммарно до 30 сек; до 15 МБ на файл.', true, '.mp3,.wav,audio/mpeg,audio/wav,audio/x-wav');
     }
     const durations = Array.from({ length: 27 }, (_, index) => index + 4).map((value) => [String(value), `${value} sec`]);
     addFields(`${fieldSelect('Duration', 'video_duration', state.video.duration || '5', durations)}${fieldSelect('Aspect ratio', 'video_aspectRatio', state.video.aspectRatio || '16:9', [['1:1','1:1'],['4:3','4:3'],['3:4','3:4'],['16:9','16:9'],['9:16','9:16'],['21:9','21:9']])}`);
@@ -11348,6 +11348,39 @@ function isAllowedSeedance25VideoFile(file) {
   return name.endsWith('.mp4') || type === 'video/mp4';
 }
 
+function limitSeedance25ReferenceFiles(id, files) {
+  const limits = {
+    video_referenceImages: { maxCount: 30, maxBytes: 30 * 1024 * 1024, kind: 'изображений', sizeLabel: '30 МБ' },
+    video_referenceVideos: { maxCount: 10, maxBytes: 200 * 1024 * 1024, kind: 'видео', sizeLabel: '200 МБ' },
+    video_referenceAudios: { maxCount: 10, maxBytes: 15 * 1024 * 1024, kind: 'аудиофайлов', sizeLabel: '15 МБ' },
+  }[id];
+  if (!limits) return Array.from(files || []);
+
+  const key = FILE_INPUT_MAP[id]?.key;
+  const current = key ? getFile(key) : null;
+  const existing = Array.isArray(current) ? current : [];
+  const signature = (file) => \`\${file?.name || ''}::\${file?.size || 0}::\${file?.lastModified || 0}\`;
+  const seen = new Set(existing.map(signature));
+  const incoming = [];
+  for (const file of Array.from(files || [])) {
+    const fileSignature = signature(file);
+    if (seen.has(fileSignature)) continue;
+    seen.add(fileSignature);
+    incoming.push(file);
+  }
+
+  const sizeValid = incoming.filter((file) => Number(file?.size || 0) <= limits.maxBytes);
+  if (sizeValid.length !== incoming.length) {
+    toast('error', 'Файл слишком большой', \`Seedance 2.5: максимум \${limits.sizeLabel} на файл.\`);
+  }
+
+  const remaining = Math.max(0, limits.maxCount - existing.length);
+  if (sizeValid.length > remaining) {
+    toast('error', 'Лимит файлов', \`Seedance 2.5: можно добавить ещё \${remaining}; максимум \${limits.maxCount} \${limits.kind}.\`);
+  }
+  return sizeValid.slice(0, remaining);
+}
+
 function isAllowedSeedanceVideoFile(file) {
   if (!file) return false;
   const name = String(file.name || '').toLowerCase();
@@ -11431,6 +11464,14 @@ function handleInputChange(target, eventType = 'change') {
         return;
       }
       normalizedFiles = valid;
+    }
+    if (state.video.provider === 'seedance25'
+      && ['video_referenceImages', 'video_referenceVideos', 'video_referenceAudios'].includes(id)) {
+      normalizedFiles = limitSeedance25ReferenceFiles(id, normalizedFiles);
+      if (!normalizedFiles.length) {
+        target.value = '';
+        return;
+      }
     }
     if (id === 'image_sourceImage' && state.image.provider === 'nano_banana_3') {
       const valid = Array.from(normalizedFiles || []).filter(file => nb3ReferenceAllowed(file, state.image.nb3Background));
