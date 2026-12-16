@@ -11359,7 +11359,7 @@ function limitSeedance25ReferenceFiles(id, files) {
   const key = FILE_INPUT_MAP[id]?.key;
   const current = key ? getFile(key) : null;
   const existing = Array.isArray(current) ? current : [];
-  const signature = (file) => \`\${file?.name || ''}::\${file?.size || 0}::\${file?.lastModified || 0}\`;
+  const signature = (file) => `${file?.name || ''}::${file?.size || 0}::${file?.lastModified || 0}`;
   const seen = new Set(existing.map(signature));
   const incoming = [];
   for (const file of Array.from(files || [])) {
@@ -11371,12 +11371,12 @@ function limitSeedance25ReferenceFiles(id, files) {
 
   const sizeValid = incoming.filter((file) => Number(file?.size || 0) <= limits.maxBytes);
   if (sizeValid.length !== incoming.length) {
-    toast('error', 'Файл слишком большой', \`Seedance 2.5: максимум \${limits.sizeLabel} на файл.\`);
+    toast('error', 'Файл слишком большой', `Seedance 2.5: максимум ${limits.sizeLabel} на файл.`);
   }
 
   const remaining = Math.max(0, limits.maxCount - existing.length);
   if (sizeValid.length > remaining) {
-    toast('error', 'Лимит файлов', \`Seedance 2.5: можно добавить ещё \${remaining}; максимум \${limits.maxCount} \${limits.kind}.\`);
+    toast('error', 'Лимит файлов', `Seedance 2.5: можно добавить ещё ${remaining}; максимум ${limits.maxCount} ${limits.kind}.`);
   }
   return sizeValid.slice(0, remaining);
 }
