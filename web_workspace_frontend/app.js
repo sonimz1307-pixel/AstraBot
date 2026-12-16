@@ -23,6 +23,7 @@ const NB3_PREVIEW = (['localhost', '127.0.0.1', '[::1]', 'nabex-gpt-image26-stag
   && BOOT_QUERY.get('nb3_preview') === '1');
 const SEEDANCE25_UI_PREVIEW = ['localhost', '127.0.0.1', 'nabex-gpt-image26-staging-fqw8.onrender.com'].includes(window.location.hostname)
   && BOOT_QUERY.get('seedance25_preview') === '1';
+const SEEDANCE25_WORKSPACE_TARIFF_APPROVED = false;
 let nb3LiveAvailable = false;
 const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
 const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
@@ -3192,6 +3193,13 @@ function getVideoRunCost() {
   const quality = String(state.video.quality || 'pro').toLowerCase();
   const model = state.video.model;
   if (state.video.provider === 'seedance25') {
+    if (!SEEDANCE25_WORKSPACE_TARIFF_APPROVED) {
+      return {
+        known: false,
+        label: '🔒 Тариф уточняется',
+        helper: 'Стоимость Seedance 2.5 для Workspace будет показана после согласования тарифа. Генерации пока отключены.',
+      };
+    }
     const rate = model === 'seedance25-480p' ? 2 : 4.5;
     const videoRefs = getFile('video.referenceVideos');
     const hasVideoReference = state.video.mode === 'omni_reference' && Array.isArray(videoRefs) && videoRefs.some((item) => item?.file);
