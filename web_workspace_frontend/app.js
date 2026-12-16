@@ -14109,13 +14109,6 @@ function initShowcaseMedia() {
     'select-mj-image': 'Выбрать изображение Midjourney',
     'switchxMaskClearBtn': 'Очистить маску',
     'switchxMaskFillBtn': 'Заполнить маску',
-    'mobile-open-menu': 'Открыть меню',
-    'mobile-close-overlays': 'Закрыть меню',
-    'mobile-close-sheet': 'Закрыть панель',
-    'mobile-show-create': 'Открыть создание',
-    'mobile-show-result': 'Показать результат',
-    'mobile-open-history': 'Открыть историю',
-    'mobile-open-settings': 'Открыть настройки'
   };
 
   function meaningfulText(el) {
@@ -14168,7 +14161,14 @@ function initShowcaseMedia() {
     }
   }
 
+  function isDesktopViewport() {
+    return window.matchMedia
+      ? window.matchMedia('(min-width: 901px)').matches
+      : window.innerWidth > 900;
+  }
+
   function scan(root) {
+    if (!isDesktopViewport()) return;
     if (!root || root.nodeType !== 1 && root.nodeType !== 9) return;
     if (root.matches && root.matches('button')) labelButton(root);
     if (root.matches && root.matches('iframe,frame')) labelFrame(root);
@@ -14179,7 +14179,10 @@ function initShowcaseMedia() {
   }
 
   const start = () => {
-    scan(document);
+    const scanDesktop = () => {
+      if (isDesktopViewport()) scan(document);
+    };
+    scanDesktop();
     const observer = new MutationObserver(records => {
       for (const record of records) {
         if (record.type === 'childList') {
@@ -14195,6 +14198,7 @@ function initShowcaseMedia() {
       subtree: true, childList: true, attributes: true,
       attributeFilter: ['role', 'src']
     });
+    window.addEventListener('resize', scanDesktop, { passive: true });
   };
 
   if (document.readyState === 'loading') {
