@@ -172,6 +172,25 @@ try {
     await cdp.detach();
     await context.close();
   }
+
+  const probePage = await browser.newPage();
+  const probeCdp = await probePage.context().newCDPSession(probePage);
+  await probeCdp.send('DOM.enable');
+  await probeCdp.send('CSS.enable');
+  await probeCdp.send('CSS.startRuleUsageTracking');
+  await probePage.setContent(
+    '<style>.coverage-used { color: red; } .coverage-unused { color: blue; } @media (min-width: 9999px) { .coverage-inactive-media { color: green; } }</style><div class="coverage-used">probe</div>'
+  );
+  const probeResult = await probeCdp.send('CSS.stopRuleUsageTracking');
+  const cssRuleUsageProbe = (probeResult.ruleUsage || []).map((item) => ({
+    startOffset: item.startOffset,
+    endOffset: item.endOffset,
+    used: item.used,
+  }));
+  console.log('CSS_RULE_USAGE_PROBE ' + JSON.stringify(cssRuleUsageProbe));
+  await probeCdp.detach();
+  await probePage.close();
+
 } finally {
   await browser.close();
 }
