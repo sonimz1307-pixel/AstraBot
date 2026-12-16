@@ -1,0 +1,39 @@
+name: NABEX read-only Production CSS coverage audit
+
+on:
+  push:
+    branches:
+      - audit/nabex-production-css-coverage-20261216
+    paths:
+      - 'tests/audit_nabex_production_css_coverage.mjs'
+      - '.github/workflows/nabex-production-css-coverage.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  production-css-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Run read-only Production CSS coverage
+        env:
+          NABEX_CSS_AUDIT_URL: https://nabex.ru
+        run: node tests/audit_nabex_production_css_coverage.mjs
+      - name: Upload CSS coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nabex-production-css-coverage
+          path: artifacts/nabex-production-css-coverage.json
+          if-no-files-found: warn
+          retention-days: 7
