@@ -8,6 +8,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -55,7 +56,7 @@ from queue_redis import (
 from app.services.partner_program import apply_topup_event, bind_referral
 from app.services.free_usage_events import log_free_usage_event_async
 from app.services.workspace_storage_urls import workspace_storage_public_url
-from billing_db import add_tokens
+from billing_db import add_tokens, ledger_ref_exists
 from db_supabase import supabase as sb
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
@@ -81,6 +82,10 @@ PARTNER_EVENTS_RETRY_MAX_SEC = max(
     PARTNER_EVENTS_RETRY_BASE_SEC,
     float(os.getenv("PARTNER_EVENTS_RETRY_MAX_SEC", "30") or "30"),
 )
+TG_CHAT_RELIABLE_STALE_SEC = max(60, int(os.getenv("TG_CHAT_RELIABLE_STALE_SEC", "300") or "300"))
+TG_CHAT_RELIABLE_TOUCH_SEC = max(5.0, float(os.getenv("TG_CHAT_RELIABLE_TOUCH_SEC", "30") or "30"))
+TG_CHAT_JOB_STATE_TTL_SEC = max(3600, int(os.getenv("TG_CHAT_JOB_STATE_TTL_SEC", str(3 * 24 * 3600)) or str(3 * 24 * 3600)))
+TG_CHAT_JOB_STATE_PREFIX = (os.getenv("TG_CHAT_JOB_STATE_PREFIX", "astrabot:tgchat:job") or "astrabot:tgchat:job").strip().rstrip(":")
 TG_BROADCAST_QUEUE_NAME = (os.getenv("TG_BROADCAST_QUEUE_NAME", "tg_broadcast") or "tg_broadcast").strip() or "tg_broadcast"
 ADMIN_IDS = set(
     int(x)
