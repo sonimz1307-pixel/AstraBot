@@ -73,6 +73,7 @@ try {
       assert.equal(snapshot.runDisabled, true, 'Generation button must remain disabled');
       assert.equal(snapshot.runButtonLabel, '🔒 24 ток.', '720p tariff must be 4.5 tokens/sec plus one launch token for 5 seconds.');
       assert.match(snapshot.costHelper, /4\.5 ток\.\/сек \+ 1 токен за запуск/);
+      assert.match(snapshot.costHelper, /Предпросмотр: генерации отключены/);
       assert.equal(snapshot.promptMaxLength, 20480);
 
       await page.locator('#video_model').evaluate((select) => {
