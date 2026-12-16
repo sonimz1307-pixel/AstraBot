@@ -80,7 +80,7 @@ class PartnerProgramTests(unittest.TestCase):
             )
         self.assertTrue(result["ok"])
         sb.rpc.assert_called_once_with(
-            "partner_apply_topup_commission",
+            "partner_apply_topup_commission_guarded",
             {
                 "p_referred_user_id": 99,
                 "p_source_payment_id": "payment-unique-001",
