@@ -161,7 +161,13 @@ try {
         select.dispatchEvent(new Event('change', { bubbles: true }));
       });
       await page.waitForFunction(() => state.video.model === 'seedance25-480p');
-      // Changing model intentionally clears transient uploads; re-add the video to test the 480p Omni rate.
+      // Model switching resets the mode and transient uploads; restore Omni and re-add the video.
+      await page.locator('#video_mode').evaluate((select) => {
+        select.value = 'omni_reference';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await page.waitForFunction(() => state.video.mode === 'omni_reference'
+        && !!document.querySelector('#video_referenceVideos'));
       await page.locator('#video_referenceVideos').setInputFiles({
         name: 'reference.mp4', mimeType: 'video/mp4', buffer: Buffer.from('mp4-test-480p')
       });
