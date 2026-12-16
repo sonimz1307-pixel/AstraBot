@@ -105,6 +105,7 @@ class PartnerEventsRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "get_reliable_job_state": queue_redis.get_reliable_job_state,
             "set_reliable_job_state": queue_redis.set_reliable_job_state,
             "ack_reliable_job": queue_redis.ack_reliable_job,
+            "touch_reliable_job": queue_redis.touch_reliable_job,
             "requeue_reliable_job": queue_redis.requeue_reliable_job,
             "enqueue_reliable_job": queue_redis.enqueue_reliable_job,
             "_partner_events_lease_heartbeat": heartbeat,
