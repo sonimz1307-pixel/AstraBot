@@ -12610,9 +12610,13 @@ function render() {
   renderMobileChrome();
   renderPromptItemModal();
   renderAuthModal();
-  mountTelegramLogin('telegramLoginMount', 'login');
-  mountTelegramLogin('profileTelegramLoginMount', 'login');
-  mountTelegramLogin('profileTelegramLinkMount', 'link');
+  // The isolated Seedance preview is UI-only: do not inject the external Telegram
+  // widget script, which can keep Edge's document load pending while the UI is already rendered.
+  if (!SEEDANCE25_UI_PREVIEW) {
+    mountTelegramLogin('telegramLoginMount', 'login');
+    mountTelegramLogin('profileTelegramLoginMount', 'login');
+    mountTelegramLogin('profileTelegramLinkMount', 'link');
+  }
   renderLandingView();
   enhanceCustomSelects();
   attachImageCompareInteractions();
