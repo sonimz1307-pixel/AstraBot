@@ -23,7 +23,7 @@ jobs:
           node-version: '22'
       - name: Install Playwright
         run: |
-          npm install --no-save playwright
+          npm install --no-save playwright postcss
           npx playwright install --with-deps chromium
       - name: Run read-only Production CSS coverage
         env:
