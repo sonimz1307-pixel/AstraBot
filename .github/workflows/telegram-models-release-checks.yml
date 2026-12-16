@@ -40,6 +40,9 @@ jobs:
         run: |
           python -m compileall -q \
             main.py \
+            tg_webhook.py \
+            worker_tg_update.py \
+            telegram_update_metrics.py \
             worker_workspace_image.py \
             gpt_image_26_queue.py \
             nano_banana_3_queue.py \
@@ -52,3 +55,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_model_surface_parity.py' -v
       - name: Test Seedance 2.0 billing reference and refund
         run: python -m unittest discover -s tests -p 'test_seedance_kie_billing_link.py' -v
+      - name: Test privacy-safe Telegram timing diagnostics
+        run: python -m unittest discover -s tests -p 'test_telegram_update_metrics.py' -v
