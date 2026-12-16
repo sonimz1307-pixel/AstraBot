@@ -226,7 +226,13 @@ def bind_referral(*, referred_user_id: int, ref_code: Any, source: str = "unknow
     except Exception:
         existing = _select_one("partner_referrals", referred_user_id=referred)
         if existing:
-            return {"ok": True, "bound": True, "already_exists": True, "partner_user_id": int(existing.get("partner_user_id") or 0)}
+            existing_partner_id = int(existing.get("partner_user_id") or 0)
+            return {
+                "ok": True,
+                "bound": existing_partner_id == partner_id,
+                "already_exists": True,
+                "partner_user_id": existing_partner_id,
+            }
         raise
 
 
@@ -248,7 +254,7 @@ def apply_topup_event(
         return {"ok": False, "reason": "bad_payment_amount"}
 
     res = sb.rpc(
-        "partner_apply_topup_commission",
+        "partner_apply_topup_commission_guarded",
         {
             "p_referred_user_id": int(referred_user_id),
             "p_source_payment_id": str(source_payment_id).strip(),
