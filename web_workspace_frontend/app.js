@@ -12889,8 +12889,10 @@ function initShowcaseMedia() {
       : (isEnglish ? 'Embedded NABEX component' : 'Встроенный компонент NABEX');
 
     if (!currentTitle || (previousGeneratedTitle && currentTitle === previousGeneratedTitle)) {
-      frame.setAttribute('title', desiredTitle);
-      generatedTitles.set(frame, desiredTitle);
+      if (currentTitle !== desiredTitle) {
+        frame.setAttribute('title', desiredTitle);
+        generatedTitles.set(frame, desiredTitle);
+      }
     }
   }
 
