@@ -84,7 +84,7 @@ PARTNER_EVENTS_RETRY_MAX_SEC = max(
 )
 TG_CHAT_RELIABLE_STALE_SEC = max(60, int(os.getenv("TG_CHAT_RELIABLE_STALE_SEC", "300") or "300"))
 TG_CHAT_RELIABLE_TOUCH_SEC = max(5.0, float(os.getenv("TG_CHAT_RELIABLE_TOUCH_SEC", "30") or "30"))
-TG_CHAT_JOB_STATE_TTL_SEC = max(3600, int(os.getenv("TG_CHAT_JOB_STATE_TTL_SEC", str(3 * 24 * 3600)) or str(3 * 24 * 3600)))
+TG_CHAT_JOB_STATE_TTL_SEC = max(3600, int(os.getenv("TG_CHAT_JOB_STATE_TTL_SEC", str(30 * 24 * 3600)) or str(30 * 24 * 3600)))
 TG_CHAT_JOB_STATE_PREFIX = (os.getenv("TG_CHAT_JOB_STATE_PREFIX", "astrabot:tgchat:job") or "astrabot:tgchat:job").strip().rstrip(":")
 TG_BROADCAST_QUEUE_NAME = (os.getenv("TG_BROADCAST_QUEUE_NAME", "tg_broadcast") or "tg_broadcast").strip() or "tg_broadcast"
 ADMIN_IDS = set(
