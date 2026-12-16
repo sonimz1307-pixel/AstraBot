@@ -8729,7 +8729,7 @@ function renderWorkspacePromptCard(label, id, value, placeholder = '', help = ''
           <label class="label" for="${id}" style="margin:0;">${escapeHtml(label)}</label>
           <span class="workspace-prompt-counter">${escapeHtml(String((value || '').length))} симв.</span>
         </div>
-        <textarea id="${id}" class="workspace-prompt-textarea" rows="7" placeholder="${escapeHtml(placeholder)}">${escapeHtml(value || '')}</textarea>
+        <textarea id="${id}" class="workspace-prompt-textarea" rows="7"${id === 'video_prompt' && state.video.provider === 'seedance25' ? ' maxlength="20480"' : ''} placeholder="${escapeHtml(placeholder)}">${escapeHtml(value || '')}</textarea>
       </div>
       ${extraContent || ''}
       ${help ? `<div class="help-text workspace-prompt-help">${escapeHtml(help)}</div>` : ''}
