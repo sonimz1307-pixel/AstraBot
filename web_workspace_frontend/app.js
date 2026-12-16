@@ -12854,12 +12854,22 @@ function initShowcaseMedia() {
   const playVideo = (video) => {
     video.muted = true;
     video.playsInline = true;
-    if (prefersReducedMotion) return;
+    if (prefersReducedMotion) {
+      if (video.dataset.showcaseSrc && !video.getAttribute('src')) {
+        video.preload = 'metadata';
+        video.src = video.dataset.showcaseSrc;
+      }
+      return;
+    }
+    // NABEX_SHOWCASE_LAZY_V1
+    if (video.dataset.showcaseSrc && !video.getAttribute('src')) {
+      video.src = video.dataset.showcaseSrc;
+    }
     const playPromise = video.play();
     if (playPromise && typeof playPromise.catch === 'function') playPromise.catch(() => {});
   };
 
-  if (!('IntersectionObserver' in window) || prefersReducedMotion) {
+  if (!('IntersectionObserver' in window)) {
     videos.forEach(playVideo);
     return;
   }
