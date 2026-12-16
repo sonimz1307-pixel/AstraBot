@@ -8267,7 +8267,7 @@ function renderVideoModeFields(model) {
     }
     const durations = Array.from({ length: 27 }, (_, index) => index + 4).map((value) => [String(value), `${value} sec`]);
     addFields(`${fieldSelect('Duration', 'video_duration', state.video.duration || '5', durations)}${fieldSelect('Aspect ratio', 'video_aspectRatio', state.video.aspectRatio || '16:9', [['1:1','1:1'],['4:3','4:3'],['3:4','3:4'],['16:9','16:9'],['9:16','9:16'],['21:9','21:9']])}`);
-    parts.push(`<div class="inspector-card"><div class="help-text">Seedance 2.5: лимит prompt — 20 480 UTF-16 units. Тариф: 480p — 2 ток./сек, 720p — 4,5 ток./сек + 1 токен за запуск. Для видео-референсов учитывается входная длительность. Генерации отключены до проверки.</div></div>`);
+    parts.push(`<div class="inspector-card"><div class="help-text">KIE подтвердил максимум 20 480 символов, но не уточнил подсчёт emoji. NABEX использует консервативный счётчик UTF-16. Тариф: 480p — 2 ток./сек, 720p — 4,5 ток./сек + 1 токен за запуск. Для видео-референсов учитывается входная длительность. Генерации отключены до проверки.</div></div>`);
     return parts.join('');
   }
 
