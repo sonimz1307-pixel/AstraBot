@@ -7,6 +7,7 @@ from uuid import uuid4
 from fastapi import FastAPI, Request, Response
 
 from tg_update_queue import enqueue_tg_update_job, get_tg_update_queue_stats
+from telegram_update_metrics import format_webhook_enqueue_timing
 
 
 app = FastAPI(title="AstraBot Telegram Webhook")
@@ -55,12 +56,17 @@ async def telegram_webhook(secret: str, request: Request):
         "source": "tg_webhook.py",
     }
 
+    enqueue_started = time.perf_counter()
     try:
         await enqueue_tg_update_job(job, queue_name=TG_UPDATE_QUEUE_NAME)
     except Exception as exc:
+        enqueue_ms = (time.perf_counter() - enqueue_started) * 1000.0
+        print(format_webhook_enqueue_timing(update, enqueue_ms, "error"), flush=True)
         print(f"[tg_webhook] Redis enqueue failed job_id={job_id}: {exc!r}", flush=True)
         traceback.print_exc()
         # Telegram will retry when webhook returns a 5xx response.
         return Response(status_code=503)
 
+    enqueue_ms = (time.perf_counter() - enqueue_started) * 1000.0
+    print(format_webhook_enqueue_timing(update, enqueue_ms, "success"), flush=True)
     return {"ok": True, "queued": True, "job_id": job_id}
