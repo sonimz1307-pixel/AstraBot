@@ -210,11 +210,16 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("'seedance25-720p'", frontend)
         self.assertIn("20 480", frontend)
         self.assertIn("state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW", frontend)
-        self.assertIn("elif provider == \"seedance25\":", api)
+        self.assertIn('if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:', api)
+        self.assertIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0")', api)
         self.assertIn("validate_seedance25_prompt(prompt)", api)
         self.assertIn("SEEDANCE25_RETAIL_TOKENS_PER_SEC_NO_VIDEO", adapter)
         self.assertIn('"seedance25-480p": 2.0', adapter)
         self.assertIn('"seedance25-720p": 4.5', adapter)
+        self.assertIn("seedance25_tokens_for_run(", _read("main.py"))
+        self.assertIn("seedance25_pricing_breakdown(", api)
+        self.assertIn("SEEDANCE25_RETAIL_EXTRA_TOKENS = 1", adapter)
+        self.assertIn("const rate = model === 'seedance25-480p' ? 2 : 4.5;", frontend)
 
 
 if __name__ == "__main__":
