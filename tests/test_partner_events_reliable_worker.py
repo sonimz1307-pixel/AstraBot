@@ -195,6 +195,30 @@ class PartnerEventsBehaviorTests(unittest.IsolatedAsyncioTestCase):
         env["ack_reliable_job"].assert_awaited_once()
 
 
+class PartnerEventsHeartbeatTests(unittest.IsolatedAsyncioTestCase):
+    async def test_transient_redis_error_is_not_treated_as_lease_success(self):
+        import asyncio
+        from unittest.mock import AsyncMock, patch
+
+        source = (ROOT / "worker_chat.py").read_text(encoding="utf-8")
+        node = _function(ast.parse(source), "_partner_events_lease_heartbeat")
+        module = ast.Module(body=[node], type_ignores=[])
+        touch = AsyncMock(return_value=None)
+        env = {
+            "asyncio": asyncio,
+            "PARTNER_EVENTS_RELIABLE_TOUCH_SEC": 1,
+            "PARTNER_EVENTS_QUEUE_NAME": "test_partner",
+            "touch_reliable_job": touch,
+        }
+        exec(compile(module, "worker_chat.py", "exec"), env)
+
+        with patch("asyncio.sleep", new=AsyncMock(return_value=None)):
+            with self.assertRaisesRegex(RuntimeError, "lease not confirmed"):
+                await env["_partner_events_lease_heartbeat"]({"job_id": "test-heartbeat"})
+
+        touch.assert_awaited_once()
+
+
 class PartnerTopupDispatchTests(unittest.IsolatedAsyncioTestCase):
     def _process_partner_event(self, apply_topup_event):
         import asyncio
