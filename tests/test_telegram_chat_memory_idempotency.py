@@ -19,6 +19,12 @@ class FakeRedis:
         self.data.pop(key, None)
         return 1
 
+    async def eval(self, script, numkeys, lock_key, memory_key, owner, payload, ttl):
+        if self.data.get(lock_key) != owner:
+            return 0
+        self.data[memory_key] = payload
+        return 1
+
 
 class TelegramChatMemoryIdempotencyTests(unittest.IsolatedAsyncioTestCase):
     async def test_same_turn_id_is_appended_only_once(self):
@@ -65,6 +71,25 @@ class TelegramChatMemoryIdempotencyTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(memory["hist"][0], {"role": "user", "content": "old"})
         self.assertEqual(memory["turn_ids"], ["job-new"])
+
+    async def test_stale_lock_owner_cannot_overwrite_chat_memory(self):
+        redis = FakeRedis()
+        redis.data["chat-lock"] = "owner-a"
+        with patch.object(chat_memory_redis, "get_redis", return_value=redis):
+            await chat_memory_redis.add_tg_chat_turn(
+                101, 202, user_text="first", assistant_text="one",
+                turn_id="job-1", lock_key="chat-lock", lock_token="owner-a",
+            )
+            redis.data["chat-lock"] = "owner-b"
+            with self.assertRaisesRegex(RuntimeError, "lock ownership lost"):
+                await chat_memory_redis.add_tg_chat_turn(
+                    101, 202, user_text="second", assistant_text="two",
+                    turn_id="job-2", lock_key="chat-lock", lock_token="owner-a",
+                )
+
+        memory = chat_memory_redis._normalize_memory(redis.data[chat_memory_redis._tg_key(101, 202)])
+        self.assertEqual(memory["turn_ids"], ["job-1"])
+        self.assertEqual(len(memory["hist"]), 2)
 
 
 if __name__ == "__main__":
