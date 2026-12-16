@@ -12534,6 +12534,7 @@ function render() {
   renderLandingView();
   enhanceCustomSelects();
   attachImageCompareInteractions();
+  // Mobile Workspace must not initialize the hidden showcase's media observer.
   if (state.view !== 'workspace') initShowcaseMedia();
   restoreRenderSnapshot(snapshot);
 }
