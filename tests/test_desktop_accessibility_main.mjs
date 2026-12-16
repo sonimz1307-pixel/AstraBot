@@ -136,7 +136,7 @@ try {
       const element = document.getElementById(id);
       if (!element) return false;
       if (element.tagName === 'IFRAME') return !!(element.getAttribute('title') || '').trim();
-      if (id.endsWith('dialog')) return !!(element.getAttribute('aria-labelledby') || '').trim();
+      if (id === 'nabex-a11y-main-dialog') return !!(element.getAttribute('aria-labelledby') || '').trim();
       return !!(element.getAttribute('aria-label') || '').trim();
     });
   }, { timeout: 10000 });
