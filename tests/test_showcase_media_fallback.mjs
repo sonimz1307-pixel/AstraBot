@@ -52,6 +52,7 @@ try {
     };
   });
 
+  console.log('Showcase fallback debug: ' + JSON.stringify(states));
   assert.equal(states.fallbackBound, 'true', 'The visible showcase video must have fallback event handlers');
   assert.equal(states.before, '0', 'The video must remain hidden before its first frame');
   assert.equal(states.loaded, '1', 'A loaded video frame must reveal the video');
