@@ -226,6 +226,10 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("До 10 MP3/WAV, суммарно до 30 секунд.", frontend)
         self.assertIn("function isAllowedSeedance25ImageFile(file)", frontend)
         self.assertIn("function isAllowedSeedance25VideoFile(file)", frontend)
+        self.assertIn("function limitSeedance25ReferenceFiles(id, files)", frontend)
+        self.assertIn("maxCount: 30, maxBytes: 30 * 1024 * 1024", frontend)
+        self.assertIn("maxCount: 10, maxBytes: 200 * 1024 * 1024", frontend)
+        self.assertIn("maxCount: 10, maxBytes: 15 * 1024 * 1024", frontend)
         self.assertIn("Для Seedance 2.5 video refs доступны только MP4.", frontend)
 
 
