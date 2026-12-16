@@ -8261,8 +8261,8 @@ function renderVideoModeFields(model) {
 
   if (state.video.provider === 'seedance25') {
     if (mode === 'omni_reference') {
-      addUpload('Image references', 'video_referenceImages', 'До 30 изображений.', true, 'image/*');
-      addUpload('Video references', 'video_referenceVideos', 'До 10 видео, суммарно до 30 секунд.', true, 'video/mp4,video/quicktime');
+      addUpload('Image references', 'video_referenceImages', 'До 30 изображений. PNG/JPG, до 30 МБ на файл.', true, 'image/png,image/jpeg');
+      addUpload('Video references', 'video_referenceVideos', 'До 10 видео MP4, суммарно до 30 секунд.', true, 'video/mp4');
       addUpload('Audio references', 'video_referenceAudios', 'До 10 MP3/WAV, суммарно до 30 секунд.', true, '.mp3,.wav,audio/mpeg,audio/wav,audio/x-wav');
     }
     const durations = Array.from({ length: 27 }, (_, index) => index + 4).map((value) => [String(value), `${value} sec`]);
@@ -8780,13 +8780,19 @@ function sectionUpload(label, id, help, multiple = false, accept = 'image/*') {
   const normalizedAccept = String(accept || '').toLowerCase();
   let acceptLabel = 'PNG / JPG / WEBP';
   if (normalizedAccept.includes('audio/') || normalizedAccept.includes('.mp3') || normalizedAccept.includes('.wav')) {
-    acceptLabel = 'MP3';
+    acceptLabel = normalizedAccept.includes('.wav') || normalizedAccept.includes('audio/wav') || normalizedAccept.includes('audio/x-wav')
+      ? 'MP3 / WAV'
+      : 'MP3';
   } else if (normalizedAccept.includes('video/') || normalizedAccept.includes('.mp4') || normalizedAccept.includes('.mov') || normalizedAccept.includes('.webm')) {
-    if (normalizedAccept.includes('quicktime') || normalizedAccept.includes('.mov')) {
+    if (normalizedAccept === 'video/mp4') {
+      acceptLabel = 'MP4';
+    } else if (normalizedAccept.includes('quicktime') || normalizedAccept.includes('.mov')) {
       acceptLabel = normalizedAccept.includes('webm') || normalizedAccept === 'video/*' ? 'MP4 / MOV / WEBM' : 'MP4 / MOV';
     } else {
       acceptLabel = 'MP4 / MOV / WEBM';
     }
+  } else if (normalizedAccept === 'image/png,image/jpeg') {
+    acceptLabel = 'PNG / JPG';
   }
   const selectedMarkup = asset ? (
     Array.isArray(asset)
