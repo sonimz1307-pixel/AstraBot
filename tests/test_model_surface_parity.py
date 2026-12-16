@@ -220,6 +220,10 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("seedance25_pricing_breakdown(", api)
         self.assertIn("SEEDANCE25_RETAIL_EXTRA_TOKENS = 1", adapter)
         self.assertIn("const rate = model === 'seedance25-480p' ? 2 : 4.5;", frontend)
+        self.assertIn("image/png,image/jpeg", frontend)
+        self.assertIn("video/mp4", frontend)
+        self.assertIn("До 10 видео MP4, суммарно до 30 секунд.", frontend)
+        self.assertIn("До 10 MP3/WAV, суммарно до 30 секунд.", frontend)
 
 
 if __name__ == "__main__":
