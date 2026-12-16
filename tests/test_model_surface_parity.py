@@ -44,7 +44,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
     def test_seedance25_telegram_image_to_video_uses_reference_submission(self):
         worker = _read("worker_redactor.py")
         self.assertIn('mode in {"image_to_video", "omni_reference"}', worker)
-        self.assertIn('mode == "image_to_video" and not image_urls', worker)
+        self.assertIn('elif not image_urls:', worker)
         self.assertIn("run_seedance25_omni_reference_urls(", worker)
         self.assertIn('mode == "text_to_video"', worker)
 
