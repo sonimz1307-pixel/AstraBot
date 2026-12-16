@@ -4976,7 +4976,7 @@ function renderWorkspace() {
   sanitizeLegacySidebarBalanceCard();
   sanitizeLegacySiteCreatorLayout();
   attachImageCompareInteractions();
-  initShowcaseMedia();
+  // Showcase media is initialized by render() only when the showcase is visible.
   initSwitchxMaskEditor().catch(() => {});
 }
 
@@ -8957,7 +8957,7 @@ function closeCustomSelects(except = null) {
 }
 
 function buildCustomSelect(select) {
-  if (!select || select.dataset.customized === 'true') return;
+  if (!select || select.dataset.customized === 'true' || select.matches('[data-nabex-language]')) return;
   select.dataset.customized = 'true';
   select.classList.add('native-select-hidden');
 
@@ -12534,6 +12534,7 @@ function render() {
   renderLandingView();
   enhanceCustomSelects();
   attachImageCompareInteractions();
+  // Mobile Workspace must not initialize the hidden showcase's media observer.
   if (state.view !== 'workspace') initShowcaseMedia();
   restoreRenderSnapshot(snapshot);
 }
@@ -12854,12 +12855,22 @@ function initShowcaseMedia() {
   const playVideo = (video) => {
     video.muted = true;
     video.playsInline = true;
-    if (prefersReducedMotion) return;
+    if (prefersReducedMotion) {
+      if (video.dataset.showcaseSrc && !video.getAttribute('src')) {
+        video.preload = 'metadata';
+        video.src = video.dataset.showcaseSrc;
+      }
+      return;
+    }
+    // NABEX_SHOWCASE_LAZY_V1
+    if (video.dataset.showcaseSrc && !video.getAttribute('src')) {
+      video.src = video.dataset.showcaseSrc;
+    }
     const playPromise = video.play();
     if (playPromise && typeof playPromise.catch === 'function') playPromise.catch(() => {});
   };
 
-  if (!('IntersectionObserver' in window) || prefersReducedMotion) {
+  if (!('IntersectionObserver' in window)) {
     videos.forEach(playVideo);
     return;
   }

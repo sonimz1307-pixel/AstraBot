@@ -421,6 +421,7 @@
     }
 
   </style>
+  <link rel="stylesheet" href="./nabex-language.css?v=20261216-language-v3" />
   <script src="./nabex-payments.js?v=tbank-20261206"></script>
 </head>
 <body>
@@ -432,6 +433,12 @@
       </div>
       <div class="nav">
         <a class="pill" href="./index.html">Вернуться к витрине</a>
+        <label class="nabex-language-switch" aria-label="Язык интерфейса">
+          <select data-nabex-language aria-label="Язык интерфейса">
+            <option value="ru">RU</option>
+            <option value="en">EN</option>
+          </select>
+        </label>
         <button class="btn" type="button" data-action="open-workspace-auth">Профиль</button>
       </div>
     </header>
@@ -973,5 +980,6 @@
       setActiveTab(params.get('tab') || 'tokens', false);
     })();
   </script>
+  <script src="./nabex-language-v3.js?v=20261216-language-v3"></script>
 </body>
 </html>
