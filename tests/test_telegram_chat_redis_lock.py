@@ -15,16 +15,20 @@ ROOT = Path(__file__).resolve().parents[1]
 def _load_lock_helpers(redis):
     source = (ROOT / "worker_chat.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
-    names = {"_redis_lock_heartbeat", "_redis_lock", "_assert_chat_lock_owned"}
+    names = {"_ChatLockLease", "_redis_lock_heartbeat", "_redis_lock", "_assert_chat_lock_owned"}
     nodes = [
         node for node in tree.body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name in names
+        if (
+            isinstance(node, ast.ClassDef) and node.name in names
+        ) or (
+            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in names
+        )
     ]
     assert {node.name for node in nodes} == names
     namespace = {
         "asyncio": asyncio,
         "Any": Any,
+        "dataclass": __import__("dataclasses").dataclass,
         "asynccontextmanager": asynccontextmanager,
         "uuid": SimpleNamespace(uuid4=lambda: "test-owner"),
         "time": SimpleNamespace(time=lambda: 100.0),
@@ -77,9 +81,9 @@ class TelegramChatRedisLockTests(unittest.IsolatedAsyncioTestCase):
         redis = FakeRedis()
         ns = _load_lock_helpers(redis)
 
-        async with ns["_redis_lock"]("tgchat:11:22") as lost:
+        async with ns["_redis_lock"]("tgchat:11:22") as lease:
             await asyncio.sleep(0.045)
-            self.assertFalse(lost.is_set())
+            self.assertFalse(lease.lost.is_set())
             self.assertGreaterEqual(redis.refresh_calls, 2)
             self.assertEqual(redis.refreshed_ttls, [30] * redis.refresh_calls)
 
@@ -92,10 +96,10 @@ class TelegramChatRedisLockTests(unittest.IsolatedAsyncioTestCase):
         ns = _load_lock_helpers(redis)
 
         with self.assertRaisesRegex(RuntimeError, "прервана"):
-            async with ns["_redis_lock"]("tgchat:11:22") as lost:
+            async with ns["_redis_lock"]("tgchat:11:22") as lease:
                 await asyncio.sleep(0.03)
-                self.assertTrue(lost.is_set())
-                ns["_assert_chat_lock_owned"](lost)
+                self.assertTrue(lease.lost.is_set())
+                ns["_assert_chat_lock_owned"](lease)
 
         self.assertEqual(redis.values, {"astrabot:lock:tgchat:11:22": "new-owner"})
 
