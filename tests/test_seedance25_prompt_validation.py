@@ -72,10 +72,6 @@ class Seedance25PromptLimitTests(unittest.TestCase):
                 kie.validate_seedance25_prompt("😀" * 10241)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class _Seedance25GateRequest:
     async def form(self):
         return {
@@ -105,3 +101,6 @@ class Seedance25WorkspaceLaunchGateTests(unittest.IsolatedAsyncioTestCase):
         debit.assert_not_called()
         price.assert_not_called()
         enqueue.assert_not_called()
+
+if __name__ == "__main__":
+    unittest.main()
