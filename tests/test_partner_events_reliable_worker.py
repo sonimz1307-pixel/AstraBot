@@ -206,6 +206,8 @@ class PartnerEventsHeartbeatTests(unittest.IsolatedAsyncioTestCase):
         touch = AsyncMock(return_value=None)
         env = {
             "asyncio": asyncio,
+            "Dict": dict,
+            "Any": object,
             "PARTNER_EVENTS_RELIABLE_TOUCH_SEC": 1,
             "PARTNER_EVENTS_QUEUE_NAME": "test_partner",
             "touch_reliable_job": touch,
