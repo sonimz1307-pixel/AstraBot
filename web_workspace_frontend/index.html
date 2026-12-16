@@ -25,14 +25,18 @@
 </head>
 <body class="showcase-view">
   <script>
-    // Match the mobile first paint to app.js, which starts phones in Workspace.
+    /* NABEX_MOBILE_LAYOUT_BOOT_V1 */
     (function () {
-      try {
-        if (window.matchMedia && window.matchMedia('(max-width: 900px)').matches) {
-          document.body.classList.remove('showcase-view');
-          document.body.classList.add('workspace-view');
-        }
-      } catch (_) {}
+      if (!window.matchMedia || !window.matchMedia('(max-width: 900px)').matches) return;
+      var studio = 'chat';
+      try { studio = localStorage.getItem('astrabot:studio') || 'chat'; } catch (_) {}
+      if (studio === 'workspace' || studio === 'billing') studio = 'chat';
+      var classes = document.body.classList;
+      classes.remove('showcase-view');
+      classes.add('workspace-view');
+      classes.toggle('mobile-chat-studio', studio === 'chat');
+      classes.toggle('mobile-prompt-library', studio === 'library');
+      classes.toggle('mobile-profile-cabinet', studio === 'profile');
     })();
   </script>
   <div id="mobileSplashScreen" class="mobile-splash-screen" aria-hidden="true">
