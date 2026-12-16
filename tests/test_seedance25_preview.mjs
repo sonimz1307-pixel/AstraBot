@@ -51,6 +51,8 @@ try {
           model: state.video.model,
           mode: state.video.mode,
           runDisabled: !!runButton?.disabled,
+          runButtonLabel: runButton?.textContent?.trim(),
+          costHelper: document.querySelector('.studio-run-card .help-text')?.textContent?.trim(),
           promptMaxLength: prompt?.maxLength,
           promptCounter: prompt?.closest('.workspace-prompt-card')
             ?.querySelector('.workspace-prompt-counter')?.textContent?.trim(),
@@ -69,7 +71,16 @@ try {
       assert.equal(snapshot.model, 'seedance25-720p');
       assert.equal(snapshot.mode, 'text_to_video');
       assert.equal(snapshot.runDisabled, true, 'Generation button must remain disabled');
+      assert.equal(snapshot.runButtonLabel, '🔒 24 ток.', '720p tariff must be 4.5 tokens/sec plus one launch token for 5 seconds.');
+      assert.match(snapshot.costHelper, /4\.5 ток\.\/сек \+ 1 токен за запуск/);
       assert.equal(snapshot.promptMaxLength, 20480);
+
+      await page.locator('#video_model').selectOption('seedance25-480p');
+      await page.waitForFunction(() => state.video.model === 'seedance25-480p'
+        && document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 11 ток.');
+      assert.equal(await page.locator('#videoRunPrimaryBtn').evaluate((button) => button.disabled), true);
+      await page.locator('#video_model').selectOption('seedance25-720p');
+      await page.waitForFunction(() => state.video.model === 'seedance25-720p');
       assert.equal(snapshot.promptCounter, '0 / 20 480 UTF-16');
       assert.deepEqual(snapshot.modelIds, ['seedance25-480p', 'seedance25-720p']);
       assert.deepEqual(snapshot.modeIds, ['omni_reference', 'text_to_video']);
@@ -124,6 +135,10 @@ try {
       assert.match(omni.videoHint, /10 видео MP4.*30 сек/);
       assert.match(omni.audioHint, /10 MP3\/WAV.*30 сек/);
       assert.equal(omni.runDisabled, true, 'Omni Reference preview must keep generation locked');
+      assert.match(
+        await page.locator('.studio-run-card .help-text').textContent(),
+        /Для видео-референсов стоимость зависит от длительности входного видео.*4\.5 ток\.\/сек \+ 1 токен за запуск/,
+      );
 
       await page.locator('#video_referenceImages').setInputFiles({
         name: 'reference.png', mimeType: 'image/png', buffer: Buffer.from('png-test')
