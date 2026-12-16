@@ -1,0 +1,61 @@
+name: NABEX mobile tariffs language layout patch check
+
+on:
+  push:
+    branches:
+      - audit/nabex-production-css-coverage-20261216
+    paths:
+      - 'tools/patch_nabex_tariffs_mobile_language_layout.py'
+      - '.github/workflows/nabex-mobile-tariffs-layout-patch-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile patch utility
+        run: python3 -m py_compile tools/patch_nabex_tariffs_mobile_language_layout.py
+      - name: Verify dry-run, apply, idempotence and rollback
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="$(mktemp -d)"
+          mkdir -p "$ROOT"
+          cat > "$ROOT/tariffs.html" <<'HTML'
+          <!doctype html>
+          <html lang="ru">
+          <head><style>.topbar{display:flex}.nav{display:grid}</style></head>
+          <body>
+            <header class="topbar">
+              <div class="brand">NABEX WORKSPACE</div>
+              <div class="nav">
+                <label class="nabex-language-switch"><select data-nabex-language><option>RU</option></select></label>
+                <a class="pill" href="./index.html">Вернуться к витрине</a>
+                <button class="btn">Профиль</button>
+              </div>
+            </header>
+          </body>
+          </html>
+          HTML
+          BEFORE="$(sha256sum "$ROOT/tariffs.html" | cut -d' ' -f1)"
+          python3 tools/patch_nabex_tariffs_mobile_language_layout.py --root "$ROOT" | tee "$ROOT/dry-run.log"
+          AFTER_DRY="$(sha256sum "$ROOT/tariffs.html" | cut -d' ' -f1)"
+          test "$BEFORE" = "$AFTER_DRY"
+          OUTPUT="$(python3 tools/patch_nabex_tariffs_mobile_language_layout.py --root "$ROOT" --apply)"
+          printf '%s\n' "$OUTPUT"
+          printf '%s\n' "$OUTPUT" | grep -q 'NABEX_MOBILE_TARIFFS_LAYOUT=PATCH_APPLIED'
+          printf '%s\n' "$OUTPUT" | grep -q 'NGINX_RESTART=NOT_REQUIRED'
+          BACKUP="$(printf '%s\n' "$OUTPUT" | sed -n 's/^BACKUP=//p')"
+          test -f "$BACKUP"
+          grep -q 'NABEX_MOBILE_TARIFFS_LANGUAGE_LAYOUT_V1' "$ROOT/tariffs.html"
+          grep -q '"profile language"' "$ROOT/tariffs.html"
+          PATCHED="$(sha256sum "$ROOT/tariffs.html" | cut -d' ' -f1)"
+          python3 tools/patch_nabex_tariffs_mobile_language_layout.py --root "$ROOT" | grep -q 'ALREADY_INSTALLED'
+          test "$PATCHED" = "$(sha256sum "$ROOT/tariffs.html" | cut -d' ' -f1)"
+          python3 tools/patch_nabex_tariffs_mobile_language_layout.py --root "$ROOT" --rollback "$BACKUP"
+          test "$BEFORE" = "$(sha256sum "$ROOT/tariffs.html" | cut -d' ' -f1)"
+          echo "PATCH_UTILITY_TESTS=PASS"
