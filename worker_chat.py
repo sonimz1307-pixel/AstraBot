@@ -101,9 +101,10 @@ TG_BROADCAST_PROGRESS_EVERY = int(os.getenv("TG_BROADCAST_PROGRESS_EVERY", "500"
 
 AI_CHAT_FILE_MAX_BYTES = int(os.getenv("AI_CHAT_FILE_MAX_BYTES", str(10 * 1024 * 1024)) or str(10 * 1024 * 1024))
 AI_CHAT_FILE_TEXT_MAX_CHARS = int(os.getenv("AI_CHAT_FILE_TEXT_MAX_CHARS", "50000") or "50000")
-CHAT_USER_LOCK_TTL_SEC = int(os.getenv("CHAT_USER_LOCK_TTL_SEC", "180") or "180")
+CHAT_USER_LOCK_TTL_SEC = max(1, int(os.getenv("CHAT_USER_LOCK_TTL_SEC", "180") or "180"))
 CHAT_USER_LOCK_WAIT_SEC = float(os.getenv("CHAT_USER_LOCK_WAIT_SEC", "1.0") or "1.0")
 CHAT_USER_LOCK_MAX_WAIT_SEC = float(os.getenv("CHAT_USER_LOCK_MAX_WAIT_SEC", "240") or "240")
+CHAT_USER_LOCK_HEARTBEAT_SEC = max(0.25, min(30.0, CHAT_USER_LOCK_TTL_SEC / 3.0))
 
 TG_LONG_ANSWER_FILE_THRESHOLD = int(os.getenv("TG_LONG_ANSWER_FILE_THRESHOLD", "3500") or "3500")
 TG_LONG_ANSWER_PREVIEW_CHARS = int(os.getenv("TG_LONG_ANSWER_PREVIEW_CHARS", "400") or "400")
@@ -340,29 +341,87 @@ async def _typing_heartbeat(chat_id: int, stop: asyncio.Event) -> None:
             continue
 
 
+async def _redis_lock_heartbeat(
+    r: Any,
+    key: str,
+    token: str,
+    stop: asyncio.Event,
+    lost: asyncio.Event,
+) -> None:
+    """Extend a chat lock only while this worker still owns its Redis key."""
+    refresh_script = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
+    return 1
+end
+return 0
+"""
+    ttl = max(1, int(CHAT_USER_LOCK_TTL_SEC))
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=CHAT_USER_LOCK_HEARTBEAT_SEC)
+            return
+        except asyncio.TimeoutError:
+            pass
+        try:
+            owned = bool(int(await r.eval(refresh_script, 1, key, token, ttl) or 0))
+        except Exception as exc:
+            # Retry transient Redis errors; a later compare-and-refresh detects lost ownership.
+            print(f"[chat_worker] Redis chat lock refresh failed: {type(exc).__name__}", flush=True)
+            continue
+        if not owned:
+            lost.set()
+            print("[chat_worker] Redis chat lock ownership lost; protected writes will stop.", flush=True)
+            return
+
+
 @asynccontextmanager
 async def _redis_lock(lock_name: str):
     r = await get_redis()
     token = str(uuid.uuid4())
     key = f"astrabot:lock:{lock_name}"
+    ttl = max(1, int(CHAT_USER_LOCK_TTL_SEC))
     start = time.time()
     acquired = False
     while time.time() - start < CHAT_USER_LOCK_MAX_WAIT_SEC:
-        acquired = bool(await r.set(key, token, nx=True, ex=CHAT_USER_LOCK_TTL_SEC))
+        acquired = bool(await r.set(key, token, nx=True, ex=ttl))
         if acquired:
             break
         await asyncio.sleep(CHAT_USER_LOCK_WAIT_SEC)
     if not acquired:
         raise TimeoutError(f"Не удалось получить lock для {lock_name}")
+
+    stop = asyncio.Event()
+    lost = asyncio.Event()
+    heartbeat = asyncio.create_task(_redis_lock_heartbeat(r, key, token, stop, lost))
+    release_script = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
     try:
-        yield
+        yield lost
     finally:
+        stop.set()
+        if not heartbeat.done():
+            heartbeat.cancel()
         try:
-            current = await r.get(key)
-            if current == token:
-                await r.delete(key)
-        except Exception:
+            await heartbeat
+        except asyncio.CancelledError:
             pass
+        except Exception as exc:
+            print(f"[chat_worker] Redis chat lock heartbeat stopped: {type(exc).__name__}", flush=True)
+        try:
+            # Atomic compare-and-delete prevents an expired owner's cleanup from deleting a new lock.
+            await r.eval(release_script, 1, key, token)
+        except Exception as exc:
+            print(f"[chat_worker] Redis chat lock release failed: {type(exc).__name__}", flush=True)
+
+
+def _assert_chat_lock_owned(lock_lost: asyncio.Event) -> None:
+    if lock_lost.is_set():
+        raise RuntimeError("Обработка диалога прервана. Повтори сообщение, пожалуйста.")
 
 
 
@@ -481,12 +540,14 @@ async def process_tg_ai_chat_job(job: Dict[str, Any]) -> None:
     stop = asyncio.Event()
     typing_task = asyncio.create_task(_typing_heartbeat(chat_id, stop))
     try:
-        async with _redis_lock(f"tgchat:{chat_id}:{user_id}"):
+        async with _redis_lock(f"tgchat:{chat_id}:{user_id}") as chat_lock_lost:
             user_payload, memory_user, image_bytes_list, storage_url = await _prepare_tg_file_context(job, incoming_text)
+            _assert_chat_lock_owned(chat_lock_lost)
             if model_key == "openai":
                 memory = await get_tg_chat_memory(chat_id, user_id)
             else:
                 memory = await maybe_summarize_tg_chat_memory(chat_id, user_id)
+            _assert_chat_lock_owned(chat_lock_lost)
             history = (memory.get("hist") or [])[-AI_CHAT_HISTORY_MAX:]
             summary = str(memory.get("summary") or "")
 
@@ -494,6 +555,7 @@ async def process_tg_ai_chat_job(job: Dict[str, Any]) -> None:
             if model_key == "openai":
                 model_actual = KIE_GPT_MODEL
                 image_urls = [await kie_gpt_image_url(raw, storage_url) for raw in image_bytes_list]
+                _assert_chat_lock_owned(chat_lock_lost)
                 answer = await kie_gpt_chat_answer(
                     user_text=user_payload,
                     system_prompt=system_prompt,
@@ -517,7 +579,9 @@ async def process_tg_ai_chat_job(job: Dict[str, Any]) -> None:
                     model=model_actual,
                     raise_on_error=kie_claude_is_fable_model(model_actual) and _job_charge_tokens(job) > 0,
                 )
+            _assert_chat_lock_owned(chat_lock_lost)
             await add_tg_chat_turn(chat_id, user_id, user_text=memory_user, assistant_text=answer)
+            _assert_chat_lock_owned(chat_lock_lost)
 
         await tg_delete_message(chat_id, status_message_id)
         await tg_send_long_message(chat_id, answer, reply_markup=reply_markup, user_id=user_id, job_id=str(job.get("job_id") or ""))
