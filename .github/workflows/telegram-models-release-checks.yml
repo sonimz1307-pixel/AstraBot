@@ -46,7 +46,12 @@ jobs:
             worker_workspace_image.py \
             gpt_image_26_queue.py \
             nano_banana_3_queue.py \
-            model_surface_contract.py
+            model_surface_contract.py \
+            worker_chat.py \
+            chat_memory_redis.py \
+            telegram_chat_staging_worker.py
+      - name: Test reliable Telegram AI chat and staging isolation
+        run: python -m unittest discover -s tests -p 'test_telegram_chat_*.py' -v
       - name: Test GPT Image 2.6 Telegram and worker integration
         run: python -m unittest discover -s tests -p 'test_gpt_image_26_*.py' -v
       - name: Test Nano Banana 3 Telegram and worker integration
