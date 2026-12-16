@@ -129,20 +129,24 @@ class NanoBanana3TelegramWebhookTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(bot, "nb3_quote_tokens", side_effect=lambda value: prices[str(value).upper()]):
             keyboard = bot._nano_banana_3_settings_inline_kb({"resolution": "1K"})
 
-        resolution_rows = keyboard["inline_keyboard"][:2]
-        self.assertEqual([len(row) for row in resolution_rows], [2, 2])
+        resolution_rows = keyboard["inline_keyboard"][:4]
+        self.assertEqual([len(row) for row in resolution_rows], [1, 1, 1, 1])
         self.assertEqual(
             [[button["text"] for button in row] for row in resolution_rows],
             [
-                ["✅ 1K · 2 ток.", "2K · 3 ток."],
-                ["4K · 5 ток.", "8K · 9 ток."],
+                ["✅ 1K · 2 ток."],
+                ["2K · 3 ток."],
+                ["4K · 5 ток."],
+                ["8K · 9 ток."],
             ],
         )
         self.assertEqual(
             [[button["callback_data"] for button in row] for row in resolution_rows],
             [
-                ["nb3:res:1K", "nb3:res:2K"],
-                ["nb3:res:4K", "nb3:res:8K"],
+                ["nb3:res:1K"],
+                ["nb3:res:2K"],
+                ["nb3:res:4K"],
+                ["nb3:res:8K"],
             ],
         )
 
