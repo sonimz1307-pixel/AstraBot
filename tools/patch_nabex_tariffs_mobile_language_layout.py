@@ -151,7 +151,6 @@ def main() -> int:
         tmp.unlink()
     tmp.write_bytes(updated.encode("utf-8"))
     os.chmod(tmp, stat.S_IMODE(st.st_mode))
-    os.chown(tmp, st.st_uid, st.st_gid)
     os.replace(tmp, target)
 
     final = target.read_bytes()
