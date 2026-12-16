@@ -200,5 +200,22 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("nb3:format:", main)
 
 
+    def test_seedance25_workspace_is_listed_but_generation_remains_locked(self):
+        frontend = _read("web_workspace_frontend/app.js")
+        api = _read("app/routers/web_workspace_api.py")
+        adapter = _read("seedance_25_kie.py")
+        self.assertIn("const SEEDANCE25_PREVIEW = true", frontend)
+        self.assertIn("seedance25: {", frontend)
+        self.assertIn("'seedance25-480p'", frontend)
+        self.assertIn("'seedance25-720p'", frontend)
+        self.assertIn("20 480", frontend)
+        self.assertIn("state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW", frontend)
+        self.assertIn("elif provider == \"seedance25\":", api)
+        self.assertIn("validate_seedance25_prompt(prompt)", api)
+        self.assertIn("SEEDANCE25_RETAIL_TOKENS_PER_SEC_NO_VIDEO", adapter)
+        self.assertIn('"seedance25-480p": 2.0', adapter)
+        self.assertIn('"seedance25-720p": 4.5', adapter)
+
+
 if __name__ == "__main__":
     unittest.main()
