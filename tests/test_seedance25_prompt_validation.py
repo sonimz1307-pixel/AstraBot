@@ -39,7 +39,7 @@ def _telegram_prompt_helpers():
     return namespace["_seedance_prompt_append_part"]
 
 
-class Seedance25PromptLimitTests(unittest.TestCase):
+class Seedance25PromptLimitTests(unittest.IsolatedAsyncioTestCase):
     def test_provider_limit_cannot_be_raised_by_environment(self):
         with patch.dict(
             os.environ,
