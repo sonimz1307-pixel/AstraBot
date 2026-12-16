@@ -109,7 +109,7 @@ try {
           const matchesVisibleNode = (selectorText) => {
             const variants = [selectorText];
             const withoutPseudoElements = selectorText
-              .replace(/::[a-zA-Z-]+(?:\([^)]*\\))?/g, '')
+              .replace(/::[a-zA-Z-]+(?:\([^)]*\))?/g, '')
               .replace(/:(before|after|first-line|first-letter)\b/g, '');
             if (withoutPseudoElements !== selectorText) variants.push(withoutPseudoElements);
 
