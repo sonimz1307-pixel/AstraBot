@@ -9,13 +9,13 @@ function between(start, end) {
   assert.ok(a >= 0 && b > a, start);
   return source.slice(a, b);
 }
-function harness({refs = 0, mode = 'text_to_image', prices = [2,4], model = 'gpt-image-2.6-flare'} = {}) {
+function harness({refs = 0, mode = 'text_to_image', prices = [2,4], model = 'gpt-image-2.6-flare', preview = false} = {}) {
   const posts = [];
   let current = prices;
   const files = Array.from({length: refs}, (_, i) => ({file: new Blob(['x'], {type:'image/png'}), name: 'ref'+i+'.png'}));
   const state = {image:{provider:'gpt_image_26', model, mode, prompt:'test', resolution:'1K', aspectRatio:'1:1', image26Quality:'high', image26Background:'transparent', image26Format:'webp', isGenerating:false}};
   const noop = () => {};
-  const ctx = vm.createContext({state, FormData, requireAuth:()=>true, syncImageSelection:noop,
+  const ctx = vm.createContext({state, FormData, GPT_IMAGE26_PREVIEW:preview, requireAuth:()=>true, syncImageSelection:noop,
     getFile:key=>key==='image.sourceImage'?files:null, imageNeedsSourceImage:()=>mode==='image_to_image',
     imageNeedsBaseImage:()=>false, toast:noop, saveState:noop, render:noop, pushRun:noop,
     currentMeta:()=>({provider:'GPT',model:'test'}), startImagePolling:noop,
@@ -114,6 +114,14 @@ test('concurrent click and active generation do not send a duplicate POST', asyn
 test('invalid tariff blocks generation', async()=>{
   const h=harness({prices:[0,4]});
   assert.equal(await h.load(),false);
+  await h.run();
+  assert.equal(h.posts.length,0);
+});
+
+test('GPT Image 2.6 staging preview is host-gated and never submits a generation', async()=>{
+  assert.match(source, /const GPT_IMAGE26_PREVIEW = !!STAGING_PREVIEW_MATCH && BOOT_QUERY\.get\('gpt_image26_preview'\) === '1'/);
+  assert.match(source, /state\.image\.provider === 'gpt_image_26' && GPT_IMAGE26_PREVIEW\) \{\s*toast\([\s\S]*?return;/);
+  const h = harness({preview:true});
   await h.run();
   assert.equal(h.posts.length,0);
 });
