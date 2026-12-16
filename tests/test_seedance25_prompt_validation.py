@@ -44,7 +44,10 @@ class Seedance25PromptLimitTests(unittest.TestCase):
                 "SEEDANCE25_PROMPT_UI_MAX": "30000",
             },
         ):
+            self.assertEqual(20480, len(kie.validate_seedance25_prompt("x" * 20480)))
             self.assertEqual(20480, len(kie._clean_prompt("x" * 20480)))
+            with self.assertRaises(kie.Seedance25KieError):
+                kie.validate_seedance25_prompt("x" * 20481)
             with self.assertRaises(kie.Seedance25KieError):
                 kie._clean_prompt("x" * 20481)
 

@@ -416,7 +416,7 @@ from gemini_omni_video import (
     run_gemini_omni_video,
 )
 from seedance_25_kie import (
-    Seedance25KieError, validate_seedance25_video_edit,
+    Seedance25KieError, validate_seedance25_prompt, validate_seedance25_video_edit,
     Seedance25TaskFailedError, Seedance25TaskPendingError,
     normalize_seedance25_aspect_ratio, normalize_seedance25_duration, normalize_seedance25_mode, normalize_seedance25_resolution,
     run_seedance25_omni_reference, run_seedance25_omni_reference_urls, run_seedance25_text_to_video, seedance25_pricing_breakdown,
@@ -6933,8 +6933,10 @@ async def workspace_video_run(
         if duration == -1:
             aspect_ratio = "adaptive"
         enable_audio = True
-        if len(prompt) > int(os.getenv("SEEDANCE25_PROMPT_UI_MAX", "30000") or "30000"):
-            raise HTTPException(status_code=400, detail="Seedance 2.5: prompt максимум 30 000 символов.")
+        try:
+            prompt = validate_seedance25_prompt(prompt)
+        except Seedance25KieError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
         if mode not in {"text_to_video", "omni_reference"}:
             raise HTTPException(status_code=400, detail="Seedance 2.5 поддерживает только Text→Video и Omni Reference.")
         if mode == "omni_reference":

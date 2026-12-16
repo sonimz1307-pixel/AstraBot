@@ -244,7 +244,8 @@ def _auth_headers() -> Dict[str, str]:
     return {"Authorization": f"Bearer {KIE_API_TOKEN}", "Content-Type": "application/json"}
 
 
-def _clean_prompt(prompt: Any) -> str:
+def validate_seedance25_prompt(prompt: Any) -> str:
+    """Validate prompt length using the shared provider-confirmed cap."""
     text = str(prompt or "").strip()
     if not text:
         raise Seedance25KieError("Seedance 2.5 prompt is required")
@@ -252,6 +253,10 @@ def _clean_prompt(prompt: Any) -> str:
     if len(text) > prompt_limit:
         raise Seedance25KieError(f"Seedance 2.5 prompt is too long. Maximum: {prompt_limit} characters")
     return text
+
+
+def _clean_prompt(prompt: Any) -> str:
+    return validate_seedance25_prompt(prompt)
 
 
 def _looks_like_mp3(data: bytes) -> bool:
