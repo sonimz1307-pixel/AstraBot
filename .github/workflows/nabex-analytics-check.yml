@@ -152,6 +152,7 @@ jobs:
         run: |
           python -m venv .venv-analytics
           .venv-analytics/bin/pip install -r analytics/requirements.txt
+      - run: .venv-analytics/bin/python -m unittest discover -s tests -p 'test_partner_topup_idempotency_postgres.py' -v
       - run: .venv-analytics/bin/python -m unittest discover -s analytics/tests -v
       - run: .venv-analytics/bin/python -m unittest discover -s analytics/tests -p 'test_yookassa_refund_ledger_migration.py' -v
       - run: .venv-analytics/bin/python -m compileall -q analytics
