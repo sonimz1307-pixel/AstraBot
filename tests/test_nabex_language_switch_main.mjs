@@ -12,8 +12,8 @@ const [indexSource, tariffsSource, languageSource, languageCss] = await Promise.
 
 const count = (source, expression) => Array.from(source.matchAll(expression)).length;
 assert.ok(indexSource.includes('href="/blog/"'), 'The homepage must retain the Production Blog link');
-assert.equal(count(indexSource, /<select\\b[^>]*data-nabex-language/gi), 2, 'Homepage must expose RU/EN in the header and mobile drawer');
-assert.equal(count(tariffsSource, /<select\\b[^>]*data-nabex-language/gi), 1, 'Tariffs page must expose its RU/EN selector');
+assert.equal(count(indexSource, /<select\b[^>]*data-nabex-language/gi), 2, 'Homepage must expose RU/EN in the header and mobile drawer');
+assert.equal(count(tariffsSource, /<select\b[^>]*data-nabex-language/gi), 1, 'Tariffs page must expose its RU/EN selector');
 for (const source of [indexSource, tariffsSource]) {
   assert.ok(source.includes('./nabex-language.css?v=20261216-language-v3'), 'Page must load the versioned language stylesheet');
   assert.ok(source.includes('./nabex-language-v3.js?v=20261216-language-v3'), 'Page must load the versioned language script');
@@ -21,10 +21,10 @@ for (const source of [indexSource, tariffsSource]) {
 assert.ok(languageSource.includes("const storageKey = 'nabex:interfaceLanguage'"));
 assert.ok(languageSource.includes("const selector = 'select[data-nabex-language]'"));
 assert.ok(languageSource.includes('window.NabexLanguage'));
-assert.doesNotMatch(languageSource, /\\b(fetch|XMLHttpRequest|WebSocket|EventSource|eval|Function)\\b/,
+assert.doesNotMatch(languageSource, /\b(fetch|XMLHttpRequest|WebSocket|EventSource|eval|Function)\b/,
   'The language asset must not make network requests or execute dynamic code');
 assert.ok(languageCss.includes('.mobile-nav-drawer .nabex-language-switch'));
-assert.match(languageCss, /@media \\(max-width: 900px\\)[\\s\\S]*\\.site-topbar__actions[\\s\\S]*flex-wrap:\\s*wrap/);
+assert.match(languageCss, /@media \(max-width: 900px\)[\s\S]*\.site-topbar__actions[\s\S]*flex-wrap:\s*wrap/);
 
 const browser = await chromium.launch({ headless: true });
 const routeLocalOnly = async (page) => {
