@@ -7291,7 +7291,7 @@ async def workspace_video_run(
         # safely treat a missing Redis marker as a genuinely unqueued charge.
         if provider == "seedance25" and cost_tokens > 0 and charge_reason:
             try:
-                await asyncio.to_thread(
+                charge_result = await asyncio.to_thread(
                     charge_seedance25_once,
                     uid,
                     int(cost_tokens),
@@ -7303,6 +7303,19 @@ async def workspace_video_run(
                     status_code=402,
                     detail=f"Недостаточно токенов. Нужно: {charge_exc.required} ток. Баланс: {charge_exc.balance} ток.",
                 ) from charge_exc
+            if bool((charge_result or {}).get("already_charged")):
+                existing_generation = get_workspace_generation_row(uid, requested_generation_id)
+                if existing_generation:
+                    return _workspace_video_idempotent_replay(
+                        uid, existing_generation, provider_label="Seedance 2.5"
+                    )
+                raise HTTPException(
+                    status_code=503,
+                    detail=(
+                        "Списание по этому запросу уже существует, но запись генерации не подтверждена. "
+                        "Повторный запуск остановлен до сверки биллинга; токены повторно не списываются."
+                    ),
+                )
             charged = True
         elif provider not in {"wan3", "happywan"} and cost_tokens > 0 and charge_reason:
             try:
