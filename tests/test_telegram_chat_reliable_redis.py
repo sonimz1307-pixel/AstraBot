@@ -1,0 +1,185 @@
+"""Real Redis integration tests for the Telegram AI chat Streams queue."""
+import ast
+import asyncio
+import os
+import pathlib
+import unittest
+from uuid import uuid4
+
+os.environ.setdefault(
+    "REDIS_URL",
+    os.getenv("NABEX_TEST_REDIS_URL", "redis://127.0.0.1:6379/15"),
+)
+
+import queue_redis
+
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def _function(tree, name):
+    return next(
+        node for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name
+    )
+
+
+class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        suffix = uuid4().hex
+        self.queue_name = f"tg_chat_it_{suffix}"
+        self.job_id = f"tg_chat_job_{suffix}"
+        self.redis = await queue_redis.get_redis(self.queue_name)
+        self.stream = queue_redis._reliable_stream_key(self.queue_name)
+        self.group = queue_redis._reliable_group_name(self.queue_name)
+        self.legacy_list = queue_redis._queue_key(self.queue_name)
+
+    async def asyncTearDown(self):
+        keys = [
+            self.stream,
+            self.legacy_list,
+            queue_redis._reliable_dedupe_key(self.queue_name, self.job_id),
+            queue_redis._reliable_state_key(self.queue_name, self.job_id),
+        ]
+        try:
+            await self.redis.delete(*keys)
+        finally:
+            # Each isolated async test owns a fresh loop; close the shared pool before it ends.
+            await queue_redis._reset_redis_client(self.queue_name)
+
+    async def test_enqueue_deduplicates_and_ack_clears_pending_entry(self):
+        job = {
+            "job_id": self.job_id,
+            "kind": "tg_ai_chat",
+            "chat_id": 70001,
+            "user_id": 70001,
+            "text": "synthetic test only",
+        }
+        first = await queue_redis.enqueue_reliable_job(job, queue_name=self.queue_name)
+        second = await queue_redis.enqueue_reliable_job(job, queue_name=self.queue_name)
+
+        self.assertEqual(first, self.job_id)
+        self.assertEqual(second, self.job_id)
+        self.assertEqual(await self.redis.xlen(self.stream), 1)
+
+        received = await queue_redis.dequeue_reliable_job(
+            queue_name=self.queue_name,
+            consumer_name="telegram-chat-dedupe-test",
+            timeout_sec=1,
+            stale_after_sec=60,
+        )
+        self.assertIsNotNone(received)
+        self.assertEqual(received["job_id"], self.job_id)
+        self.assertTrue(await queue_redis.touch_reliable_job(
+            queue_name=self.queue_name, job=received,
+        ))
+        self.assertTrue(await queue_redis.ack_reliable_job(
+            queue_name=self.queue_name, job=received,
+        ))
+        self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
+
+    async def test_legacy_list_job_is_promoted_without_losing_payload(self):
+        job = {
+            "job_id": self.job_id,
+            "kind": "tg_ai_chat",
+            "chat_id": 70002,
+            "user_id": 70002,
+            "text": "legacy synthetic test",
+        }
+        await queue_redis.enqueue_job(job, queue_name=self.queue_name)
+        self.assertEqual(await self.redis.llen(self.legacy_list), 1)
+
+        received = await queue_redis.dequeue_reliable_job(
+            queue_name=self.queue_name,
+            consumer_name="telegram-chat-legacy-test",
+            timeout_sec=1,
+            stale_after_sec=60,
+        )
+        self.assertIsNotNone(received)
+        self.assertEqual(received["job_id"], self.job_id)
+        self.assertEqual(received["text"], "legacy synthetic test")
+        self.assertEqual(await self.redis.llen(self.legacy_list), 0)
+        self.assertTrue(await queue_redis.ack_reliable_job(
+            queue_name=self.queue_name, job=received,
+        ))
+
+    async def test_restarted_worker_reclaims_stale_job_and_acks_after_handler(self):
+        job = {
+            "job_id": self.job_id,
+            "kind": "tg_ai_chat",
+            "chat_id": 70003,
+            "user_id": 70003,
+            "text": "restart recovery synthetic test",
+        }
+        await queue_redis.enqueue_reliable_job(job, queue_name=self.queue_name)
+
+        abandoned = await queue_redis.dequeue_reliable_job(
+            queue_name=self.queue_name,
+            consumer_name="telegram-chat-before-restart",
+            timeout_sec=1,
+            stale_after_sec=60,
+        )
+        self.assertIsNotNone(abandoned)
+        await self.redis.execute_command(
+            "XCLAIM",
+            self.stream,
+            self.group,
+            "telegram-chat-crashed-worker",
+            0,
+            abandoned["_reliable_stream_id"],
+            "IDLE",
+            120000,
+            "JUSTID",
+        )
+
+        source = (ROOT / "worker_chat.py").read_text(encoding="utf-8")
+        node = _function(ast.parse(source), "_tg_chat_reliable_worker_slot")
+        module = ast.Module(body=[node], type_ignores=[])
+        dequeue_calls = 0
+
+        async def dequeue_once(**kwargs):
+            nonlocal dequeue_calls
+            dequeue_calls += 1
+            if dequeue_calls > 1:
+                raise asyncio.CancelledError
+            return await queue_redis.dequeue_reliable_job(**kwargs)
+
+        async def heartbeat(_queue_name, _job, stop):
+            await stop.wait()
+
+        handled = []
+
+        async def handler(recovered_job):
+            handled.append(recovered_job)
+
+        namespace = {
+            "Any": __import__("typing").Any,
+            "Dict": __import__("typing").Dict,
+            "Optional": __import__("typing").Optional,
+            "asyncio": asyncio,
+            "os": os,
+            "uuid": __import__("uuid"),
+            "dequeue_reliable_job": dequeue_once,
+            "touch_reliable_job": queue_redis.touch_reliable_job,
+            "ack_reliable_job": queue_redis.ack_reliable_job,
+            "_tg_chat_reliable_lease_heartbeat": heartbeat,
+            "_handle": handler,
+            "_job_kind": lambda item: str(item.get("kind") or "").strip().lower(),
+            "TG_CHAT_RELIABLE_STALE_SEC": 60,
+            "print": lambda *args, **kwargs: None,
+        }
+        exec(compile(module, "worker_chat.py", "exec"), namespace)
+
+        with self.assertRaises(asyncio.CancelledError):
+            await namespace["_tg_chat_reliable_worker_slot"](self.queue_name, 0)
+
+        self.assertEqual(len(handled), 1)
+        self.assertEqual(handled[0]["job_id"], self.job_id)
+        self.assertEqual(handled[0]["_reliable_consumer"].split(":")[:3], [
+            "chat_worker", "tg_chat", str(os.getpid()),
+        ])
+        self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
