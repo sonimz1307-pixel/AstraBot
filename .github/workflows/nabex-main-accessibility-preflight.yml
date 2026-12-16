@@ -17,6 +17,11 @@ on:
       - 'web_workspace_frontend/nabex-language.css'
       - 'tests/test_nabex_language_switch_main.mjs'
       - 'tests/test_seedance25_preview.mjs'
+      - 'app/routers/web_workspace_api.py'
+      - 'seedance_25_kie.py'
+      - 'tests/test_seedance25_prompt_validation.py'
+      - 'tests/test_model_surface_parity.py'
+      - 'requirements.txt'
       - '.github/workflows/nabex-main-accessibility-preflight.yml'
   pull_request:
     branches:
@@ -33,6 +38,11 @@ on:
       - 'web_workspace_frontend/nabex-language.css'
       - 'tests/test_nabex_language_switch_main.mjs'
       - 'tests/test_seedance25_preview.mjs'
+      - 'app/routers/web_workspace_api.py'
+      - 'seedance_25_kie.py'
+      - 'tests/test_seedance25_prompt_validation.py'
+      - 'tests/test_model_surface_parity.py'
+      - 'requirements.txt'
       - '.github/workflows/nabex-main-accessibility-preflight.yml'
 
 permissions:
@@ -44,6 +54,17 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies for Seedance backend tests
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Run Seedance prompt, pre-billing and KIE response tests without Redis
+        run: python -m unittest discover -s tests -p 'test_seedance25_prompt_validation.py' -v
+      - name: Run Workspace and Telegram model parity contract
+        run: python -m unittest discover -s tests -p 'test_model_surface_parity.py' -v
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
