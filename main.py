@@ -3980,6 +3980,10 @@ SEEDANCE25_CHARGE_LEASE_REFRESH_SECONDS = max(
 MIDJOURNEY_SESSION_TTL_SECONDS = int(os.getenv("MIDJOURNEY_SESSION_TTL_SECONDS", "86400") or "86400")
 SUPABASE_STORAGE_BUCKET = (os.getenv("SUPABASE_BUCKET") or "").strip()
 STATE: Dict[Tuple[int, int], Dict[str, Any]] = {}
+# Full-state and dedupe-cache pruning is O(number of active users + cached updates).
+# Run it at most once per minute instead of on every incoming Telegram update.
+_STATE_CLEANUP_INTERVAL_SECONDS = 60.0
+_LAST_STATE_CLEANUP_MONOTONIC: Optional[float] = None
 
 # ---------------- AI chat memory (in-RAM, only for mode=chat) ----------------
 AI_CHAT_HISTORY_MAX = int(os.getenv("AI_CHAT_HISTORY_MAX", str(KIE_CLAUDE_HISTORY_MESSAGES)))  # last N messages (user+assistant)
@@ -4001,7 +4005,16 @@ def _now() -> float:
     return time.time()
 
 
-def _cleanup_state():
+def _cleanup_state(force: bool = False):
+    """Prune expired Telegram state periodically, not on every incoming update."""
+    global _LAST_STATE_CLEANUP_MONOTONIC
+    monotonic_now = time.monotonic()
+    if (
+        not force
+        and _LAST_STATE_CLEANUP_MONOTONIC is not None
+        and monotonic_now - _LAST_STATE_CLEANUP_MONOTONIC < _STATE_CLEANUP_INTERVAL_SECONDS
+    ):
+        return
     now = _now()
 
     # Cleanup expired per-user state
@@ -4085,6 +4098,8 @@ def _cleanup_state():
     expired_msgs = [k for k, ts in PROCESSED_MESSAGES.items() if now - float(ts) > PROCESSED_TTL_SECONDS]
     for k in expired_msgs:
         PROCESSED_MESSAGES.pop(k, None)
+
+    _LAST_STATE_CLEANUP_MONOTONIC = monotonic_now
 
 
 def _get_user_key(chat_id: int, user_id: int) -> Tuple[int, int]:
