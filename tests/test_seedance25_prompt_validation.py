@@ -3,7 +3,7 @@ import os
 import unittest
 from pathlib import Path
 from typing import Any, Dict, Tuple
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 from starlette.datastructures import FormData
@@ -163,6 +163,60 @@ class Seedance25PromptLimitTests(unittest.IsolatedAsyncioTestCase):
         get_balance.assert_not_called()
         quote.assert_not_called()
         debit.assert_not_called()
+
+
+    async def _call_kie_response(self, payload):
+        class FakeResponse:
+            status_code = 200
+            text = str(payload)
+
+            def json(self):
+                return payload
+
+        client = AsyncMock()
+        client.request.return_value = FakeResponse()
+        with patch.object(kie, "_auth_headers", return_value={"Authorization": "Bearer test"}):
+            return await kie._request_json(
+                client,
+                "POST",
+                "/api/v1/jobs/createTask",
+                payload={"model": kie.SEEDANCE25_MODEL_ID, "input": {"prompt": "fixture"}},
+            )
+
+    async def test_http_200_with_provider_error_code_is_rejected(self):
+        with self.assertRaises(kie.Seedance25KieError) as raised:
+            await self._call_kie_response({
+                "code": 422,
+                "msg": "Prompt exceeds maximum length",
+                "data": {},
+            })
+        self.assertIn("422", str(raised.exception))
+        self.assertIn("Prompt exceeds maximum length", str(raised.exception))
+
+    async def test_missing_provider_code_is_not_assumed_success(self):
+        with self.assertRaises(kie.Seedance25KieError) as raised:
+            await self._call_kie_response({
+                "msg": "success",
+                "data": {"taskId": "fixture-task"},
+            })
+        self.assertIn("missing code", str(raised.exception))
+
+    async def test_only_documented_provider_code_200_is_accepted(self):
+        payload = {
+            "code": 200,
+            "msg": "success",
+            "data": {"taskId": "fixture-task"},
+        }
+        self.assertEqual(await self._call_kie_response(payload), payload)
+
+    async def test_legacy_zero_code_is_rejected_for_seedance25(self):
+        with self.assertRaises(kie.Seedance25KieError) as raised:
+            await self._call_kie_response({
+                "code": 0,
+                "msg": "success",
+                "data": {"taskId": "fixture-task"},
+            })
+        self.assertIn("API error (0)", str(raised.exception))
 
 
 if __name__ == "__main__":
