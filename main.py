@@ -201,6 +201,7 @@ from seedance_kie import SEEDANCE_KIE_RETAIL_EXTRA_TOKENS, seedance_kie_tokens_f
 from seedance_25_kie import (
     Seedance25KieError, normalize_seedance25_duration, validate_seedance25_video_edit,
     seedance25_tokens_for_run, seedance25_resolution_from_model,
+    seedance25_prompt_max_chars, seedance25_prompt_length,
 )
 from seedance25_billing import (
     Seedance25InsufficientBalanceError,
@@ -5331,10 +5332,7 @@ def _seedance_prompt_limit_from_settings(settings: Optional[Dict[str, Any]]) -> 
     settings = settings or {}
     provider_kind = str(settings.get("provider_kind") or "").strip().lower()
     if provider_kind == "seedance25":
-        try:
-            return max(1, int(os.getenv("SEEDANCE25_PROMPT_UI_MAX", "30000") or "30000"))
-        except Exception:
-            return 30000
+        return seedance25_prompt_max_chars()
     if provider_kind in {"wan3", "happywan"}:
         return 20000
     return 20000 if _seedance_uses_kie_backend(settings) else 4000
@@ -6255,6 +6253,7 @@ def _seedance_prompt_append_part(
     limit: int,
     *,
     message_id: int = 0,
+    utf16_count: bool = False,
 ) -> Tuple[bool, str, int, int]:
     key = _seedance_prompt_state_key(st)
     if not key:
@@ -6274,19 +6273,21 @@ def _seedance_prompt_append_part(
             parsed_id = 0
         if parsed_id > 0 and parsed_id not in message_ids:
             message_ids.append(parsed_id)
+    measure_length = seedance25_prompt_length if utf16_count else len
     current_text = "\n\n".join(parts).strip()
     if int(message_id or 0) > 0 and int(message_id) in message_ids:
         # Telegram/webhook retry of the same update: resend the acknowledgement
         # without appending the same prompt part for a second time.
-        return True, "", len(parts), len(current_text)
+        return True, "", len(parts), measure_length(current_text)
     next_text = "\n\n".join(parts + [part]).strip()
+    next_length = measure_length(next_text)
 
-    if int(limit or 0) > 0 and len(next_text) > int(limit):
+    if int(limit or 0) > 0 and next_length > int(limit):
         return (
             False,
-            f"Промпт станет слишком длинным: {len(next_text)} символов. Лимит для этого режима: {int(limit)}.",
+            f"Промпт станет слишком длинным: {next_length} единиц длины. Лимит для этого режима: {int(limit)}.",
             len(parts),
-            len("\n\n".join(parts).strip()),
+            measure_length("\n\n".join(parts).strip()),
         )
 
     parts.append(part)
@@ -6300,7 +6301,7 @@ def _seedance_prompt_append_part(
     # Telegram message returns above and deliberately preserves it.
     st.pop("seedance25_confirmation", None)
     st["ts"] = _now()
-    return True, "", len(parts), len(next_text)
+    return True, "", len(parts), measure_length(next_text)
 
 
 async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st: Dict[str, Any], prompt: str, *, confirmed: bool = False) -> Dict[str, bool]:
@@ -6386,11 +6387,12 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             )
         return {"ok": True}
 
-    if len(prompt) > prompt_limit:
+    prompt_length = seedance25_prompt_length(prompt) if provider_kind == "seedance25" else len(prompt)
+    if prompt_length > prompt_limit:
         if provider_kind == "seedance25":
             await _seedance25_send_required(
                 chat_id,
-                f"Промпт слишком длинный: {len(prompt)} символов. Лимит для этого режима: {prompt_limit}.",
+                f"Промпт слишком длинный: {prompt_length} единиц длины. Лимит для этого режима: {prompt_limit}.",
                 reply_markup=_seedance_prompt_collect_kb(mode_now),
             )
         else:
@@ -14709,6 +14711,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             prompt_part,
             prompt_limit,
             message_id=message_id if provider_kind == "seedance25" else 0,
+            utf16_count=provider_kind == "seedance25",
         )
         if not ok:
             if provider_kind == "seedance25":
@@ -14725,8 +14728,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 )
             return {"ok": True}
 
+        prompt_unit_label = "единиц длины" if provider_kind == "seedance25" else "символов"
         prompt_ack = (
-            f"✅ Часть промпта добавлена. Сейчас: {parts_count} част(и), {chars_count}/{prompt_limit} символов.\n"
+            f"✅ Часть промпта добавлена. Сейчас: {parts_count} част(и), {chars_count}/{prompt_limit} {prompt_unit_label}.\n"
             "Можешь прислать следующую часть или нажать «✅ Запустить», когда промпт полностью готов."
         )
         if provider_kind == "seedance25":
