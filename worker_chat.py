@@ -932,7 +932,12 @@ async def process_tg_ai_chat_job(job: Dict[str, Any]) -> bool:
                             assert memory is not None
                         else:
                             # This helper may call KIE to summarize old dialogue, so it runs only after the submission fence.
-                            memory = await maybe_summarize_tg_chat_memory(chat_id, user_id)
+                            memory = await maybe_summarize_tg_chat_memory(
+                                chat_id,
+                                user_id,
+                                lock_key=lease.key,
+                                lock_token=lease.token,
+                            )
                         history = (memory.get("hist") or [])[-AI_CHAT_HISTORY_MAX:]
                         summary = str(memory.get("summary") or "")
 
@@ -984,6 +989,8 @@ async def process_tg_ai_chat_job(job: Dict[str, Any]) -> bool:
                 user_text=memory_user,
                 assistant_text=answer,
                 turn_id=job_id,
+                lock_key=lease.key,
+                lock_token=lease.token,
             )
             _assert_chat_lock_owned(lease)
             delivered = await _deliver_tg_chat_answer(lease, job, state, answer)
