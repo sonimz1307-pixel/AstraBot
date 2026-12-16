@@ -13,6 +13,11 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 _QUEUE_PREFIX = os.getenv("REDIS_QUEUE_PREFIX", "astrabot:queue").strip().rstrip(":")
 _DEFAULT_QUEUE_NAME = (os.getenv("TG_UPDATE_QUEUE_NAME", "tg_update") or "tg_update").strip()
 _REDIS_RECONNECT_SLEEP_SEC = float(os.getenv("REDIS_RECONNECT_SLEEP_SEC", "2") or "2")
+try:
+    _TG_UPDATE_DEDUPE_TTL_SEC = int(os.getenv("TG_UPDATE_DEDUPE_TTL_SEC", "86400") or "86400")
+except (TypeError, ValueError):
+    _TG_UPDATE_DEDUPE_TTL_SEC = 86400
+_TG_UPDATE_DEDUPE_TTL_SEC = max(60, min(7 * 24 * 3600, _TG_UPDATE_DEDUPE_TTL_SEC))
 
 
 # Telegram payout accepts a card after stripping every non-digit character.
@@ -62,7 +67,12 @@ def _keys(queue_name: Optional[str] = None) -> Dict[str, str]:
         "dead": f"{_QUEUE_PREFIX}:dead:{q}",
         "jobs": f"{_QUEUE_PREFIX}:jobs:{q}",
         "attempts": f"{_QUEUE_PREFIX}:attempts:{q}",
+        "completed": f"{_QUEUE_PREFIX}:completed:{q}",
     }
+
+
+def _completed_key(keys: Dict[str, str], job_id: str) -> str:
+    return f"{keys['completed']}:{job_id}"
 
 
 def _json_dumps(data: Dict[str, Any]) -> str:
@@ -74,8 +84,9 @@ async def enqueue_tg_update_job(job: Dict[str, Any], queue_name: Optional[str] =
     Reliable enqueue for Telegram updates.
 
     The ready list stores only job_id. The full payload is stored in a Redis hash.
-    If Telegram retries the same update_id/webhook request, we do not enqueue
-    duplicate job_ids while the job is still ready/processing.
+    Duplicate update_ids are suppressed while ready/processing and for a bounded
+    TTL after successful ACK or terminal dead-letter. A retry never overwrites
+    the original payload for an already accepted job.
     """
     if not isinstance(job, dict):
         raise TypeError("job must be dict")
@@ -92,22 +103,35 @@ async def enqueue_tg_update_job(job: Dict[str, Any], queue_name: Optional[str] =
     payload = _json_dumps(job)
     keys = _keys(queue_name)
 
-    # HSET payload and LPUSH job_id are done atomically. If the job already
-    # exists, we update payload but do not push duplicate job_id into ready list.
+    # The completed marker and active-job check are part of the same Lua
+    # operation as enqueue, so a duplicate cannot race with a successful ACK.
+    # An existing job keeps its original payload; a replay cannot replace it.
     script = """
 local jobs_key = KEYS[1]
 local ready_key = KEYS[2]
+local completed_key = KEYS[3]
 local job_id = ARGV[1]
 local payload = ARGV[2]
+if redis.call('EXISTS', completed_key) == 1 then
+    return 2
+end
 local exists = redis.call('HEXISTS', jobs_key, job_id)
-redis.call('HSET', jobs_key, job_id, payload)
 if exists == 0 then
+    redis.call('HSET', jobs_key, job_id, payload)
     redis.call('LPUSH', ready_key, job_id)
 end
 return exists
 """
     r = await get_redis()
-    await r.eval(script, 2, keys["jobs"], keys["ready"], job_id, payload)
+    await r.eval(
+        script,
+        3,
+        keys["jobs"],
+        keys["ready"],
+        _completed_key(keys, job_id),
+        job_id,
+        payload,
+    )
     return job_id
 
 
@@ -168,7 +192,7 @@ return {job_id, payload, tostring(attempt)}
             if not payload:
                 # Stale job_id without payload. Remove from processing and continue.
                 try:
-                    await ack_tg_update_job(job_id, queue_name=queue_name)
+                    await ack_tg_update_job(job_id, queue_name=queue_name, mark_completed=False)
                 except Exception:
                     pass
                 continue
@@ -187,19 +211,38 @@ return {job_id, payload, tostring(attempt)}
         await asyncio.sleep(0.25)
 
 
-async def ack_tg_update_job(job_id: str, queue_name: Optional[str] = None) -> None:
-    """Remove a successfully processed job from processing/payload storage."""
+async def ack_tg_update_job(
+    job_id: str,
+    queue_name: Optional[str] = None,
+    *,
+    mark_completed: bool = True,
+) -> None:
+    """ACK a job and retain a short-lived Redis tombstone for duplicate updates."""
     if not job_id:
         return
     keys = _keys(queue_name)
     script = """
+local has_payload = redis.call('HEXISTS', KEYS[2], ARGV[1])
+if ARGV[3] == '1' and has_payload == 1 then
+    redis.call('SET', KEYS[4], '1', 'EX', ARGV[2])
+end
 redis.call('ZREM', KEYS[1], ARGV[1])
 redis.call('HDEL', KEYS[2], ARGV[1])
 redis.call('HDEL', KEYS[3], ARGV[1])
 return 1
 """
     r = await get_redis()
-    await r.eval(script, 3, keys["processing"], keys["jobs"], keys["attempts"], job_id)
+    await r.eval(
+        script,
+        4,
+        keys["processing"],
+        keys["jobs"],
+        keys["attempts"],
+        _completed_key(keys, job_id),
+        job_id,
+        _TG_UPDATE_DEDUPE_TTL_SEC,
+        "1" if mark_completed else "0",
+    )
 
 
 async def heartbeat_tg_update_job(job_id: str, queue_name: Optional[str] = None) -> None:
@@ -265,6 +308,7 @@ async def fail_tg_update_job(
         pipe.hdel(keys["jobs"], job_id)
         pipe.hdel(keys["attempts"], job_id)
         pipe.rpush(keys["dead"], _json_dumps(dead_payload))
+        pipe.set(_completed_key(keys, job_id), "1", ex=_TG_UPDATE_DEDUPE_TTL_SEC)
         await pipe.execute()
         return "dead"
 
@@ -329,6 +373,7 @@ async def requeue_stale_tg_updates(
             pipe.hdel(keys["jobs"], job_id)
             pipe.hdel(keys["attempts"], job_id)
             pipe.rpush(keys["dead"], _json_dumps(dead_payload))
+            pipe.set(_completed_key(keys, job_id), "1", ex=_TG_UPDATE_DEDUPE_TTL_SEC)
             await pipe.execute()
             dead += 1
         else:
