@@ -16,6 +16,7 @@ on:
       - 'web_workspace_frontend/nabex-language-v3.js'
       - 'web_workspace_frontend/nabex-language.css'
       - 'tests/test_nabex_language_switch_main.mjs'
+      - 'tests/test_seedance25_preview.mjs'
       - '.github/workflows/nabex-main-accessibility-preflight.yml'
   pull_request:
     branches:
@@ -31,6 +32,7 @@ on:
       - 'web_workspace_frontend/nabex-language-v3.js'
       - 'web_workspace_frontend/nabex-language.css'
       - 'tests/test_nabex_language_switch_main.mjs'
+      - 'tests/test_seedance25_preview.mjs'
       - '.github/workflows/nabex-main-accessibility-preflight.yml'
 
 permissions:
@@ -63,6 +65,8 @@ jobs:
         run: node --check web_workspace_frontend/nabex-language-v3.js
       - name: Run RU/EN language switch regression
         run: node tests/test_nabex_language_switch_main.mjs
+      - name: Run Seedance 2.5 Workspace preview browser smoke test
+        run: node tests/test_seedance25_preview.mjs
       - name: Run desktop PageSpeed-equivalent accessibility audit
         run: node tests/test_desktop_accessibility_main.mjs
       - name: Run mobile Workspace and showcase lazy-loading regression
