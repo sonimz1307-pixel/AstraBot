@@ -160,17 +160,16 @@ try {
         select.value = 'seedance25-480p';
         select.dispatchEvent(new Event('change', { bubbles: true }));
       });
-      await page.waitForFunction(() =>
-        document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 1.25 ток./сек'
-      );
-      assert.equal(await page.locator('#videoRunPrimaryBtn').evaluate((button) => button.disabled), true);
-      await page.locator('#video_model').evaluate((select) => {
-        select.value = 'seedance25-720p';
-        select.dispatchEvent(new Event('change', { bubbles: true }));
+      await page.waitForFunction(() => state.video.model === 'seedance25-480p');
+      // Changing model intentionally clears transient uploads; re-add the video to test the 480p Omni rate.
+      await page.locator('#video_referenceVideos').setInputFiles({
+        name: 'reference-480p.mp4', mimeType: 'video/mp4', buffer: Buffer.from('mp4-test-480p')
       });
       await page.waitForFunction(() =>
-        document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 2.75 ток./сек'
+        document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 1.25 ток./сек'
+        && document.querySelector('.studio-run-card .help-text')?.textContent?.includes('1.25 ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск')
       );
+      assert.equal(await page.locator('#videoRunPrimaryBtn').evaluate((button) => button.disabled), true);
       await page.locator('#video_referenceAudios').setInputFiles([
         { name: 'reference.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('mp3-test') },
         { name: 'reference.wav', mimeType: 'audio/wav', buffer: Buffer.from('wav-test') },
