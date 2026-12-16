@@ -14106,6 +14106,7 @@ function initShowcaseMedia() {
     'editor-merge-remove': 'Удалить фрагмент из склейки',
     'editor-remove-audio-clip': 'Удалить аудиофрагмент',
     'editor-reset-trim': 'Сбросить диапазон обрезки',
+    'select-mj-image': 'Выбрать изображение Midjourney',
     'switchxMaskClearBtn': 'Очистить маску',
     'switchxMaskFillBtn': 'Заполнить маску',
     'mobile-open-menu': 'Открыть меню',
