@@ -259,7 +259,13 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("20 480", frontend)
         self.assertIn("state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW", frontend)
         self.assertIn('if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:', api)
-        self.assertIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0")', api)
+        self.assertIn("SEEDANCE25_WORKSPACE_GENERATION_ENABLED = False", api)
+        self.assertNotIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED"', api)
+        video_run = api.split('@router.post("/video/run")', 1)[1]
+        self.assertLess(
+            video_run.index('if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:'),
+            video_run.index("seedance_price_limit = _workspace_seedance_price_limit"),
+        )
         self.assertIn("validate_seedance25_prompt(prompt)", api)
         self.assertIn("SEEDANCE25_RETAIL_TOKENS_PER_SEC_NO_VIDEO", adapter)
         self.assertIn('"seedance25-480p": 2.0', adapter)
