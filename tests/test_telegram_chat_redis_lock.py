@@ -91,10 +91,10 @@ class TelegramChatRedisLockTests(unittest.IsolatedAsyncioTestCase):
         redis.replace_owner_on_refresh = True
         ns = _load_lock_helpers(redis)
 
-        async with ns["_redis_lock"]("tgchat:11:22") as lost:
-            await asyncio.sleep(0.03)
-            self.assertTrue(lost.is_set())
-            with self.assertRaisesRegex(RuntimeError, "прервана"):
+        with self.assertRaisesRegex(RuntimeError, "прервана"):
+            async with ns["_redis_lock"]("tgchat:11:22") as lost:
+                await asyncio.sleep(0.03)
+                self.assertTrue(lost.is_set())
                 ns["_assert_chat_lock_owned"](lost)
 
         self.assertEqual(redis.values, {"astrabot:lock:tgchat:11:22": "new-owner"})
