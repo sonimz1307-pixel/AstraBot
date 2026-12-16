@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
+import postcss from 'postcss';
+import { gzipSync } from 'node:zlib';
 
 const baseUrl = process.env.NABEX_CSS_AUDIT_URL || 'https://nabex.ru';
 const origin = new URL(baseUrl).origin;
@@ -115,12 +117,15 @@ try {
 
       const sheetKey = sourceURL + '|' + (header.isInline ? 'inline' : 'external');
       const perScenario = scenarioSheetStats.get(sheetKey) || {
-        sourceURL, ruleCount: 0, usedRules: 0, unusedRules: 0, observedRuleChars: 0, unusedRuleChars: 0,
+        sourceURL, ruleCount: 0, usedRules: 0, unusedRules: 0, observedRuleChars: 0, unusedRuleChars: 0, usedStartOffsets: new Set(),
       };
       const ruleChars = Math.max(0, usage.endOffset - usage.startOffset);
       perScenario.ruleCount += 1;
       perScenario.observedRuleChars += ruleChars;
-      if (usage.used) perScenario.usedRules += 1;
+      if (usage.used) {
+        perScenario.usedRules += 1;
+        perScenario.usedStartOffsets.add(usage.startOffset);
+      }
       else {
         perScenario.unusedRules += 1;
         perScenario.unusedRuleChars += ruleChars;
@@ -163,6 +168,7 @@ try {
       stylesheets: [...scenarioSheetStats.values()].map((item) => ({
         ...item,
         unusedRulePercent: item.ruleCount ? Number((item.unusedRules / item.ruleCount * 100).toFixed(1)) : null,
+        usedStartOffsets: [...item.usedStartOffsets],
       })),
       blockedRequests,
       pageErrors,
@@ -193,6 +199,83 @@ try {
 
 } finally {
   await browser.close();
+}
+
+
+function isInsideKeyframes(rule) {
+  let parent = rule.parent;
+  while (parent && parent.type !== 'root') {
+    if (parent.type === 'atrule' && /keyframes$/i.test(parent.name)) return true;
+    parent = parent.parent;
+  }
+  return false;
+}
+
+const mainSheetEntry = [...sheets.entries()].find(([key]) => key.includes('/styles.css'));
+const mainCss = mainSheetEntry?.[1]?.text || '';
+let cssRuleAnalysis = null;
+
+if (mainCss) {
+  const parsedRoot = postcss.parse(mainCss);
+  const allRules = [];
+  parsedRoot.walkRules((rule) => {
+    if (isInsideKeyframes(rule)) return;
+    const startOffset = rule.source?.start?.offset;
+    const endOffset = rule.source?.end?.offset;
+    if (Number.isInteger(startOffset) && Number.isInteger(endOffset)) {
+      allRules.push({ startOffset, endOffset: endOffset + 1 });
+    }
+  });
+
+  const fullGzipBytes = gzipSync(Buffer.from(mainCss)).length;
+  const perScenarioAnalysis = scenarioResults.map((scenario) => {
+    const cssStats = scenario.stylesheets.find((item) => item.sourceURL.includes('/styles.css'));
+    const usedOffsets = new Set(cssStats?.usedStartOffsets || []);
+    const unusedRules = allRules.filter((rule) => !usedOffsets.has(rule.startOffset));
+    const usedOnlyRoot = parsedRoot.clone();
+
+    usedOnlyRoot.walkRules((rule) => {
+      if (isInsideKeyframes(rule)) return;
+      const startOffset = rule.source?.start?.offset;
+      if (!usedOffsets.has(startOffset)) rule.remove();
+    });
+    usedOnlyRoot.walkAtRules((atRule) => {
+      if (!/^(media|supports|container|layer)$/i.test(atRule.name)) return;
+      const hasMeaningfulContent = (atRule.nodes || []).some((node) =>
+        node.type === 'rule' || node.type === 'atrule' || node.type === 'decl'
+      );
+      if (!hasMeaningfulContent) atRule.remove();
+    });
+
+    const usedOnlyCss = usedOnlyRoot.toString();
+    const usedOnlyGzipBytes = gzipSync(Buffer.from(usedOnlyCss)).length;
+    const unusedRuleChars = unusedRules.reduce(
+      (sum, rule) => sum + Math.max(0, rule.endOffset - rule.startOffset), 0
+    );
+    return {
+      scenario: scenario.name,
+      totalStyleRules: allRules.length,
+      usedStyleRules: allRules.length - unusedRules.length,
+      unusedStyleRules: unusedRules.length,
+      unusedRulePercent: allRules.length
+        ? Number((unusedRules.length / allRules.length * 100).toFixed(1))
+        : null,
+      unusedRuleChars,
+      fullGzipBytes,
+      usedOnlyGzipBytes,
+      estimatedGzipSavingsBytes: Math.max(0, fullGzipBytes - usedOnlyGzipBytes),
+      usedRuleOffsetsMatched: allRules.length - unusedRules.length,
+    };
+  });
+
+  cssRuleAnalysis = {
+    parser: 'PostCSS',
+    totalStyleRules: allRules.length,
+    fullStylesheetChars: mainCss.length,
+    fullGzipBytes,
+    scenarios: perScenarioAnalysis,
+    note: 'Coverage ranges identify rules matched in each scenario. Unmatched rules are not automatically safe to delete; dynamic states, dialogs, authenticated content, and animation/keyframe dependencies need separate verification.',
+  };
 }
 
 const sheetReports = [...sheets.entries()].map(([key, sheet]) => {
@@ -233,14 +316,16 @@ const report = {
   scenarios: scenarioResults,
   stylesheets: sheetReports,
   mainStylesheet,
+  cssRuleAnalysis,
   mainStylesheetSource: mainStylesheet ? sheets.get([...sheets.keys()].find((key) => key.includes('/styles.css')))?.text || null : null,
-  note: 'Unused rules are only unused across the scenarios listed here. Do not delete CSS from this report alone; dynamic studios, dialogs, authenticated states and other routes require additional coverage.',
+  note: 'CDP provides matched CSS rule ranges; PostCSS compares them with the complete stylesheet rule tree. Unmatched rules are candidates for further review, not automatic deletion targets.',
 };
 
 await mkdir('artifacts', { recursive: true });
 await writeFile('artifacts/nabex-production-css-coverage.json', JSON.stringify(report, null, 2));
 console.log(JSON.stringify({
   mainStylesheet,
+  cssRuleAnalysis,
   scenarios: scenarioResults,
   stylesheetCount: sheetReports.length,
   reportPath: 'artifacts/nabex-production-css-coverage.json',
