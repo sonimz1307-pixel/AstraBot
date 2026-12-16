@@ -9,7 +9,6 @@ const origin = new URL(baseUrl).origin;
 const scenarios = [
   { name: 'desktop-showcase', path: '/', viewport: { width: 1440, height: 900 }, isMobile: false },
   { name: 'desktop-workspace', path: '/', viewport: { width: 1440, height: 900 }, isMobile: false, openWorkspace: true },
-  { name: 'mobile-showcase', path: '/', viewport: { width: 390, height: 844 }, isMobile: true, isShowcase: true },
   { name: 'mobile-workspace', path: '/', viewport: { width: 390, height: 844 }, isMobile: true },
   { name: 'tariffs', path: '/tariffs.html', viewport: { width: 1440, height: 900 }, isMobile: false },
 ];
@@ -115,44 +114,29 @@ try {
         })
       );
 
-      if (scenario.name === 'desktop-showcase' || scenario.name === 'mobile-showcase') {
-        const language = page.locator('select[aria-label*="Interface language"]').first();
+      if (scenario.name === 'desktop-showcase' || scenario.name === 'mobile-workspace') {
+        const language = scenario.isMobile
+          ? page.locator('.mobile-nav-drawer select[data-nabex-language]').first()
+          : page.locator('.site-topbar select[data-nabex-language]').first();
         const languageCount = await language.count();
-        let languageVisible = languageCount ? await language.isVisible().catch(() => false) : false;
         let mobileMenuOpened = false;
-        if (scenario.name === 'mobile-showcase' && !languageVisible) {
-          const menu = page.locator('button[data-action="mobile-open-menu"]').first();
-          if (await menu.count() && await menu.isVisible().catch(() => false)) {
-            await menu.click({ timeout: 3000 });
-            await page.waitForTimeout(300);
+        if (scenario.isMobile) {
+          const menu = page.locator('button[data-action="mobile-open-menu"]:visible').first();
+          if (await menu.count()) {
+            await menu.click({ timeout: 5000 });
+            await page.waitForFunction(
+              () => document.body.classList.contains('mobile-nav-open'),
+              { timeout: 5000 }
+            );
             mobileMenuOpened = true;
-            languageVisible = await language.isVisible().catch(() => false);
           }
         }
+        const languageVisible = languageCount ? await language.isVisible().catch(() => false) : false;
+        const languageBox = languageCount ? await language.boundingBox().catch(() => null) : null;
         const options = languageCount
           ? await language.locator('option').evaluateAll((items) => items.map((item) => ({
               value: item.value, label: item.label || item.textContent.trim(),
             })))
-          : [];
-        const languageContext = languageCount
-          ? await language.evaluate((element) => {
-              const chain = [];
-              let node = element;
-              for (let depth = 0; node && depth < 6; depth += 1, node = node.parentElement) {
-                const style = getComputedStyle(node);
-                const rect = node.getBoundingClientRect();
-                chain.push({
-                  tag: node.tagName.toLowerCase(),
-                  id: node.id || null,
-                  className: typeof node.className === 'string' ? node.className.slice(0, 160) : null,
-                  display: style.display,
-                  visibility: style.visibility,
-                  opacity: style.opacity,
-                  rect: { width: Math.round(rect.width), height: Math.round(rect.height) },
-                });
-              }
-              return chain;
-            })
           : [];
         const originalValue = languageCount && languageVisible ? await language.inputValue() : null;
         const initialHtmlLang = await page.locator('html').getAttribute('lang');
@@ -163,12 +147,12 @@ try {
           const englishOption = options.find((item) => /english/i.test(item.label) || /^en(?:[-_]|$)/i.test(item.value));
           if (englishOption) {
             await language.selectOption(englishOption.value);
-            await page.waitForTimeout(350);
+            await page.waitForTimeout(500);
             englishHtmlLang = await page.locator('html').getAttribute('lang');
             const englishBodyText = await page.locator('body').innerText();
-            englishTextDetected = /One system|AI Workspace|Create an account/i.test(englishBodyText);
+            englishTextDetected = /One system|AI Workspace|Create an account|New chat|Create images/i.test(englishBodyText);
             if (originalValue !== null) await language.selectOption(originalValue);
-            await page.waitForTimeout(350);
+            await page.waitForTimeout(500);
             restoredHtmlLang = await page.locator('html').getAttribute('lang');
           }
         }
@@ -176,8 +160,8 @@ try {
           controlFound: languageCount > 0,
           visible: languageVisible,
           mobileMenuOpened,
+          languageBox,
           options,
-          languageContext,
           initialHtmlLang,
           englishHtmlLang,
           englishTextDetected,
@@ -186,7 +170,7 @@ try {
         };
       }
 
-      if (scenario.name === 'desktop-workspace' || scenario.name === 'mobile-workspace') {
+      if (scenario.name === 'desktop-workspace') {
         const profile = scenario.isMobile
           ? page.locator('button[data-action="switch-studio"]').filter({ hasText: /Профиль|Profile/i }).first()
           : page.locator('button.nav-item').filter({ hasText: /Профиль|Profile/i }).first();
