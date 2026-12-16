@@ -37,6 +37,7 @@ try {
     const video = document.querySelector('.hero-stack-card--video video');
     const card = video?.closest('.hero-stack-card--video');
     if (!video || !card) throw new Error('Hero VIDEO showcase card not found');
+    video.style.transition = 'none';
     const opacity = () => getComputedStyle(video).opacity;
     const before = opacity();
     video.dispatchEvent(new Event('loadeddata'));
@@ -52,7 +53,6 @@ try {
     };
   });
 
-  console.log('Showcase fallback debug: ' + JSON.stringify(states));
   assert.equal(states.fallbackBound, 'true', 'The visible showcase video must have fallback event handlers');
   assert.equal(states.before, '0', 'The video must remain hidden before its first frame');
   assert.equal(states.loaded, '1', 'A loaded video frame must reveal the video');
