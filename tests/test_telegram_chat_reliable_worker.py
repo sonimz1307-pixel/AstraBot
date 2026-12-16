@@ -145,6 +145,7 @@ def _load_reliable_worker(dequeue, handler, touch, ack, heartbeat):
         "Optional": Optional,
         "asyncio": asyncio,
         "os": os,
+        "uuid": __import__("uuid"),
         "dequeue_reliable_job": dequeue,
         "_handle": handler,
         "touch_reliable_job": touch,
