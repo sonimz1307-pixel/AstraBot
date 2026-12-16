@@ -228,9 +228,18 @@ if (mainCss) {
   });
 
   const fullGzipBytes = gzipSync(Buffer.from(mainCss)).length;
+  let mobileCriticalCss = '';
   const perScenarioAnalysis = scenarioResults.map((scenario) => {
     const cssStats = scenario.stylesheets.find((item) => item.sourceURL.includes('/styles.css'));
-    const usedOffsets = new Set(cssStats?.usedStartOffsets || []);
+    if (!cssStats) {
+      return {
+        scenario: scenario.name,
+        stylesheetLoaded: false,
+        note: 'The page does not load /styles.css; its CSS is separate.',
+      };
+    }
+
+    const usedOffsets = new Set(cssStats.usedStartOffsets || []);
     const unusedRules = allRules.filter((rule) => !usedOffsets.has(rule.startOffset));
     const usedOnlyRoot = parsedRoot.clone();
 
@@ -252,8 +261,12 @@ if (mainCss) {
     const unusedRuleChars = unusedRules.reduce(
       (sum, rule) => sum + Math.max(0, rule.endOffset - rule.startOffset), 0
     );
+    if (scenario.name === 'mobile-workspace') mobileCriticalCss = usedOnlyCss;
+
     return {
       scenario: scenario.name,
+      stylesheetLoaded: true,
+      cdpReportedUsedRules: cssStats.usedRules,
       totalStyleRules: allRules.length,
       usedStyleRules: allRules.length - unusedRules.length,
       unusedStyleRules: unusedRules.length,
@@ -262,9 +275,11 @@ if (mainCss) {
         : null,
       unusedRuleChars,
       fullGzipBytes,
+      usedOnlyCssChars: usedOnlyCss.length,
       usedOnlyGzipBytes,
       estimatedGzipSavingsBytes: Math.max(0, fullGzipBytes - usedOnlyGzipBytes),
       usedRuleOffsetsMatched: allRules.length - unusedRules.length,
+      offsetMatchDifference: Math.abs(cssStats.usedRules - (allRules.length - unusedRules.length)),
     };
   });
 
@@ -273,9 +288,12 @@ if (mainCss) {
     totalStyleRules: allRules.length,
     fullStylesheetChars: mainCss.length,
     fullGzipBytes,
+    mobileCriticalCssChars: mobileCriticalCss.length,
+    mobileCriticalCssGzipBytes: mobileCriticalCss ? gzipSync(Buffer.from(mobileCriticalCss)).length : null,
     scenarios: perScenarioAnalysis,
-    note: 'Coverage ranges identify rules matched in each scenario. Unmatched rules are not automatically safe to delete; dynamic states, dialogs, authenticated content, and animation/keyframe dependencies need separate verification.',
+    note: 'Coverage ranges identify rules matched in each scenario. Unmatched rules are not automatically safe to delete; dynamic studios, dialogs, authenticated states, and animation/keyframe dependencies need separate verification.',
   };
+
 }
 
 const sheetReports = [...sheets.entries()].map(([key, sheet]) => {
@@ -303,6 +321,107 @@ const sheetReports = [...sheets.entries()].map(([key, sheet]) => {
 });
 
 const mainStylesheet = sheetReports.find((sheet) => /\/styles\.css(?:[?#]|$)/i.test(sheet.sourceURL));
+
+let criticalCssVerification = null;
+if (mobileCriticalCss) {
+  const verificationBrowser = await chromium.launch({ headless: true });
+  const snapshots = {};
+  try {
+    for (const useCriticalCss of [false, true]) {
+      const context = await verificationBrowser.newContext({
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+        reducedMotion: 'reduce',
+      });
+      const page = await context.newPage();
+      await page.route('**/*', async (route) => {
+        const request = route.request();
+        let url;
+        try { url = new URL(request.url()); } catch { return route.abort(); }
+        if (useCriticalCss && url.origin === origin && url.pathname === '/styles.css' && request.method() === 'GET') {
+          return route.fulfill({
+            status: 200,
+            contentType: 'text/css; charset=utf-8',
+            headers: { 'cache-control': 'no-store' },
+            body: mobileCriticalCss,
+          });
+        }
+        const safeStaticGet = url.origin === origin
+          && request.method() === 'GET'
+          && !url.pathname.startsWith('/api/')
+          && !url.pathname.startsWith('/auth/');
+        if (safeStaticGet) return route.continue();
+        return route.abort();
+      });
+
+      await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      await page.waitForFunction(
+        () => document.body.classList.contains('workspace-view'),
+        null,
+        { timeout: 15000 }
+      );
+      await page.waitForTimeout(1600);
+      snapshots[useCriticalCss ? 'critical' : 'baseline'] = await page.evaluate(() => {
+        const round = (value) => Math.round(value * 10) / 10;
+        return [...document.querySelectorAll('body *')].map((element, index) => {
+          const rect = element.getBoundingClientRect();
+          const style = getComputedStyle(element);
+          if (
+            rect.width <= 0 || rect.height <= 0
+            || rect.bottom <= 0 || rect.top >= innerHeight
+            || rect.right <= 0 || rect.left >= innerWidth
+            || style.display === 'none' || style.visibility === 'hidden'
+          ) return null;
+          const className = typeof element.className === 'string'
+            ? element.className.trim().split(/\s+/).filter(Boolean).slice(0, 4).join('.')
+            : '';
+          return {
+            key: element.tagName.toLowerCase() + '#' + element.id + '.' + className + '@' + index,
+            rect: [round(rect.left), round(rect.top), round(rect.width), round(rect.height)],
+            display: style.display,
+            position: style.position,
+            color: style.color,
+            backgroundColor: style.backgroundColor,
+            fontFamily: style.fontFamily,
+            fontSize: style.fontSize,
+            fontWeight: style.fontWeight,
+            lineHeight: style.lineHeight,
+            margin: style.margin,
+            padding: style.padding,
+            border: style.border,
+            borderRadius: style.borderRadius,
+            boxShadow: style.boxShadow,
+            textAlign: style.textAlign,
+          };
+        }).filter(Boolean);
+      });
+      await context.close();
+    }
+  } finally {
+    await verificationBrowser.close();
+  }
+
+  const baseline = snapshots.baseline || [];
+  const critical = snapshots.critical || [];
+  const baselineMap = new Map(baseline.map((item) => [item.key, JSON.stringify(item)]));
+  const criticalMap = new Map(critical.map((item) => [item.key, JSON.stringify(item)]));
+  const keys = new Set([...baselineMap.keys(), ...criticalMap.keys()]);
+  const mismatches = [...keys].filter((key) => baselineMap.get(key) !== criticalMap.get(key));
+  criticalCssVerification = {
+    viewport: '390x844',
+    baselineVisibleElements: baseline.length,
+    criticalVisibleElements: critical.length,
+    mismatchCount: mismatches.length,
+    matches: mismatches.length === 0,
+    firstMismatches: mismatches.slice(0, 5).map((key) => ({
+      key,
+      baseline: baselineMap.get(key) || null,
+      critical: criticalMap.get(key) || null,
+    })),
+  };
+}
+
 const report = {
   generatedAt: new Date().toISOString(),
   baseUrl,
@@ -317,15 +436,18 @@ const report = {
   stylesheets: sheetReports,
   mainStylesheet,
   cssRuleAnalysis,
+  criticalCssVerification,
   mainStylesheetSource: mainStylesheet ? sheets.get([...sheets.keys()].find((key) => key.includes('/styles.css')))?.text || null : null,
   note: 'CDP provides matched CSS rule ranges; PostCSS compares them with the complete stylesheet rule tree. Unmatched rules are candidates for further review, not automatic deletion targets.',
 };
 
 await mkdir('artifacts', { recursive: true });
+if (mobileCriticalCss) await writeFile('artifacts/nabex-mobile-critical.css', mobileCriticalCss);
 await writeFile('artifacts/nabex-production-css-coverage.json', JSON.stringify(report, null, 2));
 console.log(JSON.stringify({
   mainStylesheet,
   cssRuleAnalysis,
+  criticalCssVerification,
   scenarios: scenarioResults,
   stylesheetCount: sheetReports.length,
   reportPath: 'artifacts/nabex-production-css-coverage.json',
