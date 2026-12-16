@@ -380,6 +380,14 @@ return 0
             return
 
 
+@dataclass(frozen=True)
+class _ChatLockLease:
+    redis: Any
+    key: str
+    token: str
+    lost: asyncio.Event
+
+
 @asynccontextmanager
 async def _redis_lock(lock_name: str):
     r = await get_redis()
@@ -406,8 +414,8 @@ end
 return 0
 """
     try:
-        yield lost
-        _assert_chat_lock_owned(lost)
+        yield _ChatLockLease(redis=r, key=key, token=token, lost=lost)
+        _assert_chat_lock_owned(_ChatLockLease(redis=r, key=key, token=token, lost=lost))
     finally:
         stop.set()
         if not heartbeat.done():
@@ -425,9 +433,123 @@ return 0
             print(f"[chat_worker] Redis chat lock release failed: {type(exc).__name__}", flush=True)
 
 
-def _assert_chat_lock_owned(lock_lost: asyncio.Event) -> None:
-    if lock_lost.is_set():
+def _assert_chat_lock_owned(lease: _ChatLockLease) -> None:
+    if lease.lost.is_set():
         raise RuntimeError("Обработка диалога прервана. Повтори сообщение, пожалуйста.")
+
+
+def _tg_chat_job_state_key(job_id: str) -> str:
+    clean = str(job_id or "").strip()
+    if not clean:
+        raise ValueError("Telegram chat job_id is required")
+    return f"{TG_CHAT_JOB_STATE_PREFIX}:{clean}"
+
+
+async def _get_tg_chat_job_state(lease: _ChatLockLease, job_id: str) -> Dict[str, Any]:
+    raw = await lease.redis.get(_tg_chat_job_state_key(job_id))
+    if not raw:
+        return {}
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8")
+    try:
+        state = json.loads(raw)
+    except Exception as exc:
+        raise RuntimeError("Telegram chat job state is unreadable") from exc
+    if not isinstance(state, dict):
+        raise RuntimeError("Telegram chat job state has an invalid shape")
+    return state
+
+
+async def _write_tg_chat_job_state(
+    lease: _ChatLockLease,
+    job_id: str,
+    state: Dict[str, Any],
+) -> None:
+    key = _tg_chat_job_state_key(job_id)
+    payload = dict(state or {})
+    payload["updated_at"] = time.time()
+    script = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+    return 0
+end
+redis.call('SET', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[3]))
+return 1
+"""
+    changed = int(await lease.redis.eval(
+        script, 2, lease.key, key, lease.token,
+        json.dumps(payload, ensure_ascii=False), TG_CHAT_JOB_STATE_TTL_SEC,
+    ) or 0)
+    if not changed:
+        raise RuntimeError("Telegram chat job state write rejected: lock ownership lost")
+
+
+async def _claim_tg_chat_provider_submission(lease: _ChatLockLease, job_id: str) -> bool:
+    key = _tg_chat_job_state_key(job_id)
+    payload = json.dumps({"phase": "submitting", "updated_at": time.time()}, ensure_ascii=False)
+    script = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+    return -1
+end
+if redis.call('EXISTS', KEYS[2]) == 1 then
+    return 0
+end
+redis.call('SET', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[3]))
+return 1
+"""
+    result = int(await lease.redis.eval(
+        script, 2, lease.key, key, lease.token, payload, TG_CHAT_JOB_STATE_TTL_SEC,
+    ) or 0)
+    if result < 0:
+        raise RuntimeError("Telegram chat provider fence rejected: lock ownership lost")
+    return result == 1
+
+
+async def _save_tg_chat_answer(
+    lease: _ChatLockLease,
+    job_id: str,
+    *,
+    answer: str,
+    memory_user: str,
+    model_actual: str,
+) -> Dict[str, Any]:
+    key = _tg_chat_job_state_key(job_id)
+    state = {
+        "phase": "answer_saved",
+        "answer": str(answer or ""),
+        "memory_user": str(memory_user or ""),
+        "model_actual": str(model_actual or ""),
+        "delivery_started": False,
+        "updated_at": time.time(),
+    }
+    payload = json.dumps(state, ensure_ascii=False)
+    script = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+    return -1
+end
+local raw = redis.call('GET', KEYS[2])
+if not raw then
+    return 0
+end
+local ok, current = pcall(cjson.decode, raw)
+if not ok then
+    return -2
+end
+if current.phase == 'submitting' then
+    redis.call('SET', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[4]))
+    return 1
+end
+if current.phase == 'answer_saved' and current.answer == ARGV[3] then
+    return 1
+end
+return 0
+"""
+    result = int(await lease.redis.eval(
+        script, 2, lease.key, key, lease.token, payload,
+        str(answer or ""), TG_CHAT_JOB_STATE_TTL_SEC,
+    ) or 0)
+    if result != 1:
+        raise RuntimeError("Telegram chat answer could not be persisted safely")
+    return state
 
 
 
