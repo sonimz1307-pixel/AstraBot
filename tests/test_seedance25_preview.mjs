@@ -162,7 +162,8 @@ try {
         };
       });
       assert.deepEqual(retainedNames, { image: 'reference.png', video: 'reference.mp4' });
-      assert.equal(!!document.querySelector('#videoRunPrimaryBtn')?.disabled, true);
+      const runDisabledAfterUpload = await page.locator('#videoRunPrimaryBtn').evaluate((button) => button.disabled);
+      assert.equal(runDisabledAfterUpload, true);
 
       assert.deepEqual(telegramRequests, [], 'Preview must not request the external Telegram widget');
       assert.deepEqual(apiRequests, [], 'Preview must not call API endpoints or start a generation');
