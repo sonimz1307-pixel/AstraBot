@@ -6,6 +6,7 @@ KIE, Telegram, production storage, Supabase, or real billing.
 import asyncio
 import os
 import unittest
+from contextlib import ExitStack
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
@@ -100,14 +101,14 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
             ("reference_images", FakeUpload()),
         ])
 
-        with (
-            patch.dict(os.environ, {"REDIS_URL": redis_url}),
-            patch.object(queue_redis, "_REDIS_CLIENT", None),
-            patch.object(web_workspace_api, "SEEDANCE25_QUEUE_NAME", queue_name),
-            patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", True),
-            patch.object(web_workspace_api, "ensure_user_row"),
-            patch.object(web_workspace_api, "get_balance", return_value=1000),
-            patch.object(
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, {"REDIS_URL": redis_url}))
+            stack.enter_context(patch.object(queue_redis, "_REDIS_CLIENT", None))
+            stack.enter_context(patch.object(web_workspace_api, "SEEDANCE25_QUEUE_NAME", queue_name))
+            stack.enter_context(patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", True))
+            stack.enter_context(patch.object(web_workspace_api, "ensure_user_row"))
+            stack.enter_context(patch.object(web_workspace_api, "get_balance", return_value=1000))
+            stack.enter_context(patch.object(
                 web_workspace_api,
                 "_workspace_video_charge_spec",
                 return_value={
@@ -116,28 +117,34 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
                     "refund_reason": "seedance25_video_refund",
                     "meta": {"origin": "workspace_video", "provider": "seedance25"},
                 },
-            ),
-            patch.object(web_workspace_api, "charge_seedance25_once", return_value={"ok": True, "charged": True}) as charge,
-            patch.object(web_workspace_api, "add_tokens") as legacy_debit,
-            patch.object(web_workspace_api, "get_workspace_generation_row", new=fake_get_generation),
-            patch.object(web_workspace_api, "_insert_workspace_generation", new=fake_insert_generation),
-            patch.object(web_workspace_api, "_upload_workspace_input_image", return_value=upload_url),
-            patch.object(web_workspace_api, "enqueue_reliable_job", new=capture_enqueue),
-            patch.object(web_workspace_api, "supabase", None),
-            patch.object(
+            ))
+            charge = stack.enter_context(patch.object(
+                web_workspace_api, "charge_seedance25_once",
+                return_value={"ok": True, "charged": True},
+            ))
+            legacy_debit = stack.enter_context(patch.object(web_workspace_api, "add_tokens"))
+            stack.enter_context(patch.object(web_workspace_api, "get_workspace_generation_row", new=fake_get_generation))
+            stack.enter_context(patch.object(web_workspace_api, "_insert_workspace_generation", new=fake_insert_generation))
+            stack.enter_context(patch.object(web_workspace_api, "_upload_workspace_input_image", return_value=upload_url))
+            stack.enter_context(patch.object(web_workspace_api, "enqueue_reliable_job", new=capture_enqueue))
+            stack.enter_context(patch.object(web_workspace_api, "supabase", None))
+            stack.enter_context(patch.object(
                 web_workspace_api,
                 "_update_workspace_generation",
                 new=Mock(side_effect=lambda *a, **k: generation_updates.append((a, k))),
-            ),
-            patch.object(web_workspace_api, "_finalize_workspace_generation_from_url", new=AsyncMock()) as finalize,
-            patch.object(web_workspace_api, "run_seedance25_omni_reference_urls", new=AsyncMock(side_effect=fake_kie_submit)) as kie_submit,
-            patch.object(workspace_worker_jobs, "_download_optional_bytes", new=AsyncMock(return_value=None)),
-            patch.object(worker_redactor, "SEEDANCE25_QUEUE_NAME", queue_name),
-            patch.object(worker_redactor, "dequeue_reliable_job", new=dequeue_one_then_stop),
-            patch.object(worker_redactor, "set_reliable_job_state", new=capture_state_update),
-            patch.object(worker_redactor, "ack_reliable_job", new=capture_ack),
-            patch.object(worker_redactor, "_seedance25_load_task_id_from_ledger", new=Mock(return_value="")),
-        ):
+            ))
+            finalize = stack.enter_context(patch.object(
+                web_workspace_api, "_finalize_workspace_generation_from_url", new=AsyncMock()
+            ))
+            kie_submit = stack.enter_context(patch.object(
+                web_workspace_api, "run_seedance25_omni_reference_urls", new=AsyncMock(side_effect=fake_kie_submit)
+            ))
+            stack.enter_context(patch.object(workspace_worker_jobs, "_download_optional_bytes", new=AsyncMock(return_value=None)))
+            stack.enter_context(patch.object(worker_redactor, "SEEDANCE25_QUEUE_NAME", queue_name))
+            stack.enter_context(patch.object(worker_redactor, "dequeue_reliable_job", new=dequeue_one_then_stop))
+            stack.enter_context(patch.object(worker_redactor, "set_reliable_job_state", new=capture_state_update))
+            stack.enter_context(patch.object(worker_redactor, "ack_reliable_job", new=capture_ack))
+            stack.enter_context(patch.object(worker_redactor, "_seedance25_load_task_id_from_ledger", new=Mock(return_value="")))
             try:
                 response = await web_workspace_api.workspace_video_run(
                     request, {"telegram_user_id": 123}
