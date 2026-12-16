@@ -1,0 +1,48 @@
+name: NABEX main accessibility preflight
+
+on:
+  push:
+    branches:
+      - fix/nabex-accessibility-main-20261216
+    paths:
+      - 'web_workspace_frontend/index.html'
+      - 'web_workspace_frontend/app.js'
+      - 'tests/test_desktop_accessibility_main.mjs'
+      - '.github/workflows/nabex-main-accessibility-preflight.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'web_workspace_frontend/index.html'
+      - 'web_workspace_frontend/app.js'
+      - 'tests/test_desktop_accessibility_main.mjs'
+      - '.github/workflows/nabex-main-accessibility-preflight.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright and axe-core
+        run: |
+          npm install --no-save playwright axe-core
+          npx playwright install --with-deps chromium
+      - name: Start isolated local frontend preview
+        run: |
+          python -m http.server 4173 --directory web_workspace_frontend > /tmp/nabex-preview.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:4173/ > /dev/null
+      - name: Check JavaScript syntax
+        run: node --check web_workspace_frontend/app.js
+      - name: Run desktop PageSpeed-equivalent accessibility audit
+        run: node tests/test_desktop_accessibility_main.mjs

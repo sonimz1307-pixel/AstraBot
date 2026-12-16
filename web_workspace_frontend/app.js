@@ -4680,9 +4680,9 @@ function renderAuthModal() {
   const resetPending = state.authUi.resetPendingEmail || '';
   root.innerHTML = `
     <div class="auth-modal-backdrop" id="authModalBackdrop">
-      <div class="auth-modal-card" role="dialog" aria-modal="true" aria-label="Вход в AstraBot Workspace">
+      <div class="auth-modal-card" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
         <button class="auth-modal-close" type="button" data-action="close-auth-modal" aria-label="Закрыть">×</button>
-        <div class="auth-modal-title">${tab === 'register' ? 'Создать аккаунт' : tab === 'reset' ? 'Сбросить пароль' : 'С возвращением'}</div>
+        <div class="auth-modal-title" id="authModalTitle">${tab === 'register' ? 'Создать аккаунт' : tab === 'reset' ? 'Сбросить пароль' : 'С возвращением'}</div>
         <div class="auth-modal-subtitle">${tab === 'register' ? 'Зарегистрируйся, чтобы создавать контент' : tab === 'reset' ? 'Получите код на почту и задайте новый пароль' : 'Войдите, чтобы создавать'}</div>
 
         ${tab !== 'reset' ? `
@@ -6975,10 +6975,10 @@ function renderPromptItemModal() {
     : (openItemPreview ? `<div style="margin-bottom:14px; border-radius:22px; overflow:hidden; border:1px solid rgba(255,255,255,0.08); background:rgba(6,10,20,0.92); padding:10px;"><img src="${escapeHtml(openItemPreview)}" alt="${escapeHtml(openItem.title || 'Карточка')}" style="width:100%; max-height:360px; object-fit:contain; object-position:center top; display:block; border-radius:16px;"></div>` : '');
   root.innerHTML = `
     <div class="auth-modal-backdrop" id="promptLibraryModalBackdrop" style="z-index:1200; padding:56px 20px 20px;">
-      <div class="prompt-library-modal-card" role="dialog" aria-modal="true" aria-label="Карточка промпта" style="position:relative; width:min(100%, 620px); max-height:calc(100dvh - 76px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; border-radius:28px; padding:18px; border:1px solid rgba(255,255,255,0.1); background:linear-gradient(180deg, rgba(7,11,28,0.985), rgba(8,12,24,0.985)); box-shadow:0 32px 80px rgba(0,0,0,0.45);">
+      <div class="prompt-library-modal-card" role="dialog" aria-modal="true" aria-labelledby="promptLibraryModalTitle" style="position:relative; width:min(100%, 620px); max-height:calc(100dvh - 76px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; border-radius:28px; padding:18px; border:1px solid rgba(255,255,255,0.1); background:linear-gradient(180deg, rgba(7,11,28,0.985), rgba(8,12,24,0.985)); box-shadow:0 32px 80px rgba(0,0,0,0.45);">
         <div class="field-head" style="margin-bottom:14px; align-items:flex-start; gap:12px;">
           <div style="min-width:0;">
-            <div style="font-size:22px; font-weight:800; line-height:1.2;">${escapeHtml(openItem.title || 'Карточка')}</div>
+            <div id="promptLibraryModalTitle" style="font-size:22px; font-weight:800; line-height:1.2;">${escapeHtml(openItem.title || 'Карточка')}</div>
             <div style="margin-top:6px; color:rgba(255,255,255,0.62); font-size:13px;">${escapeHtml(openItem.model_hint || 'Без model hint')}</div>
           </div>
           <button class="btn ghost small" data-action="close-prompt-item">Закрыть</button>
@@ -12874,3 +12874,59 @@ function initShowcaseMedia() {
   videos.forEach((video) => observer.observe(video));
   runtime.showcaseMediaObserver = observer;
 }
+
+/* NABEX desktop accessibility: title dynamically inserted frames */
+(function installNabexFrameTitles() {
+  const generatedTitles = new WeakMap();
+
+  function labelFrame(frame) {
+    const currentTitle = (frame.getAttribute('title') || '').trim();
+    const previousGeneratedTitle = generatedTitles.get(frame);
+    const src = frame.getAttribute('src') || '';
+    const isEnglish = document.documentElement.lang === 'en';
+    const desiredTitle = /telegram/i.test(src)
+      ? (isEnglish ? 'Telegram sign-in widget' : 'Виджет авторизации Telegram')
+      : (isEnglish ? 'Embedded NABEX component' : 'Встроенный компонент NABEX');
+
+    if (!currentTitle || (previousGeneratedTitle && currentTitle === previousGeneratedTitle)) {
+      if (currentTitle !== desiredTitle) {
+        frame.setAttribute('title', desiredTitle);
+        generatedTitles.set(frame, desiredTitle);
+      }
+    }
+  }
+
+  function scan(root) {
+    if (!root || ![1, 9, 11].includes(root.nodeType)) return;
+    if (root.nodeType === 1 && root.matches('iframe,frame')) labelFrame(root);
+    root.querySelectorAll?.('iframe,frame').forEach(labelFrame);
+  }
+
+  function start() {
+    scan(document);
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === 'childList') {
+          record.addedNodes.forEach((node) => {
+            if (node.nodeType === 1 || node.nodeType === 11) scan(node);
+          });
+        } else if (record.type === 'attributes' && record.target.nodeType === 1) {
+          scan(record.target);
+        }
+      }
+    });
+
+    observer.observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['src', 'title'],
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  } else {
+    start();
+  }
+})();
