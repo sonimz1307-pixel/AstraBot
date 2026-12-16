@@ -4,11 +4,16 @@ on:
   push:
     branches:
       - fix/nabex-accessibility-main-20261216
+      - fix/nabex-mobile-optimizations-main-20261216
     paths:
       - 'web_workspace_frontend/index.html'
       - 'web_workspace_frontend/app.js'
       - 'tests/test_desktop_accessibility_main.mjs'
       - 'tests/test_mobile_showcase_lazy_load.mjs'
+      - 'web_workspace_frontend/tariffs.html'
+      - 'web_workspace_frontend/nabex-language-v3.js'
+      - 'web_workspace_frontend/nabex-language.css'
+      - 'tests/test_nabex_language_switch_main.mjs'
       - '.github/workflows/nabex-main-accessibility-preflight.yml'
   pull_request:
     branches:
@@ -18,6 +23,10 @@ on:
       - 'web_workspace_frontend/app.js'
       - 'tests/test_desktop_accessibility_main.mjs'
       - 'tests/test_mobile_showcase_lazy_load.mjs'
+      - 'web_workspace_frontend/tariffs.html'
+      - 'web_workspace_frontend/nabex-language-v3.js'
+      - 'web_workspace_frontend/nabex-language.css'
+      - 'tests/test_nabex_language_switch_main.mjs'
       - '.github/workflows/nabex-main-accessibility-preflight.yml'
 
 permissions:
@@ -46,6 +55,10 @@ jobs:
           curl --fail --silent http://127.0.0.1:4173/ > /dev/null
       - name: Check JavaScript syntax
         run: node --check web_workspace_frontend/app.js
+      - name: Check RU/EN language script syntax
+        run: node --check web_workspace_frontend/nabex-language-v3.js
+      - name: Run RU/EN language switch regression
+        run: node tests/test_nabex_language_switch_main.mjs
       - name: Run desktop PageSpeed-equivalent accessibility audit
         run: node tests/test_desktop_accessibility_main.mjs
       - name: Run mobile Workspace and showcase lazy-loading regression
