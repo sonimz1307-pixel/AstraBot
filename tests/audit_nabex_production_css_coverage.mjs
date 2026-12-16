@@ -57,6 +57,7 @@ try {
 
     let scenarioError = null;
     let initialRuleUsage = [];
+    let initialVisibleCssUsage = { elementCount: 0, ruleRecords: 0, startOffsets: [] };
     try {
       const target = new URL(scenario.path, baseUrl).toString();
       await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -79,6 +80,68 @@ try {
         await page.waitForTimeout(1200);
         const initialStopped = await cdp.send('CSS.stopRuleUsageTracking');
         initialRuleUsage = initialStopped.ruleUsage || [];
+
+        // CSS coverage marks rules used anywhere in the DOM. For true first-viewport
+        // critical CSS, collect matched rules only from elements visible in the viewport.
+        const visibleIndexes = await page.evaluate(() => {
+          const elements = [...document.querySelectorAll('html, body, body *')].filter((element) => {
+            const rect = element.getBoundingClientRect();
+            const style = getComputedStyle(element);
+            return rect.width > 0 && rect.height > 0
+              && rect.bottom > 0 && rect.top < innerHeight
+              && rect.right > 0 && rect.left < innerWidth
+              && style.display !== 'none' && style.visibility !== 'hidden';
+          });
+          elements.forEach((element, index) => {
+            element.setAttribute('data-nabex-critical-probe', String(index));
+          });
+          return elements.map((_, index) => index);
+        });
+
+        const mainStylesheetIds = new Set(
+          [...headers.entries()]
+            .filter(([, header]) => (header.sourceURL || '').includes('/styles.css'))
+            .map(([styleSheetId]) => styleSheetId)
+        );
+        const documentNode = await cdp.send('DOM.getDocument', { depth: -1 });
+        const visibleRuleOffsets = new Set();
+        let visibleRuleRecords = 0;
+        const collectMatchedRules = (matches = []) => {
+          for (const match of matches) {
+            const rule = match.rule || match;
+            const startOffset = rule.sourceRange?.startOffset;
+            if (mainStylesheetIds.has(rule.styleSheetId) && Number.isInteger(startOffset)) {
+              visibleRuleOffsets.add(startOffset);
+              visibleRuleRecords += 1;
+            }
+          }
+        };
+
+        try {
+          for (const index of visibleIndexes) {
+            const selected = await cdp.send('DOM.querySelector', {
+              nodeId: documentNode.root.nodeId,
+              selector: `[data-nabex-critical-probe="${index}"]`,
+            });
+            if (!selected.nodeId) continue;
+            const matched = await cdp.send('CSS.getMatchedStylesForNode', { nodeId: selected.nodeId });
+            collectMatchedRules(matched.matchedCSSRules || []);
+            for (const pseudo of matched.pseudoElements || []) collectMatchedRules(pseudo.matches || []);
+            for (const inherited of matched.inherited || []) collectMatchedRules(inherited.matchedCSSRules || []);
+          }
+        } finally {
+          await page.evaluate(() => {
+            document.querySelectorAll('[data-nabex-critical-probe]').forEach((element) => {
+              element.removeAttribute('data-nabex-critical-probe');
+            });
+          });
+        }
+
+        initialVisibleCssUsage = {
+          elementCount: visibleIndexes.length,
+          ruleRecords: visibleRuleRecords,
+          startOffsets: [...visibleRuleOffsets],
+        };
         await cdp.send('CSS.startRuleUsageTracking');
       }
 
@@ -182,6 +245,9 @@ try {
       initialCssRuleRecords: initialCssUsage.length,
       initialCssUsedRuleRecords: initialCssUsage.filter((usage) => usage.used).length,
       initialUsedStartOffsets: [...initialUsedStartOffsets],
+      initialVisibleElementCount: initialVisibleCssUsage.elementCount,
+      initialVisibleCssMatchedRuleRecords: initialVisibleCssUsage.ruleRecords,
+      initialVisibleCssStartOffsets: initialVisibleCssUsage.startOffsets,
       stylesheets: [...scenarioSheetStats.values()].map((item) => ({
         ...item,
         unusedRulePercent: item.ruleCount ? Number((item.unusedRules / item.ruleCount * 100).toFixed(1)) : null,
@@ -300,8 +366,8 @@ if (mainCss) {
   });
 
   const mobileInitial = scenarioResults.find((scenario) => scenario.name === 'mobile-workspace');
-  const mobileInitialOffsets = new Set(mobileInitial?.initialUsedStartOffsets || []);
-  assert.ok(mobileInitialOffsets.size > 0, 'No mobile first-viewport CSS rules were captured.');
+  const mobileInitialOffsets = new Set(mobileInitial?.initialVisibleCssStartOffsets || []);
+  assert.ok(mobileInitialOffsets.size > 0, 'No CSS rules matched visible mobile first-viewport elements.');
 
   const initialRoot = parsedRoot.clone();
   initialRoot.walkRules((rule) => {
@@ -321,7 +387,8 @@ if (mainCss) {
   const initialUsedStyleRules = allRules.filter((rule) => mobileInitialOffsets.has(rule.startOffset)).length;
   initialViewportAnalysis = {
     scenario: 'mobile-workspace',
-    cdpUsedRuleRecords: mobileInitial?.initialCssUsedRuleRecords || 0,
+    visibleElementCount: mobileInitial?.initialVisibleElementCount || 0,
+    matchedRuleRecords: mobileInitial?.initialVisibleCssMatchedRuleRecords || 0,
     matchedUniqueStyleRules: initialUsedStyleRules,
     totalStyleRules: allRules.length,
     criticalCssChars: mobileCriticalCss.length,
@@ -488,7 +555,7 @@ const report = {
   cssRuleAnalysis,
   criticalCssVerification,
   mainStylesheetSource: mainStylesheet ? sheets.get([...sheets.keys()].find((key) => key.includes('/styles.css')))?.text || null : null,
-  note: 'Mobile critical CSS is generated only from first-viewport rule usage before scrolling. Full-page coverage is measured separately; unused rules are not safe to delete without dynamic-state verification.',
+  note: 'Mobile critical CSS is generated from CSS rules matched to elements visible in the first viewport, including inherited and pseudo-element rules. Full-page coverage is measured separately; unused rules are not safe to delete without dynamic-state verification.',
 };
 
 await mkdir('artifacts', { recursive: true });
