@@ -124,6 +124,58 @@ class NanoBanana3TelegramWebhookTests(unittest.IsolatedAsyncioTestCase):
             charge_once.assert_not_called()
             enqueue.assert_not_awaited()
 
+    def test_nano_banana_3_resolution_buttons_fit_mobile_rows(self):
+        prices = {"1K": 2, "2K": 3, "4K": 5, "8K": 9}
+        with patch.object(bot, "nb3_quote_tokens", side_effect=lambda value: prices[str(value).upper()]):
+            keyboard = bot._nano_banana_3_settings_inline_kb({"resolution": "1K"})
+
+        resolution_rows = keyboard["inline_keyboard"][:2]
+        self.assertEqual([len(row) for row in resolution_rows], [2, 2])
+        self.assertEqual(
+            [[button["text"] for button in row] for row in resolution_rows],
+            [
+                ["✅ 1K · 2 ток.", "2K · 3 ток."],
+                ["4K · 5 ток.", "8K · 9 ток."],
+            ],
+        )
+        self.assertEqual(
+            [[button["callback_data"] for button in row] for row in resolution_rows],
+            [
+                ["nb3:res:1K", "nb3:res:2K"],
+                ["nb3:res:4K", "nb3:res:8K"],
+            ],
+        )
+
+    async def test_start_greeting_uses_current_photo_model_names(self):
+        send_message = AsyncMock()
+        with (
+            patch.object(bot, "STATE", {}),
+            patch.object(bot, "PROCESSED_MESSAGES", {}),
+            patch.object(bot, "WEBHOOK_SECRET", "test-webhook"),
+            patch.object(bot, "_schedule_track_user_activity"),
+            patch.object(bot, "_seedance25_update_needs_shared_lookup", return_value=False),
+            patch.object(bot, "_set_mode"),
+            patch.object(bot, "grant_welcome_bonus_once", return_value=False),
+            patch.object(bot, "_help_menu_for", return_value={}),
+            patch.object(bot, "tg_send_message", new=send_message),
+            patch.object(bot, "tg_answer_callback_query", new_callable=AsyncMock),
+        ):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=bot.app),
+                base_url="http://test",
+            ) as client:
+                await self._post_sequence(client, 203, ["/start"])
+
+        welcome = [
+            call.args[1]
+            for call in send_message.await_args_list
+            if len(call.args) > 1 and isinstance(call.args[1], str) and call.args[1].startswith("Привет!")
+        ]
+        self.assertEqual(len(welcome), 1)
+        self.assertIn("GPT Image 2.6", welcome[0])
+        self.assertIn("Nano Banana 3", welcome[0])
+        self.assertNotIn("GPT Image 2.0", welcome[0])
+
 
 if __name__ == "__main__":
     unittest.main()
