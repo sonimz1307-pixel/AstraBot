@@ -19,16 +19,12 @@ jobs:
       NABEX_TEST_REDIS_URL: redis://127.0.0.1:6379/15
     steps:
       - uses: actions/checkout@v4
-      - name: Install FFmpeg tools for Seedance media-reference tests
+      - name: Install FFmpeg and start disposable Redis
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y ffmpeg redis-server
           ffmpeg -version
           ffprobe -version
-      - name: Start Redis without Docker Hub
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y redis-server
           sudo redis-server --daemonize yes --port 6379 --save "" --appendonly no
           redis-cli ping
       - uses: actions/setup-python@v5
