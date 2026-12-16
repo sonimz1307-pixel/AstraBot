@@ -171,6 +171,9 @@ try {
       await page.locator('#video_referenceVideos').setInputFiles({
         name: 'reference.mp4', mimeType: 'video/mp4', buffer: Buffer.from('mp4-test-480p')
       });
+      await page.locator('#video_referenceImages').setInputFiles({
+        name: 'reference.png', mimeType: 'image/png', buffer: Buffer.from('png-test')
+      });
       await page.waitForFunction(() =>
         document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 1.25 ток./сек'
         && document.querySelector('.studio-run-card .help-text')?.textContent?.includes('1.25 ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск')
