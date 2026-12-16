@@ -199,10 +199,10 @@ async def tg_edit_message_text(
     message_id: Optional[int],
     text: str,
     reply_markup: Optional[dict] = None,
-) -> bool:
-    """Edit the existing 'thinking' message; repeating the same edit is safe."""
+) -> Optional[bool]:
+    """Edit the existing 'thinking' message; True=done, False=permanent edit rejection, None=uncertain."""
     if not TG_API or not message_id:
-        return False
+        return None
     payload: Dict[str, Any] = {
         "chat_id": int(chat_id),
         "message_id": int(message_id),
@@ -219,11 +219,13 @@ async def tg_edit_message_text(
         description = str((data or {}).get("description") or "").lower() if isinstance(data, dict) else ""
         if "message is not modified" in description:
             return True
+        if any(marker in description for marker in ("message to edit not found", "message can't be edited", "message identifier is not specified")):
+            return False
         print(f"[chat_worker] Telegram editMessageText failed chat_id={chat_id}: {description[:240]}", flush=True)
-        return False
+        return None
     except Exception as exc:
         print(f"[chat_worker] Telegram editMessageText request failed chat_id={chat_id}: {type(exc).__name__}", flush=True)
-        return False
+        return None
 
 
 async def tg_delete_message(chat_id: int, message_id: Optional[int]) -> None:
@@ -701,9 +703,14 @@ async def _deliver_tg_chat_text(
     status_message_id = int(job.get("status_message_id") or 0) or None
     if status_message_id:
         # Editing the existing progress message is safe to repeat after an uncertain HTTP response.
-        return await tg_edit_message_text(chat_id, status_message_id, text, reply_markup=reply_markup)
+        edited = await tg_edit_message_text(chat_id, status_message_id, text, reply_markup=reply_markup)
+        if edited is True:
+            return True
+        if edited is None:
+            return False
+        # A permanent edit rejection (for example, a deleted/old placeholder) falls back to one send.
 
-    # Without a known Telegram message_id, send at most once: Telegram sendMessage has no idempotency key.
+    # Without a reusable message_id, send at most once: Telegram sendMessage has no idempotency key.
     if state.get("delivery_started"):
         return True
     state["delivery_started"] = True
