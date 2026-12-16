@@ -114,15 +114,17 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertNotIn("worker_workspace_media.main", entrypoint)
 
 
-    def test_seedance25_workspace_tariff_is_hidden_until_explicit_approval(self):
+    def test_seedance25_workspace_tariff_is_approved_but_generation_stays_locked(self):
         frontend = _read("web_workspace_frontend/app.js")
         workspace_api = _read("app/routers/web_workspace_api.py")
-        self.assertIn("const SEEDANCE25_WORKSPACE_TARIFF_APPROVED = false;", frontend)
+        self.assertIn("const SEEDANCE25_WORKSPACE_TARIFF_APPROVED = true;", frontend)
+        self.assertIn("SEEDANCE25_WORKSPACE_TARIFF_APPROVED = True", workspace_api)
         self.assertIn("if (!SEEDANCE25_WORKSPACE_TARIFF_APPROVED)", frontend)
-        self.assertIn("label: '🔒 Тариф уточняется'", frontend)
-        self.assertIn("SEEDANCE25_WORKSPACE_TARIFF_APPROVED = False", workspace_api)
+        self.assertIn("const rate = model === 'seedance25-480p' ? 2 : 4.5;", frontend)
+        self.assertIn("Math.ceil(Math.max(4, Math.min(30, duration || 5)) * rate) + 1", frontend)
+        self.assertIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0")', workspace_api)
         self.assertIn(
-            'if provider == "seedance25" and not SEEDANCE25_WORKSPACE_TARIFF_APPROVED:',
+            'if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:',
             workspace_api,
         )
 
