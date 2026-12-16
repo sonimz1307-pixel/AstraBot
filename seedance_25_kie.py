@@ -428,11 +428,17 @@ async def _request_json(client: httpx.AsyncClient, method: str, path: str, *, pa
         detail = (data.get("msg") or data.get("message") or data.get("error") or resp.text[:800]) if isinstance(data, dict) else resp.text[:800]
         raise Seedance25KieError(f"KIE Seedance 2.5 request failed ({resp.status_code}): {detail}")
     if isinstance(data, dict):
-        code = str(data.get("code") or "200")
-        msg = str(data.get("msg") or data.get("message") or "").strip().lower()
-        if code not in {"0", "200"} and msg != "success":
-            raise Seedance25KieError(f"KIE Seedance 2.5 API error: {data.get('msg') or data.get('message') or data.get('error') or data}")
-    return data if isinstance(data, dict) else {"data": data}
+        raw_code = data.get("code")
+        code = str(raw_code).strip() if raw_code is not None else ""
+        msg = str(data.get("msg") or data.get("message") or data.get("error") or "").strip()
+        # KIE documents code=200 as the only successful API envelope. HTTP 200
+        # alone is not sufficient; missing or non-200 body codes are failures.
+        if code != "200":
+            detail = msg or f"unexpected response code: {raw_code!r}"
+            raise Seedance25KieError(f"KIE Seedance 2.5 API error ({code or 'missing code'}): {detail}")
+    else:
+        raise Seedance25KieError("KIE Seedance 2.5 API returned a non-object JSON response")
+    return data
 
 
 async def _notify_task_id(on_task_id: Optional[Callable[[str], Any]], task_id: str) -> None:
