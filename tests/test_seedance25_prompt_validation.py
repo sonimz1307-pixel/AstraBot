@@ -248,6 +248,53 @@ class Seedance25PromptLimitTests(unittest.IsolatedAsyncioTestCase):
         enqueue.assert_not_awaited()
 
 
+    async def test_workspace_api_stops_if_atomic_charge_exists_without_generation_row(self):
+        request = FakeRequest({
+            "provider": "seedance25",
+            "model": "seedance25-720p",
+            "mode": "text_to_video",
+            "prompt": "A calm cinematic landscape.",
+            "duration": "5",
+            "resolution": "720p",
+            "aspect_ratio": "16:9",
+            "max_tokens": "12",
+            "client_request_id": "seedance25-already-charged-001",
+        })
+
+        with patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", True), \
+             patch.object(web_workspace_api, "get_workspace_generation_row", return_value=None) as get_generation, \
+             patch.object(web_workspace_api, "ensure_user_row"), \
+             patch.object(web_workspace_api, "get_balance", return_value=1000), \
+             patch.object(
+                 web_workspace_api,
+                 "_workspace_video_charge_spec",
+                 return_value={
+                     "tokens": 12,
+                     "charge_reason": "seedance25_video",
+                     "refund_reason": "seedance25_video_refund",
+                     "meta": {"origin": "workspace_video", "provider": "seedance25"},
+                 },
+             ), \
+             patch.object(
+                 web_workspace_api,
+                 "charge_seedance25_once",
+                 return_value={"ok": True, "charged": False, "already_charged": True},
+             ) as atomic_charge, \
+             patch.object(web_workspace_api, "_insert_workspace_generation") as insert_generation, \
+             patch.object(web_workspace_api, "enqueue_reliable_job", new=AsyncMock()) as enqueue:
+            with self.assertRaises(HTTPException) as raised:
+                await web_workspace_api.workspace_video_run(
+                    request, {"telegram_user_id": 123}
+                )
+
+        self.assertEqual(raised.exception.status_code, 503)
+        self.assertIn("запросу уже существует", str(raised.exception.detail))
+        self.assertEqual(get_generation.call_count, 2)
+        atomic_charge.assert_called_once()
+        insert_generation.assert_not_called()
+        enqueue.assert_not_awaited()
+
+
     async def _call_kie_response(self, payload):
         class FakeResponse:
             status_code = 200
