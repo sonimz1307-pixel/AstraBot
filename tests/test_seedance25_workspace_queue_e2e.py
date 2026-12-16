@@ -106,6 +106,7 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
             stack.enter_context(patch.object(queue_redis, "_REDIS_CLIENT", None))
             stack.enter_context(patch.object(web_workspace_api, "SEEDANCE25_QUEUE_NAME", queue_name))
             stack.enter_context(patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", True))
+            stack.enter_context(patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_TARIFF_APPROVED", True))
             stack.enter_context(patch.object(web_workspace_api, "ensure_user_row"))
             stack.enter_context(patch.object(web_workspace_api, "get_balance", return_value=1000))
             stack.enter_context(patch.object(
