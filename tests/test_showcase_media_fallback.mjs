@@ -9,16 +9,16 @@ const [indexSource, appSource, cssSource] = await Promise.all([
   readFile(new URL('../web_workspace_frontend/styles.css', import.meta.url), 'utf8'),
 ]);
 
-const videoTags = Array.from(indexSource.matchAll(/<video\\b[^>]*>/g), (match) => match[0]);
+const videoTags = Array.from(indexSource.matchAll(/<video\b[^>]*>/g), (match) => match[0]);
 assert.equal(videoTags.length, 15, 'All 15 showcase videos must remain present');
-assert.ok(videoTags.every((tag) => /\\sdata-showcase-src=/.test(tag) && /\\spreload="none"/i.test(tag)),
+assert.ok(videoTags.every((tag) => /\sdata-showcase-src=/.test(tag) && /\spreload="none"/i.test(tag)),
   'All showcase videos must retain lazy source URLs and preload=none');
 assert.ok(appSource.includes('NABEX_SHOWCASE_FALLBACK_V1'), 'The media fallback state handler must be installed');
-assert.match(appSource, /addEventListener\\('loadeddata', markReady\\)/);
-assert.match(appSource, /addEventListener\\('canplay', markReady\\)/);
-assert.match(appSource, /addEventListener\\('error', markFailed\\)/);
-assert.match(cssSource, /\\.showcase-video\\s*\\{[^}]*opacity:\\s*0;[^}]*background:\\s*transparent;/s);
-assert.match(cssSource, /\\.showcase-video\\.showcase-video--ready\\s*\\{[^}]*opacity:\\s*1;/s);
+assert.match(appSource, /addEventListener\('loadeddata', markReady\)/);
+assert.match(appSource, /addEventListener\('canplay', markReady\)/);
+assert.match(appSource, /addEventListener\('error', markFailed\)/);
+assert.match(cssSource, /\.showcase-video\s*\{[^}]*opacity:\s*0;[^}]*background:\s*transparent;/s);
+assert.match(cssSource, /\.showcase-video\.showcase-video--ready\s*\{[^}]*opacity:\s*1;/s);
 assert.ok(cssSource.includes('.hero-stack-card--video') && cssSource.includes('linear-gradient'),
   'Existing NABEX category gradients must remain as the no-video fallback');
 
