@@ -7316,6 +7316,11 @@ async def workspace_video_run(
                         "Повторный запуск остановлен до сверки биллинга; токены повторно не списываются."
                     ),
                 )
+            if not bool((charge_result or {}).get("charged")):
+                raise HTTPException(
+                    status_code=503,
+                    detail="Атомарное списание не подтверждено. Генерация не поставлена в очередь; повторный запуск остановлен.",
+                )
             charged = True
         elif provider not in {"wan3", "happywan"} and cost_tokens > 0 and charge_reason:
             try:
