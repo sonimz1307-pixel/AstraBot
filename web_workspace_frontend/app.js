@@ -4595,6 +4595,9 @@ function setSession(payload) {
     loadSiteBuilderProjects({ silent: true, keepSelection: true }).catch(() => {});
   }
   if (state.authToken && state.me) {
+    if (state.studio === 'library' && !state.prompts.categories.length) {
+      loadPromptCategories().catch(() => {});
+    }
     bindPendingPartnerRef().then(() => {
       if (state.studio === 'partner') loadPartnerDashboard({ silent: true, force: true, renderNow: true }).catch(() => {});
     }).catch(() => {});
@@ -9229,7 +9232,7 @@ async function submitPartnerPayout() {
 
 async function loadVoices() {
   try {
-    const res = await apiFetch('/api/workspace/tts/voices');
+    const res = await apiFetch('/api/tts/voices');
     const data = await res.json();
     state.voice.voices = Array.isArray(data) ? data : [];
     const hasCurrentVoice = state.voice.voices.some((item) => item.voice_id === state.voice.voiceId);
@@ -9341,6 +9344,7 @@ async function deleteVoiceHistoryItem(generationId) {
 }
 
 async function loadPromptCategories() {
+  if (!state.authToken || !state.me) return;
   state.prompts.loading = true;
   render();
   try {

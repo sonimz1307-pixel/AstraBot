@@ -7,6 +7,19 @@ const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
 const htmlSource = await readFile(new URL('../web_workspace_frontend/index.html', import.meta.url), 'utf8');
 const appSource = await readFile(new URL('../web_workspace_frontend/app.js', import.meta.url), 'utf8');
 
+assert.ok(
+  appSource.includes("apiFetch('/api/tts/voices')"),
+  'The curated voice list must use its intentionally public read-only endpoint'
+);
+assert.ok(
+  /async function loadPromptCategories\(\) \{\s*if \(!state\.authToken \|\| !state\.me\) return;/.test(appSource),
+  'Protected prompt catalog requests must be skipped until a workspace session is verified'
+);
+
+const metaDescription = htmlSource.match(/<meta\s+name="description"\s+content="([^"]+)"\s*\/?>/i)?.[1] || '';
+assert.ok(metaDescription.length >= 50 && metaDescription.length <= 160, 'Homepage must include a concise meta description (50–160 characters)');
+assert.match(metaDescription, /NABEX|изображений|видео|музыки/i, 'Meta description must accurately describe the NABEX homepage');
+
 const staticFeaturedButtons = Array.from(
   htmlSource.matchAll(/<button\b(?=[^>]*class="[^"]*\bfeatured-card\b)[^>]*>/g),
   (match) => match[0]
@@ -31,6 +44,15 @@ const browser = await chromium.launch({ headless: true });
 
 try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const unauthenticatedProtectedCatalogRequests = [];
+  page.on('request', (request) => {
+    try {
+      const pathname = new URL(request.url()).pathname;
+      if (pathname === '/api/workspace/prompts/categories' || pathname === '/api/workspace/tts/voices') {
+        unauthenticatedProtectedCatalogRequests.push(pathname);
+      }
+    } catch {}
+  });
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
     if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') return route.continue();
@@ -44,6 +66,13 @@ try {
     const cards = Array.from(document.querySelectorAll('.featured-card'));
     return cards.length === 3 && cards.every((button) => (button.getAttribute('aria-label') || '').trim());
   }, { timeout: 10000 });
+
+  await page.waitForTimeout(500);
+  assert.deepEqual(
+    unauthenticatedProtectedCatalogRequests,
+    [],
+    'The public homepage must not call authenticated prompt or workspace voice catalog endpoints'
+  );
 
   const featuredLabels = await page.locator('.featured-card').evaluateAll((buttons) =>
     buttons.map((button) => button.getAttribute('aria-label'))
