@@ -19,9 +19,18 @@ def _provider_modules():
     class Seedance25TaskPendingError(Seedance25KieError):
         pass
 
+    class Seedance25PromptValidationError(Seedance25KieError):
+        pass
+
+    class Seedance25RequestRejectedError(Seedance25KieError):
+        pass
+
     kie.Seedance25KieError = Seedance25KieError
     kie.Seedance25TaskFailedError = Seedance25TaskFailedError
     kie.Seedance25TaskPendingError = Seedance25TaskPendingError
+    kie.Seedance25PromptValidationError = Seedance25PromptValidationError
+    kie.Seedance25RequestRejectedError = Seedance25RequestRejectedError
+    kie.validate_seedance25_prompt = MagicMock(side_effect=lambda prompt: str(prompt or "").strip())
     kie.normalize_seedance25_model = lambda value: str(value or "seedance25-720p")
     kie.run_seedance25_text_to_video = AsyncMock()
     kie.run_seedance25_omni_reference_urls = AsyncMock()
@@ -108,6 +117,26 @@ class Seedance25WorkerProcessorTests(unittest.IsolatedAsyncioTestCase):
         self.billing.refund_seedance25_once.assert_not_called()
         self.send_message.assert_awaited_once()
         self.kie.run_seedance25_text_to_video.assert_awaited_once()
+
+    async def test_local_prompt_validation_failure_is_refunded_before_provider_call(self):
+        self.kie.validate_seedance25_prompt.side_effect = self.kie.Seedance25PromptValidationError(
+            "prompt exceeds the NABEX limit"
+        )
+        result = await jobs.process_tg_seedance25_video_job(self._job())
+        self.assertFalse(result)
+        self.kie.run_seedance25_text_to_video.assert_not_awaited()
+        self.billing.refund_seedance25_once.assert_called_once()
+        self.assertIn("Токены возвращены", self.send_message.await_args.args[1])
+
+    async def test_explicit_kie_request_rejection_is_refunded_not_marked_unknown(self):
+        self.kie.run_seedance25_text_to_video.side_effect = self.kie.Seedance25RequestRejectedError(
+            "prompt length exceeds provider maximum"
+        )
+        result = await jobs.process_tg_seedance25_video_job(self._job())
+        self.assertFalse(result)
+        self.billing.refund_seedance25_once.assert_called_once()
+        self.assertIn("KIE отклонил запрос", self.send_message.await_args.args[1])
+        self.assertNotIn("списание сохранено для проверки", self.send_message.await_args.args[1])
 
     async def test_invalid_refund_reason_fails_closed_before_provider_call(self):
         with self.assertRaisesRegex(RuntimeError, "invalid refund reason"):

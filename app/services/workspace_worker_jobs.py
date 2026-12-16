@@ -837,9 +837,12 @@ async def process_tg_seedance25_video_job(
     """
     from seedance_25_kie import (
         Seedance25KieError,
+        Seedance25PromptValidationError,
+        Seedance25RequestRejectedError,
         Seedance25TaskFailedError,
         Seedance25TaskPendingError,
         normalize_seedance25_model,
+        validate_seedance25_prompt,
         run_seedance25_omni_reference_urls,
         run_seedance25_text_to_video,
         upload_seedance25_reference_bytes,
@@ -906,8 +909,7 @@ async def process_tg_seedance25_video_job(
         if known_task_id:
             video_url = await wait_seedance25_task(known_task_id)
         else:
-            if not prompt:
-                raise Seedance25KieError("Seedance 2.5 prompt is required")
+            prompt = validate_seedance25_prompt(prompt)
             image_urls: List[str] = []
             video_urls: List[str] = []
             audio_urls: List[str] = []
@@ -968,6 +970,34 @@ async def process_tg_seedance25_video_job(
         await _refund_once("provider_terminal_fail", exc)
         try:
             await _tg_send_message(chat_id, f"❌ Seedance 2.5 не смог создать видео. Токены возвращены.\\n{str(exc)[:700]}")
+        except Exception:
+            pass
+        return False
+    except Seedance25PromptValidationError as exc:
+        if known_task_id:
+            raise Seedance25TaskPendingError(
+                f"Seedance 2.5 existing task needs retry after local validation error: {exc}"
+            ) from exc
+        await _refund_once("prompt_validation", exc)
+        try:
+            await _tg_send_message(
+                chat_id,
+                f"❌ Промпт не прошёл проверку Seedance 2.5. Токены возвращены.\\n{str(exc)[:700]}",
+            )
+        except Exception:
+            pass
+        return False
+    except Seedance25RequestRejectedError as exc:
+        if known_task_id:
+            raise Seedance25TaskPendingError(
+                f"Seedance 2.5 existing task was rejected during status lookup; keep recovery open: {exc}"
+            ) from exc
+        await _refund_once("provider_request_rejected", exc)
+        try:
+            await _tg_send_message(
+                chat_id,
+                f"❌ KIE отклонил запрос Seedance 2.5 до создания задачи. Токены возвращены.\\n{str(exc)[:700]}",
+            )
         except Exception:
             pass
         return False

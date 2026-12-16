@@ -27,7 +27,28 @@ SEEDANCE25_MODEL_ID = "bytedance/seedance-2-5"
 SEEDANCE25_ALLOWED_MODELS = {"seedance25-480p", "seedance25-720p"}
 SEEDANCE25_ALLOWED_DURATIONS = (-1, *range(4, 31))
 SEEDANCE25_ALLOWED_ASPECT_RATIOS = ("1:1", "4:3", "3:4", "16:9", "9:16", "21:9", "adaptive")
-SEEDANCE25_PROMPT_MAX_CHARS = max(1, int(os.getenv("SEEDANCE25_PROMPT_MAX_CHARS", "30000") or "30000"))
+def seedance25_prompt_max_chars() -> int:
+    """Resolve one conservative cap shared by Telegram, Workspace and the KIE adapter.
+
+    SEEDANCE25_PROMPT_MAX_CHARS is canonical. The legacy UI setting remains a
+    secondary ceiling during rollout, so an older deployment cannot accept a
+    prompt that the adapter would reject later.
+    """
+    configured: List[int] = []
+    for env_name in ("SEEDANCE25_PROMPT_MAX_CHARS", "SEEDANCE25_PROMPT_UI_MAX"):
+        raw = os.getenv(env_name)
+        if raw is None or not str(raw).strip():
+            continue
+        try:
+            value = int(str(raw).strip())
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            configured.append(value)
+    return min(configured) if configured else 30000
+
+
+SEEDANCE25_PROMPT_MAX_CHARS = seedance25_prompt_max_chars()
 SEEDANCE25_MAX_IMAGE_REFS = max(1, int(os.getenv("SEEDANCE25_MAX_IMAGE_REFS", "30") or "30"))
 SEEDANCE25_MAX_VIDEO_REFS = max(1, int(os.getenv("SEEDANCE25_MAX_VIDEO_REFS", "10") or "10"))
 SEEDANCE25_MAX_AUDIO_REFS = max(1, int(os.getenv("SEEDANCE25_MAX_AUDIO_REFS", "10") or "10"))
@@ -66,6 +87,14 @@ SEEDANCE25_RESOLUTIONS = {
 
 class Seedance25KieError(RuntimeError):
     pass
+
+
+class Seedance25PromptValidationError(Seedance25KieError):
+    """The prompt failed NABEX's local validation before a KIE request."""
+
+
+class Seedance25RequestRejectedError(Seedance25KieError):
+    """KIE explicitly rejected a request; no provider task was accepted."""
 
 
 class Seedance25TaskFailedError(Seedance25KieError):
@@ -221,13 +250,34 @@ def _auth_headers() -> Dict[str, str]:
     return {"Authorization": f"Bearer {KIE_API_TOKEN}", "Content-Type": "application/json"}
 
 
-def _clean_prompt(prompt: Any) -> str:
+def seedance25_prompt_metrics(prompt: Any) -> Dict[str, int]:
+    """Measure common string units without logging or returning prompt text."""
+    text = str(prompt or "").strip()
+    return {
+        "characters": len(text),
+        "utf8_bytes": len(text.encode("utf-8", errors="surrogatepass")),
+        "utf16_code_units": len(text.encode("utf-16-le", errors="surrogatepass")) // 2,
+    }
+
+
+def validate_seedance25_prompt(prompt: Any) -> str:
     text = str(prompt or "").strip()
     if not text:
         raise Seedance25KieError("Seedance 2.5 prompt is required")
-    if len(text) > SEEDANCE25_PROMPT_MAX_CHARS:
-        raise Seedance25KieError(f"Seedance 2.5 prompt is too long. Maximum: {SEEDANCE25_PROMPT_MAX_CHARS} characters")
+    metrics = seedance25_prompt_metrics(text)
+    limit = seedance25_prompt_max_chars()
+    if metrics["characters"] > limit:
+        raise Seedance25PromptValidationError(
+            "Промпт Seedance 2.5 превышает текущий внутренний лимит NABEX: "
+            f"{limit} символов Unicode. Получено: {metrics['characters']} кодовых точек Unicode, "
+            f"{metrics['utf8_bytes']} байт UTF-8 и {metrics['utf16_code_units']} единиц UTF-16. "
+            "Текст не обрезан."
+        )
     return text
+
+
+def _clean_prompt(prompt: Any) -> str:
+    return validate_seedance25_prompt(prompt)
 
 
 def _looks_like_mp3(data: bytes) -> bool:
@@ -374,6 +424,21 @@ def _extract_video_url(result: Any) -> Optional[str]:
     return None
 
 
+def _seedance25_prompt_metrics_note(payload: Optional[Dict[str, Any]]) -> str:
+    if not isinstance(payload, dict):
+        return ""
+    input_payload = payload.get("input")
+    if not isinstance(input_payload, dict) or input_payload.get("prompt") is None:
+        return ""
+    metrics = seedance25_prompt_metrics(input_payload.get("prompt"))
+    return (
+        " [prompt metrics: "
+        f"{metrics['characters']} Unicode code points, "
+        f"{metrics['utf8_bytes']} UTF-8 bytes, "
+        f"{metrics['utf16_code_units']} UTF-16 code units]"
+    )
+
+
 async def _request_json(client: httpx.AsyncClient, method: str, path: str, *, payload: Optional[Dict[str, Any]] = None, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     resp = await client.request(method.upper(), f"{KIE_API_BASE}{path}", headers=_auth_headers(), json=payload, params=params)
     try:
@@ -382,12 +447,20 @@ async def _request_json(client: httpx.AsyncClient, method: str, path: str, *, pa
         data = {"raw": resp.text}
     if resp.status_code >= 400:
         detail = (data.get("msg") or data.get("message") or data.get("error") or resp.text[:800]) if isinstance(data, dict) else resp.text[:800]
-        raise Seedance25KieError(f"KIE Seedance 2.5 request failed ({resp.status_code}): {detail}")
+        detail = f"{detail}{_seedance25_prompt_metrics_note(payload)}"
+        error_type = Seedance25RequestRejectedError if 400 <= resp.status_code < 500 else Seedance25KieError
+        raise error_type(f"KIE Seedance 2.5 request failed ({resp.status_code}): {detail}")
     if isinstance(data, dict):
         code = str(data.get("code") or "200")
-        msg = str(data.get("msg") or data.get("message") or "").strip().lower()
-        if code not in {"0", "200"} and msg != "success":
-            raise Seedance25KieError(f"KIE Seedance 2.5 API error: {data.get('msg') or data.get('message') or data.get('error') or data}")
+        if code not in {"0", "200"}:
+            detail = data.get("msg") or data.get("message") or data.get("error") or data
+            detail = f"{detail}{_seedance25_prompt_metrics_note(payload)}"
+            try:
+                code_number = int(code)
+            except (TypeError, ValueError):
+                code_number = 0
+            error_type = Seedance25RequestRejectedError if 400 <= code_number < 500 else Seedance25KieError
+            raise error_type(f"KIE Seedance 2.5 API error: {detail}")
     return data if isinstance(data, dict) else {"data": data}
 
 

@@ -203,7 +203,7 @@ from veo31_fast_relax_kie import (
 from seedance_kie import SEEDANCE_KIE_RETAIL_EXTRA_TOKENS, seedance_kie_tokens_for_duration, seedance_mini_promo_text
 from seedance_25_kie import (
     Seedance25KieError, normalize_seedance25_duration, validate_seedance25_video_edit,
-    seedance25_tokens_for_run, seedance25_resolution_from_model,
+    seedance25_tokens_for_run, seedance25_resolution_from_model, seedance25_prompt_max_chars,
 )
 from seedance25_billing import (
     Seedance25InsufficientBalanceError,
@@ -5507,10 +5507,7 @@ def _seedance_prompt_limit_from_settings(settings: Optional[Dict[str, Any]]) -> 
     settings = settings or {}
     provider_kind = str(settings.get("provider_kind") or "").strip().lower()
     if provider_kind == "seedance25":
-        try:
-            return max(1, int(os.getenv("SEEDANCE25_PROMPT_UI_MAX", "30000") or "30000"))
-        except Exception:
-            return 30000
+        return seedance25_prompt_max_chars()
     if provider_kind in {"wan3", "happywan"}:
         return 20000
     return 20000 if _seedance_uses_kie_backend(settings) else 4000
