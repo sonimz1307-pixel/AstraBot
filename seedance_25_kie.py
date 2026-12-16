@@ -244,14 +244,29 @@ def _auth_headers() -> Dict[str, str]:
     return {"Authorization": f"Bearer {KIE_API_TOKEN}", "Content-Type": "application/json"}
 
 
+def seedance25_prompt_length(prompt: Any) -> int:
+    """Count UTF-16 code units as a conservative Unicode length measure.
+
+    KIE confirms a 20,480-character limit but does not guarantee whether
+    supplementary Unicode characters (for example emoji) count as one or two.
+    UTF-16 units conservatively account for both common server-side behaviors.
+    """
+    text = str(prompt or "")
+    return len(text.encode("utf-16-le", errors="surrogatepass")) // 2
+
+
 def validate_seedance25_prompt(prompt: Any) -> str:
     """Validate prompt length using the shared provider-confirmed cap."""
     text = str(prompt or "").strip()
     if not text:
         raise Seedance25KieError("Seedance 2.5 prompt is required")
     prompt_limit = seedance25_prompt_max_chars()
-    if len(text) > prompt_limit:
-        raise Seedance25KieError(f"Seedance 2.5 prompt is too long. Maximum: {prompt_limit} characters")
+    measured_length = seedance25_prompt_length(text)
+    if measured_length > prompt_limit:
+        raise Seedance25KieError(
+            f"Seedance 2.5 prompt is too long. Maximum: {prompt_limit} characters "
+            f"(measured length: {measured_length} UTF-16 units)"
+        )
     return text
 
 
