@@ -41,6 +41,13 @@ class ModelSurfaceParityTests(unittest.TestCase):
                 self.assertIn(tg["worker_marker"], _read(tg["worker_path"]))
                 self.assertIn(tg["queue_marker"], _read(tg["queue_path"]))
 
+    def test_seedance25_telegram_image_to_video_uses_reference_submission(self):
+        worker = _read("worker_redactor.py")
+        self.assertIn('mode in {"image_to_video", "omni_reference"}', worker)
+        self.assertIn('mode == "image_to_video" and not image_urls', worker)
+        self.assertIn("run_seedance25_omni_reference_urls(", worker)
+        self.assertIn('mode == "text_to_video"', worker)
+
     def test_billing_and_failure_settlement_are_present(self):
         for model, contract in MODEL_SURFACE_CONTRACTS.items():
             billing = contract["billing"]

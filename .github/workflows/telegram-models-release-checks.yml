@@ -64,6 +64,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_model_surface_parity.py' -v
       - name: Test shared Seedance 2.5 prompt limit for Telegram, Workspace API and KIE adapter
         run: python -m unittest discover -s tests -p 'test_seedance25_prompt_validation.py' -v
+      - name: Test Seedance 2.5 Telegram worker mode routing
+        run: python -m unittest discover -s tests -p 'test_seedance25_worker_modes.py' -v
       - name: Test Seedance 2.0 billing reference and refund
         run: python -m unittest discover -s tests -p 'test_seedance_kie_billing_link.py' -v
       - name: Test privacy-safe Telegram timing diagnostics
