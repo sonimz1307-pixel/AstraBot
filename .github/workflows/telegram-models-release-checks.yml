@@ -66,6 +66,10 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_seedance25_prompt_validation.py' -v
       - name: Test Seedance 2.5 Telegram worker mode routing
         run: python -m unittest discover -s tests -p 'test_seedance25_worker_modes.py' -v
+      - name: Test Workspace to Seedance 2.5 Worker through disposable Redis (fake KIE)
+        env:
+          REDIS_URL: redis://127.0.0.1:6379/15
+        run: python -m unittest discover -s tests -p 'test_seedance25_workspace_queue_e2e.py' -v
       - name: Test Seedance 2.0 billing reference and refund
         run: python -m unittest discover -s tests -p 'test_seedance_kie_billing_link.py' -v
       - name: Test privacy-safe Telegram timing diagnostics
