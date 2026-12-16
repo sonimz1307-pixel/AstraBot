@@ -24,15 +24,16 @@ SEEDANCE25_TIMEOUT_SECONDS = float(os.getenv("SEEDANCE25_TIMEOUT_SECONDS", "7200
 SEEDANCE25_POLL_SECONDS = float(os.getenv("SEEDANCE25_POLL_SECONDS", "6") or "6")
 
 SEEDANCE25_MODEL_ID = "bytedance/seedance-2-5"
+SEEDANCE25_PROVIDER_PROMPT_MAX_CHARS = 20_480
 SEEDANCE25_ALLOWED_MODELS = {"seedance25-480p", "seedance25-720p"}
 SEEDANCE25_ALLOWED_DURATIONS = (-1, *range(4, 31))
 SEEDANCE25_ALLOWED_ASPECT_RATIOS = ("1:1", "4:3", "3:4", "16:9", "9:16", "21:9", "adaptive")
 def seedance25_prompt_max_chars() -> int:
-    """Resolve one conservative cap shared by Telegram, Workspace and the KIE adapter.
+    """Resolve the shared Seedance 2.5 cap for Telegram, Workspace and KIE.
 
-    SEEDANCE25_PROMPT_MAX_CHARS is canonical. The legacy UI setting remains a
-    secondary ceiling during rollout, so an older deployment cannot accept a
-    prompt that the adapter would reject later.
+    KIE Support confirmed a provider-side maximum of 20,480 characters.
+    Deployment settings may lower this ceiling during rollout, but must never
+    raise it above the provider's documented maximum.
     """
     configured: List[int] = []
     for env_name in ("SEEDANCE25_PROMPT_MAX_CHARS", "SEEDANCE25_PROMPT_UI_MAX"):
@@ -45,7 +46,7 @@ def seedance25_prompt_max_chars() -> int:
             continue
         if value > 0:
             configured.append(value)
-    return min(configured) if configured else 30000
+    return min(configured + [SEEDANCE25_PROVIDER_PROMPT_MAX_CHARS])
 
 
 SEEDANCE25_PROMPT_MAX_CHARS = seedance25_prompt_max_chars()

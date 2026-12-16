@@ -40,6 +40,38 @@ class Seedance25PromptValidationTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertEqual(20000, kie.seedance25_prompt_max_chars())
 
+    def test_provider_limit_cannot_be_raised_by_deployment_settings(self):
+        with patch.dict(
+            os.environ,
+            {
+                "SEEDANCE25_PROMPT_MAX_CHARS": "30000",
+                "SEEDANCE25_PROMPT_UI_MAX": "30000",
+            },
+        ):
+            self.assertEqual(20480, kie.seedance25_prompt_max_chars())
+
+    def test_default_limit_matches_kie_confirmation(self):
+        with patch.dict(
+            os.environ,
+            {
+                "SEEDANCE25_PROMPT_MAX_CHARS": "",
+                "SEEDANCE25_PROMPT_UI_MAX": "",
+            },
+        ):
+            self.assertEqual(20480, kie.seedance25_prompt_max_chars())
+
+    def test_provider_limit_is_accepted_but_next_character_is_rejected(self):
+        with patch.dict(
+            os.environ,
+            {
+                "SEEDANCE25_PROMPT_MAX_CHARS": "30000",
+                "SEEDANCE25_PROMPT_UI_MAX": "30000",
+            },
+        ):
+            self.assertEqual(20480, len(kie.validate_seedance25_prompt("x" * 20480)))
+            with self.assertRaises(kie.Seedance25PromptValidationError):
+                kie.validate_seedance25_prompt("x" * 20481)
+
     def test_prompt_validation_reports_all_units_without_truncating(self):
         with patch.dict(
             os.environ,
