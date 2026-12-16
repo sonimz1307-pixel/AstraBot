@@ -6,21 +6,21 @@ const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
 const htmlSource = await readFile(new URL('../web_workspace_frontend/index.html', import.meta.url), 'utf8');
 const appSource = await readFile(new URL('../web_workspace_frontend/app.js', import.meta.url), 'utf8');
 
-const videoTags = Array.from(htmlSource.matchAll(/<video\\b[^>]*>/g), (match) => match[0]);
+const videoTags = Array.from(htmlSource.matchAll(/<video\b[^>]*>/g), (match) => match[0]);
 assert.equal(videoTags.length, 15, 'Expected all 15 showcase videos to remain in the page');
 for (const [index, tag] of videoTags.entries()) {
-  assert.match(tag, /\\sdata-showcase-src="/, `Showcase video ${index + 1} must keep its URL in data-showcase-src`);
-  assert.doesNotMatch(tag, /\\ssrc\\s*=/i, `Showcase video ${index + 1} must not have an eager src`);
-  assert.doesNotMatch(tag, /\\sautoplay(?:\\s|>)/i, `Showcase video ${index + 1} must not autoplay from HTML`);
-  assert.match(tag, /\\spreload="none"/i, `Showcase video ${index + 1} must use preload=none`);
+  assert.match(tag, /\sdata-showcase-src="/, 'Showcase video ' + (index + 1) + ' must keep its URL in data-showcase-src');
+  assert.doesNotMatch(tag, /\ssrc\s*=/i, 'Showcase video ' + (index + 1) + ' must not have an eager src');
+  assert.doesNotMatch(tag, /\sautoplay(?:\s|>)/i, 'Showcase video ' + (index + 1) + ' must not autoplay from HTML');
+  assert.match(tag, /\spreload="none"/i, 'Showcase video ' + (index + 1) + ' must use preload=none');
 }
 
 assert.ok(htmlSource.includes('NABEX_MOBILE_LAYOUT_BOOT_V1'), 'The synchronous mobile boot marker must be present');
 assert.ok(appSource.includes('NABEX_SHOWCASE_LAZY_V1'), 'The observer must assign video URLs lazily');
-const workspaceBlock = appSource.match(/function renderWorkspace\\(\\) \\{([\\s\\S]*?)\\n\\}/)?.[1] || '';
+const workspaceBlock = appSource.match(/function renderWorkspace\(\) \{([\s\S]*?)\n\}/)?.[1] || '';
 assert.ok(workspaceBlock, 'Could not locate renderWorkspace()');
-assert.doesNotMatch(workspaceBlock, /initShowcaseMedia\\(\\)/, 'Workspace rendering must not initialize hidden showcase videos');
-assert.match(appSource, /if \\(state\\.view !== 'workspace'\\) initShowcaseMedia\\(\\);/, 'The visible showcase must retain its guarded media initialization');
+assert.doesNotMatch(workspaceBlock, /initShowcaseMedia\(\)/, 'Workspace rendering must not initialize hidden showcase videos');
+assert.match(appSource, /if \(state\.view !== 'workspace'\) initShowcaseMedia\(\);/, 'The visible showcase must retain its guarded media initialization');
 
 const browser = await chromium.launch({ headless: true });
 try {
@@ -43,7 +43,7 @@ try {
     }
   });
   page.on('request', (request) => {
-    if (/\\.mp4(?:[?#]|$)/i.test(request.url())) videoRequests.push(request.url());
+    if (/\.mp4(?:[?#]|$)/i.test(request.url())) videoRequests.push(request.url());
   });
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
