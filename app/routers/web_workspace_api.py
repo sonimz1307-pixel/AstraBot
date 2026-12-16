@@ -96,7 +96,11 @@ from app.services.legal_consent_service import (
     revoke_personal_data_consent,
 )
 from billing_db import add_tokens, ensure_user_row, get_balance, get_balance_history, ledger_ref_exists
-from seedance25_billing import refund_seedance25_once
+from seedance25_billing import (
+    Seedance25InsufficientBalanceError,
+    charge_seedance25_once,
+    refund_seedance25_once,
+)
 from wan3_billing import (
     Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending, refund_wan3_once,
 )
@@ -2252,7 +2256,7 @@ def _normalize_workspace_video_client_request_id(value: Any) -> str:
 
 
 def _workspace_wan3_submission_ids(user_id: int, client_request_id: str) -> tuple[str, str, str]:
-    """Mirror Seedance's stable submission boundary for workspace Wan 3.0."""
+    """Build deterministic generation, queue and charge IDs for one Wan 3.0 request."""
     identity = f"{int(user_id)}:{str(client_request_id or '').strip()}"
     generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:wan3:generation:{identity}"))
     job_id = uuid5(NAMESPACE_URL, f"nabex:workspace:wan3:job:{identity}").hex
@@ -2260,7 +2264,21 @@ def _workspace_wan3_submission_ids(user_id: int, client_request_id: str) -> tupl
     return generation_id, job_id, charge_ref_id
 
 
-def _workspace_video_idempotent_replay(user_id: int, row: Dict[str, Any]) -> Dict[str, Any]:
+def _workspace_seedance25_submission_ids(user_id: int, client_request_id: str) -> tuple[str, str, str]:
+    """Build deterministic generation, queue and charge IDs for one Seedance 2.5 request."""
+    identity = f"{int(user_id)}:{str(client_request_id or '').strip()}"
+    generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:seedance25:generation:{identity}"))
+    job_id = uuid5(NAMESPACE_URL, f"nabex:workspace:seedance25:job:{identity}").hex
+    charge_ref_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:seedance25:charge:{identity}"))
+    return generation_id, job_id, charge_ref_id
+
+
+def _workspace_video_idempotent_replay(
+    user_id: int,
+    row: Dict[str, Any],
+    *,
+    provider_label: str = "Wan 3.0",
+) -> Dict[str, Any]:
     generation_id = str((row or {}).get("id") or "").strip()
     try:
         balance_tokens: Optional[int] = int(get_balance(int(user_id)) or 0)
@@ -2271,7 +2289,7 @@ def _workspace_video_idempotent_replay(user_id: int, row: Dict[str, Any]) -> Dic
         "generation_id": generation_id,
         "task_id": generation_id,
         "status": str((row or {}).get("status") or "queued"),
-        "status_text": "Этот запуск Wan 3.0 уже принят. Повторная генерация не создана.",
+        "status_text": f"Этот запуск {provider_label} уже принят. Повторная генерация не создана.",
         "balance_tokens": balance_tokens,
         "cost_tokens": 0,
         "source_video_upload_id": None,
@@ -6559,6 +6577,7 @@ async def workspace_video_run(
     requested_generation_id = ""
     requested_wan3_job_id = ""
     requested_happywan_job_id = ""
+    requested_seedance25_job_id = ""
     requested_charge_ref_id = ""
     if provider == "happywan":
         client_request_id = client_request_id or str(uuid4())
@@ -6566,7 +6585,7 @@ async def workspace_video_run(
         requested_happywan_job_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:happywan:job:{uid}:{client_request_id}"))
         existing_generation = get_workspace_generation_row(uid, requested_generation_id)
         if existing_generation:
-            return _workspace_video_idempotent_replay(uid, existing_generation)
+            return _workspace_video_idempotent_replay(uid, existing_generation, provider_label="HappyWan")
     if provider == "wan3" and client_request_id:
         requested_generation_id, requested_wan3_job_id, requested_charge_ref_id = _workspace_wan3_submission_ids(
             uid,
@@ -6574,7 +6593,15 @@ async def workspace_video_run(
         )
         existing_generation = get_workspace_generation_row(uid, requested_generation_id)
         if existing_generation:
-            return _workspace_video_idempotent_replay(uid, existing_generation)
+            return _workspace_video_idempotent_replay(uid, existing_generation, provider_label="Wan 3.0")
+    if provider == "seedance25" and client_request_id:
+        requested_generation_id, requested_seedance25_job_id, requested_charge_ref_id = _workspace_seedance25_submission_ids(
+            uid,
+            client_request_id,
+        )
+        existing_generation = get_workspace_generation_row(uid, requested_generation_id)
+        if existing_generation:
+            return _workspace_video_idempotent_replay(uid, existing_generation, provider_label="Seedance 2.5")
 
     start_file = form.get("start_frame")
     end_file = form.get("end_frame")
@@ -6999,6 +7026,11 @@ async def workspace_video_run(
             status_code=503,
             detail="Seedance 2.5 Workspace generation is disabled pending explicit release approval. Tokens were not charged.",
         )
+    if provider == "seedance25" and not client_request_id:
+        raise HTTPException(
+            status_code=422,
+            detail="Обновите страницу и повторите запуск: отсутствует ключ защиты от повторного списания. Токены не списаны.",
+        )
 
     if provider == "seedance_kie":
         model = normalize_seedance_kie_model(model)
@@ -7210,7 +7242,7 @@ async def workspace_video_run(
     else:
         charge_ref_id = (
             requested_charge_ref_id
-            if provider == "wan3" and requested_charge_ref_id and cost_tokens > 0 and charge_reason
+            if provider in {"wan3", "seedance25"} and requested_charge_ref_id and cost_tokens > 0 and charge_reason
             else (uuid4().hex if cost_tokens > 0 and charge_reason else "")
         )
 
@@ -7225,6 +7257,7 @@ async def workspace_video_run(
     generation_inserted = False
     wan3_job_id = (requested_wan3_job_id or uuid4().hex) if provider == "wan3" else ""
     happywan_job_id = (requested_happywan_job_id or uuid4().hex) if provider == "happywan" else ""
+    seedance25_job_id = (requested_seedance25_job_id or uuid4().hex) if provider == "seedance25" else ""
     wan3_enqueue_started = False
     wan3_enqueue_confirmed = False
     happywan_enqueue_started = False
@@ -7247,10 +7280,31 @@ async def workspace_video_run(
                 "wan3_refund_pending": False,
                 "wan3_refund_reason": refund_reason,
             })
+        if provider == "seedance25":
+            charge_meta.update({
+                "seedance25_job_id": seedance25_job_id,
+                "seedance25_queue_name": SEEDANCE25_QUEUE_NAME,
+                "seedance25_refund_reason": refund_reason,
+            })
         # Wan 3.0 uploads can be large. Build/persist all inputs before charging so
         # the charged->enqueue interval stays tiny and the orphan reconciler can
         # safely treat a missing Redis marker as a genuinely unqueued charge.
-        if provider not in {"wan3", "happywan"} and cost_tokens > 0 and charge_reason:
+        if provider == "seedance25" and cost_tokens > 0 and charge_reason:
+            try:
+                await asyncio.to_thread(
+                    charge_seedance25_once,
+                    uid,
+                    int(cost_tokens),
+                    ref_id=charge_ref_id,
+                    meta=charge_meta,
+                )
+            except Seedance25InsufficientBalanceError as charge_exc:
+                raise HTTPException(
+                    status_code=402,
+                    detail=f"Недостаточно токенов. Нужно: {charge_exc.required} ток. Баланс: {charge_exc.balance} ток.",
+                ) from charge_exc
+            charged = True
+        elif provider not in {"wan3", "happywan"} and cost_tokens > 0 and charge_reason:
             try:
                 add_tokens(uid, -int(cost_tokens), reason=charge_reason, ref_id=charge_ref_id, meta=charge_meta)
             except TypeError:
@@ -7280,10 +7334,13 @@ async def workspace_video_run(
             # before either response reaches the UI. The deterministic primary
             # key lets the loser return the first generation instead of charging
             # or enqueueing a second provider task.
-            if provider in {"wan3", "happywan"} and requested_generation_id:
+            if provider in {"wan3", "happywan", "seedance25"} and requested_generation_id:
                 existing_generation = get_workspace_generation_row(uid, requested_generation_id)
                 if existing_generation:
-                    return _workspace_video_idempotent_replay(uid, existing_generation)
+                    provider_label = {"wan3": "Wan 3.0", "happywan": "HappyWan", "seedance25": "Seedance 2.5"}[provider]
+                    return _workspace_video_idempotent_replay(
+                        uid, existing_generation, provider_label=provider_label
+                    )
             raise
 
         if provider == "wan3":
@@ -7382,7 +7439,12 @@ async def workspace_video_run(
             kling3_kie_elements = normalize_kling3_kie_elements(enriched_elements)
 
         job = {
-            "job_id": (happywan_job_id if provider == "happywan" else (wan3_job_id or uuid4().hex)),
+            "job_id": (
+                happywan_job_id if provider == "happywan"
+                else wan3_job_id if provider == "wan3"
+                else seedance25_job_id if provider == "seedance25"
+                else uuid4().hex
+            ),
             "kind": "workspace_video_run",
             "generation_id": generation_id,
             "user_id": uid,
