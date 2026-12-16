@@ -118,7 +118,17 @@ try {
       if (scenario.name === 'desktop-showcase' || scenario.name === 'mobile-showcase') {
         const language = page.locator('select[aria-label*="Interface language"]').first();
         const languageCount = await language.count();
-        const languageVisible = languageCount ? await language.isVisible().catch(() => false) : false;
+        let languageVisible = languageCount ? await language.isVisible().catch(() => false) : false;
+        let mobileMenuOpened = false;
+        if (scenario.name === 'mobile-showcase' && !languageVisible) {
+          const menu = page.locator('button[data-action="mobile-open-menu"]').first();
+          if (await menu.count() && await menu.isVisible().catch(() => false)) {
+            await menu.click({ timeout: 3000 });
+            await page.waitForTimeout(300);
+            mobileMenuOpened = true;
+            languageVisible = await language.isVisible().catch(() => false);
+          }
+        }
         const options = languageCount
           ? await language.locator('option').evaluateAll((items) => items.map((item) => ({
               value: item.value, label: item.label || item.textContent.trim(),
@@ -145,6 +155,7 @@ try {
         uiChecks.language = {
           controlFound: languageCount > 0,
           visible: languageVisible,
+          mobileMenuOpened,
           options,
           initialHtmlLang,
           englishHtmlLang,
@@ -156,12 +167,14 @@ try {
 
       if (scenario.name === 'desktop-workspace' || scenario.name === 'mobile-workspace') {
         const profile = scenario.isMobile
-          ? page.locator('button.mobile-studio-item').filter({ hasText: /Профиль|Profile/i }).first()
+          ? page.locator('button[data-action="switch-studio"]').filter({ hasText: /Профиль|Profile/i }).first()
           : page.locator('button.nav-item').filter({ hasText: /Профиль|Profile/i }).first();
         const profileCount = await profile.count();
         const profileVisible = profileCount ? await profile.isVisible().catch(() => false) : false;
         let profileOpened = false;
         let themeCandidates = [];
+        let profileControls = [];
+        let profileText = '';
         let themeBefore = null;
         let themeAfter = null;
         let themeRestored = null;
@@ -169,6 +182,23 @@ try {
           await profile.click({ timeout: 5000 });
           await page.waitForTimeout(450);
           profileOpened = true;
+          profileText = (await page.locator('body').innerText()).slice(0, 5000);
+          profileControls = await page.locator('button, [role="button"], select, input, label').evaluateAll((elements) =>
+            elements.map((element) => {
+              const style = getComputedStyle(element);
+              const rect = element.getBoundingClientRect();
+              return {
+                tag: element.tagName.toLowerCase(),
+                text: (element.innerText || element.value || '').trim().replace(/\\s+/g, ' ').slice(0, 100),
+                ariaLabel: element.getAttribute('aria-label'),
+                title: element.getAttribute('title'),
+                id: element.id || null,
+                className: typeof element.className === 'string' ? element.className.slice(0, 160) : null,
+                dataAction: element.getAttribute('data-action'),
+                visible: rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden',
+              };
+            }).filter((item) => item.visible).slice(0, 100)
+          );
           themeBefore = await page.evaluate(() => ({
             htmlTheme: document.documentElement.getAttribute('data-theme'),
             bodyTheme: document.body.getAttribute('data-theme'),
@@ -243,6 +273,8 @@ try {
           profileFound: profileCount > 0,
           profileVisible,
           profileOpened,
+          profileText,
+          profileControls,
           themeCandidates,
           themeBefore,
           themeAfter,
