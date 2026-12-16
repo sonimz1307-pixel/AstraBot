@@ -24,6 +24,17 @@
   </script>
 </head>
 <body class="showcase-view">
+  <script>
+    // Match the mobile first paint to app.js, which starts phones in Workspace.
+    (function () {
+      try {
+        if (window.matchMedia && window.matchMedia('(max-width: 900px)').matches) {
+          document.body.classList.remove('showcase-view');
+          document.body.classList.add('workspace-view');
+        }
+      } catch (_) {}
+    })();
+  </script>
   <div id="mobileSplashScreen" class="mobile-splash-screen" aria-hidden="true">
     <div class="mobile-splash-glow"></div>
     <div class="mobile-splash-card">
