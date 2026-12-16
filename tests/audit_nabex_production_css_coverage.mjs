@@ -214,6 +214,7 @@ function isInsideKeyframes(rule) {
 const mainSheetEntry = [...sheets.entries()].find(([key]) => key.includes('/styles.css'));
 const mainCss = mainSheetEntry?.[1]?.text || '';
 let cssRuleAnalysis = null;
+let mobileCriticalCss = '';
 
 if (mainCss) {
   const parsedRoot = postcss.parse(mainCss);
@@ -228,7 +229,6 @@ if (mainCss) {
   });
 
   const fullGzipBytes = gzipSync(Buffer.from(mainCss)).length;
-  let mobileCriticalCss = '';
   const perScenarioAnalysis = scenarioResults.map((scenario) => {
     const cssStats = scenario.stylesheets.find((item) => item.sourceURL.includes('/styles.css'));
     if (!cssStats) {
