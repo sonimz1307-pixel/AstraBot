@@ -8,6 +8,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
@@ -41,11 +42,17 @@ from kie_claude_chat import (
     kie_claude_summary_chars_for_model,
     normalize_kie_claude_model,
 )
-from queue_redis import dequeue_job, get_redis
+from queue_redis import (
+    ack_reliable_job,
+    dequeue_job,
+    dequeue_reliable_job,
+    get_redis,
+    touch_reliable_job,
+)
 from app.services.partner_program import apply_topup_event, bind_referral
 from app.services.free_usage_events import log_free_usage_event_async
 from app.services.workspace_storage_urls import workspace_storage_public_url
-from billing_db import add_tokens
+from billing_db import add_tokens, ledger_ref_exists
 from db_supabase import supabase as sb
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
@@ -59,6 +66,10 @@ WORKSPACE_CHAT_OPENAI_QUEUE_NAME = (os.getenv("WORKSPACE_CHAT_OPENAI_QUEUE_NAME"
 WORKSPACE_CHAT_CLAUDE_QUEUE_NAME = (os.getenv("WORKSPACE_CHAT_CLAUDE_QUEUE_NAME", "workspace_chat_claude") or "workspace_chat_claude").strip() or "workspace_chat_claude"
 WORKSPACE_CHAT_FABLE_QUEUE_NAME = (os.getenv("WORKSPACE_CHAT_FABLE_QUEUE_NAME", "workspace_chat_fable") or "workspace_chat_fable").strip() or "workspace_chat_fable"
 PARTNER_EVENTS_QUEUE_NAME = (os.getenv("PARTNER_EVENTS_QUEUE_NAME", "partner_events") or "partner_events").strip() or "partner_events"
+TG_CHAT_RELIABLE_STALE_SEC = max(60, int(os.getenv("TG_CHAT_RELIABLE_STALE_SEC", "300") or "300"))
+TG_CHAT_RELIABLE_TOUCH_SEC = max(5.0, float(os.getenv("TG_CHAT_RELIABLE_TOUCH_SEC", "30") or "30"))
+TG_CHAT_JOB_STATE_TTL_SEC = max(3600, int(os.getenv("TG_CHAT_JOB_STATE_TTL_SEC", str(7 * 24 * 3600)) or str(7 * 24 * 3600)))
+TG_CHAT_JOB_STATE_PREFIX = (os.getenv("TG_CHAT_JOB_STATE_PREFIX", "astrabot:tgchat:job") or "astrabot:tgchat:job").strip().rstrip(":")
 TG_BROADCAST_QUEUE_NAME = (os.getenv("TG_BROADCAST_QUEUE_NAME", "tg_broadcast") or "tg_broadcast").strip() or "tg_broadcast"
 ADMIN_IDS = set(
     int(x)
@@ -79,9 +90,10 @@ TG_BROADCAST_PROGRESS_EVERY = int(os.getenv("TG_BROADCAST_PROGRESS_EVERY", "500"
 
 AI_CHAT_FILE_MAX_BYTES = int(os.getenv("AI_CHAT_FILE_MAX_BYTES", str(10 * 1024 * 1024)) or str(10 * 1024 * 1024))
 AI_CHAT_FILE_TEXT_MAX_CHARS = int(os.getenv("AI_CHAT_FILE_TEXT_MAX_CHARS", "50000") or "50000")
-CHAT_USER_LOCK_TTL_SEC = int(os.getenv("CHAT_USER_LOCK_TTL_SEC", "180") or "180")
+CHAT_USER_LOCK_TTL_SEC = max(1, int(os.getenv("CHAT_USER_LOCK_TTL_SEC", "180") or "180"))
 CHAT_USER_LOCK_WAIT_SEC = float(os.getenv("CHAT_USER_LOCK_WAIT_SEC", "1.0") or "1.0")
 CHAT_USER_LOCK_MAX_WAIT_SEC = float(os.getenv("CHAT_USER_LOCK_MAX_WAIT_SEC", "240") or "240")
+CHAT_USER_LOCK_HEARTBEAT_SEC = max(0.25, min(30.0, CHAT_USER_LOCK_TTL_SEC / 3.0))
 
 TG_LONG_ANSWER_FILE_THRESHOLD = int(os.getenv("TG_LONG_ANSWER_FILE_THRESHOLD", "3500") or "3500")
 TG_LONG_ANSWER_PREVIEW_CHARS = int(os.getenv("TG_LONG_ANSWER_PREVIEW_CHARS", "400") or "400")
@@ -164,6 +176,40 @@ async def tg_send_message(chat_id: int, text: str, reply_markup: Optional[dict] 
     except Exception:
         pass
     return None
+
+
+async def tg_edit_message_text(
+    chat_id: int,
+    message_id: Optional[int],
+    text: str,
+    reply_markup: Optional[dict] = None,
+) -> Optional[bool]:
+    """Edit the existing 'thinking' message; True=done, False=permanent edit rejection, None=uncertain."""
+    if not TG_API or not message_id:
+        return None
+    payload: Dict[str, Any] = {
+        "chat_id": int(chat_id),
+        "message_id": int(message_id),
+        "text": str(text or "")[:4096],
+    }
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(f"{TG_API}/editMessageText", json=payload)
+        data = response.json() if response.content else {}
+        if isinstance(data, dict) and data.get("ok"):
+            return True
+        description = str((data or {}).get("description") or "").lower() if isinstance(data, dict) else ""
+        if "message is not modified" in description:
+            return True
+        if any(marker in description for marker in ("message to edit not found", "message can't be edited", "message identifier is not specified")):
+            return False
+        print(f"[chat_worker] Telegram editMessageText failed chat_id={chat_id}: {description[:240]}", flush=True)
+        return None
+    except Exception as exc:
+        print(f"[chat_worker] Telegram editMessageText request failed chat_id={chat_id}: {type(exc).__name__}", flush=True)
+        return None
 
 
 async def tg_delete_message(chat_id: int, message_id: Optional[int]) -> None:
@@ -318,29 +364,210 @@ async def _typing_heartbeat(chat_id: int, stop: asyncio.Event) -> None:
             continue
 
 
+async def _redis_lock_heartbeat(
+    r: Any,
+    key: str,
+    token: str,
+    stop: asyncio.Event,
+    lost: asyncio.Event,
+) -> None:
+    """Extend a chat lock only while this worker still owns its Redis key."""
+    refresh_script = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
+    return 1
+end
+return 0
+"""
+    ttl = max(1, int(CHAT_USER_LOCK_TTL_SEC))
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=CHAT_USER_LOCK_HEARTBEAT_SEC)
+            return
+        except asyncio.TimeoutError:
+            pass
+        try:
+            owned = bool(int(await r.eval(refresh_script, 1, key, token, ttl) or 0))
+        except Exception as exc:
+            # Retry transient Redis errors; a later compare-and-refresh detects lost ownership.
+            print(f"[chat_worker] Redis chat lock refresh failed: {type(exc).__name__}", flush=True)
+            continue
+        if not owned:
+            lost.set()
+            print("[chat_worker] Redis chat lock ownership lost; protected writes will stop.", flush=True)
+            return
+
+
+@dataclass(frozen=True)
+class _ChatLockLease:
+    redis: Any
+    key: str
+    token: str
+    lost: asyncio.Event
+
+
 @asynccontextmanager
 async def _redis_lock(lock_name: str):
     r = await get_redis()
     token = str(uuid.uuid4())
     key = f"astrabot:lock:{lock_name}"
+    ttl = max(1, int(CHAT_USER_LOCK_TTL_SEC))
     start = time.time()
     acquired = False
     while time.time() - start < CHAT_USER_LOCK_MAX_WAIT_SEC:
-        acquired = bool(await r.set(key, token, nx=True, ex=CHAT_USER_LOCK_TTL_SEC))
+        acquired = bool(await r.set(key, token, nx=True, ex=ttl))
         if acquired:
             break
         await asyncio.sleep(CHAT_USER_LOCK_WAIT_SEC)
     if not acquired:
         raise TimeoutError(f"Не удалось получить lock для {lock_name}")
+
+    stop = asyncio.Event()
+    lost = asyncio.Event()
+    heartbeat = asyncio.create_task(_redis_lock_heartbeat(r, key, token, stop, lost))
+    release_script = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
     try:
-        yield
+        yield _ChatLockLease(redis=r, key=key, token=token, lost=lost)
+        _assert_chat_lock_owned(_ChatLockLease(redis=r, key=key, token=token, lost=lost))
     finally:
+        stop.set()
+        if not heartbeat.done():
+            heartbeat.cancel()
         try:
-            current = await r.get(key)
-            if current == token:
-                await r.delete(key)
-        except Exception:
+            await heartbeat
+        except asyncio.CancelledError:
             pass
+        except Exception as exc:
+            print(f"[chat_worker] Redis chat lock heartbeat stopped: {type(exc).__name__}", flush=True)
+        try:
+            # Atomic compare-and-delete prevents an expired owner's cleanup from deleting a new lock.
+            await r.eval(release_script, 1, key, token)
+        except Exception as exc:
+            print(f"[chat_worker] Redis chat lock release failed: {type(exc).__name__}", flush=True)
+
+
+def _assert_chat_lock_owned(lease: _ChatLockLease) -> None:
+    if lease.lost.is_set():
+        raise RuntimeError("Обработка диалога прервана. Повтори сообщение, пожалуйста.")
+
+
+def _tg_chat_job_state_key(job_id: str) -> str:
+    clean = str(job_id or "").strip()
+    if not clean:
+        raise ValueError("Telegram chat job_id is required")
+    return f"{TG_CHAT_JOB_STATE_PREFIX}:{clean}"
+
+
+async def _get_tg_chat_job_state(lease: _ChatLockLease, job_id: str) -> Dict[str, Any]:
+    raw = await lease.redis.get(_tg_chat_job_state_key(job_id))
+    if not raw:
+        return {}
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8")
+    try:
+        state = json.loads(raw)
+    except Exception as exc:
+        raise RuntimeError("Telegram chat job state is unreadable") from exc
+    if not isinstance(state, dict):
+        raise RuntimeError("Telegram chat job state has an invalid shape")
+    return state
+
+
+async def _write_tg_chat_job_state(
+    lease: _ChatLockLease,
+    job_id: str,
+    state: Dict[str, Any],
+) -> None:
+    key = _tg_chat_job_state_key(job_id)
+    payload = dict(state or {})
+    payload["updated_at"] = time.time()
+    script = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+    return 0
+end
+redis.call('SET', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[3]))
+return 1
+"""
+    changed = int(await lease.redis.eval(
+        script, 2, lease.key, key, lease.token,
+        json.dumps(payload, ensure_ascii=False), TG_CHAT_JOB_STATE_TTL_SEC,
+    ) or 0)
+    if not changed:
+        raise RuntimeError("Telegram chat job state write rejected: lock ownership lost")
+
+
+async def _claim_tg_chat_provider_submission(lease: _ChatLockLease, job_id: str) -> bool:
+    key = _tg_chat_job_state_key(job_id)
+    payload = json.dumps({"phase": "submitting", "updated_at": time.time()}, ensure_ascii=False)
+    script = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+    return -1
+end
+if redis.call('EXISTS', KEYS[2]) == 1 then
+    return 0
+end
+redis.call('SET', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[3]))
+return 1
+"""
+    result = int(await lease.redis.eval(
+        script, 2, lease.key, key, lease.token, payload, TG_CHAT_JOB_STATE_TTL_SEC,
+    ) or 0)
+    if result < 0:
+        raise RuntimeError("Telegram chat provider fence rejected: lock ownership lost")
+    return result == 1
+
+
+async def _save_tg_chat_answer(
+    lease: _ChatLockLease,
+    job_id: str,
+    *,
+    answer: str,
+    memory_user: str,
+    model_actual: str,
+) -> Dict[str, Any]:
+    key = _tg_chat_job_state_key(job_id)
+    state = {
+        "phase": "answer_saved",
+        "answer": str(answer or ""),
+        "memory_user": str(memory_user or ""),
+        "model_actual": str(model_actual or ""),
+        "delivery_started": False,
+        "updated_at": time.time(),
+    }
+    payload = json.dumps(state, ensure_ascii=False)
+    script = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+    return -1
+end
+local raw = redis.call('GET', KEYS[2])
+if not raw then
+    return 0
+end
+local ok, current = pcall(cjson.decode, raw)
+if not ok then
+    return -2
+end
+if current.phase == 'submitting' then
+    redis.call('SET', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[4]))
+    return 1
+end
+if current.phase == 'answer_saved' and current.answer == ARGV[3] then
+    return 1
+end
+return 0
+"""
+    result = int(await lease.redis.eval(
+        script, 2, lease.key, key, lease.token, payload,
+        str(answer or ""), TG_CHAT_JOB_STATE_TTL_SEC,
+    ) or 0)
+    if result != 1:
+        raise RuntimeError("Telegram chat answer could not be persisted safely")
+    return state
 
 
 
@@ -356,17 +583,22 @@ def _job_charge_ref_id(job: Dict[str, Any]) -> str:
     return str(job.get("charge_ref_id") or "").strip()
 
 
-async def _refund_paid_chat_job(job: Dict[str, Any], *, stage: str, error: str = "") -> None:
+async def _refund_paid_chat_job(job: Dict[str, Any], *, stage: str, error: str = "") -> bool:
     charge_tokens = _job_charge_tokens(job)
     charge_ref_id = _job_charge_ref_id(job)
     if charge_tokens <= 0 or not charge_ref_id:
-        return
+        return True
     try:
         user_id_raw = str(job.get("user_id") or "").strip()
         user_id = int(user_id_raw) if user_id_raw.isdigit() else int(job.get("telegram_user_id") or 0)
         if user_id <= 0:
-            return
+            return True
         reason = str(job.get("refund_reason") or "claude_fable_chat_refund").strip() or "claude_fable_chat_refund"
+        already_refunded = await asyncio.to_thread(
+            ledger_ref_exists, reason=reason, ref_id=charge_ref_id,
+        )
+        if already_refunded:
+            return True
         await asyncio.to_thread(
             lambda: add_tokens(
                 user_id,
@@ -381,8 +613,10 @@ async def _refund_paid_chat_job(job: Dict[str, Any], *, stage: str, error: str =
                 },
             )
         )
+        return True
     except Exception as exc:
         print(f"[chat_worker] paid chat refund failed job={job.get('job_id')}: {exc}", flush=True)
+        return False
 
 async def _prepare_tg_file_context(job: Dict[str, Any], incoming_text: str) -> tuple[str, str, List[bytes], str]:
     file_meta = job.get("file") if isinstance(job.get("file"), dict) else None
@@ -442,86 +676,341 @@ async def _prepare_tg_file_context(job: Dict[str, Any], incoming_text: str) -> t
     return f"{user_text}\n\n{file_context}", memory_user, [], ""
 
 
-async def process_tg_ai_chat_job(job: Dict[str, Any]) -> None:
+async def _deliver_tg_chat_text(
+    lease: _ChatLockLease,
+    job: Dict[str, Any],
+    state: Dict[str, Any],
+    text: str,
+    reply_markup: Optional[dict],
+) -> bool:
+    chat_id = int(job.get("chat_id") or 0)
+    status_message_id = int(job.get("status_message_id") or 0) or None
+    if status_message_id:
+        # Editing the existing progress message is safe to repeat after an uncertain HTTP response.
+        edited = await tg_edit_message_text(chat_id, status_message_id, text, reply_markup=reply_markup)
+        if edited is True:
+            return True
+        if edited is None:
+            return False
+        # A permanent edit rejection (for example, a deleted/old placeholder) falls back to one send.
+
+    # Without a reusable message_id, send at most once: Telegram sendMessage has no idempotency key.
+    if state.get("delivery_started"):
+        return True
+    state["delivery_started"] = True
+    await _write_tg_chat_job_state(lease, str(job.get("job_id") or ""), state)
+    try:
+        message_id = await tg_send_message(chat_id, text, reply_markup=reply_markup)
+    except Exception as exc:
+        print(f"[chat_worker] Telegram chat delivery outcome unknown job={job.get('job_id')}: {type(exc).__name__}", flush=True)
+        message_id = None
+    if message_id:
+        state["delivered_message_id"] = int(message_id)
+    else:
+        state["delivery_unknown"] = True
+    await _write_tg_chat_job_state(lease, str(job.get("job_id") or ""), state)
+    return True
+
+
+async def _deliver_tg_chat_answer(
+    lease: _ChatLockLease,
+    job: Dict[str, Any],
+    state: Dict[str, Any],
+    answer: str,
+) -> bool:
+    clean = str(answer or "").strip() or "Пустой ответ от модели."
+    reply_markup = job.get("reply_markup") if isinstance(job.get("reply_markup"), dict) else None
+    if len(clean) < max(1, TG_LONG_ANSWER_FILE_THRESHOLD):
+        return await _deliver_tg_chat_text(lease, job, state, clean, reply_markup)
+
+    preview_limit = max(120, min(TG_LONG_ANSWER_PREVIEW_CHARS, 900))
+    preview = clean[:preview_limit].strip()
+    if len(clean) > preview_limit:
+        preview += "…"
+    download_url = await _upload_long_answer_text(
+        clean,
+        chat_id=int(job.get("chat_id") or 0),
+        user_id=int(job.get("user_id") or 0),
+        job_id=str(job.get("job_id") or ""),
+    )
+
+    # Preserve the existing TXT attachment UX, but fence it before sendDocument because Telegram has no idempotency key.
+    sent_file = bool(state.get("document_delivered"))
+    if not state.get("document_delivery_started"):
+        state["document_delivery_started"] = True
+        await _write_tg_chat_job_state(lease, str(job.get("job_id") or ""), state)
+        filename = f"astrabot_answer_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}.txt"
+        sent_file = await tg_send_document_bytes(
+            int(job.get("chat_id") or 0),
+            clean.encode("utf-8"),
+            filename=filename,
+            caption="Полный ответ AstraBot в TXT",
+        )
+        state["document_delivered"] = bool(sent_file)
+        state["document_delivery_unknown"] = not bool(sent_file)
+        await _write_tg_chat_job_state(lease, str(job.get("job_id") or ""), state)
+
+    notice = "📄 Ответ получился длинным.\n"
+    if sent_file:
+        notice += "Полный текст прикрепил TXT-файлом.\n"
+    elif download_url:
+        notice += "Полный текст доступен по кнопке ниже.\n"
+    else:
+        notice += "Отправку полного TXT-файла не удалось подтвердить; повторно не отправляю, чтобы не создавать дубликаты. Попроси меня продолжить.\n"
+    notice += f"\nКраткое начало:\n\n{preview}"
+
+    effective_markup = reply_markup
+    if download_url:
+        download_button = {"text": "🔗 Скачать TXT", "url": download_url}
+        if isinstance(reply_markup, dict) and isinstance(reply_markup.get("inline_keyboard"), list):
+            effective_markup = {
+                **reply_markup,
+                "inline_keyboard": [[download_button], *reply_markup.get("inline_keyboard", [])],
+            }
+        else:
+            effective_markup = {"inline_keyboard": [[download_button]]}
+    return await _deliver_tg_chat_text(lease, job, state, notice[:3900], effective_markup)
+
+
+async def _resume_tg_chat_failed_job(
+    lease: _ChatLockLease,
+    job: Dict[str, Any],
+    state: Dict[str, Any],
+) -> bool:
+    if state.get("refund_pending", False):
+        refunded = await _refund_paid_chat_job(
+            job,
+            stage=str(state.get("stage") or "tg_worker_exception"),
+            error=str(state.get("error") or ""),
+        )
+        if not refunded:
+            raise RuntimeError("Paid Telegram chat refund is not yet confirmed")
+        state["refund_pending"] = False
+        await _write_tg_chat_job_state(lease, str(job.get("job_id") or ""), state)
+
+    if state.get("notified"):
+        return True
+    message = str(state.get("error") or "Чат временно не ответил. Попробуй отправить запрос ещё раз.")
+    delivered = await _deliver_tg_chat_text(
+        lease,
+        job,
+        state,
+        message[:3900],
+        job.get("reply_markup") if isinstance(job.get("reply_markup"), dict) else None,
+    )
+    if delivered:
+        state["notified"] = True
+        await _write_tg_chat_job_state(lease, str(job.get("job_id") or ""), state)
+    return delivered
+
+
+async def _settle_tg_chat_failure(
+    lease: _ChatLockLease,
+    job: Dict[str, Any],
+    *,
+    stage: str,
+    error: str,
+) -> bool:
+    error_text = str(error or "неизвестная ошибка")[:700]
+    if not error_text.startswith(("❌", "⚠️")):
+        error_text = f"❌ Чат временно не ответил: {error_text}"
+    state = {
+        "phase": "failed",
+        "stage": str(stage or "tg_worker_exception"),
+        "error": error_text,
+        "refund_pending": True,
+        "notified": False,
+        "delivery_started": False,
+        "updated_at": time.time(),
+    }
+    # Persist the terminal decision before refunding. A replay resumes settlement instead of calling KIE again.
+    await _write_tg_chat_job_state(lease, str(job.get("job_id") or ""), state)
+    return await _resume_tg_chat_failed_job(lease, job, state)
+
+
+async def process_tg_ai_chat_job(job: Dict[str, Any]) -> bool:
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
-    status_message_id = int(job.get("status_message_id") or 0) or None
-    reply_markup = job.get("reply_markup") if isinstance(job.get("reply_markup"), dict) else None
     incoming_text = str(job.get("text") or "").strip()
     model_key = _job_model_key(job)
+    job_id = str(job.get("job_id") or "").strip()
     default_prompt = f"Ты {KIE_GPT_TITLE}, помощник в Telegram." if model_key == "openai" else DEFAULT_TG_SYSTEM_PROMPT
     system_prompt = str(job.get("system_prompt") or "").strip() or default_prompt
 
-    if not chat_id or not user_id:
-        print(f"[chat_worker] bad tg job={job.get('job_id')}: missing chat_id/user_id", flush=True)
-        return
+    if not chat_id or not user_id or not job_id:
+        print(f"[chat_worker] bad tg job={job.get('job_id')}: missing chat_id/user_id/job_id", flush=True)
+        return True
 
     stop = asyncio.Event()
     typing_task = asyncio.create_task(_typing_heartbeat(chat_id, stop))
     try:
-        async with _redis_lock(f"tgchat:{chat_id}:{user_id}"):
-            user_payload, memory_user, image_bytes_list, storage_url = await _prepare_tg_file_context(job, incoming_text)
-            if model_key == "openai":
-                memory = await get_tg_chat_memory(chat_id, user_id)
-            else:
-                memory = await maybe_summarize_tg_chat_memory(chat_id, user_id)
-            history = (memory.get("hist") or [])[-AI_CHAT_HISTORY_MAX:]
-            summary = str(memory.get("summary") or "")
+        async with _redis_lock(f"tgchat:{chat_id}:{user_id}") as lease:
+            state = await _get_tg_chat_job_state(lease, job_id)
+            phase = str(state.get("phase") or "").strip().lower()
 
-            model_actual = str(job.get("model") or "").strip()
-            if model_key == "openai":
-                model_actual = KIE_GPT_MODEL
-                image_urls = [await kie_gpt_image_url(raw, storage_url) for raw in image_bytes_list]
-                answer = await kie_gpt_chat_answer(
-                    user_text=user_payload,
-                    system_prompt=system_prompt,
-                    history=history,
-                    max_tokens=1500,
-                    image_urls=image_urls,
+            if phase == "completed":
+                return True
+            if phase == "failed":
+                return await _resume_tg_chat_failed_job(lease, job, state)
+            if phase == "submitting":
+                return await _settle_tg_chat_failure(
+                    lease,
+                    job,
+                    stage="submission_outcome_unknown",
+                    error=(
+                        "⚠️ Не удалось подтвердить результат запроса к модели. "
+                        "Чтобы не запускать повторный платный запрос, я не буду повторять его автоматически. "
+                        "Если списывались токены Claude Fable, они возвращаются. Отправь новый запрос, если хочешь повторить."
+                    ),
+                )
+            if phase == "answer_saved":
+                answer = str(state.get("answer") or "")
+                memory_user = str(state.get("memory_user") or incoming_text)
+                model_actual = str(state.get("model_actual") or job.get("model") or "")
+            elif phase:
+                return await _settle_tg_chat_failure(
+                    lease,
+                    job,
+                    stage="unknown_job_state",
+                    error="⚠️ Состояние запроса не удалось безопасно восстановить. Повторный вызов модели отключён.",
                 )
             else:
-                model_actual = normalize_kie_claude_model(model_actual) or KIE_CLAUDE_MODEL_ID
-                history_limit = kie_claude_history_messages_for_model(model_actual)
-                summary_limit = kie_claude_summary_chars_for_model(model_actual)
-                max_tokens = kie_claude_max_tokens_for_model(model_actual)
-                answer = await kie_claude_answer(
-                    user_text=user_payload,
-                    system_prompt=system_prompt,
-                    history=history[-history_limit:],
-                    summary=summary[:summary_limit],
-                    max_tokens=max_tokens,
-                    thinking=bool(job.get("thinking", False if kie_claude_is_fable_model(model_actual) else True)),
-                    image_bytes_list=image_bytes_list or None,
-                    model=model_actual,
-                    raise_on_error=kie_claude_is_fable_model(model_actual) and _job_charge_tokens(job) > 0,
-                )
-            await add_tg_chat_turn(chat_id, user_id, user_text=memory_user, assistant_text=answer)
+                try:
+                    user_payload, memory_user, image_bytes_list, storage_url = await _prepare_tg_file_context(job, incoming_text)
+                except Exception as exc:
+                    return await _settle_tg_chat_failure(
+                        lease, job, stage="tg_file_preflight_failed", error=str(exc),
+                    )
 
-        await tg_delete_message(chat_id, status_message_id)
-        await tg_send_long_message(chat_id, answer, reply_markup=reply_markup, user_id=user_id, job_id=str(job.get("job_id") or ""))
-        await log_free_usage_event_async(
-            source="telegram",
-            service="ChatGPT" if model_key == "openai" else kie_claude_display_name(model_actual),
-            model=model_actual or str(job.get("model") or ""),
-            mode="chat",
-            user_id=user_id,
-            telegram_user_id=user_id,
-            status="completed",
-            ref_id=str(job.get("job_id") or ""),
-            meta={
-                "kind": "tg_ai_chat",
-                "chat_id": chat_id,
-                "telegram_user_id": user_id,
-                "has_file": bool(job.get("file")),
-                "text_length": len(incoming_text or ""),
-            },
-        )
-        print(f"[chat_worker] completed tg job={job.get('job_id')} model={model_actual}", flush=True)
-    except Exception as exc:
-        await _refund_paid_chat_job(job, stage="tg_worker_exception", error=str(exc))
-        await tg_delete_message(chat_id, status_message_id)
-        await tg_send_message(chat_id, f"❌ Чат временно не ответил: {exc}", reply_markup=reply_markup)
-        print(f"[chat_worker] failed tg job={job.get('job_id')}: {exc}", flush=True)
+                model_actual = str(job.get("model") or "").strip()
+                memory: Optional[Dict[str, Any]] = None
+                if model_key == "openai":
+                    # Reading existing memory is local Redis work; no provider request is made here.
+                    memory = await get_tg_chat_memory(chat_id, user_id)
+
+                claimed = await _claim_tg_chat_provider_submission(lease, job_id)
+                if not claimed:
+                    state = await _get_tg_chat_job_state(lease, job_id)
+                    phase = str(state.get("phase") or "").strip().lower()
+                    if phase == "answer_saved":
+                        answer = str(state.get("answer") or "")
+                        memory_user = str(state.get("memory_user") or incoming_text)
+                        model_actual = str(state.get("model_actual") or job.get("model") or "")
+                    elif phase == "completed":
+                        return True
+                    elif phase == "failed":
+                        return await _resume_tg_chat_failed_job(lease, job, state)
+                    else:
+                        return await _settle_tg_chat_failure(
+                            lease,
+                            job,
+                            stage="submission_outcome_unknown",
+                            error=(
+                                "⚠️ Не удалось подтвердить результат запроса к модели. "
+                                "Повторный вызов отключён, чтобы избежать двойной генерации."
+                            ),
+                        )
+                else:
+                    try:
+                        if model_key == "openai":
+                            assert memory is not None
+                        else:
+                            # This helper may call KIE to summarize old dialogue, so it runs only after the submission fence.
+                            _assert_chat_lock_owned(lease)
+                            memory = await maybe_summarize_tg_chat_memory(
+                                chat_id,
+                                user_id,
+                                lock_key=lease.key,
+                                lock_token=lease.token,
+                            )
+                        history = (memory.get("hist") or [])[-AI_CHAT_HISTORY_MAX:]
+                        summary = str(memory.get("summary") or "")
+
+                        if model_key == "openai":
+                            model_actual = KIE_GPT_MODEL
+                            image_urls = [await kie_gpt_image_url(raw, storage_url) for raw in image_bytes_list]
+                            _assert_chat_lock_owned(lease)
+                            answer = await kie_gpt_chat_answer(
+                                user_text=user_payload,
+                                system_prompt=system_prompt,
+                                history=history,
+                                max_tokens=1500,
+                                image_urls=image_urls,
+                            )
+                        else:
+                            model_actual = normalize_kie_claude_model(model_actual) or KIE_CLAUDE_MODEL_ID
+                            history_limit = kie_claude_history_messages_for_model(model_actual)
+                            summary_limit = kie_claude_summary_chars_for_model(model_actual)
+                            max_tokens = kie_claude_max_tokens_for_model(model_actual)
+                            _assert_chat_lock_owned(lease)
+                            answer = await kie_claude_answer(
+                                user_text=user_payload,
+                                system_prompt=system_prompt,
+                                history=history[-history_limit:],
+                                summary=summary[:summary_limit],
+                                max_tokens=max_tokens,
+                                thinking=bool(job.get("thinking", False if kie_claude_is_fable_model(model_actual) else True)),
+                                image_bytes_list=image_bytes_list or None,
+                                model=model_actual,
+                                raise_on_error=kie_claude_is_fable_model(model_actual) and _job_charge_tokens(job) > 0,
+                            )
+                    except Exception as exc:
+                        return await _settle_tg_chat_failure(
+                            lease, job, stage="tg_provider_or_context_error", error=str(exc),
+                        )
+
+                    _assert_chat_lock_owned(lease)
+                    state = await _save_tg_chat_answer(
+                        lease,
+                        job_id,
+                        answer=answer,
+                        memory_user=memory_user,
+                        model_actual=model_actual,
+                    )
+
+            _assert_chat_lock_owned(lease)
+            await add_tg_chat_turn(
+                chat_id,
+                user_id,
+                user_text=memory_user,
+                assistant_text=answer,
+                turn_id=job_id,
+                lock_key=lease.key,
+                lock_token=lease.token,
+            )
+            _assert_chat_lock_owned(lease)
+            delivered = await _deliver_tg_chat_answer(lease, job, state, answer)
+            if not delivered:
+                return False
+
+            state["phase"] = "completed"
+            state["notified"] = True
+            # The result is no longer needed once delivery is confirmed; keep only the replay fence.
+            state.pop("answer", None)
+            state.pop("memory_user", None)
+            await _write_tg_chat_job_state(lease, job_id, state)
+            try:
+                await log_free_usage_event_async(
+                    source="telegram",
+                    service="ChatGPT" if model_key == "openai" else kie_claude_display_name(model_actual),
+                    model=model_actual or str(job.get("model") or ""),
+                    mode="chat",
+                    user_id=user_id,
+                    telegram_user_id=user_id,
+                    status="completed",
+                    ref_id=job_id,
+                    meta={
+                        "kind": "tg_ai_chat",
+                        "chat_id": chat_id,
+                        "telegram_user_id": user_id,
+                        "has_file": bool(job.get("file")),
+                        "text_length": len(incoming_text or ""),
+                    },
+                )
+            except Exception as exc:
+                print(f"[chat_worker] usage event logging failed job={job_id}: {type(exc).__name__}", flush=True)
+            print(f"[chat_worker] completed tg job={job_id} model={model_actual}", flush=True)
+            return True
     finally:
         stop.set()
         try:
@@ -1027,13 +1516,12 @@ async def process_partner_event(job: Dict[str, Any]) -> None:
     print(f"[partner_worker] unsupported event kind={kind} job={job.get('job_id')}", flush=True)
 
 
-async def _handle(job: Dict[str, Any]) -> None:
+async def _handle(job: Dict[str, Any]) -> Optional[bool]:
     kind = _job_kind(job)
     sem = _sem_for_job(job)
     async with sem:
         if kind == "tg_ai_chat":
-            await process_tg_ai_chat_job(job)
-            return
+            return await process_tg_ai_chat_job(job)
         if kind == "workspace_ai_chat":
             await process_workspace_ai_chat_job(job)
             return
@@ -1055,13 +1543,18 @@ def _unique_queue_names(values: List[str]) -> List[str]:
     return out
 
 
-async def _queue_loop(queue_name: str) -> None:
-    """Listen to one Redis queue independently.
+def _observe_queue_task(task: asyncio.Task) -> None:
+    """Retrieve background task exceptions so they never disappear silently."""
+    try:
+        task.result()
+    except asyncio.CancelledError:
+        pass
+    except Exception as exc:
+        print(f"[chat_worker] background job failed: {type(exc).__name__}", flush=True)
 
-    BLPOP with multiple keys is priority-ordered, so a busy normal-chat queue can
-    starve queues listed later. One loop per queue keeps Fable truly parallel
-    with regular chat while semaphores still enforce per-model concurrency.
-    """
+
+async def _queue_loop(queue_name: str) -> None:
+    """Listen to one legacy Redis list queue independently."""
     tasks: set[asyncio.Task] = set()
     while True:
         done = {task for task in tasks if task.done()}
@@ -1070,29 +1563,136 @@ async def _queue_loop(queue_name: str) -> None:
         if not job:
             continue
         task = asyncio.create_task(_handle(job))
+        task.add_done_callback(_observe_queue_task)
         tasks.add(task)
 
 
+async def _tg_chat_reliable_lease_heartbeat(
+    queue_name: str,
+    job: Dict[str, Any],
+    stop: asyncio.Event,
+) -> None:
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=TG_CHAT_RELIABLE_TOUCH_SEC)
+            return
+        except asyncio.TimeoutError:
+            pass
+        owned = await touch_reliable_job(queue_name=queue_name, job=job)
+        if owned is not True:
+            raise RuntimeError(f"Telegram chat reliable lease is not confirmed job={job.get('job_id')}")
+
+
+async def _tg_chat_reliable_worker_slot(queue_name: str, slot: int) -> None:
+    """Consume Telegram AI chat jobs with Redis Streams ACK and stale-job recovery."""
+    consumer = f"chat_worker:tg_chat:{os.getpid()}:{slot}:{uuid.uuid4().hex[:10]}"
+    print(f"[chat_worker] Telegram AI chat reliable slot={slot} queue={queue_name}", flush=True)
+    while True:
+        stop = asyncio.Event()
+        heartbeat: Optional[asyncio.Task] = None
+        handler_task: Optional[asyncio.Task] = None
+        try:
+            job = await dequeue_reliable_job(
+                queue_name=queue_name,
+                consumer_name=consumer,
+                timeout_sec=10,
+                stale_after_sec=TG_CHAT_RELIABLE_STALE_SEC,
+            )
+            if not job:
+                continue
+            if _job_kind(job) != "tg_ai_chat":
+                # These queues are dedicated to Telegram AI chat. Do not poison the stream with unknown payloads.
+                owned = await touch_reliable_job(queue_name=queue_name, job=job)
+                if owned is True:
+                    await ack_reliable_job(queue_name=queue_name, job=job)
+                print(f"[chat_worker] skipped unexpected Telegram chat queue job={job.get('job_id')}", flush=True)
+                continue
+
+            heartbeat = asyncio.create_task(_tg_chat_reliable_lease_heartbeat(queue_name, job, stop))
+            handler_task = asyncio.create_task(_handle(job))
+            done, _pending = await asyncio.wait(
+                {handler_task, heartbeat},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if heartbeat in done:
+                # A lease that cannot be confirmed must never be ACKed. Stop the old handler before recovery.
+                try:
+                    await heartbeat
+                except Exception as exc:
+                    print(f"[chat_worker] Telegram chat lease lost job={job.get('job_id')}: {type(exc).__name__}", flush=True)
+                if handler_task and not handler_task.done():
+                    handler_task.cancel()
+                await asyncio.gather(handler_task, return_exceptions=True)
+                handler_task = None
+                heartbeat = None
+                continue
+
+            completed = await handler_task
+            handler_task = None
+            stop.set()
+            if heartbeat:
+                heartbeat.cancel()
+                await asyncio.gather(heartbeat, return_exceptions=True)
+                heartbeat = None
+
+            if completed is not True:
+                print(f"[chat_worker] Telegram chat job remains pending job={job.get('job_id')}", flush=True)
+                continue
+
+            owned = await touch_reliable_job(queue_name=queue_name, job=job)
+            if owned is not True:
+                print(f"[chat_worker] Telegram chat ACK skipped; lease not confirmed job={job.get('job_id')}", flush=True)
+                continue
+            acked = await ack_reliable_job(queue_name=queue_name, job=job)
+            print(f"[chat_worker] Telegram chat ACK job={job.get('job_id')} acked={bool(acked)}", flush=True)
+        except asyncio.CancelledError:
+            stop.set()
+            for task in (handler_task, heartbeat):
+                if task and not task.done():
+                    task.cancel()
+            await asyncio.gather(*(task for task in (handler_task, heartbeat) if task), return_exceptions=True)
+            raise
+        except Exception as exc:
+            stop.set()
+            for task in (handler_task, heartbeat):
+                if task and not task.done():
+                    task.cancel()
+            await asyncio.gather(*(task for task in (handler_task, heartbeat) if task), return_exceptions=True)
+            print(f"[chat_worker] Telegram reliable queue loop error queue={queue_name}: {type(exc).__name__}", flush=True)
+            await asyncio.sleep(2.0)
+
+
 async def main() -> None:
-    queues = _unique_queue_names([
-        TG_CHAT_OPENAI_QUEUE_NAME,
-        TG_CHAT_CLAUDE_QUEUE_NAME,
+    tg_chat_concurrency = {
+        TG_CHAT_OPENAI_QUEUE_NAME: max(1, TG_CHAT_OPENAI_CONCURRENCY),
+        TG_CHAT_CLAUDE_QUEUE_NAME: max(1, TG_CHAT_CLAUDE_CONCURRENCY),
+        TG_CHAT_FABLE_QUEUE_NAME: max(1, TG_CHAT_FABLE_CONCURRENCY),
+    }
+    legacy_queues = [
         WORKSPACE_CHAT_OPENAI_QUEUE_NAME,
         WORKSPACE_CHAT_CLAUDE_QUEUE_NAME,
-        TG_CHAT_FABLE_QUEUE_NAME,
         WORKSPACE_CHAT_FABLE_QUEUE_NAME,
         PARTNER_EVENTS_QUEUE_NAME,
         TG_BROADCAST_QUEUE_NAME,
-    ])
+    ]
+    queues = _unique_queue_names(legacy_queues)
+    reliable_slots = [
+        _tg_chat_reliable_worker_slot(queue_name, slot)
+        for queue_name, concurrency in tg_chat_concurrency.items()
+        for slot in range(concurrency)
+    ]
     print(
         "[chat_worker] started "
-        f"queues={queues} tg_openai={TG_CHAT_OPENAI_CONCURRENCY} tg_claude={TG_CHAT_CLAUDE_CONCURRENCY} tg_fable={TG_CHAT_FABLE_CONCURRENCY} "
+        f"legacy_queues={queues} tg_reliable_queues={tg_chat_concurrency} "
+        f"tg_openai={TG_CHAT_OPENAI_CONCURRENCY} tg_claude={TG_CHAT_CLAUDE_CONCURRENCY} tg_fable={TG_CHAT_FABLE_CONCURRENCY} "
         f"workspace_openai={WORKSPACE_CHAT_OPENAI_CONCURRENCY} workspace_claude={WORKSPACE_CHAT_CLAUDE_CONCURRENCY} workspace_fable={WORKSPACE_CHAT_FABLE_CONCURRENCY} "
         f"tg_broadcast={TG_BROADCAST_CONCURRENCY}",
         flush=True,
     )
-    await asyncio.gather(*(_queue_loop(queue_name) for queue_name in queues))
-
+    await asyncio.gather(
+        *(_queue_loop(queue_name) for queue_name in queues),
+        *reliable_slots,
+    )
 
 if __name__ == "__main__":
     from app.services.supabase_fallback import supabase_connection_fallback
