@@ -45,7 +45,7 @@ jobs:
           python3 tools/patch_nabex_tariffs_mobile_language_layout.py --root "$ROOT" | tee "$ROOT/dry-run.log"
           AFTER_DRY="$(sha256sum "$ROOT/tariffs.html" | cut -d' ' -f1)"
           test "$BEFORE" = "$AFTER_DRY"
-          OUTPUT="$(python3 tools/patch_nabex_tariffs_mobile_language_layout.py --root "$ROOT" --apply)"
+          OUTPUT="$(python3 tools/patch_nabex_tariffs_mobile_language_layout.py --root "$ROOT" --backup-dir "$ROOT/backups" --apply)"
           printf '%s\n' "$OUTPUT"
           printf '%s\n' "$OUTPUT" | grep -q 'NABEX_MOBILE_TARIFFS_LAYOUT=PATCH_APPLIED'
           printf '%s\n' "$OUTPUT" | grep -q 'NGINX_RESTART=NOT_REQUIRED'
