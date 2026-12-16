@@ -402,6 +402,7 @@ return 0
 """
     try:
         yield lost
+        _assert_chat_lock_owned(lost)
     finally:
         stop.set()
         if not heartbeat.done():
