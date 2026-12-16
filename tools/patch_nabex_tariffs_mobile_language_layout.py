@@ -85,6 +85,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default="/var/www/nabex-site")
     parser.add_argument("--apply", action="store_true", help="apply the verified mobile-only CSS patch")
+    parser.add_argument("--backup-dir", default="/root/nabex-backups", help="directory for the verified backup")
     parser.add_argument("--rollback", help="restore tariffs.html from the exact backup path")
     args = parser.parse_args()
 
@@ -136,7 +137,7 @@ def main() -> int:
         print("No files changed. Re-run with --apply to create a backup and apply.")
         return 0
 
-    backup_dir = Path("/root/nabex-backups")
+    backup_dir = Path(args.backup_dir)
     backup_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     backup = backup_dir / f"tariffs.html.mobile-language-layout-{stamp}.bak"
