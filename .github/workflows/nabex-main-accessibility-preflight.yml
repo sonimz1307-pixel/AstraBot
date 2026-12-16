@@ -7,7 +7,9 @@ on:
       - fix/nabex-mobile-optimizations-main-20261216
     paths:
       - 'web_workspace_frontend/index.html'
+      - 'web_workspace_frontend/styles.css'
       - 'web_workspace_frontend/app.js'
+      - 'tests/test_showcase_media_fallback.mjs'
       - 'tests/test_desktop_accessibility_main.mjs'
       - 'tests/test_mobile_showcase_lazy_load.mjs'
       - 'web_workspace_frontend/tariffs.html'
@@ -20,7 +22,9 @@ on:
       - main
     paths:
       - 'web_workspace_frontend/index.html'
+      - 'web_workspace_frontend/styles.css'
       - 'web_workspace_frontend/app.js'
+      - 'tests/test_showcase_media_fallback.mjs'
       - 'tests/test_desktop_accessibility_main.mjs'
       - 'tests/test_mobile_showcase_lazy_load.mjs'
       - 'web_workspace_frontend/tariffs.html'
@@ -63,3 +67,5 @@ jobs:
         run: node tests/test_desktop_accessibility_main.mjs
       - name: Run mobile Workspace and showcase lazy-loading regression
         run: node tests/test_mobile_showcase_lazy_load.mjs
+      - name: Run showcase media fallback regression
+        run: node tests/test_showcase_media_fallback.mjs
