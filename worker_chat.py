@@ -565,17 +565,22 @@ def _job_charge_ref_id(job: Dict[str, Any]) -> str:
     return str(job.get("charge_ref_id") or "").strip()
 
 
-async def _refund_paid_chat_job(job: Dict[str, Any], *, stage: str, error: str = "") -> None:
+async def _refund_paid_chat_job(job: Dict[str, Any], *, stage: str, error: str = "") -> bool:
     charge_tokens = _job_charge_tokens(job)
     charge_ref_id = _job_charge_ref_id(job)
     if charge_tokens <= 0 or not charge_ref_id:
-        return
+        return True
     try:
         user_id_raw = str(job.get("user_id") or "").strip()
         user_id = int(user_id_raw) if user_id_raw.isdigit() else int(job.get("telegram_user_id") or 0)
         if user_id <= 0:
-            return
+            return True
         reason = str(job.get("refund_reason") or "claude_fable_chat_refund").strip() or "claude_fable_chat_refund"
+        already_refunded = await asyncio.to_thread(
+            ledger_ref_exists, reason=reason, ref_id=charge_ref_id,
+        )
+        if already_refunded:
+            return True
         await asyncio.to_thread(
             lambda: add_tokens(
                 user_id,
@@ -590,8 +595,10 @@ async def _refund_paid_chat_job(job: Dict[str, Any], *, stage: str, error: str =
                 },
             )
         )
+        return True
     except Exception as exc:
         print(f"[chat_worker] paid chat refund failed job={job.get('job_id')}: {exc}", flush=True)
+        return False
 
 async def _prepare_tg_file_context(job: Dict[str, Any], incoming_text: str) -> tuple[str, str, List[bytes], str]:
     file_meta = job.get("file") if isinstance(job.get("file"), dict) else None
