@@ -14096,3 +14096,109 @@ function initShowcaseMedia() {
   videos.forEach((video) => observer.observe(video));
   runtime.showcaseMediaObserver = observer;
 }
+
+
+/* NABEX ACCESSIBILITY NAME FALLBACK V1 */
+(function installNabexAccessibilityNames() {
+  const actionLabels = {
+    'editor-merge-up': 'Переместить фрагмент выше',
+    'editor-merge-down': 'Переместить фрагмент ниже',
+    'editor-merge-remove': 'Удалить фрагмент из склейки',
+    'editor-remove-audio-clip': 'Удалить аудиофрагмент',
+    'editor-reset-trim': 'Сбросить диапазон обрезки',
+    'switchxMaskClearBtn': 'Очистить маску',
+    'switchxMaskFillBtn': 'Заполнить маску',
+    'mobile-open-menu': 'Открыть меню',
+    'mobile-close-overlays': 'Закрыть меню',
+    'mobile-close-sheet': 'Закрыть панель',
+    'mobile-show-create': 'Открыть создание',
+    'mobile-show-result': 'Показать результат',
+    'mobile-open-history': 'Открыть историю',
+    'mobile-open-settings': 'Открыть настройки'
+  };
+
+  function meaningfulText(el) {
+    return (el.innerText || el.textContent || '')
+      .replace(/[\s\u200B-\u200D\uFEFF]/g, '')
+      .replace(/[↑↓←→✕×☰⋮⋯＋+−\-]/g, '')
+      .trim();
+  }
+
+  function labelButton(button) {
+    if (button.hasAttribute('aria-label') ||
+        button.hasAttribute('aria-labelledby') ||
+        button.title ||
+        meaningfulText(button)) return;
+
+    const action = button.getAttribute('data-action');
+    const id = button.id;
+    const label = actionLabels[action] || actionLabels[id];
+    if (label) {
+      button.setAttribute('aria-label', label);
+      return;
+    }
+    const glyph = (button.textContent || '').trim();
+    const glyphLabels = { '↑': 'Переместить выше', '↓': 'Переместить ниже',
+      '×': 'Закрыть', '✕': 'Закрыть', '☰': 'Открыть меню',
+      '⋮': 'Дополнительные действия', '⋯': 'Дополнительные действия' };
+    if (glyphLabels[glyph]) button.setAttribute('aria-label', glyphLabels[glyph]);
+  }
+
+  function labelFrame(frame) {
+    if (frame.hasAttribute('title') && frame.getAttribute('title').trim()) return;
+    const src = frame.getAttribute('src') || '';
+    let label = 'Встроенный компонент NABEX';
+    if (/telegram/i.test(src)) label = 'Виджет авторизации Telegram';
+    else if (/youtube|youtu\.be/i.test(src)) label = 'Видеоплеер YouTube';
+    else if (/recaptcha|captcha/i.test(src)) label = 'Проверка безопасности';
+    frame.setAttribute('title', label);
+  }
+
+  function labelDialog(dialog) {
+    if (dialog.hasAttribute('aria-label') ||
+        dialog.hasAttribute('aria-labelledby')) return;
+    const heading = dialog.querySelector('h1,h2,h3,[data-dialog-title],.modal-title');
+    if (heading) {
+      if (!heading.id) heading.id = 'nabex-dialog-title-' +
+        Math.random().toString(36).slice(2, 10);
+      dialog.setAttribute('aria-labelledby', heading.id);
+    } else {
+      dialog.setAttribute('aria-label', 'Диалог NABEX');
+    }
+  }
+
+  function scan(root) {
+    if (!root || root.nodeType !== 1 && root.nodeType !== 9) return;
+    if (root.matches && root.matches('button')) labelButton(root);
+    if (root.matches && root.matches('iframe,frame')) labelFrame(root);
+    if (root.matches && root.matches('[role="dialog"],[role="alertdialog"]')) labelDialog(root);
+    root.querySelectorAll?.('button').forEach(labelButton);
+    root.querySelectorAll?.('iframe,frame').forEach(labelFrame);
+    root.querySelectorAll?.('[role="dialog"],[role="alertdialog"]').forEach(labelDialog);
+  }
+
+  const start = () => {
+    scan(document);
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        if (record.type === 'childList') {
+          record.addedNodes.forEach(node => {
+            if (node.nodeType === 1) scan(node);
+          });
+        } else if (record.type === 'attributes' && record.target.nodeType === 1) {
+          scan(record.target);
+        }
+      }
+    });
+    observer.observe(document.documentElement, {
+      subtree: true, childList: true, attributes: true,
+      attributeFilter: ['role', 'src']
+    });
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  } else {
+    start();
+  }
+})();
