@@ -8115,10 +8115,41 @@ async def _enqueue_tg_ai_chat_job(
     if file_meta:
         job["file"] = file_meta
 
+    queue_name = _tg_chat_queue_for_model(normalized_model_key)
     try:
-        await enqueue_job(job, queue_name=_tg_chat_queue_for_model(model_key))
+        await enqueue_reliable_job(
+            job,
+            queue_name=queue_name,
+            dedupe_ttl_sec=3 * 24 * 3600,
+        )
         return True
     except Exception as e:
+        try:
+            enqueue_proof = await reliable_job_was_enqueued(
+                queue_name=queue_name,
+                job_id=str(job.get("job_id") or ""),
+            )
+        except Exception:
+            enqueue_proof = None
+
+        if enqueue_proof is True:
+            # Redis committed XADD but the producer lost the response; do not refund a queued request.
+            logging.warning("Telegram AI chat enqueue confirmed after response loss job=%s", job.get("job_id"))
+            return True
+
+        if enqueue_proof is None:
+            # The outcome is unknown. Refunding here could give a free provider response if the job was queued.
+            try:
+                await tg_send_message(
+                    chat_id,
+                    "⚠️ Не удалось подтвердить постановку запроса в очередь. Не отправляй его повторно — так мы избежим двойного списания. Если ответа не будет, обратись в поддержку.",
+                    reply_markup=_main_menu_for(user_id),
+                )
+            except Exception:
+                pass
+            logging.error("Telegram AI chat enqueue outcome unknown job=%s: %s", job.get("job_id"), type(e).__name__)
+            return True
+
         try:
             await tg_send_message(
                 chat_id,
