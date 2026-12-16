@@ -122,7 +122,7 @@ try {
       assert.equal(omni.audioLabel, 'MP3 / WAV');
       assert.match(omni.imageHint, /30 изображений/);
       assert.match(omni.videoHint, /10 видео MP4.*30 сек/);
-      assert.match(omni.audioHint, /10 MP3\/WAV.*30 секунд/);
+      assert.match(omni.audioHint, /10 MP3\/WAV.*30 сек/);
       assert.equal(omni.runDisabled, true, 'Omni Reference preview must keep generation locked');
 
       await page.locator('#video_referenceImages').setInputFiles({
