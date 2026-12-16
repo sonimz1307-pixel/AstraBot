@@ -1,0 +1,58 @@
+name: Partner events reliable queue
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: nabex_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nabex_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NABEX_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+      NABEX_TEST_DSN: postgresql://postgres:ci_only_password@127.0.0.1:5432/nabex_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install isolated test dependencies
+        run: python -m pip install -r requirements.txt "psycopg[binary]>=3.2,<4"
+      - name: Verify partner program and guarded RPC contract
+        run: python -m unittest discover -s tests -p 'test_partner_program.py' -v
+      - name: Verify reliable worker retries, ACK and dead-letter behavior
+        run: python -m unittest discover -s tests -p 'test_partner_events_reliable_worker.py' -v
+      - name: Verify Redis 7 recovery and legacy-list promotion
+        run: python -m unittest discover -s tests -p 'test_partner_events_redis.py' -v
+      - name: Verify stable T-Bank payment identity
+        run: python -m unittest discover -s tests -p 'test_tbank_payments.py' -v
+      - name: Verify sequential and concurrent commission retries in disposable PostgreSQL
+        run: python -m unittest discover -s tests -p 'test_partner_topup_idempotency_postgres.py' -v
+      - name: Verify isolated partner worker entrypoint
+        run: python -m unittest discover -s tests -p 'test_partner_events_entrypoint.py' -v
+      - name: Compile partner queue code
+        run: python -m py_compile worker_chat.py worker_partner_events.py app/services/partner_program.py
