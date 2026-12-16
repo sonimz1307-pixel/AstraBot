@@ -1496,8 +1496,7 @@ async def _handle(job: Dict[str, Any]) -> None:
     sem = _sem_for_job(job)
     async with sem:
         if kind == "tg_ai_chat":
-            await process_tg_ai_chat_job(job)
-            return
+            return await process_tg_ai_chat_job(job)
         if kind == "workspace_ai_chat":
             await process_workspace_ai_chat_job(job)
             return
@@ -1541,6 +1540,101 @@ async def _queue_loop(queue_name: str) -> None:
         task = asyncio.create_task(_handle(job))
         task.add_done_callback(_observe_queue_task)
         tasks.add(task)
+
+
+async def _tg_chat_reliable_lease_heartbeat(
+    queue_name: str,
+    job: Dict[str, Any],
+    stop: asyncio.Event,
+) -> None:
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=TG_CHAT_RELIABLE_TOUCH_SEC)
+            return
+        except asyncio.TimeoutError:
+            pass
+        owned = await touch_reliable_job(queue_name=queue_name, job=job)
+        if owned is not True:
+            raise RuntimeError(f"Telegram chat reliable lease is not confirmed job={job.get('job_id')}")
+
+
+async def _tg_chat_reliable_worker_slot(queue_name: str, slot: int) -> None:
+    """Consume Telegram AI chat jobs with Redis Streams ACK and stale-job recovery."""
+    consumer = f"chat_worker:tg_chat:{os.getpid()}:{slot}"
+    print(f"[chat_worker] Telegram AI chat reliable slot={slot} queue={queue_name}", flush=True)
+    while True:
+        stop = asyncio.Event()
+        heartbeat: Optional[asyncio.Task] = None
+        handler_task: Optional[asyncio.Task] = None
+        try:
+            job = await dequeue_reliable_job(
+                queue_name=queue_name,
+                consumer_name=consumer,
+                timeout_sec=10,
+                stale_after_sec=TG_CHAT_RELIABLE_STALE_SEC,
+            )
+            if not job:
+                continue
+            if _job_kind(job) != "tg_ai_chat":
+                # These queues are dedicated to Telegram AI chat. Do not poison the stream with unknown payloads.
+                owned = await touch_reliable_job(queue_name=queue_name, job=job)
+                if owned is True:
+                    await ack_reliable_job(queue_name=queue_name, job=job)
+                print(f"[chat_worker] skipped unexpected Telegram chat queue job={job.get('job_id')}", flush=True)
+                continue
+
+            heartbeat = asyncio.create_task(_tg_chat_reliable_lease_heartbeat(queue_name, job, stop))
+            handler_task = asyncio.create_task(_handle(job))
+            done, _pending = await asyncio.wait(
+                {handler_task, heartbeat},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if heartbeat in done:
+                # A lease that cannot be confirmed must never be ACKed. Stop the old handler before recovery.
+                try:
+                    await heartbeat
+                except Exception as exc:
+                    print(f"[chat_worker] Telegram chat lease lost job={job.get('job_id')}: {type(exc).__name__}", flush=True)
+                if handler_task and not handler_task.done():
+                    handler_task.cancel()
+                await asyncio.gather(handler_task, return_exceptions=True)
+                handler_task = None
+                heartbeat = None
+                continue
+
+            completed = await handler_task
+            handler_task = None
+            stop.set()
+            if heartbeat:
+                heartbeat.cancel()
+                await asyncio.gather(heartbeat, return_exceptions=True)
+                heartbeat = None
+
+            if completed is not True:
+                print(f"[chat_worker] Telegram chat job remains pending job={job.get('job_id')}", flush=True)
+                continue
+
+            owned = await touch_reliable_job(queue_name=queue_name, job=job)
+            if owned is not True:
+                print(f"[chat_worker] Telegram chat ACK skipped; lease not confirmed job={job.get('job_id')}", flush=True)
+                continue
+            acked = await ack_reliable_job(queue_name=queue_name, job=job)
+            print(f"[chat_worker] Telegram chat ACK job={job.get('job_id')} acked={bool(acked)}", flush=True)
+        except asyncio.CancelledError:
+            stop.set()
+            for task in (handler_task, heartbeat):
+                if task and not task.done():
+                    task.cancel()
+            await asyncio.gather(*(task for task in (handler_task, heartbeat) if task), return_exceptions=True)
+            raise
+        except Exception as exc:
+            stop.set()
+            for task in (handler_task, heartbeat):
+                if task and not task.done():
+                    task.cancel()
+            await asyncio.gather(*(task for task in (handler_task, heartbeat) if task), return_exceptions=True)
+            print(f"[chat_worker] Telegram reliable queue loop error queue={queue_name}: {type(exc).__name__}", flush=True)
+            await asyncio.sleep(2.0)
 
 
 async def _partner_events_lease_heartbeat(job: Dict[str, Any]) -> None:
