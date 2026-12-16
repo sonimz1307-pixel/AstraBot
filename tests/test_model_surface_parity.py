@@ -134,6 +134,18 @@ class ModelSurfaceParityTests(unittest.TestCase):
         )
 
 
+    def test_seedance25_workspace_enqueue_and_refund_fail_closed(self):
+        workspace_api = _read("app/routers/web_workspace_api.py")
+        self.assertIn("seedance25_enqueue_started = True", workspace_api)
+        self.assertIn("seedance25_enqueue_confirmed = True", workspace_api)
+        self.assertIn("enqueue_state = await get_nb3_redis(", workspace_api)
+        self.assertIn("if enqueue_state is not False:", workspace_api)
+        self.assertIn("async def _workspace_seedance25_refund_confirmed(", workspace_api)
+        self.assertIn("ledger_ref_exists, reason=str(reason)", workspace_api)
+        self.assertIn('"error_code": "refund_pending"', workspace_api)
+        self.assertIn("Seedance 2.5: возврат токенов не подтверждён.", workspace_api)
+
+
     def test_workspace_video_client_request_id_is_sent_and_rotated_after_acceptance(self):
         run_video = _read("web_workspace_frontend/app.js").split("async function runVideo()", 1)[1].split("async function runImage()", 1)[0]
         accepted = "state.video.providerTaskId = data.task_id || data.generation_id || '';"
