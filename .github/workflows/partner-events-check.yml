@@ -52,5 +52,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_tbank_payments.py' -v
       - name: Verify sequential and concurrent commission retries in disposable PostgreSQL
         run: python -m unittest discover -s tests -p 'test_partner_topup_idempotency_postgres.py' -v
+      - name: Verify isolated partner worker entrypoint
+        run: python -m unittest discover -s tests -p 'test_partner_events_entrypoint.py' -v
       - name: Compile partner queue code
-        run: python -m py_compile worker_chat.py app/services/partner_program.py
+        run: python -m py_compile worker_chat.py worker_partner_events.py app/services/partner_program.py
