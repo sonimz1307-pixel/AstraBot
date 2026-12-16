@@ -117,11 +117,16 @@ class ModelSurfaceParityTests(unittest.TestCase):
     def test_seedance25_workspace_tariff_is_approved_but_generation_stays_locked(self):
         frontend = _read("web_workspace_frontend/app.js")
         workspace_api = _read("app/routers/web_workspace_api.py")
+        adapter = _read("seedance_25_kie.py")
         self.assertIn("const SEEDANCE25_WORKSPACE_TARIFF_APPROVED = true;", frontend)
         self.assertIn("SEEDANCE25_WORKSPACE_TARIFF_APPROVED = True", workspace_api)
         self.assertIn("if (!SEEDANCE25_WORKSPACE_TARIFF_APPROVED)", frontend)
         self.assertIn("const rate = model === 'seedance25-480p' ? 2 : 4.5;", frontend)
+        self.assertIn("const omniRate = model === 'seedance25-480p' ? 1.25 : 2.75;", frontend)
         self.assertIn("Math.ceil(Math.max(4, Math.min(30, duration || 5)) * rate) + 1", frontend)
+        self.assertIn('"seedance25-480p": 1.25', adapter)
+        self.assertIn('"seedance25-720p": 2.75', adapter)
+        self.assertIn("ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск", frontend)
         self.assertIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0")', workspace_api)
         self.assertIn(
             'if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:',
@@ -241,6 +246,10 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("SEEDANCE25_RETAIL_TOKENS_PER_SEC_NO_VIDEO", adapter)
         self.assertIn('"seedance25-480p": 2.0', adapter)
         self.assertIn('"seedance25-720p": 4.5', adapter)
+        self.assertIn("SEEDANCE25_RETAIL_TOKENS_PER_BILLABLE_SEC_WITH_VIDEO", adapter)
+        self.assertIn('"seedance25-480p": 1.25', adapter)
+        self.assertIn('"seedance25-720p": 2.75', adapter)
+        self.assertIn("const omniRate = model === 'seedance25-480p' ? 1.25 : 2.75;", frontend)
         self.assertIn("seedance25_tokens_for_run(", _read("main.py"))
         self.assertIn("seedance25_pricing_breakdown(", api)
         self.assertIn("SEEDANCE25_RETAIL_EXTRA_TOKENS = 1", adapter)
