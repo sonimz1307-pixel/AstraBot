@@ -2916,18 +2916,22 @@ def _nano_banana_3_settings_inline_kb(settings: Optional[dict] = None, mode_key:
     if resolution not in NB3_KIE_CREDITS:
         resolution = "1K"
     rows = []
+    resolution_values = ("1K", "2K", "4K", "8K")
     resolution_row = []
-    for value in ("1K", "2K", "4K", "8K"):
+    for index, value in enumerate(resolution_values):
         try:
             price = nb3_quote_tokens(value)
-            label = f"{value} • {price} ток."
+            label = f"{value} · {price} ток."
         except Exception:
-            label = f"{value} • тариф —"
+            label = f"{value} · тариф —"
         resolution_row.append({
             "text": f"✅ {label}" if value == resolution else label,
             "callback_data": f"nb3:res:{value}",
         })
-    rows.append(resolution_row)
+        # Two resolution choices per row keep labels readable on narrow phones.
+        if len(resolution_row) == 2 or index == len(resolution_values) - 1:
+            rows.append(resolution_row)
+            resolution_row = []
     current_aspect = str(settings.get("aspect_ratio") or "auto")
     if mode_key != "i2i" and current_aspect == "match_input_image":
         current_aspect = "auto"
@@ -13955,7 +13959,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             "Привет!\n"
             "Режимы:\n"
             "• «ИИ (чат)» — вопросы/анализ фото/решение задач.\n"
-            "• «Фото будущего» — фото-режимы (GPT Image 2.0 / Нейро фотосессии / Seedream / Nano Banana).\n",
+            "• «Фото будущего» — генерация и редактирование фото (GPT Image 2.6, Nano Banana 3, Seedream, Midjourney и другие модели).\n",
             reply_markup=_help_menu_for(user_id),
         )
         return {"ok": True}
