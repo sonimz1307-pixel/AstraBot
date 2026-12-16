@@ -15,20 +15,16 @@ jobs:
   telegram-models:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    services:
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
     env:
       NABEX_TEST_REDIS_URL: redis://127.0.0.1:6379/15
     steps:
       - uses: actions/checkout@v4
+      - name: Start Redis without Docker Hub
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          sudo redis-server --daemonize yes --port 6379 --save "" --appendonly no
+          redis-cli ping
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

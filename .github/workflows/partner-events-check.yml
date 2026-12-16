@@ -9,19 +9,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    services:
-      redis:
-        image: redis:7
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      postgres:
-        image: postgres:16
-        env:
+    env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: ci_only_password
           POSTGRES_DB: nabex_test
@@ -37,6 +25,16 @@ jobs:
       NABEX_TEST_DSN: postgresql://postgres:ci_only_password@127.0.0.1:5432/nabex_test
     steps:
       - uses: actions/checkout@v4
+      - name: Start Redis and PostgreSQL without Docker Hub
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server postgresql
+          sudo redis-server --daemonize yes --port 6379 --save "" --appendonly no
+          sudo service postgresql start
+          sudo -u postgres psql -c "ALTER USER postgres WITH PASSWORD 'ci_only_password';"
+          sudo -u postgres createdb nabex_test
+          redis-cli ping
+          pg_isready -h 127.0.0.1 -U postgres -d nabex_test
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

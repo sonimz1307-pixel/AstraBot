@@ -1,5 +1,9 @@
 import ast
 import os
+import shutil
+import subprocess
+import tempfile
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
 from typing import Any, Dict, Tuple
@@ -249,6 +253,72 @@ class Seedance25PromptLimitTests(unittest.IsolatedAsyncioTestCase):
                 "data": {"taskId": "fixture-task"},
             })
         self.assertIn("API error (0)", str(raised.exception))
+
+
+class Seedance25MediaReferenceTests(unittest.TestCase):
+    def test_mp4_reference_is_probed_and_strict_metadata_validated(self):
+        self.assertIsNotNone(shutil.which("ffmpeg"), "ffmpeg must be installed for media-reference tests")
+        self.assertIsNotNone(shutil.which("ffprobe"), "ffprobe must be installed for media-reference tests")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            mp4_path = Path(temp_dir) / "seedance-reference.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-v", "error", "-y",
+                    "-f", "lavfi", "-i", "color=c=black:s=640x640:r=24:d=2.5",
+                    "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-movflags", "+faststart", str(mp4_path),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            raw = mp4_path.read_bytes()
+            prepared, ext, duration = web_workspace_api._prepare_seedance_video_file(
+                SimpleNamespace(filename="reference.mp4", content_type="video/mp4"),
+                raw,
+                max_duration_sec=30,
+                min_duration_sec=2,
+                mp4_only=True,
+                max_upload_bytes=10 * 1024 * 1024,
+                strict_seedance25_media=True,
+            )
+
+        self.assertEqual(prepared, raw)
+        self.assertEqual(ext, "mp4")
+        self.assertGreaterEqual(duration, 2.0)
+        self.assertLessEqual(duration, 30.0)
+
+    def test_wav_reference_is_probed_and_normalized_to_mp3(self):
+        self.assertIsNotNone(shutil.which("ffmpeg"), "ffmpeg must be installed for media-reference tests")
+        self.assertIsNotNone(shutil.which("ffprobe"), "ffprobe must be installed for media-reference tests")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            wav_path = Path(temp_dir) / "seedance-reference.wav"
+            subprocess.run(
+                [
+                    "ffmpeg", "-v", "error", "-y",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=2.5",
+                    "-c:a", "pcm_s16le", str(wav_path),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            raw = wav_path.read_bytes()
+            prepared, ext, duration = web_workspace_api._prepare_seedance_audio_file(
+                SimpleNamespace(filename="reference.wav", content_type="audio/wav"),
+                raw,
+                max_duration_sec=30,
+                min_duration_sec=2,
+                strict_mp3_wav=True,
+                max_upload_bytes=15 * 1024 * 1024,
+            )
+
+        self.assertEqual(ext, "mp3")
+        self.assertGreater(len(prepared), 1000)
+        self.assertGreaterEqual(duration, 2.0)
+        self.assertLessEqual(duration, 30.0)
 
 
 if __name__ == "__main__":
