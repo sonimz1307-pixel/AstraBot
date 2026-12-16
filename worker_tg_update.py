@@ -14,6 +14,7 @@ from tg_update_queue import (
     heartbeat_tg_update_job,
     requeue_stale_tg_updates,
 )
+from telegram_update_metrics import format_worker_update_timing, telegram_update_kind
 
 
 TG_UPDATE_QUEUE_NAME = (os.getenv("TG_UPDATE_QUEUE_NAME", "tg_update") or "tg_update").strip()
@@ -42,16 +43,6 @@ async def _handle_job(job: Dict[str, Any]) -> None:
     if not isinstance(update, dict):
         print(f"[tg_update_worker] skip bad job job_id={job.get('job_id')}", flush=True)
         return
-
-    received_ts = float(job.get("received_ts") or 0)
-    if received_ts:
-        delay = time.time() - received_ts
-        if delay >= TG_UPDATE_WARN_DELAY_SEC:
-            print(
-                f"[tg_update_worker] queue_delay={delay:.1f}s "
-                f"job_id={job.get('job_id')} update_id={job.get('update_id')} attempt={job.get('_attempt')}",
-                flush=True,
-            )
 
     attempt = int(job.get("_attempt") or 1)
     await process_telegram_update(update, notify_draft_error=attempt >= TG_UPDATE_MAX_ATTEMPTS)
@@ -102,22 +93,83 @@ async def main_loop() -> None:
             stop_heartbeat = asyncio.Event()
             heartbeat_task = asyncio.create_task(_heartbeat_loop(job_id, stop_heartbeat)) if job_id else None
 
+            update = job.get("update")
+            update_kind = telegram_update_kind(update)
             try:
-                await _handle_job(job)
-                if job_id:
-                    await ack_tg_update_job(job_id, queue_name=TG_UPDATE_QUEUE_NAME)
-            except Exception as exc:
-                print(f"[tg_update_worker] job error job_id={job_id}: {exc!r}", flush=True)
-                traceback.print_exc()
-                if job_id:
-                    action = await fail_tg_update_job(
-                        job,
-                        error=repr(exc),
-                        max_attempts=TG_UPDATE_MAX_ATTEMPTS,
-                        queue_name=TG_UPDATE_QUEUE_NAME,
-                    )
-                    print(f"[tg_update_worker] job_id={job_id} action={action}", flush=True)
+                received_ts = float(job.get("received_ts") or 0)
+                received_age_ms = (
+                    max(0.0, (time.time() - received_ts) * 1000.0)
+                    if received_ts
+                    else None
+                )
+            except (TypeError, ValueError):
+                received_age_ms = None
+
+            attempt = int(job.get("_attempt") or 1)
+            processing_started = time.perf_counter()
+            handler_ms = None
+            finalize_ms = None
+            outcome = "interrupted"
+            try:
+                handler_started = time.perf_counter()
+                try:
+                    await _handle_job(job)
+                    handler_ms = (time.perf_counter() - handler_started) * 1000.0
+
+                    finalize_started = time.perf_counter()
+                    if job_id:
+                        await ack_tg_update_job(job_id, queue_name=TG_UPDATE_QUEUE_NAME)
+                    finalize_ms = (time.perf_counter() - finalize_started) * 1000.0
+                    outcome = "success"
+                except asyncio.CancelledError:
+                    if handler_ms is None:
+                        handler_ms = (time.perf_counter() - handler_started) * 1000.0
+                    outcome = "cancelled"
+                    raise
+                except Exception as exc:
+                    if handler_ms is None:
+                        handler_ms = (time.perf_counter() - handler_started) * 1000.0
+                    print(f"[tg_update_worker] job error job_id={job_id}: {exc!r}", flush=True)
+                    traceback.print_exc()
+                    if job_id:
+                        finalize_started = time.perf_counter()
+                        try:
+                            action = await fail_tg_update_job(
+                                job,
+                                error=repr(exc),
+                                max_attempts=TG_UPDATE_MAX_ATTEMPTS,
+                                queue_name=TG_UPDATE_QUEUE_NAME,
+                            )
+                            finalize_ms = (time.perf_counter() - finalize_started) * 1000.0
+                            outcome = action if action in ("retry", "dead") else "error"
+                            print(f"[tg_update_worker] job_id={job_id} action={action}", flush=True)
+                        except Exception:
+                            finalize_ms = (time.perf_counter() - finalize_started) * 1000.0
+                            outcome = "finalize_error"
+                            raise
+                    else:
+                        outcome = "error"
             finally:
+                if outcome == "interrupted":
+                    outcome = "error"
+                total_ms = (time.perf_counter() - processing_started) * 1000.0
+                age_slow = (
+                    received_age_ms is not None
+                    and received_age_ms >= TG_UPDATE_WARN_DELAY_SEC * 1000.0
+                )
+                print(
+                    format_worker_update_timing(
+                        update_kind=update_kind,
+                        received_age_ms=received_age_ms,
+                        handler_ms=handler_ms,
+                        finalize_ms=finalize_ms,
+                        total_ms=total_ms,
+                        attempt=attempt,
+                        outcome=outcome,
+                        age_slow=age_slow,
+                    ),
+                    flush=True,
+                )
                 stop_heartbeat.set()
                 if heartbeat_task:
                     heartbeat_task.cancel()
