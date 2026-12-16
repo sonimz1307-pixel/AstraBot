@@ -1682,8 +1682,10 @@ async def _partner_events_lease_heartbeat(job: Dict[str, Any]) -> None:
     while True:
         await asyncio.sleep(PARTNER_EVENTS_RELIABLE_TOUCH_SEC)
         owned = await touch_reliable_job(queue_name=PARTNER_EVENTS_QUEUE_NAME, job=job)
-        if owned is False:
-            raise RuntimeError(f"Partner events reliable lease lost for job={job.get('job_id')}")
+        if owned is not True:
+            raise RuntimeError(
+                f"Partner events reliable lease not confirmed for job={job.get('job_id')}"
+            )
 
 
 async def _partner_events_worker_slot(slot: int) -> None:
@@ -1760,6 +1762,18 @@ async def _partner_events_worker_slot(slot: int) -> None:
                 except asyncio.CancelledError:
                     pass
                 heartbeat = None
+
+            # Confirm ownership once more after the handler finishes. A transient
+            # Redis error or a reclaimed lease must leave the entry pending for
+            # recovery; never write a terminal state or ACK on uncertain ownership.
+            owned = await touch_reliable_job(queue_name=PARTNER_EVENTS_QUEUE_NAME, job=job)
+            if owned is not True:
+                print(
+                    f"[partner_worker] completion skipped; lease not confirmed job={job_id}",
+                    flush=True,
+                )
+                job = None
+                continue
 
             await set_reliable_job_state(
                 queue_name=PARTNER_EVENTS_QUEUE_NAME,
