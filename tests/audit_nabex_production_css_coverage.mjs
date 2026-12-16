@@ -134,6 +134,26 @@ try {
               value: item.value, label: item.label || item.textContent.trim(),
             })))
           : [];
+        const languageContext = languageCount
+          ? await language.evaluate((element) => {
+              const chain = [];
+              let node = element;
+              for (let depth = 0; node && depth < 6; depth += 1, node = node.parentElement) {
+                const style = getComputedStyle(node);
+                const rect = node.getBoundingClientRect();
+                chain.push({
+                  tag: node.tagName.toLowerCase(),
+                  id: node.id || null,
+                  className: typeof node.className === 'string' ? node.className.slice(0, 160) : null,
+                  display: style.display,
+                  visibility: style.visibility,
+                  opacity: style.opacity,
+                  rect: { width: Math.round(rect.width), height: Math.round(rect.height) },
+                });
+              }
+              return chain;
+            })
+          : [];
         const originalValue = languageCount && languageVisible ? await language.inputValue() : null;
         const initialHtmlLang = await page.locator('html').getAttribute('lang');
         let englishHtmlLang = null;
@@ -157,6 +177,7 @@ try {
           visible: languageVisible,
           mobileMenuOpened,
           options,
+          languageContext,
           initialHtmlLang,
           englishHtmlLang,
           englishTextDetected,
