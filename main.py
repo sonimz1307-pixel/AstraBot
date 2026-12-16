@@ -2967,22 +2967,17 @@ def _nano_banana_3_settings_inline_kb(settings: Optional[dict] = None, mode_key:
     if resolution not in NB3_KIE_CREDITS:
         resolution = "1K"
     rows = []
-    resolution_values = ("1K", "2K", "4K", "8K")
-    resolution_row = []
-    for index, value in enumerate(resolution_values):
+    for value in ("1K", "2K", "4K", "8K"):
         try:
             price = nb3_quote_tokens(value)
             label = f"{value} · {price} ток."
         except Exception:
             label = f"{value} · тариф —"
-        resolution_row.append({
+        # One full-width button per row prevents long tariff labels being clipped on mobile.
+        rows.append([{
             "text": f"✅ {label}" if value == resolution else label,
             "callback_data": f"nb3:res:{value}",
-        })
-        # Keep resolution labels readable on narrow Telegram screens.
-        if len(resolution_row) == 2 or index == len(resolution_values) - 1:
-            rows.append(resolution_row)
-            resolution_row = []
+        }])
     current_aspect = str(settings.get("aspect_ratio") or "auto")
     if mode_key != "i2i" and current_aspect == "match_input_image":
         current_aspect = "auto"
@@ -8258,6 +8253,10 @@ async def tg_send_message(chat_id: int, text: str, reply_markup: Optional[dict] 
     payload: Dict[str, Any] = {"chat_id": int(chat_id), "text": redact_secrets(text)}
     if reply_markup is not None:
         payload["reply_markup"] = reply_markup
+    if str(text).startswith("Настройки Nano Banana 3:") and isinstance(reply_markup, dict):
+        keyboard_rows = reply_markup.get("inline_keyboard") or []
+        row_sizes = [len(row) if isinstance(row, list) else -1 for row in keyboard_rows]
+        logging.info("[nb3_keyboard_layout] inline_keyboard_row_sizes=%s", row_sizes)
 
     max_attempts = max(2, int(TG_SEND_MESSAGE_MAX_ATTEMPTS or 2))
 
