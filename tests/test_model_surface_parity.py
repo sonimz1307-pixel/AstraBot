@@ -41,6 +41,13 @@ class ModelSurfaceParityTests(unittest.TestCase):
                 self.assertIn(tg["worker_marker"], _read(tg["worker_path"]))
                 self.assertIn(tg["queue_marker"], _read(tg["queue_path"]))
 
+    def test_seedance25_telegram_image_to_video_uses_reference_submission(self):
+        worker = _read("worker_redactor.py")
+        self.assertIn('mode in {"image_to_video", "omni_reference"}', worker)
+        self.assertIn('elif not image_urls:', worker)
+        self.assertIn("run_seedance25_omni_reference_urls(", worker)
+        self.assertIn('mode == "text_to_video"', worker)
+
     def test_billing_and_failure_settlement_are_present(self):
         for model, contract in MODEL_SURFACE_CONTRACTS.items():
             billing = contract["billing"]
@@ -107,11 +114,52 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertNotIn("worker_workspace_media.main", entrypoint)
 
 
-    def test_happywan_client_request_id_rotates_after_server_acceptance(self):
+    def test_seedance25_workspace_tariff_is_approved_but_generation_stays_locked(self):
+        frontend = _read("web_workspace_frontend/app.js")
+        workspace_api = _read("app/routers/web_workspace_api.py")
+        adapter = _read("seedance_25_kie.py")
+        self.assertIn("const SEEDANCE25_WORKSPACE_TARIFF_APPROVED = true;", frontend)
+        self.assertIn("SEEDANCE25_WORKSPACE_TARIFF_APPROVED = True", workspace_api)
+        self.assertIn("if (!SEEDANCE25_WORKSPACE_TARIFF_APPROVED)", frontend)
+        self.assertIn("const rate = model === 'seedance25-480p' ? 2 : 4.5;", frontend)
+        self.assertIn("const omniRate = model === 'seedance25-480p' ? 1.25 : 2.75;", frontend)
+        self.assertIn("Math.ceil(Math.max(4, Math.min(30, duration || 5)) * rate) + 1", frontend)
+        self.assertIn('"seedance25-480p": 1.25', adapter)
+        self.assertIn('"seedance25-720p": 2.75', adapter)
+        self.assertIn("ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск", frontend)
+        self.assertIn("SEEDANCE25_WORKSPACE_GENERATION_ENABLED = False", workspace_api)
+        self.assertNotIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED"', workspace_api)
+        video_run = workspace_api.split('@router.post("/video/run")', 1)[1]
+        self.assertLess(
+            video_run.index('if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:'),
+            video_run.index("seedance_price_limit = _workspace_seedance_price_limit"),
+        )
+        self.assertIn(
+            'if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:',
+            workspace_api,
+        )
+
+
+    def test_seedance25_workspace_enqueue_and_refund_fail_closed(self):
+        workspace_api = _read("app/routers/web_workspace_api.py")
+        self.assertIn("seedance25_enqueue_started = True", workspace_api)
+        self.assertIn("seedance25_enqueue_confirmed = True", workspace_api)
+        self.assertIn("enqueue_state = await get_nb3_redis(", workspace_api)
+        self.assertIn("if enqueue_state is not False:", workspace_api)
+        self.assertIn("async def _workspace_seedance25_refund_confirmed(", workspace_api)
+        self.assertIn("ledger_ref_exists, reason=str(reason)", workspace_api)
+        self.assertIn('"error_code": "refund_pending"', workspace_api)
+        self.assertIn("Seedance 2.5: возврат токенов не подтверждён.", workspace_api)
+
+
+    def test_workspace_video_client_request_id_is_sent_and_rotated_after_acceptance(self):
         run_video = _read("web_workspace_frontend/app.js").split("async function runVideo()", 1)[1].split("async function runImage()", 1)[0]
         accepted = "state.video.providerTaskId = data.task_id || data.generation_id || '';"
         generation_guard = "if (!state.video.generationId)"
-        rotate = "if (state.video.provider === 'happywan') state.video.clientRequestId = '';"
+        request_key = "if (state.video.provider === 'happywan' || state.video.provider === 'seedance25') {"
+        rotate = "if (['happywan', 'seedance25'].includes(state.video.provider)) state.video.clientRequestId = '';"
+        self.assertIn(request_key, run_video)
+        self.assertIn("form.append('client_request_id', state.video.clientRequestId);", run_video)
         self.assertIn(accepted, run_video)
         self.assertIn(generation_guard, run_video)
         self.assertIn(rotate, run_video)
@@ -198,6 +246,49 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("nb3:aspect:", main)
         self.assertIn("nb3:background:", main)
         self.assertIn("nb3:format:", main)
+
+
+    def test_seedance25_workspace_is_listed_but_generation_remains_locked(self):
+        frontend = _read("web_workspace_frontend/app.js")
+        api = _read("app/routers/web_workspace_api.py")
+        adapter = _read("seedance_25_kie.py")
+        self.assertIn("const SEEDANCE25_PREVIEW = true", frontend)
+        self.assertIn("seedance25: {", frontend)
+        self.assertIn("'seedance25-480p'", frontend)
+        self.assertIn("'seedance25-720p'", frontend)
+        self.assertIn("20 480", frontend)
+        self.assertIn("state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW", frontend)
+        self.assertIn('if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:', api)
+        self.assertIn("SEEDANCE25_WORKSPACE_GENERATION_ENABLED = False", api)
+        self.assertNotIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED"', api)
+        video_run = api.split('@router.post("/video/run")', 1)[1]
+        self.assertLess(
+            video_run.index('if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:'),
+            video_run.index("seedance_price_limit = _workspace_seedance_price_limit"),
+        )
+        self.assertIn("validate_seedance25_prompt(prompt)", api)
+        self.assertIn("SEEDANCE25_RETAIL_TOKENS_PER_SEC_NO_VIDEO", adapter)
+        self.assertIn('"seedance25-480p": 2.0', adapter)
+        self.assertIn('"seedance25-720p": 4.5', adapter)
+        self.assertIn("SEEDANCE25_RETAIL_TOKENS_PER_BILLABLE_SEC_WITH_VIDEO", adapter)
+        self.assertIn('"seedance25-480p": 1.25', adapter)
+        self.assertIn('"seedance25-720p": 2.75', adapter)
+        self.assertIn("const omniRate = model === 'seedance25-480p' ? 1.25 : 2.75;", frontend)
+        self.assertIn("seedance25_tokens_for_run(", _read("main.py"))
+        self.assertIn("seedance25_pricing_breakdown(", api)
+        self.assertIn("SEEDANCE25_RETAIL_EXTRA_TOKENS = 1", adapter)
+        self.assertIn("const rate = model === 'seedance25-480p' ? 2 : 4.5;", frontend)
+        self.assertIn("image/png,image/jpeg", frontend)
+        self.assertIn("video/mp4", frontend)
+        self.assertIn("До 10 видео MP4, 2–30 сек каждое; суммарно до 30 сек; до 200 МБ на файл.", frontend)
+        self.assertIn("До 10 MP3/WAV, 2–30 сек каждый; суммарно до 30 сек; до 15 МБ на файл.", frontend)
+        self.assertIn("function isAllowedSeedance25ImageFile(file)", frontend)
+        self.assertIn("function isAllowedSeedance25VideoFile(file)", frontend)
+        self.assertIn("function limitSeedance25ReferenceFiles(id, files)", frontend)
+        self.assertIn("maxCount: 30, maxBytes: 30 * 1024 * 1024", frontend)
+        self.assertIn("maxCount: 10, maxBytes: 200 * 1024 * 1024", frontend)
+        self.assertIn("maxCount: 10, maxBytes: 15 * 1024 * 1024", frontend)
+        self.assertIn("Для Seedance 2.5 video refs доступны только MP4.", frontend)
 
 
 if __name__ == "__main__":

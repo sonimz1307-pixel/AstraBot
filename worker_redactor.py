@@ -992,7 +992,7 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
         try:
             if existing_task_id:
                 video_url = await wait_seedance25_task(existing_task_id)
-            elif mode == "omni_reference":
+            elif mode in {"image_to_video", "omni_reference"}:
                 image_urls = []
                 video_urls = []
                 audio_urls = []
@@ -1006,27 +1006,30 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
                     finally:
                         del raw
 
-                for idx, file_id in enumerate((job.get("video_file_ids") or []), start=1):
-                    if not str(file_id or "").strip():
-                        continue
-                    raw = await _download_tg_file_id(file_id)
-                    try:
-                        video_urls.append(await asyncio.to_thread(upload_seedance25_reference_bytes, user_id, "video", idx, raw))
-                    finally:
-                        del raw
+                if mode == "omni_reference":
+                    for idx, file_id in enumerate((job.get("video_file_ids") or []), start=1):
+                        if not str(file_id or "").strip():
+                            continue
+                        raw = await _download_tg_file_id(file_id)
+                        try:
+                            video_urls.append(await asyncio.to_thread(upload_seedance25_reference_bytes, user_id, "video", idx, raw))
+                        finally:
+                            del raw
 
-                for idx, file_id in enumerate((job.get("audio_file_ids") or []), start=1):
-                    if not str(file_id or "").strip():
-                        continue
-                    raw = await _download_tg_file_id(file_id)
-                    normalized = None
-                    try:
-                        normalized = await _normalize_seedance25_audio(raw)
-                        audio_urls.append(await asyncio.to_thread(upload_seedance25_reference_bytes, user_id, "audio", idx, normalized))
-                    finally:
-                        if normalized is not None:
-                            del normalized
-                        del raw
+                    for idx, file_id in enumerate((job.get("audio_file_ids") or []), start=1):
+                        if not str(file_id or "").strip():
+                            continue
+                        raw = await _download_tg_file_id(file_id)
+                        normalized = None
+                        try:
+                            normalized = await _normalize_seedance25_audio(raw)
+                            audio_urls.append(await asyncio.to_thread(upload_seedance25_reference_bytes, user_id, "audio", idx, normalized))
+                        finally:
+                            if normalized is not None:
+                                del normalized
+                            del raw
+                elif not image_urls:
+                    raise RuntimeError("Seedance 2.5 image-to-video requires at least one image reference")
 
                 video_url = await run_seedance25_omni_reference_urls(
                     user_id=user_id,
@@ -1039,7 +1042,7 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
                     reference_audio_urls=audio_urls,
                     on_task_id=_task_id_cb,
                 )
-            else:
+            elif mode == "text_to_video":
                 video_url = await run_seedance25_text_to_video(
                     model=model,
                     prompt=prompt,
@@ -1047,6 +1050,8 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
                     aspect_ratio=aspect_ratio,
                     on_task_id=_task_id_cb,
                 )
+            else:
+                raise RuntimeError(f"Unsupported Seedance 2.5 Telegram mode: {mode}")
             provider_completed = bool(str(video_url or "").strip())
             if not provider_completed:
                 raise RuntimeError("Seedance 2.5 provider completed without a video URL")
