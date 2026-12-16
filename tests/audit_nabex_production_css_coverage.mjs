@@ -57,7 +57,6 @@ try {
 
     let scenarioError = null;
     let initialRuleUsage = [];
-    let initialVisibleCssUsage = { elementCount: 0, matchedRuleRecords: 0, totalStyleRules: 0, criticalCss: '' };
     try {
       const target = new URL(scenario.path, baseUrl).toString();
       await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -80,110 +79,6 @@ try {
         await page.waitForTimeout(1200);
         const initialStopped = await cdp.send('CSS.stopRuleUsageTracking');
         initialRuleUsage = initialStopped.ruleUsage || [];
-
-        // CSS coverage counts rules used anywhere in the DOM. Build a true first-viewport
-        // subset from CSSOM by matching rules against visible elements and their ancestors.
-        initialVisibleCssUsage = await page.evaluate(() => {
-          const sheet = [...document.styleSheets].find((item) => {
-            try { return item.href && new URL(item.href).pathname.endsWith('/styles.css'); }
-            catch { return false; }
-          });
-          if (!sheet) throw new Error('Production /styles.css was not found in document.styleSheets.');
-
-          const visibleElements = [...document.querySelectorAll('body *')].filter((element) => {
-            const rect = element.getBoundingClientRect();
-            const style = getComputedStyle(element);
-            return rect.width > 0 && rect.height > 0
-              && rect.bottom > 0 && rect.top < innerHeight
-              && rect.right > 0 && rect.left < innerWidth
-              && style.display !== 'none' && style.visibility !== 'hidden';
-          });
-
-          const relevantNodes = new Set([document.documentElement, document.body]);
-          for (const element of visibleElements) {
-            for (let current = element; current; current = current.parentElement) relevantNodes.add(current);
-          }
-
-          let totalStyleRules = 0;
-          let matchedRuleRecords = 0;
-          const matchesVisibleNode = (selectorText) => {
-            const variants = [selectorText];
-            const withoutPseudoElements = selectorText
-              .replace(/::[a-zA-Z-]+(?:\([^)]*\))?/g, '')
-              .replace(/:(before|after|first-line|first-letter)\b/g, '');
-            if (withoutPseudoElements !== selectorText) variants.push(withoutPseudoElements);
-
-            let tested = false;
-            for (const node of relevantNodes) {
-              for (const selector of variants) {
-                try {
-                  const matched = node.matches(selector);
-                  tested = true;
-                  if (matched) return true;
-                } catch {
-                  // Unsupported pseudo syntax is handled conservatively below.
-                }
-              }
-            }
-            return !tested;
-          };
-
-          const serializeRules = (rules) => {
-            let output = '';
-            for (const rule of rules) {
-              if (rule.type === 1) { // CSSStyleRule
-                totalStyleRules += 1;
-                if (matchesVisibleNode(rule.selectorText)) {
-                  matchedRuleRecords += 1;
-                  output += rule.cssText + '\n';
-                }
-                continue;
-              }
-
-              if (rule.type === 4) { // CSSMediaRule
-                if (!matchMedia(rule.conditionText).matches) continue;
-                const inner = serializeRules(rule.cssRules);
-                if (inner) output += `@media ${rule.conditionText} {\n${inner}\n}\n`;
-                continue;
-              }
-
-              if (rule.type === 12) { // CSSSupportsRule
-                let supported = true;
-                try { supported = CSS.supports(rule.conditionText); } catch {}
-                if (!supported) continue;
-                const inner = serializeRules(rule.cssRules);
-                if (inner) output += `@supports ${rule.conditionText} {\n${inner}\n}\n`;
-                continue;
-              }
-
-              if (rule.type === 7 || rule.type === 5 || rule.type === 2 || rule.type === 10 || rule.type === 3) {
-                // Preserve keyframes, font faces, charset/namespace declarations and imports.
-                output += rule.cssText + '\n';
-                continue;
-              }
-
-              if (rule.cssRules) {
-                const inner = serializeRules(rule.cssRules);
-                if (inner) {
-                  const brace = rule.cssText.indexOf('{');
-                  const header = brace >= 0 ? rule.cssText.slice(0, brace).trim() : rule.cssText;
-                  output += `${header} {\n${inner}\n}\n`;
-                }
-                continue;
-              }
-
-              output += rule.cssText + '\n';
-            }
-            return output;
-          };
-
-          return {
-            elementCount: visibleElements.length,
-            matchedRuleRecords,
-            totalStyleRules,
-            criticalCss: serializeRules(sheet.cssRules),
-          };
-        });
         await cdp.send('CSS.startRuleUsageTracking');
       }
 
@@ -287,10 +182,6 @@ try {
       initialCssRuleRecords: initialCssUsage.length,
       initialCssUsedRuleRecords: initialCssUsage.filter((usage) => usage.used).length,
       initialUsedStartOffsets: [...initialUsedStartOffsets],
-      initialVisibleElementCount: initialVisibleCssUsage.elementCount,
-      initialVisibleCssMatchedRuleRecords: initialVisibleCssUsage.matchedRuleRecords,
-      initialVisibleCssTotalStyleRules: initialVisibleCssUsage.totalStyleRules,
-      initialVisibleCriticalCss: initialVisibleCssUsage.criticalCss,
       stylesheets: [...scenarioSheetStats.values()].map((item) => ({
         ...item,
         unusedRulePercent: item.ruleCount ? Number((item.unusedRules / item.ruleCount * 100).toFixed(1)) : null,
@@ -341,7 +232,7 @@ const mainSheetEntry = [...sheets.entries()].find(([key]) => key.includes('/styl
 const mainCss = mainSheetEntry?.[1]?.text || '';
 let cssRuleAnalysis = null;
 let mobileCriticalCss = '';
-let initialViewportAnalysis = null;
+let mobileStartupAnalysis = null;
 
 if (mainCss) {
   const parsedRoot = postcss.parse(mainCss);
@@ -409,19 +300,37 @@ if (mainCss) {
   });
 
   const mobileInitial = scenarioResults.find((scenario) => scenario.name === 'mobile-workspace');
-  mobileCriticalCss = mobileInitial?.initialVisibleCriticalCss || '';
-  initialViewportAnalysis = {
+  const mobileInitialOffsets = new Set(mobileInitial?.initialUsedStartOffsets || []);
+  assert.ok(mobileInitialOffsets.size > 0, 'No mobile first-viewport CSS rules were captured.');
+
+  const initialRoot = parsedRoot.clone();
+  initialRoot.walkRules((rule) => {
+    if (isInsideKeyframes(rule)) return;
+    const startOffset = rule.source?.start?.offset;
+    if (!mobileInitialOffsets.has(startOffset)) rule.remove();
+  });
+  initialRoot.walkAtRules((atRule) => {
+    if (!/^(media|supports|container|layer)$/i.test(atRule.name)) return;
+    const hasMeaningfulContent = (atRule.nodes || []).some((node) =>
+      node.type === 'rule' || node.type === 'atrule' || node.type === 'decl'
+    );
+    if (!hasMeaningfulContent) atRule.remove();
+  });
+
+  mobileCriticalCss = initialRoot.toString();
+  const initialUsedStyleRules = allRules.filter((rule) => mobileInitialOffsets.has(rule.startOffset)).length;
+  mobileStartupAnalysis = {
     scenario: 'mobile-workspace',
-    visibleElementCount: mobileInitial?.initialVisibleElementCount || 0,
-    matchedStyleRuleRecords: mobileInitial?.initialVisibleCssMatchedRuleRecords || 0,
-    totalStyleRulesConsidered: mobileInitial?.initialVisibleCssTotalStyleRules || 0,
+    cdpUsedRuleRecords: mobileInitial?.initialCssUsedRuleRecords || 0,
+    matchedUniqueStyleRules: initialUsedStyleRules,
+    totalStyleRules: allRules.length,
     criticalCssChars: mobileCriticalCss.length,
-    criticalCssGzipBytes: mobileCriticalCss ? gzipSync(Buffer.from(mobileCriticalCss)).length : 0,
+    criticalCssGzipBytes: gzipSync(Buffer.from(mobileCriticalCss)).length,
   };
 
   cssRuleAnalysis = {
     parser: 'PostCSS',
-    initialViewportCriticalCss: initialViewportAnalysis,
+    mobileStartupCriticalCss: mobileStartupAnalysis,
     totalStyleRules: allRules.length,
     fullStylesheetChars: mainCss.length,
     fullGzipBytes,
@@ -559,6 +468,10 @@ if (mobileCriticalCss) {
   };
 }
 
+if (mobileCriticalCss) {
+  assert.equal(criticalCssVerification?.matches, true, 'Mobile first-viewport critical CSS changed visible element styles.');
+}
+
 const report = {
   generatedAt: new Date().toISOString(),
   baseUrl,
@@ -575,15 +488,12 @@ const report = {
   cssRuleAnalysis,
   criticalCssVerification,
   mainStylesheetSource: mainStylesheet ? sheets.get([...sheets.keys()].find((key) => key.includes('/styles.css')))?.text || null : null,
-  note: 'Mobile critical CSS is generated from CSS rules matched to elements visible in the first viewport, including inherited and pseudo-element rules. Full-page coverage is measured separately; unused rules are not safe to delete without dynamic-state verification.',
+  note: 'Mobile startup critical CSS is generated from rule usage during initial page load through Workspace readiness, before scrolling. This includes startup splash and Workspace states; full-page coverage is measured separately, and unused rules are not safe to delete without dynamic-state verification.',
 };
 
 await mkdir('artifacts', { recursive: true });
 if (mobileCriticalCss) await writeFile('artifacts/nabex-mobile-critical.css', mobileCriticalCss);
 await writeFile('artifacts/nabex-production-css-coverage.json', JSON.stringify(report, null, 2));
-if (!mobileCriticalCss) assert.fail('No mobile first-viewport critical CSS was generated.');
-assert.equal(criticalCssVerification?.matches, true, 'Mobile first-viewport critical CSS changed visible element styles.');
-
 console.log(JSON.stringify({
   mainStylesheet,
   cssRuleAnalysis,
