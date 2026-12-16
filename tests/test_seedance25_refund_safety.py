@@ -78,6 +78,36 @@ class Seedance25WorkspaceRefundSafetyTests(unittest.IsolatedAsyncioTestCase):
 
 
 
+class WorkspaceVideoRefundReasonTests(unittest.TestCase):
+    def test_seedance_and_wan_use_one_canonical_refund_reason(self):
+        self.assertEqual(
+            web_workspace_api._canonical_workspace_video_refund_reason(
+                "seedance25", "workspace_video_refund"
+            ),
+            "seedance25_video_refund",
+        )
+        self.assertEqual(
+            web_workspace_api._canonical_workspace_video_refund_reason(
+                "wan3", "workspace_video_refund"
+            ),
+            "wan3_video_refund",
+        )
+
+    def test_other_video_providers_keep_their_existing_refund_reason(self):
+        self.assertEqual(
+            web_workspace_api._canonical_workspace_video_refund_reason(
+                "kling", "kling3_kie_refund"
+            ),
+            "kling3_kie_refund",
+        )
+        self.assertEqual(
+            web_workspace_api._canonical_workspace_video_refund_reason(
+                "kling", ""
+            ),
+            "workspace_video_refund",
+        )
+
+
 class _RefundLedgerQuery:
     def __init__(self, db):
         self.db = db
