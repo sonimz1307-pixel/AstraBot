@@ -39,7 +39,7 @@ class Seedance25PromptLimitTests(unittest.TestCase):
     def test_utf16_length_counts_emoji_conservatively(self):
         self.assertEqual(1, kie.seedance25_prompt_length("я"))
         self.assertEqual(2, kie.seedance25_prompt_length("😀"))
-        self.assertEqual(4, kie.seedance25_prompt_length("я😀"))
+        self.assertEqual(3, kie.seedance25_prompt_length("я😀"))
 
     def test_adapter_accepts_exact_limit_and_rejects_next_character(self):
         with patch.dict(
