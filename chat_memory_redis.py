@@ -49,10 +49,19 @@ def _normalize_memory(raw: Any) -> Dict[str, Any]:
             raw = {}
     if not isinstance(raw, dict):
         raw = {}
+    turn_ids = raw.get("turn_ids")
+    if not isinstance(turn_ids, list):
+        turn_ids = []
+    clean_turn_ids = []
+    for value in turn_ids:
+        item = str(value or "").strip()
+        if item and item not in clean_turn_ids:
+            clean_turn_ids.append(item)
     return {
         "hist": _sanitize_messages(raw.get("hist")),
         "pending": _sanitize_messages(raw.get("pending"), limit_each=1200),
         "summary": _clean_text(raw.get("summary"), AI_CHAT_SUMMARY_MAX_CHARS),
+        "turn_ids": clean_turn_ids[-500:],
         "ts": float(raw.get("ts") or time.time()),
     }
 
@@ -63,17 +72,49 @@ async def get_tg_chat_memory(chat_id: int, user_id: int) -> Dict[str, Any]:
     return _normalize_memory(raw)
 
 
-async def save_tg_chat_memory(chat_id: int, user_id: int, memory: Dict[str, Any]) -> None:
+async def save_tg_chat_memory(
+    chat_id: int,
+    user_id: int,
+    memory: Dict[str, Any],
+    *,
+    lock_key: Optional[str] = None,
+    lock_token: Optional[str] = None,
+) -> None:
     data = _normalize_memory(memory)
     data["hist"] = data["hist"][-max(1, AI_CHAT_HISTORY_MAX):]
     data["pending"] = data["pending"][-max(1, AI_CHAT_PENDING_HARD_CAP):]
     data["summary"] = _clean_text(data.get("summary"), AI_CHAT_SUMMARY_MAX_CHARS)
+    data["turn_ids"] = data.get("turn_ids", [])[-500:]
     data["ts"] = time.time()
     r = await get_redis()
-    await r.set(_tg_key(chat_id, user_id), json.dumps(data, ensure_ascii=False), ex=AI_CHAT_TTL_SECONDS)
+    payload = json.dumps(data, ensure_ascii=False)
+    if lock_key or lock_token:
+        if not lock_key or not lock_token:
+            raise ValueError("Both lock_key and lock_token are required for guarded chat-memory writes")
+        script = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+    return 0
+end
+redis.call('SET', KEYS[2], ARGV[2], 'EX', tonumber(ARGV[3]))
+return 1
+"""
+        written = int(await r.eval(
+            script, 2, lock_key, _tg_key(chat_id, user_id),
+            lock_token, payload, AI_CHAT_TTL_SECONDS,
+        ) or 0)
+        if not written:
+            raise RuntimeError("Telegram chat memory write rejected: lock ownership lost")
+        return
+    await r.set(_tg_key(chat_id, user_id), payload, ex=AI_CHAT_TTL_SECONDS)
 
 
-async def maybe_summarize_tg_chat_memory(chat_id: int, user_id: int) -> Dict[str, Any]:
+async def maybe_summarize_tg_chat_memory(
+    chat_id: int,
+    user_id: int,
+    *,
+    lock_key: Optional[str] = None,
+    lock_token: Optional[str] = None,
+) -> Dict[str, Any]:
     memory = await get_tg_chat_memory(chat_id, user_id)
     pending = _sanitize_messages(memory.get("pending"), limit_each=1200)
     if len(pending) < max(1, AI_CHAT_SUMMARY_BATCH):
@@ -92,7 +133,9 @@ async def maybe_summarize_tg_chat_memory(chat_id: int, user_id: int) -> Dict[str
         summary = previous_summary
     memory["summary"] = _clean_text(summary, AI_CHAT_SUMMARY_MAX_CHARS)
     memory["pending"] = rest
-    await save_tg_chat_memory(chat_id, user_id, memory)
+    await save_tg_chat_memory(
+        chat_id, user_id, memory, lock_key=lock_key, lock_token=lock_token,
+    )
     return memory
 
 
@@ -102,8 +145,15 @@ async def add_tg_chat_turn(
     *,
     user_text: str,
     assistant_text: str,
+    turn_id: Optional[str] = None,
+    lock_key: Optional[str] = None,
+    lock_token: Optional[str] = None,
 ) -> Dict[str, Any]:
     memory = await get_tg_chat_memory(chat_id, user_id)
+    normalized_turn_id = str(turn_id or "").strip()
+    turn_ids = list(memory.get("turn_ids") or [])
+    if normalized_turn_id and normalized_turn_id in turn_ids:
+        return memory
     hist = _sanitize_messages(memory.get("hist"))
     pending = _sanitize_messages(memory.get("pending"), limit_each=1200)
 
@@ -125,7 +175,12 @@ async def add_tg_chat_turn(
 
     memory["hist"] = hist
     memory["pending"] = pending
-    await save_tg_chat_memory(chat_id, user_id, memory)
+    if normalized_turn_id:
+        turn_ids.append(normalized_turn_id)
+        memory["turn_ids"] = turn_ids[-500:]
+    await save_tg_chat_memory(
+        chat_id, user_id, memory, lock_key=lock_key, lock_token=lock_token,
+    )
     return memory
 
 
