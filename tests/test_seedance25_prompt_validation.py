@@ -23,7 +23,20 @@ class FakeRequest:
         self.fields = fields
 
     async def form(self):
-        return FormData(list(self.fields.items()))
+        items = list(self.fields.items()) if isinstance(self.fields, dict) else list(self.fields)
+        return FormData(items)
+
+
+class FakeUpload:
+    def __init__(self, filename, content_type, size):
+        self.filename = filename
+        self.content_type = content_type
+        self.size = size
+        self.read_calls = 0
+
+    async def read(self):
+        self.read_calls += 1
+        raise AssertionError("Seedance upload body must not be read before early count/size validation.")
 
 
 def _telegram_prompt_helpers():
@@ -253,6 +266,61 @@ class Seedance25PromptLimitTests(unittest.IsolatedAsyncioTestCase):
                 "data": {"taskId": "fixture-task"},
             })
         self.assertIn("API error (0)", str(raised.exception))
+
+
+class Seedance25EarlyUploadValidationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reference_count_and_known_size_limits_reject_before_reading_uploads(self):
+        base_fields = [
+            ("provider", "seedance25"),
+            ("model", "seedance25-720p"),
+            ("mode", "omni_reference"),
+            ("prompt", "A short reference validation fixture."),
+            ("duration", "5"),
+            ("resolution", "720p"),
+            ("aspect_ratio", "16:9"),
+            ("max_tokens", "24"),
+        ]
+        cases = [
+            ("reference_images", 31, 1, "30 image references"),
+            ("reference_videos", 11, 1, "10 video references"),
+            ("reference_audios", 11, 1, "10 audio references"),
+            ("reference_images", 1, 30 * 1024 * 1024 + 1, "30 МБ"),
+            ("reference_videos", 1, 200 * 1024 * 1024 + 1, "200 МБ"),
+            ("reference_audios", 1, 15 * 1024 * 1024 + 1, "15 МБ"),
+        ]
+
+        for field, count, size, expected_detail in cases:
+            with self.subTest(field=field, count=count, size=size):
+                uploads = [
+                    FakeUpload(
+                        filename=f"reference-{index + 1}." + {
+                            "reference_images": "png",
+                            "reference_videos": "mp4",
+                            "reference_audios": "wav",
+                        }[field],
+                        content_type={
+                            "reference_images": "image/png",
+                            "reference_videos": "video/mp4",
+                            "reference_audios": "audio/wav",
+                        }[field],
+                        size=size,
+                    )
+                    for index in range(count)
+                ]
+                fields = base_fields + [(field, upload) for upload in uploads]
+                request = FakeRequest(fields)
+
+                with self.assertRaises(HTTPException) as raised:
+                    await web_workspace_api.workspace_video_run(
+                        request, {"telegram_user_id": 123}
+                    )
+
+                self.assertEqual(raised.exception.status_code, 400)
+                self.assertIn(expected_detail, str(raised.exception.detail))
+                self.assertTrue(
+                    all(upload.read_calls == 0 for upload in uploads),
+                    "Rejected Seedance reference batches must be stopped before reading file bodies.",
+                )
 
 
 class Seedance25MediaReferenceTests(unittest.TestCase):

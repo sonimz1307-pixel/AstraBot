@@ -593,6 +593,37 @@ SEEDANCE_AUDIO_ALLOWED_MIME_TYPES = {
 SEEDANCE_VIDEO_ALLOWED_EXTS = {"mp4", "mov"}
 SEEDANCE_VIDEO_ALLOWED_MIME_TYPES = {"video/mp4", "video/quicktime"}
 SEEDANCE_VIDEO_TOTAL_MAX_DURATION_SEC = 15.4
+
+
+def _validate_seedance25_reference_upload_limits(
+    image_uploads: List[Any],
+    video_uploads: List[Any],
+    audio_uploads: List[Any],
+) -> None:
+    """Reject oversized Seedance 2.5 reference batches before reading file bodies."""
+    if len(image_uploads) > 30:
+        raise HTTPException(status_code=400, detail="Seedance 2.5: максимум 30 image references.")
+    if len(video_uploads) > 10:
+        raise HTTPException(status_code=400, detail="Seedance 2.5: максимум 10 video references.")
+    if len(audio_uploads) > 10:
+        raise HTTPException(status_code=400, detail="Seedance 2.5: максимум 10 audio references.")
+    if len(image_uploads) + len(video_uploads) + len(audio_uploads) > 50:
+        raise HTTPException(status_code=400, detail="Seedance 2.5: максимум 50 refs суммарно.")
+
+    limits = (
+        (image_uploads, 30 * 1024 * 1024, "image reference максимум 30 МБ."),
+        (video_uploads, 200 * 1024 * 1024, "video reference максимум 200 МБ."),
+        (audio_uploads, 15 * 1024 * 1024, "audio reference максимум 15 МБ."),
+    )
+    for uploads, max_bytes, message in limits:
+        for upload in uploads:
+            size = getattr(upload, "size", None)
+            try:
+                size_bytes = int(size) if size is not None else None
+            except (TypeError, ValueError):
+                size_bytes = None
+            if size_bytes is not None and size_bytes > max_bytes:
+                raise HTTPException(status_code=400, detail=f"Seedance 2.5: {message}")
 SWITCHX_TOKENS_PER_SEC_720 = max(1, int(os.getenv("SWITCHX_TOKENS_PER_SEC_720", "1") or "1"))
 SWITCHX_TOKENS_PER_SEC_1080 = max(1, int(os.getenv("SWITCHX_TOKENS_PER_SEC_1080", "2") or "2"))
 
@@ -6555,6 +6586,8 @@ async def workspace_video_run(
     ref_files = [f for f in form.getlist("reference_images") if getattr(f, "filename", None)]
     ref_audio_files = [f for f in form.getlist("reference_audios") if getattr(f, "filename", None)]
     ref_video_files = [f for f in form.getlist("reference_videos") if getattr(f, "filename", None)]
+    if provider == "seedance25" and mode == "omni_reference":
+        _validate_seedance25_reference_upload_limits(ref_files, ref_video_files, ref_audio_files)
     if provider == "happywan" and mode in {"video_edit", "video_extend"}:
         if not source_video_file or not getattr(source_video_file, "filename", None):
             raise HTTPException(status_code=400, detail="HappyWan Edit / Extend requires a source video upload.")
