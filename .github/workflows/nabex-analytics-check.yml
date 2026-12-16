@@ -56,6 +56,7 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:4173/ > /dev/null
           node tests/test_mobile_visual.mjs
+          node tests/test_desktop_accessibility.mjs
           node tests/test_theme_switching.mjs
           node tests/test_admin_analytics_visual.mjs
           node tests/test_english_localization_audit.mjs
