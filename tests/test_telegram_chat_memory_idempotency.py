@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import patch
 
@@ -87,7 +88,9 @@ class TelegramChatMemoryIdempotencyTests(unittest.IsolatedAsyncioTestCase):
                     turn_id="job-2", lock_key="chat-lock", lock_token="owner-a",
                 )
 
-        memory = chat_memory_redis._normalize_memory(redis.data[chat_memory_redis._tg_key(101, 202)])
+        memory = chat_memory_redis._normalize_memory(
+            json.loads(redis.data[chat_memory_redis._tg_key(101, 202)])
+        )
         self.assertEqual(memory["turn_ids"], ["job-1"])
         self.assertEqual(len(memory["hist"]), 2)
 
