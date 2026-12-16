@@ -165,6 +165,38 @@ class Seedance25PromptLimitTests(unittest.IsolatedAsyncioTestCase):
         debit.assert_not_called()
 
 
+    async def test_workspace_api_blocks_valid_seedance25_request_before_billing_or_enqueue(self):
+        request = FakeRequest({
+            "provider": "seedance25",
+            "model": "seedance25-720p",
+            "mode": "text_to_video",
+            "prompt": "A calm cinematic landscape.",
+            "duration": "5",
+            "resolution": "720p",
+            "aspect_ratio": "16:9",
+            "max_tokens": "24",
+        })
+
+        with patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", False), \
+             patch.object(web_workspace_api, "ensure_user_row") as ensure_user, \
+             patch.object(web_workspace_api, "get_balance") as get_balance, \
+             patch.object(web_workspace_api, "_workspace_video_charge_spec") as quote, \
+             patch.object(web_workspace_api, "add_tokens") as debit, \
+             patch.object(web_workspace_api, "enqueue_reliable_job") as enqueue:
+            with self.assertRaises(HTTPException) as raised:
+                await web_workspace_api.workspace_video_run(
+                    request, {"telegram_user_id": 123}
+                )
+
+        self.assertEqual(raised.exception.status_code, 503)
+        self.assertIn("Tokens were not charged", str(raised.exception.detail))
+        ensure_user.assert_not_called()
+        get_balance.assert_not_called()
+        quote.assert_not_called()
+        debit.assert_not_called()
+        enqueue.assert_not_awaited()
+
+
     async def _call_kie_response(self, payload):
         class FakeResponse:
             status_code = 200
