@@ -215,7 +215,7 @@ const runtime = {
 const MOBILE_SPLASH_SESSION_KEY = 'nabex:mobileSplashSeen';
 const MOBILE_WORKSPACE_MEDIA = window.matchMedia ? window.matchMedia('(max-width: 900px)') : null;
 const IS_MOBILE_BOOT = !!MOBILE_WORKSPACE_MEDIA?.matches;
-const DEFAULT_APP_VIEW = IS_MOBILE_BOOT ? 'workspace' : (localStorage.getItem('astrabot:view') || (window.location.hash === '#workspace' ? 'workspace' : 'showcase'));
+const DEFAULT_APP_VIEW = IS_MOBILE_BOOT ? 'workspace' : (window.location.hash === '#workspace' ? 'workspace' : (localStorage.getItem('astrabot:view') || 'showcase'));
 
 const FILE_INPUT_MAP = {
   chat_attachments: { key: 'chat.attachments', multiple: true },
