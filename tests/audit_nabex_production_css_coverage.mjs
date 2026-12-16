@@ -214,7 +214,7 @@ const report = {
   scenarios: scenarioResults,
   stylesheets: sheetReports,
   mainStylesheet,
-  mainStylesheetSource: mainStylesheet ? sheets.get([...sheets.keys()].find((key) => /\\/styles\\.css(?:[?#]|$)/i.test(key)))?.text || null : null,
+  mainStylesheetSource: mainStylesheet ? sheets.get([...sheets.keys()].find((key) => key.includes('/styles.css')))?.text || null : null,
   note: 'Unused rules are only unused across the scenarios listed here. Do not delete CSS from this report alone; dynamic studios, dialogs, authenticated states and other routes require additional coverage.',
 };
 
