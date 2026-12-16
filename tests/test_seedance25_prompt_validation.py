@@ -145,6 +145,7 @@ class Seedance25PromptLimitTests(unittest.IsolatedAsyncioTestCase):
             "duration": "5",
             "resolution": "720p",
             "aspect_ratio": "16:9",
+            "max_tokens": "24",
         })
 
         with patch.object(web_workspace_api, "ensure_user_row") as ensure_user, \
