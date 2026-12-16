@@ -3,9 +3,10 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
-const [indexSource, tariffsSource, languageSource, languageCss] = await Promise.all([
+const [indexSource, tariffsSource, appSource, languageSource, languageCss] = await Promise.all([
   readFile(new URL('../web_workspace_frontend/index.html', import.meta.url), 'utf8'),
   readFile(new URL('../web_workspace_frontend/tariffs.html', import.meta.url), 'utf8'),
+  readFile(new URL('../web_workspace_frontend/app.js', import.meta.url), 'utf8'),
   readFile(new URL('../web_workspace_frontend/nabex-language-v3.js', import.meta.url), 'utf8'),
   readFile(new URL('../web_workspace_frontend/nabex-language.css', import.meta.url), 'utf8'),
 ]);
@@ -18,6 +19,7 @@ for (const source of [indexSource, tariffsSource]) {
   assert.ok(source.includes('./nabex-language.css?v=20261216-language-v3'), 'Page must load the versioned language stylesheet');
   assert.ok(source.includes('./nabex-language-v3.js?v=20261216-language-v3'), 'Page must load the versioned language script');
 }
+assert.ok(appSource.includes("select.matches('[data-nabex-language]')"), 'The native RU/EN selectors must be excluded from Workspace custom-select replacement');
 assert.ok(languageSource.includes("const storageKey = 'nabex:interfaceLanguage'"));
 assert.ok(languageSource.includes("const selector = 'select[data-nabex-language]'"));
 assert.ok(languageSource.includes('window.NabexLanguage'));

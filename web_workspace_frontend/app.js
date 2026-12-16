@@ -8957,7 +8957,7 @@ function closeCustomSelects(except = null) {
 }
 
 function buildCustomSelect(select) {
-  if (!select || select.dataset.customized === 'true') return;
+  if (!select || select.dataset.customized === 'true' || select.matches('[data-nabex-language]')) return;
   select.dataset.customized = 'true';
   select.classList.add('native-select-hidden');
 
