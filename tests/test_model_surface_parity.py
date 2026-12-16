@@ -224,6 +224,9 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("video/mp4", frontend)
         self.assertIn("До 10 видео MP4, суммарно до 30 секунд.", frontend)
         self.assertIn("До 10 MP3/WAV, суммарно до 30 секунд.", frontend)
+        self.assertIn("function isAllowedSeedance25ImageFile(file)", frontend)
+        self.assertIn("function isAllowedSeedance25VideoFile(file)", frontend)
+        self.assertIn("Для Seedance 2.5 video refs доступны только MP4.", frontend)
 
 
 if __name__ == "__main__":
