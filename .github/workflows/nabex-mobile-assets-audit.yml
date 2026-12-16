@@ -1,0 +1,39 @@
+name: NABEX read-only mobile asset and cache audit
+
+on:
+  push:
+    branches:
+      - audit/nabex-production-css-coverage-20261216
+    paths:
+      - 'tests/audit_nabex_mobile_assets.mjs'
+      - '.github/workflows/nabex-mobile-assets-audit.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mobile-assets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Read-only mobile resource audit
+        env:
+          NABEX_ASSET_AUDIT_URL: https://nabex.ru
+        run: node tests/audit_nabex_mobile_assets.mjs
+      - name: Upload resource report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nabex-mobile-assets-audit
+          path: artifacts/nabex-mobile-assets.json
+          if-no-files-found: warn
+          retention-days: 7
