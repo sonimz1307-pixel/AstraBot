@@ -33,17 +33,20 @@ class PartnerEventsReliableWorkerTests(unittest.TestCase):
     def test_partner_events_use_a_dedicated_reliable_consumer(self):
         main = _function(self.tree, "main")
         self.assertIn("_partner_events_worker_slot(0)", ast.get_source_segment(self.source, main))
-        queues_assignment = next(
+        legacy_assignment = next(
             node for node in main.body
             if isinstance(node, ast.Assign)
-            and any(isinstance(target, ast.Name) and target.id == "queues" for target in node.targets)
+            and any(isinstance(target, ast.Name) and target.id == "legacy_queues" for target in node.targets)
         )
-        queue_list = queues_assignment.value.args[0]
-        self.assertIsInstance(queue_list, ast.List)
-        queue_names = {
-            item.id for item in queue_list.elts if isinstance(item, ast.Name)
+        self.assertIsInstance(legacy_assignment.value, ast.List)
+        legacy_names = {
+            item.id for item in legacy_assignment.value.elts if isinstance(item, ast.Name)
         }
-        self.assertNotIn("PARTNER_EVENTS_QUEUE_NAME", queue_names)
+        self.assertNotIn("PARTNER_EVENTS_QUEUE_NAME", legacy_names)
+        self.assertNotIn("TG_CHAT_OPENAI_QUEUE_NAME", legacy_names)
+        self.assertNotIn("TG_CHAT_CLAUDE_QUEUE_NAME", legacy_names)
+        self.assertNotIn("TG_CHAT_FABLE_QUEUE_NAME", legacy_names)
+        self.assertIn("_tg_chat_reliable_worker_slot", ast.get_source_segment(self.source, main))
 
     def test_reliable_consumer_uses_stream_ack_recovery_and_dead_letter(self):
         slot = _function(self.tree, "_partner_events_worker_slot")
