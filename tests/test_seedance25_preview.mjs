@@ -131,20 +131,21 @@ try {
       await page.locator('#video_referenceVideos').setInputFiles({
         name: 'reference.mp4', mimeType: 'video/mp4', buffer: Buffer.from('mp4-test')
       });
-      await page.locator('#video_referenceAudios').setInputFiles({
-        name: 'reference.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('mp3-test')
-      });
+      await page.locator('#video_referenceAudios').setInputFiles([
+        { name: 'reference.mp3', mimeType: 'audio/mpeg', buffer: Buffer.from('mp3-test') },
+        { name: 'reference.wav', mimeType: 'audio/wav', buffer: Buffer.from('wav-test') },
+      ]);
       const selectedNames = await page.evaluate(() => {
         const name = (id) => document.querySelector('#' + id)
           ?.closest('.input-group')?.querySelector('.upload-file-name')?.textContent?.trim();
         return {
           image: name('video_referenceImages'),
           video: name('video_referenceVideos'),
-          audio: name('video_referenceAudios'),
+          audio: Array.from(document.querySelector('#video_referenceAudios')?.closest('.input-group')?.querySelectorAll('.upload-file-name') || []).map((node) => node.textContent.trim()),
         };
       });
       assert.deepEqual(selectedNames, {
-        image: 'reference.png', video: 'reference.mp4', audio: 'reference.mp3'
+        image: 'reference.png', video: 'reference.mp4', audio: ['reference.mp3', 'reference.wav']
       });
 
       await page.locator('#video_referenceImages').setInputFiles({
@@ -152,6 +153,9 @@ try {
       });
       await page.locator('#video_referenceVideos').setInputFiles({
         name: 'unsupported.mov', mimeType: 'video/quicktime', buffer: Buffer.from('mov-test')
+      });
+      await page.locator('#video_referenceAudios').setInputFiles({
+        name: 'unsupported.ogg', mimeType: 'audio/ogg', buffer: Buffer.from('ogg-test')
       });
       const retainedNames = await page.evaluate(() => {
         const name = (id) => document.querySelector('#' + id)
@@ -162,6 +166,29 @@ try {
         };
       });
       assert.deepEqual(retainedNames, { image: 'reference.png', video: 'reference.mp4' });
+      const manyImages = Array.from({ length: 35 }, (_, index) => ({
+        name: \`image-\${index + 1}.png\`, mimeType: 'image/png', buffer: Buffer.from('png-test')
+      }));
+      const manyVideos = Array.from({ length: 12 }, (_, index) => ({
+        name: \`video-\${index + 1}.mp4\`, mimeType: 'video/mp4', buffer: Buffer.from('mp4-test')
+      }));
+      const manyAudios = Array.from({ length: 12 }, (_, index) => ({
+        name: \`audio-\${index + 1}.mp3\`, mimeType: 'audio/mpeg', buffer: Buffer.from('mp3-test')
+      }));
+      await page.locator('#video_referenceImages').setInputFiles(manyImages);
+      await page.locator('#video_referenceVideos').setInputFiles(manyVideos);
+      await page.locator('#video_referenceAudios').setInputFiles(manyAudios);
+      const fileCounts = await page.evaluate(() => {
+        const count = (id) => document.querySelector('#' + id)
+          ?.closest('.input-group')?.querySelectorAll('.upload-file-pill.has-file').length || 0;
+        return {
+          images: count('video_referenceImages'),
+          videos: count('video_referenceVideos'),
+          audios: count('video_referenceAudios'),
+        };
+      });
+      assert.deepEqual(fileCounts, { images: 30, videos: 10, audios: 10 });
+
       const runDisabledAfterUpload = await page.locator('#videoRunPrimaryBtn').evaluate((button) => button.disabled);
       assert.equal(runDisabledAfterUpload, true);
 
