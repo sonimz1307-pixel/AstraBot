@@ -561,10 +561,8 @@ WORKSPACE_VEO_RELAX_QUEUE_NAME = (os.getenv("WORKSPACE_VEO_RELAX_QUEUE_NAME", "w
 SEEDANCE25_QUEUE_NAME = (os.getenv("SEEDANCE25_QUEUE_NAME", "seedance25") or "seedance25").strip() or "seedance25"
 
 SEEDANCE25_WORKSPACE_TARIFF_APPROVED = True
-SEEDANCE25_WORKSPACE_GENERATION_ENABLED = (
-    str(os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0") or "0").strip().lower()
-    in {"1", "true", "yes", "on"}
-)
+# Keep Workspace generation hard-disabled until a separate release approval.
+SEEDANCE25_WORKSPACE_GENERATION_ENABLED = False
 WAN3_QUEUE_NAME = (os.getenv("WAN3_QUEUE_NAME", "wan3") or "wan3").strip() or "wan3"
 TG_TTS_QUEUE_NAME = (os.getenv("TG_TTS_QUEUE_NAME", "workspace_tg_tts") or "workspace_tg_tts").strip() or "workspace_tg_tts"
 
@@ -6535,6 +6533,11 @@ async def workspace_video_run(
     form = await request.form()
 
     provider = str(form.get("provider") or "").strip().lower()
+    if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:
+        raise HTTPException(
+            status_code=503,
+            detail="Seedance 2.5 Workspace generation is disabled pending explicit release approval. Tokens were not charged.",
+        )
     model = str(form.get("model") or "").strip()
     mode = str(form.get("mode") or "").strip().lower()
     prompt = str(form.get("prompt") or "").strip()
@@ -7042,11 +7045,6 @@ async def workspace_video_run(
         raise HTTPException(
             status_code=503,
             detail="Тариф Seedance 2.5 для Workspace ещё не согласован. Токены не списаны.",
-        )
-    if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:
-        raise HTTPException(
-            status_code=503,
-            detail="Seedance 2.5 Workspace generation is disabled pending explicit release approval. Tokens were not charged.",
         )
     if provider == "seedance25" and not client_request_id:
         raise HTTPException(
