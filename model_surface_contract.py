@@ -46,6 +46,28 @@ MODEL_SURFACE_CONTRACTS = {
             "worker_refund_marker": "refund_nb3_once",
         },
     },
+    "seedance25": {
+        "website": {
+            "frontend_path": "web_workspace_frontend/app.js",
+            "frontend_marker": "seedance25: {",
+            "api_path": "app/routers/web_workspace_api.py",
+            "api_marker": 'elif provider == "seedance25":',
+        },
+        "telegram": {
+            "menu_marker": "seedance25-480p",
+            "mode_marker": 'provider_kind = "seedance25"',
+            "worker_path": "worker_workspace_media.py",
+            "worker_marker": "SEEDANCE25_QUEUE_NAME =",
+            "queue_path": "queue_redis.py",
+            "queue_marker": "enqueue_reliable_job",
+        },
+        "billing": {
+            "bot_charge_marker": "def charge_seedance25_once(",
+            "charge_path": "seedance25_billing.py",
+            "worker_refund_marker": "def refund_seedance25_once(",
+            "refund_path": "seedance25_billing.py",
+        },
+    },
     "happywan": {
         "website": {
             "frontend_path": "web_workspace_frontend/app.js",
