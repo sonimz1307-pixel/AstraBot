@@ -56,6 +56,7 @@ try {
     await cdp.send('CSS.startRuleUsageTracking');
 
     let scenarioError = null;
+    let initialRuleUsage = [];
     try {
       const target = new URL(scenario.path, baseUrl).toString();
       await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 45000 });
@@ -74,6 +75,11 @@ try {
           () => document.body.classList.contains('workspace-view'),
           { timeout: 12000 }
         );
+        // Capture only first-viewport CSS before any scrolling or below-the-fold interaction.
+        await page.waitForTimeout(1200);
+        const initialStopped = await cdp.send('CSS.stopRuleUsageTracking');
+        initialRuleUsage = initialStopped.ruleUsage || [];
+        await cdp.send('CSS.startRuleUsageTracking');
       }
 
       // Exercise page content below the fold without submitting forms or invoking API actions.
@@ -97,6 +103,14 @@ try {
     } catch (error) {
       scenarioError ||= 'CSS coverage failed: ' + String(error?.message || error).slice(0, 300);
     }
+
+    const initialCssUsage = initialRuleUsage.filter((usage) => {
+      const header = headers.get(usage.styleSheetId);
+      return Boolean(header && (header.sourceURL || '').includes('/styles.css'));
+    });
+    const initialUsedStartOffsets = new Set(
+      initialCssUsage.filter((usage) => usage.used).map((usage) => usage.startOffset)
+    );
 
     const scenarioSheetStats = new Map();
     const sheetTextById = new Map();
@@ -165,6 +179,9 @@ try {
       isMobile: scenario.isMobile,
       workspaceRequested: Boolean(scenario.openWorkspace || scenario.isMobile),
       ruleRecords: ruleUsage.length,
+      initialCssRuleRecords: initialCssUsage.length,
+      initialCssUsedRuleRecords: initialCssUsage.filter((usage) => usage.used).length,
+      initialUsedStartOffsets: [...initialUsedStartOffsets],
       stylesheets: [...scenarioSheetStats.values()].map((item) => ({
         ...item,
         unusedRulePercent: item.ruleCount ? Number((item.unusedRules / item.ruleCount * 100).toFixed(1)) : null,
@@ -215,6 +232,7 @@ const mainSheetEntry = [...sheets.entries()].find(([key]) => key.includes('/styl
 const mainCss = mainSheetEntry?.[1]?.text || '';
 let cssRuleAnalysis = null;
 let mobileCriticalCss = '';
+let initialViewportAnalysis = null;
 
 if (mainCss) {
   const parsedRoot = postcss.parse(mainCss);
@@ -261,8 +279,6 @@ if (mainCss) {
     const unusedRuleChars = unusedRules.reduce(
       (sum, rule) => sum + Math.max(0, rule.endOffset - rule.startOffset), 0
     );
-    if (scenario.name === 'mobile-workspace') mobileCriticalCss = usedOnlyCss;
-
     return {
       scenario: scenario.name,
       stylesheetLoaded: true,
@@ -283,8 +299,38 @@ if (mainCss) {
     };
   });
 
+  const mobileInitial = scenarioResults.find((scenario) => scenario.name === 'mobile-workspace');
+  const mobileInitialOffsets = new Set(mobileInitial?.initialUsedStartOffsets || []);
+  assert.ok(mobileInitialOffsets.size > 0, 'No mobile first-viewport CSS rules were captured.');
+
+  const initialRoot = parsedRoot.clone();
+  initialRoot.walkRules((rule) => {
+    if (isInsideKeyframes(rule)) return;
+    const startOffset = rule.source?.start?.offset;
+    if (!mobileInitialOffsets.has(startOffset)) rule.remove();
+  });
+  initialRoot.walkAtRules((atRule) => {
+    if (!/^(media|supports|container|layer)$/i.test(atRule.name)) return;
+    const hasMeaningfulContent = (atRule.nodes || []).some((node) =>
+      node.type === 'rule' || node.type === 'atrule' || node.type === 'decl'
+    );
+    if (!hasMeaningfulContent) atRule.remove();
+  });
+
+  mobileCriticalCss = initialRoot.toString();
+  const initialUsedStyleRules = allRules.filter((rule) => mobileInitialOffsets.has(rule.startOffset)).length;
+  initialViewportAnalysis = {
+    scenario: 'mobile-workspace',
+    cdpUsedRuleRecords: mobileInitial?.initialCssUsedRuleRecords || 0,
+    matchedUniqueStyleRules: initialUsedStyleRules,
+    totalStyleRules: allRules.length,
+    criticalCssChars: mobileCriticalCss.length,
+    criticalCssGzipBytes: gzipSync(Buffer.from(mobileCriticalCss)).length,
+  };
+
   cssRuleAnalysis = {
     parser: 'PostCSS',
+    initialViewportCriticalCss: initialViewportAnalysis,
     totalStyleRules: allRules.length,
     fullStylesheetChars: mainCss.length,
     fullGzipBytes,
@@ -422,6 +468,10 @@ if (mobileCriticalCss) {
   };
 }
 
+if (mobileCriticalCss) {
+  assert.equal(criticalCssVerification?.matches, true, 'Mobile first-viewport critical CSS changed visible element styles.');
+}
+
 const report = {
   generatedAt: new Date().toISOString(),
   baseUrl,
@@ -438,7 +488,7 @@ const report = {
   cssRuleAnalysis,
   criticalCssVerification,
   mainStylesheetSource: mainStylesheet ? sheets.get([...sheets.keys()].find((key) => key.includes('/styles.css')))?.text || null : null,
-  note: 'CDP provides matched CSS rule ranges; PostCSS compares them with the complete stylesheet rule tree. Unmatched rules are candidates for further review, not automatic deletion targets.',
+  note: 'Mobile critical CSS is generated only from first-viewport rule usage before scrolling. Full-page coverage is measured separately; unused rules are not safe to delete without dynamic-state verification.',
 };
 
 await mkdir('artifacts', { recursive: true });
