@@ -4680,9 +4680,9 @@ function renderAuthModal() {
   const resetPending = state.authUi.resetPendingEmail || '';
   root.innerHTML = `
     <div class="auth-modal-backdrop" id="authModalBackdrop">
-      <div class="auth-modal-card" role="dialog" aria-modal="true" aria-label="Вход в AstraBot Workspace">
+      <div class="auth-modal-card" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
         <button class="auth-modal-close" type="button" data-action="close-auth-modal" aria-label="Закрыть">×</button>
-        <div class="auth-modal-title">${tab === 'register' ? 'Создать аккаунт' : tab === 'reset' ? 'Сбросить пароль' : 'С возвращением'}</div>
+        <div class="auth-modal-title" id="authModalTitle">${tab === 'register' ? 'Создать аккаунт' : tab === 'reset' ? 'Сбросить пароль' : 'С возвращением'}</div>
         <div class="auth-modal-subtitle">${tab === 'register' ? 'Зарегистрируйся, чтобы создавать контент' : tab === 'reset' ? 'Получите код на почту и задайте новый пароль' : 'Войдите, чтобы создавать'}</div>
 
         ${tab !== 'reset' ? `
@@ -6975,10 +6975,10 @@ function renderPromptItemModal() {
     : (openItemPreview ? `<div style="margin-bottom:14px; border-radius:22px; overflow:hidden; border:1px solid rgba(255,255,255,0.08); background:rgba(6,10,20,0.92); padding:10px;"><img src="${escapeHtml(openItemPreview)}" alt="${escapeHtml(openItem.title || 'Карточка')}" style="width:100%; max-height:360px; object-fit:contain; object-position:center top; display:block; border-radius:16px;"></div>` : '');
   root.innerHTML = `
     <div class="auth-modal-backdrop" id="promptLibraryModalBackdrop" style="z-index:1200; padding:56px 20px 20px;">
-      <div class="prompt-library-modal-card" role="dialog" aria-modal="true" aria-label="Карточка промпта" style="position:relative; width:min(100%, 620px); max-height:calc(100dvh - 76px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; border-radius:28px; padding:18px; border:1px solid rgba(255,255,255,0.1); background:linear-gradient(180deg, rgba(7,11,28,0.985), rgba(8,12,24,0.985)); box-shadow:0 32px 80px rgba(0,0,0,0.45);">
+      <div class="prompt-library-modal-card" role="dialog" aria-modal="true" aria-labelledby="promptLibraryModalTitle" style="position:relative; width:min(100%, 620px); max-height:calc(100dvh - 76px); overflow-y:auto; overscroll-behavior:contain; -webkit-overflow-scrolling:touch; border-radius:28px; padding:18px; border:1px solid rgba(255,255,255,0.1); background:linear-gradient(180deg, rgba(7,11,28,0.985), rgba(8,12,24,0.985)); box-shadow:0 32px 80px rgba(0,0,0,0.45);">
         <div class="field-head" style="margin-bottom:14px; align-items:flex-start; gap:12px;">
           <div style="min-width:0;">
-            <div style="font-size:22px; font-weight:800; line-height:1.2;">${escapeHtml(openItem.title || 'Карточка')}</div>
+            <div id="promptLibraryModalTitle" style="font-size:22px; font-weight:800; line-height:1.2;">${escapeHtml(openItem.title || 'Карточка')}</div>
             <div style="margin-top:6px; color:rgba(255,255,255,0.62); font-size:13px;">${escapeHtml(openItem.model_hint || 'Без model hint')}</div>
           </div>
           <button class="btn ghost small" data-action="close-prompt-item">Закрыть</button>
@@ -12874,3 +12874,183 @@ function initShowcaseMedia() {
   videos.forEach((video) => observer.observe(video));
   runtime.showcaseMediaObserver = observer;
 }
+
+/* NABEX DESKTOP ACCESSIBILITY FALLBACK — main-compatible */
+(function installNabexDesktopAccessibility() {
+  let generatedHeadingId = 0;
+
+  const localized = (ru, en) => document.documentElement.lang === 'en' ? en : ru;
+
+  function meaningfulText(element) {
+    if (!element) return '';
+    const clone = element.cloneNode(true);
+    clone.querySelectorAll('[aria-hidden="true"], svg, script, style').forEach((node) => node.remove());
+    return (clone.innerText || clone.textContent || '')
+      .replace(/[\s\u200B-\u200D\uFEFF]/g, '')
+      .replace(/[↑↓←→✕×☰⋮⋯＋+−\-]/g, '')
+      .trim();
+  }
+
+  function labelledByHasText(element) {
+    const ids = (element.getAttribute('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean);
+    return ids.some((id) => {
+      const target = document.getElementById(id);
+      return !!target && meaningfulText(target).length > 0;
+    });
+  }
+
+  function labelButton(button) {
+    if (labelledByHasText(button)) return;
+    if (button.hasAttribute('aria-labelledby')) button.removeAttribute('aria-labelledby');
+
+    const currentLabel = (button.getAttribute('aria-label') || '').trim();
+    if (!currentLabel && button.hasAttribute('aria-label')) button.removeAttribute('aria-label');
+    if (currentLabel || (button.getAttribute('title') || '').trim() || meaningfulText(button)) return;
+
+    const action = button.getAttribute('data-action') || '';
+    const studio = button.getAttribute('data-studio') || '';
+    const actionLabels = {
+      'editor-merge-up': 'Переместить фрагмент выше',
+      'editor-merge-down': 'Переместить фрагмент ниже',
+      'editor-merge-remove': 'Удалить фрагмент из склейки',
+      'editor-remove-audio-clip': 'Удалить аудиофрагмент',
+      'editor-reset-trim': 'Сбросить диапазон обрезки',
+      'select-mj-image': 'Выбрать изображение Midjourney',
+      'switchxMaskClearBtn': 'Очистить маску',
+      'switchxMaskFillBtn': 'Заполнить маску',
+      'open-auth-modal': 'Открыть окно входа',
+      'close-auth-modal': 'Закрыть окно входа',
+    };
+
+    let label = actionLabels[action] || '';
+    if (action === 'open-workspace' || action === 'switch-studio') {
+      const studioLabels = {
+        image: 'Image Studio',
+        video: 'Video Studio',
+        music: 'Music Studio',
+        voice: 'Voice Studio',
+        profile: 'профиль',
+        history: 'историю',
+        billing: 'баланс и оплату',
+        partner: 'партнёрскую программу',
+        chat: 'чат',
+      };
+      if (studioLabels[studio]) label = localized('Открыть ' + studioLabels[studio], 'Open ' + studioLabels[studio]);
+    }
+
+    if (!label) {
+      const glyph = (button.textContent || '').trim();
+      const glyphLabels = {
+        '↑': localized('Переместить выше', 'Move up'),
+        '↓': localized('Переместить ниже', 'Move down'),
+        '×': localized('Закрыть', 'Close'),
+        '✕': localized('Закрыть', 'Close'),
+        '☰': localized('Открыть меню', 'Open menu'),
+        '⋮': localized('Дополнительные действия', 'More actions'),
+        '⋯': localized('Дополнительные действия', 'More actions'),
+      };
+      label = glyphLabels[glyph] || '';
+    }
+
+    if (label) button.setAttribute('aria-label', label);
+  }
+
+  function labelFrame(frame) {
+    const currentTitle = (frame.getAttribute('title') || '').trim();
+    const src = frame.getAttribute('src') || '';
+    const genericRu = 'Встроенный компонент NABEX';
+    const genericEn = 'Embedded NABEX component';
+    let label = '';
+
+    if (/telegram/i.test(src)) {
+      label = localized('Виджет авторизации Telegram', 'Telegram sign-in widget');
+    } else if (/youtube|youtu\.be/i.test(src)) {
+      label = localized('Видеоплеер YouTube', 'YouTube video player');
+    } else if (/recaptcha|captcha/i.test(src)) {
+      label = localized('Проверка безопасности', 'Security verification');
+    }
+
+    if (label) {
+      if (!currentTitle || currentTitle === genericRu || currentTitle === genericEn) {
+        frame.setAttribute('title', label);
+      }
+      return;
+    }
+
+    if (!currentTitle) frame.setAttribute('title', localized(genericRu, genericEn));
+  }
+
+  function labelDialog(dialog) {
+    if (labelledByHasText(dialog)) return;
+    if (dialog.hasAttribute('aria-labelledby')) dialog.removeAttribute('aria-labelledby');
+
+    const currentLabel = (dialog.getAttribute('aria-label') || '').trim();
+    if (currentLabel) return;
+    if (dialog.hasAttribute('aria-label')) dialog.removeAttribute('aria-label');
+
+    const heading = dialog.querySelector('h1,h2,h3,[data-dialog-title],.modal-title');
+    if (heading && meaningfulText(heading)) {
+      if (!heading.id) heading.id = 'nabex-dialog-title-' + (++generatedHeadingId);
+      dialog.setAttribute('aria-labelledby', heading.id);
+      return;
+    }
+
+    const explicitLabel = (dialog.getAttribute('data-dialog-label') || dialog.getAttribute('title') || '').trim();
+    dialog.setAttribute('aria-label', explicitLabel || localized('Диалог NABEX', 'NABEX dialog'));
+  }
+
+  function isDesktop() {
+    return window.matchMedia
+      ? window.matchMedia('(min-width: 901px)').matches
+      : window.innerWidth > 900;
+  }
+
+  function scan(root) {
+    if (!isDesktop() || !root || ![1, 9, 11].includes(root.nodeType)) return;
+
+    if (root.nodeType === 1) {
+      if (root.matches('button')) labelButton(root);
+      if (root.matches('iframe,frame')) labelFrame(root);
+      if (root.matches('[role="dialog"],[role="alertdialog"]')) labelDialog(root);
+    }
+
+    root.querySelectorAll?.('button').forEach(labelButton);
+    root.querySelectorAll?.('iframe,frame').forEach(labelFrame);
+    root.querySelectorAll?.('[role="dialog"],[role="alertdialog"]').forEach(labelDialog);
+  }
+
+  function start() {
+    const scanDesktop = () => {
+      if (isDesktop()) scan(document);
+    };
+    scanDesktop();
+
+    const observer = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === 'childList') {
+          record.addedNodes.forEach((node) => {
+            if (node.nodeType === 1 || node.nodeType === 11) scan(node);
+          });
+        } else if (record.type === 'attributes' && record.target.nodeType === 1) {
+          scan(record.target);
+        }
+      }
+    });
+
+    observer.observe(document.documentElement, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['role', 'src', 'title', 'aria-label', 'aria-labelledby'],
+    });
+
+    window.addEventListener('load', scanDesktop, { once: true });
+    window.addEventListener('resize', scanDesktop, { passive: true });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  } else {
+    start();
+  }
+})();
