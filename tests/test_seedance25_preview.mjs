@@ -86,7 +86,10 @@ try {
           ?.textContent?.includes('2 / 20 480 UTF-16')
       );
 
-      await page.locator('#video_mode').selectOption('omni_reference');
+      await page.locator('#video_mode').evaluate((select) => {
+        select.value = 'omni_reference';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
       await page.waitForFunction(() =>
         state.video.mode === 'omni_reference'
           && !!document.querySelector('#video_referenceImages')
