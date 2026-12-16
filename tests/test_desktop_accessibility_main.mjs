@@ -7,7 +7,7 @@ const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
 const htmlSource = await readFile(new URL('../web_workspace_frontend/index.html', import.meta.url), 'utf8');
 const appSource = await readFile(new URL('../web_workspace_frontend/app.js', import.meta.url), 'utf8');
 
-const metaDescription = htmlSource.match(/<meta\\s+name="description"\\s+content="([^"]+)"\\s*\\/?>/i)?.[1] || '';
+const metaDescription = htmlSource.match(/<meta\s+name="description"\s+content="([^"]+)"\s*\/?>/i)?.[1] || '';
 assert.ok(metaDescription.length >= 50 && metaDescription.length <= 160, 'Homepage must include a concise meta description (50–160 characters)');
 assert.match(metaDescription, /NABEX|изображений|видео|музыки/i, 'Meta description must accurately describe the NABEX homepage');
 
