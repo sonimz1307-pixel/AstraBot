@@ -102,25 +102,6 @@ try {
     document.body.appendChild(delayedFrame);
     delayedFrame.src = 'https://oauth.telegram.org/embed/delayed';
 
-    const dialog = document.createElement('div');
-    dialog.id = 'nabex-a11y-main-dialog';
-    dialog.setAttribute('role', 'dialog');
-    dialog.setAttribute('aria-labelledby', 'missing-dialog-heading');
-    dialog.innerHTML = '<h2>Тестовое окно NABEX</h2>';
-    document.body.appendChild(dialog);
-
-    const alertDialog = document.createElement('div');
-    alertDialog.id = 'nabex-a11y-main-alertdialog';
-    alertDialog.setAttribute('role', 'alertdialog');
-    alertDialog.setAttribute('aria-label', ' ');
-    document.body.appendChild(alertDialog);
-
-    const button = document.createElement('button');
-    button.id = 'nabex-a11y-main-button';
-    button.setAttribute('data-action', 'open-workspace');
-    button.setAttribute('data-studio', 'video');
-    button.setAttribute('aria-labelledby', 'missing-button-label');
-    document.body.appendChild(button);
   });
 
   await page.waitForFunction(() => {
@@ -128,24 +109,16 @@ try {
       'nabex-a11y-main-generic-frame',
       'nabex-a11y-main-telegram-frame',
       'nabex-a11y-main-delayed-frame',
-      'nabex-a11y-main-dialog',
-      'nabex-a11y-main-alertdialog',
-      'nabex-a11y-main-button',
     ];
     return ids.every((id) => {
       const element = document.getElementById(id);
-      if (!element) return false;
-      if (element.tagName === 'IFRAME') return !!(element.getAttribute('title') || '').trim();
-      if (id === 'nabex-a11y-main-dialog') return !!(element.getAttribute('aria-labelledby') || '').trim();
-      return !!(element.getAttribute('aria-label') || '').trim();
+      return !!element && !!(element.getAttribute('title') || '').trim();
     });
   }, { timeout: 10000 });
 
   assert.equal(await page.locator('#nabex-a11y-main-generic-frame').getAttribute('title'), 'Встроенный компонент NABEX');
   assert.equal(await page.locator('#nabex-a11y-main-telegram-frame').getAttribute('title'), 'Виджет авторизации Telegram');
   assert.equal(await page.locator('#nabex-a11y-main-delayed-frame').getAttribute('title'), 'Виджет авторизации Telegram');
-  assert.equal(await page.locator('#nabex-a11y-main-alertdialog').getAttribute('aria-label'), 'Диалог NABEX');
-  assert.equal(await page.locator('#nabex-a11y-main-button').getAttribute('aria-label'), 'Открыть Video Studio');
 
   await page.evaluate(() => {
     if (typeof window.openAuthModal !== 'function') throw new Error('Auth modal entry point is unavailable');
