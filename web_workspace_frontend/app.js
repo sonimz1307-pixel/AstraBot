@@ -12846,6 +12846,27 @@ function initShowcaseMedia() {
   const videos = Array.from(document.querySelectorAll('[data-autoplay-observe]'));
   if (!videos.length) return;
 
+  // NABEX_SHOWCASE_FALLBACK_V1: keep the category artwork visible until a real video frame is ready.
+  const bindVideoFallback = (video) => {
+    if (video.dataset.showcaseFallbackBound === 'true') return;
+    video.dataset.showcaseFallbackBound = 'true';
+
+    const markReady = () => {
+      video.classList.add('showcase-video--ready');
+      video.classList.remove('showcase-video--failed');
+    };
+    const markFailed = () => {
+      video.classList.remove('showcase-video--ready');
+      video.classList.add('showcase-video--failed');
+    };
+
+    video.addEventListener('loadeddata', markReady);
+    video.addEventListener('canplay', markReady);
+    video.addEventListener('error', markFailed);
+    if (video.readyState >= 2) markReady();
+  };
+  videos.forEach(bindVideoFallback);
+
   if (runtime.showcaseMediaObserver) {
     runtime.showcaseMediaObserver.disconnect();
     runtime.showcaseMediaObserver = null;
