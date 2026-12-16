@@ -194,6 +194,38 @@ async def tg_send_message(chat_id: int, text: str, reply_markup: Optional[dict] 
     return None
 
 
+async def tg_edit_message_text(
+    chat_id: int,
+    message_id: Optional[int],
+    text: str,
+    reply_markup: Optional[dict] = None,
+) -> bool:
+    """Edit the existing 'thinking' message; repeating the same edit is safe."""
+    if not TG_API or not message_id:
+        return False
+    payload: Dict[str, Any] = {
+        "chat_id": int(chat_id),
+        "message_id": int(message_id),
+        "text": str(text or "")[:4096],
+    }
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(f"{TG_API}/editMessageText", json=payload)
+        data = response.json() if response.content else {}
+        if isinstance(data, dict) and data.get("ok"):
+            return True
+        description = str((data or {}).get("description") or "").lower() if isinstance(data, dict) else ""
+        if "message is not modified" in description:
+            return True
+        print(f"[chat_worker] Telegram editMessageText failed chat_id={chat_id}: {description[:240]}", flush=True)
+        return False
+    except Exception as exc:
+        print(f"[chat_worker] Telegram editMessageText request failed chat_id={chat_id}: {type(exc).__name__}", flush=True)
+        return False
+
+
 async def tg_delete_message(chat_id: int, message_id: Optional[int]) -> None:
     if not TG_API or not message_id:
         return
