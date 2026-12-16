@@ -166,7 +166,8 @@ class Seedance25PromptLimitTests(unittest.IsolatedAsyncioTestCase):
             "max_tokens": "24",
         })
 
-        with patch.object(web_workspace_api, "ensure_user_row") as ensure_user, \
+        with patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", True), \
+             patch.object(web_workspace_api, "ensure_user_row") as ensure_user, \
              patch.object(web_workspace_api, "get_balance") as get_balance, \
              patch.object(web_workspace_api, "_workspace_video_charge_spec") as quote, \
              patch.object(web_workspace_api, "add_tokens") as debit:
@@ -479,10 +480,11 @@ class Seedance25EarlyUploadValidationTests(unittest.IsolatedAsyncioTestCase):
                 fields = base_fields + [(field, upload) for upload in uploads]
                 request = FakeRequest(fields)
 
-                with self.assertRaises(HTTPException) as raised:
-                    await web_workspace_api.workspace_video_run(
-                        request, {"telegram_user_id": 123}
-                    )
+                with patch.object(web_workspace_api, "SEEDANCE25_WORKSPACE_GENERATION_ENABLED", True):
+                    with self.assertRaises(HTTPException) as raised:
+                        await web_workspace_api.workspace_video_run(
+                            request, {"telegram_user_id": 123}
+                        )
 
                 self.assertEqual(raised.exception.status_code, 400)
                 self.assertIn(expected_detail, str(raised.exception.detail))
