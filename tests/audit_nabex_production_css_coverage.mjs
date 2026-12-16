@@ -96,26 +96,48 @@ try {
       scenarioError ||= 'CSS coverage failed: ' + String(error?.message || error).slice(0, 300);
     }
 
+    const scenarioSheetStats = new Map();
+    const sheetTextById = new Map();
     for (const usage of ruleUsage) {
       const header = headers.get(usage.styleSheetId);
       if (!header) continue;
       const sourceURL = header.sourceURL || '(inline stylesheet)';
-      let sheetText = '';
-      try {
-        const result = await cdp.send('CSS.getStyleSheetText', { styleSheetId: usage.styleSheetId });
-        sheetText = result.text || '';
-      } catch {
-        // Keep rule usage even if Chrome cannot return the original source text.
+      let sheetText = sheetTextById.get(usage.styleSheetId) || '';
+      if (!sheetText) {
+        try {
+          const result = await cdp.send('CSS.getStyleSheetText', { styleSheetId: usage.styleSheetId });
+          sheetText = result.text || '';
+          sheetTextById.set(usage.styleSheetId, sheetText);
+        } catch {
+          // Keep rule usage even if Chrome cannot return the original source text.
+        }
       }
 
       const sheetKey = sourceURL + '|' + (header.isInline ? 'inline' : 'external');
+      const perScenario = scenarioSheetStats.get(sheetKey) || {
+        sourceURL, ruleCount: 0, usedRules: 0, unusedRules: 0, observedRuleChars: 0, unusedRuleChars: 0,
+      };
+      const ruleChars = Math.max(0, usage.endOffset - usage.startOffset);
+      perScenario.ruleCount += 1;
+      perScenario.observedRuleChars += ruleChars;
+      if (usage.used) perScenario.usedRules += 1;
+      else {
+        perScenario.unusedRules += 1;
+        perScenario.unusedRuleChars += ruleChars;
+      }
+      scenarioSheetStats.set(sheetKey, perScenario);
       if (!sheets.has(sheetKey)) {
         sheets.set(sheetKey, {
           sourceURL,
           inline: Boolean(header.isInline),
           textLength: sheetText.length,
+          text: sheetText,
           scenarios: new Set(),
         });
+      }
+      if (!sheets.get(sheetKey).text && sheetText) {
+        sheets.get(sheetKey).text = sheetText;
+        sheets.get(sheetKey).textLength = sheetText.length;
       }
       sheets.get(sheetKey).scenarios.add(scenario.name);
 
@@ -138,6 +160,10 @@ try {
       isMobile: scenario.isMobile,
       workspaceRequested: Boolean(scenario.openWorkspace || scenario.isMobile),
       ruleRecords: ruleUsage.length,
+      stylesheets: [...scenarioSheetStats.values()].map((item) => ({
+        ...item,
+        unusedRulePercent: item.ruleCount ? Number((item.unusedRules / item.ruleCount * 100).toFixed(1)) : null,
+      })),
       blockedRequests,
       pageErrors,
       error: scenarioError,
@@ -188,6 +214,7 @@ const report = {
   scenarios: scenarioResults,
   stylesheets: sheetReports,
   mainStylesheet,
+  mainStylesheetSource: mainStylesheet ? sheets.get([...sheets.keys()].find((key) => /\\/styles\\.css(?:[?#]|$)/i.test(key)))?.text || null : null,
   note: 'Unused rules are only unused across the scenarios listed here. Do not delete CSS from this report alone; dynamic studios, dialogs, authenticated states and other routes require additional coverage.',
 };
 
