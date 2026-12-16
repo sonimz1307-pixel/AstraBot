@@ -4,7 +4,7 @@ import { chromium } from 'playwright';
 
 const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
 const htmlSource = await readFile(new URL('../web_workspace_frontend/index.html', import.meta.url), 'utf8');
-const staticFeaturedButtons = Array.from(htmlSource.matchAll(/<button\\b(?=[^>]*class="[^"]*\\bfeatured-card\\b)[^>]*>/g), (match) => match[0]);
+const staticFeaturedButtons = Array.from(htmlSource.matchAll(/<button\b(?=[^>]*class="[^"]*\bfeatured-card\b)[^>]*>/g), (match) => match[0]);
 assert.equal(staticFeaturedButtons.length, 3, 'Expected exactly three static featured model cards');
 assert.deepEqual(staticFeaturedButtons.map((tag) => tag.match(/aria-label="([^"]+)"/)?.[1]), [
   'Открыть Video Studio — Seedance 2.0',
