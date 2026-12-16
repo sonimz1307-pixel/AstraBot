@@ -742,8 +742,34 @@ async def _deliver_tg_chat_answer(
         user_id=int(job.get("user_id") or 0),
         job_id=str(job.get("job_id") or ""),
     )
+
+    # Preserve the existing TXT attachment UX, but fence it before sendDocument because Telegram has no idempotency key.
+    sent_file = bool(state.get("document_delivered"))
+    if not state.get("document_delivery_started"):
+        state["document_delivery_started"] = True
+        await _write_tg_chat_job_state(lease, str(job.get("job_id") or ""), state)
+        filename = f"astrabot_answer_{datetime.now(timezone.utc):%Y%m%d_%H%M%S}.txt"
+        sent_file = await tg_send_document_bytes(
+            int(job.get("chat_id") or 0),
+            clean.encode("utf-8"),
+            filename=filename,
+            caption="Полный ответ AstraBot в TXT",
+        )
+        state["document_delivered"] = bool(sent_file)
+        state["document_delivery_unknown"] = not bool(sent_file)
+        await _write_tg_chat_job_state(lease, str(job.get("job_id") or ""), state)
+
+    notice = "📄 Ответ получился длинным.\n"
+    if sent_file:
+        notice += "Полный текст прикрепил TXT-файлом.\n"
+    elif download_url:
+        notice += "Полный текст доступен по кнопке ниже.\n"
+    else:
+        notice += "Отправку полного TXT-файла не удалось подтвердить; повторно не отправляю, чтобы не создавать дубликаты. Попроси меня продолжить.\n"
+    notice += f"\nКраткое начало:\n\n{preview}"
+
+    effective_markup = reply_markup
     if download_url:
-        notice = "📄 Ответ получился длинным. Полный текст доступен по кнопке ниже.\n\nКраткое начало:\n\n" + preview
         download_button = {"text": "🔗 Скачать TXT", "url": download_url}
         if isinstance(reply_markup, dict) and isinstance(reply_markup.get("inline_keyboard"), list):
             effective_markup = {
@@ -752,13 +778,6 @@ async def _deliver_tg_chat_answer(
             }
         else:
             effective_markup = {"inline_keyboard": [[download_button]]}
-    else:
-        notice = (
-            "Ответ получился длинным, но файл временно не удалось сохранить. "
-            "Вот начало ответа — попроси меня продолжить, если нужен остаток:\n\n"
-            + preview
-        )
-        effective_markup = reply_markup
     return await _deliver_tg_chat_text(lease, job, state, notice[:3900], effective_markup)
 
 
