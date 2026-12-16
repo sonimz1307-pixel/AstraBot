@@ -12,7 +12,7 @@ assert.ok(
   'The curated voice list must use its intentionally public read-only endpoint'
 );
 assert.ok(
-  appSource.includes("async function loadPromptCategories() {\\n  if (!state.authToken || !state.me) return;"),
+  /async function loadPromptCategories\(\) \{\s*if \(!state\.authToken \|\| !state\.me\) return;/.test(appSource),
   'Protected prompt catalog requests must be skipped until a workspace session is verified'
 );
 
