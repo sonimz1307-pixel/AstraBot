@@ -24,10 +24,33 @@ SEEDANCE25_TIMEOUT_SECONDS = float(os.getenv("SEEDANCE25_TIMEOUT_SECONDS", "7200
 SEEDANCE25_POLL_SECONDS = float(os.getenv("SEEDANCE25_POLL_SECONDS", "6") or "6")
 
 SEEDANCE25_MODEL_ID = "bytedance/seedance-2-5"
+SEEDANCE25_PROVIDER_PROMPT_MAX_CHARS = 20_480
 SEEDANCE25_ALLOWED_MODELS = {"seedance25-480p", "seedance25-720p"}
 SEEDANCE25_ALLOWED_DURATIONS = (-1, *range(4, 31))
 SEEDANCE25_ALLOWED_ASPECT_RATIOS = ("1:1", "4:3", "3:4", "16:9", "9:16", "21:9", "adaptive")
-SEEDANCE25_PROMPT_MAX_CHARS = max(1, int(os.getenv("SEEDANCE25_PROMPT_MAX_CHARS", "30000") or "30000"))
+
+
+def seedance25_prompt_max_chars() -> int:
+    """Return one cap shared by Telegram and the KIE adapter.
+
+    KIE Support confirmed a maximum of 20,480 characters. Environment settings
+    may lower the cap during rollout, but cannot raise it above the provider limit.
+    """
+    configured: List[int] = []
+    for env_name in ("SEEDANCE25_PROMPT_MAX_CHARS", "SEEDANCE25_PROMPT_UI_MAX"):
+        raw = os.getenv(env_name)
+        if raw is None or not str(raw).strip():
+            continue
+        try:
+            value = int(str(raw).strip())
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            configured.append(value)
+    return min(configured + [SEEDANCE25_PROVIDER_PROMPT_MAX_CHARS])
+
+
+SEEDANCE25_PROMPT_MAX_CHARS = seedance25_prompt_max_chars()
 SEEDANCE25_MAX_IMAGE_REFS = max(1, int(os.getenv("SEEDANCE25_MAX_IMAGE_REFS", "30") or "30"))
 SEEDANCE25_MAX_VIDEO_REFS = max(1, int(os.getenv("SEEDANCE25_MAX_VIDEO_REFS", "10") or "10"))
 SEEDANCE25_MAX_AUDIO_REFS = max(1, int(os.getenv("SEEDANCE25_MAX_AUDIO_REFS", "10") or "10"))
@@ -225,8 +248,9 @@ def _clean_prompt(prompt: Any) -> str:
     text = str(prompt or "").strip()
     if not text:
         raise Seedance25KieError("Seedance 2.5 prompt is required")
-    if len(text) > SEEDANCE25_PROMPT_MAX_CHARS:
-        raise Seedance25KieError(f"Seedance 2.5 prompt is too long. Maximum: {SEEDANCE25_PROMPT_MAX_CHARS} characters")
+    prompt_limit = seedance25_prompt_max_chars()
+    if len(text) > prompt_limit:
+        raise Seedance25KieError(f"Seedance 2.5 prompt is too long. Maximum: {prompt_limit} characters")
     return text
 
 

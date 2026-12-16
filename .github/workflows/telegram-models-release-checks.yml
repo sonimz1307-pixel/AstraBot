@@ -40,6 +40,7 @@ jobs:
         run: |
           python -m compileall -q \
             main.py \
+            seedance_25_kie.py \
             tg_webhook.py \
             worker_tg_update.py \
             telegram_update_metrics.py \
@@ -58,6 +59,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_nano_banana_3_*.py' -v
       - name: Test website and Telegram model parity contract
         run: python -m unittest discover -s tests -p 'test_model_surface_parity.py' -v
+      - name: Test Seedance 2.5 provider prompt limit
+        run: python -m unittest discover -s tests -p 'test_seedance25_prompt_validation.py' -v
       - name: Test Seedance 2.0 billing reference and refund
         run: python -m unittest discover -s tests -p 'test_seedance_kie_billing_link.py' -v
       - name: Test privacy-safe Telegram timing diagnostics
