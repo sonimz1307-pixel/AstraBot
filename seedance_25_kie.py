@@ -439,6 +439,21 @@ def _seedance25_prompt_metrics_note(payload: Optional[Dict[str, Any]]) -> str:
     )
 
 
+def _is_seedance25_prompt_length_rejection(detail: Any) -> bool:
+    """Recognize KIE's explicit prompt-length validation message even if its
+    envelope uses a nonstandard HTTP/API status code.
+    """
+    message = str(detail or "").casefold()
+    known_messages = (
+        "the text length cannot exceed the maximum limit",
+        "text length cannot exceed the maximum limit",
+        "prompt length exceeds the maximum limit",
+        "prompt length exceeds maximum",
+        "prompt is too long",
+    )
+    return any(phrase in message for phrase in known_messages)
+
+
 async def _request_json(client: httpx.AsyncClient, method: str, path: str, *, payload: Optional[Dict[str, Any]] = None, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     resp = await client.request(method.upper(), f"{KIE_API_BASE}{path}", headers=_auth_headers(), json=payload, params=params)
     try:
@@ -448,7 +463,11 @@ async def _request_json(client: httpx.AsyncClient, method: str, path: str, *, pa
     if resp.status_code >= 400:
         detail = (data.get("msg") or data.get("message") or data.get("error") or resp.text[:800]) if isinstance(data, dict) else resp.text[:800]
         detail = f"{detail}{_seedance25_prompt_metrics_note(payload)}"
-        error_type = Seedance25RequestRejectedError if 400 <= resp.status_code < 500 else Seedance25KieError
+        error_type = (
+            Seedance25RequestRejectedError
+            if 400 <= resp.status_code < 500 or _is_seedance25_prompt_length_rejection(detail)
+            else Seedance25KieError
+        )
         raise error_type(f"KIE Seedance 2.5 request failed ({resp.status_code}): {detail}")
     if isinstance(data, dict):
         code = str(data.get("code") or "200")
@@ -459,7 +478,11 @@ async def _request_json(client: httpx.AsyncClient, method: str, path: str, *, pa
                 code_number = int(code)
             except (TypeError, ValueError):
                 code_number = 0
-            error_type = Seedance25RequestRejectedError if 400 <= code_number < 500 else Seedance25KieError
+            error_type = (
+                Seedance25RequestRejectedError
+                if 400 <= code_number < 500 or _is_seedance25_prompt_length_rejection(detail)
+                else Seedance25KieError
+            )
             raise error_type(f"KIE Seedance 2.5 API error: {detail}")
     return data if isinstance(data, dict) else {"data": data}
 

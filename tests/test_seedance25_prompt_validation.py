@@ -90,6 +90,21 @@ class Seedance25PromptValidationTests(unittest.IsolatedAsyncioTestCase):
                     payload={"model": kie.SEEDANCE25_MODEL_ID, "input": {"prompt": "test"}},
                 )
 
+    async def test_known_kie_prompt_length_error_is_rejected_even_with_5xx_envelope(self):
+        client = _FakeClient(
+            _FakeResponse(200, {"code": 500, "msg": "The text length cannot exceed the maximum limit"})
+        )
+        with patch.object(kie, "_auth_headers", return_value={}):
+            with self.assertRaises(kie.Seedance25RequestRejectedError) as raised:
+                await kie._request_json(
+                    client,
+                    "POST",
+                    "/api/v1/jobs/createTask",
+                    payload={"model": kie.SEEDANCE25_MODEL_ID, "input": {"prompt": "Aя😀"}},
+                )
+        self.assertIn("The text length cannot exceed the maximum limit", str(raised.exception))
+        self.assertIn("7 UTF-8 bytes", str(raised.exception))
+
     async def test_kie_http_5xx_remains_uncertain_and_is_not_classified_as_rejection(self):
         client = _FakeClient(_FakeResponse(500, {"msg": "internal server error"}))
         with patch.object(kie, "_auth_headers", return_value={}):
