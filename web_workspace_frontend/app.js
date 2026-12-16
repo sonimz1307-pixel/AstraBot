@@ -12875,156 +12875,33 @@ function initShowcaseMedia() {
   runtime.showcaseMediaObserver = observer;
 }
 
-/* NABEX DESKTOP ACCESSIBILITY FALLBACK — main-compatible */
-(function installNabexDesktopAccessibility() {
-  let generatedHeadingId = 0;
-
-  const localized = (ru, en) => document.documentElement.lang === 'en' ? en : ru;
-
-  function meaningfulText(element) {
-    if (!element) return '';
-    const clone = element.cloneNode(true);
-    clone.querySelectorAll('[aria-hidden="true"], svg, script, style').forEach((node) => node.remove());
-    return (clone.innerText || clone.textContent || '')
-      .replace(/[\s\u200B-\u200D\uFEFF]/g, '')
-      .replace(/[↑↓←→✕×☰⋮⋯＋+−\-]/g, '')
-      .trim();
-  }
-
-  function labelledByHasText(element) {
-    const ids = (element.getAttribute('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean);
-    return ids.some((id) => {
-      const target = document.getElementById(id);
-      return !!target && meaningfulText(target).length > 0;
-    });
-  }
-
-  function labelButton(button) {
-    if (labelledByHasText(button)) return;
-    if (button.hasAttribute('aria-labelledby')) button.removeAttribute('aria-labelledby');
-
-    const currentLabel = (button.getAttribute('aria-label') || '').trim();
-    if (!currentLabel && button.hasAttribute('aria-label')) button.removeAttribute('aria-label');
-    if (currentLabel || (button.getAttribute('title') || '').trim() || meaningfulText(button)) return;
-
-    const action = button.getAttribute('data-action') || '';
-    const studio = button.getAttribute('data-studio') || '';
-    const actionLabels = {
-      'editor-merge-up': 'Переместить фрагмент выше',
-      'editor-merge-down': 'Переместить фрагмент ниже',
-      'editor-merge-remove': 'Удалить фрагмент из склейки',
-      'editor-remove-audio-clip': 'Удалить аудиофрагмент',
-      'editor-reset-trim': 'Сбросить диапазон обрезки',
-      'select-mj-image': 'Выбрать изображение Midjourney',
-      'switchxMaskClearBtn': 'Очистить маску',
-      'switchxMaskFillBtn': 'Заполнить маску',
-      'open-auth-modal': 'Открыть окно входа',
-      'close-auth-modal': 'Закрыть окно входа',
-    };
-
-    let label = actionLabels[action] || '';
-    if (action === 'open-workspace' || action === 'switch-studio') {
-      const studioLabels = {
-        image: 'Image Studio',
-        video: 'Video Studio',
-        music: 'Music Studio',
-        voice: 'Voice Studio',
-        profile: 'профиль',
-        history: 'историю',
-        billing: 'баланс и оплату',
-        partner: 'партнёрскую программу',
-        chat: 'чат',
-      };
-      if (studioLabels[studio]) label = localized('Открыть ' + studioLabels[studio], 'Open ' + studioLabels[studio]);
-    }
-
-    if (!label) {
-      const glyph = (button.textContent || '').trim();
-      const glyphLabels = {
-        '↑': localized('Переместить выше', 'Move up'),
-        '↓': localized('Переместить ниже', 'Move down'),
-        '×': localized('Закрыть', 'Close'),
-        '✕': localized('Закрыть', 'Close'),
-        '☰': localized('Открыть меню', 'Open menu'),
-        '⋮': localized('Дополнительные действия', 'More actions'),
-        '⋯': localized('Дополнительные действия', 'More actions'),
-      };
-      label = glyphLabels[glyph] || '';
-    }
-
-    if (label) button.setAttribute('aria-label', label);
-  }
+/* NABEX desktop accessibility: title dynamically inserted frames */
+(function installNabexFrameTitles() {
+  const generatedTitles = new WeakMap();
 
   function labelFrame(frame) {
     const currentTitle = (frame.getAttribute('title') || '').trim();
+    const previousGeneratedTitle = generatedTitles.get(frame);
     const src = frame.getAttribute('src') || '';
-    const genericRu = 'Встроенный компонент NABEX';
-    const genericEn = 'Embedded NABEX component';
-    let label = '';
+    const isEnglish = document.documentElement.lang === 'en';
+    const desiredTitle = /telegram/i.test(src)
+      ? (isEnglish ? 'Telegram sign-in widget' : 'Виджет авторизации Telegram')
+      : (isEnglish ? 'Embedded NABEX component' : 'Встроенный компонент NABEX');
 
-    if (/telegram/i.test(src)) {
-      label = localized('Виджет авторизации Telegram', 'Telegram sign-in widget');
-    } else if (/youtube|youtu\.be/i.test(src)) {
-      label = localized('Видеоплеер YouTube', 'YouTube video player');
-    } else if (/recaptcha|captcha/i.test(src)) {
-      label = localized('Проверка безопасности', 'Security verification');
+    if (!currentTitle || (previousGeneratedTitle && currentTitle === previousGeneratedTitle)) {
+      frame.setAttribute('title', desiredTitle);
+      generatedTitles.set(frame, desiredTitle);
     }
-
-    if (label) {
-      if (!currentTitle || currentTitle === genericRu || currentTitle === genericEn) {
-        frame.setAttribute('title', label);
-      }
-      return;
-    }
-
-    if (!currentTitle) frame.setAttribute('title', localized(genericRu, genericEn));
-  }
-
-  function labelDialog(dialog) {
-    if (labelledByHasText(dialog)) return;
-    if (dialog.hasAttribute('aria-labelledby')) dialog.removeAttribute('aria-labelledby');
-
-    const currentLabel = (dialog.getAttribute('aria-label') || '').trim();
-    if (currentLabel) return;
-    if (dialog.hasAttribute('aria-label')) dialog.removeAttribute('aria-label');
-
-    const heading = dialog.querySelector('h1,h2,h3,[data-dialog-title],.modal-title');
-    if (heading && meaningfulText(heading)) {
-      if (!heading.id) heading.id = 'nabex-dialog-title-' + (++generatedHeadingId);
-      dialog.setAttribute('aria-labelledby', heading.id);
-      return;
-    }
-
-    const explicitLabel = (dialog.getAttribute('data-dialog-label') || dialog.getAttribute('title') || '').trim();
-    dialog.setAttribute('aria-label', explicitLabel || localized('Диалог NABEX', 'NABEX dialog'));
-  }
-
-  function isDesktop() {
-    return window.matchMedia
-      ? window.matchMedia('(min-width: 901px)').matches
-      : window.innerWidth > 900;
   }
 
   function scan(root) {
-    if (!isDesktop() || !root || ![1, 9, 11].includes(root.nodeType)) return;
-
-    if (root.nodeType === 1) {
-      if (root.matches('button')) labelButton(root);
-      if (root.matches('iframe,frame')) labelFrame(root);
-      if (root.matches('[role="dialog"],[role="alertdialog"]')) labelDialog(root);
-    }
-
-    root.querySelectorAll?.('button').forEach(labelButton);
+    if (!root || ![1, 9, 11].includes(root.nodeType)) return;
+    if (root.nodeType === 1 && root.matches('iframe,frame')) labelFrame(root);
     root.querySelectorAll?.('iframe,frame').forEach(labelFrame);
-    root.querySelectorAll?.('[role="dialog"],[role="alertdialog"]').forEach(labelDialog);
   }
 
   function start() {
-    const scanDesktop = () => {
-      if (isDesktop()) scan(document);
-    };
-    scanDesktop();
-
+    scan(document);
     const observer = new MutationObserver((records) => {
       for (const record of records) {
         if (record.type === 'childList') {
@@ -13041,11 +12918,8 @@ function initShowcaseMedia() {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ['role', 'src', 'title', 'aria-label', 'aria-labelledby'],
+      attributeFilter: ['src', 'title'],
     });
-
-    window.addEventListener('load', scanDesktop, { once: true });
-    window.addEventListener('resize', scanDesktop, { passive: true });
   }
 
   if (document.readyState === 'loading') {
