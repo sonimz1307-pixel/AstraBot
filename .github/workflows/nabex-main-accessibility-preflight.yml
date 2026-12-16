@@ -8,6 +8,7 @@ on:
       - 'web_workspace_frontend/index.html'
       - 'web_workspace_frontend/app.js'
       - 'tests/test_desktop_accessibility_main.mjs'
+      - 'tests/test_mobile_showcase_lazy_load.mjs'
       - '.github/workflows/nabex-main-accessibility-preflight.yml'
   pull_request:
     branches:
@@ -16,6 +17,7 @@ on:
       - 'web_workspace_frontend/index.html'
       - 'web_workspace_frontend/app.js'
       - 'tests/test_desktop_accessibility_main.mjs'
+      - 'tests/test_mobile_showcase_lazy_load.mjs'
       - '.github/workflows/nabex-main-accessibility-preflight.yml'
 
 permissions:
@@ -46,3 +48,5 @@ jobs:
         run: node --check web_workspace_frontend/app.js
       - name: Run desktop PageSpeed-equivalent accessibility audit
         run: node tests/test_desktop_accessibility_main.mjs
+      - name: Run mobile Workspace and showcase lazy-loading regression
+        run: node tests/test_mobile_showcase_lazy_load.mjs
