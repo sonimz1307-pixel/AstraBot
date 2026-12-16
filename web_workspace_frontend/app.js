@@ -21,6 +21,8 @@ const BOOT_QUERY = new URLSearchParams(window.location.search || '');
 // Local UI preview only; no generation or credential forwarding.
 const NB3_PREVIEW = (['localhost', '127.0.0.1', '[::1]', 'nabex-gpt-image26-staging-fqw8.onrender.com'].includes(window.location.hostname)
   && BOOT_QUERY.get('nb3_preview') === '1');
+const SEEDANCE25_UI_PREVIEW = window.location.hostname === 'nabex-gpt-image26-staging-fqw8.onrender.com'
+  && BOOT_QUERY.get('seedance25_preview') === '1';
 let nb3LiveAvailable = false;
 const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
 const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
@@ -12854,6 +12856,25 @@ async function restorePendingVoiceRun() {
 async function init() {
   normalizeMobileStartupView();
   initMobileSplash();
+  if (SEEDANCE25_UI_PREVIEW) {
+    state.view = 'workspace';
+    state.studio = 'video';
+    Object.assign(state.video, {
+      provider: 'seedance25',
+      model: 'seedance25-720p',
+      mode: 'text_to_video',
+      panel: 'params',
+      isGenerating: false,
+      generationId: '',
+      providerTaskId: '',
+      outputUrl: '',
+      downloadUrl: '',
+      requestStartedAt: '',
+      lastStatus: '',
+    });
+    render();
+    return;
+  }
   if (NB3_PREVIEW) {
     await loadNb3PreviewTariffs();
     state.view = 'workspace';
