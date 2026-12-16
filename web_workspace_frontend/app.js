@@ -11333,6 +11333,21 @@ function isAllowedSeedanceAudioFile(file) {
   return ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/wave'].includes(type);
 }
 
+function isAllowedSeedance25ImageFile(file) {
+  if (!file) return false;
+  const name = String(file.name || '').toLowerCase();
+  const type = String(file.type || '').toLowerCase();
+  if (/\.(png|jpe?g)$/.test(name)) return true;
+  return ['image/png', 'image/jpeg'].includes(type);
+}
+
+function isAllowedSeedance25VideoFile(file) {
+  if (!file) return false;
+  const name = String(file.name || '').toLowerCase();
+  const type = String(file.type || '').toLowerCase();
+  return name.endsWith('.mp4') || type === 'video/mp4';
+}
+
 function isAllowedSeedanceVideoFile(file) {
   if (!file) return false;
   const name = String(file.name || '').toLowerCase();
@@ -11374,11 +11389,24 @@ function handleInputChange(target, eventType = 'change') {
     const { key, multiple } = fileConfig;
     const effectiveMultiple = multiple || (id === 'image_sourceImage' && isImageSourceMultipleMode());
     let normalizedFiles = effectiveMultiple ? files : files[0];
+    if (id === 'video_referenceImages' && state.video.provider === 'seedance25') {
+      const picked = Array.from(files || []);
+      const valid = picked.filter((item) => isAllowedSeedance25ImageFile(item));
+      if (valid.length !== picked.length) {
+        toast('error', 'Неподдерживаемый формат', 'Для Seedance 2.5 image refs доступны только PNG и JPG.');
+      }
+      if (!valid.length) {
+        target.value = '';
+        return;
+      }
+      normalizedFiles = valid;
+    }
     if (id === 'video_referenceAudios') {
       const picked = Array.from(files || []);
       const valid = picked.filter((item) => isAllowedSeedanceAudioFile(item));
       if (valid.length !== picked.length) {
-        toast('error', 'Неподдерживаемый формат', 'Для Seedance 2.0 audio refs доступны только MP3 и WAV.');
+        const version = state.video.provider === 'seedance25' ? '2.5' : '2.0';
+        toast('error', 'Неподдерживаемый формат', 'Для Seedance ' + version + ' audio refs доступны только MP3 и WAV.');
       }
       if (!valid.length) {
         target.value = '';
@@ -11388,9 +11416,15 @@ function handleInputChange(target, eventType = 'change') {
     }
     if (id === 'video_referenceVideos') {
       const picked = Array.from(files || []);
-      const valid = picked.filter((item) => isAllowedSeedanceVideoFile(item));
+      const isAllowed = state.video.provider === 'seedance25'
+        ? isAllowedSeedance25VideoFile
+        : isAllowedSeedanceVideoFile;
+      const valid = picked.filter((item) => isAllowed(item));
       if (valid.length !== picked.length) {
-        toast('error', 'Неподдерживаемый формат', 'Для Seedance 2.0 video refs доступны только MP4 и MOV.');
+        const message = state.video.provider === 'seedance25'
+          ? 'Для Seedance 2.5 video refs доступны только MP4.'
+          : 'Для Seedance 2.0 video refs доступны только MP4 и MOV.';
+        toast('error', 'Неподдерживаемый формат', message);
       }
       if (!valid.length) {
         target.value = '';
