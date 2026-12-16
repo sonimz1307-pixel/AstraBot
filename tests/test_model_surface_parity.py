@@ -114,11 +114,14 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertNotIn("worker_workspace_media.main", entrypoint)
 
 
-    def test_happywan_client_request_id_rotates_after_server_acceptance(self):
+    def test_workspace_video_client_request_id_is_sent_and_rotated_after_acceptance(self):
         run_video = _read("web_workspace_frontend/app.js").split("async function runVideo()", 1)[1].split("async function runImage()", 1)[0]
         accepted = "state.video.providerTaskId = data.task_id || data.generation_id || '';"
         generation_guard = "if (!state.video.generationId)"
-        rotate = "if (state.video.provider === 'happywan') state.video.clientRequestId = '';"
+        request_key = "if (state.video.provider === 'happywan' || state.video.provider === 'seedance25') {"
+        rotate = "if (['happywan', 'seedance25'].includes(state.video.provider)) state.video.clientRequestId = '';"
+        self.assertIn(request_key, run_video)
+        self.assertIn("form.append('client_request_id', state.video.clientRequestId);", run_video)
         self.assertIn(accepted, run_video)
         self.assertIn(generation_guard, run_video)
         self.assertIn(rotate, run_video)
