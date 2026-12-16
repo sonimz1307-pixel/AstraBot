@@ -10,6 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKERS = (
+    "worker_chat.py",
     "worker_workspace_media.py",
     "worker_gen.py",
     "worker_workspace_image.py",
@@ -48,6 +49,8 @@ class StagingWorkerLauncherTests(unittest.TestCase):
             **os.environ,
             "REDIS_URL": "redis://:fixture-secret@redis-stage:6379/0",
             "NABEX_STAGING_REDIS_HOST": "redis-stage",
+            "SUPABASE_URL": "https://supabase-stage.example.test",
+            "NABEX_STAGING_SUPABASE_HOST": "supabase-stage.example.test",
         }
 
     def launch_workers(self):
@@ -83,6 +86,19 @@ class StagingWorkerLauncherTests(unittest.TestCase):
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("NABEX_STAGING_REDIS_HOST", result.stderr)
+                self.assertNotIn("fixture-secret", result.stderr + result.stdout)
+                self.assertEqual(list(self.project.glob("*.pid")), [])
+
+    def test_requires_matching_staging_supabase_without_starting_workers(self):
+        for expected_host in ("", "supabase-production"):
+            with self.subTest(expected_host=expected_host):
+                result = subprocess.run(
+                    ["bash", self.launcher], cwd=self.project, timeout=10,
+                    env={**self.env, "NABEX_STAGING_SUPABASE_HOST": expected_host},
+                    capture_output=True, text=True,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("NABEX_STAGING_SUPABASE_HOST", result.stderr)
                 self.assertNotIn("fixture-secret", result.stderr + result.stdout)
                 self.assertEqual(list(self.project.glob("*.pid")), [])
 
