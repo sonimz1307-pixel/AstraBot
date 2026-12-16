@@ -932,6 +932,7 @@ async def process_tg_ai_chat_job(job: Dict[str, Any]) -> bool:
                             assert memory is not None
                         else:
                             # This helper may call KIE to summarize old dialogue, so it runs only after the submission fence.
+                            _assert_chat_lock_owned(lease)
                             memory = await maybe_summarize_tg_chat_memory(
                                 chat_id,
                                 user_id,
@@ -957,6 +958,7 @@ async def process_tg_ai_chat_job(job: Dict[str, Any]) -> bool:
                             history_limit = kie_claude_history_messages_for_model(model_actual)
                             summary_limit = kie_claude_summary_chars_for_model(model_actual)
                             max_tokens = kie_claude_max_tokens_for_model(model_actual)
+                            _assert_chat_lock_owned(lease)
                             answer = await kie_claude_answer(
                                 user_text=user_payload,
                                 system_prompt=system_prompt,
@@ -1530,7 +1532,7 @@ async def process_partner_event(job: Dict[str, Any]) -> None:
     print(f"[partner_worker] unsupported event kind={kind} job={job.get('job_id')}", flush=True)
 
 
-async def _handle(job: Dict[str, Any]) -> None:
+async def _handle(job: Dict[str, Any]) -> Optional[bool]:
     kind = _job_kind(job)
     sem = _sem_for_job(job)
     async with sem:
