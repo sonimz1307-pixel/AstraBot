@@ -563,6 +563,7 @@ function renderStudioIcon(iconKey) {
 
 const HAPPYWAN_NABEX_TOKENS_PER_SECOND = { '480P': 1, '720P': 2, '1080P': 4 };
 const HAPPYWAN_PREVIEW = true; // Hard lock until provider, queue, billing and refund safety checks pass.
+const SEEDANCE25_PREVIEW = true; // Website listing and validation only; keep launches locked until release approval.
 
 const VIDEO_REGISTRY = {
   kling: {
@@ -684,6 +685,27 @@ const VIDEO_REGISTRY = {
           text_to_video: { name: 'Text → Video', fields: ['prompt'] },
           image_to_video: { name: 'Image → Video', fields: ['prompt', 'referenceImages', 'referenceAudios', 'startFrame', 'lastFrame'] },
           omni_reference: { name: 'Omni Reference', fields: ['prompt', 'referenceImages', 'referenceAudios', 'referenceVideos'] },
+        },
+      },
+    },
+  },
+  seedance25: {
+    name: 'Seedance 2.5 · Preview',
+    models: {
+      'seedance25-480p': {
+        name: 'Seedance 2.5 · 480p',
+        backend: 'live',
+        modes: {
+          text_to_video: { name: 'Text → Video', fields: ['prompt'] },
+          omni_reference: { name: 'Omni Reference', fields: ['prompt', 'referenceImages', 'referenceVideos', 'referenceAudios'] },
+        },
+      },
+      'seedance25-720p': {
+        name: 'Seedance 2.5 · 720p',
+        backend: 'live',
+        modes: {
+          text_to_video: { name: 'Text → Video', fields: ['prompt'] },
+          omni_reference: { name: 'Omni Reference', fields: ['prompt', 'referenceImages', 'referenceVideos', 'referenceAudios'] },
         },
       },
     },
@@ -2704,6 +2726,14 @@ function syncVideoSelection() {
       state.video.kling3NewShots = getKling3NewShots();
     }
   }
+  if (provider === 'seedance25') {
+    const allowedDurations = Array.from({ length: 27 }, (_, index) => String(index + 4));
+    if (!allowedDurations.includes(String(state.video.duration || '5'))) state.video.duration = '5';
+    const allowedAspectRatios = ['1:1', '4:3', '3:4', '16:9', '9:16', '21:9'];
+    if (!allowedAspectRatios.includes(String(state.video.aspectRatio || ''))) state.video.aspectRatio = '16:9';
+    state.video.resolution = state.video.model === 'seedance25-480p' ? '480p' : '720p';
+    state.video.enableAudio = true;
+  }
   if (provider === 'pixverse_c1') {
     state.video.duration = normalizePixVerseDurationValue(state.video.duration || '5');
     state.video.resolution = normalizePixVerseResolutionValue(state.video.resolution || '720p');
@@ -3159,6 +3189,14 @@ function getVideoRunCost() {
   const duration = Number(state.video.duration || 0);
   const quality = String(state.video.quality || 'pro').toLowerCase();
   const model = state.video.model;
+  if (state.video.provider === 'seedance25') {
+    const rate = model === 'seedance25-480p' ? 2 : 4.5;
+    const videoRefs = getFile('video.referenceVideos');
+    const hasVideoReference = state.video.mode === 'omni_reference' && Array.isArray(videoRefs) && videoRefs.some((item) => item?.file);
+    if (hasVideoReference) return { known: false, label: '🔒 Тариф уточняется', helper: 'Для видео-референсов учитываются секунды входного видео. До подтверждения безопасного запуска генерации отключены.' };
+    const tokens = Math.ceil(Math.max(4, Math.min(30, duration || 5)) * rate) + 1;
+    return { known: true, tokens, label: `🔒 ${tokens} ток.`, helper: `Seedance 2.5 · ${model === 'seedance25-480p' ? '480p' : '720p'} · ${rate} ток./сек + 1 токен за запуск. Предпросмотр: генерации отключены.` };
+  }
   if (model === 'motion-control') {
     const seconds = Number(state.video.motionDurationSec || 0);
     if (!seconds) return { known: false, label: '▶ Запуск', helper: 'Стоимость зависит от длины референс-видео.' };
@@ -3255,11 +3293,12 @@ function getVideoRunCost() {
 
 function isVideoRunLocked() {
   const status = String(state.video.lastStatus || '').toLowerCase();
-  return !!state.video.isGenerating || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
+  return !!state.video.isGenerating || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
 }
 
 function videoRunButtonLabel() {
   if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) return getVideoRunCost().label;
+  if (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) return getVideoRunCost().label;
   if (isVideoRunLocked()) return '⏳ Генерация...';
   const cost = getVideoRunCost();
   if (cost.known) return cost.label;
@@ -8218,6 +8257,18 @@ function renderVideoModeFields(model) {
 
   addPrompt();
 
+  if (state.video.provider === 'seedance25') {
+    if (mode === 'omni_reference') {
+      addUpload('Image references', 'video_referenceImages', 'До 30 изображений.', true, 'image/*');
+      addUpload('Video references', 'video_referenceVideos', 'До 10 видео, суммарно до 30 секунд.', true, 'video/mp4,video/quicktime');
+      addUpload('Audio references', 'video_referenceAudios', 'До 10 MP3/WAV, суммарно до 30 секунд.', true, '.mp3,.wav,audio/mpeg,audio/wav,audio/x-wav');
+    }
+    const durations = Array.from({ length: 27 }, (_, index) => index + 4).map((value) => [String(value), `${value} sec`]);
+    addFields(`${fieldSelect('Duration', 'video_duration', state.video.duration || '5', durations)}${fieldSelect('Aspect ratio', 'video_aspectRatio', state.video.aspectRatio || '16:9', [['1:1','1:1'],['4:3','4:3'],['3:4','3:4'],['16:9','16:9'],['9:16','9:16'],['21:9','21:9']])}`);
+    parts.push(`<div class="inspector-card"><div class="help-text">Seedance 2.5: лимит prompt — 20 480 UTF-16 units. Тариф: 480p — 2 ток./сек, 720p — 4,5 ток./сек + 1 токен за запуск. Для видео-референсов учитывается входная длительность. Генерации отключены до проверки.</div></div>`);
+    return parts.join('');
+  }
+
   if (state.video.provider === 'happywan') {
     if (mode === 'image_to_video') {
       addUpload('First frame', 'video_startFrame', 'Первый кадр ролика. Второй кадр можно добавить как Last frame.');
@@ -9833,6 +9884,14 @@ async function runVideo() {
     toast('info', 'Тариф HappyWan утверждён', '480p — 1, 720p — 2, 1080p — 4 токена/сек. Генерации останутся отключёнными до завершения безопасной проверки.');
     return;
   }
+  if (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) {
+    toast('info', 'Seedance 2.5 · Preview', 'Модель добавлена в Workspace для проверки интерфейса и лимита. Генерации и списания пока отключены.');
+    return;
+  }
+  if (state.video.provider === 'seedance25' && state.video.prompt.trim().length > 20480) {
+    toast('error', 'Слишком длинный prompt', 'Seedance 2.5: максимум 20 480 символов (с учётом UTF-16). Токены не списаны.');
+    return;
+  }
   if (!(state.video.model === 'kling-3.0-new' && state.video.mode === 'multi_shot') &&
       !state.video.prompt.trim() &&
       !(state.video.provider === 'happywan' && ['video_edit', 'video_extend'].includes(state.video.mode))) {
@@ -9968,6 +10027,19 @@ async function runVideo() {
   }
   const audioRefs = getFile('video.referenceAudios');
   const videoRefs = getFile('video.referenceVideos');
+  if (state.video.provider === 'seedance25' && state.video.mode === 'omni_reference') {
+    const imageCount = Array.isArray(refs) ? refs.filter((item) => item?.file).length : 0;
+    const videoCount = Array.isArray(videoRefs) ? videoRefs.filter((item) => item?.file).length : 0;
+    const audioCount = Array.isArray(audioRefs) ? audioRefs.filter((item) => item?.file).length : 0;
+    if (!imageCount && !videoCount && !audioCount) {
+      toast('error', 'Нужны референсы', 'Для Seedance 2.5 Omni Reference добавь хотя бы один image, video или audio reference.');
+      return;
+    }
+    if (imageCount > 30 || videoCount > 10 || audioCount > 10 || imageCount + videoCount + audioCount > 50) {
+      toast('error', 'Слишком много референсов', 'Seedance 2.5: максимум 30 изображений, 10 видео, 10 аудио и 50 файлов суммарно.');
+      return;
+    }
+  }
   if (state.video.provider === 'happywan') {
     if (state.video.mode === 'video_edit' || state.video.mode === 'video_extend') {
       if (!sourceVideo?.file) {
@@ -10041,10 +10113,10 @@ async function runVideo() {
     }
   }
   if (videoModeUsesField('referenceImages') && Array.isArray(refs)) refs.forEach((item) => item?.file && form.append('reference_images', item.file, item.name || item.file.name || 'ref.jpg'));
-  if ((state.video.provider === 'seedance_kie' && ['image_to_video', 'omni_reference'].includes(state.video.mode)) || (state.video.provider === 'happywan' && ['omni_reference', 'video_edit', 'video_extend'].includes(state.video.mode))) {
+  if ((state.video.provider === 'seedance_kie' && ['image_to_video', 'omni_reference'].includes(state.video.mode)) || (state.video.provider === 'happywan' && ['omni_reference', 'video_edit', 'video_extend'].includes(state.video.mode)) || (state.video.provider === 'seedance25' && state.video.mode === 'omni_reference')) {
     if (Array.isArray(audioRefs)) audioRefs.forEach((item) => item?.file && form.append('reference_audios', item.file, item.name || item.file.name || 'ref_audio'));
   }
-  if (((state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference') || (state.video.provider === 'happywan' && state.video.mode === 'omni_reference')) && Array.isArray(videoRefs)) videoRefs.forEach((item) => item?.file && form.append('reference_videos', item.file, item.name || item.file.name || 'ref_video'));
+  if (((state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference') || (state.video.provider === 'happywan' && state.video.mode === 'omni_reference') || (state.video.provider === 'seedance25' && state.video.mode === 'omni_reference')) && Array.isArray(videoRefs)) videoRefs.forEach((item) => item?.file && form.append('reference_videos', item.file, item.name || item.file.name || 'ref_video'));
 
   state.video.isGenerating = true;
   state.video.outputUrl = '';
