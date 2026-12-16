@@ -163,7 +163,7 @@ try {
       await page.waitForFunction(() => state.video.model === 'seedance25-480p');
       // Changing model intentionally clears transient uploads; re-add the video to test the 480p Omni rate.
       await page.locator('#video_referenceVideos').setInputFiles({
-        name: 'reference-480p.mp4', mimeType: 'video/mp4', buffer: Buffer.from('mp4-test-480p')
+        name: 'reference.mp4', mimeType: 'video/mp4', buffer: Buffer.from('mp4-test-480p')
       });
       await page.waitForFunction(() =>
         document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 1.25 ток./сек'
