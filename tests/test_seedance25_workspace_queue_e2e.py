@@ -42,7 +42,8 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
             self.skipTest("NABEX_TEST_REDIS_URL is not configured for this isolated CI test")
 
         queue_name = "seedance25-e2e-" + uuid4().hex
-        generation_id = "seedance25-e2e-generation-" + uuid4().hex
+        client_request_id = "seedance25-e2e-client-request-001"
+        generation_id = web_workspace_api._workspace_seedance25_submission_ids(123, client_request_id)[0]
         upload_url = "https://storage.example.invalid/seedance25-reference.png"
         result_url = "https://provider.example.invalid/seedance25-result.mp4"
         expected_task_id = "kie-task-offline-e2e-001"
@@ -51,6 +52,21 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
         dequeued_jobs = []
         state_updates = []
         generation_updates = []
+        ack_results = []
+        stored_generations = {}
+        real_ack = worker_redactor.ack_reliable_job
+
+        def fake_insert_generation(row):
+            stored_generations[str(row.get("id") or "")] = dict(row)
+            return str(row.get("id") or "")
+
+        def fake_get_generation(_user_id, requested_id):
+            return stored_generations.get(str(requested_id or ""))
+
+        async def capture_ack(**kwargs):
+            result = await real_ack(**kwargs)
+            ack_results.append(bool(result))
+            return result
 
         async def capture_enqueue(job, *, queue_name, **kwargs):
             enqueued_jobs.append(dict(job))
@@ -80,6 +96,7 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
             ("resolution", "720p"),
             ("aspect_ratio", "16:9"),
             ("max_tokens", "24"),
+            ("client_request_id", client_request_id),
             ("reference_images", FakeUpload()),
         ])
 
@@ -100,8 +117,10 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
                     "meta": {"origin": "workspace_video", "provider": "seedance25"},
                 },
             ),
-            patch.object(web_workspace_api, "add_tokens") as debit,
-            patch.object(web_workspace_api, "_insert_workspace_generation", return_value=generation_id),
+            patch.object(web_workspace_api, "charge_seedance25_once", return_value={"ok": True, "charged": True}) as charge,
+            patch.object(web_workspace_api, "add_tokens") as legacy_debit,
+            patch.object(web_workspace_api, "get_workspace_generation_row", new=fake_get_generation),
+            patch.object(web_workspace_api, "_insert_workspace_generation", new=fake_insert_generation),
             patch.object(web_workspace_api, "_upload_workspace_input_image", return_value=upload_url),
             patch.object(web_workspace_api, "enqueue_reliable_job", new=capture_enqueue),
             patch.object(web_workspace_api, "supabase", None),
@@ -116,6 +135,7 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
             patch.object(worker_redactor, "SEEDANCE25_QUEUE_NAME", queue_name),
             patch.object(worker_redactor, "dequeue_reliable_job", new=dequeue_one_then_stop),
             patch.object(worker_redactor, "set_reliable_job_state", new=capture_state_update),
+            patch.object(worker_redactor, "ack_reliable_job", new=capture_ack),
             patch.object(worker_redactor, "_seedance25_load_task_id_from_ledger", new=Mock(return_value="")),
         ):
             try:
@@ -126,13 +146,26 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(response["ok"])
                 self.assertEqual(response["status"], "queued")
                 self.assertEqual(response["cost_tokens"], 12)
-                debit.assert_called_once()
-                self.assertEqual(debit.call_args.args[:2], (123, -12))
+                charge.assert_called_once()
+                self.assertEqual(charge.call_args.args[:2], (123, 12))
+                self.assertTrue(charge.call_args.kwargs.get("ref_id"))
+                legacy_debit.assert_not_called()
                 self.assertEqual(len(enqueued_jobs), 1)
                 self.assertEqual(enqueued_jobs[0]["provider"], "seedance25")
                 self.assertEqual(enqueued_jobs[0]["kind"], "workspace_video_run")
                 self.assertEqual(enqueued_jobs[0]["reference_image_urls"], [upload_url])
                 self.assertEqual(enqueued_jobs[0]["charge_tokens"], 12)
+
+                # A browser/network retry with the same client key must replay the
+                # accepted generation, not debit again or enqueue another task.
+                replay = await web_workspace_api.workspace_video_run(
+                    FakeRequest(request.fields), {"telegram_user_id": 123}
+                )
+                self.assertTrue(replay["idempotent_replay"])
+                self.assertEqual(replay["generation_id"], generation_id)
+                self.assertEqual(replay["cost_tokens"], 0)
+                charge.assert_called_once()
+                self.assertEqual(len(enqueued_jobs), 1)
 
                 # Run the real reliable Redis consumer loop. It is stopped only
                 # after the first job is processed and ACKed.
@@ -159,6 +192,13 @@ class Seedance25WorkspaceQueueE2ETests(unittest.IsolatedAsyncioTestCase):
                     any(update.get("terminal") == "completed" for update in state_updates),
                     "The worker must mark the reliable job terminal after success.",
                 )
+                self.assertEqual(ack_results, [True], "The real Redis Stream ACK must succeed.")
+                redis_client = await queue_redis.get_redis(queue_name)
+                stream_key = queue_redis._reliable_stream_key(queue_name)
+                group_name = queue_redis._reliable_group_name(queue_name)
+                pending = await redis_client.xpending(stream_key, group_name)
+                self.assertEqual(int(pending.get("pending") or 0), 0, "ACK must clear the pending Redis entry.")
+                self.assertEqual(await redis_client.xlen(stream_key), 0, "ACK must remove the completed stream entry.")
                 self.assertTrue(
                     any(
                         len(args) > 1 and isinstance(args[1], dict)
