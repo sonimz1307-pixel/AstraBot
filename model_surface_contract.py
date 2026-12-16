@@ -64,7 +64,7 @@ MODEL_SURFACE_CONTRACTS = {
         "billing": {
             "bot_charge_marker": "charge_seedance25_once(",
             "charge_path": "main.py",
-            "worker_refund_marker": "refund_seedance25_once(",
+            "worker_refund_marker": "_seedance25_refund_once(",
             "refund_path": "worker_redactor.py",
         },
     },
