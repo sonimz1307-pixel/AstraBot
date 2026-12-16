@@ -109,16 +109,17 @@ try {
           const matchesVisibleNode = (selectorText) => {
             const variants = [selectorText];
             const withoutPseudoElements = selectorText
-              .replace(/::[a-zA-Z-]+(?:\\([^)]*\\))?/g, '')
-              .replace(/:(before|after|first-line|first-letter)\\b/g, '');
+              .replace(/::[a-zA-Z-]+(?:\([^)]*\\))?/g, '')
+              .replace(/:(before|after|first-line|first-letter)\b/g, '');
             if (withoutPseudoElements !== selectorText) variants.push(withoutPseudoElements);
 
             let tested = false;
             for (const node of relevantNodes) {
               for (const selector of variants) {
                 try {
+                  const matched = node.matches(selector);
                   tested = true;
-                  if (node.matches(selector)) return true;
+                  if (matched) return true;
                 } catch {
                   // Unsupported pseudo syntax is handled conservatively below.
                 }
@@ -134,7 +135,7 @@ try {
                 totalStyleRules += 1;
                 if (matchesVisibleNode(rule.selectorText)) {
                   matchedRuleRecords += 1;
-                  output += rule.cssText + '\\n';
+                  output += rule.cssText + '\n';
                 }
                 continue;
               }
@@ -142,7 +143,7 @@ try {
               if (rule.type === 4) { // CSSMediaRule
                 if (!matchMedia(rule.conditionText).matches) continue;
                 const inner = serializeRules(rule.cssRules);
-                if (inner) output += `@media ${rule.conditionText} {\\n${inner}\\n}\\n`;
+                if (inner) output += `@media ${rule.conditionText} {\n${inner}\n}\n`;
                 continue;
               }
 
@@ -151,13 +152,13 @@ try {
                 try { supported = CSS.supports(rule.conditionText); } catch {}
                 if (!supported) continue;
                 const inner = serializeRules(rule.cssRules);
-                if (inner) output += `@supports ${rule.conditionText} {\\n${inner}\\n}\\n`;
+                if (inner) output += `@supports ${rule.conditionText} {\n${inner}\n}\n`;
                 continue;
               }
 
               if (rule.type === 7 || rule.type === 5 || rule.type === 2 || rule.type === 10 || rule.type === 3) {
                 // Preserve keyframes, font faces, charset/namespace declarations and imports.
-                output += rule.cssText + '\\n';
+                output += rule.cssText + '\n';
                 continue;
               }
 
@@ -166,12 +167,12 @@ try {
                 if (inner) {
                   const brace = rule.cssText.indexOf('{');
                   const header = brace >= 0 ? rule.cssText.slice(0, brace).trim() : rule.cssText;
-                  output += `${header} {\\n${inner}\\n}\\n`;
+                  output += `${header} {\n${inner}\n}\n`;
                 }
                 continue;
               }
 
-              output += rule.cssText + '\\n';
+              output += rule.cssText + '\n';
             }
             return output;
           };
