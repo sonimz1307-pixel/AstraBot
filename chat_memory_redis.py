@@ -61,7 +61,7 @@ def _normalize_memory(raw: Any) -> Dict[str, Any]:
         "hist": _sanitize_messages(raw.get("hist")),
         "pending": _sanitize_messages(raw.get("pending"), limit_each=1200),
         "summary": _clean_text(raw.get("summary"), AI_CHAT_SUMMARY_MAX_CHARS),
-        "turn_ids": clean_turn_ids[-200:],
+        "turn_ids": clean_turn_ids[-500:],
         "ts": float(raw.get("ts") or time.time()),
     }
 
@@ -77,7 +77,7 @@ async def save_tg_chat_memory(chat_id: int, user_id: int, memory: Dict[str, Any]
     data["hist"] = data["hist"][-max(1, AI_CHAT_HISTORY_MAX):]
     data["pending"] = data["pending"][-max(1, AI_CHAT_PENDING_HARD_CAP):]
     data["summary"] = _clean_text(data.get("summary"), AI_CHAT_SUMMARY_MAX_CHARS)
-    data["turn_ids"] = data.get("turn_ids", [])[-200:]
+    data["turn_ids"] = data.get("turn_ids", [])[-500:]
     data["ts"] = time.time()
     r = await get_redis()
     await r.set(_tg_key(chat_id, user_id), json.dumps(data, ensure_ascii=False), ex=AI_CHAT_TTL_SECONDS)
@@ -142,7 +142,7 @@ async def add_tg_chat_turn(
     memory["pending"] = pending
     if normalized_turn_id:
         turn_ids.append(normalized_turn_id)
-        memory["turn_ids"] = turn_ids[-200:]
+        memory["turn_ids"] = turn_ids[-500:]
     await save_tg_chat_memory(chat_id, user_id, memory)
     return memory
 
