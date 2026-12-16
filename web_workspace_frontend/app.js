@@ -5146,7 +5146,7 @@ function renderWorkspace() {
     loadBalanceHistory({ silent: true, renderNow: true }).catch(() => {});
   }
   attachImageCompareInteractions();
-  initShowcaseMedia();
+  // Showcase media is initialized by render() only when the showcase is visible.
   initSwitchxMaskEditor().catch(() => {});
 }
 
