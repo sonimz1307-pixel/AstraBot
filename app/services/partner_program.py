@@ -254,7 +254,7 @@ def apply_topup_event(
         return {"ok": False, "reason": "bad_payment_amount"}
 
     res = sb.rpc(
-        "partner_apply_topup_commission",
+        "partner_apply_topup_commission_guarded",
         {
             "p_referred_user_id": int(referred_user_id),
             "p_source_payment_id": str(source_payment_id).strip(),
