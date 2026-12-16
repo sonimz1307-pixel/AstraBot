@@ -23,7 +23,7 @@ const NB3_PREVIEW = (['localhost', '127.0.0.1', '[::1]', 'nabex-gpt-image26-stag
   && BOOT_QUERY.get('nb3_preview') === '1');
 const SEEDANCE25_UI_PREVIEW = ['localhost', '127.0.0.1', 'nabex-gpt-image26-staging-fqw8.onrender.com'].includes(window.location.hostname)
   && BOOT_QUERY.get('seedance25_preview') === '1';
-const SEEDANCE25_WORKSPACE_TARIFF_APPROVED = false;
+const SEEDANCE25_WORKSPACE_TARIFF_APPROVED = true;
 let nb3LiveAvailable = false;
 const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
 const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
@@ -3203,7 +3203,7 @@ function getVideoRunCost() {
     const rate = model === 'seedance25-480p' ? 2 : 4.5;
     const videoRefs = getFile('video.referenceVideos');
     const hasVideoReference = state.video.mode === 'omni_reference' && Array.isArray(videoRefs) && videoRefs.some((item) => item?.file);
-    if (hasVideoReference) return { known: false, label: '🔒 Тариф уточняется', helper: 'Для видео-референсов учитываются секунды входного видео. До подтверждения безопасного запуска генерации отключены.' };
+    if (hasVideoReference) return { known: false, label: '🔒 Нужен расчёт', helper: `Для видео-референсов стоимость зависит от длительности входного видео. Тариф: ${rate} ток./сек + 1 токен за запуск. Генерации отключены до проверки безопасности.` };
     const tokens = Math.ceil(Math.max(4, Math.min(30, duration || 5)) * rate) + 1;
     return { known: true, tokens, label: `🔒 ${tokens} ток.`, helper: `Seedance 2.5 · ${model === 'seedance25-480p' ? '480p' : '720p'} · ${rate} ток./сек + 1 токен за запуск. Предпросмотр: генерации отключены.` };
   }
