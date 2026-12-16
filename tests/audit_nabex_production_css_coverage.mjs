@@ -9,6 +9,7 @@ const origin = new URL(baseUrl).origin;
 const scenarios = [
   { name: 'desktop-showcase', path: '/', viewport: { width: 1440, height: 900 }, isMobile: false },
   { name: 'desktop-workspace', path: '/', viewport: { width: 1440, height: 900 }, isMobile: false, openWorkspace: true },
+  { name: 'mobile-showcase', path: '/', viewport: { width: 390, height: 844 }, isMobile: true, isShowcase: true },
   { name: 'mobile-workspace', path: '/', viewport: { width: 390, height: 844 }, isMobile: true },
   { name: 'tariffs', path: '/tariffs.html', viewport: { width: 1440, height: 900 }, isMobile: false },
 ];
@@ -31,6 +32,7 @@ try {
     let blockedRequests = 0;
     let pageErrors = 0;
     let controlInventory = [];
+    let uiChecks = {};
 
     page.on('pageerror', () => { pageErrors += 1; });
     await page.route('**/*', async (route) => {
@@ -71,7 +73,7 @@ try {
         }
       }
 
-      if (scenario.isMobile) {
+      if (scenario.name === 'mobile-workspace') {
         await page.waitForFunction(
           () => document.body.classList.contains('workspace-view'),
           { timeout: 12000 }
@@ -112,6 +114,141 @@ try {
           };
         })
       );
+
+      if (scenario.name === 'desktop-showcase' || scenario.name === 'mobile-showcase') {
+        const language = page.locator('select[aria-label*="Interface language"]').first();
+        const languageCount = await language.count();
+        const languageVisible = languageCount ? await language.isVisible().catch(() => false) : false;
+        const options = languageCount
+          ? await language.locator('option').evaluateAll((items) => items.map((item) => ({
+              value: item.value, label: item.label || item.textContent.trim(),
+            })))
+          : [];
+        const originalValue = languageCount && languageVisible ? await language.inputValue() : null;
+        const initialHtmlLang = await page.locator('html').getAttribute('lang');
+        let englishHtmlLang = null;
+        let englishTextDetected = false;
+        let restoredHtmlLang = null;
+        if (languageVisible) {
+          const englishOption = options.find((item) => /english/i.test(item.label) || /^en(?:[-_]|$)/i.test(item.value));
+          if (englishOption) {
+            await language.selectOption(englishOption.value);
+            await page.waitForTimeout(350);
+            englishHtmlLang = await page.locator('html').getAttribute('lang');
+            const englishBodyText = await page.locator('body').innerText();
+            englishTextDetected = /One system|AI Workspace|Create an account/i.test(englishBodyText);
+            if (originalValue !== null) await language.selectOption(originalValue);
+            await page.waitForTimeout(350);
+            restoredHtmlLang = await page.locator('html').getAttribute('lang');
+          }
+        }
+        uiChecks.language = {
+          controlFound: languageCount > 0,
+          visible: languageVisible,
+          options,
+          initialHtmlLang,
+          englishHtmlLang,
+          englishTextDetected,
+          restoredHtmlLang,
+          restoredValue: languageCount && languageVisible ? await language.inputValue() : null,
+        };
+      }
+
+      if (scenario.name === 'desktop-workspace' || scenario.name === 'mobile-workspace') {
+        const profile = scenario.isMobile
+          ? page.locator('button.mobile-studio-item').filter({ hasText: /Профиль|Profile/i }).first()
+          : page.locator('button.nav-item').filter({ hasText: /Профиль|Profile/i }).first();
+        const profileCount = await profile.count();
+        const profileVisible = profileCount ? await profile.isVisible().catch(() => false) : false;
+        let profileOpened = false;
+        let themeCandidates = [];
+        let themeBefore = null;
+        let themeAfter = null;
+        let themeRestored = null;
+        if (profileVisible) {
+          await profile.click({ timeout: 5000 });
+          await page.waitForTimeout(450);
+          profileOpened = true;
+          themeBefore = await page.evaluate(() => ({
+            htmlTheme: document.documentElement.getAttribute('data-theme'),
+            bodyTheme: document.body.getAttribute('data-theme'),
+            htmlClass: document.documentElement.className,
+            bodyClass: document.body.className,
+            storage: Object.keys(localStorage).filter((key) => /theme/i.test(key)).map((key) => [key, localStorage.getItem(key)]),
+          }));
+          themeCandidates = await page.locator('button, [role="button"], select, input, label').evaluateAll((elements) =>
+            elements.map((element, index) => {
+              const style = getComputedStyle(element);
+              const rect = element.getBoundingClientRect();
+              return {
+                index,
+                tag: element.tagName.toLowerCase(),
+                text: (element.innerText || element.value || '').trim().replace(/\\s+/g, ' ').slice(0, 100),
+                ariaLabel: element.getAttribute('aria-label'),
+                title: element.getAttribute('title'),
+                id: element.id || null,
+                className: typeof element.className === 'string' ? element.className.slice(0, 160) : null,
+                dataAction: element.getAttribute('data-action'),
+                checked: 'checked' in element ? Boolean(element.checked) : null,
+                value: 'value' in element ? element.value : null,
+                visible: rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden',
+              };
+            }).filter((item) => /theme|тема|dark|light|светл|темн/i.test([
+              item.text, item.ariaLabel, item.title, item.id, item.className, item.dataAction,
+            ].join(' ')))
+          );
+          const candidate = themeCandidates.find((item) => item.visible);
+          if (candidate) {
+            const target = page.locator('button, [role="button"], select, input, label').nth(candidate.index);
+            if (candidate.tag === 'select') {
+              const choices = await target.locator('option').evaluateAll((items) => items.map((item) => ({
+                value: item.value, label: item.label || item.textContent.trim(),
+              })));
+              const alternate = choices.find((item) => item.value !== candidate.value);
+              if (alternate) {
+                await target.selectOption(alternate.value);
+                await page.waitForTimeout(300);
+                themeAfter = await page.evaluate(() => ({
+                  htmlTheme: document.documentElement.getAttribute('data-theme'),
+                  bodyTheme: document.body.getAttribute('data-theme'),
+                  htmlClass: document.documentElement.className,
+                  bodyClass: document.body.className,
+                  storage: Object.keys(localStorage).filter((key) => /theme/i.test(key)).map((key) => [key, localStorage.getItem(key)]),
+                }));
+                if (candidate.value !== null) await target.selectOption(candidate.value);
+              }
+            } else if (candidate.tag === 'button' || candidate.tag === 'input' || candidate.tag === 'label' || candidate.tag === 'div') {
+              await target.click({ timeout: 3000 }).catch(() => {});
+              await page.waitForTimeout(300);
+              themeAfter = await page.evaluate(() => ({
+                htmlTheme: document.documentElement.getAttribute('data-theme'),
+                bodyTheme: document.body.getAttribute('data-theme'),
+                htmlClass: document.documentElement.className,
+                bodyClass: document.body.className,
+                storage: Object.keys(localStorage).filter((key) => /theme/i.test(key)).map((key) => [key, localStorage.getItem(key)]),
+              }));
+              await target.click({ timeout: 3000 }).catch(() => {});
+            }
+            await page.waitForTimeout(300);
+            themeRestored = await page.evaluate(() => ({
+              htmlTheme: document.documentElement.getAttribute('data-theme'),
+              bodyTheme: document.body.getAttribute('data-theme'),
+              htmlClass: document.documentElement.className,
+              bodyClass: document.body.className,
+              storage: Object.keys(localStorage).filter((key) => /theme/i.test(key)).map((key) => [key, localStorage.getItem(key)]),
+            }));
+          }
+        }
+        uiChecks.profileTheme = {
+          profileFound: profileCount > 0,
+          profileVisible,
+          profileOpened,
+          themeCandidates,
+          themeBefore,
+          themeAfter,
+          themeRestored,
+        };
+      }
     } catch (error) {
       scenarioError = String(error?.message || error).slice(0, 500);
     }
@@ -210,6 +347,7 @@ try {
       blockedRequests,
       pageErrors,
       controls: controlInventory,
+      uiChecks,
       error: scenarioError,
     });
 
