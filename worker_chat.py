@@ -1860,18 +1860,31 @@ async def _partner_events_worker_slot(slot: int) -> None:
 
 
 async def main() -> None:
-    queues = _unique_queue_names([
-        TG_CHAT_OPENAI_QUEUE_NAME,
-        TG_CHAT_CLAUDE_QUEUE_NAME,
+    tg_chat_concurrency = {
+        TG_CHAT_OPENAI_QUEUE_NAME: max(1, TG_CHAT_OPENAI_CONCURRENCY),
+        TG_CHAT_CLAUDE_QUEUE_NAME: max(1, TG_CHAT_CLAUDE_CONCURRENCY),
+        TG_CHAT_FABLE_QUEUE_NAME: max(1, TG_CHAT_FABLE_CONCURRENCY),
+    }
+    tg_chat_queue_names = set(tg_chat_concurrency)
+    legacy_queues = [
         WORKSPACE_CHAT_OPENAI_QUEUE_NAME,
         WORKSPACE_CHAT_CLAUDE_QUEUE_NAME,
-        TG_CHAT_FABLE_QUEUE_NAME,
         WORKSPACE_CHAT_FABLE_QUEUE_NAME,
         TG_BROADCAST_QUEUE_NAME,
-    ])
+    ]
+    queues = [
+        queue_name for queue_name in _unique_queue_names(legacy_queues)
+        if queue_name not in tg_chat_queue_names
+    ]
+    reliable_slots = [
+        _tg_chat_reliable_worker_slot(queue_name, slot)
+        for queue_name, concurrency in tg_chat_concurrency.items()
+        for slot in range(concurrency)
+    ]
     print(
         "[chat_worker] started "
-        f"queues={queues} partner_events={PARTNER_EVENTS_QUEUE_NAME} "
+        f"legacy_queues={queues} tg_reliable_queues={tg_chat_concurrency} "
+        f"partner_events={PARTNER_EVENTS_QUEUE_NAME} "
         f"tg_openai={TG_CHAT_OPENAI_CONCURRENCY} tg_claude={TG_CHAT_CLAUDE_CONCURRENCY} tg_fable={TG_CHAT_FABLE_CONCURRENCY} "
         f"workspace_openai={WORKSPACE_CHAT_OPENAI_CONCURRENCY} workspace_claude={WORKSPACE_CHAT_CLAUDE_CONCURRENCY} workspace_fable={WORKSPACE_CHAT_FABLE_CONCURRENCY} "
         f"tg_broadcast={TG_BROADCAST_CONCURRENCY}",
@@ -1879,6 +1892,7 @@ async def main() -> None:
     )
     await asyncio.gather(
         *(_queue_loop(queue_name) for queue_name in queues),
+        *reliable_slots,
         _partner_events_worker_slot(0),
     )
 
