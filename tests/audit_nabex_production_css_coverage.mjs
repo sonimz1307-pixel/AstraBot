@@ -104,14 +104,22 @@ try {
             .map(([styleSheetId]) => styleSheetId)
         );
         const documentNode = await cdp.send('DOM.getDocument', { depth: -1 });
-        const visibleRuleOffsets = new Set();
+        const visibleRuleSourceRanges = new Map();
         let visibleRuleRecords = 0;
         const collectMatchedRules = (matches = []) => {
           for (const match of matches) {
             const rule = match.rule || match;
-            const startOffset = rule.sourceRange?.startOffset;
-            if (mainStylesheetIds.has(rule.styleSheetId) && Number.isInteger(startOffset)) {
-              visibleRuleOffsets.add(startOffset);
+            const sourceRange = rule.sourceRange;
+            if (
+              mainStylesheetIds.has(rule.styleSheetId)
+              && Number.isInteger(sourceRange?.startLine)
+              && Number.isInteger(sourceRange?.startColumn)
+            ) {
+              const key = `${sourceRange.startLine}:${sourceRange.startColumn}`;
+              visibleRuleSourceRanges.set(key, {
+                startLine: sourceRange.startLine,
+                startColumn: sourceRange.startColumn,
+              });
               visibleRuleRecords += 1;
             }
           }
@@ -140,7 +148,7 @@ try {
         initialVisibleCssUsage = {
           elementCount: visibleIndexes.length,
           ruleRecords: visibleRuleRecords,
-          startOffsets: [...visibleRuleOffsets],
+          sourceRanges: [...visibleRuleSourceRanges.values()],
         };
         await cdp.send('CSS.startRuleUsageTracking');
       }
@@ -247,7 +255,7 @@ try {
       initialUsedStartOffsets: [...initialUsedStartOffsets],
       initialVisibleElementCount: initialVisibleCssUsage.elementCount,
       initialVisibleCssMatchedRuleRecords: initialVisibleCssUsage.ruleRecords,
-      initialVisibleCssStartOffsets: initialVisibleCssUsage.startOffsets,
+      initialVisibleCssSourceRanges: initialVisibleCssUsage.sourceRanges,
       stylesheets: [...scenarioSheetStats.values()].map((item) => ({
         ...item,
         unusedRulePercent: item.ruleCount ? Number((item.unusedRules / item.ruleCount * 100).toFixed(1)) : null,
@@ -366,7 +374,15 @@ if (mainCss) {
   });
 
   const mobileInitial = scenarioResults.find((scenario) => scenario.name === 'mobile-workspace');
-  const mobileInitialOffsets = new Set(mobileInitial?.initialVisibleCssStartOffsets || []);
+  const lineStartOffsets = [0];
+  for (let index = 0; index < mainCss.length; index += 1) {
+    if (mainCss[index] === '\n') lineStartOffsets.push(index + 1);
+  }
+  const mobileInitialOffsets = new Set(
+    (mobileInitial?.initialVisibleCssSourceRanges || [])
+      .map((range) => lineStartOffsets[range.startLine] + range.startColumn)
+      .filter((offset) => Number.isInteger(offset))
+  );
   assert.ok(mobileInitialOffsets.size > 0, 'No CSS rules matched visible mobile first-viewport elements.');
 
   const initialRoot = parsedRoot.clone();
