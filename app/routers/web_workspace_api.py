@@ -2858,6 +2858,22 @@ async def _workspace_seedance25_refund_once(*, user_id: int, tokens: int, reason
     )
 
 
+async def _workspace_seedance25_refund_confirmed(
+    *, user_id: int, tokens: int, reason: str, ref_id: str, meta: Dict[str, Any]
+) -> None:
+    """Require a positive refund result or an existing refund ledger row."""
+    refunded = await _workspace_seedance25_refund_once(
+        user_id=user_id, tokens=tokens, reason=reason, ref_id=ref_id, meta=meta
+    )
+    if refunded:
+        return
+    already_refunded = await asyncio.to_thread(
+        ledger_ref_exists, reason=str(reason), ref_id=str(ref_id or "").strip()
+    )
+    if not already_refunded:
+        raise RuntimeError(f"Seedance 2.5 refund was not confirmed for ref_id={ref_id}")
+
+
 async def _workspace_wan3_refund_once(*, user_id: int, tokens: int, reason: str, ref_id: str, meta: Dict[str, Any]) -> bool:
     if int(tokens or 0) <= 0:
         return False
@@ -7269,6 +7285,10 @@ async def workspace_video_run(
     happywan_enqueue_started = False
     happywan_enqueue_confirmed = False
     happywan_recovery_pending = False
+    seedance25_enqueue_started = False
+    seedance25_enqueue_confirmed = False
+    seedance25_queue_pending = False
+    seedance25_refund_pending = False
     try:
         if provider == "happywan":
             charge_meta.update({
@@ -7595,7 +7615,9 @@ async def workspace_video_run(
                 await enqueue_reliable_job(job, queue_name=target_queue, dedupe_ttl_sec=0)
                 happywan_enqueue_confirmed = True
             else:
+                seedance25_enqueue_started = True
                 await enqueue_reliable_job(job, queue_name=target_queue)
+                seedance25_enqueue_confirmed = True
         else:
             await enqueue_job(job, queue_name=target_queue)
 
@@ -7683,15 +7705,35 @@ async def workspace_video_run(
                             )
                         except Exception as marker_exc:
                             print(f"[workspace/wan3] refund-pending marker failed ref={charge_ref_id}: {marker_exc}", flush=True)
+            elif provider == "seedance25":
+                if seedance25_enqueue_confirmed:
+                    seedance25_queue_pending = True
+                elif seedance25_enqueue_started:
+                    try:
+                        enqueue_state = await get_nb3_redis(
+                            queue_name=SEEDANCE25_QUEUE_NAME, job_id=seedance25_job_id
+                        )
+                    except Exception:
+                        enqueue_state = None
+                    if enqueue_state is not False:
+                        # Redis may have committed XADD before the response was lost.
+                        # Never refund until the durable dedupe marker proves no job exists.
+                        seedance25_queue_pending = True
+                if not seedance25_queue_pending:
+                    try:
+                        await _workspace_seedance25_refund_confirmed(
+                            user_id=uid, tokens=int(cost_tokens), reason=refund_reason, ref_id=charge_ref_id,
+                            meta={"origin": "workspace_video", "stage": "route", "job_id": seedance25_job_id, "error": str(e)[:300]},
+                        )
+                    except Exception as refund_exc:
+                        seedance25_refund_pending = True
+                        print(
+                            f"[workspace/seedance25] refund pending ref={charge_ref_id} job={seedance25_job_id}: {refund_exc}",
+                            flush=True,
+                        )
             else:
                 try:
-                    if provider == "seedance25":
-                        await _workspace_seedance25_refund_once(
-                            user_id=uid, tokens=int(cost_tokens), reason=refund_reason, ref_id=charge_ref_id,
-                            meta={"origin": "workspace_video", "stage": "route", "error": str(e)[:300]},
-                        )
-                    else:
-                        add_tokens(uid, int(cost_tokens), reason=refund_reason, ref_id=charge_ref_id or uuid4().hex, meta={"origin": "workspace_video", "stage": "route", "error": str(e)[:300]})
+                    add_tokens(uid, int(cost_tokens), reason=refund_reason, ref_id=charge_ref_id or uuid4().hex, meta={"origin": "workspace_video", "stage": "route", "error": str(e)[:300]})
                 except Exception:
                     pass
         if generation_id and generation_inserted:
@@ -7715,6 +7757,24 @@ async def workspace_video_run(
                     })
                 except Exception:
                     pass
+            elif provider == "seedance25" and charged and seedance25_queue_pending:
+                try:
+                    _update_workspace_generation(generation_id, {
+                        "status": "queued",
+                        "error_code": "queue_reconcile_pending",
+                        "error_message": str(e)[:1000],
+                    })
+                except Exception:
+                    pass
+            elif provider == "seedance25" and charged and seedance25_refund_pending:
+                try:
+                    _update_workspace_generation(generation_id, {
+                        "status": "failed",
+                        "error_code": "refund_pending",
+                        "error_message": f"{str(e)[:650]} | token refund pending; do not resubmit.",
+                    })
+                except Exception:
+                    pass
             else:
                 _mark_workspace_generation_failed(
                     generation_id,
@@ -7730,6 +7790,16 @@ async def workspace_video_run(
             raise HTTPException(
                 status_code=503,
                 detail="Wan 3.0 queue state is being reconciled automatically. The job will continue if Redis accepted it; otherwise tokens will be refunded.",
+            )
+        if provider == "seedance25" and seedance25_queue_pending:
+            raise HTTPException(
+                status_code=503,
+                detail="Не удалось однозначно подтвердить постановку Seedance 2.5 в очередь. Возврат не выполнялся, чтобы не допустить бесплатную генерацию. Не отправляйте запрос повторно; требуется сверка состояния очереди.",
+            )
+        if provider == "seedance25" and seedance25_refund_pending:
+            raise HTTPException(
+                status_code=503,
+                detail="Seedance 2.5: возврат токенов не подтверждён. Запрос не отправляйте повторно; требуется сверка биллинга.",
             )
         raise HTTPException(status_code=500, detail=f"Video run failed: {e}")
 
