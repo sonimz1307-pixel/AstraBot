@@ -26,6 +26,8 @@ const BOOT_QUERY = new URLSearchParams(window.location.search || '');
 const NB3_PREVIEW_HOST = window.location.hostname.toLowerCase();
 const NB3_PREVIEW = ((['localhost', '127.0.0.1', '[::1]'].includes(NB3_PREVIEW_HOST) || !!STAGING_PREVIEW_MATCH)
   && BOOT_QUERY.get('nb3_preview') === '1');
+// Isolated GPT Image 2.6 UI preview is available only on its dedicated Render staging hostname.
+const GPT_IMAGE26_PREVIEW = !!STAGING_PREVIEW_MATCH && BOOT_QUERY.get('gpt_image26_preview') === '1';
 let nb3LiveAvailable = false;
 const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
 const PARTNER_PAYOUT_REQUEST_KEY = 'astrabot:partnerPayoutIdempotencyKey';
@@ -910,7 +912,7 @@ const IMAGE_REGISTRY = {
     },
   },
   gpt_image_26: {
-    name: 'GPT Image 2.6',
+    name: GPT_IMAGE26_PREVIEW ? 'GPT Image 2.6 · Preview' : 'GPT Image 2.6',
     models: {
       'gpt-image-2.6-flare': {
         name: 'GPT Image 2.6 Flare · Fast',
@@ -2797,6 +2799,7 @@ function imageRunCost() {
 }
 
 function imageRunButtonLabel() {
+  if (state.image.provider === 'gpt_image_26' && GPT_IMAGE26_PREVIEW) return 'Предпросмотр · запуск отключён';
   if (state.image.provider === 'nano_banana_3') {
     if (NB3_PREVIEW) return 'Предпросмотр · запуск отключён';
     const cost = nb3Tariff(state.image.resolution);
@@ -4416,6 +4419,9 @@ function mobilePrimaryRunMeta() {
     return { label, icon: locked ? '⏳' : '✦', disabled: locked, runnable: true };
   }
   if (state.studio === 'image') {
+    if (state.image.provider === 'gpt_image_26' && GPT_IMAGE26_PREVIEW) {
+      return { label: 'Предпросмотр', icon: '✓', disabled: true, runnable: false };
+    }
     if (state.image.provider === 'nano_banana_3') {
       if (NB3_PREVIEW) return { label: 'Тест', icon: '✓', disabled: !nb3ValidationAvailable || nb3Checking, runnable: false };
       const cost = nb3Tariff(state.image.resolution);
@@ -4467,6 +4473,9 @@ function runMobilePrimaryAction() {
 
 function mobileSettingsHint() {
   const english = isEnglishInterface();
+  if (state.studio === 'image' && state.image.provider === 'gpt_image_26' && GPT_IMAGE26_PREVIEW) {
+    return english ? 'Preview only. GPT Image 2.6 generation is disabled; no tokens can be charged.' : 'Только предпросмотр. Генерация GPT Image 2.6 отключена, списание токенов невозможно.';
+  }
   if (state.studio === 'image' && state.image.provider === 'nano_banana_3') {
     if (NB3_PREVIEW) return english ? 'Tap “Test” at the bottom. No tokens are charged.' : 'Нажмите «Тест» внизу экрана. Токены не списываются.';
     return english ? 'Check Nano Banana 3 settings and tariff before generating.' : 'Проверьте параметры и тариф перед запуском Nano Banana 3.';
@@ -4548,6 +4557,7 @@ function renderMobileChrome() {
     ? (runtime.mobileUi.sheetKind === 'history' ? 'mobile-open-history' : 'mobile-open-settings')
     : 'mobile-show-create';
   document.body.classList.toggle('nb3-preview', NB3_PREVIEW && state.studio === 'image' && state.image.provider === 'nano_banana_3');
+  document.body.classList.toggle('gpt-image26-preview', GPT_IMAGE26_PREVIEW && state.studio === 'image' && state.image.provider === 'gpt_image_26');
   const primaryMeta = mobilePrimaryRunMeta();
   const createLabel = document.getElementById('mobileCreateLabel');
   const createIcon = document.getElementById('mobileCreateIcon');
@@ -8909,8 +8919,8 @@ function renderImageInspector() {
     <div class="inspector-card studio-run-card">
       ${state.image.provider === 'nano_banana_3' && NB3_PREVIEW && nb3ValidationAvailable
         ? '<button type="button" class="btn primary full" data-action="validate-nb3">Тестовый запуск без списания</button>'
-        : `<button class="btn primary full ${state.image.isGenerating ? 'loading' : ''}" data-action="run-image" ${state.image.isGenerating || (state.image.provider === 'nano_banana_3' && (!nb3LiveAvailable || NB3_PREVIEW)) ? 'disabled' : ''}>${escapeHtml(imageRunButtonLabel())}</button>`}
-      <div class="help-text" style="margin-top:10px;">${state.image.provider === 'nano_banana_3' ? 'Используются тестовые тарифы.' : escapeHtml(state.image.statusText || 'Стоимость и режим генерации зависят от выбранного семейства.')}</div>
+        : `<button class="btn primary full ${state.image.isGenerating ? 'loading' : ''}" data-action="run-image" ${state.image.isGenerating || (state.image.provider === 'nano_banana_3' && (!nb3LiveAvailable || NB3_PREVIEW)) || (state.image.provider === 'gpt_image_26' && GPT_IMAGE26_PREVIEW) ? 'disabled' : ''}>${escapeHtml(imageRunButtonLabel())}</button>`}
+      <div class="help-text" style="margin-top:10px;">${state.image.provider === 'nano_banana_3' ? 'Используются тестовые тарифы.' : escapeHtml(state.image.statusText || (state.image.provider === 'gpt_image_26' && GPT_IMAGE26_PREVIEW ? 'Тестовый интерфейс. Генерации отключены.' : 'Стоимость и режим генерации зависят от выбранного семейства.'))}</div>
     </div>
     ${renderMobileSettingsSaveCard()}
   `;
@@ -10726,6 +10736,11 @@ async function runVideo() {
 
 
 async function runImage() {
+  // Staging preview is display-only and must never reach an image-generation route.
+  if (state.image.provider === 'gpt_image_26' && GPT_IMAGE26_PREVIEW) {
+    toast('info', 'GPT Image 2.6', 'Предпросмотр: генерации отключены, токены не списываются.');
+    return;
+  }
   // Preview mode is validation-only. Live requests require a server-issued
   // quote and both explicit backend activation gates.
   if (state.image.provider === 'nano_banana_3' && (NB3_PREVIEW || !nb3LiveAvailable)) {
@@ -13997,6 +14012,17 @@ async function init() {
   applyProfilePreferences();
   normalizeMobileStartupView();
   initMobileSplash();
+  if (GPT_IMAGE26_PREVIEW) {
+    const tariffsLoaded = await loadImage26Tariffs();
+    state.view = 'workspace';
+    state.studio = 'image';
+    Object.assign(state.image, {
+      provider: 'gpt_image_26', model: 'gpt-image-2.6-flare', mode: 'text_to_image', panel: 'params',
+      statusText: tariffsLoaded ? 'Тарифы получены с изолированного staging Backend. Генерации отключены.' : 'Не удалось получить тестовые тарифы. Генерации отключены.',
+    });
+    render();
+    return;
+  }
   if (NB3_PREVIEW) {
     await loadNb3PreviewTariffs();
     state.view = 'workspace';
