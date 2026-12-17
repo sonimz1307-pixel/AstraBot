@@ -14,6 +14,7 @@ from tg_update_queue import (
     heartbeat_tg_update_job,
     requeue_stale_tg_updates,
 )
+from telegram_http_client import telegram_http_pool
 from telegram_update_metrics import format_worker_update_timing, telegram_update_kind
 
 
@@ -27,13 +28,16 @@ TG_UPDATE_RECOVERY_INTERVAL_SEC = float(os.getenv("TG_UPDATE_RECOVERY_INTERVAL_S
 TG_UPDATE_MAX_ATTEMPTS = max(1, int(os.getenv("TG_UPDATE_MAX_ATTEMPTS", "3") or "3"))
 
 
-async def _heartbeat_loop(job_id: str, stop_event: asyncio.Event) -> None:
+async def _heartbeat_loop(job_id: str, lease_owner: str, stop_event: asyncio.Event) -> None:
     while not stop_event.is_set():
         try:
             await asyncio.wait_for(stop_event.wait(), timeout=max(5.0, TG_UPDATE_HEARTBEAT_SEC))
         except asyncio.TimeoutError:
             try:
-                await heartbeat_tg_update_job(job_id, queue_name=TG_UPDATE_QUEUE_NAME)
+                owned = await heartbeat_tg_update_job(job_id, queue_name=TG_UPDATE_QUEUE_NAME, lease_owner=lease_owner)
+                if not owned:
+                    print("[tg_update_worker] lease lost during heartbeat", flush=True)
+                    return
             except Exception as exc:
                 print(f"[tg_update_worker] heartbeat error job_id={job_id}: {exc!r}", flush=True)
 
@@ -90,8 +94,9 @@ async def main_loop() -> None:
                 continue
 
             job_id = str(job.get("_queue_job_id") or job.get("job_id") or "")
+            lease_owner = str(job.get("_lease_owner") or "")
             stop_heartbeat = asyncio.Event()
-            heartbeat_task = asyncio.create_task(_heartbeat_loop(job_id, stop_heartbeat)) if job_id else None
+            heartbeat_task = asyncio.create_task(_heartbeat_loop(job_id, lease_owner, stop_heartbeat)) if job_id and lease_owner else None
 
             update = job.get("update")
             update_kind = telegram_update_kind(update)
@@ -117,10 +122,13 @@ async def main_loop() -> None:
                     handler_ms = (time.perf_counter() - handler_started) * 1000.0
 
                     finalize_started = time.perf_counter()
-                    if job_id:
-                        await ack_tg_update_job(job_id, queue_name=TG_UPDATE_QUEUE_NAME)
+                    acked = bool(job_id and lease_owner) and await ack_tg_update_job(
+                        job_id, queue_name=TG_UPDATE_QUEUE_NAME, lease_owner=lease_owner,
+                    )
                     finalize_ms = (time.perf_counter() - finalize_started) * 1000.0
-                    outcome = "success"
+                    outcome = "success" if acked else "error"
+                    if not acked:
+                        print("[tg_update_worker] ACK refused: lease lost", flush=True)
                 except asyncio.CancelledError:
                     if handler_ms is None:
                         handler_ms = (time.perf_counter() - handler_started) * 1000.0
@@ -184,10 +192,15 @@ async def main_loop() -> None:
             await asyncio.sleep(TG_UPDATE_WORKER_SLEEP_SEC)
 
 
+async def run_worker() -> None:
+    async with telegram_http_pool():
+        await main_loop()
+
+
 if __name__ == "__main__":
     with supabase_connection_fallback(
         os.getenv("SUPABASE_URL", ""),
         os.getenv("TG_UPDATE_SUPABASE_FALLBACK_URL", ""),
         worker="tg_update",
     ):
-        asyncio.run(main_loop())
+        asyncio.run(run_worker())
