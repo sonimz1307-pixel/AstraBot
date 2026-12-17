@@ -84,7 +84,7 @@ class SubjectPayment:
     state: str
 
 
-def calculate_linked(visits, registrations, payments, proofs, *, observed_from, as_of):
+def calculate_linked(visits, registrations, payments, proofs, *, observed_from, as_of, refunds=None):
     """Return aggregate report only; no subject or canonical IDs in output.
 
     Registration proofs may predate the observed cohort. Unresolved registration
@@ -108,7 +108,7 @@ def calculate_linked(visits, registrations, payments, proofs, *, observed_from, 
     resolved_payments = [Payment(p.provider, p.order, index.resolve(p.subject, p.at),
                                  p.at, p.kopecks, p.state) for p in payments]
     result = calculate(resolved_visits, resolved_regs, resolved_payments,
-                       observed_from=observed_from, as_of=as_of)
+                       observed_from=observed_from, as_of=as_of, refunds=refunds)
     result["unresolved_registration_records"] = unresolved_regs
     result["identity_mode"] = "explicit_fixture_proof_only"
     return result
