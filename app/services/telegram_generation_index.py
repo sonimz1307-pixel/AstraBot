@@ -130,15 +130,19 @@ async def _video_status(model, job_id):
     return "Запрос принят; текущий статус не подтверждён"
 
 
-async def read_confirmed_image_jobs(chat_id, user_id, limit=10):
+async def read_confirmed_image_jobs(chat_id, user_id, limit=10, *, category_filter="all"):
     # Original internal function name retained for compatibility.
     key = index_key(chat_id, user_id)
     if type(limit) is not int or not 1 <= limit <= MAX_ENTRIES:
         raise ValueError("invalid limit")
+    if category_filter not in ("all", "image", "video", "music", "voice"):
+        raise ValueError("invalid category filter")
+    if category_filter in ("music", "voice"):
+        return []  # These categories are not indexed yet.
     redis = await get_redis()
     seconds, micros = await redis.time()
     now = float(seconds) + float(micros) / 1000000
-    rows = await redis.zrevrangebyscore(key, now, now - TTL_SECONDS, start=0, num=limit, withscores=True)
+    rows = await redis.zrevrangebyscore(key, now, now - TTL_SECONDS, start=0, num=limit if category_filter == "all" else MAX_ENTRIES, withscores=True)
     metadata = []
     state_keys = []
     for member, stamp in rows:
@@ -147,13 +151,19 @@ async def read_confirmed_image_jobs(chat_id, user_id, limit=10):
             raise ValueError("invalid index")
         if model in MODELS:
             job_id = _canonical_job_id(job_id)
+            if category_filter == "video":
+                continue
             _, _, prefix, title = MODELS[model]
             state_keys.append(prefix + job_id)
             metadata.append((model, job_id, title, stamp, len(state_keys)-1))
         elif model in VIDEO_MODELS and len(job_id) == 32 and UUID(job_id).hex == job_id:
+            if category_filter == "image":
+                continue
             metadata.append((model, job_id, VIDEO_MODELS[model][2], stamp, None))
         else:
             raise ValueError("invalid index")
+        if len(metadata) >= limit:
+            break
     if not metadata:
         return []
     states = await redis.mget(state_keys) if state_keys else []
