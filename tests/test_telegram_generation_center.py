@@ -193,6 +193,34 @@ class GenerationCenterHandlerTests(unittest.IsolatedAsyncioTestCase):
             charge.assert_not_called()
             enqueue.assert_not_awaited()
 
+    async def test_category_navigation_preserves_draft(self):
+        import main as bot
+        with (
+            patch.dict(os.environ, {"NABEX_TG_GENERATION_CENTER": "1"}),
+            patch.object(bot, "STATE", {}),
+            patch.object(bot, "PROCESSED_MESSAGES", {}),
+            patch.object(bot, "_schedule_track_user_activity"),
+            patch.object(bot, "_is_admin", return_value=False),
+            patch.object(bot, "_tg_generation_center_preview", new_callable=AsyncMock, return_value="История") as read,
+            patch.object(bot, "tg_send_message", new_callable=AsyncMock) as send,
+            patch.object(bot, "add_tokens") as charge,
+            patch.object(bot, "enqueue_job", new_callable=AsyncMock) as enqueue,
+        ):
+            st = bot._ensure_state(101, 101)
+            st["mode"] = "seedance_omni"
+            st["seedance_omni"] = {"prompt": "keep draft"}
+            for i, (label, category) in enumerate(bot._TG_GENERATION_CATEGORY_LABELS.items(), 1):
+                await bot._process_telegram_update_impl({"message": {
+                    "message_id": i, "chat": {"id": 101, "type": "private"},
+                    "from": {"id": 101}, "text": label,
+                }})
+                read.assert_awaited_with(101, category)
+                self.assertEqual(st["mode"], "seedance_omni")
+                self.assertEqual(st["seedance_omni"], {"prompt": "keep draft"})
+                self.assertEqual(send.await_args.kwargs["reply_markup"], bot._tg_generation_category_keyboard())
+            charge.assert_not_called()
+            enqueue.assert_not_awaited()
+
     async def test_group_entry_does_not_read_history(self):
         import main as bot
         with (
