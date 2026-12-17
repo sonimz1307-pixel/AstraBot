@@ -2400,8 +2400,35 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
       }
     }catch(e){}
 
-    const WEBAPP_VIDEO_LOCK_KEY = 'astrabot:tgVideoSettingsLock';
-    const WEBAPP_VIDEO_SETTINGS_KEY = 'astrabot:tgVideoRememberedSettings';
+    // Device-only preferences, never authentication or billing authority.
+    // Do not read old shared keys: their account ownership is unknown.
+    function videoPreferenceKeys(){
+      const id = String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id ?? '');
+      if (!/^[1-9][0-9]{0,15}$/.test(id)) return null;
+      return {
+        lock: `astrabot:tgVideoSettingsLock:v2:${id}`,
+        settings: `astrabot:tgVideoRememberedSettings:v2:${id}`,
+      };
+    }
+
+    const VIDEO_PREFERENCE_FIELDS = new Set([
+      'provider', 'kling_version', 'flow', 'mode', 'duration', 'aspect_ratio',
+      'gen_mode', 'resolution', 'quality', 'enable_audio', 'variant', 'model',
+      'generate_audio', 'use_last_frame', 'use_refs', 'provider_mode', 'tier', 'type',
+    ]);
+
+    function sanitizeVideoPreferences(payload){
+      const clean = {};
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return clean;
+      for (const field of VIDEO_PREFERENCE_FIELDS){
+        const value = payload[field];
+        if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) ||
+            (typeof value === 'string' && value.length <= 64 && /^[a-zA-Z0-9_:.\/-]+$/.test(value))){
+          clean[field] = value;
+        }
+      }
+      return clean;
+    }
 
     function readStorageJson(key, fallback){
       try{
@@ -2427,17 +2454,20 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
     }
 
     function isWebappRememberEnabled(){
-      return !!webappRememberToggle()?.checked;
+      return !!videoPreferenceKeys() && !!webappRememberToggle()?.checked;
     }
 
     function updateRememberVideoSettingsUi(){
       const enabled = isWebappRememberEnabled();
+      const available = !!videoPreferenceKeys();
       const label = qs('#rememberVideoSettingsLabel');
       const desc = qs('#rememberVideoSettingsDesc');
       if (label) label.textContent = enabled ? '🔒 Запоминать настройки' : '🔓 Запоминать настройки';
-      if (desc) desc.textContent = enabled
-        ? 'Замок включён: последние параметры будут восстановлены отдельно для каждой видеомодели.'
-        : 'Сохраняет последние параметры отдельно для каждой видеомодели на этом устройстве.';
+      if (desc) desc.textContent = !available
+        ? 'Сохранение недоступно: Telegram не передал идентификатор аккаунта.'
+        : enabled
+          ? 'Замок включён: параметры сохраняются для этого аккаунта на этом устройстве.'
+          : 'Сохраняет последние параметры отдельно для каждой видеомодели на этом устройстве.';
     }
 
     function setRadioValue(name, value){
@@ -2489,10 +2519,7 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
           payload.enable_audio = getKling3NewAudio();
           payload.duration = getKling3NewDuration();
           payload.aspect_ratio = getKling3NewAspect();
-          payload.kling3NewShots = (Array.isArray(getK3NShotStore()) ? getK3NShotStore() : []).map((shot) => ({
-            prompt: String((shot && shot.prompt) || ''),
-            duration: String((shot && shot.duration) || '3'),
-          }));
+          // Prompts and shot drafts are not preferences.
         }
       } else if (provider === 'seedance') {
         payload.variant = getSeedanceVariant();
@@ -2553,14 +2580,17 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
 
     function persistRememberedSettings(){
       if (!isWebappRememberEnabled()) return;
-      const store = readStorageJson(WEBAPP_VIDEO_SETTINGS_KEY, {});
-      const payload = captureRememberedSettings();
+      const keys = videoPreferenceKeys();
+      if (!keys) return;
+      const raw = readStorageJson(keys.settings, {});
+      const store = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+      const payload = sanitizeVideoPreferences(captureRememberedSettings());
       const key = getCurrentRememberedModelKey();
       store[key] = payload;
       store.__last_key = key;
       store.__last_provider = payload.provider || getProvider();
-      writeStorageJson(WEBAPP_VIDEO_SETTINGS_KEY, store);
-      try{ localStorage.setItem(WEBAPP_VIDEO_LOCK_KEY, '1'); }catch(e){}
+      writeStorageJson(keys.settings, store);
+      try{ localStorage.setItem(keys.lock, '1'); }catch(e){}
     }
 
     function applyRememberedSettings(payload){
@@ -2594,13 +2624,7 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
           if (audio) audio.checked = !!payload.enable_audio;
           if (payload.duration) setSelectValue('kling3_new_duration', payload.duration);
           if (payload.aspect_ratio) setSelectValue('kling3_new_aspect', payload.aspect_ratio);
-          if (Array.isArray(payload.kling3NewShots) && payload.kling3NewShots.length) {
-            window.__k3n_shots_store = payload.kling3NewShots.map((shot) => ({
-              prompt: String((shot && shot.prompt) || ''),
-              duration: String((shot && shot.duration) || '3'),
-            }));
-            renderKling3NewEditors();
-          }
+          // Never restore prompt drafts from device preferences.
         }
         updateKlingUI();
       } else if (provider === 'seedance') {
@@ -2674,22 +2698,29 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
 
     function restoreRememberedSettings(){
       if (!isWebappRememberEnabled()) return false;
-      const store = readStorageJson(WEBAPP_VIDEO_SETTINGS_KEY, {});
+      const keys = videoPreferenceKeys();
+      if (!keys) return false;
+      const store = readStorageJson(keys.settings, {});
+      if (!store || typeof store !== 'object' || Array.isArray(store)) return false;
       const lastProvider = String(store.__last_provider || '');
       if (lastProvider) setRadioValue('provider', lastProvider);
       updateProviderUI();
       const key = String(store.__last_key || getCurrentRememberedModelKey() || '');
       if (!key) return false;
-      return applyRememberedSettings(store[key]);
+      return applyRememberedSettings(sanitizeVideoPreferences(store[key]));
     }
 
     function initRememberedSettingsUi(){
       const toggle = webappRememberToggle();
       if (!toggle) return;
-      try{ toggle.checked = localStorage.getItem(WEBAPP_VIDEO_LOCK_KEY) === '1'; }catch(e){ toggle.checked = false; }
+      const keys = videoPreferenceKeys();
+      toggle.disabled = !keys;
+      try{ toggle.checked = !!keys && localStorage.getItem(keys.lock) === '1'; }catch(e){ toggle.checked = false; }
       updateRememberVideoSettingsUi();
       toggle.addEventListener('change', () => {
-        try{ localStorage.setItem(WEBAPP_VIDEO_LOCK_KEY, toggle.checked ? '1' : '0'); }catch(e){}
+        const currentKeys = videoPreferenceKeys();
+        if (!currentKeys) return;
+        try{ localStorage.setItem(currentKeys.lock, toggle.checked ? '1' : '0'); }catch(e){}
         updateRememberVideoSettingsUi();
         if (toggle.checked) persistRememberedSettings();
       });

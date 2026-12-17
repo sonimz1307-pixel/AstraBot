@@ -94,3 +94,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_telegram_http_client.py' -v
       - name: Test model settings state on disposable Redis
         run: python -m unittest discover -s tests -p 'test_telegram_model_settings_state.py' -v
+      - name: Test device-scoped Telegram video preferences
+        run: node --test tests/test_telegram_video_preferences.cjs
