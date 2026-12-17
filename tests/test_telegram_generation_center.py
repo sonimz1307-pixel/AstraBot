@@ -206,5 +206,108 @@ class GenerationCenterHandlerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual("📂 Мои генерации" in buttons, enabled == "1")
 
 
+@unittest.skipUnless(os.getenv("NABEX_TEST_REDIS_URL"), "disposable Redis required")
+class GenerationIndexRedisTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from urllib.parse import urlsplit
+        from uuid import uuid4
+        from redis.asyncio import Redis
+        from app.services import telegram_generation_index as index
+        url = os.environ["NABEX_TEST_REDIS_URL"]
+        parsed = urlsplit(url)
+        if parsed.scheme != "redis" or parsed.hostname not in ("127.0.0.1", "localhost") or parsed.path != "/15":
+            self.fail("Tests require disposable loopback Redis database 15")
+        self.index = index
+        self.redis = Redis.from_url(url, decode_responses=True)
+        self.user = int(uuid4().hex[:12], 16) + 1
+        self.keys = [index.index_key(self.user, self.user), index.index_key(self.user + 1, self.user + 1)]
+        patcher = patch.object(index, "get_redis", new=AsyncMock(return_value=self.redis))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        async def cleanup():
+            try:
+                await self.redis.delete(*self.keys)
+            finally:
+                await self.redis.aclose()
+        self.addAsyncCleanup(cleanup)
+        self.assertTrue(await self.redis.ping())
+
+    def job(self, model="nano-banana-3"):
+        from uuid import uuid4
+        job_id = str(uuid4())
+        kind, provider, prefix, _ = self.index.MODELS[model]
+        self.keys.append(prefix + job_id)
+        return {"job_id": job_id, "generation_id": job_id, "model": model,
+                "kind": kind, "provider": provider, "user_id": self.user,
+                "chat_id": self.user, "prompt": "private prompt", "photo_file_ids": ["private ref"]}
+
+    async def test_index_owner_dedupe_and_status_without_private_data(self):
+        job = self.job()
+        await self.index.record_confirmed_image_job(self.user, self.user, job)
+        await self.index.record_confirmed_image_job(self.user, self.user, job)
+        self.assertEqual(await self.redis.zcard(self.keys[0]), 1)
+        self.assertGreater(await self.redis.ttl(self.keys[0]), 0)
+        self.assertLessEqual(await self.redis.ttl(self.keys[0]), self.index.TTL_SECONDS)
+        self.assertEqual(await self.index.read_confirmed_image_jobs(self.user+1, self.user+1), [])
+        result = await self.index.read_confirmed_image_jobs(self.user, self.user)
+        self.assertIn("не подтверждён", result[0]["status"])
+        await self.redis.set(self.keys[-1], "terminal")
+        result = await self.index.read_confirmed_image_jobs(self.user, self.user)
+        self.assertIn("результат не подтверждён", result[0]["status"])
+        await self.redis.set(self.keys[-1], "task:private-provider-id")
+        result = await self.index.read_confirmed_image_jobs(self.user, self.user)
+        self.assertIn("Передано провайдеру", result[0]["status"])
+        for secret in ("private-provider-id", "private prompt", "private ref", job["job_id"]):
+            self.assertNotIn(secret, str(result))
+        self.assertNotIn("private", str(await self.redis.zrange(self.keys[0], 0, -1)))
+
+    async def test_bound_and_stale_entries(self):
+        import time
+        stale = self.job()
+        await self.redis.zadd(self.keys[0], {stale["model"]+":"+stale["job_id"]: time.time()-self.index.TTL_SECONDS-60})
+        for _ in range(self.index.MAX_ENTRIES + 2):
+            await self.index.record_confirmed_image_job(self.user, self.user, self.job())
+        self.assertEqual(await self.redis.zcard(self.keys[0]), self.index.MAX_ENTRIES)
+        self.assertEqual(len(await self.index.read_confirmed_image_jobs(self.user, self.user, 5)), 5)
+        self.assertIsNone(await self.redis.zscore(self.keys[0], stale["model"]+":"+stale["job_id"]))
+
+    async def test_reject_foreign_owner_and_workspace_jobs(self):
+        job = self.job()
+        with self.assertRaises(ValueError):
+            await self.index.record_confirmed_image_job(self.user+1, self.user+1, job)
+        with self.assertRaises(ValueError):
+            await self.index.record_confirmed_image_job(-100, self.user, job)
+        job["kind"] = "workspace_image_run"
+        with self.assertRaises(ValueError):
+            await self.index.record_confirmed_image_job(self.user, self.user, job)
+        self.assertEqual(await self.redis.zcard(self.keys[0]), 0)
+
+    async def test_both_model_families_use_existing_state(self):
+        for model in self.index.MODELS:
+            job = self.job(model)
+            await self.index.record_confirmed_image_job(self.user, self.user, job)
+            await self.redis.set(self.keys[-1], "failed:private")
+        items = await self.index.read_confirmed_image_jobs(self.user, self.user)
+        self.assertEqual(len(items), 3)
+        self.assertTrue(all("возврат не подтверждён" in item["status"] for item in items))
+
+
+class GenerationIndexIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_optional_index_failure_is_nonfatal_and_group_is_excluded(self):
+        import main as bot
+        with (
+            patch.dict(os.environ, {"NABEX_TG_GENERATION_CENTER": "1", "NABEX_TG_GENERATION_CENTER_INDEX": "0"}),
+            patch.object(bot, "record_confirmed_image_job", new_callable=AsyncMock, side_effect=RuntimeError("test")) as write,
+        ):
+            await bot._tg_index_confirmed_image_job(101, 101, {"type": "private"}, {})
+            write.assert_not_awaited()
+            with patch.dict(os.environ, {"NABEX_TG_GENERATION_CENTER_INDEX": "1"}):
+                await bot._tg_index_confirmed_image_job(-100, 101, {"type": "group"}, {})
+                write.assert_not_awaited()
+                await bot._tg_index_confirmed_image_job(101, 101, {"type": "private"}, {})
+                write.assert_awaited_once()
+
+
 if __name__ == "__main__":
     unittest.main()

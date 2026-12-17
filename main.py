@@ -70,6 +70,9 @@ from app.services.telegram_generation_center import (
     is_generation_center_entry, read_workspace_generation_preview,
     format_workspace_generation_preview,
 )
+from app.services.telegram_generation_index import (
+    record_confirmed_image_job, read_confirmed_image_jobs, format_telegram_image_jobs,
+)
 from kling_flow import run_motion_control_from_bytes, run_image_to_video_from_bytes, run_text_to_video_from_prompt, upload_bytes_to_supabase
 from kling3_motion_kie import run_kling3_motion_kie_from_bytes, normalize_kling3_motion_resolution
 from veo_flow import run_veo_text_to_video, run_veo_image_to_video
@@ -4989,6 +4992,21 @@ def _tg_generation_center_enabled() -> bool:
     return os.getenv("NABEX_TG_GENERATION_CENTER", "").strip() == "1"
 
 
+def _tg_generation_index_enabled() -> bool:
+    return _tg_generation_center_enabled() and os.getenv("NABEX_TG_GENERATION_CENTER_INDEX", "").strip() == "1"
+
+
+async def _tg_index_confirmed_image_job(chat_id, user_id, chat, job):
+    # Indexing is strictly post-enqueue and best effort. Never propagate an
+    # index failure into billing, retry or refund logic.
+    if not _tg_generation_index_enabled() or chat.get("type") != "private" or chat_id != user_id:
+        return
+    try:
+        await asyncio.wait_for(record_confirmed_image_job(chat_id, user_id, job), timeout=0.4)
+    except Exception:
+        logging.warning("Telegram generation index write unavailable")
+
+
 # Limit concurrent reads even if a timed-out client request continues in a thread.
 _TG_GENERATION_CENTER_READS = set()
 _TG_GENERATION_CENTER_MAX_READS = 2
@@ -5002,7 +5020,14 @@ async def _tg_generation_center_preview(user_id: int) -> str:
     async def read():
         try:
             result = await asyncio.to_thread(read_workspace_generation_preview, sb, user_id, 10)
-            return format_workspace_generation_preview(result)
+            rendered = format_workspace_generation_preview(result)
+            if _tg_generation_index_enabled():
+                try:
+                    jobs = await asyncio.wait_for(read_confirmed_image_jobs(user_id, user_id, 10), timeout=0.5)
+                    rendered += "\n" + format_telegram_image_jobs(jobs)
+                except Exception:
+                    rendered += "\n\nTelegram — история запросов временно недоступна."
+            return rendered
         finally:
             _TG_GENERATION_CENTER_READS.discard(user_id)
 
@@ -19931,6 +19956,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         logging.exception("GPT Image 2.6 Telegram enqueue refund could not be confirmed")
                 await tg_send_message(chat_id, "❌ Не удалось поставить GPT Image 2.6 в очередь." + (" Токены возвращены." if refund_ok else " Статус возврата требует проверки.") + f"\n{str(exc)[:250]}", reply_markup=_main_menu_for(user_id))
                 return {"ok": True}
+            await _tg_index_confirmed_image_job(chat_id, user_id, chat, job)
             await tg_send_message(chat_id, f"✅ GPT Image 2.6 {model}: запрос принят. Списано {cost_tokens} токен(а).", reply_markup=_main_menu_for(user_id))
             st[state_key] = {**gi26, "step": "need_prompt" if not is_i2i else "need_image", "photo_file_ids": [] if is_i2i else gi26.get("photo_file_ids", [])}
             st["ts"] = _now()
@@ -20010,6 +20036,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 except Exception:
                     await tg_send_message(chat_id, "⚠️ Nano Banana 3 не попала в очередь, но возврат пока не подтверждён. Повторно запрос не отправляй; требуется сверка.")
                 return {"ok": True}
+            await _tg_index_confirmed_image_job(chat_id, user_id, chat, job)
             await tg_send_message(chat_id, f"✅ Nano Banana 3: запрос принят. Разрешение {resolution}, списано {cost_tokens} токен(а).", reply_markup=_main_menu_for(user_id))
             st[state_key] = {**nb3, "step": "need_prompt" if not is_i2i else "need_image", "photo_file_ids": [] if is_i2i else nb3.get("photo_file_ids", [])}
             st["ts"] = _now()

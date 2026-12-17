@@ -17,3 +17,7 @@ The UI must label this initial view as Workspace history, not all generations.
 No extra infrastructure or paid generation tests are required for this slice.
 
 Feature flag: NABEX_TG_GENERATION_CENTER=1 (default off). The private-chat command /generations and exact menu label are read-only and preserve the current mode. No live database query was executed during development.
+
+## Optional Telegram image queue index
+
+A second flag NABEX_TG_GENERATION_CENTER_INDEX=1 (both flags must be on) adds a bounded 30-entry, seven-day per-private-user sorted set on existing Redis. Writes are best-effort only after confirmed enqueue for NB3 and GPT Image 2.6; failures never reach refund or submission logic. Reads use known existing submission keys. Terminal is not proof of success, failure is not proof of refund. No provider task IDs, prompts, URLs or financial data are rendered. No backfill or scan of global queues; older jobs and other models remain outside this index. Workspace and Telegram sections can overlap. No production flags or services changed.
