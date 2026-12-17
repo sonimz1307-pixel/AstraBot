@@ -440,6 +440,93 @@ class SettingsRedisTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await state.load_settings(self.user, self.user))
             self.assertIn("не подтверждено", send.await_args.args[1])
 
+    async def test_gpt_image_2_preferences_restore_legacy_and_reset(self):
+        import main as bot
+        initial = await state.save_settings(self.user, self.user, {
+            "nano_banana_3_settings": {"resolution": "4K"},
+        }, expected_revision=None)
+        with (
+            patch.dict(os.environ, {"NABEX_TG_MODEL_SETTINGS_PERSISTENCE": "1"}),
+            patch.object(bot, "STATE", {}),
+            patch.object(bot, "PROCESSED_MESSAGES", {}),
+            patch.object(bot, "_schedule_track_user_activity"),
+            patch.object(bot, "_gpt_image_2_kie_user_cost", return_value=1),
+            patch.object(bot, "tg_answer_callback_query", new_callable=AsyncMock),
+            patch.object(bot, "tg_send_message", new_callable=AsyncMock),
+            patch.object(bot, "add_tokens") as charge,
+            patch.object(bot, "enqueue_job", new_callable=AsyncMock) as enqueue,
+        ):
+            seq = 0
+
+            async def message(label):
+                nonlocal seq
+                seq += 1
+                await bot._process_telegram_update_impl({"message": {
+                    "message_id": seq, "from": {"id": self.user},
+                    "chat": {"id": self.user, "type": "private"}, "text": label,
+                }})
+
+            async def callback(data):
+                await bot._process_telegram_update_impl({"callback_query": {
+                    "id": data, "from": {"id": self.user},
+                    "message": {"chat": {"id": self.user, "type": "private"}},
+                    "data": data,
+                }})
+
+            await message("GPT Image 2.0")
+            await message("Текст→Картинка")
+            await callback("gi2k:t2i:res:4K")
+            await callback("gi2k:t2i:aspect:21:9")
+            saved = await state.load_settings(self.user, self.user)
+            self.assertEqual(saved["settings"]["gpt_image_2_kie_settings"], {"resolution": "4K", "aspect_ratio": "21:9"})
+            await callback("gi2k:t2i:res:8K")
+            self.assertEqual(await state.load_settings(self.user, self.user), saved)
+
+            bot.STATE.clear()
+            await message("GPT Image 2.0")
+            await message("Картинка→Картинка")
+            st = bot._ensure_state(self.user, self.user)
+            self.assertEqual(st["gpt_image_2_kie_i2i"]["resolution"], "4K")
+            self.assertEqual(st["gpt_image_2_kie_i2i"]["aspect_ratio"], "21:9")
+            st["gpt_image_2_kie_i2i"]["photo_file_ids"] = ["test-file"]
+            await callback("gi2k:i2i:reset")
+            current = await state.load_settings(self.user, self.user)
+            self.assertNotIn("gpt_image_2_kie_settings", current["settings"])
+            self.assertEqual(current["settings"]["nano_banana_3_settings"], initial["settings"]["nano_banana_3_settings"])
+            self.assertEqual(st["gpt_image_2_kie_i2i"]["resolution"], "2K")
+            self.assertEqual(st["gpt_image_2_kie_i2i"]["photo_file_ids"], ["test-file"])
+
+            await callback("gi2:t2i:aspect:1:1")
+            legacy = await state.load_settings(self.user, self.user)
+            self.assertEqual(legacy["settings"]["gpt_image_2_kie_settings"], {"resolution": "2K", "aspect_ratio": bot._legacy_gpt_image_2_aspect_to_kie("1:1")})
+            self.assertEqual(legacy["settings"]["nano_banana_3_settings"], initial["settings"]["nano_banana_3_settings"])
+            self.assertIsNone(await state.load_settings(self.other, self.other))
+            charge.assert_not_called()
+            enqueue.assert_not_awaited()
+
+    async def test_gpt_image_2_failed_save_keeps_active_references(self):
+        import main as bot
+        with (
+            patch.dict(os.environ, {"NABEX_TG_MODEL_SETTINGS_PERSISTENCE": "1"}),
+            patch.object(bot, "STATE", {}),
+            patch.object(bot, "_schedule_track_user_activity"),
+            patch.object(bot, "tg_answer_callback_query", new_callable=AsyncMock),
+            patch.object(bot, "tg_send_message", new_callable=AsyncMock) as send,
+            patch.object(state, "save_settings", new=AsyncMock(side_effect=state.SettingsConflict("changed"))),
+        ):
+            st = bot._ensure_state(self.user, self.user)
+            st["mode"] = "gpt_image_2_kie_i2i"
+            st["gpt_image_2_kie_i2i"] = {"resolution": "2K", "photo_file_ids": ["test-file"]}
+            before = dict(st["gpt_image_2_kie_i2i"])
+            await bot._process_telegram_update_impl({"callback_query": {
+                "id": "test", "from": {"id": self.user},
+                "message": {"chat": {"id": self.user, "type": "private"}},
+                "data": "gi2k:i2i:res:4K",
+            }})
+            self.assertEqual(st["gpt_image_2_kie_i2i"], before)
+            self.assertIsNone(await state.load_settings(self.user, self.user))
+            self.assertIn("не подтверждено", send.await_args.args[1])
+
     async def test_redis_failure_propagates(self):
         with patch.object(state, "get_redis", new=AsyncMock(side_effect=RuntimeError("unavailable"))):
             with self.assertRaisesRegex(RuntimeError, "unavailable"):

@@ -24,6 +24,10 @@ TTL_SECONDS = 7 * 24 * 3600
 MAX_BYTES = 2048
 VERSION = 1
 SCHEMAS = {
+    "gpt_image_2_kie_settings": {
+        "resolution": {"2K", "4K"},
+        "aspect_ratio": {"1:1", "4:3", "3:4", "16:9", "21:9", "9:16"},
+    },
     "seedream_5_pro_settings": {
         "resolution": {"1K", "2K"},
         "aspect_ratio": {"1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2"},

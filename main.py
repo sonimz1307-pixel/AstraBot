@@ -3079,7 +3079,7 @@ def _gpt_image_2_kie_options(current_resolution: str = "2K", current_aspect: str
     return normalize_gpt_image_2_kie_options(current_resolution, current_aspect, default_resolution="2K", default_aspect="16:9")
 
 
-def _gpt_image_2_kie_inline_kb(mode_key: str, current_aspect: str = "16:9", current_resolution: str = "2K", refs_count: int = 0) -> dict:
+def _gpt_image_2_kie_inline_kb(mode_key: str, current_aspect: str = "16:9", current_resolution: str = "2K", refs_count: int = 0, *, persistent: bool = False) -> dict:
     current_resolution, current_aspect = _gpt_image_2_kie_options(current_resolution, current_aspect)
     res_values = (("2K", "1 ток."), ("4K", "2 ток."))
     res_row = []
@@ -3104,6 +3104,8 @@ def _gpt_image_2_kie_inline_kb(mode_key: str, current_aspect: str = "16:9", curr
         if refs_count:
             action_row.append({"text": "🗑 Очистить фото", "callback_data": "gi2k:clear"})
         rows.append(action_row)
+    if persistent:
+        rows.append([{"text": "↩️ Сбросить настройки модели", "callback_data": f"gi2k:{mode_key}:reset"}])
     return {"inline_keyboard": rows}
 
 
@@ -11652,7 +11654,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     await tg_send_message(
                         chat_id,
                         "Сначала пришли хотя бы одно фото или сразу текст для генерации без фото.",
-                        reply_markup=_gpt_image_2_kie_inline_kb("i2i", current_aspect, current_resolution, 0),
+                        reply_markup=_gpt_image_2_kie_inline_kb("i2i", current_aspect, current_resolution, 0, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
                     )
                     return {"ok": True}
                 gi2k["step"] = "need_prompt"
@@ -11661,7 +11663,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 await tg_send_message(
                     chat_id,
                     f"✅ Фото зафиксированы: {len(refs)}/16\nТеперь пришли prompt одним сообщением. Цена: {_gpt_image_2_kie_user_cost(user_id, current_resolution)} ток.",
-                    reply_markup=_gpt_image_2_kie_inline_kb("i2i", current_aspect, current_resolution, len(refs)),
+                    reply_markup=_gpt_image_2_kie_inline_kb("i2i", current_aspect, current_resolution, len(refs), persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
                 )
                 return {"ok": True}
 
@@ -11681,49 +11683,74 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 await tg_send_message(
                     chat_id,
                     "🗑 Фото очищены. Можешь прислать новые фото до 16 штук или выбрать Text→Image.",
-                    reply_markup=_gpt_image_2_kie_inline_kb("i2i", current_aspect, current_resolution, 0),
+                    reply_markup=_gpt_image_2_kie_inline_kb("i2i", current_aspect, current_resolution, 0, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
                 )
                 return {"ok": True}
 
             mode_key = parts[1].strip() if len(parts) > 1 else ""
             action = parts[2].strip() if len(parts) > 2 else ""
             value = ":".join(parts[3:]).strip() if len(parts) > 3 else ""
-            if mode_key not in ("t2i", "i2i") or action not in ("res", "aspect"):
+            persistent = _tg_model_preferences_enabled(chat_id, user_id, chat)
+            if mode_key not in ("t2i", "i2i") or action not in ("res", "aspect", "reset"):
                 return {"ok": True}
+            if action == "reset" and (not persistent or data != f"gi2k:{mode_key}:reset"):
+                return {"ok": True}
+            record = None
+            if persistent:
+                schema = tg_model_preferences.SCHEMAS["gpt_image_2_kie_settings"]
+                if action == "res" and value not in schema["resolution"]:
+                    return {"ok": True}
+                if action == "aspect" and value not in schema["aspect_ratio"]:
+                    return {"ok": True}
+                ok, record = await _tg_model_preferences_read(chat_id, user_id)
+                if not ok:
+                    return {"ok": True}
 
             state_key = "gpt_image_2_kie_t2i" if mode_key == "t2i" else "gpt_image_2_kie_i2i"
             mode_name = "gpt_image_2_kie_t2i" if mode_key == "t2i" else "gpt_image_2_kie_i2i"
-            st["mode"] = mode_name
-            gi2k = st.get(state_key) or {
+            gi2k = dict(st.get(state_key) or {
                 "step": "need_prompt" if mode_key == "t2i" else "need_image",
                 "photo_file_id": None,
                 "photo_file_ids": [],
                 "photo_urls": [],
                 "resolution": "2K",
                 "aspect_ratio": "16:9",
-            }
-            if action == "res":
+            })
+            if persistent:
+                gi2k.update({"resolution": "2K", "aspect_ratio": "16:9"})
+                gi2k.update((record["settings"] if record else {}).get("gpt_image_2_kie_settings") or {})
+            if action == "reset":
+                gi2k.update({"resolution": "2K", "aspect_ratio": "16:9"})
+            elif action == "res":
                 gi2k["resolution"] = _gpt_image_2_kie_resolution(value)
             else:
                 gi2k["aspect_ratio"] = _gpt_image_2_kie_aspect(value)
             current_resolution, current_aspect = _gpt_image_2_kie_options(gi2k.get("resolution") or "2K", gi2k.get("aspect_ratio") or "16:9")
             gi2k["resolution"] = current_resolution
             gi2k["aspect_ratio"] = current_aspect
+            preferences = {"resolution": current_resolution, "aspect_ratio": current_aspect}
+            if persistent:
+                if not await _tg_model_preferences_write(
+                    chat_id, user_id, "gpt_image_2_kie_settings", {} if action == "reset" else preferences, record,
+                ):
+                    return {"ok": True}
+                st["gpt_image_2_kie_settings"] = preferences
+            st["mode"] = mode_name
             st[state_key] = gi2k
             st["ts"] = _now()
             refs_count = len([x for x in (gi2k.get("photo_file_ids") or []) if str(x or "").strip()])
             if mode_key == "t2i":
                 await tg_send_message(
                     chat_id,
-                    f"✅ Gpt Image 2: {current_resolution} • {_gpt_image_2_kie_user_cost(user_id, current_resolution)} ток.\nФормат: {current_aspect}\nТеперь пришли текст для генерации.",
-                    reply_markup=_gpt_image_2_kie_inline_kb("t2i", current_aspect, current_resolution, 0),
+                    ("Настройки сброшены.\n" if action == "reset" else "") + f"✅ Gpt Image 2: {current_resolution} • {_gpt_image_2_kie_user_cost(user_id, current_resolution)} ток.\nФормат: {current_aspect}\nТеперь пришли текст для генерации.",
+                    reply_markup=_gpt_image_2_kie_inline_kb("t2i", current_aspect, current_resolution, 0, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
                 )
                 return {"ok": True}
 
             await tg_send_message(
                 chat_id,
-                f"✅ Gpt Image 2: {current_resolution} • {_gpt_image_2_kie_user_cost(user_id, current_resolution)} ток.\nФормат: {current_aspect}\nФото: {refs_count}/16\nТеперь пришли фото или prompt, если фото уже загружены.",
-                reply_markup=_gpt_image_2_kie_inline_kb("i2i", current_aspect, current_resolution, refs_count),
+                ("Настройки сброшены.\n" if action == "reset" else "") + f"✅ Gpt Image 2: {current_resolution} • {_gpt_image_2_kie_user_cost(user_id, current_resolution)} ток.\nФормат: {current_aspect}\nФото: {refs_count}/16\nТеперь пришли фото или prompt, если фото уже загружены.",
+                reply_markup=_gpt_image_2_kie_inline_kb("i2i", current_aspect, current_resolution, refs_count, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
             )
             return {"ok": True}
 
@@ -11736,6 +11763,17 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
             st = _ensure_state(chat_id, user_id)
             resolution, aspect_ratio = _gpt_image_2_kie_options("2K", _legacy_gpt_image_2_aspect_to_kie(legacy_aspect))
+            if _tg_model_preferences_enabled(chat_id, user_id, chat):
+                # Old buttons explicitly select the legacy 2K preset, never silently upgrade its price.
+                if len(parts) < 4 or parts[2] != "aspect":
+                    return {"ok": True}
+                ok, record = await _tg_model_preferences_read(chat_id, user_id)
+                if not ok:
+                    return {"ok": True}
+                preferences = {"resolution": resolution, "aspect_ratio": aspect_ratio}
+                if not await _tg_model_preferences_write(chat_id, user_id, "gpt_image_2_kie_settings", preferences, record):
+                    return {"ok": True}
+                st["gpt_image_2_kie_settings"] = preferences
 
             if mode_key == "t2i":
                 st["mode"] = "gpt_image_2_kie_t2i"
@@ -11745,7 +11783,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 await tg_send_message(
                     chat_id,
                     f"✅ Gpt Image 2: {resolution} • {_gpt_image_2_kie_user_cost(user_id, resolution)} ток.\nФормат: {aspect_ratio}\nТеперь пришли текст для генерации.",
-                    reply_markup=_gpt_image_2_kie_inline_kb("t2i", aspect_ratio, resolution, 0),
+                    reply_markup=_gpt_image_2_kie_inline_kb("t2i", aspect_ratio, resolution, 0, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
                 )
                 return {"ok": True}
 
@@ -11770,7 +11808,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             await tg_send_message(
                 chat_id,
                 f"✅ Gpt Image 2: {resolution} • {_gpt_image_2_kie_user_cost(user_id, resolution)} ток.\nФормат: {aspect_ratio}\nФото: {refs_count}/16\nТеперь пришли фото или prompt, если фото уже загружены.",
-                reply_markup=_gpt_image_2_kie_inline_kb("i2i", aspect_ratio, resolution, refs_count),
+                reply_markup=_gpt_image_2_kie_inline_kb("i2i", aspect_ratio, resolution, refs_count, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
             )
             return {"ok": True}
 
@@ -15916,9 +15954,13 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             await tg_send_message(chat_id, "Выбери качество и формат Seedream 5.0 Pro:", reply_markup=_seedream_5_pro_inline_kb("t2i", st["seedream_5_pro_t2i"]["aspect_ratio"], st["seedream_5_pro_t2i"]["resolution"], 0, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
             return {"ok": True}
         if str(st.get("photo_submenu") or "").strip().lower() in {"gpt_image_2_kie", "gpt_image_2"}:
+            if not await _tg_restore_model_preferences(chat_id, user_id, chat, st, "gpt_image_2_kie_settings"):
+                return {"ok": True}
             _set_mode(chat_id, user_id, "gpt_image_2_kie_t2i")
             st.pop("photo_submenu", None)
             st["gpt_image_2_kie_t2i"] = {"step": "need_prompt", "aspect_ratio": "16:9", "resolution": "2K"}
+            if _tg_model_preferences_enabled(chat_id, user_id, chat):
+                st["gpt_image_2_kie_t2i"].update(st.get("gpt_image_2_kie_settings") or {})
             await tg_send_message(
                 chat_id,
                 "Gpt Image 2 • режим «Текст→Картинка».\nВыбери качество/формат и пришли текст одним сообщением.",
@@ -15927,7 +15969,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             await tg_send_message(
                 chat_id,
                 "Выбери качество и формат Gpt Image 2:",
-                reply_markup=_gpt_image_2_kie_inline_kb("t2i", "16:9", "2K", 0),
+                reply_markup=_gpt_image_2_kie_inline_kb("t2i", st["gpt_image_2_kie_t2i"]["aspect_ratio"], st["gpt_image_2_kie_t2i"]["resolution"], 0, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
             )
             return {"ok": True}
 
@@ -15977,9 +16019,13 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             await tg_send_message(chat_id, "Выбери качество и формат Seedream 5.0 Pro:", reply_markup=_seedream_5_pro_inline_kb("i2i", st["seedream_5_pro_i2i"]["aspect_ratio"], st["seedream_5_pro_i2i"]["resolution"], 0, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
             return {"ok": True}
         if str(st.get("photo_submenu") or "").strip().lower() in {"gpt_image_2_kie", "gpt_image_2"}:
+            if not await _tg_restore_model_preferences(chat_id, user_id, chat, st, "gpt_image_2_kie_settings"):
+                return {"ok": True}
             _set_mode(chat_id, user_id, "gpt_image_2_kie_i2i")
             st.pop("photo_submenu", None)
             st["gpt_image_2_kie_i2i"] = {"step": "need_image", "photo_file_id": None, "photo_file_ids": [], "photo_urls": [], "aspect_ratio": "16:9", "resolution": "2K"}
+            if _tg_model_preferences_enabled(chat_id, user_id, chat):
+                st["gpt_image_2_kie_i2i"].update(st.get("gpt_image_2_kie_settings") or {})
             await tg_send_message(
                 chat_id,
                 "Gpt Image 2 • режим «Картинка→Картинка».\n1) Пришли от 1 до 16 фото.\n2) Можно отправить несколько сообщений с фото.\n3) Потом одним сообщением напиши, что нужно изменить.",
@@ -15988,14 +16034,18 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             await tg_send_message(
                 chat_id,
                 "Выбери качество и формат результата Gpt Image 2:",
-                reply_markup=_gpt_image_2_kie_inline_kb("i2i", "16:9", "2K", 0),
+                reply_markup=_gpt_image_2_kie_inline_kb("i2i", st["gpt_image_2_kie_i2i"]["aspect_ratio"], st["gpt_image_2_kie_i2i"]["resolution"], 0, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
             )
             return {"ok": True}
 
         # Fallback for old cached keyboards: route Image→Image to the KIE provider too.
+        if not await _tg_restore_model_preferences(chat_id, user_id, chat, st, "gpt_image_2_kie_settings"):
+            return {"ok": True}
         _set_mode(chat_id, user_id, "gpt_image_2_kie_i2i")
         st.pop("photo_submenu", None)
         st["gpt_image_2_kie_i2i"] = {"step": "need_image", "photo_file_id": None, "photo_file_ids": [], "photo_urls": [], "aspect_ratio": "16:9", "resolution": "2K"}
+        if _tg_model_preferences_enabled(chat_id, user_id, chat):
+            st["gpt_image_2_kie_i2i"].update(st.get("gpt_image_2_kie_settings") or {})
         await tg_send_message(
             chat_id,
             "Gpt Image 2 • режим «Картинка→Картинка».\n1) Пришли от 1 до 16 фото.\n2) Можно отправить несколько сообщений с фото.\n3) Потом одним сообщением напиши, что нужно изменить.",
@@ -16004,7 +16054,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         await tg_send_message(
             chat_id,
             "Выбери качество и формат результата Gpt Image 2:",
-            reply_markup=_gpt_image_2_kie_inline_kb("i2i", "16:9", "2K", 0),
+            reply_markup=_gpt_image_2_kie_inline_kb("i2i", st["gpt_image_2_kie_i2i"]["aspect_ratio"], st["gpt_image_2_kie_i2i"]["resolution"], 0, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
         )
         return {"ok": True}
     if incoming_text == "Помощь":
@@ -16152,7 +16202,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 await tg_send_message(
                     chat_id,
                     "У Gpt Image 2 можно использовать максимум 16 reference images. Уже набрано 16/16 ✅ Теперь просто напиши prompt.",
-                    reply_markup=_gpt_image_2_kie_inline_kb("i2i", str(gi2k.get("aspect_ratio") or "16:9"), str(gi2k.get("resolution") or "2K"), 16),
+                    reply_markup=_gpt_image_2_kie_inline_kb("i2i", str(gi2k.get("aspect_ratio") or "16:9"), str(gi2k.get("resolution") or "2K"), 16, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
                 )
                 return {"ok": True}
 
@@ -16164,7 +16214,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     source_label="reference image",
                 )
             except Exception as e:
-                await tg_send_message(chat_id, f"❌ {e}", reply_markup=_gpt_image_2_kie_inline_kb("i2i", str(gi2k.get("aspect_ratio") or "16:9"), str(gi2k.get("resolution") or "2K"), len(photo_ids)))
+                await tg_send_message(chat_id, f"❌ {e}", reply_markup=_gpt_image_2_kie_inline_kb("i2i", str(gi2k.get("aspect_ratio") or "16:9"), str(gi2k.get("resolution") or "2K"), len(photo_ids), persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
                 return {"ok": True}
 
             photo_ids.append(str(file_id))
@@ -16175,7 +16225,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     photo_urls.append(str(uploaded_url).strip())
             except Exception as e:
                 logging.exception("Gpt Image 2 input upload failed")
-                await tg_send_message(chat_id, f"❌ Не удалось загрузить reference image для Gpt Image 2: {e}", reply_markup=_gpt_image_2_kie_inline_kb("i2i", str(gi2k.get("aspect_ratio") or "16:9"), str(gi2k.get("resolution") or "2K"), len(photo_ids)))
+                await tg_send_message(chat_id, f"❌ Не удалось загрузить reference image для Gpt Image 2: {e}", reply_markup=_gpt_image_2_kie_inline_kb("i2i", str(gi2k.get("aspect_ratio") or "16:9"), str(gi2k.get("resolution") or "2K"), len(photo_ids), persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
                 return {"ok": True}
 
             gi2k["photo_file_ids"] = photo_ids[:16]
@@ -16195,7 +16245,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             await tg_send_message(
                 chat_id,
                 msg,
-                reply_markup=_gpt_image_2_kie_inline_kb("i2i", current_aspect, current_resolution, count_refs),
+                reply_markup=_gpt_image_2_kie_inline_kb("i2i", current_aspect, current_resolution, count_refs, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
             )
             return {"ok": True}
 
@@ -17915,7 +17965,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     await tg_send_message(
                         chat_id,
                         "У Gpt Image 2 можно использовать максимум 16 reference images. Уже набрано 16/16 ✅ Теперь просто напиши prompt.",
-                        reply_markup=_gpt_image_2_kie_inline_kb("i2i", str(gi2k.get("aspect_ratio") or "16:9"), str(gi2k.get("resolution") or "2K"), 16),
+                        reply_markup=_gpt_image_2_kie_inline_kb("i2i", str(gi2k.get("aspect_ratio") or "16:9"), str(gi2k.get("resolution") or "2K"), 16, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
                     )
                     return {"ok": True}
 
@@ -17927,7 +17977,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         source_label="reference image",
                     )
                 except Exception as e:
-                    await tg_send_message(chat_id, f"❌ {e}", reply_markup=_gpt_image_2_kie_inline_kb("i2i", str(gi2k.get("aspect_ratio") or "16:9"), str(gi2k.get("resolution") or "2K"), len(photo_ids)))
+                    await tg_send_message(chat_id, f"❌ {e}", reply_markup=_gpt_image_2_kie_inline_kb("i2i", str(gi2k.get("aspect_ratio") or "16:9"), str(gi2k.get("resolution") or "2K"), len(photo_ids), persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
                     return {"ok": True}
 
                 photo_ids.append(str(file_id))
@@ -17938,7 +17988,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         photo_urls.append(str(uploaded_url).strip())
                 except Exception as e:
                     logging.exception("Gpt Image 2 document input upload failed")
-                    await tg_send_message(chat_id, f"❌ Не удалось загрузить reference image для Gpt Image 2: {e}", reply_markup=_gpt_image_2_kie_inline_kb("i2i", str(gi2k.get("aspect_ratio") or "16:9"), str(gi2k.get("resolution") or "2K"), len(photo_ids)))
+                    await tg_send_message(chat_id, f"❌ Не удалось загрузить reference image для Gpt Image 2: {e}", reply_markup=_gpt_image_2_kie_inline_kb("i2i", str(gi2k.get("aspect_ratio") or "16:9"), str(gi2k.get("resolution") or "2K"), len(photo_ids), persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
                     return {"ok": True}
 
                 gi2k["photo_file_ids"] = photo_ids[:16]
@@ -17959,7 +18009,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 await tg_send_message(
                     chat_id,
                     msg,
-                    reply_markup=_gpt_image_2_kie_inline_kb("i2i", current_aspect, current_resolution, count_refs),
+                    reply_markup=_gpt_image_2_kie_inline_kb("i2i", current_aspect, current_resolution, count_refs, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
                 )
                 return {"ok": True}
 
@@ -20002,7 +20052,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             photo_urls = [str(item or "").strip() for item in (gi2k.get("photo_urls") or []) if str(item or "").strip()]
 
             if step == "need_image" or not (photo_file_ids or photo_urls):
-                await tg_send_message(chat_id, "Сначала пришли от 1 до 16 фото для Gpt Image 2 → Картинка→Картинка.", reply_markup=_gpt_image_2_kie_inline_kb("i2i", str(gi2k.get("aspect_ratio") or "16:9"), str(gi2k.get("resolution") or "2K"), len(photo_file_ids)))
+                await tg_send_message(chat_id, "Сначала пришли от 1 до 16 фото для Gpt Image 2 → Картинка→Картинка.", reply_markup=_gpt_image_2_kie_inline_kb("i2i", str(gi2k.get("aspect_ratio") or "16:9"), str(gi2k.get("resolution") or "2K"), len(photo_file_ids), persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
                 return {"ok": True}
 
             user_prompt = incoming_text.strip()
