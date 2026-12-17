@@ -10,6 +10,7 @@ from typing import Optional
 from telegram_seo_attribution import SEO_SOURCES
 
 WINDOW = timedelta(days=30)
+COST_CATEGORIES = ("generation", "payment_fee", "partner_reward", "other_direct")
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,19 @@ class Refund:
     state: str
 
 
+@dataclass(frozen=True)
+class Expense:
+    ledger: str
+    event: str
+    category: str
+    at: datetime  # verified effective expense timestamp
+    kopecks: int
+    state: str
+    customer: Optional[str] = None
+    provider: Optional[str] = None
+    order: Optional[str] = None
+
+
 def _utc(value):
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError("timezone-aware timestamp required")
@@ -64,7 +78,7 @@ def _row():
                 gross_confirmed_kopecks=0)
 
 
-def calculate(visits, registrations, payments, *, observed_from, as_of, refunds=None):
+def calculate(visits, registrations, payments, *, observed_from, as_of, refunds=None, expenses=None):
     """First observed tagged touch within supplied history; 30-day outcome window.
 
     Ties across different sources are unattributed. Input identities must already
@@ -165,13 +179,22 @@ def calculate(visits, registrations, payments, *, observed_from, as_of, refunds=
     if refunds is not None:
         unmatched = _apply_refunds(refunds, orders, destinations, rows, unassigned, start, end)
 
+    unmatched_expenses = None
+    if expenses is not None:
+        unmatched_expenses = _apply_expenses(
+            expenses, orders, destinations, attribution, rows, unassigned, start, end
+        )
+
     totals = {k: sum(row[k] for row in rows.values()) for k in next(iter(rows.values()))}
     return {"sources": rows, "totals": totals, "unattributed_payments": unassigned,
             "unresolved_visit_events": unknown_visits, "ambiguous_first_touch_users": tied,
             "mature_attributed_users": mature, "window_days": WINDOW.days,
             "observed_from": start.isoformat(), "as_of": end.isoformat(),
             "refunds_included": refunds is not None, "refund_coverage_verified": False,
-            "unmatched_confirmed_refunds": unmatched, "profit_available": False,
+            "unmatched_confirmed_refunds": unmatched,
+            "expenses_included": expenses is not None, "expense_coverage_verified": False,
+            "expense_reversals_included": False, "unmatched_confirmed_expenses": unmatched_expenses,
+            "profit_available": False,
             "mode": "offline_first_observed_tagged_touch"}
 
 
@@ -229,4 +252,71 @@ def _apply_refunds(refunds, orders, destinations, rows, unassigned, start, end):
     for order_key, amount in refunded.items():
         if amount == orders[order_key][2]:
             destinations[order_key]["fully_refunded_orders"] += 1
+    return unmatched
+
+
+def _expense_row():
+    return {**{f"observed_{category}_kopecks": 0 for category in COST_CATEGORIES},
+            "confirmed_expenses": 0, "observed_expenses_kopecks": 0}
+
+
+def _apply_expenses(expenses, orders, destinations, attribution, rows, unassigned, start, end):
+    """Allocate observed direct expenses; not accounting profit.
+
+    Payment fees and partner rewards follow the original verified order even
+    when recognized later. Generation and other direct costs follow the
+    customer's observed cohort window, including non-buyers. Unresolved or
+    out-of-window costs stay separate. Positive expenses only; reversal,
+    completeness, overhead, tax and accrual accounting are not established.
+    """
+    for row in [*rows.values(), unassigned]:
+        row.update(_expense_row())
+    unmatched = _expense_row()
+    unique = {}
+    for e in expenses:
+        _identity(e.ledger)
+        _identity(e.event)
+        _identity(e.customer, optional=True)
+        at = _utc(e.at)
+        if e.category not in COST_CATEGORIES:
+            raise ValueError("unsupported expense category")
+        if type(e.kopecks) is not int or e.kopecks <= 0:
+            raise ValueError("positive integer expense kopecks required")
+        if e.state not in {"confirmed", "pending", "canceled"}:
+            raise ValueError("unsupported expense state")
+        order_bound = e.category in {"payment_fee", "partner_reward"}
+        if order_bound:
+            _identity(e.provider)
+            _identity(e.order)
+            if e.customer is not None:
+                raise ValueError("order-bound expense must not specify customer")
+        elif e.provider is not None or e.order is not None:
+            raise ValueError("customer-bound expense must not specify order")
+        if e.state != "confirmed" or not start <= at < end:
+            continue
+        key = (e.ledger, e.event)
+        value = (e.category, at, e.kopecks, e.customer, e.provider, e.order)
+        if key in unique and unique[key] != value:
+            raise ValueError("conflicting confirmed expense records")
+        unique[key] = value
+
+    for category, at, amount, customer, provider, order in unique.values():
+        if category in {"payment_fee", "partner_reward"}:
+            order_key = (provider, order)
+            original = orders.get(order_key)
+            if original is not None and at < original[1]:
+                raise ValueError("expense precedes confirmed purchase")
+            row = destinations.get(order_key, unmatched)
+        else:
+            touch = attribution.get(customer)
+            row = rows[touch[1]] if touch is not None and touch[0] <= at < touch[0] + WINDOW else unmatched
+        row["confirmed_expenses"] += 1
+        row[f"observed_{category}_kopecks"] += amount
+        row["observed_expenses_kopecks"] += amount
+
+    for row in [*rows.values(), unassigned]:
+        if "net_after_observed_refunds_kopecks" in row:
+            row["provisional_cash_contribution_kopecks"] = (
+                row["net_after_observed_refunds_kopecks"] - row["observed_expenses_kopecks"]
+            )
     return unmatched
