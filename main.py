@@ -4993,6 +4993,18 @@ def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -
         # WebApp launch button when this ordinary text button is pressed.
         [{"text": "💰 Баланс"}, {"text": "👤 Кабинет"}],
     ]
+    # Optional menu-only preview: reuse the same buttons and launch URLs.
+    # No routing, generation, account or billing changes.
+    if os.getenv("NABEX_TG_MAIN_MENU_V2", "").strip() == "1":
+        chat_button, photo_button = rows[0]
+        video_button, music_button = rows[1]
+        rows = [
+            [photo_button, video_button],
+            [chat_button, music_button],
+            rows[2],
+            rows[3],
+            [{"text": "Помощь"}],
+        ]
     if is_admin:
         rows.append([{"text": "📊 Статистика"}, {"text": "📣 Рассылка"}])
         rows.append([{"text": ADMIN_STARS_200_BUTTON_TEXT}, {"text": "Для Pro"}])
