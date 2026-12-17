@@ -82,12 +82,18 @@ class RedisFixtureTests(unittest.IsolatedAsyncioTestCase):
     async def test_expiry_preserved_when_shortened(self):
         await self.store.record("fixture-a", "home", self.at)
         key = self.store._key("fixture-a")
-        await self.redis.expire(key, 1)
-        expiry = await self.redis.expiretime(key)
+        await self.redis.pexpire(key, 1000)
+        expiry = await self.redis.pexpiretime(key)
         await self.store.record("fixture-a", "video", self.at)
-        self.assertEqual(await self.redis.expiretime(key), expiry)
-        await asyncio.sleep(1.2)
-        self.assertIsNone(await self.store.read("fixture-a"))
+        self.assertEqual(await self.redis.pexpiretime(key), expiry)
+        # Allow bounded scheduling jitter; the exact deadline assertion above
+        # catches even a subsecond extension.
+        for _ in range(40):
+            if await self.store.read("fixture-a") is None:
+                break
+            await asyncio.sleep(.05)
+        else:
+            self.fail("fixture touch did not expire")
 
     async def test_erase_only_subject(self):
         await self.store.record("fixture-a", "home", self.at)
