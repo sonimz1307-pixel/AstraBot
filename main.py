@@ -4956,11 +4956,33 @@ def _clear_music_ctx(st: dict, chat_id: int, user_id: int) -> None:
     except Exception:
         pass
 
+def _video_preferences_url(url: str, user_id: Optional[int]) -> str:
+    """Namespace device preferences for reply-keyboard Mini Apps.
+
+    This opaque label is not an authentication token and must never be accepted
+    as identity by any server endpoint. It contains no Telegram ID or secret.
+    """
+    if type(user_id) is not int or user_id <= 0 or not TELEGRAM_BOT_TOKEN:
+        return url
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        return url
+    scope = hmac.new(
+        TELEGRAM_BOT_TOKEN.encode("utf-8"),
+        f"astrabot:video-preferences:v2:{user_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    query = [(key, value) for key, value in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+             if key != "video_pref_scope"]
+    query.append(("video_pref_scope", scope))
+    return urllib.parse.urlunsplit(parsed._replace(query=urllib.parse.urlencode(query)))
+
+
 def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -> dict:
     rows = [
         [{"text": "ИИ (чат)"}, {"text": "Фото будущего"}],
         [
-            {"text": "🎬 Видео будущего", "web_app": {"url": WEBAPP_KLING_URL}},
+            {"text": "🎬 Видео будущего", "web_app": {"url": _video_preferences_url(WEBAPP_KLING_URL, user_id)}},
             {"text": "🎵 Музыка будущего", "web_app": {"url": WEBAPP_MUSIC_URL}},
         ],
         [

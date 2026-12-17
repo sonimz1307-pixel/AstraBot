@@ -2404,10 +2404,15 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
     // Do not read old shared keys: their account ownership is unknown.
     function videoPreferenceKeys(){
       const id = String(window.Telegram?.WebApp?.initDataUnsafe?.user?.id ?? '');
-      if (!/^[1-9][0-9]{0,15}$/.test(id)) return null;
+      // Reply-keyboard Mini Apps can lack user data. The bot supplies an opaque
+      // local-storage label in their launch URL, not a credential.
+      const scope = new URLSearchParams(window.location?.search || '').get('video_pref_scope') || '';
+      const namespace = /^[1-9][0-9]{0,15}$/.test(id) ? id :
+        (/^[a-f0-9]{64}$/.test(scope) ? `scope:${scope}` : '');
+      if (!namespace) return null;
       return {
-        lock: `astrabot:tgVideoSettingsLock:v2:${id}`,
-        settings: `astrabot:tgVideoRememberedSettings:v2:${id}`,
+        lock: `astrabot:tgVideoSettingsLock:v2:${namespace}`,
+        settings: `astrabot:tgVideoRememberedSettings:v2:${namespace}`,
       };
     }
 
@@ -2707,7 +2712,9 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
       updateProviderUI();
       const key = String(store.__last_key || getCurrentRememberedModelKey() || '');
       if (!key) return false;
-      return applyRememberedSettings(sanitizeVideoPreferences(store[key]));
+      const payload = sanitizeVideoPreferences(store[key]);
+      if (!payload.provider) return false;
+      return applyRememberedSettings(payload);
     }
 
     function initRememberedSettingsUi(){

@@ -7,11 +7,12 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'webapp_kling.html'), 'u
 const start = html.indexOf('    function videoPreferenceKeys(){');
 const end = html.indexOf('    // Init\n    initRememberedSettingsUi();', start);
 assert.ok(start >= 0 && end > start);
-function environment(userId, shared = new Map()){
+function environment(userId, shared = new Map(), search = ''){
   const reads = [], writes = [];
   const toggle = {checked: true, addEventListener() {}};
   const ctx = vm.createContext({
-    window: {Telegram: {WebApp: {initDataUnsafe: {user: {id:userId}}}}},
+    window: {Telegram: {WebApp: {initDataUnsafe: {user: {id:userId}}}}, location:{search}},
+    URLSearchParams,
     localStorage: {getItem(k){reads.push(k); return shared.get(k) ?? null;},
                    setItem(k,v){writes.push(k); shared.set(k,String(v));}},
     qs(s){return s === '#remember_video_settings' ? toggle : null;},
@@ -64,4 +65,27 @@ test('malformed storage and injected nested fields fail safely',()=>{
   assert.ok(a.shared.get('astrabot:tgVideoRememberedSettings:v2:101').includes('720P'));
   const clean=a.run("sanitizeVideoPreferences({provider:'kling',duration:5,kling3NewShots:[{prompt:'secret'}],aspect_ratio:{x:1},prompt:'secret'})");
   assert.deepEqual(JSON.parse(JSON.stringify(clean)),{provider:'kling',duration:5});
+});
+
+test('reply keyboard without initData restores only its opaque device namespace',()=>{
+  const scopeA='a'.repeat(64), scopeB='b'.repeat(64);
+  const a=environment(undefined,new Map(),'?video_pref_scope='+scopeA);
+  a.run('persistRememberedSettings()');
+  assert.equal(a.writes.length,2);
+  assert.ok(a.writes.every(k=>k.endsWith(':scope:'+scopeA)));
+  const b=environment(undefined,a.shared,'?video_pref_scope='+scopeB);
+  assert.equal(b.run('restoreRememberedSettings()'),false);
+  assert.ok(b.reads.every(k=>k.endsWith(':scope:'+scopeB)));
+  const reopened=environment(undefined,a.shared,'?video_pref_scope='+scopeA);
+  assert.equal(reopened.run('restoreRememberedSettings()'),true);
+  assert.equal(reopened.ctx.restored.resolution,'720P');
+});
+test('invalid launch scope rejected and actual Telegram user takes precedence',()=>{
+  const invalid=environment(undefined,new Map(),'?video_pref_scope=123');
+  invalid.run('initRememberedSettingsUi(); persistRememberedSettings()');
+  assert.equal(invalid.toggle.disabled,true);
+  assert.equal(invalid.writes.length,0);
+  const identified=environment(202,new Map(),'?video_pref_scope='+'a'.repeat(64));
+  identified.run('persistRememberedSettings()');
+  assert.ok(identified.writes.every(k=>k.endsWith(':v2:202')));
 });

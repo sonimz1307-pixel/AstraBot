@@ -527,6 +527,30 @@ class SettingsRedisTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await state.load_settings(self.user, self.user))
             self.assertIn("не подтверждено", send.await_args.args[1])
 
+    async def test_video_keyboard_opaque_scope_stable_and_separate(self):
+        import main as bot
+        from urllib.parse import urlsplit, parse_qs
+
+        with patch.object(bot, "TELEGRAM_BOT_TOKEN", "synthetic-test-secret"):
+            url = "https://example.invalid/webapp/kling?x=1#existing"
+            first = bot._video_preferences_url(url, 101)
+            second = bot._video_preferences_url(url, 202)
+            scope = parse_qs(urlsplit(first).query)["video_pref_scope"][0]
+            self.assertRegex(scope, r"^[a-f0-9]{64}$")
+            self.assertEqual(first, bot._video_preferences_url(url, 101))
+            self.assertNotEqual(first, second)
+            self.assertEqual(parse_qs(urlsplit(first).query)["x"], ["1"])
+            self.assertEqual(urlsplit(first).fragment, "existing")
+            self.assertNotIn("synthetic-test-secret", first)
+            self.assertNotIn("uid=", first)
+            self.assertEqual(bot._video_preferences_url(url, None), url)
+            self.assertEqual(bot._video_preferences_url("http://example.invalid", 101), "http://example.invalid")
+            with patch.object(bot, "WEBAPP_KLING_URL", url):
+                menu = bot._main_menu_keyboard(user_id=101)
+                self.assertEqual(menu["keyboard"][1][0]["web_app"]["url"], first)
+        with patch.object(bot, "TELEGRAM_BOT_TOKEN", ""):
+            self.assertEqual(bot._video_preferences_url(url, 101), url)
+
     async def test_redis_failure_propagates(self):
         with patch.object(state, "get_redis", new=AsyncMock(side_effect=RuntimeError("unavailable"))):
             with self.assertRaisesRegex(RuntimeError, "unavailable"):
