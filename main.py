@@ -16,6 +16,8 @@ from typing import Optional, Literal, Dict, Any, Tuple, List, Union
 
 import httpx
 from telegram_http_client import telegram_http_client
+from telegram_seo_attribution import record_seo_start, seo_start_source
+from telegram_seo_counters import count_seo_start
 import telegram_model_settings_state as tg_model_preferences
 from safe_errors import redact_secrets, public_error_text, safe_print as print, install_secret_log_redaction
 
@@ -14229,6 +14231,13 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
     if incoming_text.startswith("/start"):
         _set_mode(chat_id, user_id, "chat")
         partner_ref_code = _extract_partner_ref_from_start(incoming_text)
+        if record_seo_start(
+            incoming_text,
+            chat_type=chat.get("type"),
+            is_edited=bool(update.get("edited_message")),
+            logger=UVICORN_LOGGER,
+        ):
+            await count_seo_start(seo_start_source(incoming_text), update, logger=UVICORN_LOGGER)
         if partner_ref_code:
             await _enqueue_partner_bind_referral(
                 user_id,
