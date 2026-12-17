@@ -86,6 +86,51 @@ class SettingsRedisTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(await self.redis.ttl(self.key), 0)
         self.assertLessEqual(await self.redis.ttl(self.key), state.TTL_SECONDS)
 
+    async def test_fresh_client_restores_both_models(self):
+        # A new Redis connection simulates loss of process-local client state.
+        settings = {
+            "nano_banana_3_settings": {"resolution": "4K", "aspect_ratio": "16:9"},
+            "gpt_image_26_settings": {"quality": "high", "output_format": "png"},
+        }
+        original = await state.save_settings(
+            self.user, self.user, settings, expected_revision=None,
+        )
+        fresh = Redis.from_url(os.environ["NABEX_TEST_REDIS_URL"], decode_responses=True)
+        try:
+            with patch.object(state, "get_redis", new=AsyncMock(return_value=fresh)):
+                restored = await state.load_settings(self.user, self.user)
+                self.assertEqual(restored, original)
+                self.assertEqual(restored["settings"], settings)
+                self.assertIsNone(await state.load_settings(self.other, self.other))
+                updated = {
+                    **restored["settings"],
+                    "gpt_image_26_settings": {"quality": "high", "output_format": "jpeg"},
+                }
+                saved = await state.save_settings(
+                    self.user, self.user, updated, expected_revision=restored["revision"],
+                )
+                self.assertEqual(saved["settings"]["nano_banana_3_settings"],
+                                 settings["nano_banana_3_settings"])
+                self.assertEqual(await state.load_settings(self.user, self.user), saved)
+        finally:
+            await fresh.aclose()
+        self.assertEqual(await state.load_settings(self.user, self.user), saved)
+
+    async def test_reset_restores_empty_record_on_new_connection(self):
+        original = await self.save("4K", None)
+        reset = await state.reset_settings(
+            self.user, self.user, expected_revision=original["revision"],
+        )
+        fresh = Redis.from_url(os.environ["NABEX_TEST_REDIS_URL"], decode_responses=True)
+        try:
+            with patch.object(state, "get_redis", new=AsyncMock(return_value=fresh)):
+                self.assertEqual(await state.load_settings(self.user, self.user), reset)
+                self.assertEqual(reset["settings"], {})
+                with self.assertRaises(state.SettingsConflict):
+                    await self.save("8K", original["revision"])
+        finally:
+            await fresh.aclose()
+
     async def test_concurrent_writers_only_one_wins(self):
         initial = await self.save("1K", None)
         result = await asyncio.gather(
