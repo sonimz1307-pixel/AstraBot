@@ -1,8 +1,7 @@
 # Generation center: read-only first slice
 
 This draft introduces a metadata adapter for existing Workspace image, video,
-music and voice generation tables. It is not connected to a Telegram handler
-or HTTP route. No production query, new database table, migration or write is
+music and voice generation tables. It is connected to an opt-in Telegram preview handler, with no HTTP route. No production query, new database table, migration or write is
 part of this change.
 
 The existing history endpoints use user_id and exclude deleted records. Reuse
@@ -13,7 +12,8 @@ are reported separately; do not describe an unavailable source as empty.
 Coverage is incomplete: Telegram-specific queues, legacy generation workers
 and Kling 4 combined history need separate mapping and ownership verification.
 Do not infer generation status from payment transactions or enqueue success.
-A later integration must add bounded timeouts, Telegram-safe rendering and
-navigation tests; it must not expose prompts, file URLs or raw provider errors.
+The opt-in preview uses a three-second response deadline and at most two in-flight reads per process. Timed-out synchronous queries retain their slots until finished. It renders metadata only. Real schema and latency verification are required before enabling the flag.
 The UI must label this initial view as Workspace history, not all generations.
 No extra infrastructure or paid generation tests are required for this slice.
+
+Feature flag: NABEX_TG_GENERATION_CENTER=1 (default off). The private-chat command /generations and exact menu label are read-only and preserve the current mode. No live database query was executed during development.

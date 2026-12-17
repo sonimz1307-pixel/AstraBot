@@ -66,6 +66,10 @@ from fastapi import FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from db_supabase import track_user_activity, get_basic_stats, supabase as sb
+from app.services.telegram_generation_center import (
+    is_generation_center_entry, read_workspace_generation_preview,
+    format_workspace_generation_preview,
+)
 from kling_flow import run_motion_control_from_bytes, run_image_to_video_from_bytes, run_text_to_video_from_prompt, upload_bytes_to_supabase
 from kling3_motion_kie import run_kling3_motion_kie_from_bytes, normalize_kling3_motion_resolution
 from veo_flow import run_veo_text_to_video, run_veo_image_to_video
@@ -1220,7 +1224,10 @@ def _is_nav_or_menu_text(t: str) -> bool:
         "🔄 сбросить генерацию".lower(),
     }
 
-    return s in nav_exact
+    return s in nav_exact or (
+        os.getenv("NABEX_TG_GENERATION_CENTER", "").strip() == "1"
+        and is_generation_center_entry(t)
+    )
 
 
 _TELEGRAM_RICH_TEXT_MAX_DEPTH = 64
@@ -4978,6 +4985,40 @@ def _video_preferences_url(url: str, user_id: Optional[int]) -> str:
     return urllib.parse.urlunsplit(parsed._replace(query=urllib.parse.urlencode(query)))
 
 
+def _tg_generation_center_enabled() -> bool:
+    return os.getenv("NABEX_TG_GENERATION_CENTER", "").strip() == "1"
+
+
+# Limit concurrent reads even if a timed-out client request continues in a thread.
+_TG_GENERATION_CENTER_READS = set()
+_TG_GENERATION_CENTER_MAX_READS = 2
+
+
+async def _tg_generation_center_preview(user_id: int) -> str:
+    if user_id in _TG_GENERATION_CENTER_READS or len(_TG_GENERATION_CENTER_READS) >= _TG_GENERATION_CENTER_MAX_READS:
+        return "История Workspace занята. Попробуй чуть позже."
+    _TG_GENERATION_CENTER_READS.add(user_id)
+
+    async def read():
+        try:
+            result = await asyncio.to_thread(read_workspace_generation_preview, sb, user_id, 10)
+            return format_workspace_generation_preview(result)
+        finally:
+            _TG_GENERATION_CENTER_READS.discard(user_id)
+
+    task = asyncio.create_task(read())
+    # Consume any exception after a timeout; shield keeps the concurrency slot
+    # until the synchronous DB read really finishes.
+    def consume_result(done):
+        if not done.cancelled():
+            done.exception()
+    task.add_done_callback(consume_result)
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=3.0)
+    except Exception:
+        return "Не удалось загрузить историю Workspace. Попробуй чуть позже."
+
+
 def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -> dict:
     rows = [
         [{"text": "ИИ (чат)"}, {"text": "Фото будущего"}],
@@ -4993,6 +5034,8 @@ def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -
         # WebApp launch button when this ordinary text button is pressed.
         [{"text": "💰 Баланс"}, {"text": "👤 Кабинет"}],
     ]
+    if _tg_generation_center_enabled():
+        rows.append([{"text": "📂 Мои генерации"}])
     if is_admin:
         rows.append([{"text": "📊 Статистика"}, {"text": "📣 Рассылка"}])
         rows.append([{"text": ADMIN_STARS_200_BUTTON_TEXT}, {"text": "Для Pro"}])
@@ -12424,6 +12467,17 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             if isinstance(message.get("rich_message"), dict)
             else 0,
         )
+
+    if (
+        _tg_generation_center_enabled()
+        and is_generation_center_entry(message.get("text"))
+        and not any(message.get(field) for field in ("photo", "document", "voice", "video", "audio", "web_app_data", "rich_message"))
+    ):
+        if chat.get("type") != "private" or chat_id != user_id or user_id <= 0:
+            await tg_send_message(chat_id, "История доступна только в личном чате с ботом.")
+            return {"ok": True}
+        await tg_send_message(chat_id, await _tg_generation_center_preview(user_id), reply_markup=_main_menu_for(user_id))
+        return {"ok": True}
 
     # Красивая reply-кнопка должна вести себя как реальный /reset
     if incoming_text == "🔄 Сбросить генерацию":

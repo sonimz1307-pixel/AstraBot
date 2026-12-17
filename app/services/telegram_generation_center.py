@@ -13,6 +13,38 @@ SOURCES = {
     "voice": ("workspace_voice_generations", "model"),
 }
 MAX_ITEMS = 20
+CATEGORY_TITLES = {"image": "Фото", "video": "Видео", "music": "Музыка", "voice": "Озвучка"}
+STATUS_TITLES = {
+    "queued": "В очереди", "pending": "Ожидает", "processing": "В обработке",
+    "running": "В обработке", "completed": "Готово", "success": "Готово",
+    "failed": "Ошибка", "cancelled": "Отменено", "canceled": "Отменено",
+}
+ENTRY_TEXTS = frozenset({"мои генерации", "📂 мои генерации", "/generations"})
+
+
+def is_generation_center_entry(text):
+    return isinstance(text, str) and text.strip().lower() in ENTRY_TEXTS
+
+
+def format_workspace_generation_preview(result):
+    lines = ["📂 Мои генерации — история Workspace", "",
+             "Показаны записи сайта. История задач Telegram пока неполная.", ""]
+    for item in result["items"][:MAX_ITEMS]:
+        title = CATEGORY_TITLES.get(item["category"], "Генерация")
+        model = _label(item.get("model"), 72) or "Модель не указана"
+        # Do not render arbitrary raw statuses or origin labels.
+        status = STATUS_TITLES.get(str(item.get("status", "")).lower(), "Статус не подтверждён")
+        date = _time(item.get("created_at"))
+        stamp = date.strftime("%d.%m %H:%M UTC") if date else "Дата неизвестна"
+        lines.append(f"{title} · {model} — {status} · {stamp}")
+    if not result["items"]:
+        lines.append("Нет доступных записей." if result["partial"] else "В истории Workspace пока нет записей.")
+    if result["unavailable_categories"]:
+        unavailable = ", ".join(CATEGORY_TITLES.get(key, "Раздел") for key in result["unavailable_categories"])
+        lines.extend(["", f"Не удалось загрузить: {unavailable}."])
+    lines.extend(["", "Текущий режим и черновики не сброшены."])
+    return "\n".join(lines)
+
 
 
 def _time(value):
