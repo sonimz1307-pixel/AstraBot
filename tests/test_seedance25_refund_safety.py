@@ -27,36 +27,38 @@ class Seedance25WorkspaceRefundSafetyTests(unittest.IsolatedAsyncioTestCase):
         ledger_check.assert_not_called()
         legacy_refund.assert_not_called()
 
-    async def test_existing_refund_ledger_confirms_idempotent_replay(self):
+    async def test_existing_verified_refund_ledger_confirms_idempotent_replay(self):
         ref_id = "4ac7662c-0ad8-4a63-a5d4-c055bb9d236a"
 
         with (
             patch.object(web_workspace_api, "refund_seedance25_once", return_value=False),
-            patch.object(web_workspace_api, "ledger_ref_exists", return_value=True) as ledger_check,
+            patch.object(web_workspace_api, "ledger_ref_exists") as ledger_check,
         ):
             await web_workspace_api._workspace_seedance25_refund_confirmed(
                 user_id=123, tokens=17, reason="seedance25_video_refund",
                 ref_id=ref_id, meta={"stage": "retry"},
             )
 
-        ledger_check.assert_called_once_with(
-            reason="seedance25_video_refund", ref_id=ref_id
-        )
+        ledger_check.assert_not_called()
 
     async def test_unconfirmed_refund_fails_closed(self):
         ref_id = "4ac7662c-0ad8-4a63-a5d4-c055bb9d236a"
 
         with (
-            patch.object(web_workspace_api, "refund_seedance25_once", return_value=False),
-            patch.object(web_workspace_api, "ledger_ref_exists", return_value=False),
+            patch.object(
+                web_workspace_api, "refund_seedance25_once",
+                side_effect=RuntimeError("refund ledger was not confirmed"),
+            ),
+            patch.object(web_workspace_api, "ledger_ref_exists") as ledger_check,
             patch.object(web_workspace_api, "add_tokens") as legacy_refund,
         ):
-            with self.assertRaisesRegex(RuntimeError, "refund was not confirmed"):
+            with self.assertRaisesRegex(RuntimeError, "refund ledger was not confirmed"):
                 await web_workspace_api._workspace_seedance25_refund_confirmed(
                     user_id=123, tokens=17, reason="seedance25_video_refund",
                     ref_id=ref_id, meta={"stage": "route"},
                 )
 
+        ledger_check.assert_not_called()
         legacy_refund.assert_not_called()
 
     async def test_rpc_error_is_not_converted_into_success(self):
@@ -143,9 +145,10 @@ class _RefundRpc:
 
 
 class _RefundBillingDb:
-    def __init__(self, ledger_rows, rpc_result=True):
+    def __init__(self, ledger_rows, rpc_result=True, write_refund_on_success=True):
         self.ledger_rows = list(ledger_rows)
         self.rpc_result = rpc_result
+        self.write_refund_on_success = write_refund_on_success
         self.lookup_filters = []
         self.rpc_calls = []
 
@@ -156,6 +159,15 @@ class _RefundBillingDb:
 
     def rpc(self, name, args):
         self.rpc_calls.append((name, dict(args)))
+        if self.rpc_result and self.write_refund_on_success:
+            self.ledger_rows.append({
+                "id": args["p_ledger_id"],
+                "telegram_user_id": args["p_telegram_user_id"],
+                "delta_tokens": args["p_amount"],
+                "reason": args["p_reason"],
+                "ref_id": args["p_ref_id"],
+                "meta": dict(args["p_meta"]),
+            })
         return _RefundRpc(self.rpc_result)
 
 
@@ -213,6 +225,73 @@ class Seedance25RefundSourceGuardTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Original charge .* is not confirmed"):
             self._refund(db, reason="wan3_video_refund")
         self.assertEqual(db.rpc_calls, [])
+
+    def test_rpc_duplicate_is_accepted_only_with_exact_refund_ledger_row(self):
+        refund_row = {
+            "id": "ledger-refund-1",
+            "telegram_user_id": self.USER_ID,
+            "delta_tokens": 17,
+            "reason": "seedance25_video_refund",
+            "ref_id": self.REF_ID,
+            "meta": {"stage": "retry"},
+        }
+        db = _RefundBillingDb([self._charge(), refund_row], rpc_result=False)
+        self.assertFalse(self._refund(db))
+        self.assertEqual(db.lookup_filters[-1], {
+            "telegram_user_id": self.USER_ID,
+            "reason": "seedance25_video_refund",
+            "ref_id": self.REF_ID,
+        })
+
+    def test_rpc_duplicate_without_refund_ledger_row_fails_closed(self):
+        db = _RefundBillingDb([self._charge()], rpc_result=False)
+        with self.assertRaisesRegex(RuntimeError, "did not confirm a ledger row"):
+            self._refund(db)
+
+    def test_rpc_duplicate_with_wrong_user_refund_fails_closed(self):
+        refund_row = {
+            "id": "ledger-refund-1",
+            "telegram_user_id": 999,
+            "delta_tokens": 17,
+            "reason": "seedance25_video_refund",
+            "ref_id": self.REF_ID,
+            "meta": {},
+        }
+        db = _RefundBillingDb([self._charge(), refund_row], rpc_result=False)
+        with self.assertRaisesRegex(RuntimeError, "did not confirm a ledger row"):
+            self._refund(db)
+
+    def test_rpc_duplicate_with_wrong_amount_refund_fails_closed(self):
+        refund_row = {
+            "id": "ledger-refund-1",
+            "telegram_user_id": self.USER_ID,
+            "delta_tokens": 16,
+            "reason": "seedance25_video_refund",
+            "ref_id": self.REF_ID,
+            "meta": {},
+        }
+        db = _RefundBillingDb([self._charge(), refund_row], rpc_result=False)
+        with self.assertRaisesRegex(RuntimeError, "Refund ledger amount does not match"):
+            self._refund(db)
+
+    def test_duplicate_refund_ledger_rows_fail_closed(self):
+        refund_row = {
+            "id": "ledger-refund-1",
+            "telegram_user_id": self.USER_ID,
+            "delta_tokens": 17,
+            "reason": "seedance25_video_refund",
+            "ref_id": self.REF_ID,
+            "meta": {},
+        }
+        second = {**refund_row, "id": "ledger-refund-2"}
+        db = _RefundBillingDb([self._charge(), refund_row, second], rpc_result=False)
+        with self.assertRaisesRegex(RuntimeError, "Multiple refund ledger rows"):
+            self._refund(db)
+
+    def test_rpc_success_without_refund_ledger_row_fails_closed(self):
+        db = _RefundBillingDb([self._charge()], rpc_result=True, write_refund_on_success=False)
+        with self.assertRaisesRegex(RuntimeError, "did not confirm a ledger row"):
+            self._refund(db)
 
     def test_unsupported_refund_reason_fails_closed(self):
         db = _RefundBillingDb([self._charge()])
