@@ -5,6 +5,9 @@ parameter. This is intentionally not a complete Telegram job inventory.
 No media URLs, prompts, provider task IDs, or billing records are returned.
 """
 from datetime import datetime, timezone
+import logging
+
+logger = logging.getLogger(__name__)
 
 SOURCES = {
     "image": ("workspace_image_generations", "model"),
@@ -111,8 +114,9 @@ def read_workspace_generation_preview(client, user_id: int, limit: int = 10, *, 
                     "created_at": created.isoformat(),
                 })
             items.extend(local_items)
-        except Exception:
-            # Do not leak database errors, query details, or partial foreign rows.
+        except Exception as exc:
+            # Log only the category and exception class, never payloads or IDs.
+            logger.warning("Generation center source unavailable: category=%s error_type=%s", category, type(exc).__name__)
             unavailable.append(category)
     items.sort(key=lambda item: (item["created_at"], item["category"], item["id"]), reverse=True)
     return {

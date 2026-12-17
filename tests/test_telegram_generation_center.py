@@ -209,7 +209,13 @@ class GenerationCenterHandlerTests(unittest.IsolatedAsyncioTestCase):
             st = bot._ensure_state(101, 101)
             st["mode"] = "seedance_omni"
             st["seedance_omni"] = {"prompt": "keep draft"}
-            for i, (label, category) in enumerate(bot._TG_GENERATION_CATEGORY_LABELS.items(), 1):
+            variants = [(variant, category)
+                        for label, category in bot._TG_GENERATION_CATEGORY_LABELS.items()
+                        for variant in (label, label.split(" ", 1)[0] + "\ufe0f " + label.split(" ", 1)[1],
+                                        label.split(" ", 1)[1].upper(), "  " + label + "  ")]
+            for i, (label, category) in enumerate(variants, 1):
+                read.reset_mock()
+                send.reset_mock()
                 await bot._process_telegram_update_impl({"message": {
                     "message_id": i, "chat": {"id": 101, "type": "private"},
                     "from": {"id": 101}, "text": label,
