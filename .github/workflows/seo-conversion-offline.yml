@@ -4,6 +4,8 @@ on:
     paths:
       - 'seo_conversion_offline.py'
       - 'seo_touch_redis_fixture.py'
+      - 'seo_conversion_redis_fixture_bridge.py'
+      - 'tests/test_seo_touch_redis_fixture_bridge.py'
       - 'tests/test_seo_touch_redis_fixture.py'
       - 'seo_conversion_identity_offline.py'
       - 'tests/test_seo_conversion_offline_identity.py'
@@ -33,8 +35,8 @@ jobs:
         env:
           SEO_DISPOSABLE_REDIS_TEST: '1'
         run: |
-          python3 -m py_compile seo_touch_redis_fixture.py tests/test_seo_touch_redis_fixture.py
-          python3 -m unittest discover -s tests -p 'test_seo_touch_redis_fixture.py' -v
+          python3 -m py_compile seo_touch_redis_fixture.py seo_conversion_redis_fixture_bridge.py tests/test_seo_touch_redis_fixture.py tests/test_seo_touch_redis_fixture_bridge.py
+          python3 -m unittest discover -s tests -p 'test_seo_touch_redis_fixture*.py' -v
       - name: Remove disposable test Redis
         if: always()
         run: docker rm -f seo-fixture-redis || true
