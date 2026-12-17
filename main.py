@@ -14169,18 +14169,10 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
         await tg_send_message(
             chat_id,
-            (
-                "Привет! Это AstraBot — ИИ для творчества и работы.\n\n"
-                "Создавай фото, видео, музыку и озвучку или задай вопрос ИИ.\n"
-                "Выбери направление ниже. Баланс и помощь всегда в меню."
-                if _tg_main_menu_v2_enabled()
-                else (
-                    "Привет!\n"
-                    "Режимы:\n"
-                    "• «ИИ (чат)» — вопросы/анализ фото/решение задач.\n"
-                    "• «Фото будущего» — генерация и редактирование фото (GPT Image 2.6, Nano Banana 3, Seedream, Midjourney и другие модели).\n"
-                )
-            ),
+            "Привет!\n"
+            "Режимы:\n"
+            "• «ИИ (чат)» — вопросы/анализ фото/решение задач.\n"
+            "• «Фото будущего» — генерация и редактирование фото (GPT Image 2.6, Nano Banana 3, Seedream, Midjourney и другие модели).\n",
             reply_markup=_help_menu_for(user_id),
         )
         return {"ok": True}
