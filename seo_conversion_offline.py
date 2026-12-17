@@ -50,7 +50,7 @@ def _identity(value, optional=False):
 
 def _row():
     return dict(observed_users=0, verified_new_registrations=0, known_existing_users=0,
-                registration_unknown=0, buyers=0, confirmed_orders=0,
+                registration_unknown=0, registration_after_window=0, buyers=0, confirmed_orders=0,
                 gross_confirmed_kopecks=0)
 
 
@@ -112,6 +112,8 @@ def calculate(visits, registrations, payments, *, observed_from, as_of):
             row["known_existing_users"] += 1
         elif reg < at + WINDOW:
             row["verified_new_registrations"] += 1
+        else:
+            row["registration_after_window"] += 1
 
     orders = {}
     for p in payments:
