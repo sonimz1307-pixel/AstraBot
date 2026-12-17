@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
-from seo_conversion_offline import Visit, Registration, Payment, calculate, _utc, _identity
+from seo_conversion_offline import Visit, Registration, Payment, Expense, calculate, _utc, _identity
 
 
 @dataclass(frozen=True)
@@ -84,7 +84,20 @@ class SubjectPayment:
     state: str
 
 
-def calculate_linked(visits, registrations, payments, proofs, *, observed_from, as_of, refunds=None):
+@dataclass(frozen=True)
+class SubjectExpense:
+    ledger: str
+    event: str
+    category: str
+    at: datetime
+    kopecks: int
+    state: str
+    subject: Optional[Subject] = None
+    provider: Optional[str] = None
+    order: Optional[str] = None
+
+
+def calculate_linked(visits, registrations, payments, proofs, *, observed_from, as_of, refunds=None, expenses=None):
     """Return aggregate report only; no subject or canonical IDs in output.
 
     Registration proofs may predate the observed cohort. Unresolved registration
@@ -107,8 +120,19 @@ def calculate_linked(visits, registrations, payments, proofs, *, observed_from, 
             resolved_regs.append(Registration(customer, r.at))
     resolved_payments = [Payment(p.provider, p.order, index.resolve(p.subject, p.at),
                                  p.at, p.kopecks, p.state) for p in payments]
+    resolved_expenses = None
+    if expenses is not None:
+        resolved_expenses = []
+        for e in expenses:
+            if e.category in {"payment_fee", "partner_reward"} and e.subject is not None:
+                raise ValueError("order-bound expense must not specify subject")
+            resolved_expenses.append(Expense(
+                e.ledger, e.event, e.category, e.at, e.kopecks, e.state,
+                customer=index.resolve(e.subject, e.at), provider=e.provider, order=e.order
+            ))
     result = calculate(resolved_visits, resolved_regs, resolved_payments,
-                       observed_from=observed_from, as_of=as_of, refunds=refunds)
+                       observed_from=observed_from, as_of=as_of, refunds=refunds,
+                       expenses=resolved_expenses)
     result["unresolved_registration_records"] = unresolved_regs
     result["identity_mode"] = "explicit_fixture_proof_only"
     return result
