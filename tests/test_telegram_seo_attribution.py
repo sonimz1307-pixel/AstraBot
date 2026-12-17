@@ -51,5 +51,59 @@ class TestSeoAttribution(unittest.TestCase):
                                           is_edited=False, logger=logger))
 
 
+
+class TestSeoStartIntegration(unittest.IsolatedAsyncioTestCase):
+    async def test_real_start_branch_isolation(self):
+        import ast
+        from pathlib import Path
+        from unittest.mock import AsyncMock
+
+        main_path = Path(__file__).resolve().parents[1] / "main.py"
+        tree = ast.parse(main_path.read_text(encoding="utf-8"))
+        branches = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.If)
+            and ast.unparse(node.test) == "incoming_text.startswith('/start')"
+            and any(isinstance(n, ast.Call)
+                    and isinstance(n.func, ast.Name)
+                    and n.func.id == "record_seo_start"
+                    for n in ast.walk(node))
+        ]
+        self.assertEqual(len(branches), 1)
+        wrapper = ast.parse("async def invoke():\n    pass\n")
+        wrapper.body[0].body = [branches[0]]
+        for payload, enabled, expected, partner in (
+            ("/start seo_home", "1", True, False),
+            ("/start seo_home", "", False, False),
+            ("/start ref_ABC", "1", False, True),
+            ("/start seo_unknown", "1", False, False),
+            ("/start", "1", False, False),
+        ):
+            with self.subTest(payload=payload, enabled=enabled):
+                logger = Mock()
+                bind = AsyncMock()
+                welcome = Mock(return_value=False)
+                send = AsyncMock()
+                ns = {
+                    "incoming_text": payload, "chat": {"type": "private"},
+                    "update": {}, "chat_id": 1, "user_id": 1,
+                    "UVICORN_LOGGER": logger, "record_seo_start": record_seo_start,
+                    "_set_mode": Mock(), "_help_menu_for": Mock(),
+                    "_extract_partner_ref_from_start": Mock(
+                        return_value="ABC" if partner else ""),
+                    "_enqueue_partner_bind_referral": bind,
+                    "grant_welcome_bonus_once": welcome,
+                    "tg_send_message": send,
+                }
+                exec(compile(ast.fix_missing_locations(wrapper), "<start branch>", "exec"), ns)
+                with patch.dict(os.environ, {"NABEX_SEO_START_LOGGING": enabled}):
+                    self.assertEqual(await ns["invoke"](), {"ok": True})
+                self.assertEqual(logger.info.call_count, int(expected))
+                self.assertEqual(bind.await_count, int(partner))
+                welcome.assert_called_once_with(1)
+                send.assert_awaited_once()
+
+
+
 if __name__ == "__main__":
     unittest.main()
