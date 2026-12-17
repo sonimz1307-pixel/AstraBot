@@ -6,6 +6,7 @@ on:
       - 'seo_conversion_identity_offline.py'
       - 'tests/test_seo_conversion_offline_identity.py'
       - 'tests/test_seo_conversion_offline_refunds.py'
+      - 'tests/test_seo_conversion_offline_expenses.py'
       - 'telegram_seo_attribution.py'
       - 'tests/test_seo_conversion_offline.py'
       - '.github/workflows/seo-conversion-offline.yml'
@@ -19,5 +20,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run standard-library-only synthetic tests
         run: |
-          python3 -m py_compile seo_conversion_offline.py seo_conversion_identity_offline.py tests/test_seo_conversion_offline.py tests/test_seo_conversion_offline_identity.py tests/test_seo_conversion_offline_refunds.py
+          python3 -m py_compile seo_conversion_offline.py seo_conversion_identity_offline.py tests/test_seo_conversion_offline.py tests/test_seo_conversion_offline_identity.py tests/test_seo_conversion_offline_refunds.py tests/test_seo_conversion_offline_expenses.py
           python3 -m unittest discover -s tests -p 'test_seo_conversion_offline*.py' -v
