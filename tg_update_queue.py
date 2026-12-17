@@ -4,6 +4,7 @@ import os
 import re
 import time
 from typing import Any, Dict, Optional
+from uuid import uuid4
 
 from queue_redis import get_redis
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -67,6 +68,7 @@ def _keys(queue_name: Optional[str] = None) -> Dict[str, str]:
         "dead": f"{_QUEUE_PREFIX}:dead:{q}",
         "jobs": f"{_QUEUE_PREFIX}:jobs:{q}",
         "attempts": f"{_QUEUE_PREFIX}:attempts:{q}",
+        "owners": f"{_QUEUE_PREFIX}:owners:{q}",
         "completed": f"{_QUEUE_PREFIX}:completed:{q}",
     }
 
@@ -154,31 +156,37 @@ local ready_key = KEYS[1]
 local processing_key = KEYS[2]
 local jobs_key = KEYS[3]
 local attempts_key = KEYS[4]
+local owners_key = KEYS[5]
 local now_ts = ARGV[1]
+local owner = ARGV[2]
 local job_id = redis.call('RPOP', ready_key)
 if not job_id then
     return nil
 end
 local payload = redis.call('HGET', jobs_key, job_id)
-if not payload then
+if not payload or redis.call('ZSCORE', processing_key, job_id) then
     return {job_id, '', '0'}
 end
 local attempt = redis.call('HINCRBY', attempts_key, job_id, 1)
 redis.call('ZADD', processing_key, now_ts, job_id)
+redis.call('HSET', owners_key, job_id, owner)
 return {job_id, payload, tostring(attempt)}
 """
 
     while True:
         try:
             r = await get_redis()
+            owner = uuid4().hex
             res = await r.eval(
                 script,
-                4,
+                5,
                 keys["ready"],
                 keys["processing"],
                 keys["jobs"],
                 keys["attempts"],
+                keys["owners"],
                 time.time(),
+                owner,
             )
         except (RedisTimeoutError, RedisConnectionError) as exc:
             print(f"[tg_update_queue] Redis dequeue error queue={keys['ready']}: {exc}", flush=True)
@@ -190,11 +198,7 @@ return {job_id, payload, tostring(attempt)}
             payload = str(res[1] or "")
             attempt = int(res[2] or 0)
             if not payload:
-                # Stale job_id without payload. Remove from processing and continue.
-                try:
-                    await ack_tg_update_job(job_id, queue_name=queue_name, mark_completed=False)
-                except Exception:
-                    pass
+                # Orphan or duplicate ready entry: do not touch an active lease.
                 continue
             try:
                 job = json.loads(payload)
@@ -204,6 +208,7 @@ return {job_id, payload, tostring(attempt)}
                 job = {"job_id": job_id, "raw": payload}
             job["_queue_job_id"] = job_id
             job["_attempt"] = attempt
+            job["_lease_owner"] = owner
             return job
 
         if time.time() >= deadline:
@@ -215,51 +220,56 @@ async def ack_tg_update_job(
     job_id: str,
     queue_name: Optional[str] = None,
     *,
-    mark_completed: bool = True,
-) -> None:
-    """ACK a job and retain a short-lived Redis tombstone for duplicate updates."""
-    if not job_id:
-        return
+    lease_owner: str,
+) -> bool:
+    """ACK only the currently owned processing lease."""
+    if not job_id or not lease_owner:
+        return False
     keys = _keys(queue_name)
     script = """
-local has_payload = redis.call('HEXISTS', KEYS[2], ARGV[1])
-if ARGV[3] == '1' and has_payload == 1 then
+if redis.call('HGET', KEYS[5], ARGV[1]) ~= ARGV[3]
+   or not redis.call('ZSCORE', KEYS[1], ARGV[1]) then
+    return 0
+end
+if redis.call('HEXISTS', KEYS[2], ARGV[1]) == 1 then
     redis.call('SET', KEYS[4], '1', 'EX', ARGV[2])
 end
 redis.call('ZREM', KEYS[1], ARGV[1])
 redis.call('HDEL', KEYS[2], ARGV[1])
 redis.call('HDEL', KEYS[3], ARGV[1])
+redis.call('HDEL', KEYS[5], ARGV[1])
 return 1
 """
     r = await get_redis()
-    await r.eval(
-        script,
-        4,
-        keys["processing"],
-        keys["jobs"],
-        keys["attempts"],
-        _completed_key(keys, job_id),
-        job_id,
-        _TG_UPDATE_DEDUPE_TTL_SEC,
-        "1" if mark_completed else "0",
-    )
+    return bool(await r.eval(
+        script, 5, keys["processing"], keys["jobs"], keys["attempts"],
+        _completed_key(keys, job_id), keys["owners"],
+        job_id, _TG_UPDATE_DEDUPE_TTL_SEC, lease_owner,
+    ))
 
 
-async def heartbeat_tg_update_job(job_id: str, queue_name: Optional[str] = None) -> None:
-    """Refresh processing timestamp while the worker is alive."""
-    if not job_id:
-        return
+async def heartbeat_tg_update_job(
+    job_id: str,
+    queue_name: Optional[str] = None,
+    *,
+    lease_owner: str,
+) -> bool:
+    """Refresh only the caller's current lease."""
+    if not job_id or not lease_owner:
+        return False
     keys = _keys(queue_name)
     script = """
-local exists = redis.call('ZSCORE', KEYS[1], ARGV[1])
-if exists then
+if redis.call('HGET', KEYS[2], ARGV[1]) == ARGV[3]
+   and redis.call('ZSCORE', KEYS[1], ARGV[1]) then
     redis.call('ZADD', KEYS[1], ARGV[2], ARGV[1])
     return 1
 end
 return 0
 """
     r = await get_redis()
-    await r.eval(script, 1, keys["processing"], job_id, time.time())
+    return bool(await r.eval(
+        script, 2, keys["processing"], keys["owners"], job_id, time.time(), lease_owner,
+    ))
 
 
 async def fail_tg_update_job(
@@ -269,25 +279,20 @@ async def fail_tg_update_job(
     max_attempts: int = 3,
     queue_name: Optional[str] = None,
 ) -> str:
-    """
-    Return failed job to ready queue or move it to dead-letter after max_attempts.
-    Returns: "retry" or "dead".
-    """
+    """Retry or dead-letter the owned lease; return lost_lease if ownership changed."""
     job_id = str(job.get("_queue_job_id") or job.get("job_id") or "").strip()
-    if not job_id:
-        return "dead"
+    owner = str(job.get("_lease_owner") or "")
+    if not job_id or not owner:
+        return "lost_lease"
 
     keys = _keys(queue_name)
     r = await get_redis()
-    attempt_raw = await r.hget(keys["attempts"], job_id)
-    try:
-        attempt = int(attempt_raw or job.get("_attempt") or 1)
-    except Exception:
-        attempt = 1
-
-    if attempt >= max(1, int(max_attempts or 3)):
-        payload_raw = await r.hget(keys["jobs"], job_id)
-        dead_payload: Dict[str, Any]
+    attempt = int(job.get("_attempt") or 1)
+    terminal = attempt >= max(1, int(max_attempts or 3))
+    payload_raw = ""
+    dead_json = ""
+    if terminal:
+        payload_raw = await r.hget(keys["jobs"], job_id) or ""
         try:
             dead_payload = json.loads(payload_raw or "{}")
             if not isinstance(dead_payload, dict):
@@ -298,26 +303,42 @@ async def fail_tg_update_job(
         dead_payload["dead_ts"] = time.time()
         dead_payload["attempts"] = attempt
         dead_payload["last_error"] = (error or "")[-2000:]
-        # Never keep a full card-like number in the permanent Telegram DLQ.
-        # The ready/processing payload remains unchanged so a transient retry can
-        # still finish an idempotent payout, then ACK removes it from Redis.
-        dead_payload = _redact_dead_payload(dead_payload)
+        dead_json = _json_dumps(_redact_dead_payload(dead_payload))
 
-        pipe = r.pipeline(transaction=True)
-        pipe.zrem(keys["processing"], job_id)
-        pipe.hdel(keys["jobs"], job_id)
-        pipe.hdel(keys["attempts"], job_id)
-        pipe.rpush(keys["dead"], _json_dumps(dead_payload))
-        pipe.set(_completed_key(keys, job_id), "1", ex=_TG_UPDATE_DEDUPE_TTL_SEC)
-        await pipe.execute()
-        return "dead"
-
-    # Retry later. LPUSH + RPOP keeps FIFO behavior for normal queued jobs.
-    pipe = r.pipeline(transaction=True)
-    pipe.zrem(keys["processing"], job_id)
-    pipe.lpush(keys["ready"], job_id)
-    await pipe.execute()
-    return "retry"
+    script = """
+local id = ARGV[1]
+if redis.call('HGET', KEYS[7], id) ~= ARGV[2]
+   or not redis.call('ZSCORE', KEYS[1], id) then
+    return 0
+end
+local payload = redis.call('HGET', KEYS[2], id)
+if not payload then
+    return 0
+end
+if ARGV[3] == '1' then
+    if payload ~= ARGV[4] then
+        return 0
+    end
+    redis.call('RPUSH', KEYS[5], ARGV[5])
+    redis.call('SET', KEYS[6], '1', 'EX', ARGV[6])
+    redis.call('HDEL', KEYS[2], id)
+    redis.call('HDEL', KEYS[3], id)
+else
+    redis.call('LPUSH', KEYS[4], id)
+end
+redis.call('ZREM', KEYS[1], id)
+redis.call('HDEL', KEYS[7], id)
+return 1
+"""
+    changed = await r.eval(
+        script, 7, keys["processing"], keys["jobs"], keys["attempts"],
+        keys["ready"], keys["dead"], _completed_key(keys, job_id), keys["owners"],
+        job_id, owner, "1" if terminal else "0", payload_raw, dead_json,
+        _TG_UPDATE_DEDUPE_TTL_SEC,
+    )
+    if not changed:
+        return "lost_lease"
+    return "dead" if terminal else "retry"
 
 
 async def requeue_stale_tg_updates(
@@ -356,6 +377,7 @@ local payload = redis.call('HGET', KEYS[2], ARGV[1])
 if not payload then
     redis.call('ZREM', KEYS[1], ARGV[1])
     redis.call('HDEL', KEYS[3], ARGV[1])
+    redis.call('HDEL', KEYS[7], ARGV[1])
     return 3
 end
 if ARGV[4] == '1' then
@@ -367,10 +389,12 @@ if ARGV[4] == '1' then
     redis.call('HDEL', KEYS[2], ARGV[1])
     redis.call('HDEL', KEYS[3], ARGV[1])
     redis.call('ZREM', KEYS[1], ARGV[1])
+    redis.call('HDEL', KEYS[7], ARGV[1])
     return 2
 end
 redis.call('LPUSH', KEYS[4], ARGV[1])
 redis.call('ZREM', KEYS[1], ARGV[1])
+redis.call('HDEL', KEYS[7], ARGV[1])
 return 1
 """
 
@@ -402,13 +426,14 @@ return 1
 
         result = await r.eval(
             script,
-            6,
+            7,
             keys["processing"],
             keys["jobs"],
             keys["attempts"],
             keys["ready"],
             keys["dead"],
             _completed_key(keys, job_id),
+            keys["owners"],
             job_id,
             cutoff,
             expected_attempt,
