@@ -4978,6 +4978,24 @@ def _video_preferences_url(url: str, user_id: Optional[int]) -> str:
     return urllib.parse.urlunsplit(parsed._replace(query=urllib.parse.urlencode(query)))
 
 
+def _tg_main_menu_v2_enabled() -> bool:
+    return os.getenv("NABEX_TG_MAIN_MENU_V2", "").strip() == "1"
+
+
+def _tg_main_menu_v2_help_text() -> str:
+    return (
+        "AstraBot • Помощь\n\n"
+        "Фото будущего — создай или отредактируй изображение.\n"
+        "Видео будущего — выбери видеомодель и её параметры.\n"
+        "ИИ (чат) — вопросы, файлы и анализ.\n"
+        "Музыка будущего — создай трек.\n"
+        "Озвучить текст — выбери голос.\n"
+        "Промпты — библиотека идей.\n\n"
+        "Баланс — токены и пополнение. Кабинет — аккаунт.\n"
+        "Текущий режим не сброшен. Для явного сброса используй /reset."
+    )
+
+
 def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -> dict:
     rows = [
         [{"text": "ИИ (чат)"}, {"text": "Фото будущего"}],
@@ -4995,7 +5013,7 @@ def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -
     ]
     # Optional menu-only preview: reuse the same buttons and launch URLs.
     # No routing, generation, account or billing changes.
-    if os.getenv("NABEX_TG_MAIN_MENU_V2", "").strip() == "1":
+    if _tg_main_menu_v2_enabled():
         chat_button, photo_button = rows[0]
         video_button, music_button = rows[1]
         rows = [
@@ -12437,6 +12455,17 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             else 0,
         )
 
+    # Menu help is read-only and must not become a prompt, payout input,
+    # broadcast text or a new generation. Do not clear the active draft.
+    if (
+        _tg_main_menu_v2_enabled()
+        and chat.get("type") == "private" and chat_id == user_id and user_id > 0
+        and str(message.get("text") or "").strip().lower() in {"помощь", "/help"}
+        and not any(message.get(field) for field in ("photo", "document", "voice", "video", "audio", "web_app_data", "rich_message"))
+    ):
+        await tg_send_message(chat_id, _tg_main_menu_v2_help_text(), reply_markup=_help_menu_for(user_id))
+        return {"ok": True}
+
     # Красивая reply-кнопка должна вести себя как реальный /reset
     if incoming_text == "🔄 Сбросить генерацию":
         incoming_text = "/reset"
@@ -14140,10 +14169,18 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
         await tg_send_message(
             chat_id,
-            "Привет!\n"
-            "Режимы:\n"
-            "• «ИИ (чат)» — вопросы/анализ фото/решение задач.\n"
-            "• «Фото будущего» — генерация и редактирование фото (GPT Image 2.6, Nano Banana 3, Seedream, Midjourney и другие модели).\n",
+            (
+                "Привет! Это AstraBot — ИИ для творчества и работы.\n\n"
+                "Создавай фото, видео, музыку и озвучку или задай вопрос ИИ.\n"
+                "Выбери направление ниже. Баланс и помощь всегда в меню."
+                if _tg_main_menu_v2_enabled()
+                else (
+                    "Привет!\n"
+                    "Режимы:\n"
+                    "• «ИИ (чат)» — вопросы/анализ фото/решение задач.\n"
+                    "• «Фото будущего» — генерация и редактирование фото (GPT Image 2.6, Nano Banana 3, Seedream, Midjourney и другие модели).\n"
+                )
+            ),
             reply_markup=_help_menu_for(user_id),
         )
         return {"ok": True}

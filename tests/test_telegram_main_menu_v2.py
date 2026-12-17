@@ -1,7 +1,7 @@
 """Offline contract checks for the optional AstraBot 2.0 menu layout."""
 import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import main as bot
 
@@ -52,6 +52,62 @@ class TelegramMainMenuV2Tests(unittest.TestCase):
         self.assertEqual(help_menu["keyboard"][:-1], main["keyboard"])
         self.assertEqual(help_menu["keyboard"][-1], [{"text": "🔄 Сбросить генерацию"}])
         self.assertNotIn("🔄 Сбросить генерацию", [b["text"] for row in main["keyboard"] for b in row])
+
+
+class TelegramMainMenuV2HelpTests(unittest.IsolatedAsyncioTestCase):
+    async def test_help_preserves_active_modes_and_never_charges_or_broadcasts(self):
+        for index, mode in enumerate(("chat", "seedance_omni", "partner_payout", "admin_broadcast_wait_text", "tts_wait_text"), 1):
+            with self.subTest(mode=mode), (
+                patch.dict(os.environ, {"NABEX_TG_MAIN_MENU_V2": "1"}),
+                patch.object(bot, "STATE", {}),
+                patch.object(bot, "PROCESSED_MESSAGES", {}),
+                patch.object(bot, "_schedule_track_user_activity"),
+                patch.object(bot, "_is_admin", return_value=(mode == "admin_broadcast_wait_text")),
+                patch.object(bot, "tg_send_message", new_callable=AsyncMock) as send,
+                patch.object(bot, "_partner_payout_handle_text_state", new_callable=AsyncMock) as payout,
+                patch.object(bot, "sb_get_user_state") as db,
+                patch.object(bot, "sb_clear_user_state") as clear,
+                patch.object(bot, "add_tokens") as charge,
+                patch.object(bot, "enqueue_job", new_callable=AsyncMock) as enqueue,
+                patch.object(bot, "_busy_end") as busy_end,
+            ):
+                st = bot._ensure_state(101, 101)
+                st["mode"] = mode
+                st["seedance_omni"] = {"prompt": "keep draft", "image_file_ids": ["ref"]}
+                st["seedance_settings"] = {"provider_kind": "seedance25"}
+                before = dict(st)
+                result = await bot._process_telegram_update_impl({"message": {
+                    "message_id": index, "chat": {"id": 101, "type": "private"},
+                    "from": {"id": 101}, "text": "Помощь",
+                }})
+                self.assertEqual(result, {"ok": True})
+                self.assertEqual(st, before)
+                send.assert_awaited_once()
+                self.assertIn("Текущий режим не сброшен", send.await_args.args[1])
+                payout.assert_not_awaited()
+                db.assert_not_called()
+                clear.assert_not_called()
+                charge.assert_not_called()
+                enqueue.assert_not_awaited()
+                busy_end.assert_not_called()
+
+    async def test_help_command_is_supported_without_resetting_state(self):
+        with (
+            patch.dict(os.environ, {"NABEX_TG_MAIN_MENU_V2": "1"}),
+            patch.object(bot, "STATE", {}),
+            patch.object(bot, "PROCESSED_MESSAGES", {}),
+            patch.object(bot, "_schedule_track_user_activity"),
+            patch.object(bot, "_is_admin", return_value=False),
+            patch.object(bot, "tg_send_message", new_callable=AsyncMock) as send,
+            patch.object(bot, "_partner_payout_handle_text_state", new_callable=AsyncMock) as payout,
+        ):
+            await bot._process_telegram_update_impl({"message": {
+                "message_id": 1, "chat": {"id": 101, "type": "private"},
+                "from": {"id": 101}, "text": "/help",
+            }})
+            send.assert_awaited_once()
+            self.assertIn("AstraBot • Помощь", send.await_args.args[1])
+            payout.assert_not_awaited()
 
 
 if __name__ == "__main__":
