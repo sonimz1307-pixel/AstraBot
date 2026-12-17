@@ -1,13 +1,16 @@
-"""Bounded opt-in index of confirmed Telegram image queue submissions.
+"""Bounded opt-in index of confirmed Telegram queue submissions.
 
 The index contains only model and opaque internal job IDs. It never writes
 provider submission state, modifies the queue, or decides billing outcomes.
 """
 import math
+import asyncio
+import os
 from datetime import datetime, timezone
 from uuid import UUID
 
-from queue_redis import get_redis
+from queue_redis import get_redis, get_reliable_job_state
+from happywan_config import HAPPYWAN_QUEUE_NAME
 
 TTL_SECONDS = 7 * 86400
 MAX_ENTRIES = 30
@@ -15,6 +18,12 @@ MODELS = {
     "nano-banana-3": ("telegram_nano_banana_3_run", "nano_banana_3", "astrabot:nb3:submission:", "Nano Banana 3"),
     "gpt-image-2.6-flare": ("telegram_gpt_image_26_run", "gpt_image_26", "astrabot:image26:submission:", "GPT Image 2.6 Flare"),
     "gpt-image-2.6-sunburst": ("telegram_gpt_image_26_run", "gpt_image_26", "astrabot:image26:submission:", "GPT Image 2.6 Sunburst"),
+}
+
+VIDEO_MODELS = {
+    "happywan": ("happywan_video", "tg_happywan_video_run", "HappyWan"),
+    "wan3": ("wan3_video", "tg_wan3_video_run", "Wan 3.0"),
+    "seedance25": ("seedance25_video", "", "Seedance 2.5"),
 }
 
 
@@ -44,6 +53,26 @@ async def record_confirmed_image_job(chat_id, user_id, job):
             or type(job.get("user_id")) is not int or job["user_id"] != user_id
             or type(job.get("chat_id")) is not int or job["chat_id"] != chat_id):
         raise ValueError("invalid owner or job")
+    await _record_member(key, model + ":" + job_id)
+
+
+async def record_confirmed_video_job(chat_id, user_id, job):
+    key = index_key(chat_id, user_id)
+    model = job.get("provider_kind")
+    if model not in VIDEO_MODELS:
+        raise ValueError("unsupported video model")
+    kind, worker_kind, _ = VIDEO_MODELS[model]
+    job_id = job.get("job_id")
+    if (not isinstance(job_id, str) or len(job_id) != 32
+            or UUID(job_id).hex != job_id
+            or job.get("type") != kind or job.get("kind") != worker_kind
+            or type(job.get("user_id")) is not int or job["user_id"] != user_id
+            or type(job.get("chat_id")) is not int or job["chat_id"] != chat_id):
+        raise ValueError("invalid owner or video job")
+    await _record_member(key, model + ":" + job_id)
+
+
+async def _record_member(key, member):
     redis = await get_redis()
     await redis.eval("""
         local t=redis.call('TIME')
@@ -57,7 +86,7 @@ async def record_confirmed_image_job(chat_id, user_id, job):
         end
         redis.call('EXPIRE',KEYS[1],ttl)
         return 1
-    """, 1, key, model + ":" + job_id, TTL_SECONDS, MAX_ENTRIES)
+    """, 1, key, member, TTL_SECONDS, MAX_ENTRIES)
 
 
 def _status(state):
@@ -74,7 +103,35 @@ def _status(state):
     return "Статус не подтверждён"
 
 
+async def _video_status(model, job_id):
+    # Seedance submission acceptance is not a provider result.
+    if model == "seedance25":
+        return "Запрос принят; текущий статус не подтверждён"
+    queue_name = HAPPYWAN_QUEUE_NAME if model == "happywan" else (
+        os.getenv("WAN3_QUEUE_NAME", "wan3").strip() or "wan3"
+    )
+    try:
+        state = await get_reliable_job_state(queue_name=queue_name, job_id=job_id)
+    except Exception:
+        return "Статус не подтверждён"
+    if not isinstance(state, dict):
+        return "Статус не подтверждён"
+    terminal = state.get("terminal")
+    if terminal == "completed":
+        return "Обработка завершена; доставка не проверена"
+    if terminal == "failed":
+        return "Ошибка задачи; возврат не подтверждён"
+    if terminal == "manual_review":
+        return "Требуется сверка"
+    if state.get("task_id") or state.get("phase") == "provider_running":
+        return "Передано провайдеру; результат не подтверждён"
+    if state.get("phase") == "provider_submission_started":
+        return "Отправка проверяется"
+    return "Запрос принят; текущий статус не подтверждён"
+
+
 async def read_confirmed_image_jobs(chat_id, user_id, limit=10):
+    # Original internal function name retained for compatibility.
     key = index_key(chat_id, user_id)
     if type(limit) is not int or not 1 <= limit <= MAX_ENTRIES:
         raise ValueError("invalid limit")
@@ -86,26 +143,40 @@ async def read_confirmed_image_jobs(chat_id, user_id, limit=10):
     state_keys = []
     for member, stamp in rows:
         model, sep, job_id = member.partition(":")
-        if not sep or model not in MODELS or not math.isfinite(stamp):
+        if not sep or not math.isfinite(stamp):
             raise ValueError("invalid index")
-        job_id = _canonical_job_id(job_id)
-        _, _, prefix, title = MODELS[model]
-        state_keys.append(prefix + job_id)
-        metadata.append((title, stamp))
+        if model in MODELS:
+            job_id = _canonical_job_id(job_id)
+            _, _, prefix, title = MODELS[model]
+            state_keys.append(prefix + job_id)
+            metadata.append((model, job_id, title, stamp, len(state_keys)-1))
+        elif model in VIDEO_MODELS and len(job_id) == 32 and UUID(job_id).hex == job_id:
+            metadata.append((model, job_id, VIDEO_MODELS[model][2], stamp, None))
+        else:
+            raise ValueError("invalid index")
     if not metadata:
         return []
-    states = await redis.mget(state_keys)
-    if len(states) != len(metadata):
+    states = await redis.mget(state_keys) if state_keys else []
+    if len(states) != len(state_keys):
         raise ValueError("invalid state response")
-    return [
-        {"model": title, "status": _status(state),
-         "created_at": datetime.fromtimestamp(stamp, timezone.utc).strftime("%d.%m %H:%M UTC")}
-        for (title, stamp), state in zip(metadata, states)
-    ]
+
+    async def resolve(item):
+        model, job_id, title, stamp, state_pos = item
+        if state_pos is not None:
+            status = _status(states[state_pos])
+        else:
+            try:
+                status = await asyncio.wait_for(_video_status(model, job_id), timeout=0.25)
+            except Exception:
+                status = "Статус не подтверждён"
+        return {"model": title, "status": status,
+                "created_at": datetime.fromtimestamp(stamp, timezone.utc).strftime("%d.%m %H:%M UTC")}
+
+    return list(await asyncio.gather(*(resolve(item) for item in metadata)))
 
 
 def format_telegram_image_jobs(items):
-    lines = ["", "Telegram — недавние запросы фото (до 7 дней)"]
+    lines = ["", "Telegram — недавние запросы фото и видео (до 7 дней)"]
     lines.extend(f'{item["model"]} · {item["status"]} · {item["created_at"]}' for item in items)
     if not items:
         lines.append("Нет индексированных запросов. Это не полная история Telegram.")

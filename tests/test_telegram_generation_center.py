@@ -293,6 +293,49 @@ class GenerationIndexRedisTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all("возврат не подтверждён" in item["status"] for item in items))
 
 
+    async def test_video_models_use_same_bounded_owner_index(self):
+        from uuid import uuid4
+        jobs = {}
+        for model, (kind, worker_kind, title) in self.index.VIDEO_MODELS.items():
+            job = {"job_id": uuid4().hex, "provider_kind": model,
+                   "type": kind, "kind": worker_kind, "chat_id": self.user,
+                   "user_id": self.user, "prompt": "private"}
+            jobs[model] = job
+            await self.index.record_confirmed_video_job(self.user, self.user, job)
+            await self.index.record_confirmed_video_job(self.user, self.user, job)
+        self.assertEqual(await self.redis.zcard(self.keys[0]), 3)
+        async def state(*, queue_name, job_id):
+            if job_id == jobs["happywan"]["job_id"]:
+                return {"terminal": "completed", "task_id": "private-provider"}
+            return {}
+        with patch.object(self.index, "get_reliable_job_state", side_effect=state) as read:
+            items = await self.index.read_confirmed_image_jobs(self.user, self.user)
+        self.assertEqual(read.await_count, 2)
+        by_model = {item["model"]: item["status"] for item in items}
+        self.assertIn("доставка не проверена", by_model["HappyWan"])
+        self.assertIn("не подтверждён", by_model["Wan 3.0"])
+        self.assertIn("не подтверждён", by_model["Seedance 2.5"])
+        self.assertNotIn("private", str(items))
+        self.assertEqual(await self.index.read_confirmed_image_jobs(self.user+1, self.user+1), [])
+        with self.assertRaises(ValueError):
+            await self.index.record_confirmed_video_job(self.user+1, self.user+1, jobs["happywan"])
+        with self.assertRaises(ValueError):
+            await self.index.record_confirmed_video_job(-100, self.user, jobs["happywan"])
+
+    async def test_video_state_failure_never_claims_success(self):
+        from uuid import uuid4
+        job = {"job_id": uuid4().hex, "provider_kind": "happywan",
+               "type": "happywan_video", "kind": "tg_happywan_video_run",
+               "chat_id": self.user, "user_id": self.user}
+        await self.index.record_confirmed_video_job(self.user, self.user, job)
+        with patch.object(self.index, "get_reliable_job_state", new_callable=AsyncMock, side_effect=RuntimeError("secret")):
+            result = await self.index.read_confirmed_image_jobs(self.user, self.user)
+        self.assertEqual(result[0]["status"], "Статус не подтверждён")
+        with patch.object(self.index, "get_reliable_job_state", new_callable=AsyncMock, return_value={"terminal": "failed"}):
+            result = await self.index.read_confirmed_image_jobs(self.user, self.user)
+        self.assertIn("возврат не подтверждён", result[0]["status"])
+
+
 class GenerationIndexIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_optional_index_failure_is_nonfatal_and_group_is_excluded(self):
         import main as bot
@@ -306,6 +349,21 @@ class GenerationIndexIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 await bot._tg_index_confirmed_image_job(-100, 101, {"type": "group"}, {})
                 write.assert_not_awaited()
                 await bot._tg_index_confirmed_image_job(101, 101, {"type": "private"}, {})
+                write.assert_awaited_once()
+
+
+    async def test_video_index_is_gated_and_nonfatal(self):
+        import main as bot
+        with (
+            patch.dict(os.environ, {"NABEX_TG_GENERATION_CENTER": "1", "NABEX_TG_GENERATION_CENTER_INDEX": "0"}),
+            patch.object(bot, "record_confirmed_video_job", new_callable=AsyncMock, side_effect=RuntimeError("test")) as write,
+        ):
+            await bot._tg_index_confirmed_video_job(101, 101, {})
+            write.assert_not_awaited()
+            with patch.dict(os.environ, {"NABEX_TG_GENERATION_CENTER_INDEX": "1"}):
+                await bot._tg_index_confirmed_video_job(-100, 101, {})
+                write.assert_not_awaited()
+                await bot._tg_index_confirmed_video_job(101, 101, {})
                 write.assert_awaited_once()
 
 

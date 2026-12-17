@@ -71,7 +71,7 @@ from app.services.telegram_generation_center import (
     format_workspace_generation_preview,
 )
 from app.services.telegram_generation_index import (
-    record_confirmed_image_job, read_confirmed_image_jobs, format_telegram_image_jobs,
+    record_confirmed_image_job, record_confirmed_video_job, read_confirmed_image_jobs, format_telegram_image_jobs,
 )
 from kling_flow import run_motion_control_from_bytes, run_image_to_video_from_bytes, run_text_to_video_from_prompt, upload_bytes_to_supabase
 from kling3_motion_kie import run_kling3_motion_kie_from_bytes, normalize_kling3_motion_resolution
@@ -5007,6 +5007,16 @@ async def _tg_index_confirmed_image_job(chat_id, user_id, chat, job):
         logging.warning("Telegram generation index write unavailable")
 
 
+async def _tg_index_confirmed_video_job(chat_id, user_id, job):
+    # Telegram private chat ID equals its positive sender ID.
+    if not _tg_generation_index_enabled() or chat_id != user_id or user_id <= 0:
+        return
+    try:
+        await asyncio.wait_for(record_confirmed_video_job(chat_id, user_id, job), timeout=0.4)
+    except Exception:
+        logging.warning("Telegram video generation index write unavailable")
+
+
 # Limit concurrent reads even if a timed-out client request continues in a thread.
 _TG_GENERATION_CENTER_READS = set()
 _TG_GENERATION_CENTER_MAX_READS = 2
@@ -7181,6 +7191,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             wan3_enqueue_started = True
             await enqueue_reliable_job(job, queue_name=WAN3_QUEUE_NAME, dedupe_ttl_sec=0)
             wan3_enqueue_confirmed = True
+            await _tg_index_confirmed_video_job(chat_id, user_id, job)
             try:
                 await tg_send_message(chat_id, "⏳ Генерация может занять от 5 до 30 минут. Как будет готово — пришлю видео.", reply_markup=_help_menu_for(user_id))
             except Exception as notify_exc:
@@ -7208,6 +7219,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                         "Seedance 2.5 enqueue rejected a stale submission owner"
                     )
                 seedance25_enqueue_confirmed = True
+                await _tg_index_confirmed_video_job(chat_id, user_id, job)
                 submission_settled = await _seedance25_store_submission_status(
                     st,
                     job_id=job_id,
@@ -7317,6 +7329,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 happywan_enqueue_started = True
                 await enqueue_reliable_job(job, queue_name=HAPPYWAN_QUEUE_NAME, dedupe_ttl_sec=0)
                 happywan_enqueue_confirmed = True
+                await _tg_index_confirmed_video_job(chat_id, user_id, job)
                 await _seedance_clear_session_after_enqueue(chat_id, user_id, st)
                 try:
                     await tg_send_message(
