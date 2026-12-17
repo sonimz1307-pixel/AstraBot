@@ -4,6 +4,8 @@ on:
     paths:
       - 'seo_conversion_offline.py'
       - 'seo_touch_redis_fixture.py'
+      - 'seo_conversion_report_fixture.py'
+      - 'tests/test_seo_report_fixture.py'
       - 'seo_conversion_redis_fixture_bridge.py'
       - 'tests/test_seo_touch_redis_fixture_bridge.py'
       - 'tests/test_seo_touch_redis_fixture.py'
@@ -28,6 +30,11 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_seo_conversion_offline*.py' -v
       - name: Install existing Redis client dependency for fixture testing
         run: python3 -m pip install 'redis>=5,<8'
+      - name: Verify isolated HTTP report contract
+        run: |
+          python3 -m pip install 'fastapi==0.115.0' 'httpx==0.27.2'
+          python3 -m py_compile seo_conversion_report_fixture.py tests/test_seo_report_fixture.py
+          python3 -m unittest discover -s tests -p 'test_seo_report_fixture.py' -v
       - name: Start disposable loopback-only Redis 7
         run: |
           docker run --rm -d --name seo-fixture-redis -p 127.0.0.1:16379:6379 redis:7-alpine redis-server --save "" --appendonly no --maxmemory 16mb --maxmemory-policy noeviction
