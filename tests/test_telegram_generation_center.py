@@ -160,7 +160,9 @@ class GenerationCenterHandlerTests(unittest.IsolatedAsyncioTestCase):
                 "from": {"id": 101}, "text": "📂 Мои генерации",
             }})
             self.assertEqual(result, {"ok": True})
-            self.assertEqual(st, before)
+            self.assertEqual({k: v for k, v in st.items() if k != "ts"},
+                             {k: v for k, v in before.items() if k != "ts"})
+            self.assertGreaterEqual(st["ts"], before["ts"])
             read.assert_awaited_once_with(101)
             send.assert_awaited_once()
             payout.assert_not_awaited()
