@@ -165,6 +165,117 @@ class SettingsRedisTests(unittest.IsolatedAsyncioTestCase):
             await self.save("1K", None)
         self.assertEqual(await self.redis.get(self.key), "invalid")
 
+    async def test_handler_navigation_restores_two_models_after_memory_loss(self):
+        import main as bot
+        from contextlib import ExitStack
+
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, {"NABEX_TG_MODEL_SETTINGS_PERSISTENCE": "1"}))
+            stack.enter_context(patch.object(bot, "STATE", {}))
+            stack.enter_context(patch.object(bot, "PROCESSED_MESSAGES", {}))
+            stack.enter_context(patch.object(bot, "_schedule_track_user_activity"))
+            stack.enter_context(patch.object(bot, "_nano_banana_3_telegram_status", return_value={"available": True, "generation_enabled": False}))
+            stack.enter_context(patch.object(bot, "tg_send_message", new_callable=AsyncMock))
+            stack.enter_context(patch.object(bot, "tg_answer_callback_query", new_callable=AsyncMock))
+            charge = stack.enter_context(patch.object(bot, "add_tokens"))
+            nbcharge = stack.enter_context(patch.object(bot, "charge_nb3_once"))
+            enqueue = stack.enter_context(patch.object(bot, "enqueue_image26_job", new_callable=AsyncMock))
+            nbqueue = stack.enter_context(patch.object(bot, "enqueue_nb3_job", new_callable=AsyncMock))
+            seq = 0
+
+            async def message(label):
+                nonlocal seq
+                seq += 1
+                return await bot._process_telegram_update_impl({"message": {
+                    "message_id": seq, "from": {"id": self.user},
+                    "chat": {"id": self.user, "type": "private"}, "text": label,
+                }})
+
+            async def callback(data):
+                nonlocal seq
+                seq += 1
+                return await bot._process_telegram_update_impl({"callback_query": {
+                    "id": str(seq), "from": {"id": self.user},
+                    "message": {"chat": {"id": self.user, "type": "private"}},
+                    "data": data,
+                }})
+
+            await message("Nano Banana 3")
+            await callback("nb3:res:4K")
+            await message("GPT Image 2.6 Flare")
+            await callback("gi26:quality:high")
+            await callback("gi26:format:webp")
+            saved = await state.load_settings(self.user, self.user)
+            self.assertEqual(saved["settings"]["nano_banana_3_settings"]["resolution"], "4K")
+            self.assertEqual(saved["settings"]["gpt_image_26_settings"]["quality"], "high")
+
+            bot.STATE.clear()
+            await message("Nano Banana 3")
+            await message("Картинка→Картинка")
+            st = bot._ensure_state(self.user, self.user)
+            self.assertEqual(st["nano_banana_3_i2i"]["resolution"], "4K")
+            await callback("nb3:aspect:match_input_image")
+            bot.STATE.clear()
+            await message("Nano Banana 3")
+            await message("Текст→Картинка")
+            st = bot._ensure_state(self.user, self.user)
+            self.assertEqual(st["nano_banana_3_t2i"]["aspect_ratio"], "auto")
+
+            bot.STATE.clear()
+            await message("GPT Image 2.6 Sunburst")
+            await message("Текст→Картинка")
+            st = bot._ensure_state(self.user, self.user)
+            self.assertEqual(st["gpt_image_26_t2i"]["quality"], "high")
+            self.assertEqual(st["gpt_image_26_t2i"]["output_format"], "webp")
+            self.assertEqual(st["gpt_image_26_t2i"]["model"], "gpt-image-2.6-sunburst")
+            self.assertIsNone(await state.load_settings(self.other, self.other))
+            charge.assert_not_called()
+            nbcharge.assert_not_called()
+            enqueue.assert_not_awaited()
+            nbqueue.assert_not_awaited()
+
+    async def test_handler_failed_save_never_confirms_or_changes_local_settings(self):
+        import main as bot
+        with (
+            patch.dict(os.environ, {"NABEX_TG_MODEL_SETTINGS_PERSISTENCE": "1"}),
+            patch.object(bot, "STATE", {}),
+            patch.object(bot, "_schedule_track_user_activity"),
+            patch.object(bot, "tg_answer_callback_query", new_callable=AsyncMock),
+            patch.object(bot, "tg_send_message", new_callable=AsyncMock) as send,
+            patch.object(state, "save_settings", new=AsyncMock(side_effect=state.SettingsConflict("changed"))),
+        ):
+            st = bot._ensure_state(self.user, self.user)
+            st["nano_banana_3_settings"] = {"resolution": "1K"}
+            await bot._process_telegram_update_impl({"callback_query": {
+                "id": "test", "from": {"id": self.user},
+                "message": {"chat": {"id": self.user, "type": "private"}},
+                "data": "nb3:res:8K",
+            }})
+            self.assertEqual(st["nano_banana_3_settings"], {"resolution": "1K"})
+            self.assertIsNone(await state.load_settings(self.user, self.user))
+            send.assert_awaited_once()
+            self.assertIn("не подтверждено", send.await_args.args[1])
+
+    async def test_handler_disabled_gate_skips_redis(self):
+        import main as bot
+        with (
+            patch.dict(os.environ, {"NABEX_TG_MODEL_SETTINGS_PERSISTENCE": "0"}),
+            patch.object(bot, "STATE", {}),
+            patch.object(bot, "_schedule_track_user_activity"),
+            patch.object(bot, "tg_answer_callback_query", new_callable=AsyncMock),
+            patch.object(bot, "tg_send_message", new_callable=AsyncMock),
+            patch.object(state, "load_settings", new=AsyncMock(side_effect=AssertionError("unexpected Redis read"))) as read,
+            patch.object(state, "save_settings", new=AsyncMock(side_effect=AssertionError("unexpected Redis write"))) as save,
+        ):
+            await bot._process_telegram_update_impl({"callback_query": {
+                "id": "test", "from": {"id": self.user},
+                "message": {"chat": {"id": self.user, "type": "private"}},
+                "data": "nb3:res:4K",
+            }})
+            self.assertEqual(bot._ensure_state(self.user, self.user)["nano_banana_3_settings"]["resolution"], "4K")
+            read.assert_not_awaited()
+            save.assert_not_awaited()
+
     async def test_redis_failure_propagates(self):
         with patch.object(state, "get_redis", new=AsyncMock(side_effect=RuntimeError("unavailable"))):
             with self.assertRaisesRegex(RuntimeError, "unavailable"):

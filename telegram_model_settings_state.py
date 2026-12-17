@@ -1,6 +1,6 @@
 """Versioned, bounded Redis preferences for two image models.
 
-Not wired into live Telegram handlers yet. This stores only validated settings,
+Optional Telegram handler integration is disabled by default. This stores only validated settings,
 not generation drafts, prompts, files, balances, confirmation or charge state.
 """
 import json

@@ -16,6 +16,7 @@ from typing import Optional, Literal, Dict, Any, Tuple, List, Union
 
 import httpx
 from telegram_http_client import telegram_http_client
+import telegram_model_settings_state as tg_model_preferences
 from safe_errors import redact_secrets, public_error_text, safe_print as print, install_secret_log_redaction
 
 install_secret_log_redaction()
@@ -10427,6 +10428,59 @@ async def internal_midjourney_register(request: Request):
     _midjourney_cache_session(chat_id, user_id, token, session, persist=True)
     return {"ok": True, "token": token}
 
+def _tg_model_preferences_enabled(chat_id: int, user_id: int, chat: dict) -> bool:
+    return (
+        os.getenv("NABEX_TG_MODEL_SETTINGS_PERSISTENCE", "").strip() == "1"
+        and chat.get("type") == "private"
+        and chat_id == user_id and user_id > 0
+    )
+
+
+async def _tg_model_preferences_read(chat_id: int, user_id: int):
+    try:
+        return True, await asyncio.wait_for(
+            tg_model_preferences.load_settings(chat_id, user_id), timeout=1.0,
+        )
+    except Exception:
+        logging.warning("Telegram model preferences read unavailable")
+        await tg_send_message(chat_id, "⚠️ Настройки временно недоступны. Попробуй ещё раз.")
+        return False, None
+
+
+async def _tg_model_preferences_write(chat_id: int, user_id: int, model_key: str,
+                                      settings: dict, record: Optional[dict]) -> bool:
+    # Preserve the other model from the same authoritative revision.
+    merged = dict(record["settings"]) if record else {}
+    merged[model_key] = settings
+    try:
+        await asyncio.wait_for(
+            tg_model_preferences.save_settings(
+                chat_id, user_id, merged,
+                expected_revision=record["revision"] if record else None,
+            ), timeout=1.0,
+        )
+        return True
+    except Exception:
+        logging.warning("Telegram model preferences write unconfirmed")
+        await tg_send_message(chat_id, "⚠️ Сохранение не подтверждено. Открой модель заново и проверь настройки.")
+        return False
+
+
+async def _tg_restore_model_preferences(chat_id: int, user_id: int, chat: dict,
+                                         st: dict, model_key: str) -> bool:
+    if not _tg_model_preferences_enabled(chat_id, user_id, chat):
+        return True
+    ok, record = await _tg_model_preferences_read(chat_id, user_id)
+    if not ok:
+        return False
+    saved = (record["settings"] if record else {}).get(model_key)
+    if saved is None:
+        st.pop(model_key, None)
+    else:
+        st[model_key] = dict(saved)
+    return True
+
+
 async def _process_telegram_update_impl(update: Dict[str, Any]):
     """Process one Telegram update.
 
@@ -11128,7 +11182,15 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             action = parts[1] if len(parts) > 1 else ""
             value = parts[2].strip().lower() if len(parts) > 2 else ""
             st = _ensure_state(chat_id, user_id)
-            settings = dict(st.get("gpt_image_26_settings") or {})
+            persistent = _tg_model_preferences_enabled(chat_id, user_id, chat)
+            record = None
+            if persistent:
+                ok, record = await _tg_model_preferences_read(chat_id, user_id)
+                if not ok:
+                    return {"ok": True}
+                settings = dict((record["settings"] if record else {}).get("gpt_image_26_settings") or {})
+            else:
+                settings = dict(st.get("gpt_image_26_settings") or {})
             settings.setdefault("aspect_ratio", "16:9")
             settings.setdefault("quality", "medium")
             settings.setdefault("background", "auto")
@@ -11159,6 +11221,10 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 settings["output_format"] = value
             else:
                 return {"ok": True}
+            if persistent and not await _tg_model_preferences_write(
+                chat_id, user_id, "gpt_image_26_settings", settings, record,
+            ):
+                return {"ok": True}
             st["gpt_image_26_settings"] = settings
             if mode_name in {"gpt_image_26_t2i", "gpt_image_26_i2i"}:
                 active = st.get(mode_name) if isinstance(st.get(mode_name), dict) else {}
@@ -11178,7 +11244,15 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             action = parts[1] if len(parts) > 1 else ""
             value = parts[2].strip().lower() if len(parts) > 2 else ""
             st = _ensure_state(chat_id, user_id)
-            settings = dict(st.get("nano_banana_3_settings") or {})
+            persistent = _tg_model_preferences_enabled(chat_id, user_id, chat)
+            record = None
+            if persistent:
+                ok, record = await _tg_model_preferences_read(chat_id, user_id)
+                if not ok:
+                    return {"ok": True}
+                settings = dict((record["settings"] if record else {}).get("nano_banana_3_settings") or {})
+            else:
+                settings = dict(st.get("nano_banana_3_settings") or {})
             settings.setdefault("resolution", "1K")
             settings.setdefault("aspect_ratio", "auto")
             settings.setdefault("background", "auto")
@@ -11209,6 +11283,10 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     return {"ok": True}
                 settings["output_format"] = value
             else:
+                return {"ok": True}
+            if persistent and not await _tg_model_preferences_write(
+                chat_id, user_id, "nano_banana_3_settings", settings, record,
+            ):
                 return {"ok": True}
             st["nano_banana_3_settings"] = settings
             if mode_name in {"nano_banana_3_t2i", "nano_banana_3_i2i"}:
@@ -14225,6 +14303,8 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         return {"ok": True}
 
     if incoming_text in ("✨ GPT Image 2.6 Flare", "GPT Image 2.6 Flare"):
+        if not await _tg_restore_model_preferences(chat_id, user_id, chat, st, "gpt_image_26_settings"):
+            return {"ok": True}
         st["photo_submenu"] = "gpt_image_26"
         st["gpt_image_26_model"] = "gpt-image-2.6-flare"
         if not isinstance(st.get("gpt_image_26_settings"), dict):
@@ -14240,6 +14320,8 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         return {"ok": True}
 
     if incoming_text in ("✨ GPT Image 2.6 Sunburst", "GPT Image 2.6 Sunburst"):
+        if not await _tg_restore_model_preferences(chat_id, user_id, chat, st, "gpt_image_26_settings"):
+            return {"ok": True}
         st["photo_submenu"] = "gpt_image_26"
         st["gpt_image_26_model"] = "gpt-image-2.6-sunburst"
         if not isinstance(st.get("gpt_image_26_settings"), dict):
@@ -14255,6 +14337,8 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         return {"ok": True}
 
     if incoming_text in ("🍌 Nano Banana 3", "Nano Banana 3"):
+        if not await _tg_restore_model_preferences(chat_id, user_id, chat, st, "nano_banana_3_settings"):
+            return {"ok": True}
         st["photo_submenu"] = "nano_banana_3"
         if not isinstance(st.get("nano_banana_3_settings"), dict):
             st["nano_banana_3_settings"] = {"resolution": "1K", "aspect_ratio": "auto", "background": "auto", "output_format": "png"}
@@ -15767,12 +15851,18 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
     if incoming_text == "Текст→Картинка":
         if str(st.get("photo_submenu") or "").strip().lower() == "gpt_image_26":
+            if not await _tg_restore_model_preferences(chat_id, user_id, chat, st, "gpt_image_26_settings"):
+                return {"ok": True}
             _set_mode(chat_id, user_id, "gpt_image_26_t2i")
             st.pop("photo_submenu", None)
             await tg_send_message(chat_id, "GPT Image 2.6 • Текст→Картинка. Пришли prompt одним сообщением.", reply_markup=_gpt_image_26_settings_inline_kb(st.get("gpt_image_26_t2i"), "t2i"))
             return {"ok": True}
         if str(st.get("photo_submenu") or "").strip().lower() == "nano_banana_3":
+            if not await _tg_restore_model_preferences(chat_id, user_id, chat, st, "nano_banana_3_settings"):
+                return {"ok": True}
             _set_mode(chat_id, user_id, "nano_banana_3_t2i")
+            if _tg_model_preferences_enabled(chat_id, user_id, chat) and st["nano_banana_3_t2i"].get("aspect_ratio") == "match_input_image":
+                st["nano_banana_3_t2i"]["aspect_ratio"] = "auto"
             st.pop("photo_submenu", None)
             await tg_send_message(chat_id, "Nano Banana 3 • Текст→Картинка. Пришли prompt одним сообщением.", reply_markup=_nano_banana_3_settings_inline_kb(st.get("nano_banana_3_t2i"), "t2i"))
             return {"ok": True}
@@ -15820,11 +15910,15 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
     if incoming_text == "Картинка→Картинка":
         if str(st.get("photo_submenu") or "").strip().lower() == "gpt_image_26":
+            if not await _tg_restore_model_preferences(chat_id, user_id, chat, st, "gpt_image_26_settings"):
+                return {"ok": True}
             _set_mode(chat_id, user_id, "gpt_image_26_i2i")
             st.pop("photo_submenu", None)
             await tg_send_message(chat_id, "GPT Image 2.6 • Картинка→Картинка. Пришли от 1 до 16 фото, затем одним сообщением напиши, что изменить.", reply_markup=_gpt_image_26_settings_inline_kb(st.get("gpt_image_26_i2i"), "i2i"))
             return {"ok": True}
         if str(st.get("photo_submenu") or "").strip().lower() == "nano_banana_3":
+            if not await _tg_restore_model_preferences(chat_id, user_id, chat, st, "nano_banana_3_settings"):
+                return {"ok": True}
             _set_mode(chat_id, user_id, "nano_banana_3_i2i")
             st.pop("photo_submenu", None)
             await tg_send_message(chat_id, "Nano Banana 3 • Картинка→Картинка. Пришли от 1 до 14 фото, затем одним сообщением напиши, что изменить.", reply_markup=_nano_banana_3_settings_inline_kb(st.get("nano_banana_3_i2i"), "i2i"))
