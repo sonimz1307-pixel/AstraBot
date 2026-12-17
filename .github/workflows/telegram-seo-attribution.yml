@@ -1,0 +1,23 @@
+name: Telegram SEO attribution offline
+on:
+  pull_request:
+    paths:
+      - 'main.py'
+      - 'telegram_seo_attribution.py'
+      - 'nabex_seo_links.py'
+      - 'tests/test_telegram_seo_attribution_links.py'
+      - 'tests/test_telegram_seo_attribution.py'
+      - '.github/workflows/telegram-seo-attribution.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile Python
+        run: python3 -m py_compile main.py telegram_seo_attribution.py tests/test_telegram_seo_attribution.py
+      - name: Test SEO attribution and actual start branch without external services
+        run: python3 -m unittest discover -s tests -p 'test_telegram_seo_attribution*.py' -v
