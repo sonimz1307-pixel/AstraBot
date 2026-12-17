@@ -561,8 +561,12 @@ WORKSPACE_VEO_RELAX_QUEUE_NAME = (os.getenv("WORKSPACE_VEO_RELAX_QUEUE_NAME", "w
 SEEDANCE25_QUEUE_NAME = (os.getenv("SEEDANCE25_QUEUE_NAME", "seedance25") or "seedance25").strip() or "seedance25"
 
 SEEDANCE25_WORKSPACE_TARIFF_APPROVED = True
-# Keep Workspace generation hard-disabled until a separate release approval.
-SEEDANCE25_WORKSPACE_GENERATION_ENABLED = False
+# Explicit production opt-in. All staging and unconfigured services stay locked.
+def _seedance25_workspace_generation_enabled() -> bool:
+    return os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0").strip() == "1"
+
+
+SEEDANCE25_WORKSPACE_GENERATION_ENABLED = _seedance25_workspace_generation_enabled()
 WAN3_QUEUE_NAME = (os.getenv("WAN3_QUEUE_NAME", "wan3") or "wan3").strip() or "wan3"
 TG_TTS_QUEUE_NAME = (os.getenv("TG_TTS_QUEUE_NAME", "workspace_tg_tts") or "workspace_tg_tts").strip() or "workspace_tg_tts"
 

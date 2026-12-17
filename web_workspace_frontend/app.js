@@ -566,7 +566,7 @@ function renderStudioIcon(iconKey) {
 
 const HAPPYWAN_NABEX_TOKENS_PER_SECOND = { '480P': 1, '720P': 2, '1080P': 4 };
 const HAPPYWAN_PREVIEW = true; // Hard lock until provider, queue, billing and refund safety checks pass.
-const SEEDANCE25_PREVIEW = true; // Website listing and validation only; keep launches locked until release approval.
+const SEEDANCE25_PREVIEW = SEEDANCE25_UI_PREVIEW || !['nabex.ru', 'www.nabex.ru'].includes(window.location.hostname); // Keep preview and non-production hosts locked.
 
 const VIDEO_REGISTRY = {
   kling: {
@@ -693,7 +693,7 @@ const VIDEO_REGISTRY = {
     },
   },
   seedance25: {
-    name: 'Seedance 2.5 · Preview',
+    name: SEEDANCE25_PREVIEW ? 'Seedance 2.5 · Preview' : 'Seedance 2.5',
     models: {
       'seedance25-480p': {
         name: 'Seedance 2.5 · 480p',

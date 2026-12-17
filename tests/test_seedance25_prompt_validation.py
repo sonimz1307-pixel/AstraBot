@@ -623,3 +623,18 @@ class Seedance25WorkspaceLaunchGateTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Seedance25WorkspaceExplicitOptInTests(unittest.TestCase):
+    def test_only_explicit_one_enables_workspace_generation(self):
+        import os
+        from unittest.mock import patch
+
+        key = "SEEDANCE25_WORKSPACE_GENERATION_ENABLED"
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertFalse(workspace_api._seedance25_workspace_generation_enabled())
+        for value in ("", "0", "false", "true", "yes", "unexpected"):
+            with self.subTest(value=value), patch.dict(os.environ, {key: value}):
+                self.assertFalse(workspace_api._seedance25_workspace_generation_enabled())
+        with patch.dict(os.environ, {key: "1"}):
+            self.assertTrue(workspace_api._seedance25_workspace_generation_enabled())
