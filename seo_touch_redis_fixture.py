@@ -21,24 +21,26 @@ TIMEOUT = 1.0
 # Redis 7; server time bounds absolute expiration, never refresh on duplicates.
 # A single key per synthetic subject stores earliest timestamp and source mask.
 RECORD = """
-local now = tonumber(redis.call('TIME')[1])
+local clock = redis.call('TIME')
+local now = tonumber(clock[1])
+local nowms = now*1000 + math.floor(tonumber(clock[2])/1000)
 local at = tonumber(ARGV[1])
 local mask = tonumber(ARGV[2])
 local retention = tonumber(ARGV[3])
 local maxage = tonumber(ARGV[4])
 local maxmask = tonumber(ARGV[5])
 if at > now or at < now-maxage then return -1 end
-local deadline = at+retention
+local deadline = (at+retention)*1000
 local existing = redis.call('GET', KEYS[1])
 if not existing then
-  redis.call('SET', KEYS[1], ARGV[1] .. ':' .. ARGV[2], 'EXAT', deadline)
+  redis.call('SET', KEYS[1], ARGV[1] .. ':' .. ARGV[2], 'PXAT', deadline)
   return 1
 end
 local oldat, oldmask = string.match(existing, '^(%d+):(%d+)$')
 oldat, oldmask = tonumber(oldat), tonumber(oldmask)
-local expiry = redis.call('EXPIRETIME', KEYS[1])
+local expiry = redis.call('PEXPIRETIME', KEYS[1])
 if not oldat or not oldmask or oldmask < 1 or oldmask > maxmask
-  or oldat > now or expiry <= now or expiry > oldat+retention then
+  or oldat > now or expiry <= nowms or expiry > (oldat+retention)*1000 then
   return redis.error_reply('invalid fixture touch state')
 end
 if at > oldat then return 0 end
@@ -47,7 +49,7 @@ if at == oldat then
   if mask == oldmask then return 0 end
 end
 deadline = math.min(deadline, expiry)
-redis.call('SET', KEYS[1], ARGV[1] .. ':' .. tostring(mask), 'EXAT', deadline)
+redis.call('SET', KEYS[1], ARGV[1] .. ':' .. tostring(mask), 'PXAT', deadline)
 return 1
 """
 
@@ -104,7 +106,7 @@ class FixtureTouchStore:
         # Read value and expiration from the same transactional snapshot.
         pipe = self.redis.pipeline(transaction=True)
         pipe.get(key)
-        pipe.expiretime(key)
+        pipe.pexpiretime(key)
         value, expiry = await asyncio.wait_for(pipe.execute(), TIMEOUT)
         if value is None:
             return None
@@ -113,7 +115,7 @@ class FixtureTouchStore:
         if not isinstance(value, str) or not re.fullmatch(r"[0-9]+:[0-9]+", value):
             raise ValueError("invalid fixture touch")
         at, mask = map(int, value.split(":"))
-        if not 0 < at < 2**40 or not 0 < mask <= MASK_MAX or not at < expiry <= at + RETENTION_SECONDS:
+        if not 0 < at < 2**40 or not 0 < mask <= MASK_MAX or not at*1000 < expiry <= (at + RETENTION_SECONDS)*1000:
             raise ValueError("invalid fixture expiration or mask")
         return Touch(at, tuple(s for i, s in enumerate(SOURCES) if mask & (1 << i)))
 
