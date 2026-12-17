@@ -44,16 +44,20 @@ class TelegramUpdateDedupeTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def dequeue(self):
-        return await queue.dequeue_tg_update_job(queue_name=self.name, timeout_sec=0)
+        job = await queue.dequeue_tg_update_job(queue_name=self.name, timeout_sec=0)
+        if job:
+            self.owner = job['_lease_owner']
+        return job
 
     async def ack(self):
-        await queue.ack_tg_update_job(self.job_id, queue_name=self.name)
+        self.assertTrue(await queue.ack_tg_update_job(self.job_id, queue_name=self.name, lease_owner=self.owner))
 
     async def assert_terminal(self):
         self.assertIsNone(await self.dequeue())
         self.assertEqual(await self.redis.hlen(self.keys["jobs"]), 0)
         self.assertEqual(await self.redis.zcard(self.keys["processing"]), 0)
         self.assertEqual(await self.redis.hlen(self.keys["attempts"]), 0)
+        self.assertEqual(await self.redis.hlen(self.keys["owners"]), 0)
         self.assertGreater(await self.redis.ttl(self.marker), 0)
 
     async def test_duplicate_preserves_original_while_ready_and_processing(self):
@@ -145,7 +149,7 @@ class TelegramUpdateDedupeTests(unittest.IsolatedAsyncioTestCase):
         async def scan_and_heartbeat(*args, **kwargs):
             found = await original_scan(*args, **kwargs)
             self.assertIn(self.job_id, found)
-            await queue.heartbeat_tg_update_job(self.job_id, queue_name=self.name)
+            self.assertTrue(await queue.heartbeat_tg_update_job(self.job_id, queue_name=self.name, lease_owner=self.owner))
             return found
 
         with patch.object(self.redis, "zrangebyscore", side_effect=scan_and_heartbeat):
@@ -179,6 +183,52 @@ class TelegramUpdateDedupeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(r["dead"] for r in results), 1)
         self.assertEqual(await self.redis.llen(self.keys["dead"]), 1)
         self.assertIn("[REDACTED_CARD]", await self.redis.lindex(self.keys["dead"], 0))
+        await self.assert_terminal()
+
+
+    async def test_old_lease_cannot_ack_heartbeat_or_fail_after_recovery(self):
+        await self.enqueue()
+        old = await self.dequeue()
+        old_owner = old["_lease_owner"]
+        await self.redis.zadd(self.keys["processing"], {self.job_id: time.time() - 120})
+        result = await queue.requeue_stale_tg_updates(stale_after_sec=60, max_attempts=3, queue_name=self.name)
+        self.assertEqual(result["requeued"], 1)
+        self.assertFalse(await queue.ack_tg_update_job(self.job_id, queue_name=self.name, lease_owner=old_owner))
+        new = await self.dequeue()
+        self.assertNotEqual(new["_lease_owner"], old_owner)
+        self.assertEqual(new["_attempt"], 2)
+        score = await self.redis.zscore(self.keys["processing"], self.job_id)
+        self.assertFalse(await queue.heartbeat_tg_update_job(self.job_id, queue_name=self.name, lease_owner=old_owner))
+        self.assertEqual(await self.redis.zscore(self.keys["processing"], self.job_id), score)
+        self.assertFalse(await queue.ack_tg_update_job(self.job_id, queue_name=self.name, lease_owner=old_owner))
+        for max_attempts in (1, 3):
+            self.assertEqual(await queue.fail_tg_update_job(old, max_attempts=max_attempts, queue_name=self.name), "lost_lease")
+        self.assertFalse(await self.redis.exists(self.marker))
+        self.assertEqual(await self.redis.llen(self.keys["ready"]), 0)
+        self.assertEqual(await self.redis.llen(self.keys["dead"]), 0)
+        self.assertTrue(await queue.heartbeat_tg_update_job(self.job_id, queue_name=self.name, lease_owner=new["_lease_owner"]))
+        await self.ack()
+        await self.assert_terminal()
+
+    async def test_duplicate_ready_id_cannot_steal_active_lease(self):
+        await self.enqueue()
+        first = await self.dequeue()
+        await self.redis.lpush(self.keys["ready"], self.job_id)
+        self.assertIsNone(await self.dequeue())
+        self.assertEqual(await self.redis.hget(self.keys["owners"], self.job_id), first["_lease_owner"])
+        self.assertEqual(await self.redis.hget(self.keys["attempts"], self.job_id), "1")
+        await self.ack()
+        await self.assert_terminal()
+
+    async def test_duplicate_fail_cannot_create_second_dead_letter(self):
+        await self.enqueue()
+        job = await self.dequeue()
+        results = await asyncio.gather(*(
+            queue.fail_tg_update_job(job, max_attempts=1, queue_name=self.name)
+            for _ in range(2)
+        ))
+        self.assertCountEqual(results, ["dead", "lost_lease"])
+        self.assertEqual(await self.redis.llen(self.keys["dead"]), 1)
         await self.assert_terminal()
 
 
