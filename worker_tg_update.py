@@ -14,6 +14,7 @@ from tg_update_queue import (
     heartbeat_tg_update_job,
     requeue_stale_tg_updates,
 )
+from telegram_http_client import telegram_http_pool
 from telegram_update_metrics import format_worker_update_timing, telegram_update_kind
 
 
@@ -191,10 +192,15 @@ async def main_loop() -> None:
             await asyncio.sleep(TG_UPDATE_WORKER_SLEEP_SEC)
 
 
+async def run_worker() -> None:
+    async with telegram_http_pool():
+        await main_loop()
+
+
 if __name__ == "__main__":
     with supabase_connection_fallback(
         os.getenv("SUPABASE_URL", ""),
         os.getenv("TG_UPDATE_SUPABASE_FALLBACK_URL", ""),
         worker="tg_update",
     ):
-        asyncio.run(main_loop())
+        asyncio.run(run_worker())
