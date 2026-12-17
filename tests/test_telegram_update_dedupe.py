@@ -123,5 +123,64 @@ class TelegramUpdateDedupeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(await self.dequeue())
 
 
+    async def test_stale_recovery_preserves_payload_and_attempt(self):
+        await self.enqueue()
+        self.assertEqual((await self.dequeue())["_attempt"], 1)
+        await self.redis.zadd(self.keys["processing"], {self.job_id: time.time() - 120})
+        result = await queue.requeue_stale_tg_updates(stale_after_sec=60, max_attempts=3, queue_name=self.name)
+        self.assertEqual(result, {"requeued": 1, "dead": 0})
+        self.assertFalse(await self.redis.exists(self.marker))
+        self.assertEqual(await self.redis.zcard(self.keys["processing"]), 0)
+        self.assertEqual(await self.redis.llen(self.keys["ready"]), 1)
+        job = await self.dequeue()
+        self.assertEqual(job["_attempt"], 2)
+        self.assertEqual(job["update"]["message"]["text"], "original")
+
+    async def test_heartbeat_after_scan_prevents_recovery(self):
+        await self.enqueue()
+        self.assertIsNotNone(await self.dequeue())
+        await self.redis.zadd(self.keys["processing"], {self.job_id: time.time() - 120})
+        original_scan = self.redis.zrangebyscore
+
+        async def scan_and_heartbeat(*args, **kwargs):
+            found = await original_scan(*args, **kwargs)
+            self.assertIn(self.job_id, found)
+            await queue.heartbeat_tg_update_job(self.job_id, queue_name=self.name)
+            return found
+
+        with patch.object(self.redis, "zrangebyscore", side_effect=scan_and_heartbeat):
+            result = await queue.requeue_stale_tg_updates(stale_after_sec=60, max_attempts=1, queue_name=self.name)
+        self.assertEqual(result, {"requeued": 0, "dead": 0})
+        self.assertEqual(await self.redis.zcard(self.keys["processing"]), 1)
+        self.assertEqual(await self.redis.llen(self.keys["ready"]), 0)
+        self.assertEqual(await self.redis.llen(self.keys["dead"]), 0)
+        self.assertFalse(await self.redis.exists(self.marker))
+
+    async def test_concurrent_recovery_does_not_duplicate_ready_job(self):
+        await self.enqueue()
+        self.assertIsNotNone(await self.dequeue())
+        await self.redis.zadd(self.keys["processing"], {self.job_id: time.time() - 120})
+        results = await asyncio.gather(*(
+            queue.requeue_stale_tg_updates(stale_after_sec=60, max_attempts=3, queue_name=self.name)
+            for _ in range(2)
+        ))
+        self.assertEqual(sum(r["requeued"] for r in results), 1)
+        self.assertEqual(await self.redis.llen(self.keys["ready"]), 1)
+        self.assertEqual(await self.redis.zcard(self.keys["processing"]), 0)
+
+    async def test_concurrent_terminal_recovery_creates_one_redacted_dead_letter(self):
+        await self.enqueue("0000 0000 0000 0000")
+        self.assertIsNotNone(await self.dequeue())
+        await self.redis.zadd(self.keys["processing"], {self.job_id: time.time() - 120})
+        results = await asyncio.gather(*(
+            queue.requeue_stale_tg_updates(stale_after_sec=60, max_attempts=1, queue_name=self.name)
+            for _ in range(2)
+        ))
+        self.assertEqual(sum(r["dead"] for r in results), 1)
+        self.assertEqual(await self.redis.llen(self.keys["dead"]), 1)
+        self.assertIn("[REDACTED_CARD]", await self.redis.lindex(self.keys["dead"], 0))
+        await self.assert_terminal()
+
+
 if __name__ == "__main__":
     unittest.main()
