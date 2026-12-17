@@ -23,13 +23,28 @@ jobs:
         image: redis:7-alpine
         ports:
           - 6379:6379
-        options: --health-cmd 'redis-cli ping' --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       SEO_TEST_REDIS_URL: redis://127.0.0.1:6379/15
     steps:
       - uses: actions/checkout@v4
       - name: Install isolated Redis test client
         run: python3 -m pip install redis==5.2.1
+      - name: Wait for isolated Redis readiness
+        run: |
+          python3 - <<'PY'
+          import os, time, redis
+          r = redis.Redis.from_url(os.environ['SEO_TEST_REDIS_URL'], socket_connect_timeout=1, socket_timeout=1)
+          for attempt in range(20):
+              try:
+                  if r.ping():
+                      break
+              except redis.exceptions.RedisError:
+                  pass
+              time.sleep(1)
+          else:
+              raise SystemExit('Isolated Redis did not become ready')
+          r.close()
+          PY
       - name: Compile Python
         run: python3 -m py_compile main.py telegram_seo_attribution.py telegram_seo_counters.py app/routers/admin_top.py tests/test_telegram_seo_attribution.py tests/test_telegram_seo_attribution_counters.py
       - name: Test SEO attribution and actual start branch without external services
