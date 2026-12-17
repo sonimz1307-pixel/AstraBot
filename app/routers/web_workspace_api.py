@@ -2840,6 +2840,15 @@ async def _run_workspace_kling3_job(
         await asyncio.sleep(5.0)
 
 
+def _canonical_workspace_video_refund_reason(provider: str, refund_reason: str) -> str:
+    """Keep model refunds on one canonical ledger reason per source debit."""
+    if provider == "seedance25":
+        return "seedance25_video_refund"
+    if provider == "wan3":
+        return "wan3_video_refund"
+    return str(refund_reason or "workspace_video_refund")
+
+
 async def _workspace_seedance25_refund_once(*, user_id: int, tokens: int, reason: str, ref_id: str, meta: Dict[str, Any]) -> bool:
     if int(tokens or 0) <= 0:
         return False
@@ -2859,17 +2868,14 @@ async def _workspace_seedance25_refund_once(*, user_id: int, tokens: int, reason
 async def _workspace_seedance25_refund_confirmed(
     *, user_id: int, tokens: int, reason: str, ref_id: str, meta: Dict[str, Any]
 ) -> None:
-    """Require a positive refund result or an existing refund ledger row."""
-    refunded = await _workspace_seedance25_refund_once(
+    """Require exact source-debit and refund-ledger confirmation.
+
+    refund_seedance25_once returns False only for a verified idempotent replay;
+    missing, duplicate, wrong-user, or wrong-amount refund rows raise instead.
+    """
+    await _workspace_seedance25_refund_once(
         user_id=user_id, tokens=tokens, reason=reason, ref_id=ref_id, meta=meta
     )
-    if refunded:
-        return
-    already_refunded = await asyncio.to_thread(
-        ledger_ref_exists, reason=str(reason), ref_id=str(ref_id or "").strip()
-    )
-    if not already_refunded:
-        raise RuntimeError(f"Seedance 2.5 refund was not confirmed for ref_id={ref_id}")
 
 
 async def _workspace_wan3_refund_once(*, user_id: int, tokens: int, reason: str, ref_id: str, meta: Dict[str, Any]) -> bool:
@@ -2992,6 +2998,7 @@ async def _run_workspace_video_job(
     measured_audio_seconds: Optional[List[float]] = None,
     happywan_charge: Optional[Dict[str, Any]] = None,
 ) -> bool:
+    refund_reason = _canonical_workspace_video_refund_reason(provider, refund_reason)
     if provider in {"seedance25", "wan3", "happywan"} and supabase is not None:
         row = {}
         try:

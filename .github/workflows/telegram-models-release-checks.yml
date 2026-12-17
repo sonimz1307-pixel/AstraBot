@@ -60,6 +60,22 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_model_surface_parity.py' -v
       - name: Test Seedance 2.5 Workspace refund confirmation without Supabase
         run: python -m unittest discover -s tests -p 'test_seedance25_refund_safety.py' -v
+      - name: Test refund SQL candidate in disposable PostgreSQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          pg_bin="$(find /usr/lib/postgresql -name initdb -type f | sort -V | tail -n 1)"
+          test -n "$pg_bin"
+          export PATH="$(dirname "$pg_bin"):$PATH"
+          export PGHOST="$RUNNER_TEMP/refund-socket" PGDATABASE=refund_disposable
+          export PGDATA="$RUNNER_TEMP/refund-pgdata"
+          mkdir -p "$PGHOST"
+          initdb -D "$PGDATA" --no-locale -E UTF8
+          pg_ctl -o "-k $PGHOST -c listen_addresses=''" -l "$RUNNER_TEMP/refund-pg.log" -w start
+          trap 'pg_ctl -m fast -w stop' EXIT
+          createdb "$PGDATABASE"
+          psql -X -v ON_ERROR_STOP=1 -f tests/sql/nb3_billing_fixture.sql
+          psql -X --single-transaction -v ON_ERROR_STOP=1 -f docs/ATOMIC_REFUND_SOURCE_CANDIDATE.sql -f tests/sql/atomic_refund_source_regression.sql
       - name: Test shared Seedance 2.5 prompt limit for Telegram, Workspace API and KIE adapter
         run: python -m unittest discover -s tests -p 'test_seedance25_prompt_validation.py' -v
       - name: Test Seedance 2.5 Telegram worker mode routing

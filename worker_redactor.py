@@ -696,7 +696,9 @@ async def _seedance25_refund_once(user_id: int, charge_tokens: int, refund_reaso
             ref_id = str(uuid5(NAMESPACE_URL, f"nabex:seedance25:refund:{stable_job_id}"))
     if not ref_id:
         raise RuntimeError("Seedance 2.5 refund requires stable charge_ref_id/job_id")
-    refunded = await asyncio.to_thread(
+    # The billing helper validates the exact ledger credit even on an
+    # idempotent False result. A reason/ref-only fallback is not sufficient.
+    await asyncio.to_thread(
         refund_seedance25_once,
         int(user_id),
         int(charge_tokens),
@@ -704,18 +706,7 @@ async def _seedance25_refund_once(user_id: int, charge_tokens: int, refund_reaso
         ref_id=ref_id,
         meta=dict(meta or {}),
     )
-    if refunded:
-        return True
-    already_refunded = await asyncio.to_thread(
-        ledger_ref_exists,
-        reason=str(refund_reason),
-        ref_id=ref_id,
-    )
-    if already_refunded:
-        return True
-    raise RuntimeError(
-        f"Seedance 2.5 refund was not confirmed for ref_id={ref_id}"
-    )
+    return True
 
 
 class _Seedance25DeliveryPending(RuntimeError):
@@ -860,6 +851,21 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
     # finish it idempotently instead of starting a free second generation.  A
     # pending Telegram notice is retried before this Stream entry can be ACKed.
     failure_phase = str(state.get("phase") or "").lower()
+    is_workspace = str(job.get("kind") or "").strip().lower() == "workspace_video_run"
+    if is_workspace:
+        refund_reason = "seedance25_video_refund"
+    if is_workspace and failure_phase == "failing":
+        # Workspace recovery is settlement-only, not a Telegram notice or
+        # another provider submission.
+        await _seedance25_refund_once(user_id, charge_tokens, refund_reason, charge_ref_id, {
+            "origin": "workspace_seedance25", "job_id": job_id, "stage": "recovered_failing"
+        })
+        if job_id:
+            await set_reliable_job_state(
+                queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
+                updates={"terminal": "failed", "phase": "failed"},
+            )
+        return
     if failure_phase in {"failing", "failure_notice_pending"}:
         if failure_phase == "failing":
             await _seedance25_refund_once(user_id, charge_tokens, refund_reason, charge_ref_id, {
@@ -890,7 +896,7 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
                     pass
             print(f"[redactor/seedance25] recovered taskId from billing ledger job={job_id}", flush=True)
 
-    if str(job.get("kind") or "").strip().lower() == "workspace_video_run":
+    if is_workspace:
         async def _workspace_task_id_cb(task_id: str) -> None:
             job["provider_task_id"] = str(task_id)
             if job_id:
@@ -900,19 +906,6 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
             job["resume_task_id"] = existing_task_id
         try:
             ok = await process_workspace_video_job(job, on_provider_task_id=_workspace_task_id_cb)
-            if not ok:
-                if job_id:
-                    await set_reliable_job_state(queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id, updates={"phase": "failing"})
-                await _seedance25_refund_once(user_id, charge_tokens, refund_reason, charge_ref_id, {
-                    "origin": "workspace_seedance25", "job_id": job_id, "stage": "workspace_result_failed"
-                })
-            if job_id:
-                await set_reliable_job_state(
-                    queue_name=SEEDANCE25_QUEUE_NAME,
-                    job_id=job_id,
-                    updates={"terminal": "completed" if ok else "failed", "phase": "completed" if ok else "failed"},
-                )
-            print(f"[redactor/seedance25] completed workspace job={job_id} ok={ok}", flush=True)
         except Seedance25TaskPendingError as exc:
             # KIE task already exists or provider already returned a result. Keep
             # Stream entry pending; stale reclaim will resume the same taskId.
@@ -966,6 +959,27 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
             if job_id:
                 await set_reliable_job_state(queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id, updates={"terminal": "failed", "phase": "failed"})
             print(f"[redactor/seedance25] failed workspace job={job_id} error={exc}", flush=True)
+        else:
+            # Settlement errors must escape the provider exception handlers.
+            # Otherwise a failed refund can overwrite the durable failing phase
+            # with provider_running and re-enter provider processing on replay.
+            if not ok:
+                if not job_id:
+                    raise RuntimeError("Seedance 2.5 workspace settlement requires job_id")
+                await set_reliable_job_state(
+                    queue_name=SEEDANCE25_QUEUE_NAME, job_id=job_id,
+                    updates={"phase": "failing"},
+                )
+                await _seedance25_refund_once(user_id, charge_tokens, refund_reason, charge_ref_id, {
+                    "origin": "workspace_seedance25", "job_id": job_id, "stage": "workspace_result_failed"
+                })
+            if job_id:
+                await set_reliable_job_state(
+                    queue_name=SEEDANCE25_QUEUE_NAME,
+                    job_id=job_id,
+                    updates={"terminal": "completed" if ok else "failed", "phase": "completed" if ok else "failed"},
+                )
+            print(f"[redactor/seedance25] completed workspace job={job_id} ok={ok}", flush=True)
         return
 
     chat_id = _safe_int(job.get("chat_id"))
