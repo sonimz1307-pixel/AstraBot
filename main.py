@@ -1229,7 +1229,7 @@ def _is_nav_or_menu_text(t: str) -> bool:
 
     return s in nav_exact or (
         os.getenv("NABEX_TG_GENERATION_CENTER", "").strip() == "1"
-        and is_generation_center_entry(t)
+        and (is_generation_center_entry(t) or _tg_generation_category(t) is not None)
     )
 
 
@@ -5020,6 +5020,28 @@ async def _tg_index_confirmed_video_job(chat_id, user_id, job):
 # Limit concurrent reads even if a timed-out client request continues in a thread.
 _TG_GENERATION_CENTER_READS = set()
 _TG_GENERATION_CENTER_MAX_READS = 2
+
+
+_TG_GENERATION_CATEGORY_LABELS = {
+    "📂 Все генерации": "all",
+    "🖼 История фото": "image",
+    "🎬 История видео": "video",
+    "🎵 История музыки": "music",
+    "🎙 История озвучки": "voice",
+}
+
+
+def _tg_generation_category(text):
+    return _TG_GENERATION_CATEGORY_LABELS.get(text) if isinstance(text, str) else None
+
+
+def _tg_generation_category_keyboard():
+    labels = list(_TG_GENERATION_CATEGORY_LABELS)
+    return {"keyboard": [[{"text": labels[0]}],
+                         [{"text": labels[1]}, {"text": labels[2]}],
+                         [{"text": labels[3]}, {"text": labels[4]}],
+                         [{"text": "🏠 Главное меню"}]],
+            "resize_keyboard": True}
 
 
 async def _tg_generation_center_preview(user_id: int, category_filter: str = "all") -> str:
@@ -12508,13 +12530,15 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
     if (
         _tg_generation_center_enabled()
-        and is_generation_center_entry(message.get("text"))
+        and (is_generation_center_entry(message.get("text")) or _tg_generation_category(message.get("text")) is not None)
         and not any(message.get(field) for field in ("photo", "document", "voice", "video", "audio", "web_app_data", "rich_message"))
     ):
         if chat.get("type") != "private" or chat_id != user_id or user_id <= 0:
             await tg_send_message(chat_id, "История доступна только в личном чате с ботом.")
             return {"ok": True}
-        await tg_send_message(chat_id, await _tg_generation_center_preview(user_id), reply_markup=_main_menu_for(user_id))
+        category = _tg_generation_category(message.get("text"))
+        preview = await _tg_generation_center_preview(user_id) if category is None else await _tg_generation_center_preview(user_id, category)
+        await tg_send_message(chat_id, preview, reply_markup=_tg_generation_category_keyboard())
         return {"ok": True}
 
     # Красивая reply-кнопка должна вести себя как реальный /reset
