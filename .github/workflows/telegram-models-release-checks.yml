@@ -92,3 +92,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_telegram_update_dedupe.py' -v
       - name: Test Telegram HTTP client lifetime without network
         run: python -m unittest discover -s tests -p 'test_telegram_http_client.py' -v
+      - name: Test model settings state on disposable Redis
+        run: python -m unittest discover -s tests -p 'test_telegram_model_settings_state.py' -v
