@@ -88,6 +88,7 @@ class TestSeoStartIntegration(unittest.IsolatedAsyncioTestCase):
                     "incoming_text": payload, "chat": {"type": "private"},
                     "update": {}, "chat_id": 1, "user_id": 1,
                     "UVICORN_LOGGER": logger, "record_seo_start": record_seo_start,
+                    "seo_start_source": seo_start_source, "count_seo_start": AsyncMock(),
                     "_set_mode": Mock(), "_help_menu_for": Mock(),
                     "_extract_partner_ref_from_start": Mock(
                         return_value="ABC" if partner else ""),
@@ -99,6 +100,7 @@ class TestSeoStartIntegration(unittest.IsolatedAsyncioTestCase):
                 with patch.dict(os.environ, {"NABEX_SEO_START_LOGGING": enabled}):
                     self.assertEqual(await ns["invoke"](), {"ok": True})
                 self.assertEqual(logger.info.call_count, int(expected))
+                self.assertEqual(ns["count_seo_start"].await_count, int(expected))
                 self.assertEqual(bind.await_count, int(partner))
                 welcome.assert_called_once_with(1)
                 send.assert_awaited_once()
