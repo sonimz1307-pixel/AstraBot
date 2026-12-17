@@ -15,6 +15,7 @@ from io import BytesIO
 from typing import Optional, Literal, Dict, Any, Tuple, List, Union
 
 import httpx
+from telegram_http_client import telegram_http_client
 from safe_errors import redact_secrets, public_error_text, safe_print as print, install_secret_log_redaction
 
 install_secret_log_redaction()
@@ -8176,7 +8177,7 @@ async def tg_answer_callback_query(callback_query_id: str, text: Optional[str] =
     payload = {"callback_query_id": callback_query_id, "show_alert": bool(show_alert)}
     if text:
         payload["text"] = text
-    async with httpx.AsyncClient(timeout=15) as client:
+    async with telegram_http_client(timeout=15) as client:
         await client.post(f"{TELEGRAM_API_BASE}/answerCallbackQuery", json=payload)
 
 
@@ -8293,7 +8294,7 @@ async def tg_send_message(chat_id: int, text: str, reply_markup: Optional[dict] 
 
     max_attempts = max(2, int(TG_SEND_MESSAGE_MAX_ATTEMPTS or 2))
 
-    async with httpx.AsyncClient(timeout=30) as client:
+    async with telegram_http_client(timeout=30) as client:
         for attempt in range(1, max_attempts + 1):
             try:
                 r = await client.post(f"{TELEGRAM_API_BASE}/sendMessage", json=payload)
@@ -8537,7 +8538,7 @@ async def tg_send_chat_action(chat_id: int, action: str = "typing"):
     if not TELEGRAM_BOT_TOKEN:
         return
     payload = {"chat_id": str(chat_id), "action": action}
-    async with httpx.AsyncClient(timeout=15) as client:
+    async with telegram_http_client(timeout=15) as client:
         await client.post(f"{TELEGRAM_API_BASE}/sendChatAction", json=payload)
 
 
