@@ -85,6 +85,11 @@ class ConversionTests(unittest.TestCase):
         self.assertEqual(r["totals"]["confirmed_orders"], 1)
         self.assertEqual(r["unattributed_payments"]["confirmed_orders"], 1)
 
+    def test_registration_outside_window(self):
+        r = run([Visit("a", "home", t(1))], [Registration("a", t(31))])
+        self.assertEqual(r["totals"]["registration_after_window"], 1)
+        self.assertEqual(r["totals"]["verified_new_registrations"], 0)
+
     def test_bad_inputs(self):
         for p in (pay("1", "a", 1, 1.5), pay("2", "a", 1, True),
                   pay("3", "a", 1, -1), pay("4", "a", 1, state="refunded")):
