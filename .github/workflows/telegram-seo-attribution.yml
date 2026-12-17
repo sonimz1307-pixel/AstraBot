@@ -4,6 +4,9 @@ on:
     paths:
       - 'main.py'
       - 'telegram_seo_attribution.py'
+      - 'telegram_seo_counters.py'
+      - 'app/routers/admin_top.py'
+      - 'tests/test_telegram_seo_attribution_counters.py'
       - 'nabex_seo_links.py'
       - 'tests/test_telegram_seo_attribution_links.py'
       - 'tests/test_telegram_seo_attribution.py'
@@ -14,10 +17,20 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: --health-cmd 'redis-cli ping' --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      SEO_TEST_REDIS_URL: redis://127.0.0.1:6379/15
     steps:
       - uses: actions/checkout@v4
+      - name: Install isolated Redis test client
+        run: python3 -m pip install redis==5.2.1
       - name: Compile Python
-        run: python3 -m py_compile main.py telegram_seo_attribution.py tests/test_telegram_seo_attribution.py
+        run: python3 -m py_compile main.py telegram_seo_attribution.py telegram_seo_counters.py app/routers/admin_top.py tests/test_telegram_seo_attribution.py tests/test_telegram_seo_attribution_counters.py
       - name: Test SEO attribution and actual start branch without external services
         run: python3 -m unittest discover -s tests -p 'test_telegram_seo_attribution*.py' -v
