@@ -5022,19 +5022,19 @@ _TG_GENERATION_CENTER_READS = set()
 _TG_GENERATION_CENTER_MAX_READS = 2
 
 
-async def _tg_generation_center_preview(user_id: int) -> str:
+async def _tg_generation_center_preview(user_id: int, category_filter: str = "all") -> str:
     if user_id in _TG_GENERATION_CENTER_READS or len(_TG_GENERATION_CENTER_READS) >= _TG_GENERATION_CENTER_MAX_READS:
         return "История Workspace занята. Попробуй чуть позже."
     _TG_GENERATION_CENTER_READS.add(user_id)
 
     async def read():
         try:
-            result = await asyncio.to_thread(read_workspace_generation_preview, sb, user_id, 10)
+            result = await asyncio.to_thread(read_workspace_generation_preview, sb, user_id, 10, **({} if category_filter == "all" else {"category_filter": category_filter}))
             rendered = format_workspace_generation_preview(result)
             if _tg_generation_index_enabled():
                 try:
-                    jobs = await asyncio.wait_for(read_confirmed_image_jobs(user_id, user_id, 10), timeout=0.5)
-                    rendered += "\n" + format_telegram_image_jobs(jobs)
+                    jobs = await asyncio.wait_for(read_confirmed_image_jobs(user_id, user_id, 10, category_filter=category_filter), timeout=0.5)
+                    rendered += "\n" + (format_telegram_image_jobs(jobs) if category_filter not in ("music", "voice") else "Telegram — эта категория пока не индексируется.")
                 except Exception:
                     rendered += "\n\nTelegram — история запросов временно недоступна."
             return rendered
