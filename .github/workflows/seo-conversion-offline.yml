@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'seo_conversion_offline.py'
+      - 'seo_touch_redis_fixture.py'
+      - 'tests/test_seo_touch_redis_fixture.py'
       - 'seo_conversion_identity_offline.py'
       - 'tests/test_seo_conversion_offline_identity.py'
       - 'tests/test_seo_conversion_offline_refunds.py'
@@ -15,10 +17,24 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - name: Run standard-library-only synthetic tests
         run: |
           python3 -m py_compile seo_conversion_offline.py seo_conversion_identity_offline.py tests/test_seo_conversion_offline.py tests/test_seo_conversion_offline_identity.py tests/test_seo_conversion_offline_refunds.py tests/test_seo_conversion_offline_expenses.py
           python3 -m unittest discover -s tests -p 'test_seo_conversion_offline*.py' -v
+      - name: Install existing Redis client dependency for fixture testing
+        run: python3 -m pip install 'redis>=5,<8'
+      - name: Start disposable loopback-only Redis 7
+        run: |
+          docker run --rm -d --name seo-fixture-redis -p 127.0.0.1:16379:6379 redis:7-alpine redis-server --save "" --appendonly no --maxmemory 16mb --maxmemory-policy noeviction
+      - name: Verify synthetic Redis attribution
+        env:
+          SEO_DISPOSABLE_REDIS_TEST: '1'
+        run: |
+          python3 -m py_compile seo_touch_redis_fixture.py tests/test_seo_touch_redis_fixture.py
+          python3 -m unittest discover -s tests -p 'test_seo_touch_redis_fixture.py' -v
+      - name: Remove disposable test Redis
+        if: always()
+        run: docker rm -f seo-fixture-redis || true
