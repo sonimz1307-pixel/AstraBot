@@ -346,6 +346,31 @@ class GenerationIndexRedisTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.index.record_confirmed_video_job(-100, self.user, jobs["happywan"])
 
+    async def test_category_filter_applies_before_limit(self):
+        from uuid import uuid4
+        image = self.job()
+        await self.index.record_confirmed_image_job(self.user, self.user, image)
+        video = {"job_id": uuid4().hex, "provider_kind": "seedance25",
+                 "type": "seedance25_video", "kind": "",
+                 "chat_id": self.user, "user_id": self.user}
+        await self.index.record_confirmed_video_job(self.user, self.user, video)
+        # Explicit ordering avoids dependence on clock resolution.
+        seconds, micros = await self.redis.time()
+        now = seconds + micros / 1000000
+        await self.redis.zadd(self.keys[0], {
+            image["model"] + ":" + image["job_id"]: now - 2,
+            "seedance25:" + video["job_id"]: now - 1,
+        })
+        for category, title in (("image", "Nano Banana 3"), ("video", "Seedance 2.5")):
+            items = await self.index.read_confirmed_image_jobs(self.user, self.user, 1, category_filter=category)
+            self.assertEqual([item["model"] for item in items], [title])
+        for category in ("music", "voice"):
+            self.assertEqual(await self.index.read_confirmed_image_jobs(self.user, self.user, category_filter=category), [])
+        with self.assertRaises(ValueError):
+            await self.index.read_confirmed_image_jobs(self.user, self.user, category_filter="unknown")
+        with self.assertRaises(ValueError):
+            await self.index.read_confirmed_image_jobs(-100, self.user, category_filter="music")
+
     async def test_video_state_failure_never_claims_success(self):
         from uuid import uuid4
         job = {"job_id": uuid4().hex, "provider_kind": "happywan",
