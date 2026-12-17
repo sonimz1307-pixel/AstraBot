@@ -114,7 +114,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertNotIn("worker_workspace_media.main", entrypoint)
 
 
-    def test_seedance25_workspace_tariff_is_approved_but_generation_stays_locked(self):
+    def test_seedance25_workspace_tariff_is_approved_and_generation_is_opt_in(self):
         frontend = _read("web_workspace_frontend/app.js")
         workspace_api = _read("app/routers/web_workspace_api.py")
         adapter = _read("seedance_25_kie.py")
@@ -127,8 +127,8 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn('"seedance25-480p": 1.25', adapter)
         self.assertIn('"seedance25-720p": 2.75', adapter)
         self.assertIn("ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск", frontend)
-        self.assertIn("SEEDANCE25_WORKSPACE_GENERATION_ENABLED = False", workspace_api)
-        self.assertNotIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED"', workspace_api)
+        self.assertIn("SEEDANCE25_WORKSPACE_GENERATION_ENABLED = _seedance25_workspace_generation_enabled()", workspace_api)
+        self.assertIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0").strip() == "1"', workspace_api)
         video_run = workspace_api.split('@router.post("/video/run")', 1)[1]
         self.assertLess(
             video_run.index('if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:'),
@@ -252,19 +252,20 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("nb3:format:", main)
 
 
-    def test_seedance25_workspace_is_listed_but_generation_remains_locked(self):
+    def test_seedance25_workspace_is_listed_and_nonproduction_stays_locked(self):
         frontend = _read("web_workspace_frontend/app.js")
         api = _read("app/routers/web_workspace_api.py")
         adapter = _read("seedance_25_kie.py")
-        self.assertIn("const SEEDANCE25_PREVIEW = true", frontend)
+        self.assertIn("const SEEDANCE25_PREVIEW = SEEDANCE25_UI_PREVIEW || !['nabex.ru', 'www.nabex.ru'].includes(window.location.hostname);", frontend)
+        self.assertIn("name: SEEDANCE25_PREVIEW ? 'Seedance 2.5 · Preview' : 'Seedance 2.5'", frontend)
         self.assertIn("seedance25: {", frontend)
         self.assertIn("'seedance25-480p'", frontend)
         self.assertIn("'seedance25-720p'", frontend)
         self.assertIn("20 480", frontend)
         self.assertIn("state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW", frontend)
         self.assertIn('if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:', api)
-        self.assertIn("SEEDANCE25_WORKSPACE_GENERATION_ENABLED = False", api)
-        self.assertNotIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED"', api)
+        self.assertIn("SEEDANCE25_WORKSPACE_GENERATION_ENABLED = _seedance25_workspace_generation_enabled()", api)
+        self.assertIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0").strip() == "1"', api)
         video_run = api.split('@router.post("/video/run")', 1)[1]
         self.assertLess(
             video_run.index('if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:'),
