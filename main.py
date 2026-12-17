@@ -3119,7 +3119,7 @@ def _seedream_5_pro_options(current_resolution: str = "2K", current_aspect: str 
     return normalize_seedream_5_pro_options(current_resolution, current_aspect, default_resolution="2K", default_aspect="16:9")
 
 
-def _seedream_5_pro_inline_kb(mode_key: str, current_aspect: str = "16:9", current_resolution: str = "2K", refs_count: int = 0) -> dict:
+def _seedream_5_pro_inline_kb(mode_key: str, current_aspect: str = "16:9", current_resolution: str = "2K", refs_count: int = 0, *, persistent: bool = False) -> dict:
     current_resolution, current_aspect = _seedream_5_pro_options(current_resolution, current_aspect)
     rows = []
     res_row = []
@@ -3139,6 +3139,8 @@ def _seedream_5_pro_inline_kb(mode_key: str, current_aspect: str = "16:9", curre
         if refs_count:
             action_row.append({"text": "🗑 Очистить фото", "callback_data": "sd5p:clear"})
         rows.append(action_row)
+    if persistent:
+        rows.append([{"text": "↩️ Сбросить настройки модели", "callback_data": f"sd5p:{mode_key}:reset"}])
     return {"inline_keyboard": rows}
 
 
@@ -11537,7 +11539,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     await tg_send_message(
                         chat_id,
                         "Сначала пришли хотя бы одно фото.",
-                        reply_markup=_seedream_5_pro_inline_kb("i2i", current_aspect, current_resolution, 0),
+                        reply_markup=_seedream_5_pro_inline_kb("i2i", current_aspect, current_resolution, 0, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
                     )
                     return {"ok": True}
                 sd5p["step"] = "need_prompt"
@@ -11546,7 +11548,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 await tg_send_message(
                     chat_id,
                     f"✅ Фото зафиксированы: {len(refs)}/10\nТеперь пришли prompt одним сообщением. Цена: {_seedream_5_pro_user_cost(user_id, current_resolution)} ток.",
-                    reply_markup=_seedream_5_pro_inline_kb("i2i", current_aspect, current_resolution, len(refs)),
+                    reply_markup=_seedream_5_pro_inline_kb("i2i", current_aspect, current_resolution, len(refs), persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
                 )
                 return {"ok": True}
 
@@ -11566,49 +11568,74 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 await tg_send_message(
                     chat_id,
                     "🗑 Фото очищены. Можешь прислать новые фото до 10 штук или выбрать Text→Image.",
-                    reply_markup=_seedream_5_pro_inline_kb("i2i", current_aspect, current_resolution, 0),
+                    reply_markup=_seedream_5_pro_inline_kb("i2i", current_aspect, current_resolution, 0, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
                 )
                 return {"ok": True}
 
             mode_key = parts[1].strip() if len(parts) > 1 else ""
             action = parts[2].strip() if len(parts) > 2 else ""
             value = ":".join(parts[3:]).strip() if len(parts) > 3 else ""
-            if mode_key not in ("t2i", "i2i") or action not in ("res", "aspect"):
+            persistent = _tg_model_preferences_enabled(chat_id, user_id, chat)
+            if mode_key not in ("t2i", "i2i") or action not in ("res", "aspect", "reset"):
                 return {"ok": True}
+            if action == "reset" and (not persistent or data != f"sd5p:{mode_key}:reset"):
+                return {"ok": True}
+            record = None
+            if persistent:
+                schema = tg_model_preferences.SCHEMAS["seedream_5_pro_settings"]
+                if action == "res" and value not in schema["resolution"]:
+                    return {"ok": True}
+                if action == "aspect" and value not in schema["aspect_ratio"]:
+                    return {"ok": True}
+                ok, record = await _tg_model_preferences_read(chat_id, user_id)
+                if not ok:
+                    return {"ok": True}
 
             state_key = "seedream_5_pro_t2i" if mode_key == "t2i" else "seedream_5_pro_i2i"
             mode_name = "seedream_5_pro_t2i" if mode_key == "t2i" else "seedream_5_pro_i2i"
-            st["mode"] = mode_name
-            sd5p = st.get(state_key) or {
+            sd5p = dict(st.get(state_key) or {
                 "step": "need_prompt" if mode_key == "t2i" else "need_image",
                 "photo_file_id": None,
                 "photo_file_ids": [],
                 "photo_urls": [],
                 "resolution": "2K",
                 "aspect_ratio": "16:9",
-            }
-            if action == "res":
+            })
+            if persistent:
+                sd5p.update({"resolution": "2K", "aspect_ratio": "16:9"})
+                sd5p.update((record["settings"] if record else {}).get("seedream_5_pro_settings") or {})
+            if action == "reset":
+                sd5p.update({"resolution": "2K", "aspect_ratio": "16:9"})
+            elif action == "res":
                 sd5p["resolution"] = _seedream_5_pro_resolution(value)
             else:
                 sd5p["aspect_ratio"] = _seedream_5_pro_aspect(value)
             current_resolution, current_aspect = _seedream_5_pro_options(sd5p.get("resolution") or "2K", sd5p.get("aspect_ratio") or "16:9")
             sd5p["resolution"] = current_resolution
             sd5p["aspect_ratio"] = current_aspect
+            preferences = {"resolution": current_resolution, "aspect_ratio": current_aspect}
+            if persistent:
+                if not await _tg_model_preferences_write(
+                    chat_id, user_id, "seedream_5_pro_settings", {} if action == "reset" else preferences, record,
+                ):
+                    return {"ok": True}
+                st["seedream_5_pro_settings"] = preferences
+            st["mode"] = mode_name
             st[state_key] = sd5p
             st["ts"] = _now()
             refs_count = len([x for x in (sd5p.get("photo_file_ids") or []) if str(x or "").strip()])
             if mode_key == "t2i":
                 await tg_send_message(
                     chat_id,
-                    f"✅ Seedream 5.0 Pro: {current_resolution} • {_seedream_5_pro_user_cost(user_id, current_resolution)} ток.\nФормат: {current_aspect}\nТеперь пришли текст для генерации.",
-                    reply_markup=_seedream_5_pro_inline_kb("t2i", current_aspect, current_resolution, 0),
+                    ("Настройки сброшены.\n" if action == "reset" else "") + f"✅ Seedream 5.0 Pro: {current_resolution} • {_seedream_5_pro_user_cost(user_id, current_resolution)} ток.\nФормат: {current_aspect}\nТеперь пришли текст для генерации.",
+                    reply_markup=_seedream_5_pro_inline_kb("t2i", current_aspect, current_resolution, 0, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
                 )
                 return {"ok": True}
 
             await tg_send_message(
                 chat_id,
-                f"✅ Seedream 5.0 Pro: {current_resolution} • {_seedream_5_pro_user_cost(user_id, current_resolution)} ток.\nФормат: {current_aspect}\nФото: {refs_count}/10\nТеперь пришли фото или prompt, если фото уже загружены.",
-                reply_markup=_seedream_5_pro_inline_kb("i2i", current_aspect, current_resolution, refs_count),
+                ("Настройки сброшены.\n" if action == "reset" else "") + f"✅ Seedream 5.0 Pro: {current_resolution} • {_seedream_5_pro_user_cost(user_id, current_resolution)} ток.\nФормат: {current_aspect}\nФото: {refs_count}/10\nТеперь пришли фото или prompt, если фото уже загружены.",
+                reply_markup=_seedream_5_pro_inline_kb("i2i", current_aspect, current_resolution, refs_count, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
             )
             return {"ok": True}
 
@@ -15879,10 +15906,14 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             await tg_send_message(chat_id, "Nano Banana 3 • Текст→Картинка. Пришли prompt одним сообщением.", reply_markup=_nano_banana_3_settings_inline_kb(st.get("nano_banana_3_t2i"), "t2i", persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
             return {"ok": True}
         if str(st.get("photo_submenu") or "").strip().lower() == "seedream_5_pro":
+            if not await _tg_restore_model_preferences(chat_id, user_id, chat, st, "seedream_5_pro_settings"):
+                return {"ok": True}
             _set_mode(chat_id, user_id, "seedream_5_pro_t2i")
+            if _tg_model_preferences_enabled(chat_id, user_id, chat):
+                st["seedream_5_pro_t2i"].update(st.get("seedream_5_pro_settings") or {})
             st.pop("photo_submenu", None)
             await tg_send_message(chat_id, "Seedream 5.0 Pro • режим «Текст→Картинка».\nВыбери качество/формат и пришли prompt одним сообщением.", reply_markup=_photo_future_menu_keyboard())
-            await tg_send_message(chat_id, "Выбери качество и формат Seedream 5.0 Pro:", reply_markup=_seedream_5_pro_inline_kb("t2i", "16:9", "2K", 0))
+            await tg_send_message(chat_id, "Выбери качество и формат Seedream 5.0 Pro:", reply_markup=_seedream_5_pro_inline_kb("t2i", st["seedream_5_pro_t2i"]["aspect_ratio"], st["seedream_5_pro_t2i"]["resolution"], 0, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
             return {"ok": True}
         if str(st.get("photo_submenu") or "").strip().lower() in {"gpt_image_2_kie", "gpt_image_2"}:
             _set_mode(chat_id, user_id, "gpt_image_2_kie_t2i")
@@ -15936,10 +15967,14 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             await tg_send_message(chat_id, "Nano Banana 3 • Картинка→Картинка. Пришли от 1 до 14 фото, затем одним сообщением напиши, что изменить.", reply_markup=_nano_banana_3_settings_inline_kb(st.get("nano_banana_3_i2i"), "i2i", persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
             return {"ok": True}
         if str(st.get("photo_submenu") or "").strip().lower() == "seedream_5_pro":
+            if not await _tg_restore_model_preferences(chat_id, user_id, chat, st, "seedream_5_pro_settings"):
+                return {"ok": True}
             _set_mode(chat_id, user_id, "seedream_5_pro_i2i")
+            if _tg_model_preferences_enabled(chat_id, user_id, chat):
+                st["seedream_5_pro_i2i"].update(st.get("seedream_5_pro_settings") or {})
             st.pop("photo_submenu", None)
             await tg_send_message(chat_id, "Seedream 5.0 Pro • режим «Картинка→Картинка».\n1) Пришли от 1 до 10 фото.\n2) Можно отправить несколько сообщений.\n3) Затем напиши prompt.", reply_markup=_photo_future_menu_keyboard())
-            await tg_send_message(chat_id, "Выбери качество и формат Seedream 5.0 Pro:", reply_markup=_seedream_5_pro_inline_kb("i2i", "16:9", "2K", 0))
+            await tg_send_message(chat_id, "Выбери качество и формат Seedream 5.0 Pro:", reply_markup=_seedream_5_pro_inline_kb("i2i", st["seedream_5_pro_i2i"]["aspect_ratio"], st["seedream_5_pro_i2i"]["resolution"], 0, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
             return {"ok": True}
         if str(st.get("photo_submenu") or "").strip().lower() in {"gpt_image_2_kie", "gpt_image_2"}:
             _set_mode(chat_id, user_id, "gpt_image_2_kie_i2i")
@@ -16062,7 +16097,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 await tg_send_message(
                     chat_id,
                     "У Seedream 5.0 Pro можно использовать максимум 10 reference images. Уже набрано 10/10 ✅ Теперь просто напиши prompt.",
-                    reply_markup=_seedream_5_pro_inline_kb("i2i", str(sd5p.get("aspect_ratio") or "16:9"), str(sd5p.get("resolution") or "2K"), 10),
+                    reply_markup=_seedream_5_pro_inline_kb("i2i", str(sd5p.get("aspect_ratio") or "16:9"), str(sd5p.get("resolution") or "2K"), 10, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
                 )
                 return {"ok": True}
 
@@ -16074,7 +16109,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     source_label="reference image",
                 )
             except Exception as e:
-                await tg_send_message(chat_id, f"❌ {e}", reply_markup=_seedream_5_pro_inline_kb("i2i", str(sd5p.get("aspect_ratio") or "16:9"), str(sd5p.get("resolution") or "2K"), len(photo_ids)))
+                await tg_send_message(chat_id, f"❌ {e}", reply_markup=_seedream_5_pro_inline_kb("i2i", str(sd5p.get("aspect_ratio") or "16:9"), str(sd5p.get("resolution") or "2K"), len(photo_ids), persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
                 return {"ok": True}
 
             photo_ids.append(str(file_id))
@@ -16085,7 +16120,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     photo_urls.append(str(uploaded_url).strip())
             except Exception as e:
                 logging.exception("Seedream 5.0 Pro input upload failed")
-                await tg_send_message(chat_id, f"❌ Не удалось загрузить reference image для Seedream 5.0 Pro: {e}", reply_markup=_seedream_5_pro_inline_kb("i2i", str(sd5p.get("aspect_ratio") or "16:9"), str(sd5p.get("resolution") or "2K"), len(photo_ids)))
+                await tg_send_message(chat_id, f"❌ Не удалось загрузить reference image для Seedream 5.0 Pro: {e}", reply_markup=_seedream_5_pro_inline_kb("i2i", str(sd5p.get("aspect_ratio") or "16:9"), str(sd5p.get("resolution") or "2K"), len(photo_ids), persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
                 return {"ok": True}
 
             sd5p["photo_file_ids"] = photo_ids[:10]
@@ -16105,7 +16140,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             await tg_send_message(
                 chat_id,
                 msg,
-                reply_markup=_seedream_5_pro_inline_kb("i2i", current_aspect, current_resolution, count_refs),
+                reply_markup=_seedream_5_pro_inline_kb("i2i", current_aspect, current_resolution, count_refs, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
             )
             return {"ok": True}
 
@@ -17824,7 +17859,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     await tg_send_message(
                         chat_id,
                         "У Seedream 5.0 Pro можно использовать максимум 10 reference images. Уже набрано 10/10 ✅ Теперь просто напиши prompt.",
-                        reply_markup=_seedream_5_pro_inline_kb("i2i", str(sd5p.get("aspect_ratio") or "16:9"), str(sd5p.get("resolution") or "2K"), 10),
+                        reply_markup=_seedream_5_pro_inline_kb("i2i", str(sd5p.get("aspect_ratio") or "16:9"), str(sd5p.get("resolution") or "2K"), 10, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
                     )
                     return {"ok": True}
 
@@ -17836,7 +17871,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         source_label="reference image",
                     )
                 except Exception as e:
-                    await tg_send_message(chat_id, f"❌ {e}", reply_markup=_seedream_5_pro_inline_kb("i2i", str(sd5p.get("aspect_ratio") or "16:9"), str(sd5p.get("resolution") or "2K"), len(photo_ids)))
+                    await tg_send_message(chat_id, f"❌ {e}", reply_markup=_seedream_5_pro_inline_kb("i2i", str(sd5p.get("aspect_ratio") or "16:9"), str(sd5p.get("resolution") or "2K"), len(photo_ids), persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
                     return {"ok": True}
 
                 photo_ids.append(str(file_id))
@@ -17847,7 +17882,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         photo_urls.append(str(uploaded_url).strip())
                 except Exception as e:
                     logging.exception("Seedream 5.0 Pro document input upload failed")
-                    await tg_send_message(chat_id, f"❌ Не удалось загрузить reference image для Seedream 5.0 Pro: {e}", reply_markup=_seedream_5_pro_inline_kb("i2i", str(sd5p.get("aspect_ratio") or "16:9"), str(sd5p.get("resolution") or "2K"), len(photo_ids)))
+                    await tg_send_message(chat_id, f"❌ Не удалось загрузить reference image для Seedream 5.0 Pro: {e}", reply_markup=_seedream_5_pro_inline_kb("i2i", str(sd5p.get("aspect_ratio") or "16:9"), str(sd5p.get("resolution") or "2K"), len(photo_ids), persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
                     return {"ok": True}
 
                 sd5p["photo_file_ids"] = photo_ids[:10]
@@ -17868,7 +17903,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 await tg_send_message(
                     chat_id,
                     msg,
-                    reply_markup=_seedream_5_pro_inline_kb("i2i", current_aspect, current_resolution, count_refs),
+                    reply_markup=_seedream_5_pro_inline_kb("i2i", current_aspect, current_resolution, count_refs, persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)),
                 )
                 return {"ok": True}
 
@@ -19614,7 +19649,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             photo_urls = [str(item or "").strip() for item in (sd5p.get("photo_urls") or []) if str(item or "").strip()]
 
             if step == "need_image" or not (photo_file_ids or photo_urls):
-                await tg_send_message(chat_id, "Сначала пришли от 1 до 10 фото для Seedream 5.0 Pro → Картинка→Картинка.", reply_markup=_seedream_5_pro_inline_kb("i2i", str(sd5p.get("aspect_ratio") or "16:9"), str(sd5p.get("resolution") or "2K"), len(photo_file_ids)))
+                await tg_send_message(chat_id, "Сначала пришли от 1 до 10 фото для Seedream 5.0 Pro → Картинка→Картинка.", reply_markup=_seedream_5_pro_inline_kb("i2i", str(sd5p.get("aspect_ratio") or "16:9"), str(sd5p.get("resolution") or "2K"), len(photo_file_ids), persistent=_tg_model_preferences_enabled(chat_id, user_id, chat)))
                 return {"ok": True}
 
             user_prompt = incoming_text.strip()

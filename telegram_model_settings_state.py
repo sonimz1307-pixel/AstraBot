@@ -1,4 +1,4 @@
-"""Versioned, bounded Redis preferences for two image models.
+"""Versioned, bounded Redis preferences for supported image models.
 
 Optional Telegram handler integration is disabled by default. This stores only validated settings,
 not generation drafts, prompts, files, balances, confirmation or charge state.
@@ -24,6 +24,10 @@ TTL_SECONDS = 7 * 24 * 3600
 MAX_BYTES = 2048
 VERSION = 1
 SCHEMAS = {
+    "seedream_5_pro_settings": {
+        "resolution": {"1K", "2K"},
+        "aspect_ratio": {"1:1", "4:3", "3:4", "16:9", "9:16", "2:3", "3:2"},
+    },
     "gpt_image_26_settings": {
         "aspect_ratio": GPT_RATIOS | {"match_input_image"},
         "quality": GPT_QUALITIES,
