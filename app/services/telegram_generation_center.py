@@ -65,15 +65,18 @@ def _label(value, limit=100):
     return "".join(ch for ch in value if ch.isprintable())[:limit]
 
 
-def read_workspace_generation_preview(client, user_id: int, limit: int = 10) -> dict:
+def read_workspace_generation_preview(client, user_id: int, limit: int = 10, *, category_filter: str = "all") -> dict:
     """Bounded SELECT-only adapter; missing sources never imply empty history."""
     if type(user_id) is not int or user_id <= 0:
         raise ValueError("trusted positive user ID required")
     if type(limit) is not int or not 1 <= limit <= MAX_ITEMS:
         raise ValueError("limit out of range")
+    if not isinstance(category_filter, str) or (category_filter != "all" and category_filter not in SOURCES):
+        raise ValueError("invalid category filter")
     items, unavailable = [], []
     owner = str(user_id)
-    for category, (table, model_field) in SOURCES.items():
+    sources = SOURCES if category_filter == "all" else {category_filter: SOURCES[category_filter]}
+    for category, (table, model_field) in sources.items():
         try:
             if client is None:
                 raise RuntimeError("source unavailable")
