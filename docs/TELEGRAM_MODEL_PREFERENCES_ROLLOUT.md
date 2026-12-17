@@ -1,0 +1,9 @@
+# Telegram model preferences rollout and rollback
+
+- Image preferences use Redis key `astrabot:tg:model-settings:v1:<user_id>`, seven-day TTL, and the opt-in environment flag `NABEX_TG_MODEL_SETTINGS_PERSISTENCE=1`. Production is not enabled by this PR.
+- Before rolling back to any intermediate revision of this PR, disable the flag on all processes that handle Telegram updates. Intermediate schema readers reject newer fields by design. Do not delete Redis keys or change billing, queues, or Supabase.
+- The production baseline does not read these image preference keys. Rolling back to that baseline restores prior in-memory image behavior. Re-enabling the flag on the complete candidate can recover unexpired preferences.
+- Video preferences are local to the WebView, not Redis. New device keys use v2 and account ID, or an opaque scope in the reply-keyboard launch URL when user data is absent. This scope is a storage namespace only, never authentication or authorization. A copied launch URL can select the same local namespace; no server or cross-device data is exposed by this label.
+- Existing old unscoped device data is not migrated or removed because ownership is unknown. A previously cached keyboard without a scope may require reopening the updated main menu. If neither user data nor a valid scope is available, the remember toggle is disabled.
+- Reverting the HTML to the production baseline can restore access to old unscoped browser records; prefer disabling the image flag independently and retaining the scoped video UI when feasible. No automatic migration or cleanup of legacy browser data.
+- Real Telegram WebView verification is required before release: refreshed reply keyboard with no initData, remembering and reopening, two accounts on one device, stale keyboard, and unchanged video submission payload/tariff. No paid generation needed.
