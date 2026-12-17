@@ -57,7 +57,8 @@ class TelegramMainMenuV2Tests(unittest.TestCase):
 class TelegramMainMenuV2HelpTests(unittest.IsolatedAsyncioTestCase):
     async def test_help_preserves_active_modes_and_never_charges_or_broadcasts(self):
         for index, mode in enumerate(("chat", "seedance_omni", "partner_payout", "admin_broadcast_wait_text", "tts_wait_text"), 1):
-            with self.subTest(mode=mode), (
+            with (
+                self.subTest(mode=mode),
                 patch.dict(os.environ, {"NABEX_TG_MAIN_MENU_V2": "1"}),
                 patch.object(bot, "STATE", {}),
                 patch.object(bot, "PROCESSED_MESSAGES", {}),
