@@ -276,6 +276,87 @@ class SettingsRedisTests(unittest.IsolatedAsyncioTestCase):
             read.assert_not_awaited()
             save.assert_not_awaited()
 
+    async def test_model_reset_preserves_other_model_and_active_references(self):
+        import main as bot
+        initial = await state.save_settings(self.user, self.user, {
+            "nano_banana_3_settings": {"resolution": "8K", "aspect_ratio": "16:9"},
+            "gpt_image_26_settings": {"quality": "high", "output_format": "webp"},
+        }, expected_revision=None)
+        with (
+            patch.dict(os.environ, {"NABEX_TG_MODEL_SETTINGS_PERSISTENCE": "1"}),
+            patch.object(bot, "STATE", {}),
+            patch.object(bot, "_schedule_track_user_activity"),
+            patch.object(bot, "tg_answer_callback_query", new_callable=AsyncMock),
+            patch.object(bot, "tg_send_message", new_callable=AsyncMock) as send,
+            patch.object(bot, "add_tokens") as charge,
+            patch.object(bot, "charge_nb3_once") as nbcharge,
+            patch.object(bot, "enqueue_image26_job", new_callable=AsyncMock) as enqueue,
+            patch.object(bot, "enqueue_nb3_job", new_callable=AsyncMock) as nbqueue,
+        ):
+            st = bot._ensure_state(self.user, self.user)
+            st["mode"] = "nano_banana_3_i2i"
+            st["nano_banana_3_i2i"] = {
+                "step": "need_prompt", "photo_file_ids": ["test-file"],
+                "resolution": "8K", "aspect_ratio": "16:9",
+            }
+
+            async def reset(data):
+                await bot._process_telegram_update_impl({"callback_query": {
+                    "id": data, "from": {"id": self.user},
+                    "message": {"chat": {"id": self.user, "type": "private"}},
+                    "data": data,
+                }})
+
+            await reset("nb3:reset")
+            current = await state.load_settings(self.user, self.user)
+            self.assertNotEqual(initial["revision"], current["revision"])
+            self.assertNotIn("nano_banana_3_settings", current["settings"])
+            self.assertEqual(current["settings"]["gpt_image_26_settings"],
+                             initial["settings"]["gpt_image_26_settings"])
+            self.assertEqual(st["nano_banana_3_i2i"]["resolution"], "1K")
+            self.assertEqual(st["nano_banana_3_i2i"]["photo_file_ids"], ["test-file"])
+            self.assertEqual(st["nano_banana_3_i2i"]["step"], "need_prompt")
+            self.assertIn("Настройки сброшены", send.await_args.args[1])
+            with self.assertRaises(state.SettingsConflict):
+                await self.save("8K", initial["revision"])
+
+            await reset("gi26:reset")
+            self.assertEqual((await state.load_settings(self.user, self.user))["settings"], {})
+            self.assertEqual(st["gpt_image_26_settings"]["quality"], "medium")
+            self.assertEqual(st["nano_banana_3_i2i"]["photo_file_ids"], ["test-file"])
+            self.assertIsNone(await state.load_settings(self.other, self.other))
+            charge.assert_not_called()
+            nbcharge.assert_not_called()
+            enqueue.assert_not_awaited()
+            nbqueue.assert_not_awaited()
+
+    async def test_reset_button_is_gated_and_group_reset_never_uses_redis(self):
+        import main as bot
+        for keyboard, callback in (
+            (bot._nano_banana_3_settings_inline_kb, "nb3:reset"),
+            (bot._gpt_image_26_settings_inline_kb, "gi26:reset"),
+        ):
+            self.assertNotIn(callback, [b["callback_data"] for row in keyboard()["inline_keyboard"] for b in row])
+            self.assertIn(callback, [b["callback_data"] for row in keyboard(persistent=True)["inline_keyboard"] for b in row])
+        for enabled, chat_id, chat_type in (("0", self.user, "private"), ("1", -100, "group")):
+            with (
+                patch.dict(os.environ, {"NABEX_TG_MODEL_SETTINGS_PERSISTENCE": enabled}),
+                patch.object(bot, "STATE", {}),
+                patch.object(bot, "_schedule_track_user_activity"),
+                patch.object(bot, "tg_answer_callback_query", new_callable=AsyncMock),
+                patch.object(bot, "tg_send_message", new_callable=AsyncMock) as send,
+                patch.object(state, "load_settings", new=AsyncMock()) as read,
+                patch.object(state, "save_settings", new=AsyncMock()) as save,
+            ):
+                await bot._process_telegram_update_impl({"callback_query": {
+                    "id": "test", "from": {"id": self.user},
+                    "message": {"chat": {"id": chat_id, "type": chat_type}},
+                    "data": "nb3:reset",
+                }})
+                read.assert_not_awaited()
+                save.assert_not_awaited()
+                send.assert_not_awaited()
+
     async def test_redis_failure_propagates(self):
         with patch.object(state, "get_redis", new=AsyncMock(side_effect=RuntimeError("unavailable"))):
             with self.assertRaisesRegex(RuntimeError, "unavailable"):
