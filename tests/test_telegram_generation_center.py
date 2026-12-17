@@ -54,6 +54,30 @@ def row(item_id, date, owner="101", **kwargs):
 
 
 class GenerationCenterTests(unittest.TestCase):
+    def test_category_filter_queries_only_selected_source(self):
+        for category, (table, _) in SOURCES.items():
+            with self.subTest(category=category):
+                db = FakeDB({table: [row("selected", "2026-12-17T10:00:00Z")]})
+                result = read_workspace_generation_preview(db, 101, category_filter=category)
+                self.assertEqual(len(db.calls), 1)
+                self.assertEqual(db.calls[0][0], table)
+                self.assertEqual(result["items"][0]["category"], category)
+                self.assertFalse(result["partial"])
+
+    def test_invalid_category_filter_never_queries_database(self):
+        db = FakeDB()
+        for category in ("unknown", "", None, [], True):
+            with self.assertRaises(ValueError):
+                read_workspace_generation_preview(db, 101, category_filter=category)
+        self.assertEqual(db.calls, [])
+
+    def test_filtered_source_failure_is_not_empty_success(self):
+        db = FakeDB(failure=SOURCES["video"][0])
+        result = read_workspace_generation_preview(db, 101, category_filter="video")
+        self.assertEqual(result["unavailable_categories"], ["video"])
+        self.assertTrue(result["partial"])
+        self.assertEqual(len(db.calls), 1)
+
     def test_select_only_owner_filter_and_bound(self):
         db = FakeDB()
         out = read_workspace_generation_preview(db, 101, 5)
