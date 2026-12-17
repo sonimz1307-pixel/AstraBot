@@ -88,3 +88,5 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_seedance_kie_billing_link.py' -v
       - name: Test privacy-safe Telegram timing diagnostics
         run: python -m unittest discover -s tests -p 'test_telegram_update_metrics.py' -v
+      - name: Test ordered Telegram update prototype without external calls
+        run: python -m unittest discover -s tests -p 'test_telegram_update_ordering.py' -v
