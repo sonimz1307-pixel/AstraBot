@@ -340,21 +340,54 @@ async def requeue_stale_tg_updates(
     requeued = 0
     dead = 0
 
+    # Recheck the lease and attempt inside the same Redis operation that
+    # moves the job. A worker heartbeat or another recovery may have run
+    # after ZRANGEBYSCORE, and no crash may leave a job between queues.
+    script = """
+local score = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if not score or tonumber(score) > tonumber(ARGV[2]) then
+    return 0
+end
+local attempt = redis.call('HGET', KEYS[3], ARGV[1]) or '1'
+if attempt ~= ARGV[3] then
+    return 0
+end
+local payload = redis.call('HGET', KEYS[2], ARGV[1])
+if not payload then
+    redis.call('ZREM', KEYS[1], ARGV[1])
+    redis.call('HDEL', KEYS[3], ARGV[1])
+    return 3
+end
+if ARGV[4] == '1' then
+    if payload ~= ARGV[5] then
+        return 0
+    end
+    redis.call('RPUSH', KEYS[5], ARGV[6])
+    redis.call('SET', KEYS[6], '1', 'EX', ARGV[7])
+    redis.call('HDEL', KEYS[2], ARGV[1])
+    redis.call('HDEL', KEYS[3], ARGV[1])
+    redis.call('ZREM', KEYS[1], ARGV[1])
+    return 2
+end
+redis.call('LPUSH', KEYS[4], ARGV[1])
+redis.call('ZREM', KEYS[1], ARGV[1])
+return 1
+"""
+
     for job_id in job_ids or []:
         job_id = str(job_id)
         attempt_raw = await r.hget(keys["attempts"], job_id)
+        expected_attempt = str(attempt_raw if attempt_raw is not None else "1")
         try:
-            attempt = int(attempt_raw or 1)
-        except Exception:
+            attempt = int(expected_attempt)
+        except (TypeError, ValueError):
             attempt = 1
 
-        removed = await r.zrem(keys["processing"], job_id)
-        if not removed:
-            continue
-
-        if attempt >= max(1, int(max_attempts or 3)):
-            payload_raw = await r.hget(keys["jobs"], job_id)
-            dead_payload: Dict[str, Any]
+        terminal = attempt >= max(1, int(max_attempts or 3))
+        payload_raw = ""
+        dead_json = ""
+        if terminal:
+            payload_raw = await r.hget(keys["jobs"], job_id) or ""
             try:
                 dead_payload = json.loads(payload_raw or "{}")
                 if not isinstance(dead_payload, dict):
@@ -365,20 +398,29 @@ async def requeue_stale_tg_updates(
             dead_payload["dead_ts"] = time.time()
             dead_payload["attempts"] = attempt
             dead_payload["last_error"] = "processing timeout / worker died"
-            # Same permanent-DLQ policy as fail_tg_update_job(): never leave a
-            # full card number behind when a processing job dies/stales out.
-            dead_payload = _redact_dead_payload(dead_payload)
+            dead_json = _json_dumps(_redact_dead_payload(dead_payload))
 
-            pipe = r.pipeline(transaction=True)
-            pipe.hdel(keys["jobs"], job_id)
-            pipe.hdel(keys["attempts"], job_id)
-            pipe.rpush(keys["dead"], _json_dumps(dead_payload))
-            pipe.set(_completed_key(keys, job_id), "1", ex=_TG_UPDATE_DEDUPE_TTL_SEC)
-            await pipe.execute()
-            dead += 1
-        else:
-            await r.lpush(keys["ready"], job_id)
+        result = await r.eval(
+            script,
+            6,
+            keys["processing"],
+            keys["jobs"],
+            keys["attempts"],
+            keys["ready"],
+            keys["dead"],
+            _completed_key(keys, job_id),
+            job_id,
+            cutoff,
+            expected_attempt,
+            "1" if terminal else "0",
+            payload_raw,
+            dead_json,
+            _TG_UPDATE_DEDUPE_TTL_SEC,
+        )
+        if result == 1:
             requeued += 1
+        elif result == 2:
+            dead += 1
 
     return {"requeued": requeued, "dead": dead}
 
