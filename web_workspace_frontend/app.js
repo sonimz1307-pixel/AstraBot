@@ -3208,12 +3208,12 @@ function getVideoRunCost() {
       const resolutionLabel = model === 'seedance25-480p' ? '480p' : '720p';
       return {
         known: false,
-        label: `🔒 ${omniRate} ток./сек`,
-        helper: `Seedance 2.5 Omni Reference · ${resolutionLabel} · ${omniRate} ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск. Точное списание рассчитывается Backend после определения длительности входного видео. Предпросмотр: генерации отключены.`,
+        label: `${SEEDANCE25_PREVIEW ? '🔒 ' : ''}${omniRate} ток./сек`,
+        helper: `Seedance 2.5 Omni Reference · ${resolutionLabel} · ${omniRate} ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск. Точное списание рассчитывается Backend после определения длительности входного видео.${SEEDANCE25_PREVIEW ? ' Предпросмотр: генерации отключены.' : ''}`,
       };
     }
     const tokens = Math.ceil(Math.max(4, Math.min(30, duration || 5)) * rate) + 1;
-    return { known: true, tokens, label: `🔒 ${tokens} ток.`, helper: `Seedance 2.5 · ${model === 'seedance25-480p' ? '480p' : '720p'} · ${rate} ток./сек + 1 токен за запуск. Предпросмотр: генерации отключены.` };
+    return { known: true, tokens, label: `${SEEDANCE25_PREVIEW ? '🔒 ' : ''}${tokens} ток.`, helper: `Seedance 2.5 · ${model === 'seedance25-480p' ? '480p' : '720p'} · ${rate} ток./сек + 1 токен за запуск.${SEEDANCE25_PREVIEW ? ' Предпросмотр: генерации отключены.' : ''}` };
   }
   if (model === 'motion-control') {
     const seconds = Number(state.video.motionDurationSec || 0);
@@ -8283,7 +8283,7 @@ function renderVideoModeFields(model) {
     }
     const durations = Array.from({ length: 27 }, (_, index) => index + 4).map((value) => [String(value), `${value} sec`]);
     addFields(`${fieldSelect('Duration', 'video_duration', state.video.duration || '5', durations)}${fieldSelect('Aspect ratio', 'video_aspectRatio', state.video.aspectRatio || '16:9', [['1:1','1:1'],['4:3','4:3'],['3:4','3:4'],['16:9','16:9'],['9:16','9:16'],['21:9','21:9']])}`);
-    parts.push(`<div class="inspector-card"><div class="help-text">KIE подтвердил максимум 20 480 символов, но не уточнил подсчёт emoji. NABEX использует консервативный счётчик UTF-16. Тариф: 480p — 2 ток./сек, 720p — 4,5 ток./сек + 1 токен за запуск. Для видео-референсов учитывается входная длительность. Генерации отключены до проверки.</div></div>`);
+    parts.push(`<div class="inspector-card"><div class="help-text">KIE подтвердил максимум 20 480 символов, но не уточнил подсчёт emoji. NABEX использует консервативный счётчик UTF-16. Тариф: 480p — 2 ток./сек, 720p — 4,5 ток./сек + 1 токен за запуск. Для видео-референсов учитывается входная длительность.${SEEDANCE25_PREVIEW ? ' Генерации отключены до проверки.' : ''}</div></div>`);
     return parts.join('');
   }
 
