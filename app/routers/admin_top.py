@@ -10,6 +10,7 @@ from fastapi import APIRouter, Header, HTTPException, Body, Query, Request
 
 from db_supabase import supabase as sb
 from app.services.admin_auth import require_admin_request, audit_admin_action
+from telegram_seo_counters import read_seo_counts
 
 # Reuse existing extraction services (already used in leads.py pipeline)
 from app.services.socials_extract import fetch_and_extract_website_data
@@ -746,3 +747,15 @@ async def enrich_sites(
         "raw_affected": raw_affected,
         "errors": errors,
     }
+
+
+@router.get("/seo-starts")
+async def admin_seo_starts(
+    request: Request,
+    x_admin_token: Optional[str] = Header(default=None, alias="X-Admin-Token"),
+):
+    _require_admin(request, x_admin_token)
+    try:
+        return await read_seo_counts()
+    except Exception:
+        raise HTTPException(status_code=503, detail="SEO statistics unavailable")
