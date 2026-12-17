@@ -35,6 +35,16 @@ class Payment:
     state: str
 
 
+@dataclass(frozen=True)
+class Refund:
+    provider: str
+    refund: str
+    order: str
+    at: datetime  # verified effective refund timestamp
+    kopecks: int
+    state: str
+
+
 def _utc(value):
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise ValueError("timezone-aware timestamp required")
@@ -54,7 +64,7 @@ def _row():
                 gross_confirmed_kopecks=0)
 
 
-def calculate(visits, registrations, payments, *, observed_from, as_of):
+def calculate(visits, registrations, payments, *, observed_from, as_of, refunds=None):
     """First observed tagged touch within supplied history; 30-day outcome window.
 
     Ties across different sources are unattributed. Input identities must already
@@ -135,23 +145,88 @@ def calculate(visits, registrations, payments, *, observed_from, as_of):
 
     buyers = set()
     unassigned = {"confirmed_orders": 0, "gross_confirmed_kopecks": 0}
-    for customer, at, amount in orders.values():
+    destinations = {}
+    for order_key, (customer, at, amount) in orders.items():
         touch = attribution.get(customer)
         if touch is None or not touch[0] <= at < touch[0] + WINDOW:
+            destinations[order_key] = unassigned
             unassigned["confirmed_orders"] += 1
             unassigned["gross_confirmed_kopecks"] += amount
             continue
         row = rows[touch[1]]
+        destinations[order_key] = row
         row["confirmed_orders"] += 1
         row["gross_confirmed_kopecks"] += amount
         if customer not in buyers:
             buyers.add(customer)
             row["buyers"] += 1
 
-    totals = {k: sum(row[k] for row in rows.values()) for k in _row()}
+    unmatched = None
+    if refunds is not None:
+        unmatched = _apply_refunds(refunds, orders, destinations, rows, unassigned, start, end)
+
+    totals = {k: sum(row[k] for row in rows.values()) for k in next(iter(rows.values()))}
     return {"sources": rows, "totals": totals, "unattributed_payments": unassigned,
             "unresolved_visit_events": unknown_visits, "ambiguous_first_touch_users": tied,
             "mature_attributed_users": mature, "window_days": WINDOW.days,
             "observed_from": start.isoformat(), "as_of": end.isoformat(),
-            "refunds_included": False, "profit_available": False,
+            "refunds_included": refunds is not None, "refund_coverage_verified": False,
+            "unmatched_confirmed_refunds": unmatched, "profit_available": False,
             "mode": "offline_first_observed_tagged_touch"}
+
+
+def _apply_refunds(refunds, orders, destinations, rows, unassigned, start, end):
+    """Match verified refunds to in-scope original purchases, not latest touch.
+
+    Refunds after the 30-day acquisition window still reduce that purchase
+    if observed by the report cutoff. Unknown/out-of-scope orders remain in
+    a separate reconciliation bucket. An empty supplied iterable does not
+    establish completeness of a real refund feed.
+    """
+    for row in [*rows.values(), unassigned]:
+        row["confirmed_refunds"] = 0
+        row["observed_refund_kopecks"] = 0
+        row["net_after_observed_refunds_kopecks"] = row["gross_confirmed_kopecks"]
+        row["fully_refunded_orders"] = 0
+
+    unique = {}
+    for refund in refunds:
+        _identity(refund.provider)
+        _identity(refund.refund)
+        _identity(refund.order)
+        at = _utc(refund.at)
+        if type(refund.kopecks) is not int or refund.kopecks <= 0:
+            raise ValueError("positive integer refund kopecks required")
+        if refund.state not in {"confirmed", "pending", "canceled"}:
+            raise ValueError("unsupported refund state")
+        if refund.state != "confirmed" or not start <= at < end:
+            continue
+        key = (refund.provider, refund.refund)
+        value = ((refund.provider, refund.order), at, refund.kopecks)
+        if key in unique and unique[key] != value:
+            raise ValueError("conflicting confirmed refund records")
+        unique[key] = value
+
+    unmatched = {"confirmed_refunds": 0, "observed_refund_kopecks": 0}
+    refunded = {}
+    for order_key, at, amount in unique.values():
+        original = orders.get(order_key)
+        if original is None:
+            unmatched["confirmed_refunds"] += 1
+            unmatched["observed_refund_kopecks"] += amount
+            continue
+        if at < original[1]:
+            raise ValueError("refund precedes confirmed purchase")
+        cumulative = refunded.get(order_key, 0) + amount
+        if cumulative > original[2]:
+            raise ValueError("refund exceeds confirmed purchase")
+        refunded[order_key] = cumulative
+        row = destinations[order_key]
+        row["confirmed_refunds"] += 1
+        row["observed_refund_kopecks"] += amount
+        row["net_after_observed_refunds_kopecks"] -= amount
+
+    for order_key, amount in refunded.items():
+        if amount == orders[order_key][2]:
+            destinations[order_key]["fully_refunded_orders"] += 1
+    return unmatched
