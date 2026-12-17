@@ -2868,17 +2868,14 @@ async def _workspace_seedance25_refund_once(*, user_id: int, tokens: int, reason
 async def _workspace_seedance25_refund_confirmed(
     *, user_id: int, tokens: int, reason: str, ref_id: str, meta: Dict[str, Any]
 ) -> None:
-    """Require a positive refund result or an existing refund ledger row."""
-    refunded = await _workspace_seedance25_refund_once(
+    """Require exact source-debit and refund-ledger confirmation.
+
+    refund_seedance25_once returns False only for a verified idempotent replay;
+    missing, duplicate, wrong-user, or wrong-amount refund rows raise instead.
+    """
+    await _workspace_seedance25_refund_once(
         user_id=user_id, tokens=tokens, reason=reason, ref_id=ref_id, meta=meta
     )
-    if refunded:
-        return
-    already_refunded = await asyncio.to_thread(
-        ledger_ref_exists, reason=str(reason), ref_id=str(ref_id or "").strip()
-    )
-    if not already_refunded:
-        raise RuntimeError(f"Seedance 2.5 refund was not confirmed for ref_id={ref_id}")
 
 
 async def _workspace_wan3_refund_once(*, user_id: int, tokens: int, reason: str, ref_id: str, meta: Dict[str, Any]) -> bool:
