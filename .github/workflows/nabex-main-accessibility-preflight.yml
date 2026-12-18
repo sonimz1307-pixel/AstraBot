@@ -34,6 +34,7 @@ on:
       - 'tests/test_showcase_media_fallback.mjs'
       - 'tests/test_desktop_accessibility_main.mjs'
       - 'tests/test_mobile_showcase_lazy_load.mjs'
+      - 'tests/test_mobile_studio_switch_perf.mjs'
       - 'web_workspace_frontend/tariffs.html'
       - 'web_workspace_frontend/nabex-language-v3.js'
       - 'web_workspace_frontend/nabex-language.css'
