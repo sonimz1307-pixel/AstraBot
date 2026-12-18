@@ -11,6 +11,7 @@ from analytics.token_revenue_reconciliation import _GENERATION_REFUND_REASONS
 _TOPUP_REASONS = {"yookassa_topup", "tbank_topup"}
 _TBANK_REASONS = {"tbank_topup", "tbank_subscription"}
 _REFUND_REASONS = set(_GENERATION_REFUND_REASONS.values())
+_TERMINAL_STATUSES = {"success", "succeeded", "completed", "done", "failed", "cancelled", "canceled"}
 
 
 def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
@@ -123,7 +124,6 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
             status = next(iter(normalized_statuses)) if len(normalized_statuses) == 1 else "unknown"
             evidence_by_ref[charge_ref] = {
                 "generation_ref": task_id,
-                "provider": None,
                 "model": model,
                 "charge_ref": charge_ref,
                 "charge_reason": charge_reason,
@@ -138,7 +138,7 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
             if evidence["charge_reason"] != reason:
                 blockers.append({"charge_ref": charge_ref, "reason": "provider_charge_reason_mismatch"})
                 continue
-            if evidence["status"] == "unknown":
+            if evidence["status"] not in _TERMINAL_STATUSES:
                 blockers.append({"charge_ref": charge_ref, "reason": "provider_status_unconfirmed"})
                 continue
             generations.append(evidence)
