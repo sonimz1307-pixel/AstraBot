@@ -147,6 +147,12 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
             if evidence["status"] not in _TERMINAL_STATUSES:
                 blockers.append({"charge_ref": charge_ref, "reason": "provider_status_unconfirmed"})
                 continue
+            if evidence["status"] in {"failed", "cancelled", "canceled"}:
+                blockers.append({
+                    "charge_ref": charge_ref,
+                    "reason": "provider_failure_requires_linked_token_refund_reconciliation",
+                })
+                continue
             generations.append(evidence)
 
     if tbank_required:
