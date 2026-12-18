@@ -118,3 +118,19 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 - All five PR workflows passed on the code/test commit. All five workflows also passed on current PR head `de79a9e8160f67f3e5894031b8a553b3cd6e8dfc`, which adds only this readiness-document checkpoint.
 - PR #80 remains open and Draft; branch is 159 commits ahead and zero commits behind main. No merge or Production action was performed.
 - Remaining blockers are unchanged: complete period-wide FIFO enumeration and independently proven source coverage, normalized provider invoice coverage across all accounts/providers, defensible fee-to-model allocation, source-schema verification and WorkOS OAuth authorization checks.
+
+
+## FIFO same-timestamp ambiguity guard (2026-12-19)
+
+- Full-history replay now rejects two ledger events for the same billing owner with identical `created_at` timestamps. The database ordering cannot prove their true sequence, so the reader must not claim a deterministic FIFO replay or certify a zero-opening-balance path.
+- Added a regression test for same-owner timestamp collisions. Existing bonus-evidence mismatch coverage was adjusted to use distinct timestamps so it continues testing the intended validation.
+- Latest analytics CI on `ea3ec95a38d19dc12c48a1a6609d8f8bebcb44be` passed **493 tests**, including disposable PostgreSQL 16, Python compilation, MCP/financial-reader imports and Redis 7. All five PR workflows passed on that exact head.
+- PR #80 remains open and Draft; 163 commits ahead of main, zero behind; 106 changed files. No merge or Production action was performed.
+
+## Important automation boundary — source discovery is not yet automatic
+
+- `reconcile_token_revenue` still requires the caller to provide explicit `payment_ids` and `generation_entries`. It validates the supplied selection and then verifies every ledger event for the selected owners, but it does not independently enumerate every eligible payment or generation for the reporting period.
+- Provider evidence ingestion accepts explicit snapshots/batches supplied by the caller. It deliberately does not scan Redis queues or discover all historical jobs automatically.
+- Provider invoice reconciliation likewise requires explicit source-document names, expected entry IDs and an independently obtained coverage manifest.
+- Therefore, the current 493-test success proves validation behavior for supplied synthetic fixtures, not automatic period-wide discovery or completeness of real financial history. Do not label the financial period complete until an authorized, read-only staging source enumerator has been implemented and its source schema, access scope and independent control totals verified.
+- Same-timestamp ledger events remain a hard blocker for deterministic FIFO ordering. A stable, authoritative sequence key or a source guarantee of unique per-owner event ordering is required; do not infer order from token amount or UUID lexical order.
