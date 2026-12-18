@@ -9,6 +9,27 @@
   var pendingClick = null;
   var scriptPromise = null;
 
+  function initShowcaseFallbacks() {
+    // NABEX_SHOWCASE_FALLBACK_V1: this tiny safety layer must run even while app.js is deferred.
+    var videos = document.querySelectorAll('[data-autoplay-observe]');
+    Array.prototype.forEach.call(videos, function (video) {
+      if (video.dataset.showcaseFallbackBound === 'true') return;
+      video.dataset.showcaseFallbackBound = 'true';
+      var markReady = function () {
+        video.classList.add('showcase-video--ready');
+        video.classList.remove('showcase-video--failed');
+      };
+      var markFailed = function () {
+        video.classList.remove('showcase-video--ready');
+        video.classList.add('showcase-video--failed');
+      };
+      video.addEventListener('loadeddata', markReady);
+      video.addEventListener('canplay', markReady);
+      video.addEventListener('error', markFailed);
+      if (video.readyState >= 2) markReady();
+    });
+  }
+
   function shouldLoadImmediately() {
     var query = new URLSearchParams(window.location.search || '');
     var mobile = !!(window.matchMedia && window.matchMedia('(max-width: 900px)').matches);
@@ -85,6 +106,8 @@
       if (ok) replayPendingClick();
     });
   }, true);
+
+  initShowcaseFallbacks();
 
   if (shouldLoadImmediately()) {
     loadRuntime();
