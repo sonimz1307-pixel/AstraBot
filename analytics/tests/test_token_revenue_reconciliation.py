@@ -1,0 +1,92 @@
+import unittest
+from datetime import datetime, timezone
+
+from analytics.token_revenue_reconciliation import _verify_full_history
+
+
+class _ReadOnlyCursor:
+    def __init__(self, history, balances):
+        self.results = [history, balances]
+        self.statements = []
+
+    def execute(self, query, params):
+        self.statements.append((query, params))
+
+    def fetchall(self):
+        return self.results.pop(0)
+
+
+class TokenRevenueHistoryVerificationTests(unittest.TestCase):
+    def setUp(self):
+        self.at = datetime(2026, 4, 1, tzinfo=timezone.utc)
+        self.owners = {10}
+        self.aliases = {20}
+        self.classified = {"topup-1", "charge-1"}
+        self.refunds = {"refund-1": "charge-1"}
+        self.bonus = {
+            "bonus-1": {
+                "user_id": 10,
+                "tokens": 5,
+                "credited_at": self.at,
+                "reason": "welcome_grant",
+            }
+        }
+        self.history = [
+            ("topup-1", 10, 100, self.at, "yookassa_topup", "payment-1"),
+            ("charge-1", 10, -10, self.at, "image_generation", None),
+            ("refund-1", 10, 10, self.at, "image_generation_refund", None),
+            ("bonus-1", 10, 5, self.at, "welcome_grant", None),
+        ]
+
+    def run_verification(self, history=None, balances=None):
+        cursor = _ReadOnlyCursor(
+            self.history if history is None else history,
+            [(10, 105)] if balances is None else balances,
+        )
+        result = _verify_full_history(
+            cursor, self.owners, self.aliases, self.classified, self.refunds, self.bonus,
+        )
+        return result, cursor
+
+    def test_complete_history_must_match_classified_ids_and_current_balance(self):
+        (refunds, bonuses), cursor = self.run_verification()
+        self.assertEqual(len(cursor.statements), 2)
+        self.assertEqual(refunds[0]["charge_id"], "charge-1")
+        self.assertEqual(refunds[0]["tokens"], 10)
+        self.assertEqual(bonuses[0]["bonus_id"], "bonus-1")
+        self.assertEqual(bonuses[0]["tokens"], 5)
+
+    def test_unclassified_ledger_entry_blocks_full_history(self):
+        history = self.history + [
+            ("unknown-1", 10, 1, self.at, "manual_adjustment", None),
+        ]
+        with self.assertRaisesRegex(ValueError, "missing or unclassified ledger entries"):
+            self.run_verification(history=history, balances=[(10, 106)])
+
+    def test_missing_ledger_entry_blocks_full_history(self):
+        with self.assertRaisesRegex(ValueError, "missing or unclassified ledger entries"):
+            self.run_verification(history=self.history[:-1], balances=[(10, 100)])
+
+    def test_balance_mismatch_blocks_full_history(self):
+        with self.assertRaisesRegex(ValueError, "does not match the recorded balance"):
+            self.run_verification(balances=[(10, 104)])
+
+    def test_bonus_evidence_must_match_exact_ledger_credit(self):
+        history = list(self.history)
+        history[-1] = ("bonus-1", 10, 6, self.at, "welcome_grant", None)
+        with self.assertRaisesRegex(ValueError, "does not match the balance ledger"):
+            self.run_verification(history=history, balances=[(10, 106)])
+
+    def test_negative_intermediate_balance_blocks_replay(self):
+        history = [
+            ("charge-1", 10, -10, self.at, "image_generation", None),
+            ("topup-1", 10, 100, self.at, "yookassa_topup", "payment-1"),
+            ("refund-1", 10, 10, self.at, "image_generation_refund", None),
+            ("bonus-1", 10, 5, self.at, "welcome_grant", None),
+        ]
+        with self.assertRaisesRegex(ValueError, "zero opening balance"):
+            self.run_verification(history=history, balances=[(10, 105)])
+
+
+if __name__ == "__main__":
+    unittest.main()
