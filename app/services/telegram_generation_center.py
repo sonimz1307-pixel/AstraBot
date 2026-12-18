@@ -31,9 +31,12 @@ def is_generation_center_entry(text):
     return isinstance(text, str) and text.strip().lower() in ENTRY_TEXTS
 
 
-def format_workspace_generation_preview(result):
-    lines = ["📂 Мои генерации — история Workspace", "",
-             "Показаны записи сайта. История задач Telegram пока неполная.", ""]
+def format_workspace_generation_preview(result, category_filter="all"):
+    category_title = CATEGORY_TITLES.get(category_filter)
+    heading = f"📂 История {category_title.lower()} — Workspace" if category_title else "📂 Мои генерации — история Workspace"
+    scope = (f"Показаны записи сайта в категории «{category_title}». История задач Telegram в этой категории пока неполная."
+             if category_title else "Показаны записи сайта. История задач Telegram пока неполная.")
+    lines = [heading, "", scope, ""]
     for item in result["items"][:MAX_ITEMS]:
         title = CATEGORY_TITLES.get(item["category"], "Генерация")
         model = _label(item.get("model"), 72) or "Модель не указана"
@@ -43,7 +46,12 @@ def format_workspace_generation_preview(result):
         stamp = date.strftime("%d.%m %H:%M UTC") if date else "Дата неизвестна"
         lines.append(f"{title} · {model} — {status} · {stamp}")
     if not result["items"]:
-        lines.append("Нет доступных записей." if result["partial"] else "В истории Workspace пока нет записей.")
+        if result["partial"]:
+            lines.append("Не удалось получить полную историю Workspace для выбранного раздела.")
+        elif category_title:
+            lines.append(f"В истории Workspace пока нет записей в категории «{category_title}».")
+        else:
+            lines.append("В истории Workspace пока нет записей.")
     if result["unavailable_categories"]:
         unavailable = ", ".join(CATEGORY_TITLES.get(key, "Раздел") for key in result["unavailable_categories"])
         lines.extend(["", f"Не удалось загрузить: {unavailable}."])
