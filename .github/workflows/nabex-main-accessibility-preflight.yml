@@ -14,12 +14,14 @@ on:
       - 'web_workspace_frontend/nabex-site-creator-workspace.mjs'
       - 'web_workspace_frontend/nabex-profile-workspace.mjs'
       - 'web_workspace_frontend/nabex-prompt-library-workspace.mjs'
-      - 'web_workspace_frontend/nabex-voice-workspace.mjs'      - 'web_workspace_frontend/nabex-music-workspace.mjs'
+      - 'web_workspace_frontend/nabex-voice-workspace.mjs'
+      - 'web_workspace_frontend/nabex-music-workspace.mjs'
 
       - 'tests/test_site_creator_workspace_module.mjs'
       - 'tests/test_profile_workspace_module.mjs'
       - 'tests/test_prompt_library_workspace_module.mjs'
-      - 'tests/test_voice_workspace_module.mjs'      - 'tests/test_music_workspace_module.mjs'
+      - 'tests/test_voice_workspace_module.mjs'
+      - 'tests/test_music_workspace_module.mjs'
 
       - 'tests/test_workspace_on_demand_module_loading.mjs'
       - 'tests/test_workspace_module_registry.mjs'
