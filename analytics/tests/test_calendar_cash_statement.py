@@ -4,8 +4,16 @@ from decimal import Decimal
 from analytics.calendar_cash_statement import calendar_cash_statement
 
 
-def _source(*entries, start="2026-03-01", end="2026-05-02"):
-    return dict(coverage_start=start, coverage_end=end, source_ref="verified-settlement-export", entries=entries)
+def _source(*entries, start="2026-03-01", end="2026-05-02", source_ref="verified-settlement-export"):
+    return dict(
+        coverage_start=start,
+        coverage_end=end,
+        source_ref=source_ref,
+        entries=entries,
+        # Test fixture stands in for control values supplied by the independent export.
+        control_entry_count=len(entries),
+        control_total_rub=sum((Decimal(str(entry["amount_rub"])) for entry in entries), Decimal("0.00")),
+    )
 
 
 class CalendarCashStatementTests(unittest.TestCase):
@@ -25,8 +33,8 @@ class CalendarCashStatementTests(unittest.TestCase):
                 dict(event_id="kie:settlement:1", amount_rub="20", posted_at="2026-04-01T22:00:00+05:00",
                      incurred_at="2026-03-31"),
             ),
-            "operating_expenses": _source(),
-            "taxes": _source(),
+            "operating_expenses": _source(source_ref="operating-export"),
+            "taxes": _source(source_ref="tax-export"),
         }
         march = calendar_cash_statement(start="2026-03-01", end="2026-04-01", sources=sources)
         self.assertEqual(march["receipts"], Decimal("100.00"))
@@ -45,19 +53,21 @@ class CalendarCashStatementTests(unittest.TestCase):
     def test_partial_or_missing_coverage_cannot_be_used_as_zero(self):
         result = calendar_cash_statement(start="2026-04-01", end="2026-05-01", sources={
             "receipts": _source(),
-            "cash_refunds": _source(end="2026-04-30"),
+            "cash_refunds": _source(end="2026-04-30", source_ref="refund-export"),
         })
         self.assertEqual(result["receipts"], Decimal("0.00"))
         self.assertIsNone(result["cash_refunds"])
         self.assertIsNone(result["payment_fees"])
         self.assertFalse(result["coverage"]["cash_refunds"]["complete"])
+        self.assertTrue(result["coverage"]["receipts"]["controls_verified"])
         self.assertIsNone(result["cash_surplus_after_tax"])
 
     def test_duplicate_settlement_event_across_categories_is_rejected(self):
         entry = dict(event_id="bank:settlement:1", amount_rub="7", posted_date_msk="2026-04-05")
         with self.assertRaisesRegex(ValueError, "Duplicate settlement event"):
             calendar_cash_statement(start="2026-04-01", end="2026-05-01", sources={
-                "operating_expenses": _source(entry), "taxes": _source(entry),
+                "operating_expenses": _source(entry),
+                "taxes": _source(entry, source_ref="tax-export"),
             })
 
     def test_naive_dates_and_rows_outside_export_coverage_are_rejected(self):
@@ -71,3 +81,33 @@ class CalendarCashStatementTests(unittest.TestCase):
             calendar_cash_statement(start="2026-04-01", end="2026-05-01", sources={
                 "operating_expenses": _source(outside, start="2026-04-01", end="2026-05-01"),
             })
+
+    def test_missing_independent_control_manifest_is_rejected(self):
+        source = _source(dict(event_id="bank:1", amount_rub="7", posted_date_msk="2026-04-05"))
+        source.pop("control_entry_count")
+        with self.assertRaisesRegex(ValueError, "control_entry_count"):
+            calendar_cash_statement(start="2026-04-01", end="2026-05-01", sources={"receipts": source})
+
+    def test_row_count_mismatch_blocks_category_total(self):
+        source = _source(dict(event_id="bank:1", amount_rub="7", posted_date_msk="2026-04-05"))
+        source["control_entry_count"] = 2
+        with self.assertRaisesRegex(ValueError, "independent source control"):
+            calendar_cash_statement(start="2026-04-01", end="2026-05-01", sources={"receipts": source})
+
+    def test_control_total_mismatch_blocks_category_total(self):
+        source = _source(dict(event_id="bank:1", amount_rub="7", posted_date_msk="2026-04-05"))
+        source["control_total_rub"] = "8"
+        with self.assertRaisesRegex(ValueError, "independent source control"):
+            calendar_cash_statement(start="2026-04-01", end="2026-05-01", sources={"receipts": source})
+
+    def test_boolean_and_fractional_control_counts_are_rejected(self):
+        source = _source()
+        for value in (True, 1.5, "0"):
+            with self.subTest(value=value):
+                bad = dict(source, control_entry_count=value)
+                with self.assertRaisesRegex(ValueError, "integer control_entry_count"):
+                    calendar_cash_statement(start="2026-04-01", end="2026-05-01", sources={"receipts": bad})
+
+
+if __name__ == "__main__":
+    unittest.main()
