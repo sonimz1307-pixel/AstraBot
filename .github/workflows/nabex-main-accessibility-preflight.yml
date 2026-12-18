@@ -23,6 +23,10 @@ on:
       - 'web_workspace_frontend/nabex-language.css'
       - 'tests/test_nabex_language_switch_main.mjs'
       - 'tests/test_seedance25_preview.mjs'
+      - 'tests/test_workspace_history_compatibility.py'
+      - 'tests/test_history_compact_compatibility.mjs'
+      - 'tests/test_history_thumbnail_performance.mjs'
+      - 'tests/test_mobile_studio_switch_perf.mjs'
       - 'app/routers/web_workspace_api.py'
       - 'seedance_25_kie.py'
       - 'tests/test_seedance25_prompt_validation.py'
@@ -46,6 +50,10 @@ on:
       - 'web_workspace_frontend/nabex-language.css'
       - 'tests/test_nabex_language_switch_main.mjs'
       - 'tests/test_seedance25_preview.mjs'
+      - 'tests/test_workspace_history_compatibility.py'
+      - 'tests/test_history_compact_compatibility.mjs'
+      - 'tests/test_history_thumbnail_performance.mjs'
+      - 'tests/test_mobile_studio_switch_perf.mjs'
       - 'app/routers/web_workspace_api.py'
       - 'seedance_25_kie.py'
       - 'tests/test_seedance25_prompt_validation.py'
@@ -79,6 +87,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_seedance25_prompt_validation.py' -v
       - name: Run Workspace and Telegram model parity contract
         run: python -m unittest discover -s tests -p 'test_model_surface_parity.py' -v
+      - name: Verify offline history list and detail compatibility
+        run: python -m unittest discover -s tests -p 'test_workspace_history_compatibility.py' -v
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -123,3 +133,9 @@ jobs:
         run: node tests/test_workspace_switching_memory.mjs
       - name: Run main versus candidate startup comparison
         run: node tests/test_workspace_startup_comparison.mjs
+      - name: Verify compact history and thumbnail behavior
+        run: |
+          node tests/test_history_compact_compatibility.mjs
+          node tests/test_history_thumbnail_performance.mjs
+      - name: Record 320px and 390px mobile studio switching diagnostics
+        run: node tests/test_mobile_studio_switch_perf.mjs

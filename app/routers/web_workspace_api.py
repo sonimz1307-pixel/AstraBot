@@ -1861,11 +1861,19 @@ def _build_workspace_video_access_urls(*, storage_path: Optional[str], fallback_
     }
 
 
-def _serialize_workspace_generation(row: Dict[str, Any], *, signed_expires_in: int = 3600) -> Dict[str, Any]:
-    access = _build_workspace_video_access_urls(
-        storage_path=row.get("storage_path"),
-        fallback_url=row.get("provider_video_url"),
-        expires_in=signed_expires_in,
+def _serialize_workspace_generation(
+    row: Dict[str, Any], *, signed_expires_in: int = 3600, include_access_urls: bool = True
+) -> Dict[str, Any]:
+    # History list cards only show text/status. Resolve signed media URLs lazily
+    # when the user opens a single item, not once for every row in the page.
+    access = (
+        _build_workspace_video_access_urls(
+            storage_path=row.get("storage_path"),
+            fallback_url=row.get("provider_video_url"),
+            expires_in=signed_expires_in,
+        )
+        if include_access_urls
+        else {"video_url": None, "download_url": None, "signed_url": None}
     )
     payload = {
         "id": row.get("id"),
@@ -4310,6 +4318,35 @@ def _workspace_midjourney_action_reason(action_type: str) -> str:
 
 
 
+def _serialize_workspace_image_history_card(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Return only fields required to render an image-history card.
+
+    The detail endpoint remains the source of full generation settings and
+    metadata when a user opens a history item.
+    """
+    payload = _serialize_workspace_image_generation(row)
+    card_fields = (
+        "id",
+        "provider",
+        "model",
+        "prompt",
+        "status",
+        "preset_slug",
+        "image_url",
+        "download_url",
+        "after_image_url",
+        "thumbnail_url",
+        "before_image_url",
+        "source_image_url",
+        "compare_mode",
+        "error_message",
+        "updated_at",
+        "created_at",
+        "completed_at",
+    )
+    return {key: payload.get(key) for key in card_fields if key in payload}
+
+
 def _serialize_workspace_image_generation(row: Dict[str, Any]) -> Dict[str, Any]:
     image_urls = _workspace_json_field(row.get("image_urls_json"), [])
     if not image_urls:
@@ -4394,6 +4431,27 @@ def _workspace_voice_output_path(user_id: int, ext: str) -> str:
     dt = datetime.now(timezone.utc)
     safe_ext = (ext or "mp3").strip().lower() or "mp3"
     return f"workspace_voice/{int(user_id)}/{dt:%Y/%m/%d}/{uuid4().hex}.{safe_ext}"
+
+
+def _serialize_workspace_voice_history_card(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Return only fields required by voice history cards and startup restore."""
+    payload = _serialize_workspace_voice_generation(row)
+    card_fields = (
+        "id",
+        "provider",
+        "model",
+        "voice_id",
+        "voice_name",
+        "text",
+        "status",
+        "output_format",
+        "audio_url",
+        "download_url",
+        "error_message",
+        "created_at",
+        "completed_at",
+    )
+    return {key: payload.get(key) for key in card_fields if key in payload}
 
 
 def _serialize_workspace_voice_generation(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -5860,6 +5918,7 @@ async def workspace_history(
     limit: int = 20,
     offset: int = 0,
     user: Dict[str, Any] = Depends(get_current_workspace_user),
+    compact: bool = False,
 ) -> Dict[str, Any]:
     uid = int(user["telegram_user_id"])
     safe_limit = max(1, min(int(limit or 20), 100))
@@ -5873,7 +5932,7 @@ async def workspace_history(
         combined = await asyncio.to_thread(kling4_service.workspace_history_page, uid, safe_limit, safe_offset)
         if combined is not None:
             items = [kling4_service.workspace_history_item(row) if row.get("_kling4")
-                     else _serialize_workspace_generation(row) for row in combined]
+                     else _serialize_workspace_generation(row, include_access_urls=not compact) for row in combined]
             return {"ok": True, "items": items, "limit": safe_limit, "offset": safe_offset, "count": len(items)}
         resp = (
             supabase.table(_WORKSPACE_VIDEO_GENERATIONS_TABLE)
@@ -5887,7 +5946,7 @@ async def workspace_history(
             .execute()
         )
         rows = getattr(resp, "data", None) or []
-        items = [_serialize_workspace_generation(row) for row in rows if isinstance(row, dict)]
+        items = [_serialize_workspace_generation(row, include_access_urls=not compact) for row in rows if isinstance(row, dict)]
         return {
             "ok": True,
             "items": items,
@@ -9246,6 +9305,7 @@ async def workspace_tts_history(
     limit: int = 20,
     offset: int = 0,
     user: Dict[str, Any] = Depends(get_current_workspace_user),
+    compact: bool = False,
 ) -> Dict[str, Any]:
     uid = int(user["telegram_user_id"])
     safe_limit = max(1, min(int(limit or 20), 100))
@@ -9265,7 +9325,8 @@ async def workspace_tts_history(
             .execute()
         )
         rows = getattr(resp, "data", None) or []
-        items = [_serialize_workspace_voice_generation(row) for row in rows if isinstance(row, dict)]
+        serializer = _serialize_workspace_voice_history_card if compact else _serialize_workspace_voice_generation
+        items = [serializer(row) for row in rows if isinstance(row, dict)]
         return {
             "ok": True,
             "items": items,
@@ -9365,6 +9426,7 @@ async def workspace_image_history(
     limit: int = 20,
     offset: int = 0,
     user: Dict[str, Any] = Depends(get_current_workspace_user),
+    compact: bool = False,
 ) -> Dict[str, Any]:
     uid = int(user["telegram_user_id"])
     safe_limit = max(1, min(int(limit or 20), 100))
@@ -9384,7 +9446,8 @@ async def workspace_image_history(
             .execute()
         )
         rows = getattr(resp, "data", None) or []
-        items = [_serialize_workspace_image_generation(row) for row in rows if isinstance(row, dict)]
+        serializer = _serialize_workspace_image_history_card if compact else _serialize_workspace_image_generation
+        items = [serializer(row) for row in rows if isinstance(row, dict)]
         return {
             "ok": True,
             "items": items,
