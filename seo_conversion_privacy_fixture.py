@@ -74,7 +74,7 @@ class SyntheticReleaseLedger:
     deployment needs an atomic durable ledger and a reviewed privacy policy.
     """
     def __init__(self):
-        self._released = set()
+        self._released = {}
 
     def authorize(self, release_id, contributor_ids):
         if not isinstance(release_id, str) or not release_id.startswith("fixture-"):
