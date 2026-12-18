@@ -9326,6 +9326,8 @@ async function loadVoices() {
 async function loadVoiceHistory(options = {}) {
   const { silent = false, keepSelection = true, selectId = '' } = options;
   if (!requireAuth()) return;
+  // Avoid duplicate concurrent history reads when the studio is opened repeatedly.
+  if (state.voiceHistory.loading && !selectId) return state.voiceHistory.items || [];
   state.voiceHistory.loading = true;
   state.voiceHistory.lastError = '';
   if (!silent) render();
@@ -9603,6 +9605,8 @@ async function loadVideoHistory(options = {}) {
     return [];
   }
 
+  // Avoid duplicate concurrent history reads when the video library is opened repeatedly.
+  if (state.history.loading && !selectId) return state.history.items || [];
   state.history.loading = true;
   state.history.lastError = '';
   if (!silent) render();
@@ -9654,6 +9658,8 @@ async function loadImageHistory(options = {}) {
     return [];
   }
 
+  // Avoid duplicate concurrent history reads when the image library is opened repeatedly.
+  if (state.imageHistory.loading && !selectId) return state.imageHistory.items || [];
   state.imageHistory.loading = true;
   state.imageHistory.lastError = '';
   if (!silent) render();
@@ -10720,6 +10726,8 @@ async function loadMusicHistory(options = {}) {
     return [];
   }
 
+  // Avoid duplicate concurrent history reads when the music library is opened repeatedly.
+  if (state.musicHistory.loading && !selectId) return state.musicHistory.items || [];
   state.musicHistory.loading = true;
   state.musicHistory.lastError = '';
   if (!silent) render();
