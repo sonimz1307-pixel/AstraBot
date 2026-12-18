@@ -2,7 +2,6 @@
 
 import argparse
 import csv
-from decimal import Decimal, InvalidOperation
 import json
 from pathlib import Path
 
@@ -88,16 +87,6 @@ def _load_yookassa_sources(manifest_path):
         category: dict(**coverage[category], entries=rows)
         for category, rows in entries.items()
     }
-
-
-def _manifest_money(value):
-    try:
-        amount = Decimal(str(value))
-    except (InvalidOperation, ValueError, TypeError):
-        raise ValueError("Settlement manifest amount must be a finite nonnegative RUB value") from None
-    if not amount.is_finite() or amount < 0:
-        raise ValueError("Settlement manifest amount must be a finite nonnegative RUB value")
-    return amount
 
 
 def _read_allocations(path):
