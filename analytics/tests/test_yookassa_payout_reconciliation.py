@@ -14,6 +14,15 @@ payment-b;50.00;RUB;49.50;31.03.2026 22:05:00
 Сумма принятых платежей за вычетом комиссии и НДС: 147.00 RUB
 Число платежей: 2
 """
+def _cash_source(entries):
+    rows = list(entries)
+    return dict(
+        source_ref="verified-test-coverage", coverage_start="2026-03-01", coverage_end="2026-05-01",
+        entries=rows, control_entry_count=len(rows),
+        control_total_rub=sum((row["amount_rub"] for row in rows), Decimal("0.00")),
+    )
+
+
 _REFUND = """РЕЕСТР ВОЗВРАТОВ ПО ДОГОВОРУ ТЕСТ.2 (123456)
 Дата возвратов: 2026-03-31
 Идентификатор возврата;Идентификатор платежа;Сумма возврата;Валюта возврата;Время возврата
@@ -41,9 +50,7 @@ class YooKassaPayoutReconciliationTests(unittest.TestCase):
         entries = [entry for group in grouped.values() for entry in group]
         self.assertEqual({entry["posted_date_msk"] for entry in entries}, {"2026-04-01"})
         self.assertEqual({entry["bank_entry_id"] for entry in entries}, {"bank:entry:1"})
-        sources = {category: dict(source_ref="verified-test-coverage", coverage_start="2026-03-01",
-                                  coverage_end="2026-05-01", entries=entries)
-                   for category, entries in grouped.items()}
+        sources = {category: _cash_source(entries) for category, entries in grouped.items()}
         march = calendar_cash_statement(start="2026-03-01", end="2026-04-01", sources=sources)
         april = calendar_cash_statement(start="2026-04-01", end="2026-05-01", sources=sources)
         self.assertEqual(march["receipts"], Decimal("0.00"))
