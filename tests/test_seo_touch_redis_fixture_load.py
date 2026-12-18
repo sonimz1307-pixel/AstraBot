@@ -64,7 +64,9 @@ class LoadTests(unittest.IsolatedAsyncioTestCase):
         keys = [k async for k in self.redis.scan_iter(match=self.store.prefix + "*")]
         self.assertEqual(len(keys), 1000)
         after = (await self.redis.info("memory"))["used_memory"]
-        memory = sum(await asyncio.gather(*(self.redis.memory_usage(k) for k in keys)))
+        memory = 0
+        for start in range(0, len(keys), 32):
+            memory += sum(await asyncio.gather(*(self.redis.memory_usage(k) for k in keys[start:start+32])))
         limit = (await self.redis.info("memory"))["maxmemory"]
         self.assertEqual(limit, 16*1024*1024)
         self.assertLess(after, limit)
