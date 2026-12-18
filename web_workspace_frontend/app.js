@@ -3539,6 +3539,17 @@ function historyStatusTone(status) {
   return 'muted';
 }
 
+function releaseVideoProbe(video) {
+  if (!video) return;
+  video.onloadedmetadata = null;
+  video.onerror = null;
+  try { video.pause(); } catch (_e) {}
+  try {
+    video.removeAttribute('src');
+    video.load();
+  } catch (_e) {}
+}
+
 async function probeMotionDuration(fileObj) {
   if (!fileObj?.url) {
     state.video.motionDurationSec = null;
@@ -3548,18 +3559,20 @@ async function probeMotionDuration(fileObj) {
   }
   const video = document.createElement('video');
   video.preload = 'metadata';
-  video.src = fileObj.url;
   video.onloadedmetadata = () => {
     const duration = Number(video.duration || 0);
+    releaseVideoProbe(video);
     state.video.motionDurationSec = Number.isFinite(duration) && duration > 0 ? Math.ceil(duration) : null;
     saveState();
     render();
   };
   video.onerror = () => {
+    releaseVideoProbe(video);
     state.video.motionDurationSec = null;
     saveState();
     render();
   };
+  video.src = fileObj.url;
 }
 
 
@@ -3572,18 +3585,20 @@ async function probeSourceVideoDuration(fileObj) {
   }
   const video = document.createElement('video');
   video.preload = 'metadata';
-  video.src = fileObj.url;
   video.onloadedmetadata = () => {
     const duration = Number(video.duration || 0);
+    releaseVideoProbe(video);
     state.video.sourceVideoDurationSec = normalizeSwitchxSourceDurationSec(duration);
     saveState();
     render();
   };
   video.onerror = () => {
+    releaseVideoProbe(video);
     state.video.sourceVideoDurationSec = null;
     saveState();
     render();
   };
+  video.src = fileObj.url;
 }
 
 
@@ -3752,6 +3767,11 @@ function extractFirstFrameFromVideo(url) {
       video.onloadeddata = null;
       video.onseeked = null;
       video.onerror = null;
+      try { video.pause(); } catch (_e) {}
+      try {
+        video.removeAttribute('src');
+        video.load();
+      } catch (_e) {}
     };
     const fail = (error) => {
       if (finished) return;
