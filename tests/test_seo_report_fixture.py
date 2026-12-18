@@ -25,7 +25,7 @@ def sample():
 
 
 class ReportTests(unittest.IsolatedAsyncioTestCase):
-    async def request(self, *, auth=None, loader=None, token=None, suffix="", method="GET"):
+    async def request(self, *, auth=None, loader=None, token=None, suffix="", method="GET", path="/fixture/seo-conversion"):
         if loader is None:
             async def loader():
                 return sample()
@@ -33,7 +33,7 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
         headers = {} if token is None else {"X-Fixture-Auth": token}
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                      base_url="http://fixture.invalid") as client:
-            response = await client.request(method, "/fixture/seo-conversion"+suffix, headers=headers)
+            response = await client.request(method, path+suffix, headers=headers)
         self.assertIn("no-store", response.headers["cache-control"])
         self.assertEqual(response.headers["x-content-type-options"], "nosniff")
         return response
@@ -131,3 +131,56 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
             d["mode"] = "live"
             return d
         self.assertEqual((await self.authorized(loader=loader)).status_code, 503)
+
+
+    async def test_dashboard_denies_access_before_loading(self):
+        calls = []
+        async def loader():
+            calls.append(1)
+            return sample()
+        r = await self.request(path="/fixture/seo-dashboard", loader=loader)
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(calls, [])
+        self.assertNotIn("Подтверждённые поступления", r.text)
+
+    async def test_dashboard_renders_only_synthetic_aggregates(self):
+        r = await self.authorized(path="/fixture/seo-dashboard")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("text/html", r.headers["content-type"])
+        self.assertIn("Только искусственные данные", r.text)
+        self.assertIn("70,00 ₽", r.text)
+        self.assertIn("Чистая прибыль", r.text)
+        self.assertIn("Нет данных", r.text)
+        self.assertIn("AI-видео", r.text)
+        self.assertNotIn("fixture-person", r.text)
+        self.assertNotIn("fixture-order", r.text)
+        self.assertNotIn("<script", r.text)
+        self.assertIn("default-src 'none'", r.headers["content-security-policy"])
+
+    async def test_dashboard_missing_sources_not_zero(self):
+        async def loader():
+            d = sample()
+            d["refunds_included"] = False
+            d["expenses_included"] = False
+            return d
+        r = await self.authorized(path="/fixture/seo-dashboard", loader=loader)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("Нет данных", r.text)
+        self.assertNotIn("70,00 ₽", r.text)
+
+    async def test_dashboard_rejects_bad_totals_and_filters(self):
+        async def loader():
+            d = sample()
+            d["totals"]["buyers"] += 1
+            return d
+        r = await self.authorized(path="/fixture/seo-dashboard", loader=loader)
+        self.assertEqual(r.status_code, 503)
+        self.assertEqual((await self.authorized(path="/fixture/seo-dashboard", suffix="?source=video")).status_code, 400)
+        self.assertEqual((await self.authorized(path="/fixture/seo-dashboard", method="POST")).status_code, 405)
+
+    async def test_dashboard_money_keeps_exact_kopecks(self):
+        from seo_conversion_dashboard_fixture import money, rate
+        self.assertEqual(money(123456789), "1 234 567,89 ₽")
+        self.assertEqual(money(-1), "−0,01 ₽")
+        self.assertEqual(money(None), "Нет данных")
+        self.assertEqual(rate({"observed_users": 0, "buyers": 0}), "—")
