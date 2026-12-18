@@ -59,4 +59,8 @@ def project_private_fixture(raw, support):
             "observed_from": report["observed_from"], "as_of": report["as_of"],
             "sources": rows, "minimum_contributors": K,
             "cross_source_totals_released": False, "coverage_verified": False,
-            "profit_available": False}
+            "profit_available": False,
+            "dominance_checked": False,
+            "repeated_release_checked": False,
+            "live_release_allowed": False,
+            "release_scope": "single_fixed_synthetic_snapshot"}
