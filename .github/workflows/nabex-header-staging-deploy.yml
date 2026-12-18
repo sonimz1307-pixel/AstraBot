@@ -1,6 +1,9 @@
 name: NABEX header staging deploy (manual only)
 
 on:
+  pull_request:
+    paths:
+      - .github/workflows/nabex-header-staging-deploy.yml
   workflow_dispatch:
     inputs:
       confirm_staging:
@@ -12,12 +15,65 @@ permissions:
   contents: read
 
 concurrency:
-  group: nabex-timeweb-header-staging
+  group: nabex-timeweb-header-staging-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
+  preflight:
+    if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && inputs.confirm_staging == 'DEPLOY-STAGING')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the event commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate the header-only payload
+        run: |
+          set -euo pipefail
+          cd web_workspace_frontend
+          test -s index.html
+          test -s premium-header.css
+          test -s premium-theme.css
+          test -s premium-header.js
+          grep -Fq 'premium-theme.css?v=1' index.html
+          grep -Fq 'premium-header.css?v=1' index.html
+          grep -Fq 'premium-header.js?v=1' index.html
+          grep -Fq 'data-header-action="toggle-theme"' index.html
+          grep -Fq 'data-header-action="set-language"' index.html
+          echo "Candidate premium header bundle is present."
+          echo "The tested premium-header.js will be deployed to staging together with the matching HTML and CSS."
+
+      - name: Run desktop, mobile, language and theme browser checks
+        run: |
+          set -euo pipefail
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+          mkdir -p test-results
+          python -m http.server 4173 --directory web_workspace_frontend > /tmp/nabex-preview.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:4173/ > /dev/null
+          node tests/test_nabex_language_switch_main.mjs
+          node tests/test_nabex_language_lazy_ru.mjs
+          node tests/test_premium_header_current_main.mjs
+
+      - name: Preserve browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nabex-header-staging-preflight
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
   deploy-staging:
-    if: github.ref == 'refs/heads/main'
+    needs: preflight
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
@@ -37,49 +93,8 @@ jobs:
       - name: Check out the approved main branch
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
-
-      - name: Validate the header-only payload
-        run: |
-          set -euo pipefail
-          cd web_workspace_frontend
-          test -s index.html
-          test -s premium-header.css
-          test -s premium-theme.css
-          test -s premium-header.js
-          grep -Fq 'premium-theme.css?v=1' index.html
-          grep -Fq 'premium-header.css?v=1' index.html
-          grep -Fq 'premium-header.js?v=1' index.html
-          grep -Fq 'data-header-action="toggle-theme"' index.html
-          grep -Fq 'data-header-action="set-language"' index.html
-          echo "Approved main-branch premium header bundle is present."
-          echo "The tested premium-header.js will be deployed to staging together with the matching HTML and CSS."
-
-      - name: Run desktop, mobile, language and global-theme browser checks
-        run: |
-          set -euo pipefail
-          npm install --no-save playwright
-          npx playwright install --with-deps chromium
-          mkdir -p test-results
-          python -m http.server 4173 --directory web_workspace_frontend > /tmp/nabex-preview.log 2>&1 &
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then break; fi
-            sleep 1
-          done
-          curl --fail --silent http://127.0.0.1:4173/ > /dev/null
-          node tests/test_nabex_global_theme.mjs
-          node tests/test_theme_switching.mjs
-          node tests/test_premium_header_current_main.mjs
-
-      - name: Preserve browser screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: nabex-header-staging-preflight
-          path: test-results/
-          if-no-files-found: ignore
-          retention-days: 7
 
       - name: Configure strict SSH access
         env:
@@ -132,8 +147,10 @@ jobs:
           [ "$(realpath -e "$STAGING_DIR")" = "$STAGING_DIR" ]
           [ -w "$STAGING_DIR" ]
           [ "$(stat -c '%U' "$STAGING_DIR")" = "nabex-frontend" ]
-          for file in index.html premium-header.css premium-theme.css premium-header.js; do
-            [ -s "$STAGING_DIR/$file" ]
+          for file in premium-header.css premium-theme.css premium-header.js index.html; do
+            [ ! -L "$STAGING_DIR/$file" ]
+            if [ "$file" = premium-header.js ] && [ ! -e "$STAGING_DIR/$file" ]; then continue; fi
+            [ -f "$STAGING_DIR/$file" ] && [ -s "$STAGING_DIR/$file" ] || exit 1
           done
           echo "Remote boundary verified: restricted user, staging directory and existing rollback files only."
           REMOTE
@@ -181,13 +198,13 @@ jobs:
         run: |
           set -euo pipefail
           target="$TIMEWEB_STAGING_USER@$TIMEWEB_STAGING_HOST"
-          expected_header_js_sha="$(sha256sum web_workspace_frontend/premium-header.js | awk '{print $1}')"
+          expected="$(cd web_workspace_frontend && sha256sum premium-header.css premium-theme.css premium-header.js index.html | sha256sum | cut -d' ' -f1)"
           ssh -i "$HOME/.ssh/id_ed25519" \
             -o IdentitiesOnly=yes \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            "$target" "GITHUB_RUN_ID='$GITHUB_RUN_ID' EXPECTED_HEADER_JS_SHA='$expected_header_js_sha' sh -s" <<'REMOTE'
+            "$target" "GITHUB_RUN_ID='$GITHUB_RUN_ID' EXPECTED='$expected' sh -s" <<'REMOTE'
           set -eu
           STAGING_DIR=/srv/nabex-frontend-manager/staging
           BACKUP_DIR="$STAGING_DIR/.backups"
@@ -195,38 +212,51 @@ jobs:
           [ "$(id -un)" = "nabex-frontend" ]
           [ -d "$STAGING_DIR" ] && [ ! -L "$STAGING_DIR" ]
           [ -w "$STAGING_DIR" ]
-          for file in index.html premium-header.css premium-theme.css premium-header.js; do
-            [ -s "$STAGING_DIR/$file" ]
+          for file in premium-header.css premium-theme.css premium-header.js index.html; do
+            [ ! -L "$STAGING_DIR/$file" ]
+            if [ "$file" = premium-header.js ] && [ ! -e "$STAGING_DIR/$file" ]; then continue; fi
+            [ -f "$STAGING_DIR/$file" ] && [ -s "$STAGING_DIR/$file" ] || exit 1
           done
-          for file in index.html premium-header.css premium-theme.css premium-header.js; do
+          for file in premium-header.css premium-theme.css premium-header.js index.html; do
             [ -s "$STAGING_DIR/.$file.$RUN_ID.tmp" ]
           done
 
+          [ ! -L "$BACKUP_DIR" ]
           mkdir -p "$BACKUP_DIR"
           chmod 700 "$BACKUP_DIR"
           BACKUP_FILE="$BACKUP_DIR/nabex-header-$RUN_ID-$(date -u +%Y%m%dT%H%M%SZ).tar.gz"
-          tar -czf "$BACKUP_FILE" -C "$STAGING_DIR" index.html premium-header.css premium-theme.css premium-header.js
+          set -- premium-header.css premium-theme.css index.html
+          had_js=0
+          if [ -f "$STAGING_DIR/premium-header.js" ]; then
+            set -- "$@" premium-header.js
+            had_js=1
+          fi
+          tar -czf "$BACKUP_FILE" -C "$STAGING_DIR" "$@"
           chmod 600 "$BACKUP_FILE"
 
           committed=0
           restore_on_error() {
             if [ "$committed" -ne 1 ]; then
+              if [ "$had_js" = 0 ]; then rm -f "$STAGING_DIR/premium-header.js"; fi
               tar -xzf "$BACKUP_FILE" -C "$STAGING_DIR"
             fi
           }
-          trap restore_on_error EXIT HUP INT TERM
+          trap restore_on_error EXIT
+          trap 'exit 1' HUP INT TERM
 
-          for file in index.html premium-header.css premium-theme.css premium-header.js; do
-            chmod 600 "$STAGING_DIR/.$file.$RUN_ID.tmp"
+          for file in premium-header.css premium-theme.css premium-header.js index.html; do
+            mode_from="$STAGING_DIR/$file"
+            if [ ! -f "$mode_from" ]; then mode_from="$STAGING_DIR/premium-header.css"; fi
+            chmod --reference="$mode_from" "$STAGING_DIR/.$file.$RUN_ID.tmp"
             mv -f "$STAGING_DIR/.$file.$RUN_ID.tmp" "$STAGING_DIR/$file"
           done
 
           [ -s "$STAGING_DIR/index.html" ]
           [ -s "$STAGING_DIR/premium-header.css" ]
           [ -s "$STAGING_DIR/premium-theme.css" ]
-          actual_header_js_sha="$(sha256sum "$STAGING_DIR/premium-header.js" | awk '{print $1}')"
-          [ "$actual_header_js_sha" = "$EXPECTED_HEADER_JS_SHA" ] || {
-            echo "Staging verification failed: deployed premium-header.js differs from the tested main bundle."
+          actual="$(cd "$STAGING_DIR" && sha256sum premium-header.css premium-theme.css premium-header.js index.html | sha256sum | cut -d' ' -f1)"
+          [ "$actual" = "$EXPECTED" ] || {
+            echo "Staging verification failed: bundle checksum mismatch."
             exit 1
           }
 
