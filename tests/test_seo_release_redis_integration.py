@@ -1,5 +1,7 @@
 """Integration tests against the workflow's disposable loopback Redis 7."""
 import os
+import subprocess
+import time
 import unittest
 
 from seo_conversion_release_redis_fixture import claim_fixture_release
@@ -57,6 +59,27 @@ class RedisReleaseIntegrationTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=8) as pool:
             outcomes = list(pool.map(attempt, range(8)))
         self.assertEqual(sum(outcomes), 1)
+
+    def test_aof_survives_container_restart(self):
+        self.assertTrue(claim_fixture_release(self.client, self.secret,
+                                              "fixture-persist-release", self.group,
+                                              ttl_seconds=3600))
+        keys = list(self.client.scan_iter("nabex:seo:fixture:release:v1:*"))
+        self.assertEqual(len(keys), 5)
+        subprocess.run(["docker", "restart", "seo-fixture-redis"],
+                       check=True, timeout=15, capture_output=True)
+        for _ in range(30):
+            try:
+                self.client.ping()
+                break
+            except Exception:
+                time.sleep(0.25)
+        self.assertTrue(self.client.ping())
+        keys_after = list(self.client.scan_iter("nabex:seo:fixture:release:v1:*"))
+        self.assertEqual(set(keys), set(keys_after))
+        self.assertFalse(claim_fixture_release(self.client, self.secret,
+                                               "fixture-persist-replay", self.group,
+                                               ttl_seconds=3600))
 
 
 if __name__ == "__main__":
