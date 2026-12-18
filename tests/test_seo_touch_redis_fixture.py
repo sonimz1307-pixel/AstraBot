@@ -137,3 +137,57 @@ class RedisFixtureTests(unittest.IsolatedAsyncioTestCase):
         store = FixtureTouchStore(Broken(), secret=self.secret, run_id=self.run_id)
         with self.assertRaises(ConnectionError):
             await store.record("fixture-a", "home", self.at)
+
+
+    async def test_erased_event_cannot_recreate_touch(self):
+        await self.store.record("fixture-a", "video", self.at)
+        await self.store.erase("fixture-a")
+        self.assertEqual(await self.store.record("fixture-a", "video", self.at), "erased_event")
+        self.assertIsNone(await self.store.read("fixture-a"))
+
+    async def test_erase_without_touch_blocks_delayed_event(self):
+        self.assertFalse(await self.store.erase("fixture-a"))
+        self.assertEqual(await self.store.record("fixture-a", "home", self.at), "erased_event")
+        self.assertIsNone(await self.store.read("fixture-a"))
+
+    async def test_erasure_cutoff_has_bounded_non_sliding_expiry(self):
+        await self.store.record("fixture-a", "home", self.at)
+        await self.store.erase("fixture-a")
+        key = self.store._key("fixture-a") + ":erased"
+        cutoff = int(await self.redis.get(key))
+        expiry = await self.redis.pexpiretime(key)
+        self.assertEqual(expiry, (cutoff + MAX_EVENT_AGE + 1) * 1000)
+        self.assertLess(MAX_EVENT_AGE + 1, RETENTION_SECONDS)
+        self.assertFalse(await self.store.erase("fixture-a"))
+        self.assertEqual(await self.redis.pexpiretime(key), expiry)
+        self.assertIsNone(await self.redis.get(self.store._key("fixture-a")))
+
+    async def test_concurrent_replay_and_erasure(self):
+        await self.store.record("fixture-a", "video", self.at)
+        await asyncio.gather(self.store.erase("fixture-a"),
+            *[self.store.record("fixture-a", "video", self.at) for _ in range(32)])
+        self.assertIsNone(await self.store.read("fixture-a"))
+        self.assertEqual(await self.store.record("fixture-a", "home", self.at), "erased_event")
+
+    async def test_new_event_after_cutoff_does_not_restore_old_source(self):
+        await self.store.record("fixture-a", "video", self.at)
+        await self.store.erase("fixture-a")
+        key = self.store._key("fixture-a") + ":erased"
+        cutoff = int(await self.redis.get(key))
+        for _ in range(40):
+            now = int((await self.redis.time())[0])
+            if now > cutoff:
+                break
+            await asyncio.sleep(.05)
+        else:
+            self.fail("Redis clock did not advance")
+        self.assertEqual(await self.store.record("fixture-a", "home", now), "recorded")
+        self.assertEqual(await self.store.record("fixture-a", "video", self.at), "erased_event")
+        self.assertEqual((await self.store.read("fixture-a")).source, "home")
+
+    async def test_corrupt_erasure_state_rejects_replay(self):
+        key = self.store._key("fixture-a") + ":erased"
+        await self.redis.set(key, "corrupt", ex=60)
+        with self.assertRaises(Exception):
+            await self.store.record("fixture-a", "home", self.at)
+        self.assertIsNone(await self.store.read("fixture-a"))
