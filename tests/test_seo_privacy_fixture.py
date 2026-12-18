@@ -1,0 +1,95 @@
+"""Synthetic privacy policy checks: no live data or runtime wiring."""
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from seo_conversion_offline import Visit, Payment, Refund, Expense, calculate
+from seo_conversion_privacy_fixture import project_private_fixture, MONEY_FIELDS
+
+BASE = datetime(2026, 1, 1, tzinfo=timezone.utc)
+AT = BASE + timedelta(days=1)
+
+
+def sample(users=10, buyers=5, refunds=5):
+    visits = [Visit(f"fixture-{i}", "video", AT) for i in range(users)]
+    payments = [Payment("tbank", f"fixture-order-{i}", f"fixture-{i}",
+                        AT, 10000, "applied") for i in range(buyers)]
+    returns = [Refund("tbank", f"fixture-refund-{i}", f"fixture-order-{i}",
+                      AT, 100, "confirmed") for i in range(refunds)]
+    expenses = [
+        Expense("fixture-ledger", f"fixture-gen-{i}", "generation", AT,
+                200, "confirmed", customer=f"fixture-{i}") for i in range(users)
+    ]
+    d = calculate(visits, [], payments, observed_from=BASE,
+                  as_of=BASE+timedelta(days=2), refunds=returns, expenses=expenses)
+    d["identity_mode"] = "explicit_fixture_proof_only"
+    d["touch_snapshot"] = {"coverage_verified": False, "missing_or_expired": 0}
+    return d
+
+
+class PrivacyTests(unittest.TestCase):
+    def row(self, data, evidence):
+        return project_private_fixture(data, {"video": evidence})["sources"]["video"]
+
+    def test_one_buyer_hidden_even_with_ten_visits(self):
+        r = self.row(sample(buyers=1, refunds=1), {"gross_confirmed_kopecks": 1})
+        self.assertEqual(r["observed_users"], 10)
+        self.assertIsNone(r["buyers"])
+        self.assertIsNone(r["gross_confirmed_kopecks"])
+
+    def test_refund_subgroup_independent(self):
+        r = self.row(sample(refunds=1), {"gross_confirmed_kopecks": 5,
+                      "observed_refund_kopecks": 1, "net_after_observed_refunds_kopecks": 5})
+        self.assertEqual(r["gross_confirmed_kopecks"], 50000)
+        self.assertIsNone(r["observed_refund_kopecks"])
+        self.assertIsNone(r["net_after_observed_refunds_kopecks"])
+
+    def test_independently_supported_net(self):
+        r = self.row(sample(), {"gross_confirmed_kopecks": 5,
+                      "observed_refund_kopecks": 5, "net_after_observed_refunds_kopecks": 5})
+        self.assertEqual(r["net_after_observed_refunds_kopecks"], 49500)
+
+    def test_no_total_or_support_metadata(self):
+        r = project_private_fixture(sample(), {"video": {"gross_confirmed_kopecks": 5}})
+        self.assertNotIn("totals", r)
+        self.assertNotIn("support", r)
+        self.assertNotIn("fixture-", repr(r))
+        self.assertFalse(r["cross_source_totals_released"])
+        self.assertFalse(r["profit_available"])
+
+    def test_sparse_cohort_hidden(self):
+        r = self.row(sample(users=4, buyers=4, refunds=4), {})
+        self.assertTrue(all(v is None for v in r.values()))
+
+    def test_complementary_buyer_group_hidden(self):
+        r = self.row(sample(users=6, buyers=5, refunds=0), {})
+        self.assertEqual(r["observed_users"], 6)
+        self.assertIsNone(r["buyers"])
+
+    def test_missing_support_not_zero(self):
+        r = self.row(sample(), {})
+        self.assertTrue(all(r[f] is None for f in MONEY_FIELDS))
+
+    def test_derived_costs_and_contribution_hidden(self):
+        r = self.row(sample(), {"observed_generation_kopecks": 10,
+                    "observed_expenses_kopecks": 10,
+                    "provisional_cash_contribution_kopecks": 10})
+        self.assertEqual(r["observed_generation_kopecks"], 2000)
+        self.assertIsNone(r["observed_expenses_kopecks"])
+        self.assertIsNone(r["provisional_cash_contribution_kopecks"])
+
+    def test_reject_invalid_independent_counts(self):
+        for evidence in ({"gross_confirmed_kopecks": 6}, {"observed_generation_kopecks": 11},
+                         {"observed_refund_kopecks": True}, {"unknown": 5},
+                         {"observed_refund_kopecks": -1}):
+            with self.subTest(evidence=evidence), self.assertRaises(ValueError):
+                self.row(sample(), evidence)
+
+    def test_reject_unknown_source(self):
+        with self.assertRaises(ValueError):
+            project_private_fixture(sample(), {"unknown": {}})
+
+    def test_invalid_report_rejected_before_projection(self):
+        d = sample()
+        d["totals"]["buyers"] += 1
+        with self.assertRaises(ValueError):
+            self.row(d, {})
