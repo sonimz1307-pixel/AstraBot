@@ -4934,6 +4934,12 @@ async function loadMe() {
     state.balanceHistory.loading = false;
     state.balanceHistory.loaded = false;
     state.balanceHistory.lastError = '';
+    state.musicHistory.items = [];
+    state.musicHistory.selectedId = '';
+    state.musicHistory.selectedItem = null;
+    state.musicHistory.loading = false;
+    state.musicHistory.loaded = false;
+    state.musicHistory.lastError = '';
     localStorage.removeItem('astrabot:authToken');
     localStorage.removeItem('astrabot:me');
     saveState();
