@@ -61,7 +61,7 @@ class ModelProfitabilityReaderTests(unittest.TestCase):
             ],
         }
         costs = {
-            "is_reconciled": True, "invoice_verified": True,
+            "is_reconciled": True, "invoice_verified": True, "source_coverage_verified": True,
             "total_rub": Decimal("100"),
             "matched_charge_refs": ["charge-1"],
             "by_model": [{"model": "Seedance", "total_rub": Decimal("100")}],
@@ -103,7 +103,7 @@ class ModelProfitabilityReaderTests(unittest.TestCase):
                     models=[dict(model="Seedance", unattributed_tokens=0, attributed_revenue_rub=Decimal("500"))],
                     charge_times={"current-charge": None}, period_start=start, period_end_exclusive=end,
                     reporting_timezone="Europe/Moscow")
-        summary = dict(is_reconciled=True, invoice_verified=True, total_rub=Decimal("100"),
+        summary = dict(is_reconciled=True, invoice_verified=True, source_coverage_verified=True, total_rub=Decimal("100"),
                        by_model=[dict(model="Seedance", total_rub=Decimal("100"))])
         for extra in ([], ["historical-charge"]):
             with self.subTest(extra=extra), patch(
@@ -151,7 +151,7 @@ class ModelProfitabilityReaderTests(unittest.TestCase):
                      ["charge-1", "charge-1"]):
             with self.subTest(refs=refs):
                 costs = {
-                    "is_reconciled": True, "invoice_verified": True,
+                    "is_reconciled": True, "invoice_verified": True, "source_coverage_verified": True,
                     "total_rub": Decimal("100"), "matched_charge_refs": refs,
                     "by_model": [{"model": "Seedance", "total_rub": Decimal("100")}],
                 }
