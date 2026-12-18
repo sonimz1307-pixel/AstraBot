@@ -197,6 +197,7 @@ const runtime = {
   customSelectObserver: null,
   voiceCatalogPromise: null,
   promptCategoriesPromise: null,
+  balancePromise: null,
   historyLoadedAt: { image: 0, video: 0, music: 0, voice: 0 },
   saveStateTimer: null,
   saveStatePending: false,
