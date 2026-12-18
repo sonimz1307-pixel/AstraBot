@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   deploy-staging:
-    if: github.ref == 'refs/heads/feature/nabex-analytics'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
@@ -37,7 +37,7 @@ jobs:
       - name: Check out the approved feature branch
         uses: actions/checkout@v4
         with:
-          ref: feature/nabex-analytics
+          ref: main
           persist-credentials: false
 
       - name: Validate the header-only payload
@@ -48,13 +48,13 @@ jobs:
           test -s premium-header.css
           test -s premium-theme.css
           test -s premium-header.js
-          grep -Fq 'premium-theme.css?v=21' index.html
-          grep -Fq 'premium-header.css?v=21' index.html
-          grep -Fq 'premium-header.js?v=21' index.html
+          grep -Fq 'premium-theme.css?v=1' index.html
+          grep -Fq 'premium-header.css?v=1' index.html
+          grep -Fq 'premium-header.js?v=1' index.html
           grep -Fq 'data-header-action="toggle-theme"' index.html
           grep -Fq 'data-header-action="set-language"' index.html
-          echo "Approved version-21 preview bundle is present."
-          echo "premium-header.js will be verified against staging and will not be overwritten."
+          echo "Approved main-branch premium header bundle is present."
+          echo "The tested premium-header.js will be deployed to staging together with the matching HTML and CSS."
 
       - name: Run desktop, mobile, language and global-theme browser checks
         run: |
@@ -70,6 +70,7 @@ jobs:
           curl --fail --silent http://127.0.0.1:4173/ > /dev/null
           node tests/test_nabex_global_theme.mjs
           node tests/test_theme_switching.mjs
+          node tests/test_premium_header_current_main.mjs
 
       - name: Preserve browser screenshots
         if: always()
@@ -131,36 +132,13 @@ jobs:
           [ "$(realpath -e "$STAGING_DIR")" = "$STAGING_DIR" ]
           [ -w "$STAGING_DIR" ]
           [ "$(stat -c '%U' "$STAGING_DIR")" = "nabex-frontend" ]
-          [ -s "$STAGING_DIR/premium-header.js" ]
-          echo "Remote boundary verified: restricted user and staging directory only."
+          for file in index.html premium-header.css premium-theme.css premium-header.js; do
+            [ -s "$STAGING_DIR/$file" ]
+          done
+          echo "Remote boundary verified: restricted user, staging directory and existing rollback files only."
           REMOTE
 
-      - name: Verify the tested header JavaScript matches staging
-        env:
-          TIMEWEB_STAGING_HOST: ${{ secrets.TIMEWEB_STAGING_HOST }}
-          TIMEWEB_STAGING_USER: ${{ secrets.TIMEWEB_STAGING_USER }}
-        run: |
-          set -euo pipefail
-          expected_sha="$(sha256sum web_workspace_frontend/premium-header.js | awk '{print $1}')"
-          target="$TIMEWEB_STAGING_USER@$TIMEWEB_STAGING_HOST"
-          ssh -i "$HOME/.ssh/id_ed25519" \
-            -o IdentitiesOnly=yes \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            "$target" "EXPECTED_HEADER_JS_SHA='$expected_sha' sh -s" <<'REMOTE'
-          set -eu
-          STAGING_DIR=/srv/nabex-frontend-manager/staging
-          [ -s "$STAGING_DIR/premium-header.js" ]
-          actual_sha="$(sha256sum "$STAGING_DIR/premium-header.js" | awk '{print $1}')"
-          [ "$actual_sha" = "$EXPECTED_HEADER_JS_SHA" ] || {
-            echo "Refusing deployment: staged premium-header.js does not match the tested approved bundle."
-            exit 1
-          }
-          echo "The existing staging premium-header.js exactly matches the tested bundle and will be preserved."
-          REMOTE
-
-      - name: Upload the three approved header files to staging temp names
+      - name: Upload the four approved header files to staging temp names
         env:
           TIMEWEB_STAGING_HOST: ${{ secrets.TIMEWEB_STAGING_HOST }}
           TIMEWEB_STAGING_USER: ${{ secrets.TIMEWEB_STAGING_USER }}
@@ -188,6 +166,13 @@ jobs:
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             web_workspace_frontend/premium-theme.css \
             "$target:/srv/nabex-frontend-manager/staging/.premium-theme.css.$GITHUB_RUN_ID.tmp"
+          scp -i "$HOME/.ssh/id_ed25519" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            web_workspace_frontend/premium-header.js \
+            "$target:/srv/nabex-frontend-manager/staging/.premium-header.js.$GITHUB_RUN_ID.tmp"
 
       - name: Back up and atomically replace staging files
         env:
@@ -212,7 +197,7 @@ jobs:
           for file in index.html premium-header.css premium-theme.css premium-header.js; do
             [ -s "$STAGING_DIR/$file" ]
           done
-          for file in index.html premium-header.css premium-theme.css; do
+          for file in index.html premium-header.css premium-theme.css premium-header.js; do
             [ -s "$STAGING_DIR/.$file.$RUN_ID.tmp" ]
           done
 
@@ -222,7 +207,6 @@ jobs:
           tar -czf "$BACKUP_FILE" -C "$STAGING_DIR" index.html premium-header.css premium-theme.css premium-header.js
           chmod 600 "$BACKUP_FILE"
 
-          HEADER_JS_BEFORE="$(sha256sum "$STAGING_DIR/premium-header.js" | cut -d ' ' -f 1)"
           committed=0
           restore_on_error() {
             if [ "$committed" -ne 1 ]; then
@@ -231,7 +215,7 @@ jobs:
           }
           trap restore_on_error EXIT HUP INT TERM
 
-          for file in index.html premium-header.css premium-theme.css; do
+          for file in index.html premium-header.css premium-theme.css premium-header.js; do
             chmod 600 "$STAGING_DIR/.$file.$RUN_ID.tmp"
             mv -f "$STAGING_DIR/.$file.$RUN_ID.tmp" "$STAGING_DIR/$file"
           done
@@ -239,11 +223,10 @@ jobs:
           [ -s "$STAGING_DIR/index.html" ]
           [ -s "$STAGING_DIR/premium-header.css" ]
           [ -s "$STAGING_DIR/premium-theme.css" ]
-          HEADER_JS_AFTER="$(sha256sum "$STAGING_DIR/premium-header.js" | cut -d ' ' -f 1)"
-          [ "$HEADER_JS_BEFORE" = "$HEADER_JS_AFTER" ]
 
           committed=1
           trap - EXIT HUP INT TERM
           echo "Staging files updated. Backup: $BACKUP_FILE"
+          echo "The premium header JS, CSS, theme and HTML are updated together on staging only."
           echo "No production directory, service restart, database, or Supabase operation was performed."
           REMOTE
