@@ -26,6 +26,8 @@ def convert_to_rub(amount, currency, rate_to_rub, rate_date, rate_source):
         raise ValueError("Amount must be finite and nonnegative")
     if not rate.is_finite() or rate <= 0:
         raise ValueError("Exchange rate must be finite and positive")
+    if currency == "RUB" and rate != Decimal("1"):
+        raise ValueError("RUB amounts require an identity exchange rate of 1")
     converted = (original * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return {"amount": original, "currency": currency, "rate_to_rub": rate,
             "rate_date": rate_date, "rate_source": rate_source.strip(),
