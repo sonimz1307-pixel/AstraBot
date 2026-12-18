@@ -19,11 +19,11 @@ class WorkspaceImageHistoryPayloadTests(unittest.TestCase):
 
     def test_history_cards_use_only_card_fields(self):
         helper = self.functions["_serialize_workspace_image_history_card"]
-        returned_dicts = [
+        returned_dict_comprehensions = [
             node for node in ast.walk(helper)
-            if isinstance(node, ast.Dict)
+            if isinstance(node, ast.DictComp)
         ]
-        self.assertTrue(returned_dicts)
+        self.assertEqual(len(returned_dict_comprehensions), 1)
         field_tuple = next(
             node for node in ast.walk(helper)
             if isinstance(node, ast.Tuple)
