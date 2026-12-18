@@ -62,7 +62,8 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_seo_privacy_fixture.py' -v
       - name: Start disposable loopback-only Redis 7
         run: |
-          docker volume create seo-fixture-redis-data\n          docker run --rm -d --name seo-fixture-redis -p 127.0.0.1:16379:6379 -v seo-fixture-redis-data:/data redis:7-alpine redis-server --save "" --appendonly yes --appendfsync always --maxmemory 16mb --maxmemory-policy noeviction
+          docker volume create seo-fixture-redis-data
+          docker run --rm -d --name seo-fixture-redis -p 127.0.0.1:16379:6379 -v seo-fixture-redis-data:/data redis:7-alpine redis-server --save "" --appendonly yes --appendfsync always --maxmemory 16mb --maxmemory-policy noeviction
       - name: Verify synthetic Redis attribution
         env:
           SEO_DISPOSABLE_REDIS_TEST: '1'
