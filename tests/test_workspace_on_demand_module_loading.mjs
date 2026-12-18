@@ -23,10 +23,28 @@ try {
 
   const chunkPattern = /nabex-site-creator-workspace\.mjs$/;
   const profileChunkPattern = /nabex-profile-workspace\.mjs$/;
+  const promptLibraryChunkPattern = /nabex-prompt-library-workspace\.mjs$/;
   assert.equal(requests.filter((path) => chunkPattern.test(path)).length, 0,
     'Site Creator chunk must not load during initial chat startup');
   assert.equal(requests.filter((path) => profileChunkPattern.test(path)).length, 0,
     'Profile chunk must not load during initial chat startup');
+
+  assert.equal(requests.filter((path) => promptLibraryChunkPattern.test(path)).length, 0,
+    'Prompt Library chunk must not load during initial chat startup');
+
+  const promptLibraryChunkRequest = page.waitForRequest((request) => promptLibraryChunkPattern.test(new URL(request.url()).pathname), { timeout: 15000 });
+  await page.locator('#studioNav [data-action="switch-studio"][data-studio="library"]').click();
+  await promptLibraryChunkRequest;
+  await page.waitForFunction(() => document.querySelector('#workspaceBody')?.textContent.includes('Категории'));
+  assert.equal(requests.filter((path) => promptLibraryChunkPattern.test(path)).length, 1,
+    'Prompt Library chunk must load exactly once on first entry');
+  assert.deepEqual(pageErrors, [], 'Lazy Prompt Library rendering must not produce uncaught browser errors');
+
+  await page.locator('#studioNav [data-action="switch-studio"][data-studio="chat"]').click();
+  await page.locator('#studioNav [data-action="switch-studio"][data-studio="library"]').click();
+  await page.waitForFunction(() => document.querySelector('#workspaceBody')?.textContent.includes('Категории'));
+  assert.equal(requests.filter((path) => promptLibraryChunkPattern.test(path)).length, 1,
+    'Returning to Prompt Library must reuse the loaded module');
 
   const profileChunkRequest = page.waitForRequest((request) => profileChunkPattern.test(new URL(request.url()).pathname), { timeout: 15000 });
   await page.locator('#studioNav [data-action="switch-studio"][data-studio="profile"]').click();
@@ -57,7 +75,7 @@ try {
     'Returning to Site Creator must reuse the loaded module');
   assert.deepEqual(pageErrors, [], 'Returning to Site Creator must not produce uncaught browser errors');
 
-  console.log('Workspace on-demand module regression passed: chat skips Profile and Site Creator chunks; each loads once on first entry and is reused on revisit.');
+  console.log('Workspace on-demand module regression passed: chat skips Profile, Prompt Library and Site Creator chunks; each loads once on first entry and is reused on revisit.');
   await page.close();
 } finally {
   await browser.close();
