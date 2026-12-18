@@ -72,17 +72,19 @@ class TestSeoStartIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(branches), 1)
         wrapper = ast.parse("async def invoke():\n    pass\n")
         wrapper.body[0].body = [branches[0]]
-        for payload, enabled, expected, partner in (
-            ("/start seo_home", "1", True, False),
-            ("/start seo_home", "", False, False),
-            ("/start ref_ABC", "1", False, True),
-            ("/start seo_unknown", "1", False, False),
-            ("/start", "1", False, False),
+        for payload, enabled, expected, partner, bonus in (
+            ("/start seo_home", "1", True, False, False),
+            ("/start seo_home", "", False, False, True),
+            ("/start ref_ABC", "1", False, True, True),
+            ("/start seo_unknown", "1", False, False, False),
+            ("/start", "1", False, False, False),
+            ("/start", "1", False, False, True),
+            ("/start", "1", False, False, RuntimeError("unavailable")),
         ):
-            with self.subTest(payload=payload, enabled=enabled):
+            with self.subTest(payload=payload, enabled=enabled, bonus=bonus):
                 logger = Mock()
                 bind = AsyncMock()
-                welcome = Mock(return_value=False)
+                welcome = Mock(side_effect=bonus) if isinstance(bonus, Exception) else Mock(return_value=bonus)
                 send = AsyncMock()
                 ns = {
                     "incoming_text": payload, "chat": {"type": "private"},
@@ -104,6 +106,12 @@ class TestSeoStartIntegration(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(bind.await_count, int(partner))
                 welcome.assert_called_once_with(1)
                 send.assert_awaited_once()
+                message = send.await_args.args[1]
+                self.assertIn("Добро пожаловать в NABEX AI", message)
+                self.assertIn("Как начать", message)
+                self.assertIn("Баланс", message)
+                self.assertEqual("Приветственный бонус начислен!" in message, bonus is True)
+                self.assertEqual(send.await_args.kwargs["reply_markup"], ns["_help_menu_for"].return_value)
 
 
 
