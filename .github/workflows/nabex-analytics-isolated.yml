@@ -1,6 +1,11 @@
 name: NABEX Analytics isolated verification
 on:
   workflow_dispatch:
+  push:
+    branches: [feature/nabex-analytics-core-isolated-v2]
+    paths:
+      - "analytics/**"
+      - ".github/workflows/nabex-analytics-isolated.yml"
   pull_request:
     branches: [main]
     paths:
