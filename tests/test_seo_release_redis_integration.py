@@ -48,3 +48,16 @@ class RedisReleaseIntegrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_concurrent_overlapping_claims_only_one_wins(self):
+        from concurrent.futures import ThreadPoolExecutor
+        barrier = __import__("threading").Barrier(8)
+        def attempt(i):
+            barrier.wait(timeout=3)
+            return claim_fixture_release(
+                self.client, self.secret, f"fixture-race-{i}", self.group
+            )
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            outcomes = list(pool.map(attempt, range(8)))
+        self.assertEqual(sum(outcomes), 1)
