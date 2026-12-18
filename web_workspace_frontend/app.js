@@ -4029,6 +4029,26 @@ async function initSwitchxMaskEditor() {
     };
   };
 
+  let redrawFrameId = 0;
+  const scheduleRedraw = () => {
+    if (redrawFrameId) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      redraw();
+      return;
+    }
+    redrawFrameId = requestAnimationFrame(() => {
+      redrawFrameId = 0;
+      redraw();
+    });
+  };
+  const flushRedraw = () => {
+    if (redrawFrameId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(redrawFrameId);
+      redrawFrameId = 0;
+    }
+    redraw();
+  };
+
   const paint = (fromX, fromY, toX, toY) => {
     maskCtx.save();
     maskCtx.lineCap = 'round';
@@ -4046,7 +4066,7 @@ async function initSwitchxMaskEditor() {
     maskCtx.lineTo(toX, toY);
     maskCtx.stroke();
     maskCtx.restore();
-    redraw();
+    scheduleRedraw();
   };
 
   canvas.onpointerdown = (event) => {
@@ -4073,6 +4093,7 @@ async function initSwitchxMaskEditor() {
     if (!drawing) return;
     drawing = false;
     try { canvas.releasePointerCapture?.(event?.pointerId); } catch (_e) {}
+    flushRedraw();
     await saveMask('Маска сохранена. Можно запускать SwitchX Select.');
   };
 
