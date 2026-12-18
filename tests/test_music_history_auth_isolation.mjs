@@ -86,3 +86,15 @@ test('logout clears music history and its loading state', () => {
   assert.match(logout, /state\.musicHistory\.loading = false/);
   assert.match(logout, /state\.musicHistory\.loaded = false/);
 });
+
+test('invalid auth token clears music history and its loading state', () => {
+  const marker = 'catch (e) {\\n    state.authToken = \'\';';
+  const start = source.indexOf(marker);
+  assert.ok(start >= 0, 'invalid-token auth catch block must exist');
+  const authFailure = source.slice(start, start + 700);
+  assert.match(authFailure, /state\\.musicHistory\\.items = \\[\\]/);
+  assert.match(authFailure, /state\\.musicHistory\\.selectedId = ''/);
+  assert.match(authFailure, /state\\.musicHistory\\.selectedItem = null/);
+  assert.match(authFailure, /state\\.musicHistory\\.loading = false/);
+  assert.match(authFailure, /state\\.musicHistory\\.loaded = false/);
+});
