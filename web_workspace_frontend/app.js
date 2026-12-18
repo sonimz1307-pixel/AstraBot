@@ -9263,21 +9263,28 @@ function refreshBalanceUi() {
 async function loadBalance(options = {}) {
   const { silent = false, renderNow = false } = options;
   if (!requireAuth()) return;
-  try {
-    const res = await apiFetch('/api/workspace/balance');
-    const data = await res.json();
-    state.balance = Number(data.balance_tokens || 0);
-    refreshBalanceUi();
-    if (!silent) {
-      toast('success', 'Баланс обновлён', `Текущий баланс: ${state.balance} ток.`);
-      render();
-    } else if (renderNow) {
-      renderHeader();
-      renderAuthCard();
+  if (runtime.balancePromise) return runtime.balancePromise;
+
+  runtime.balancePromise = (async () => {
+    try {
+      const res = await apiFetch('/api/workspace/balance');
+      const data = await res.json();
+      state.balance = Number(data.balance_tokens || 0);
+      refreshBalanceUi();
+      if (!silent) {
+        toast('success', 'Баланс обновлён', `Текущий баланс: ${state.balance} ток.`);
+        render();
+      } else if (renderNow) {
+        renderHeader();
+        renderAuthCard();
+      }
+    } catch (e) {
+      if (!silent) toast('error', 'Не удалось получить баланс', String(e.message || e));
+    } finally {
+      runtime.balancePromise = null;
     }
-  } catch (e) {
-    if (!silent) toast('error', 'Не удалось получить баланс', String(e.message || e));
-  }
+  })();
+  return runtime.balancePromise;
 }
 
 async function loadBalanceHistory(options = {}) {
