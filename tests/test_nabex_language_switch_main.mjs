@@ -50,7 +50,7 @@ try {
   await desktop.locator('.site-topbar--premium [data-header-action="set-language"][data-language="en"]').click();
   await desktop.waitForFunction(() =>
     document.documentElement.lang === 'en'
-    && document.querySelector('.site-topbar__actions a[href="/blog/"]')?.textContent.trim() === 'Blog'
+    && document.querySelector('.site-primary-nav a[href="/blog/"]')?.textContent.trim() === 'Blog'
   );
   assert.deepEqual(await homepageSelectors.evaluateAll((items) => items.map((item) => item.value)), ['en', 'en']);
 
@@ -60,7 +60,7 @@ try {
   await desktop.locator('.site-topbar--premium [data-header-action="set-language"][data-language="ru"]').click();
   await desktop.waitForFunction(() =>
     document.documentElement.lang === 'ru'
-    && document.querySelector('.site-topbar__actions a[href="/blog/"]')?.textContent.trim() === 'Блог'
+    && document.querySelector('.site-primary-nav a[href="/blog/"]')?.textContent.trim() === 'Блог'
   );
 
   await desktop.goto(new URL('tariffs.html', baseUrl).toString(), { waitUntil: 'domcontentloaded' });
