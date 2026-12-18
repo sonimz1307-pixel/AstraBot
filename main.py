@@ -5084,7 +5084,7 @@ async def _tg_generation_center_preview(user_id: int, category_filter: str = "al
             if _tg_generation_index_enabled():
                 try:
                     jobs = await asyncio.wait_for(read_confirmed_image_jobs(user_id, user_id, 10, category_filter=category_filter), timeout=0.5)
-                    rendered += "\n" + (format_telegram_image_jobs(jobs) if category_filter not in ("music", "voice") else "Telegram — эта категория пока не индексируется.")
+                    rendered += "\n" + format_telegram_image_jobs(jobs)
                 except Exception:
                     rendered += "\n\nTelegram — история запросов временно недоступна."
             return rendered
