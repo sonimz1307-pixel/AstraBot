@@ -4747,6 +4747,12 @@ async function logoutWorkspace() {
   state.balanceHistory.loading = false;
   state.balanceHistory.loaded = false;
   state.balanceHistory.lastError = '';
+  state.musicHistory.items = [];
+  state.musicHistory.selectedId = '';
+  state.musicHistory.selectedItem = null;
+  state.musicHistory.loading = false;
+  state.musicHistory.loaded = false;
+  state.musicHistory.lastError = '';
   state.partner.dashboard = null;
   state.partner.loaded = false;
   state.partner.lastError = '';
@@ -11010,7 +11016,8 @@ async function runVoice() {
 
 async function loadMusicHistory(options = {}) {
   const { silent = false, selectId = '', keepSelection = true } = options;
-  if (!state.authToken) {
+  const readToken = state.authToken;
+  if (!readToken) {
     state.musicHistory.items = [];
     state.musicHistory.selectedId = '';
     state.musicHistory.selectedItem = null;
@@ -11031,6 +11038,8 @@ async function loadMusicHistory(options = {}) {
     const qs = new URLSearchParams({ limit: String(state.musicHistory.limit || 24), offset: String(state.musicHistory.offset || 0) });
     const res = await apiFetch(`/api/workspace/music/history?${qs.toString()}`);
     const data = await res.json();
+    // A response started under a previous login must never populate the current session.
+    if (state.authToken !== readToken) return [];
     const items = Array.isArray(data.items) ? data.items : [];
     state.musicHistory.items = items;
     state.musicHistory.loaded = true;
@@ -11048,6 +11057,7 @@ async function loadMusicHistory(options = {}) {
     if (!silent) render();
     return items;
   } catch (e) {
+    if (state.authToken !== readToken) return [];
     state.musicHistory.lastError = String(e.message || e);
     if (!silent) {
       render();
@@ -11055,8 +11065,11 @@ async function loadMusicHistory(options = {}) {
     }
     return [];
   } finally {
-    state.musicHistory.loading = false;
-    if (!silent) render();
+    // Do not let an older session's request clear a newer session's loading state.
+    if (state.authToken === readToken) {
+      state.musicHistory.loading = false;
+      if (!silent) render();
+    }
   }
 }
 
