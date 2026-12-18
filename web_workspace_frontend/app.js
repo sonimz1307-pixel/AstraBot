@@ -195,6 +195,8 @@ const runtime = {
   showcaseMediaObserver: null,
   showcaseMediaInitialized: false,
   customSelectObserver: null,
+  voiceCatalogPromise: null,
+  promptCategoriesPromise: null,
   historyLoadedAt: { image: 0, video: 0, music: 0, voice: 0 },
   saveStateTimer: null,
   saveStatePending: false,
@@ -9393,17 +9395,23 @@ async function submitPartnerPayout() {
 }
 
 async function loadVoices() {
-  try {
-    const res = await apiFetch('/api/tts/voices');
-    const data = await res.json();
-    state.voice.voices = Array.isArray(data) ? data : [];
-    const hasCurrentVoice = state.voice.voices.some((item) => item.voice_id === state.voice.voiceId);
-    if ((!state.voice.voiceId || !hasCurrentVoice) && state.voice.voices[0]) state.voice.voiceId = state.voice.voices[0].voice_id;
-    saveState();
-    render();
-  } catch (e) {
-    toast('error', 'Не удалось загрузить voices', String(e.message || e));
-  }
+  if (runtime.voiceCatalogPromise) return runtime.voiceCatalogPromise;
+  runtime.voiceCatalogPromise = (async () => {
+    try {
+      const res = await apiFetch('/api/tts/voices');
+      const data = await res.json();
+      state.voice.voices = Array.isArray(data) ? data : [];
+      const hasCurrentVoice = state.voice.voices.some((item) => item.voice_id === state.voice.voiceId);
+      if ((!state.voice.voiceId || !hasCurrentVoice) && state.voice.voices[0]) state.voice.voiceId = state.voice.voices[0].voice_id;
+      saveState();
+      render();
+    } catch (e) {
+      toast('error', 'Не удалось загрузить voices', String(e.message || e));
+    } finally {
+      runtime.voiceCatalogPromise = null;
+    }
+  })();
+  return runtime.voiceCatalogPromise;
 }
 
 async function loadVoiceHistory(options = {}) {
@@ -9510,25 +9518,30 @@ async function deleteVoiceHistoryItem(generationId) {
 
 async function loadPromptCategories() {
   if (!state.authToken || !state.me) return;
-  state.prompts.loading = true;
-  render();
-  try {
-    const res = await apiFetch('/api/workspace/prompts/categories');
-    const data = await res.json();
-    state.prompts.categories = data.items || [];
-    if (state.prompts.selectedCategory && !state.prompts.categories.some((item) => item.slug === state.prompts.selectedCategory)) {
-      state.prompts.selectedCategory = '';
-      state.prompts.groups = [];
-      state.prompts.selectedGroupId = '';
-      state.prompts.items = [];
-      state.prompts.openItemId = '';
-    }
+  if (runtime.promptCategoriesPromise) return runtime.promptCategoriesPromise;
+  runtime.promptCategoriesPromise = (async () => {
+    state.prompts.loading = true;
     render();
-  } catch (e) {
-    toast('error', 'Не удалось загрузить категории', String(e.message || e));
-  } finally {
-    state.prompts.loading = false;
-  }
+    try {
+      const res = await apiFetch('/api/workspace/prompts/categories');
+      const data = await res.json();
+      state.prompts.categories = data.items || [];
+      if (state.prompts.selectedCategory && !state.prompts.categories.some((item) => item.slug === state.prompts.selectedCategory)) {
+        state.prompts.selectedCategory = '';
+        state.prompts.groups = [];
+        state.prompts.selectedGroupId = '';
+        state.prompts.items = [];
+        state.prompts.openItemId = '';
+      }
+      render();
+    } catch (e) {
+      toast('error', 'Не удалось загрузить категории', String(e.message || e));
+    } finally {
+      state.prompts.loading = false;
+      runtime.promptCategoriesPromise = null;
+    }
+  })();
+  return runtime.promptCategoriesPromise;
 }
 
 async function loadPromptGroups(category) {
