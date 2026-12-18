@@ -30,11 +30,26 @@ class TelegramMainMenuV2Tests(unittest.TestCase):
         old_buttons = {b["text"]: b for row in old["keyboard"] for b in row}
         new_buttons = {b["text"]: b for row in new["keyboard"] for b in row}
         self.assertEqual(len(new_buttons), len(old_buttons) + 1)
-        self.assertEqual({k:v for k,v in new_buttons.items() if k != "Помощь"}, old_buttons)
-        self.assertEqual([b["text"] for b in new["keyboard"][0]], ["Фото будущего", "🎬 Видео будущего"])
-        self.assertEqual(new["keyboard"][4], [{"text": "Помощь"}])
+        canonical = {bot._tg_main_menu_button_alias(k): {**v, "text": bot._tg_main_menu_button_alias(k)}
+                     for k, v in new_buttons.items() if k != "❓ Помощь"}
+        self.assertEqual(canonical, old_buttons)
+        self.assertEqual([b["text"] for b in new["keyboard"][0]], ["📸 Фото будущего", "🎬 Видео будущего"])
+        self.assertEqual(new["keyboard"][1][0], {"text": "🧠 ИИ (чат)"})
+        self.assertEqual(new["keyboard"][4], [{"text": "❓ Помощь"}])
         self.assertTrue(bot._is_nav_or_menu_text("Помощь"))
         self.assertFalse(bot._is_nav_or_menu_text("сгенерируй видео будущего"))
+
+    def test_decorated_labels_are_exact_navigation_aliases(self):
+        for label, canonical in (("📸 Фото будущего", "Фото будущего"),
+                                 ("🧠 ИИ (чат)", "ИИ (чат)"),
+                                 ("❓ Помощь", "Помощь")):
+            for variant in (label, label[0] + "\ufe0f  " + label[1:].strip().upper()):
+                with self.subTest(variant=variant):
+                    self.assertEqual(bot._tg_main_menu_button_alias(variant), canonical)
+                    self.assertTrue(bot._is_nav_or_menu_text(variant))
+            prompt = label + " — придумай новый дизайн"
+            self.assertEqual(bot._tg_main_menu_button_alias(prompt), prompt)
+            self.assertFalse(bot._is_nav_or_menu_text(prompt))
 
     def test_generation_center_remains_available_with_either_layout(self):
         for enabled in ("0", "1"):
@@ -43,7 +58,7 @@ class TelegramMainMenuV2Tests(unittest.TestCase):
                     menu = self.menu(enabled, admin=admin, center="1")
                     labels = [button["text"] for row in menu["keyboard"] for button in row]
                     self.assertEqual(labels.count("📂 Мои генерации"), 1)
-                    self.assertEqual(labels.count("Помощь"), int(enabled == "1"))
+                    self.assertEqual(labels.count("❓ Помощь"), int(enabled == "1"))
                     self.assertEqual(menu["keyboard"][-3 if admin else -1], [{"text": "📂 Мои генерации"}])
 
     def test_admin_only_controls_remain_separate(self):
@@ -89,7 +104,7 @@ class TelegramMainMenuV2HelpTests(unittest.IsolatedAsyncioTestCase):
                 before = dict(st)
                 result = await bot._process_telegram_update_impl({"message": {
                     "message_id": index, "chat": {"id": 101, "type": "private"},
-                    "from": {"id": 101}, "text": "Помощь",
+                    "from": {"id": 101}, "text": "❓ Помощь",
                 }})
                 self.assertEqual(result, {"ok": True})
                 self.assertEqual({k: v for k, v in st.items() if k != "ts"},
@@ -103,6 +118,26 @@ class TelegramMainMenuV2HelpTests(unittest.IsolatedAsyncioTestCase):
                 charge.assert_not_called()
                 enqueue.assert_not_awaited()
                 busy_end.assert_not_called()
+
+    async def test_decorated_help_from_stale_keyboard_after_flag_rollback(self):
+        with (
+            patch.dict(os.environ, {"NABEX_TG_MAIN_MENU_V2": "0"}),
+            patch.object(bot, "STATE", {}),
+            patch.object(bot, "PROCESSED_MESSAGES", {}),
+            patch.object(bot, "_schedule_track_user_activity"),
+            patch.object(bot, "_is_admin", return_value=False),
+            patch.object(bot, "tg_send_message", new_callable=AsyncMock) as send,
+            patch.object(bot, "add_tokens") as charge,
+            patch.object(bot, "enqueue_job", new_callable=AsyncMock) as enqueue,
+        ):
+            await bot._process_telegram_update_impl({"message": {
+                "message_id": 1, "chat": {"id": 101, "type": "private"},
+                "from": {"id": 101}, "text": "❓ Помощь",
+            }})
+            send.assert_awaited_once()
+            self.assertIn("AstraBot • Помощь", send.await_args.args[1])
+            charge.assert_not_called()
+            enqueue.assert_not_awaited()
 
     async def test_help_command_is_supported_without_resetting_state(self):
         with (
