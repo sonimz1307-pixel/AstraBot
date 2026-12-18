@@ -179,13 +179,13 @@ async def read_confirmed_image_jobs(chat_id, user_id, limit=10, *, category_filt
             raise ValueError("invalid index")
         if model in MODELS:
             job_id = _canonical_job_id(job_id)
-            if category_filter == "video":
+            if category_filter not in ("all", "image"):
                 continue
             _, _, prefix, title = MODELS[model]
             state_keys.append(prefix + job_id)
             metadata.append((model, job_id, title, stamp, len(state_keys)-1, "image"))
         elif model in VIDEO_MODELS and len(job_id) == 32 and UUID(job_id).hex == job_id:
-            if category_filter == "image":
+            if category_filter not in ("all", "video"):
                 continue
             metadata.append((model, job_id, VIDEO_MODELS[model][2], stamp, None, "video"))
         elif model == "music":
