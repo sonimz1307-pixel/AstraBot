@@ -73,8 +73,8 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
     def test_unclassified_credit_debit_and_tbank_requirements_fail_closed(self):
         billing = FakeConnection([
             ("ledger-1", 10, 20, "welcome_bonus", "bonus-ref", {}, self.start),
-            ("ledger-2", 10, -2, "unknown_generation_reason", "charge-2", {}, self.start),
-            ("ledger-3", 10, 50, "tbank_topup", "order-1", {}, self.start),
+            ("ledger-2", 10, -2, "unknown_generation_reason", "charge-2", {}, self.start.replace(minute=1)),
+            ("ledger-3", 10, 50, "tbank_topup", "order-1", {}, self.start.replace(minute=2)),
         ])
         staging = FakeConnection([])
 
