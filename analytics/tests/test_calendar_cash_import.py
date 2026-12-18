@@ -1,9 +1,11 @@
+import csv
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from decimal import Decimal
 
 from analytics.calendar_cash_import import load_calendar_cash_statement
 
@@ -17,8 +19,14 @@ class CalendarCashImportTests(unittest.TestCase):
         self.period = dict(start="2026-04-01", end="2026-05-01")
 
     def source(self, *files):
+        rows = []
+        for filename in files:
+            with (self.folder / filename).open(encoding="utf-8-sig", newline="") as stream:
+                rows.extend(csv.DictReader(stream))
+        total = sum((Decimal(row["amount_rub"]) for row in rows), Decimal("0.00"))
         return dict(coverage_start="2026-03-01", coverage_end="2026-05-01",
-                    source_ref="verified-test-settlement", files=list(files))
+                    source_ref="verified-test-settlement", files=list(files),
+                    control_entry_count=len(rows), control_total_rub=str(total))
 
     def write_manifest(self, manifest):
         self.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
