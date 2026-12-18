@@ -13063,16 +13063,24 @@ async function init() {
     }
     await reconcilePendingYookassaPayment();
     await resumePendingTopup();
-    loadVideoHistory({ silent: true }).catch(() => {});
-    loadVoiceHistory({ silent: true, keepSelection: true }).catch(() => {});
-    if (state.image.panel === 'library') loadImageHistory({ silent: true }).catch(() => {});
+    // Load large history lists only for the studio currently opened by the user.
+    if (state.studio === 'video' && state.video.panel === 'library') {
+      loadVideoHistory({ silent: true }).catch(() => {});
+    }
+    if (state.studio === 'voice') {
+      loadVoiceHistory({ silent: true, keepSelection: true }).catch(() => {});
+    }
+    if (state.studio === 'image' && state.image.panel === 'library') {
+      loadImageHistory({ silent: true }).catch(() => {});
+    }
     if (state.studio === 'history') {
       loadSiteBuilderMeta({ silent: true }).catch(() => {});
       loadSiteBuilderProjects({ silent: true, keepSelection: true }).catch(() => {});
     }
   }
-  if (state.voice.voices.length === 0) loadVoices();
-  if (state.studio === 'library' || state.prompts.categories.length === 0) loadPromptCategories();
+  // Voice catalog and prompt categories are fetched on demand by activateStudio().
+  if (state.studio === 'voice' && state.voice.voices.length === 0) loadVoices();
+  if (state.studio === 'library' && state.prompts.categories.length === 0) loadPromptCategories();
   // Pending media restorations use separate state and endpoints; restore them
   // concurrently so reopening the workspace does not wait on each history/status read.
   await Promise.allSettled([
