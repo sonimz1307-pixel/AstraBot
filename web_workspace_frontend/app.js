@@ -2145,6 +2145,8 @@ function removeUploadFile(inputId, index = null) {
   if (inputId === 'video_switchxSelectMask') {
     const editor = runtime.switchxMaskEditor || {};
     editor.maskDataUrl = '';
+    editor.maskCanvas = null;
+    editor.maskCanvasSourceSignature = '';
   }
 
   saveState();
@@ -11653,6 +11655,8 @@ function handleInputChange(target, eventType = 'change') {
     }
     if (id === 'video_switchxSelectMask') {
       const editor = runtime.switchxMaskEditor || {};
+      editor.maskCanvas = null;
+      editor.maskCanvasSourceSignature = '';
       const current = getFile('video.switchxSelectMask');
       Promise.resolve().then(async () => {
         if (!current?.url) return;
