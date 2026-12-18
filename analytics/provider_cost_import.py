@@ -157,6 +157,7 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
         }
 
     generations = {}
+    generation_charge_refs = {}
     for job in generation_entries:
         if not isinstance(job, dict):
             raise ValueError("Each generation entry must be a mapping")
@@ -174,6 +175,10 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
         if not all(isinstance(value, str) and value.strip()
                    for value in (provider, model, status, charge_ref, charge_reason)):
             raise ValueError("Generation evidence requires provider, model, status, charge_ref and charge_reason")
+        normalized_charge_ref = charge_ref.strip()
+        if normalized_charge_ref in generation_charge_refs:
+            raise ValueError("A token charge reference is assigned to multiple provider generations")
+        generation_charge_refs[normalized_charge_ref] = generation_ref
         generations[generation_ref] = {
             "provider": provider.strip().lower(),
             "model": model.strip().casefold(),
