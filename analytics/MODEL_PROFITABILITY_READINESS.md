@@ -64,3 +64,14 @@ A model can be marked complete only when, for the selected window:
 - no unresolved duplicate, missing source, ambiguous identity or late-import condition remains.
 
 Otherwise revenue, cost, contribution and margin remain `null` with machine-readable missing-evidence reasons. Estimates must remain separate from booked or invoice-backed figures.
+
+## Verification checkpoint (2026-12-19, follow-up hardening)
+
+- Current isolated verification commit: `bfeb88b3f0c04c7541bc20bb762ca65d325a4fcf`.
+- NABEX Analytics isolated workflow passed: 474 tests; disposable PostgreSQL 16 checks, Python compilation, MCP/financial-reader imports and disposable Redis 7 availability all succeeded.
+- All five PR workflow checks passed on this commit.
+- YooKassa calendar cash imports now require independently supplied `control_entry_count` and `control_total_rub` for every payout-derived category. The statement rejects a row count or RUB total that differs from those controls. The importer no longer derives those control values from the same imported rows.
+- The YooKassa registry parser separately checks each registry's own documented operation count, gross RUB total and (for payments) net-after-fee total against its detail rows.
+- These checks validate internal consistency against supplied source controls. They do not independently prove that every shop, registry, payout, bank statement page or reporting-period export was supplied. Coverage provenance still requires a separately verified complete source manifest.
+- Provider invoice reconciliation remains selection-based: a caller supplies source document references and, for a verified invoice total, independently verified invoice entry IDs. A normalized period-complete provider invoice read model and independent proof of export completeness remain open.
+- No staging source-schema verification, WorkOS OAuth token exchange, production deployment, database migration or live data reconciliation was performed. PR #80 remains Draft.
