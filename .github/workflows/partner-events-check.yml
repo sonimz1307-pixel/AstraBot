@@ -39,6 +39,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_tbank_payments.py' -v
       - name: Verify sequential and concurrent commission retries in disposable PostgreSQL
         run: python -m unittest discover -s tests -p 'test_partner_topup_idempotency_postgres.py' -v
+      - name: Verify end-to-end Redis delivery and PostgreSQL commission idempotency
+        run: python -m unittest discover -s tests -p 'test_partner_payment_redis_postgres.py' -v
       - name: Verify isolated partner worker entrypoint
         run: python -m unittest discover -s tests -p 'test_partner_events_entrypoint.py' -v
       - name: Compile partner queue code
