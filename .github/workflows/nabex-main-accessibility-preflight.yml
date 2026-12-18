@@ -121,6 +121,9 @@ jobs:
           node --check web_workspace_frontend/app.js
           node --check web_workspace_frontend/nabex-workspace-loader.js
           node --check web_workspace_frontend/nabex-showcase-media.js
+          node --check web_workspace_frontend/nabex-workspace-module-registry.mjs
+      - name: Run Workspace module registry regression
+        run: node --test tests/test_workspace_module_registry.mjs
       - name: Run prompt request deduplication regression tests
         run: node --test tests/workspace-prompt-request-dedup.test.cjs
       - name: Run music history auth-isolation regression
