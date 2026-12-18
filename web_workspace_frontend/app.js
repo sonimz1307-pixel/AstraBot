@@ -8195,6 +8195,7 @@ function renderVideoInspector() {
           ${items.length ? items.map((item) => `
             <div class="history-item compact ${state.history.selectedId === item.id ? 'active' : ''}">
               <button class="history-delete-btn" data-action="delete-history-item" data-generation-id="${escapeHtml(item.id || '')}" title="Удалить из истории" aria-label="Удалить из истории">×</button>
+              ${item.thumbnail_url ? `<div style="margin-bottom:10px;"><img src="${escapeHtml(item.thumbnail_url)}" alt="Обложка видео" loading="lazy" decoding="async" fetchpriority="low" width="320" height="132" style="width:100%; height:132px; object-fit:cover; border-radius:14px;"></div>` : ''}
               <div class="history-item-row"><strong>${escapeHtml(trimText(item.prompt || `${item.provider || 'video'} · ${item.model || ''}`, 88) || 'Видео')}</strong><span class="badge ${historyStatusTone(item.status)}">${escapeHtml(historyStatusLabel(item.status))}</span></div>
               <small>${escapeHtml(formatDate(item.completed_at || item.created_at))}</small>
               <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;"><button class="btn outline small" data-action="use-history-item" data-generation-id="${escapeHtml(item.id || '')}">В рабочую зону</button></div>
@@ -8484,11 +8485,11 @@ function renderImageInspector() {
           ${state.imageHistory.loading ? `<div class="empty-state">Загружаю историю изображений...</div>` : ''}
           ${!state.imageHistory.loading && !items.length ? `<div class="empty-state">Пока нет сохранённых изображений.</div>` : ''}
           ${items.map((item) => {
-            const previewUrl = imageHistoryUrl(item);
+            const previewUrl = item.thumbnail_url || imageHistoryUrl(item);
             return `
             <div class="history-item compact ${state.imageHistory.selectedId === item.id ? 'active' : ''}">
               <button class="history-delete-btn" data-action="delete-image-history-item" data-generation-id="${escapeHtml(item.id || '')}" title="Удалить из истории" aria-label="Удалить из истории">×</button>
-              ${previewUrl ? `<div style="margin-bottom:10px;"><img src="${escapeHtml(previewUrl)}" alt="preview" style="width:100%; height:132px; object-fit:cover; border-radius:14px; border:1px solid rgba(255,255,255,0.08);"></div>` : ''}
+              ${previewUrl ? `<div style="margin-bottom:10px;"><img src="${escapeHtml(previewUrl)}" alt="preview" loading="lazy" decoding="async" fetchpriority="low" width="320" height="132" style="width:100%; height:132px; object-fit:cover; border-radius:14px; border:1px solid rgba(255,255,255,0.08);"></div>` : ''}
               <div class="history-item-row"><strong>${escapeHtml(imageHistoryTitle(item))}</strong><span class="badge ${historyStatusTone(item.status)}">${escapeHtml(historyStatusLabel(item.status))}</span></div>
               <small>${escapeHtml(formatDate(item.completed_at || item.created_at))}</small>
               <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;">
