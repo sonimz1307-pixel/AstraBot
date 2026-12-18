@@ -64,3 +64,28 @@ def project_private_fixture(raw, support):
             "repeated_release_checked": False,
             "live_release_allowed": False,
             "release_scope": "single_fixed_synthetic_snapshot"}
+
+
+class SyntheticReleaseLedger:
+    """Process-local test double; NOT durable, distributed, or production safe.
+
+    Reject any second release whose contributor set overlaps a prior release.
+    This conservative rule prevents differencing in fixture tests, but a live
+    deployment needs an atomic durable ledger and a reviewed privacy policy.
+    """
+    def __init__(self):
+        self._released = set()
+
+    def authorize(self, release_id, contributor_ids):
+        if not isinstance(release_id, str) or not release_id.startswith("fixture-"):
+            raise ValueError("fixture release id required")
+        if not isinstance(contributor_ids, (set, frozenset)) or not contributor_ids:
+            raise ValueError("non-empty fixture contributor set required")
+        if any(not isinstance(x, str) or not x.startswith("fixture-") for x in contributor_ids):
+            raise ValueError("fixture contributor ids required")
+        if release_id in self._released:
+            return False
+        if any(contributor_ids & prior for prior in self._released.values()):
+            return False
+        self._released[release_id] = frozenset(contributor_ids)
+        return True
