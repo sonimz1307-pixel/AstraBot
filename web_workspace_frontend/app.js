@@ -390,6 +390,7 @@ video: {
     lastError: '',
     limit: 24,
     offset: 0,
+    hasMore: false,
   },
   voice: {
     voiceId: DEFAULT_VOICE_STATE.voiceId || '',
@@ -503,6 +504,7 @@ video: {
     lastError: '',
     limit: 24,
     offset: 0,
+    hasMore: false,
   },
   siteBuilder: {
     projects: [],
@@ -9706,105 +9708,133 @@ async function sendChat() {
 
 
 async function loadVideoHistory(options = {}) {
-  const { silent = false, selectId = '', keepSelection = true } = options;
+  const { silent = false, selectId = '', keepSelection = true, append = false } = options;
   if (!state.authToken) {
     state.history.items = [];
     state.history.selectedId = '';
     state.history.selectedItem = null;
     state.history.loaded = false;
     state.history.loading = false;
+    state.history.hasMore = false;
+    state.history.offset = 0;
     state.history.lastError = '';
     if (!silent) render();
     return [];
   }
-
-  // Avoid duplicate concurrent history reads when the video library is opened repeatedly.
   if (state.history.loading && !selectId) return state.history.items || [];
+  if (append && !state.history.hasMore) return state.history.items || [];
+
+  const limit = Math.max(1, Number(state.history.limit) || 24);
+  const requestOffset = append ? Math.max(0, Number(state.history.offset) || 0) : 0;
   state.history.loading = true;
   state.history.lastError = '';
+  if (!append) {
+    state.history.offset = 0;
+    state.history.hasMore = false;
+  }
   if (!silent) render();
 
   try {
-    const qs = new URLSearchParams({ limit: String(state.history.limit || 24), offset: String(state.history.offset || 0) });
+    const qs = new URLSearchParams({ limit: String(limit), offset: String(requestOffset) });
     const res = await apiFetch(`/api/workspace/history?${qs.toString()}`);
     const data = await res.json();
-    const items = Array.isArray(data.items) ? data.items : [];
-    state.history.items = items;
+    const page = Array.isArray(data.items) ? data.items : [];
+    if (append) {
+      const knownIds = new Set((state.history.items || []).map((item) => String(item.id || '')));
+      state.history.items = [...(state.history.items || []), ...page.filter((item) => !knownIds.has(String(item.id || '')))];
+    } else {
+      state.history.items = page;
+    }
+    state.history.offset = requestOffset + page.length;
+    state.history.hasMore = page.length >= limit;
     state.history.loaded = true;
     runtime.historyLoadedAt.video = Date.now();
 
     const preferredId = String(selectId || '').trim() || (keepSelection ? String(state.history.selectedId || '').trim() : '');
-    if (preferredId && items.some((item) => item.id === preferredId)) {
-      state.history.selectedId = preferredId;
-      state.history.selectedItem = items.find((item) => item.id === preferredId) || null;
+    const selected = preferredId ? state.history.items.find((item) => String(item.id) === preferredId) : null;
+    if (selected) {
+      state.history.selectedId = selected.id;
+      state.history.selectedItem = selected;
     } else if (!keepSelection) {
       state.history.selectedId = '';
       state.history.selectedItem = null;
     }
-
     if (!silent) render();
-    return items;
+    return state.history.items;
   } catch (e) {
     state.history.lastError = String(e.message || e);
     if (!silent) {
       render();
       toast('error', 'Не удалось загрузить историю', state.history.lastError);
     }
-    return [];
+    return state.history.items || [];
   } finally {
     state.history.loading = false;
     if (!silent) render();
   }
 }
 
-
-
 async function loadImageHistory(options = {}) {
-  const { silent = false, selectId = '', keepSelection = true } = options;
+  const { silent = false, selectId = '', keepSelection = true, append = false } = options;
   if (!state.authToken) {
     state.imageHistory.items = [];
     state.imageHistory.selectedId = '';
     state.imageHistory.selectedItem = null;
     state.imageHistory.loaded = false;
     state.imageHistory.loading = false;
+    state.imageHistory.hasMore = false;
+    state.imageHistory.offset = 0;
     state.imageHistory.lastError = '';
     if (!silent) render();
     return [];
   }
-
-  // Avoid duplicate concurrent history reads when the image library is opened repeatedly.
   if (state.imageHistory.loading && !selectId) return state.imageHistory.items || [];
+  if (append && !state.imageHistory.hasMore) return state.imageHistory.items || [];
+
+  const limit = Math.max(1, Number(state.imageHistory.limit) || 24);
+  const requestOffset = append ? Math.max(0, Number(state.imageHistory.offset) || 0) : 0;
   state.imageHistory.loading = true;
   state.imageHistory.lastError = '';
+  if (!append) {
+    state.imageHistory.offset = 0;
+    state.imageHistory.hasMore = false;
+  }
   if (!silent) render();
 
   try {
-    const qs = new URLSearchParams({ limit: String(state.imageHistory.limit || 24), offset: String(state.imageHistory.offset || 0) });
+    const qs = new URLSearchParams({ limit: String(limit), offset: String(requestOffset) });
     const res = await apiFetch(`/api/workspace/image/history?${qs.toString()}`);
     const data = await res.json();
-    const items = Array.isArray(data.items) ? data.items : [];
-    state.imageHistory.items = items;
+    const page = Array.isArray(data.items) ? data.items : [];
+    if (append) {
+      const knownIds = new Set((state.imageHistory.items || []).map((item) => String(item.id || '')));
+      state.imageHistory.items = [...(state.imageHistory.items || []), ...page.filter((item) => !knownIds.has(String(item.id || '')))];
+    } else {
+      state.imageHistory.items = page;
+    }
+    state.imageHistory.offset = requestOffset + page.length;
+    state.imageHistory.hasMore = page.length >= limit;
     state.imageHistory.loaded = true;
     runtime.historyLoadedAt.image = Date.now();
 
     const preferredId = String(selectId || '').trim() || (keepSelection ? String(state.imageHistory.selectedId || '').trim() : '');
-    if (preferredId && items.some((item) => item.id === preferredId)) {
-      state.imageHistory.selectedId = preferredId;
-      state.imageHistory.selectedItem = items.find((item) => item.id === preferredId) || null;
+    const selected = preferredId ? state.imageHistory.items.find((item) => String(item.id) === preferredId) : null;
+    if (selected) {
+      state.imageHistory.selectedId = selected.id;
+      state.imageHistory.selectedItem = selected;
     } else if (!keepSelection) {
       state.imageHistory.selectedId = '';
       state.imageHistory.selectedItem = null;
     }
-
     if (!silent) render();
-    return items;
+    return state.imageHistory.items;
   } catch (e) {
     state.imageHistory.lastError = String(e.message || e);
     if (!silent) {
       render();
       toast('error', 'Не удалось загрузить историю изображений', state.imageHistory.lastError);
     }
-    return [];
+    return state.imageHistory.items || [];
   } finally {
     state.imageHistory.loading = false;
     if (!silent) render();
