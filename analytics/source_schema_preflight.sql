@@ -1,6 +1,7 @@
 -- Run on the staging source schema before applying the analytics migrations.
--- Catalog reads only. An empty result means the listed table/column types
--- match the aggregate views' expectations; review identity and money semantics separately.
+-- Catalog reads only. An empty result means the source tables/columns used by
+-- the read-only cash and token adapters have compatible types. Review identity,
+-- money semantics, constraints and data completeness separately.
 WITH required_columns(table_name, column_name, type_group) AS (
     VALUES
         ('bot_users', 'telegram_user_id', 'integer'),
@@ -13,6 +14,8 @@ WITH required_columns(table_name, column_name, type_group) AS (
         ('bot_balance_ledger', 'reason', 'text'),
         ('bot_balance_ledger', 'meta', 'json'),
         ('bot_balance_ledger', 'ref_id', 'reference'),
+        ('bot_user_balance', 'telegram_user_id', 'integer'),
+        ('bot_user_balance', 'balance_tokens', 'integer'),
         ('free_usage_events', 'id', 'row_id'),
         ('free_usage_events', 'created_at', 'timestamp'),
         ('free_usage_events', 'status', 'text'),
@@ -23,7 +26,19 @@ WITH required_columns(table_name, column_name, type_group) AS (
         ('yookassa_payment_intents', 'amount_rub', 'money'),
         ('yookassa_payment_intents', 'state', 'text'),
         ('yookassa_payment_intents', 'provider_status', 'text'),
-        ('yookassa_payment_intents', 'metadata', 'json')
+        ('yookassa_payment_intents', 'metadata', 'json'),
+        ('yookassa_payment_intents', 'tokens', 'integer'),
+        ('yookassa_payment_intents', 'payment_type', 'text'),
+        ('yookassa_refunds', 'payment_id', 'text'),
+        ('yookassa_refunds', 'status', 'text'),
+        ('nabex_tbank_orders', 'id', 'row_id'),
+        ('nabex_tbank_orders', 'state', 'text'),
+        ('nabex_tbank_orders', 'applied_at', 'timestamp'),
+        ('nabex_tbank_orders', 'user_id', 'integer'),
+        ('nabex_tbank_orders', 'tokens', 'integer'),
+        ('nabex_tbank_orders', 'plan_code', 'text'),
+        ('nabex_tbank_orders', 'amount_kopecks', 'integer'),
+        ('nabex_tbank_orders', 'bank_payment_id', 'text')
 ), expected_types(type_group, allowed_types) AS (
     VALUES
         ('integer', ARRAY['smallint', 'integer', 'bigint']::regtype[]),
