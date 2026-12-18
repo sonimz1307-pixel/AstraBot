@@ -5,7 +5,6 @@ Production payments, or external Redis/PostgreSQL endpoints are used.
 """
 import os
 import unittest
-from pathlib import Path
 from uuid import uuid4
 
 os.environ.setdefault(
@@ -18,7 +17,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 import queue_redis
-from tests.test_partner_topup_idempotency_postgres import FIXTURE, MIGRATION
+from test_partner_topup_idempotency_postgres import FIXTURE, MIGRATION
 
 
 @unittest.skipUnless(
@@ -132,7 +131,7 @@ class PartnerPaymentRedisPostgresIntegrationTests(unittest.IsolatedAsyncioTestCa
                 ).fetchone()[0]
                 balance = conn.execute(
                     "SELECT earned_total_rub, available_balance_rub "
-                    "FROM public.partner_balances WHERE partner_user_id=97001"
+                    "FROM public.partner_balances WHERE partner_user_id=79001"
                 ).fetchone()
 
             self.assertEqual(commission_count, 1)
