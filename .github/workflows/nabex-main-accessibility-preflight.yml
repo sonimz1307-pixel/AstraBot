@@ -111,6 +111,8 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check web_workspace_frontend/app.js
+      - name: Run prompt request deduplication regression tests
+        run: node --test tests/workspace-prompt-request-dedup.test.cjs
           node --check web_workspace_frontend/nabex-workspace-loader.js
           node --check web_workspace_frontend/nabex-showcase-media.js
       - name: Check RU/EN language script syntax
