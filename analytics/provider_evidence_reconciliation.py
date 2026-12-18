@@ -180,6 +180,8 @@ def ingest_provider_snapshot_from_redis(
     creation occur. Wan 3.0 remains ledger-mapped without Redis.
     """
     normalized_route = str(route or "").strip().lower()
+    if normalized_route not in _SUPPORTED_ROUTES:
+        raise ValueError("Unsupported provider evidence route")
     if normalized_route == "wan3":
         return ingest_provider_snapshot(
             analytics_connection,
