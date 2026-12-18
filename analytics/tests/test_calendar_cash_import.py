@@ -66,9 +66,17 @@ class CalendarCashImportTests(unittest.TestCase):
                            for kind in ("payments", "refunds")],
             "allocations_file": "allocation.csv",
             "bank_postings_file": "bank.csv",
-            "coverage": {category: dict(coverage_start="2026-04-01", coverage_end="2026-05-01",
-                                        source_ref="verified-payout-coverage")
-                         for category in ("receipts", "payment_fees", "cash_refunds")},
+            "coverage": {
+                "receipts": dict(coverage_start="2026-04-01", coverage_end="2026-05-01",
+                                 source_ref="verified-payout-coverage", control_entry_count=1,
+                                 control_total_rub="100.00"),
+                "payment_fees": dict(coverage_start="2026-04-01", coverage_end="2026-05-01",
+                                     source_ref="verified-payout-coverage", control_entry_count=1,
+                                     control_total_rub="2.50"),
+                "cash_refunds": dict(coverage_start="2026-04-01", coverage_end="2026-05-01",
+                                     source_ref="verified-payout-coverage", control_entry_count=1,
+                                     control_total_rub="25.00"),
+            },
         }), encoding="utf-8")
         return manifest_path
 
