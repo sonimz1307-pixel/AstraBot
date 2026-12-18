@@ -54,7 +54,7 @@ test('authenticated empty Site Creator renders local workspace state', () => {
   assert.match(html, /Скачать образец брифа/);
 });
 
-test('module import and render do not call APIs, bill tokens, or start generation', () => {
+test('empty-state render remains side-effect-free', () => {
   let forbiddenCalls = 0;
   const ctx = context({
     state: { authToken: 'test-token', me: { id: 'test-user' } },
