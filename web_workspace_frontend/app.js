@@ -3674,7 +3674,9 @@ async function drawSwitchxMaskSourceToCanvas(source, width, height) {
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Number(width || image?.naturalWidth || image?.videoWidth || image?.width || 1));
   canvas.height = Math.max(1, Number(height || image?.naturalHeight || image?.videoHeight || image?.height || 1));
-  const ctx = canvas.getContext('2d');
+  // This canvas is immediately read back as pixels by the mask converters.
+  // Hint the browser to optimize frequent getImageData() access on this surface.
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
   return canvas;
