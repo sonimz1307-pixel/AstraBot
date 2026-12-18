@@ -264,6 +264,40 @@ class GenerationCenterHandlerTests(unittest.IsolatedAsyncioTestCase):
             charge.assert_not_called()
             enqueue.assert_not_awaited()
 
+    async def test_home_button_returns_main_menu_without_generation_or_reset(self):
+        import main as bot
+        with (
+            patch.object(bot, "STATE", {}),
+            patch.object(bot, "PROCESSED_MESSAGES", {}),
+            patch.object(bot, "_schedule_track_user_activity"),
+            patch.object(bot, "_is_admin", return_value=False),
+            patch.object(bot, "_tg_generation_center_preview", new_callable=AsyncMock) as read,
+            patch.object(bot, "tg_send_message", new_callable=AsyncMock) as send,
+            patch.object(bot, "add_tokens") as charge,
+            patch.object(bot, "enqueue_job", new_callable=AsyncMock) as enqueue,
+            patch.object(bot, "sb_clear_user_state") as clear,
+        ):
+            st = bot._ensure_state(101, 101)
+            i = 0
+            for flag in ("0", "1"):
+                with patch.dict(os.environ, {"NABEX_TG_GENERATION_CENTER": flag}):
+                    for mode in ("chat", "seedance_omni", "gpt_image_26_t2i"):
+                        for label in ("🏠 Главное меню", "🏠\ufe0f  ГЛАВНОЕ МЕНЮ"):
+                            i += 1
+                            st.update(mode=mode, ai_chat_mode="menu", seedance_omni={"prompt": "keep draft"})
+                            send.reset_mock()
+                            await bot._process_telegram_update_impl({"message": {
+                                "message_id": i, "chat": {"id": 101, "type": "private"},
+                                "from": {"id": 101}, "text": label,
+                            }})
+                            send.assert_awaited_once_with(101, "Главное меню.", reply_markup=bot._main_menu_for(101))
+                            self.assertEqual(st["mode"], "chat")
+                            self.assertEqual(st["seedance_omni"], {"prompt": "keep draft"})
+            read.assert_not_awaited()
+            charge.assert_not_called()
+            enqueue.assert_not_awaited()
+            clear.assert_not_called()
+
     async def test_group_entry_does_not_read_history(self):
         import main as bot
         with (
