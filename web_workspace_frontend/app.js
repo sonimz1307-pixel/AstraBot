@@ -193,6 +193,7 @@ const runtime = {
   musicToolPollTimer: null,
   musicSourceFile: null,
   showcaseMediaObserver: null,
+  showcaseMediaInitialized: false,
   saveStateTimer: null,
   saveStatePending: false,
   pendingTopupInFlight: false,
@@ -13054,8 +13055,11 @@ init();
 
 
 function initShowcaseMedia() {
+  // The showcase DOM is static; keep one observer instead of rebuilding it on every render.
+  if (runtime.showcaseMediaInitialized) return;
   const videos = Array.from(document.querySelectorAll('[data-autoplay-observe]'));
   if (!videos.length) return;
+  runtime.showcaseMediaInitialized = true;
 
   // NABEX_SHOWCASE_FALLBACK_V1: keep the category artwork visible until a real video frame is ready.
   const bindVideoFallback = (video) => {
@@ -13077,11 +13081,6 @@ function initShowcaseMedia() {
     if (video.readyState >= 2) markReady();
   };
   videos.forEach(bindVideoFallback);
-
-  if (runtime.showcaseMediaObserver) {
-    runtime.showcaseMediaObserver.disconnect();
-    runtime.showcaseMediaObserver = null;
-  }
 
   const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const playVideo = (video) => {
