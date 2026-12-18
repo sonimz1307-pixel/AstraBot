@@ -181,6 +181,21 @@ class ProviderEvidenceReconciliationTests(unittest.TestCase):
         redis.delete.assert_not_called()
         dispatcher.assert_called_once()
 
+    def test_async_redis_collector_rejects_unknown_route_before_get(self):
+        redis = AsyncMock()
+        with self.assertRaisesRegex(ValueError, "Unsupported provider evidence route"):
+            __import__("asyncio").run(
+                ingest_provider_snapshot_from_redis(
+                    self.analytics, self.ledger, redis,
+                    route="unknown-route", queue_name="seedance25",
+                    job=self.job, model="model-x",
+                    observed_at="2026-12-06T12:00:00Z",
+                )
+            )
+        redis.get.assert_not_awaited()
+        redis.set.assert_not_called()
+        redis.delete.assert_not_called()
+
     def test_async_redis_collector_rejects_key_component_injection_before_get(self):
         for queue_name, job in (
             ("seedance25:other", self.job),
