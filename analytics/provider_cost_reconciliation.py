@@ -4,10 +4,12 @@ from datetime import date
 
 from analytics.fx import convert_to_rub
 from analytics.provider_cost_import import reconcile_provider_costs
+from analytics.financial_source_coverage import verify_financial_source_coverage
 
 
 def reconcile_imported_provider_costs(staging, ledger, *, provider, source_documents,
-                                      expected_entry_ids=None):
+                                      expected_entry_ids=None, coverage_manifest=None,
+                                      period_start=None, period_end=None):
     """Reconcile one provider's selected exports with the exact original debits.
 
     The caller supplies idle, separately authorized read connections. Supply
@@ -23,6 +25,9 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
     expected = None if expected_entry_ids is None else _unique_identifiers(expected_entry_ids, "invoice entry IDs")
     if expected is not None and not expected:
         raise ValueError("At least one independently verified invoice entry ID is required")
+    coverage_inputs = (coverage_manifest is not None, period_start is not None, period_end is not None)
+    if any(coverage_inputs) and not all(coverage_inputs):
+        raise ValueError("Coverage manifest and both reporting period boundaries are required together")
 
     with staging.transaction():
         with staging.cursor() as cursor:
@@ -67,12 +72,20 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
 
     charges, ambiguous_refs = _read_debits(ledger, generations)
     result = reconcile_provider_costs(costs, generations, charges)
+    coverage = None
+    if coverage_manifest is not None:
+        coverage = verify_financial_source_coverage(
+            costs, source_kind="provider_cost", period_start=period_start,
+            period_end=period_end, documents=coverage_manifest,
+        )
+    result["source_coverage_verified"] = bool(coverage and coverage["is_complete"])
+    result["source_coverage"] = coverage
     ambiguous_tasks = {job["generation_ref"] for job in generations if job["charge_ref"] in ambiguous_refs}
     for issue in result["issues"]:
         if issue["reason"] == "charge_not_found" and issue["generation_ref"] in ambiguous_tasks:
             issue["reason"] = "charge_ambiguous"
     matched_ids = set(result["matched_entry_ids"])
-    result["invoice_verified"] = expected is not None
+    result["invoice_verified"] = expected is not None and result["source_coverage_verified"]
     # Internal staging evidence only; never expose these identifiers over MCP.
     result["matched_charge_refs"] = sorted({
         job["charge_ref"] for job in generations
