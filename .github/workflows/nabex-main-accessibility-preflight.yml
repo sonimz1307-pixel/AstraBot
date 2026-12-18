@@ -28,6 +28,7 @@ on:
       - 'tests/test_history_compact_compatibility.mjs'
       - 'tests/test_history_thumbnail_performance.mjs'
       - 'tests/test_mobile_studio_switch_perf.mjs'
+      - 'tests/test_music_history_auth_isolation.mjs'
       - 'app/routers/web_workspace_api.py'
       - 'seedance_25_kie.py'
       - 'tests/test_seedance25_prompt_validation.py'
@@ -55,6 +56,7 @@ on:
       - 'tests/test_history_compact_compatibility.mjs'
       - 'tests/test_history_thumbnail_performance.mjs'
       - 'tests/test_mobile_studio_switch_perf.mjs'
+      - 'tests/test_music_history_auth_isolation.mjs'
       - 'app/routers/web_workspace_api.py'
       - 'seedance_25_kie.py'
       - 'tests/test_seedance25_prompt_validation.py'
@@ -116,6 +118,8 @@ jobs:
           node --check web_workspace_frontend/nabex-showcase-media.js
       - name: Run prompt request deduplication regression tests
         run: node --test tests/workspace-prompt-request-dedup.test.cjs
+      - name: Run music history auth-isolation regression
+        run: node tests/test_music_history_auth_isolation.mjs
       - name: Check RU/EN language script syntax
         run: node --check web_workspace_frontend/nabex-language-v3.js
       - name: Run RU/EN language switch regression
