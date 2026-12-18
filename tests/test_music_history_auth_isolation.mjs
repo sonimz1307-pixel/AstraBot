@@ -92,10 +92,10 @@ test('invalid auth token clears music history and its loading state', () => {
   const authEnd = source.indexOf('\n}', authStart);
   assert.ok(authStart >= 0 && authEnd > authStart, 'loadMe function must exist');
   const authFailure = source.slice(authStart, authEnd);
-  assert.match(authFailure, /state\\.authToken = ''/);
-  assert.match(authFailure, /state\\.musicHistory\\.items = \\[\\]/);
-  assert.match(authFailure, /state\\.musicHistory\\.selectedId = ''/);
-  assert.match(authFailure, /state\\.musicHistory\\.selectedItem = null/);
-  assert.match(authFailure, /state\\.musicHistory\\.loading = false/);
-  assert.match(authFailure, /state\\.musicHistory\\.loaded = false/);
+  assert.match(authFailure, /state\.authToken = ''/);
+  assert.match(authFailure, /state\.musicHistory\.items = \[\]/);
+  assert.match(authFailure, /state\.musicHistory\.selectedId = ''/);
+  assert.match(authFailure, /state\.musicHistory\.selectedItem = null/);
+  assert.match(authFailure, /state\.musicHistory\.loading = false/);
+  assert.match(authFailure, /state\.musicHistory\.loaded = false/);
 });
