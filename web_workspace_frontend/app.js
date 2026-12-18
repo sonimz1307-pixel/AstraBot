@@ -8199,6 +8199,8 @@ function renderVideoInspector() {
             </div>
           `).join('') : `<div class="empty-state">Пока нет сохранённых видео.</div>`}
         </div>
+        ${state.history.hasMore ? `<button class="btn ghost full" data-action="load-more-video-history" ${state.history.loading ? 'disabled' : ''} style="margin-top:12px;">${state.history.loading ? 'Загружаю…' : 'Загрузить ещё 24'}</button>` : ''}
+        ${state.history.lastError ? `<div class="help-text" style="margin-top:10px;">${escapeHtml(state.history.lastError)}</div>` : ''}
       </div>
     `;
   }
@@ -8479,7 +8481,7 @@ function renderImageInspector() {
         <div class="mini-list" style="margin-top:14px;">
           ${state.imageHistory.loading ? `<div class="empty-state">Загружаю историю изображений...</div>` : ''}
           ${!state.imageHistory.loading && !items.length ? `<div class="empty-state">Пока нет сохранённых изображений.</div>` : ''}
-          ${!state.imageHistory.loading ? items.map((item) => {
+          ${items.map((item) => {
             const previewUrl = imageHistoryUrl(item);
             return `
             <div class="history-item compact ${state.imageHistory.selectedId === item.id ? 'active' : ''}">
@@ -8491,8 +8493,9 @@ function renderImageInspector() {
                 <button class="btn outline small" data-action="use-image-history-item" data-generation-id="${escapeHtml(item.id || '')}">В рабочую зону</button>
               </div>
             </div>`;
-          }).join('') : ''}
+          }).join('')}
         </div>
+        ${state.imageHistory.hasMore ? `<button class="btn ghost full" data-action="load-more-image-history" ${state.imageHistory.loading ? 'disabled' : ''} style="margin-top:12px;">${state.imageHistory.loading ? 'Загружаю…' : 'Загрузить ещё 24'}</button>` : ''}
         ${state.imageHistory.lastError ? `<div class="help-text" style="margin-top:12px;">${escapeHtml(state.imageHistory.lastError)}</div>` : ''}
       </div>
     `;
@@ -12352,6 +12355,12 @@ function handleAction(action, dataset = {}) {
       break;
     case 'refresh-image-history':
       loadImageHistory();
+      break;
+    case 'load-more-image-history':
+      loadImageHistory({ append: true });
+      break;
+    case 'load-more-video-history':
+      loadVideoHistory({ append: true });
       break;
     case 'use-image-history-item':
       loadImageHistoryItem(dataset.generationId, { silent: false }).then((item) => {
