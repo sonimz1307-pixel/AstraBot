@@ -11,7 +11,7 @@ from analytics.yookassa_registry import parse_yookassa_registry
 
 _REQUIRED_COLUMNS = {"event_id", "amount_rub"}
 _DATE_COLUMNS = {"posted_at", "posted_date_msk"}
-_COVERAGE_FIELDS = {"coverage_start", "coverage_end", "source_ref"}
+_COVERAGE_FIELDS = {"coverage_start", "coverage_end", "source_ref", "control_entry_count", "control_total_rub"}
 _SOURCE_FIELDS = _COVERAGE_FIELDS | {"files"}
 _PAYOUT_FIELDS = {"shop_id", "payout_id", "source_ref"}
 _PAYOUT_MANIFEST_FIELDS = {"registries", "allocations_file", "bank_postings_file", "coverage"}
@@ -48,7 +48,7 @@ def _load_calendar_sources(manifest_path):
             entries.extend(_read_csv(manifest_path.parent / filename, _REQUIRED_COLUMNS, require_posting_date=True,
                                      row_description="event ID, amount and one posting date"))
         sources[category] = dict(coverage_start=source["coverage_start"], coverage_end=source["coverage_end"],
-                                 source_ref=source["source_ref"], entries=entries)
+                                 source_ref=source["source_ref"], control_entry_count=source["control_entry_count"],\n                                 control_total_rub=source["control_total_rub"], entries=entries)
     return sources
 
 
@@ -80,7 +80,13 @@ def _load_yookassa_sources(manifest_path):
     for source in coverage.values():
         if not isinstance(source, dict) or source.keys() != _COVERAGE_FIELDS:
             raise ValueError("Each YooKassa coverage entry requires coverage dates and source_ref")
-    return {category: dict(**coverage[category], entries=rows) for category, rows in entries.items()}
+    return {
+        category: dict(
+            **coverage[category],
+            entries=rows,
+        )
+        for category, rows in entries.items()
+    }
 
 
 def _read_allocations(path):
