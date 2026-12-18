@@ -13,11 +13,11 @@ CASH_CATEGORIES = ("receipts", "cash_refunds", "payment_fees", "provider_costs",
 def calendar_cash_statement(*, start, end, sources):
     """Compute an end-exclusive Moscow calendar cash statement.
 
-    For each category, the caller provides a complete, independently verified
-    settlement export with coverage_start, coverage_end, source_ref and entries.
-    An entry contains a namespaced event_id and amount_rub, with a timezone-aware
-    posted_at or an explicitly verified posted_date_msk. A missing or partially
-    covered category stays unavailable.
+    Each category requires a complete, independently verified settlement
+    export. Its control_entry_count and control_total_rub must come from the
+    source export/manifest, not be inferred from the rows passed here. The
+    supplied rows must match both controls before any amount is reported.
+    A missing or partially covered category stays unavailable.
     """
     start_date, end_date = _period(start, end)
     if not isinstance(sources, dict) or set(sources).difference(CASH_CATEGORIES):
@@ -26,19 +26,35 @@ def calendar_cash_statement(*, start, end, sources):
     amounts = dict.fromkeys(CASH_CATEGORIES)
     coverage = {}
     seen = set()
+    seen_sources = set()
     for category in CASH_CATEGORIES:
         source = sources.get(category)
         if source is None:
             continue
         if not isinstance(source, dict) or not _canonical_ref(source.get("source_ref")):
             raise ValueError("Settlement coverage requires an independent source reference")
+        source_ref = source["source_ref"]
+        if source_ref in seen_sources:
+            raise ValueError("Duplicate settlement source reference across cash statement categories")
+        seen_sources.add(source_ref)
         covered_start, covered_end = _period(source.get("coverage_start"), source.get("coverage_end"))
-        total = _period_total(source.get("entries"), start_date, end_date, covered_start, covered_end, seen)
+        total, row_count = _period_total(
+            source.get("entries"), start_date, end_date, covered_start, covered_end, seen,
+        )
+        control_count = source.get("control_entry_count")
+        if type(control_count) is not int or control_count < 0:
+            raise ValueError("Settlement source requires an independently verified integer control_entry_count")
+        control_total = _nonnegative_rub(source.get("control_total_rub"))
+        if row_count != control_count or total["export_total"] != control_total:
+            raise ValueError("Settlement rows do not match the independent source control count and RUB total")
         complete = covered_start <= start_date and end_date <= covered_end
-        coverage[category] = dict(start=covered_start.isoformat(), end=covered_end.isoformat(),
-                                  source_ref=source["source_ref"], complete=complete)
+        coverage[category] = dict(
+            start=covered_start.isoformat(), end=covered_end.isoformat(),
+            source_ref=source_ref, complete=complete, controls_verified=True,
+            entry_count=row_count, control_entry_count=control_count,
+        )
         if complete:
-            amounts[category] = total
+            amounts[category] = total["period_total"]
 
     return dict(**statement(**amounts), start=start_date.isoformat(), end=end_date.isoformat(),
                 timezone=_MOSCOW.key, coverage=coverage)
@@ -64,7 +80,8 @@ def _calendar_date(value):
 def _period_total(entries, start, end, covered_start, covered_end, seen):
     if not isinstance(entries, (list, tuple)):
         raise ValueError("Settlement entries must be a list or tuple")
-    total = Decimal("0.00")
+    period_total = Decimal("0.00")
+    export_total = Decimal("0.00")
     for entry in entries:
         if not isinstance(entry, dict) or not _canonical_ref(entry.get("event_id")):
             raise ValueError("A settlement entry requires a stable event ID")
@@ -76,9 +93,10 @@ def _period_total(entries, start, end, covered_start, covered_end, seen):
         if not covered_start <= posted_day < covered_end:
             raise ValueError("Settlement event falls outside its declared source coverage")
         amount = _nonnegative_rub(entry.get("amount_rub"))
+        export_total += amount
         if start <= posted_day < end:
-            total += amount
-    return total
+            period_total += amount
+    return {"period_total": period_total, "export_total": export_total}, len(entries)
 
 
 def _moscow_posted_day(entry):
