@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 import os
+from httpx import ReadError
 from app.services.telegram_generation_center import read_workspace_generation_preview, SOURCES, format_workspace_generation_preview, is_generation_center_entry
 
 
@@ -75,6 +76,42 @@ class GenerationCenterTests(unittest.TestCase):
         db = FakeDB(failure=SOURCES["video"][0])
         result = read_workspace_generation_preview(db, 101, category_filter="video")
         self.assertEqual(result["unavailable_categories"], ["video"])
+        self.assertTrue(result["partial"])
+        self.assertEqual(len(db.calls), 1)
+
+    def test_transient_read_error_retries_once_with_same_owner(self):
+        table = SOURCES["voice"][0]
+        db = FakeDB({table: [row("voice", "2026-12-17T10:00:00Z")]})
+        execute = Query.execute
+        attempts = 0
+
+        def flaky(query):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise ReadError("private transport detail")
+            return execute(query)
+
+        with patch.object(Query, "execute", flaky):
+            result = read_workspace_generation_preview(db, 101, category_filter="voice")
+        self.assertFalse(result["partial"])
+        self.assertEqual(result["items"][0]["id"], "voice")
+        self.assertEqual(len(db.calls), 2)
+        self.assertEqual(db.calls[0], db.calls[1])
+
+    def test_persistent_read_errors_allow_only_one_retry_per_preview(self):
+        db = FakeDB()
+        with patch.object(Query, "execute", side_effect=ReadError("private transport detail")):
+            result = read_workspace_generation_preview(db, 101)
+        self.assertEqual(result["unavailable_categories"], list(SOURCES))
+        self.assertEqual(len(db.calls), len(SOURCES) + 1)
+
+    def test_late_read_error_does_not_retry(self):
+        db = FakeDB()
+        with patch.object(Query, "execute", side_effect=ReadError("private transport detail")), patch(
+            "app.services.telegram_generation_center.monotonic", side_effect=[0.0, 1.6]
+        ):
+            result = read_workspace_generation_preview(db, 101, category_filter="voice")
         self.assertTrue(result["partial"])
         self.assertEqual(len(db.calls), 1)
 

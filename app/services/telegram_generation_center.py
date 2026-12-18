@@ -6,6 +6,8 @@ No media URLs, prompts, provider task IDs, or billing records are returned.
 """
 from datetime import datetime, timezone
 import logging
+from time import monotonic
+from httpx import ReadError
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +78,8 @@ def read_workspace_generation_preview(client, user_id: int, limit: int = 10, *, 
         raise ValueError("limit out of range")
     if not isinstance(category_filter, str) or (category_filter != "all" and category_filter not in SOURCES):
         raise ValueError("invalid category filter")
+    started = monotonic()
+    retry_used = False
     items, unavailable = [], []
     owner = str(user_id)
     sources = SOURCES if category_filter == "all" else {category_filter: SOURCES[category_filter]}
@@ -83,15 +87,25 @@ def read_workspace_generation_preview(client, user_id: int, limit: int = 10, *, 
         try:
             if client is None:
                 raise RuntimeError("source unavailable")
-            response = (
-                client.table(table)
-                .select(f"id,user_id,{model_field},status,origin,created_at")
-                .eq("user_id", owner)
-                .is_("deleted_at", "null")
-                .order("created_at", desc=True)
-                .limit(limit)
-                .execute()
-            )
+            def select_rows():
+                return (
+                    client.table(table)
+                    .select(f"id,user_id,{model_field},status,origin,created_at")
+                    .eq("user_id", owner)
+                    .is_("deleted_at", "null")
+                    .order("created_at", desc=True)
+                    .limit(limit)
+                    .execute()
+                )
+
+            try:
+                response = select_rows()
+            except ReadError:
+                # A single retry per preview, only early in the existing time budget.
+                if retry_used or monotonic() - started >= 1.5:
+                    raise
+                retry_used = True
+                response = select_rows()
             rows = response.data
             if not isinstance(rows, list) or len(rows) > limit:
                 raise ValueError("unexpected source response")
