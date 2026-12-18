@@ -38,14 +38,24 @@ def read_selected_model_profitability(
         reporting_start_at=reporting_start_at, reporting_end_at=reporting_end_at,
     )
     fees = _verified_model_payment_fees(fifo, payment_fee_entries, expected_payment_fee_ids)
-    summaries = {
-        provider: reconcile_imported_provider_costs(
+    summaries = {}
+    for provider, selection in (provider_invoices or {}).items():
+        coverage_manifest = selection.get("coverage_manifest")
+        coverage_kwargs = {}
+        if coverage_manifest is not None:
+            if reporting_start_at is None or reporting_end_at is None:
+                raise ValueError("Provider source coverage requires explicit reporting period boundaries")
+            coverage_kwargs = {
+                "coverage_manifest": coverage_manifest,
+                "period_start": reporting_start_at,
+                "period_end": reporting_end_at,
+            }
+        summaries[provider] = reconcile_imported_provider_costs(
             staging, billing, provider=provider,
             source_documents=selection.get("source_documents"),
             expected_entry_ids=selection.get("expected_entry_ids"),
+            **coverage_kwargs,
         )
-        for provider, selection in (provider_invoices or {}).items()
-    }
     # Compare the selected debit references, including bonus-funded jobs.
     # Refunded or failed jobs need separate classification before scope
     # certification; conservatively withhold costs on any mismatch.
@@ -59,6 +69,7 @@ def read_selected_model_profitability(
         bool(expected_refs) and bool(summaries)
         and all(summary.get("is_reconciled") is True
                 and summary.get("invoice_verified") is True
+            and summary.get("source_coverage_verified") is True
                 for summary in summaries.values())
         and len(matched_refs) == len(set(matched_refs))
         and set(matched_refs) == expected_refs
