@@ -104,6 +104,37 @@ class RedisReleaseIntegrationTests(unittest.TestCase):
             delete_fixture_release(self.client, self.secret,
                                    self.group, ttl_seconds=MAX_TTL_SECONDS + 1)
 
+    def test_deleted_tombstone_survives_aof_restart(self):
+        self.assertTrue(claim_fixture_release(self.client, self.secret,
+                                              "fixture-release-before-delete", self.group,
+                                              ttl_seconds=3600))
+        self.assertTrue(delete_fixture_release(self.client, self.secret,
+                                               self.group, ttl_seconds=3600))
+        deleted_before = set(self.client.scan_iter("nabex:seo:fixture:deleted:v1:*"))
+        self.assertEqual(len(deleted_before), 5)
+        subprocess.run(["docker", "restart", "seo-fixture-redis"],
+                       check=True, timeout=15, capture_output=True)
+        for _ in range(30):
+            try:
+                self.client.ping()
+                break
+            except Exception:
+                time.sleep(0.25)
+        self.assertTrue(self.client.ping())
+        deleted_after = set(self.client.scan_iter("nabex:seo:fixture:deleted:v1:*"))
+        self.assertEqual(deleted_before, deleted_after)
+        self.assertFalse(claim_fixture_release(self.client, self.secret,
+                                               "fixture-replay-after-restart", self.group))
+
+    def test_redis_failure_fails_closed_for_claim_and_delete(self):
+        class Unavailable:
+            def eval(self, *args):
+                raise TimeoutError("fixture redis unavailable")
+        unavailable = Unavailable()
+        self.assertFalse(claim_fixture_release(unavailable, self.secret,
+                                               "fixture-fail-closed", self.group))
+        self.assertFalse(delete_fixture_release(unavailable, self.secret, self.group))
+
 
 if __name__ == "__main__":
     unittest.main()
