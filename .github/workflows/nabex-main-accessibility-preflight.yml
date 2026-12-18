@@ -14,6 +14,7 @@ on:
       - 'tests/test_workspace_startup_comparison.mjs'
       - 'tests/test_workspace_font_preconnect.mjs'
       - 'tests/test_workspace_switching_memory.mjs'
+      - 'tests/test_workspace_navigation_request_cache.mjs'
       - 'web_workspace_frontend/nabex-showcase-media.js'
       - 'tests/test_showcase_media_fallback.mjs'
       - 'tests/test_desktop_accessibility_main.mjs'
@@ -133,6 +134,8 @@ jobs:
         run: node tests/test_deferred_workspace_runtime.mjs
       - name: Run Workspace switching and memory regression
         run: node tests/test_workspace_switching_memory.mjs
+      - name: Run Workspace navigation request-cache regression
+        run: node tests/test_workspace_navigation_request_cache.mjs
       - name: Run main versus candidate startup comparison
         run: node tests/test_workspace_startup_comparison.mjs
       - name: Verify compact history and thumbnail behavior
