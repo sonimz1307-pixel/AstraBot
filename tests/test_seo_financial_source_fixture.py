@@ -148,3 +148,41 @@ class TbankBridgeTests(unittest.TestCase):
         _, customer, at, evidence = self.row()
         with self.assertRaises(ValueError):
             self.bridge([("12345",customer,at,evidence)])
+
+
+class TbankRefundBridgeTests(unittest.TestCase):
+    def entry(self):
+        return dict(entry_id="fixture-refund", order_id="fixture-order",
+                    bank_payment_id="fixture-payment", source_ref="fixture-statement",
+                    currency="RUB", amount_kopecks=2500, state="confirmed",
+                    kind="cash_refund", effective_at=AT+timedelta(days=1))
+
+    def bridge(self, entries, expected=("fixture-refund",)):
+        from seo_financial_source_fixture import tbank_refunds
+        return tbank_refunds([TbankBridgeTests().row()], entries, expected, account=ACCOUNT)
+
+    def test_partial_and_full(self):
+        for amount in (2500,10025):
+            e = self.entry()
+            e["amount_kopecks"] = amount
+            refunds = self.bridge([e])
+            result = calculate([Visit("fixture-customer","video",AT)], [],
+                TbankBridgeTests().bridge([TbankBridgeTests().row()]),
+                observed_from=AT-timedelta(days=1), as_of=AT+timedelta(days=2),
+                refunds=refunds)
+            self.assertEqual(result["totals"]["net_after_observed_refunds_kopecks"],10025-amount)
+
+    def test_duplicate(self):
+        self.assertIsNone(self.bridge([self.entry(),self.entry()]))
+
+    def test_missing_evidence(self):
+        self.assertIsNone(self.bridge([self.entry()],None))
+        self.assertIsNone(self.bridge([]))
+        self.assertEqual(self.bridge([],()),[])
+
+    def test_invalid_refund(self):
+        for key,value in (("amount_kopecks",10026),("bank_payment_id","fixture-other"),
+                          ("kind","token_refund"),("state","pending"),
+                          ("effective_at",None),("effective_at",AT-timedelta(days=1))):
+            with self.subTest(key=key):
+                self.assertIsNone(self.bridge([{**self.entry(),key:value}]))
