@@ -4310,6 +4310,30 @@ def _workspace_midjourney_action_reason(action_type: str) -> str:
 
 
 
+def _serialize_workspace_image_history_card(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Return only fields required to render an image-history card.
+
+    The detail endpoint remains the source of full generation settings and
+    metadata when a user opens a history item.
+    """
+    payload = _serialize_workspace_image_generation(row)
+    card_fields = (
+        "id",
+        "provider",
+        "model",
+        "prompt",
+        "status",
+        "preset_slug",
+        "image_url",
+        "download_url",
+        "after_image_url",
+        "thumbnail_url",
+        "created_at",
+        "completed_at",
+    )
+    return {key: payload.get(key) for key in card_fields if key in payload}
+
+
 def _serialize_workspace_image_generation(row: Dict[str, Any]) -> Dict[str, Any]:
     image_urls = _workspace_json_field(row.get("image_urls_json"), [])
     if not image_urls:
@@ -9384,7 +9408,7 @@ async def workspace_image_history(
             .execute()
         )
         rows = getattr(resp, "data", None) or []
-        items = [_serialize_workspace_image_generation(row) for row in rows if isinstance(row, dict)]
+        items = [_serialize_workspace_image_history_card(row) for row in rows if isinstance(row, dict)]
         return {
             "ok": True,
             "items": items,
