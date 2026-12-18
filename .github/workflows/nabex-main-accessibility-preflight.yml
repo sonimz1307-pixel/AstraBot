@@ -12,6 +12,7 @@ on:
       - 'tests/test_showcase_media_fallback.mjs'
       - 'tests/test_desktop_accessibility_main.mjs'
       - 'tests/test_mobile_showcase_lazy_load.mjs'
+      - 'tests/test_history_thumbnail_performance.mjs'
       - 'web_workspace_frontend/tariffs.html'
       - 'web_workspace_frontend/nabex-language-v3.js'
       - 'web_workspace_frontend/nabex-language.css'
@@ -33,6 +34,7 @@ on:
       - 'tests/test_showcase_media_fallback.mjs'
       - 'tests/test_desktop_accessibility_main.mjs'
       - 'tests/test_mobile_showcase_lazy_load.mjs'
+      - 'tests/test_history_thumbnail_performance.mjs'
       - 'web_workspace_frontend/tariffs.html'
       - 'web_workspace_frontend/nabex-language-v3.js'
       - 'web_workspace_frontend/nabex-language.css'
@@ -98,5 +100,7 @@ jobs:
         run: node tests/test_desktop_accessibility_main.mjs
       - name: Run mobile Workspace and showcase lazy-loading regression
         run: node tests/test_mobile_showcase_lazy_load.mjs
+      - name: Run history pagination and thumbnail performance contract
+        run: node tests/test_history_thumbnail_performance.mjs
       - name: Run showcase media fallback regression
         run: node tests/test_showcase_media_fallback.mjs
