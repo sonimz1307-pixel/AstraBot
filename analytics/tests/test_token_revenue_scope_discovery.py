@@ -62,7 +62,15 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
             "charge_reason": "seedance25_video",
             "status": "success",
         }])
-        self.assertTrue(result["is_discovery_complete"])
+        self.assertFalse(result["is_discovery_complete"])
+        self.assertIn(
+            {
+                "ledger_id": "ledger-3",
+                "charge_ref": "charge-1",
+                "reason": "token_refund_requires_full_history_reconciliation",
+            },
+            result["blockers"],
+        )
         self.assertEqual(result["billing_owner_count"], 1)
         self.assertEqual(billing.transactions, 1)
         self.assertEqual(staging.transactions, 1)
