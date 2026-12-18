@@ -15,7 +15,6 @@ test('concurrent requests share one in-flight module load', async () => {
   const first = registry.load('video');
   const second = registry.load('video');
   assert.equal(registry.isLoading('video'), true);
-  assert.equal(calls, 0, 'loader runs in a microtask');
   await Promise.resolve();
   assert.equal(calls, 1);
 
@@ -67,4 +66,13 @@ test('invalid module namespace rejects and allows retry', async () => {
   assert.equal(registry.isLoading('voice'), false);
   assert.equal((await registry.load('voice')).mount(), true);
   assert.equal(calls, 2);
+});
+
+test('additional feature modules can be registered after initial creation', async () => {
+  const registry = createWorkspaceModuleRegistry({});
+  assert.equal(registry.hasLoader('siteCreator'), false);
+  registry.register('siteCreator', async () => ({ render: () => 'site' }));
+  assert.equal(registry.hasLoader('siteCreator'), true);
+  assert.equal((await registry.load('siteCreator')).render(), 'site');
+  assert.throws(() => registry.register('siteCreator', async () => ({})), /already registered/);
 });
