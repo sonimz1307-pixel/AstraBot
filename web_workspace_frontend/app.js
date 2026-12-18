@@ -13027,9 +13027,13 @@ async function init() {
   }
   if (state.voice.voices.length === 0) loadVoices();
   if (state.studio === 'library' || state.prompts.categories.length === 0) loadPromptCategories();
-  await restorePendingVideoRun();
-  await restorePendingImageRun();
-  await restorePendingVoiceRun();
+  // Pending media restorations use separate state and endpoints; restore them
+  // concurrently so reopening the workspace does not wait on each history/status read.
+  await Promise.all([
+    restorePendingVideoRun(),
+    restorePendingImageRun(),
+    restorePendingVoiceRun(),
+  ]);
   if (state.video.switchxRefGenerationId && !state.video.switchxReferenceImageUrl && !['failed', 'error', 'completed'].includes(String(state.video.switchxReferenceStatus || '').toLowerCase())) {
     startSwitchxRefPolling({ immediate: true });
   }
