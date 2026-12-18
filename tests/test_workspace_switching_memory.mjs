@@ -45,9 +45,7 @@ try {
     for (const studio of studios) await visit(studio);
   }
 
-  if (typeof page.evaluate(() => window.gc) === 'function') {
-    await page.evaluate(() => { try { window.gc(); } catch (_) {} });
-  }
+  await page.evaluate(() => { if (typeof window.gc === 'function') window.gc(); });
   await page.waitForTimeout(100);
   const finalSamples = new Map();
   for (const studio of studios) finalSamples.set(studio, await visit(studio));
