@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 
 const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
-const studios = ['chat', 'video', 'image', 'voice', 'music', 'library', 'history', 'profile', 'partner'];
+const studios = ['chat', 'image', 'video', 'voice', 'music', 'library', 'history', 'partner'];
 const viewports = [
   { width: 390, height: 844 },
   { width: 320, height: 740 },
@@ -60,10 +60,10 @@ try {
           horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth,
           viewportWidth: window.innerWidth,
           bodyWidth: document.documentElement.scrollWidth,
-          navItemCount: document.querySelectorAll('#studioNav [data-studio]').length,
+          navItemCount: document.querySelectorAll('#mobileStudioMenu [data-studio]').length,
         }));
         assert.equal(snapshot.studio, studio, 'Expected studio to become active: ' + studio);
-        assert.equal(snapshot.navItemCount, studios.length, 'All nine studio navigation items must remain available');
+        assert.equal(snapshot.navItemCount, studios.length, 'All eight mobile studio navigation items must remain available');
         switchMetrics.push({
           studio,
           switchToPaintMs: elapsedMs,
