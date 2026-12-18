@@ -96,8 +96,16 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=(),
                      "user_id": _positive_int(item.get("user_id"), "top-up user_id"),
                      "remaining": tokens, "unit_price": amount / Decimal(tokens)})
 
+    # FIFO order must come from source timestamps, never an arbitrary ID sort.
+    # Two credits for the same owner at the same instant have no authoritative
+    # ordering, so reject them rather than silently choosing a different lot.
+    paid_credit_keys = [(lot["user_id"], lot["at"]) for lot in lots]
+    if len(paid_credit_keys) != len(set(paid_credit_keys)):
+        raise ValueError("Paid credit order is ambiguous")
+
     bonus_lots = {}
-    paid_credit_times = {(lot["user_id"], lot["at"]) for lot in lots} if bonus_credits else set()
+    bonus_credit_keys = set()
+    paid_credit_times = set(paid_credit_keys)
     for item in bonus_credits:
         if not isinstance(item, dict):
             raise ValueError("Each bonus credit must be a mapping")
@@ -106,8 +114,10 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=(),
             raise ValueError("Missing or duplicate bonus_id")
         user_id = _positive_int(item.get("user_id"), "bonus user_id")
         at = _timestamp(item.get("credited_at"), "bonus credited_at")
-        if (user_id, at) in paid_credit_times:
+        credit_key = (user_id, at)
+        if credit_key in paid_credit_times or credit_key in bonus_credit_keys:
             raise ValueError("Paid and bonus credit order is ambiguous")
+        bonus_credit_keys.add(credit_key)
         bonus_lots[bonus_id] = {"at": at, "payment_id": None, "user_id": user_id,
                                 "remaining": _positive_int(item.get("tokens"), "bonus tokens")}
 
