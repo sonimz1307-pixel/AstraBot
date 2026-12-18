@@ -100,8 +100,9 @@ class RedisReleaseIntegrationTests(unittest.TestCase):
                                               "fixture-release-delete", self.group))
         self.assertTrue(delete_fixture_release(self.client, self.secret,
                                                self.group, ttl_seconds=60))
-        self.assertFalse(delete_fixture_release(self.client, self.secret,
-                                                self.group, ttl_seconds=MAX_TTL_SECONDS + 1))
+        with self.assertRaises(ValueError):
+            delete_fixture_release(self.client, self.secret,
+                                   self.group, ttl_seconds=MAX_TTL_SECONDS + 1)
 
 
 if __name__ == "__main__":
