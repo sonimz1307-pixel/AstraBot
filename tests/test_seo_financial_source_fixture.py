@@ -93,3 +93,58 @@ class FinancialBridgeTests(unittest.TestCase):
         costs[0]["entry_id"]="12345"
         with self.assertRaises(ValueError):
             self.costs((costs,jobs,charges,owners))
+
+
+class TbankBridgeTests(unittest.TestCase):
+    def row(self):
+        return ("fixture-order", "fixture-customer", AT,
+                ("fixture-order", "applied", AT, "fixture-customer", 5, None,
+                 10025, "fixture-payment", "fixture-customer", 5, "tbank_topup",
+                 "tbank", "fixture-order", "fixture-payment", "100.25",
+                 "fixture-ledger", AT))
+
+    def bridge(self, rows):
+        from seo_financial_source_fixture import tbank_payments
+        return tbank_payments(rows, account=ACCOUNT)
+
+    def test_receipt_attribution(self):
+        payments = self.bridge([self.row()])
+        self.assertEqual(payments, [Payment(PROVIDER,"fixture-order","fixture-customer",AT,10025,"applied")])
+        result = calculate([Visit("fixture-customer","video",AT)], [], payments,
+            observed_from=AT-timedelta(days=1), as_of=AT+timedelta(days=1))
+        self.assertEqual(result["sources"]["video"]["gross_confirmed_kopecks"],10025)
+
+    def test_duplicate(self):
+        self.assertIsNone(self.bridge([self.row(),self.row()]))
+
+    def test_mismatched_amount(self):
+        order, customer, at, evidence = self.row()
+        e = list(evidence)
+        e[14] = "100.24"
+        self.assertIsNone(self.bridge([(order,customer,at,e)]))
+
+    def test_unknown_owner(self):
+        order, _, at, evidence = self.row()
+        payments = self.bridge([(order,None,at,evidence)])
+        result = calculate([], [], payments, observed_from=AT-timedelta(days=1),
+                           as_of=AT+timedelta(days=1))
+        self.assertEqual(result["unattributed_payments"]["gross_confirmed_kopecks"],10025)
+
+    def test_unavailable_vs_empty(self):
+        self.assertIsNone(self.bridge(None))
+        self.assertEqual(self.bridge([]),[])
+
+    def test_pending_order(self):
+        order, customer, at, evidence = self.row()
+        e = list(evidence)
+        e[1] = "pending"
+        self.assertIsNone(self.bridge([(order,customer,at,e)]))
+
+    def test_wrong_owner(self):
+        order, _, at, evidence = self.row()
+        self.assertIsNone(self.bridge([(order,"fixture-other",at,evidence)]))
+
+    def test_nonfixture_order(self):
+        _, customer, at, evidence = self.row()
+        with self.assertRaises(ValueError):
+            self.bridge([("12345",customer,at,evidence)])
