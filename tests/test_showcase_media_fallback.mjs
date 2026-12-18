@@ -3,9 +3,10 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
-const [indexSource, appSource, cssSource] = await Promise.all([
+const [indexSource, appSource, mediaSource, cssSource] = await Promise.all([
   readFile(new URL('../web_workspace_frontend/index.html', import.meta.url), 'utf8'),
   readFile(new URL('../web_workspace_frontend/app.js', import.meta.url), 'utf8'),
+  readFile(new URL('../web_workspace_frontend/nabex-showcase-media.js', import.meta.url), 'utf8'),
   readFile(new URL('../web_workspace_frontend/styles.css', import.meta.url), 'utf8'),
 ]);
 
@@ -13,10 +14,12 @@ const videoTags = Array.from(indexSource.matchAll(/<video\b[^>]*>/g), (match) =>
 assert.equal(videoTags.length, 15, 'All 15 showcase videos must remain present');
 assert.ok(videoTags.every((tag) => /\sdata-showcase-src=/.test(tag) && /\spreload="none"/i.test(tag)),
   'All showcase videos must retain lazy source URLs and preload=none');
-assert.ok(appSource.includes('NABEX_SHOWCASE_FALLBACK_V1'), 'The media fallback state handler must be installed');
-assert.match(appSource, /addEventListener\('loadeddata', markReady\)/);
-assert.match(appSource, /addEventListener\('canplay', markReady\)/);
-assert.match(appSource, /addEventListener\('error', markFailed\)/);
+assert.match(appSource, /import\('\.\/nabex-showcase-media\.js'\)/, 'Showcase media must be dynamically imported');
+assert.ok(!appSource.includes('NABEX_SHOWCASE_FALLBACK_V1'), 'Showcase media implementation must not remain in the startup bundle');
+assert.ok(mediaSource.includes('NABEX_SHOWCASE_FALLBACK_V1'), 'The media fallback state handler must live in the lazy module');
+assert.match(mediaSource, /addEventListener\('loadeddata', markReady\)/);
+assert.match(mediaSource, /addEventListener\('canplay', markReady\)/);
+assert.match(mediaSource, /addEventListener\('error', markFailed\)/);
 assert.match(cssSource, /\.showcase-video\s*\{[^}]*opacity:\s*0;[^}]*background:\s*transparent;/s);
 assert.match(cssSource, /\.showcase-video\.showcase-video--ready\s*\{[^}]*opacity:\s*1;/s);
 assert.ok(cssSource.includes('.hero-stack-card--video') && cssSource.includes('linear-gradient'),
@@ -32,6 +35,7 @@ try {
   });
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.body.classList.contains('showcase-view'), { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('.hero-stack-card--video video')?.dataset.showcaseFallbackBound === 'true', { timeout: 10000 });
 
   const states = await page.evaluate(() => {
     const video = document.querySelector('.hero-stack-card--video video');
@@ -59,7 +63,23 @@ try {
   assert.equal(states.failed, '0', 'A failed video must return to the visible card fallback');
   assert.ok(states.fallbackBackground.includes('linear-gradient'), 'The NABEX category gradient must remain visible behind failed media');
 
-  console.log('Showcase media fallback passed: lazy loading preserved; no black frame while loading or after an error.');
+  const mobilePage = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const mobileModuleRequests = [];
+  mobilePage.on('request', (request) => {
+    if (request.url().endsWith('/nabex-showcase-media.js')) mobileModuleRequests.push(request.url());
+  });
+  await mobilePage.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') return route.continue();
+    return route.abort();
+  });
+  await mobilePage.goto(baseUrl, { waitUntil: 'domcontentloaded' });
+  await mobilePage.waitForFunction(() => document.body.classList.contains('workspace-view'), { timeout: 10000 });
+  await mobilePage.waitForTimeout(300);
+  assert.equal(mobileModuleRequests.length, 0, 'Mobile Workspace startup must not request the showcase media module');
+  await mobilePage.close();
+
+  console.log('Showcase media fallback passed: dynamic module loads on desktop showcase; mobile Workspace skips it; fallback remains intact.');
 } finally {
   await browser.close();
 }
