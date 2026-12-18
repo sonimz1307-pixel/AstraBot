@@ -119,3 +119,63 @@ def payment_fee_expenses(fees, payments, orders, *, account, provider):
                                at, kopecks, "confirmed", provider=provider,
                                order=orders[row["payment_id"]]))
     return out if actual == expected else None
+
+
+def tbank_payments(rows, *, account):
+    """Reconcile synthetic sale/credit tuples using the pinned analytics verifier.
+
+    Rows are (fixture_order, fixture_customer_or_None, applied_at, evidence).
+    Evidence is a 17-column synthetic SQL result tuple. No real connection.
+    """
+    from analytics.tbank_receipts import _verified_tbank_orders, _receipt_totals
+    from seo_conversion_offline import Payment
+    from uuid import UUID
+
+    _fixture(account)
+    if rows is None:
+        return None
+    evidence_rows, ids, metadata = [], [], {}
+    bank_ids, ledger_ids = set(), set()
+    for order, customer, applied_at, evidence in rows:
+        _fixture(order)
+        if customer is not None:
+            _fixture(customer)
+        at = _utc(applied_at)
+        if len(evidence) != 17:
+            raise ValueError("invalid synthetic evidence")
+        e = tuple(evidence)
+        for i in (0, 3, 7, 8, 12, 13, 15):
+            _fixture(e[i])
+        if e[0] != order or e[2] != at or e[7] in bank_ids or e[15] in ledger_ids:
+            return None
+        if type(e[6]) is not int or not 0 < e[6] <= 2**53-1:
+            return None
+        if customer is not None and customer != e[3]:
+            return None
+        bank_ids.add(e[7])
+        ledger_ids.add(e[15])
+        uid = str(UUID(int=len(ids)+1))
+        ids.append(uid)
+        metadata[uid] = (order, customer, at)
+        evidence_rows.append((uid, *e[1:12], uid if e[12] == order else e[12], *e[13:]))
+
+    if len({v[0] for v in metadata.values()}) != len(ids):
+        return None
+
+    class SyntheticCursor:
+        def execute(self, query, params):
+            if set(params[0]) != set(ids):
+                raise ValueError("unexpected fixture query")
+        def fetchall(self):
+            return evidence_rows
+
+    try:
+        verified = _verified_tbank_orders(SyntheticCursor(), ids)
+    except ValueError:
+        return None
+    result = [Payment("tbank:" + account, metadata[k][0], metadata[k][1],
+                      metadata[k][2], v["amount_kopecks"], "applied")
+              for k, v in verified.items()]
+    if _receipt_totals(verified)["gross_receipts_rub"] != Decimal(sum(p.kopecks for p in result)).scaleb(-2):
+        return None
+    return result
