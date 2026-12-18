@@ -100,3 +100,10 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 - Added isolated tests for provider invoices, payment processor fees, late/unlisted documents, count and amount mismatches, provenance requirements and reporting boundaries.
 - Important limitation: matching controls do not authenticate the manifest or prove that its scope includes every provider account, shop, payout or export. Manifest authenticity and complete account coverage must be verified by the operator/source system before the result can support a final statement.
 - This is a pure validation helper. It does not read or write a database, fetch provider APIs, change Supabase, deploy or expose financial metrics.
+
+
+## Provider cost double-counting guard (2026-12-19)
+
+- Provider cost reconciliation now rejects a token-ledger charge reference assigned to more than one provider generation. A single debit can no longer be reused to validate multiple provider invoice lines/generations.
+- Added a regression test with two distinct provider task references sharing one billing charge reference; reconciliation must fail closed.
+- This is a conservative integrity guard. It does not resolve the separate open question of legitimate multi-component invoices for one generation; those still require explicit component identifiers and independent source classification.
