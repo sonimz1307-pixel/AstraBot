@@ -11910,8 +11910,12 @@ function activateStudio(studio, options = {}) {
   if (state.studio === 'video' && previousStudio !== 'video') state.video.panel = 'params';
   if (state.studio === 'library' && !state.prompts.categories.length) loadPromptCategories();
   if (state.studio === 'voice' && !state.voice.voices.length) loadVoices();
-  if (state.studio === 'voice' && state.authToken) loadVoiceHistory({ silent: true, keepSelection: true }).catch(() => {});
-  if (state.studio === 'music' && state.authToken) loadMusicHistory({ silent: true, keepSelection: true }).catch(() => {});
+  if (state.studio === 'voice' && state.authToken && !state.voiceHistory.loaded && !state.voiceHistory.loading) {
+    loadVoiceHistory({ silent: true, keepSelection: true }).catch(() => {});
+  }
+  if (state.studio === 'music' && state.authToken && !state.musicHistory.loaded && !state.musicHistory.loading) {
+    loadMusicHistory({ silent: true, keepSelection: true }).catch(() => {});
+  }
   if (state.studio === 'history' && state.authToken) {
     loadSiteBuilderMeta({ silent: true }).catch(() => {});
     loadSiteBuilderProjects({ silent: true, keepSelection: true }).catch(() => {});
@@ -11922,8 +11926,12 @@ function activateStudio(studio, options = {}) {
   if (state.studio === 'partner' && state.authToken) {
     loadPartnerDashboard({ silent: true, force: false, renderNow: true }).catch(() => {});
   }
-  if (state.studio === 'video' && state.video.panel === 'library' && state.authToken) loadVideoHistory({ silent: true, keepSelection: true });
-  if (state.studio === 'image' && state.image.panel === 'library' && state.authToken) loadImageHistory({ silent: true, keepSelection: true });
+  if (state.studio === 'video' && state.video.panel === 'library' && state.authToken && !state.history.loaded && !state.history.loading) {
+    loadVideoHistory({ silent: true, keepSelection: true });
+  }
+  if (state.studio === 'image' && state.image.panel === 'library' && state.authToken && !state.imageHistory.loaded && !state.imageHistory.loading) {
+    loadImageHistory({ silent: true, keepSelection: true });
+  }
   if (!options.skipRender) render();
   if (!options.skipSave) saveState();
 }
