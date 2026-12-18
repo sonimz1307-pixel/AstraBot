@@ -6,7 +6,7 @@ supplies a fixture report loader and explicit synthetic authorizer.
 import asyncio
 from datetime import datetime
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from telegram_seo_attribution import SEO_SOURCES
 
@@ -123,6 +123,26 @@ def create_fixture_app(*, loader, authorize=None):
         try:
             data = await asyncio.wait_for(loader(), timeout=2.0)
             return JSONResponse(project_fixture_report(data))
+        except Exception:
+            return JSONResponse({"ok": False, "error": "fixture report unavailable"}, status_code=503)
+
+    @app.get("/fixture/seo-dashboard")
+    async def dashboard(request: Request):
+        try:
+            allowed = authorize is not None and authorize(request) is True
+        except Exception:
+            allowed = False
+        if not allowed:
+            return JSONResponse({"ok": False, "error": "forbidden"}, status_code=403)
+        if request.query_params:
+            return JSONResponse({"ok": False, "error": "fixed fixture report only"}, status_code=400)
+        try:
+            from seo_conversion_dashboard_fixture import render_fixture_report
+            data = await asyncio.wait_for(loader(), timeout=2.0)
+            return HTMLResponse(render_fixture_report(data), headers={
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                "Referrer-Policy": "no-referrer",
+            })
         except Exception:
             return JSONResponse({"ok": False, "error": "fixture report unavailable"}, status_code=503)
 
