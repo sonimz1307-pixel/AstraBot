@@ -1285,8 +1285,8 @@ class PostgresTests(unittest.TestCase):
                                                       "manifest_reference": "model-reader-2026-11",
                                                   }],
                                                   )},
-                reporting_start_at=datetime(2026, 11, 1),
-                reporting_end_at=datetime(2026, 11, 2),
+                reporting_start_at=datetime(2026, 11, 1, tzinfo=timezone.utc),
+                reporting_end_at=datetime(2026, 11, 2, tzinfo=timezone.utc),
             )
             row = result["models"][0]
             self.assertEqual(row["revenue_rub"], Decimal("500"))
