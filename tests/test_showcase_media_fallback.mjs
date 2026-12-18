@@ -3,20 +3,27 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
-const [indexSource, appSource, cssSource] = await Promise.all([
+const [indexSource, appSource, mediaSource, cssSource, loaderSource] = await Promise.all([
   readFile(new URL('../web_workspace_frontend/index.html', import.meta.url), 'utf8'),
   readFile(new URL('../web_workspace_frontend/app.js', import.meta.url), 'utf8'),
+  readFile(new URL('../web_workspace_frontend/nabex-showcase-media.js', import.meta.url), 'utf8'),
   readFile(new URL('../web_workspace_frontend/styles.css', import.meta.url), 'utf8'),
+  readFile(new URL('../web_workspace_frontend/nabex-workspace-loader.js', import.meta.url), 'utf8'),
 ]);
 
 const videoTags = Array.from(indexSource.matchAll(/<video\b[^>]*>/g), (match) => match[0]);
 assert.equal(videoTags.length, 15, 'All 15 showcase videos must remain present');
 assert.ok(videoTags.every((tag) => /\sdata-showcase-src=/.test(tag) && /\spreload="none"/i.test(tag)),
   'All showcase videos must retain lazy source URLs and preload=none');
-assert.ok(appSource.includes('NABEX_SHOWCASE_FALLBACK_V1'), 'The media fallback state handler must be installed');
-assert.match(appSource, /addEventListener\('loadeddata', markReady\)/);
-assert.match(appSource, /addEventListener\('canplay', markReady\)/);
-assert.match(appSource, /addEventListener\('error', markFailed\)/);
+assert.ok(loaderSource.includes('NABEX_SHOWCASE_FALLBACK_V1'), 'The media fallback safety layer must be installed before deferred app.js');
+assert.match(loaderSource, /addEventListener\('loadeddata', markReady\)/);
+assert.match(loaderSource, /addEventListener\('canplay', markReady\)/);
+assert.match(loaderSource, /addEventListener\('error', markFailed\)/);
+assert.match(appSource, /import\('\.\/nabex-showcase-media\.js'\)/, 'Showcase media controller must load on demand');
+assert.ok(mediaSource.includes('NABEX_SHOWCASE_FALLBACK_V1'), 'The extracted media module must retain its visual fallback contract');
+assert.match(mediaSource, /addEventListener\('loadeddata', markReady\)/);
+assert.match(mediaSource, /addEventListener\('canplay', markReady\)/);
+assert.match(mediaSource, /addEventListener\('error', markFailed\)/);
 assert.match(cssSource, /\.showcase-video\s*\{[^}]*opacity:\s*0;[^}]*background:\s*transparent;/s);
 assert.match(cssSource, /\.showcase-video\.showcase-video--ready\s*\{[^}]*opacity:\s*1;/s);
 assert.ok(cssSource.includes('.hero-stack-card--video') && cssSource.includes('linear-gradient'),

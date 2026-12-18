@@ -139,6 +139,12 @@ try {
   });
   assert.deepEqual(unnamedVisibleButtons, [], 'Every visible Desktop button must have an accessible name');
 
+  // The runtime is intentionally deferred on the public desktop showcase.
+  // Enter Workspace before testing iframe-title helpers owned by app.js.
+  await page.locator('[data-action="open-workspace"]').first().click();
+  await page.waitForFunction(() => document.body.classList.contains('workspace-view'), { timeout: 15000 });
+  await page.waitForFunction(() => !!document.querySelector('#studioNav [data-action="switch-studio"]'), { timeout: 15000 });
+
   await page.evaluate(() => {
     const frame = document.createElement('iframe');
     frame.id = 'nabex-a11y-main-generic-frame';
