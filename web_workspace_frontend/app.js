@@ -9941,6 +9941,7 @@ async function deleteImageHistoryItem(generationId) {
     const res = await apiFetch(`/api/workspace/image/history/${encodeURIComponent(generationIdText)}`, { method: 'DELETE' });
     if (!res.ok) throw new Error('delete_failed');
     state.imageHistory.items = state.imageHistory.items.filter((item) => item.id !== generationIdText);
+    if (state.imageHistory.hasMore) state.imageHistory.offset = Math.max(0, Number(state.imageHistory.offset || 0) - 1);
     if (state.imageHistory.selectedId === generationIdText) {
       state.imageHistory.selectedId = '';
       state.imageHistory.selectedItem = null;
@@ -10034,6 +10035,7 @@ async function deleteHistoryItem(generationId) {
     const res = await apiFetch(`/api/workspace/history/${encodeURIComponent(generationIdText)}`, { method: 'DELETE' });
     if (!res.ok) throw new Error('delete_failed');
     state.history.items = state.history.items.filter((item) => item.id !== generationIdText);
+    if (state.history.hasMore) state.history.offset = Math.max(0, Number(state.history.offset || 0) - 1);
     if (state.history.selectedId === generationIdText) {
       state.history.selectedId = '';
       state.history.selectedItem = null;
