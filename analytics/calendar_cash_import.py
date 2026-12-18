@@ -78,19 +78,14 @@ def _load_yookassa_sources(manifest_path):
     entries = reconcile_yookassa_payouts(registries, payout_allocations=allocations,
                                         bank_postings=bank)["entries_by_category"]
     coverage = manifest["coverage"]
-    payout_coverage_fields = {"coverage_start", "coverage_end", "source_ref"}
+    payout_coverage_fields = _COVERAGE_FIELDS
     if not isinstance(coverage, dict) or coverage.keys() != entries.keys():
         raise ValueError("YooKassa coverage must match the categories from the selected registries")
     for source in coverage.values():
         if not isinstance(source, dict) or source.keys() != payout_coverage_fields:
             raise ValueError("Each YooKassa coverage entry requires coverage dates and source_ref")
     return {
-        category: dict(
-            **coverage[category],
-            control_entry_count=len(rows),
-            control_total_rub=sum((_manifest_money(row["amount_rub"]) for row in rows), Decimal("0.00")),
-            entries=rows,
-        )
+        category: dict(**coverage[category], entries=rows)
         for category, rows in entries.items()
     }
 
