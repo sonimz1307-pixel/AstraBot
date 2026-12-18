@@ -238,7 +238,7 @@ class NanoBanana3TelegramWebhookTests(unittest.IsolatedAsyncioTestCase):
         welcome = [
             item.args[1]
             for item in send_message.await_args_list
-            if len(item.args) > 1 and isinstance(item.args[1], str) and item.args[1].startswith("Привет!")
+            if len(item.args) > 1 and isinstance(item.args[1], str) and item.args[1].startswith("👋 Добро пожаловать в NABEX AI!")
         ]
         self.assertEqual(len(welcome), 1)
         self.assertIn("GPT Image 2.6", welcome[0])
