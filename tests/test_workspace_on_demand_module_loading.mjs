@@ -25,9 +25,10 @@ try {
   assert.equal(requests.filter((path) => chunkPattern.test(path)).length, 0,
     'Site Creator chunk must not load during initial chat startup');
 
+  const chunkRequest = page.waitForRequest((request) => chunkPattern.test(new URL(request.url()).pathname), { timeout: 15000 });
   await page.locator('#studioNav [data-action="switch-studio"][data-studio="history"]').click();
+  await chunkRequest;
   await page.waitForFunction(() => document.querySelector('#workspaceBody')?.textContent.includes('Site Creator'));
-  await page.waitForFunction(() => requests.filter((path) => chunkPattern.test(path)).length === 1);
   assert.equal(requests.filter((path) => chunkPattern.test(path)).length, 1,
     'Site Creator chunk must load exactly once on first entry');
   assert.deepEqual(pageErrors, [], 'Lazy Site Creator rendering must not produce uncaught browser errors');
