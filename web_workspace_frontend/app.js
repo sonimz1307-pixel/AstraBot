@@ -194,6 +194,7 @@ const runtime = {
   musicSourceFile: null,
   showcaseMediaObserver: null,
   showcaseMediaInitialized: false,
+  historyLoadedAt: { image: 0, video: 0, music: 0, voice: 0 },
   saveStateTimer: null,
   saveStatePending: false,
   pendingTopupInFlight: false,
@@ -9337,6 +9338,7 @@ async function loadVoiceHistory(options = {}) {
     const items = Array.isArray(data.items) ? data.items : [];
     state.voiceHistory.items = items;
     state.voiceHistory.loaded = true;
+    runtime.historyLoadedAt.voice = Date.now();
 
     const preferredId = String(selectId || (keepSelection ? state.voiceHistory.selectedId : '') || '').trim();
     const selected = preferredId ? items.find((item) => String(item.id || '') === preferredId) : null;
@@ -9618,6 +9620,7 @@ async function loadVideoHistory(options = {}) {
     const items = Array.isArray(data.items) ? data.items : [];
     state.history.items = items;
     state.history.loaded = true;
+    runtime.historyLoadedAt.video = Date.now();
 
     const preferredId = String(selectId || '').trim() || (keepSelection ? String(state.history.selectedId || '').trim() : '');
     if (preferredId && items.some((item) => item.id === preferredId)) {
@@ -9671,6 +9674,7 @@ async function loadImageHistory(options = {}) {
     const items = Array.isArray(data.items) ? data.items : [];
     state.imageHistory.items = items;
     state.imageHistory.loaded = true;
+    runtime.historyLoadedAt.image = Date.now();
 
     const preferredId = String(selectId || '').trim() || (keepSelection ? String(state.imageHistory.selectedId || '').trim() : '');
     if (preferredId && items.some((item) => item.id === preferredId)) {
@@ -10739,6 +10743,7 @@ async function loadMusicHistory(options = {}) {
     const items = Array.isArray(data.items) ? data.items : [];
     state.musicHistory.items = items;
     state.musicHistory.loaded = true;
+    runtime.historyLoadedAt.music = Date.now();
 
     const preferredId = String(selectId || '').trim() || (keepSelection ? String(state.musicHistory.selectedId || '').trim() : '');
     if (preferredId && items.some((item) => item.id === preferredId)) {
@@ -11910,10 +11915,11 @@ function activateStudio(studio, options = {}) {
   if (state.studio === 'video' && previousStudio !== 'video') state.video.panel = 'params';
   if (state.studio === 'library' && !state.prompts.categories.length) loadPromptCategories();
   if (state.studio === 'voice' && !state.voice.voices.length) loadVoices();
-  if (state.studio === 'voice' && state.authToken && !state.voiceHistory.loaded && !state.voiceHistory.loading) {
+  const historyCacheFresh = (key) => Date.now() - (runtime.historyLoadedAt[key] || 0) < 30_000;
+  if (state.studio === 'voice' && state.authToken && (!state.voiceHistory.loaded || !historyCacheFresh('voice')) && !state.voiceHistory.loading) {
     loadVoiceHistory({ silent: true, keepSelection: true }).catch(() => {});
   }
-  if (state.studio === 'music' && state.authToken && !state.musicHistory.loaded && !state.musicHistory.loading) {
+  if (state.studio === 'music' && state.authToken && (!state.musicHistory.loaded || !historyCacheFresh('music')) && !state.musicHistory.loading) {
     loadMusicHistory({ silent: true, keepSelection: true }).catch(() => {});
   }
   if (state.studio === 'history' && state.authToken) {
@@ -11926,10 +11932,10 @@ function activateStudio(studio, options = {}) {
   if (state.studio === 'partner' && state.authToken) {
     loadPartnerDashboard({ silent: true, force: false, renderNow: true }).catch(() => {});
   }
-  if (state.studio === 'video' && state.video.panel === 'library' && state.authToken && !state.history.loaded && !state.history.loading) {
+  if (state.studio === 'video' && state.video.panel === 'library' && state.authToken && (!state.history.loaded || !historyCacheFresh('video')) && !state.history.loading) {
     loadVideoHistory({ silent: true, keepSelection: true });
   }
-  if (state.studio === 'image' && state.image.panel === 'library' && state.authToken && !state.imageHistory.loaded && !state.imageHistory.loading) {
+  if (state.studio === 'image' && state.image.panel === 'library' && state.authToken && (!state.imageHistory.loaded || !historyCacheFresh('image')) && !state.imageHistory.loading) {
     loadImageHistory({ silent: true, keepSelection: true });
   }
   if (!options.skipRender) render();
