@@ -3885,27 +3885,45 @@ async function initSwitchxMaskEditor() {
     return;
   }
 
-  const frameImage = await loadImageElement(editor.frameDataUrl);
-  const maskCanvas = document.createElement('canvas');
-  maskCanvas.width = editor.frameWidth;
-  maskCanvas.height = editor.frameHeight;
-  const maskCtx = maskCanvas.getContext('2d');
-  maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+  const frameImage = editor.frameImage && editor.frameImageDataUrl === editor.frameDataUrl
+    ? editor.frameImage
+    : await loadImageElement(editor.frameDataUrl);
+  editor.frameImage = frameImage;
+  editor.frameImageDataUrl = editor.frameDataUrl;
 
-  if (editor.maskDataUrl) {
-    try {
-      const maskImage = await loadImageElement(editor.maskDataUrl);
-      maskCtx.drawImage(maskImage, 0, 0, maskCanvas.width, maskCanvas.height);
-    } catch (_e) {}
-  } else {
-    const existingMask = getFile('video.switchxSelectMask');
-    if (existingMask?.url) {
+  const sourceSignature = editor.sourceSignature || switchxMaskEditorSourceSignature(sourceVideo);
+  let maskCanvas = editor.maskCanvas;
+  let maskCtx = maskCanvas?.getContext('2d');
+  const needsMaskCanvas = !maskCanvas
+    || maskCanvas.width !== editor.frameWidth
+    || maskCanvas.height !== editor.frameHeight
+    || editor.maskCanvasSourceSignature !== sourceSignature;
+
+  if (needsMaskCanvas) {
+    maskCanvas = document.createElement('canvas');
+    maskCanvas.width = editor.frameWidth;
+    maskCanvas.height = editor.frameHeight;
+    maskCtx = maskCanvas.getContext('2d');
+    maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+
+    if (editor.maskDataUrl) {
       try {
-        editor.maskDataUrl = await normalizeSwitchxMaskToTransparent(existingMask.url, editor.frameWidth, editor.frameHeight);
         const maskImage = await loadImageElement(editor.maskDataUrl);
         maskCtx.drawImage(maskImage, 0, 0, maskCanvas.width, maskCanvas.height);
       } catch (_e) {}
+    } else {
+      const existingMask = getFile('video.switchxSelectMask');
+      if (existingMask?.url) {
+        try {
+          editor.maskDataUrl = await normalizeSwitchxMaskToTransparent(existingMask.url, editor.frameWidth, editor.frameHeight);
+          const maskImage = await loadImageElement(editor.maskDataUrl);
+          maskCtx.drawImage(maskImage, 0, 0, maskCanvas.width, maskCanvas.height);
+        } catch (_e) {}
+      }
     }
+
+    editor.maskCanvas = maskCanvas;
+    editor.maskCanvasSourceSignature = sourceSignature;
   }
 
   canvas.width = editor.frameWidth;
