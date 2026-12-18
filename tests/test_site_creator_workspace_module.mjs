@@ -16,8 +16,13 @@ function context(overrides = {}) {
       loading: false,
     },
   };
+  const { state: stateOverrides = {}, ...helperOverrides } = overrides;
   return {
-    state: { ...state, ...overrides.state },
+    state: {
+      ...state,
+      ...stateOverrides,
+      siteBuilder: { ...state.siteBuilder, ...(stateOverrides.siteBuilder || {}) },
+    },
     siteBuilderHiddenSet: () => new Set(),
     siteBuilderProjectHideKey: () => '',
     siteBuilderSelectedProject: () => null,
@@ -29,7 +34,7 @@ function context(overrides = {}) {
     formatDate: (value) => String(value || ''),
     renderInlineUploadField: () => '<input data-test="upload-field">',
     SITE_BUILDER_BRIEF_SAMPLE_URL: '/brief.txt',
-    ...overrides,
+    ...helperOverrides,
   };
 }
 
