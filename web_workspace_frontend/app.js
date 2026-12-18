@@ -13000,10 +13000,14 @@ async function init() {
     state.authUi.modalTab = 'login';
   }
   render();
-  await loadBootstrap();
-  await checkApi();
-  await loadImage26Tariffs();
-  await loadNb3LiveTariffs();
+  // Startup reads are independent: run them together so the first workspace
+  // becomes ready after one network round-trip instead of four sequential ones.
+  await Promise.all([
+    loadBootstrap(),
+    checkApi(),
+    loadImage26Tariffs(),
+    loadNb3LiveTariffs(),
+  ]);
   if (state.authToken) {
     await loadMe();
     if (state.authToken && state.me) {
