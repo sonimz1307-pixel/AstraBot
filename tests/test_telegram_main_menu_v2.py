@@ -7,8 +7,8 @@ import main as bot
 
 
 class TelegramMainMenuV2Tests(unittest.TestCase):
-    def menu(self, enabled, admin=False):
-        with patch.dict(os.environ, {"NABEX_TG_MAIN_MENU_V2": enabled}), patch.object(
+    def menu(self, enabled, admin=False, center="0"):
+        with patch.dict(os.environ, {"NABEX_TG_MAIN_MENU_V2": enabled, "NABEX_TG_GENERATION_CENTER": center}), patch.object(
             bot, "TELEGRAM_BOT_TOKEN", "synthetic-menu-test-secret"
         ):
             return bot._main_menu_keyboard(is_admin=admin, user_id=101)
@@ -35,6 +35,16 @@ class TelegramMainMenuV2Tests(unittest.TestCase):
         self.assertEqual(new["keyboard"][4], [{"text": "Помощь"}])
         self.assertTrue(bot._is_nav_or_menu_text("Помощь"))
         self.assertFalse(bot._is_nav_or_menu_text("сгенерируй видео будущего"))
+
+    def test_generation_center_remains_available_with_either_layout(self):
+        for enabled in ("0", "1"):
+            for admin in (False, True):
+                with self.subTest(enabled=enabled, admin=admin):
+                    menu = self.menu(enabled, admin=admin, center="1")
+                    labels = [button["text"] for row in menu["keyboard"] for button in row]
+                    self.assertEqual(labels.count("📂 Мои генерации"), 1)
+                    self.assertEqual(labels.count("Помощь"), int(enabled == "1"))
+                    self.assertEqual(menu["keyboard"][-3 if admin else -1], [{"text": "📂 Мои генерации"}])
 
     def test_admin_only_controls_remain_separate(self):
         public = self.menu("1", admin=False)
