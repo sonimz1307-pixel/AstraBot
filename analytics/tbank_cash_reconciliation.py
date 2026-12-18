@@ -42,12 +42,15 @@ def _reconcile_outflows(entries, expected_ids, orders, *, kind):
 
     totals = {}
     seen = set()
+    seen_source_refs = set()
     for entry in entries:
         if not isinstance(entry, dict):
             raise ValueError(f"Each T-Bank {kind} entry must be a mapping")
         entry_id = entry.get("entry_id")
-        if not _reference(entry_id) or entry_id in seen or not _reference(entry.get("source_ref")):
-            raise ValueError(f"T-Bank {kind} requires a unique entry ID and source reference")
+        source_ref = entry.get("source_ref")
+        if (not _reference(entry_id) or entry_id in seen or not _reference(source_ref)
+                or source_ref in seen_source_refs):
+            raise ValueError(f"T-Bank {kind} requires unique entry IDs and source references")
         order_id = _canonical_order_id(entry.get("order_id"))
         order = orders.get(order_id)
         if order is None or entry.get("bank_payment_id") != order["bank_payment_id"]:
@@ -56,6 +59,7 @@ def _reconcile_outflows(entries, expected_ids, orders, *, kind):
         if entry.get("currency") != "RUB" or type(amount) is not int or amount < (1 if kind == "refund" else 0):
             raise ValueError(f"T-Bank {kind} requires a valid integer RUB kopeck amount")
         seen.add(entry_id)
+        seen_source_refs.add(source_ref)
         totals[order_id] = totals.get(order_id, 0) + amount
         if kind == "refund" and totals[order_id] > order["amount_kopecks"]:
             raise ValueError("T-Bank refunds exceed the original payment amount")
