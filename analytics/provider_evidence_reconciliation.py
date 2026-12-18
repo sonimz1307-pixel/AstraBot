@@ -152,7 +152,7 @@ def ingest_provider_snapshot(
     )
 
 
-async def _redis_key_component(value, field, *, max_length):
+def _redis_key_component(value, field, *, max_length):
     """Validate one untrusted component before composing an exact Redis key."""
     if (not isinstance(value, str) or not value
             or len(value) > max_length
@@ -161,7 +161,7 @@ async def _redis_key_component(value, field, *, max_length):
     return value
 
 
-def ingest_provider_snapshot_from_redis(
+async def ingest_provider_snapshot_from_redis(
     analytics_connection,
     ledger_connection,
     redis_connection,
