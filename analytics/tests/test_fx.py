@@ -23,6 +23,12 @@ class CurrencyConversionTests(unittest.TestCase):
         self.assertEqual(result["rate_date"], date(2026, 12, 5))
         self.assertEqual(result["rate_source"], "provider invoice FX rate")
 
+    def test_rub_requires_identity_exchange_rate(self):
+        self.assertEqual(self.convert(currency="RUB", rate_to_rub="1")["amount_rub"], Decimal("12.34"))
+        for rate in ("0.99", "1.01", "90"):
+            with self.subTest(rate=rate), self.assertRaisesRegex(ValueError, "identity exchange rate"):
+                self.convert(currency="RUB", rate_to_rub=rate)
+
     def test_rounds_half_up_to_kopecks(self):
         self.assertEqual(self.convert(amount="1", rate_to_rub="1.005")["amount_rub"], Decimal("1.01"))
 
