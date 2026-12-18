@@ -194,6 +194,7 @@ const runtime = {
   musicSourceFile: null,
   showcaseMediaObserver: null,
   showcaseMediaInitialized: false,
+  customSelectObserver: null,
   historyLoadedAt: { image: 0, video: 0, music: 0, voice: 0 },
   saveStateTimer: null,
   saveStatePending: false,
@@ -9152,7 +9153,25 @@ function buildCustomSelect(select) {
 
 function enhanceCustomSelects() {
   ensureCustomSelectStyles();
-  document.querySelectorAll('select').forEach(buildCustomSelect);
+
+  const enhanceTree = (root) => {
+    if (!root) return;
+    if (root.nodeType === 1 && root.matches?.('select')) buildCustomSelect(root);
+    root.querySelectorAll?.('select').forEach(buildCustomSelect);
+  };
+
+  // Do one initial scan. Future dynamically-rendered controls are handled
+  // from added subtrees instead of rescanning every select after every render.
+  if (!runtime.customSelectObserver && document.body && typeof MutationObserver !== 'undefined') {
+    enhanceTree(document);
+    runtime.customSelectObserver = new MutationObserver((records) => {
+      records.forEach((record) => record.addedNodes.forEach(enhanceTree));
+    });
+    runtime.customSelectObserver.observe(document.body, { childList: true, subtree: true });
+    return;
+  }
+
+  if (!runtime.customSelectObserver) enhanceTree(document);
 }
 
 async function checkApi(options = {}) {
