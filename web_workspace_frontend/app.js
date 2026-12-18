@@ -9263,28 +9263,33 @@ function refreshBalanceUi() {
 async function loadBalance(options = {}) {
   const { silent = false, renderNow = false } = options;
   if (!requireAuth()) return;
-  if (runtime.balancePromise) return runtime.balancePromise;
 
-  runtime.balancePromise = (async () => {
-    try {
+  // Share only the network read. Each caller still applies its own UI behavior,
+  // and a later manual refresh starts a fresh request after this promise settles.
+  if (!runtime.balancePromise) {
+    runtime.balancePromise = (async () => {
       const res = await apiFetch('/api/workspace/balance');
-      const data = await res.json();
-      state.balance = Number(data.balance_tokens || 0);
-      refreshBalanceUi();
-      if (!silent) {
-        toast('success', 'Баланс обновлён', `Текущий баланс: ${state.balance} ток.`);
-        render();
-      } else if (renderNow) {
-        renderHeader();
-        renderAuthCard();
-      }
-    } catch (e) {
-      if (!silent) toast('error', 'Не удалось получить баланс', String(e.message || e));
-    } finally {
-      runtime.balancePromise = null;
+      return await res.json();
+    })();
+  }
+
+  const request = runtime.balancePromise;
+  try {
+    const data = await request;
+    state.balance = Number(data.balance_tokens || 0);
+    refreshBalanceUi();
+    if (!silent) {
+      toast('success', 'Баланс обновлён', `Текущий баланс: ${state.balance} ток.`);
+      render();
+    } else if (renderNow) {
+      renderHeader();
+      renderAuthCard();
     }
-  })();
-  return runtime.balancePromise;
+  } catch (e) {
+    if (!silent) toast('error', 'Не удалось получить баланс', String(e.message || e));
+  } finally {
+    if (runtime.balancePromise === request) runtime.balancePromise = null;
+  }
 }
 
 async function loadBalanceHistory(options = {}) {
