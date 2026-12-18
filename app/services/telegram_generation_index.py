@@ -20,6 +20,9 @@ MODELS = {
     "gpt-image-2.6-sunburst": ("telegram_gpt_image_26_run", "gpt_image_26", "astrabot:image26:submission:", "GPT Image 2.6 Sunburst"),
 }
 
+MUSIC_JOB_TYPES = {"music", "music_piapi", "music_suno"}
+VOICE_JOB_TYPE = "tg_tts"
+
 VIDEO_MODELS = {
     "happywan": ("happywan_video", "tg_happywan_video_run", "HappyWan"),
     "wan3": ("wan3_video", "tg_wan3_video_run", "Wan 3.0"),
@@ -70,6 +73,33 @@ async def record_confirmed_video_job(chat_id, user_id, job):
             or type(job.get("chat_id")) is not int or job["chat_id"] != chat_id):
         raise ValueError("invalid owner or video job")
     await _record_member(key, model + ":" + job_id)
+
+
+async def record_confirmed_music_job(chat_id, user_id, job):
+    key = index_key(chat_id, user_id)
+    job_id = job.get("job_id")
+    ai = str(job.get("ai") or "").strip().lower()
+    if (not isinstance(job_id, str) or len(job_id) != 32
+            or UUID(job_id).hex != job_id
+            or job.get("type") not in MUSIC_JOB_TYPES
+            or ai not in ("suno", "udio")
+            or type(job.get("user_id")) is not int or job["user_id"] != user_id
+            or type(job.get("chat_id")) is not int or job["chat_id"] != chat_id):
+        raise ValueError("invalid owner or music job")
+    await _record_member(key, "music:" + ai + ":" + job_id)
+
+
+async def record_confirmed_voice_job(chat_id, user_id, job):
+    key = index_key(chat_id, user_id)
+    job_id = job.get("job_id")
+    prefix = "tg_tts:" + str(user_id) + ":"
+    suffix = job_id[len(prefix):] if isinstance(job_id, str) and job_id.startswith(prefix) else ""
+    if (len(suffix) != 32 or UUID(suffix).hex != suffix
+            or job.get("type") != VOICE_JOB_TYPE or job.get("kind") != "tg_tts_run"
+            or type(job.get("user_id")) is not int or job["user_id"] != user_id
+            or type(job.get("chat_id")) is not int or job["chat_id"] != chat_id):
+        raise ValueError("invalid owner or voice job")
+    await _record_member(key, "voice:elevenlabs:" + suffix)
 
 
 async def _record_member(key, member):
@@ -137,8 +167,6 @@ async def read_confirmed_image_jobs(chat_id, user_id, limit=10, *, category_filt
         raise ValueError("invalid limit")
     if category_filter not in ("all", "image", "video", "music", "voice"):
         raise ValueError("invalid category filter")
-    if category_filter in ("music", "voice"):
-        return []  # These categories are not indexed yet.
     redis = await get_redis()
     seconds, micros = await redis.time()
     now = float(seconds) + float(micros) / 1000000
@@ -151,15 +179,29 @@ async def read_confirmed_image_jobs(chat_id, user_id, limit=10, *, category_filt
             raise ValueError("invalid index")
         if model in MODELS:
             job_id = _canonical_job_id(job_id)
-            if category_filter == "video":
+            if category_filter not in ("all", "image"):
                 continue
             _, _, prefix, title = MODELS[model]
             state_keys.append(prefix + job_id)
-            metadata.append((model, job_id, title, stamp, len(state_keys)-1))
+            metadata.append((model, job_id, title, stamp, len(state_keys)-1, "image"))
         elif model in VIDEO_MODELS and len(job_id) == 32 and UUID(job_id).hex == job_id:
-            if category_filter == "image":
+            if category_filter not in ("all", "video"):
                 continue
-            metadata.append((model, job_id, VIDEO_MODELS[model][2], stamp, None))
+            metadata.append((model, job_id, VIDEO_MODELS[model][2], stamp, None, "video"))
+        elif model == "music":
+            parts = job_id.split(":")
+            if len(parts) != 2 or parts[0] not in ("suno", "udio") or len(parts[1]) != 32 or UUID(parts[1]).hex != parts[1]:
+                raise ValueError("invalid music index")
+            if category_filter not in ("all", "music"):
+                continue
+            metadata.append(("music", parts[1], "Suno" if parts[0] == "suno" else "Udio", stamp, None, "music"))
+        elif model == "voice":
+            parts = job_id.split(":")
+            if len(parts) != 2 or parts[0] != "elevenlabs" or len(parts[1]) != 32 or UUID(parts[1]).hex != parts[1]:
+                raise ValueError("invalid voice index")
+            if category_filter not in ("all", "voice"):
+                continue
+            metadata.append(("voice", parts[1], "ElevenLabs", stamp, None, "voice"))
         else:
             raise ValueError("invalid index")
         if len(metadata) >= limit:
@@ -171,22 +213,24 @@ async def read_confirmed_image_jobs(chat_id, user_id, limit=10, *, category_filt
         raise ValueError("invalid state response")
 
     async def resolve(item):
-        model, job_id, title, stamp, state_pos = item
-        if state_pos is not None:
+        model, job_id, title, stamp, state_pos, category = item
+        if category in ("music", "voice"):
+            status = "Запрос принят; текущий статус не подтверждён"
+        elif state_pos is not None:
             status = _status(states[state_pos])
         else:
             try:
                 status = await asyncio.wait_for(_video_status(model, job_id), timeout=0.25)
             except Exception:
                 status = "Статус не подтверждён"
-        return {"model": title, "status": status,
+        return {"model": title, "category": category, "status": status,
                 "created_at": datetime.fromtimestamp(stamp, timezone.utc).strftime("%d.%m %H:%M UTC")}
 
     return list(await asyncio.gather(*(resolve(item) for item in metadata)))
 
 
 def format_telegram_image_jobs(items):
-    lines = ["", "Telegram — недавние запросы фото и видео (до 7 дней)"]
+    lines = ["", "Telegram — недавние запросы фото, видео, музыки и озвучки (до 7 дней)"]
     lines.extend(f'{item["model"]} · {item["status"]} · {item["created_at"]}' for item in items)
     if not items:
         lines.append("Нет индексированных запросов. Это не полная история Telegram.")

@@ -73,7 +73,8 @@ from app.services.telegram_generation_center import (
     format_workspace_generation_preview,
 )
 from app.services.telegram_generation_index import (
-    record_confirmed_image_job, record_confirmed_video_job, read_confirmed_image_jobs, format_telegram_image_jobs,
+    record_confirmed_image_job, record_confirmed_video_job, record_confirmed_music_job,
+    record_confirmed_voice_job, read_confirmed_image_jobs, format_telegram_image_jobs,
 )
 from kling_flow import run_motion_control_from_bytes, run_image_to_video_from_bytes, run_text_to_video_from_prompt, upload_bytes_to_supabase
 from kling3_motion_kie import run_kling3_motion_kie_from_bytes, normalize_kling3_motion_resolution
@@ -4716,6 +4717,11 @@ async def _enqueue_music_job(*, chat_id: int, user_id: int, settings: dict, char
         job["charge_tokens"] = int(charge_tokens)
 
     await enqueue_job(job, queue_name="music")
+    if _tg_generation_index_enabled() and int(chat_id) == int(user_id):
+        try:
+            await asyncio.wait_for(record_confirmed_music_job(int(chat_id), int(user_id), job), timeout=0.4)
+        except Exception:
+            logging.warning("Telegram music generation index write unavailable")
     return job
 
 
@@ -5078,7 +5084,7 @@ async def _tg_generation_center_preview(user_id: int, category_filter: str = "al
             if _tg_generation_index_enabled():
                 try:
                     jobs = await asyncio.wait_for(read_confirmed_image_jobs(user_id, user_id, 10, category_filter=category_filter), timeout=0.5)
-                    rendered += "\n" + (format_telegram_image_jobs(jobs) if category_filter not in ("music", "voice") else "Telegram — эта категория пока не индексируется.")
+                    rendered += "\n" + format_telegram_image_jobs(jobs)
                 except Exception:
                     rendered += "\n\nTelegram — история запросов временно недоступна."
             return rendered
@@ -20904,6 +20910,14 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     },
                     queue_name=TG_TTS_QUEUE_NAME,
                 )
+                if _tg_generation_index_enabled() and int(chat_id) == int(user_id):
+                    try:
+                        await asyncio.wait_for(record_confirmed_voice_job(int(chat_id), int(user_id), {
+                            "job_id": job_id, "kind": "tg_tts_run", "type": "tg_tts",
+                            "chat_id": int(chat_id), "user_id": int(user_id),
+                        }), timeout=0.4)
+                    except Exception:
+                        logging.warning("Telegram voice generation index write unavailable")
             except Exception as e:
                 release_free_usage(user_id, FEATURE_TTS)
                 await tg_send_message(
