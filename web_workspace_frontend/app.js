@@ -8195,6 +8195,7 @@ function renderVideoInspector() {
           ${items.length ? items.map((item) => `
             <div class="history-item compact ${state.history.selectedId === item.id ? 'active' : ''}">
               <button class="history-delete-btn" data-action="delete-history-item" data-generation-id="${escapeHtml(item.id || '')}" title="Удалить из истории" aria-label="Удалить из истории">×</button>
+              ${item.thumbnail_url ? `<div style="margin-bottom:10px;"><img src="${escapeHtml(item.thumbnail_url)}" alt="Обложка видео" loading="lazy" decoding="async" fetchpriority="low" width="320" height="132" style="width:100%; height:132px; object-fit:cover; border-radius:14px;"></div>` : ''}
               <div class="history-item-row"><strong>${escapeHtml(trimText(item.prompt || `${item.provider || 'video'} · ${item.model || ''}`, 88) || 'Видео')}</strong><span class="badge ${historyStatusTone(item.status)}">${escapeHtml(historyStatusLabel(item.status))}</span></div>
               <small>${escapeHtml(formatDate(item.completed_at || item.created_at))}</small>
               <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;"><button class="btn outline small" data-action="use-history-item" data-generation-id="${escapeHtml(item.id || '')}">В рабочую зону</button></div>
@@ -8484,11 +8485,11 @@ function renderImageInspector() {
           ${state.imageHistory.loading ? `<div class="empty-state">Загружаю историю изображений...</div>` : ''}
           ${!state.imageHistory.loading && !items.length ? `<div class="empty-state">Пока нет сохранённых изображений.</div>` : ''}
           ${items.map((item) => {
-            const previewUrl = imageHistoryUrl(item);
+            const previewUrl = item.thumbnail_url || imageHistoryUrl(item);
             return `
             <div class="history-item compact ${state.imageHistory.selectedId === item.id ? 'active' : ''}">
               <button class="history-delete-btn" data-action="delete-image-history-item" data-generation-id="${escapeHtml(item.id || '')}" title="Удалить из истории" aria-label="Удалить из истории">×</button>
-              ${previewUrl ? `<div style="margin-bottom:10px;"><img src="${escapeHtml(previewUrl)}" alt="preview" style="width:100%; height:132px; object-fit:cover; border-radius:14px; border:1px solid rgba(255,255,255,0.08);"></div>` : ''}
+              ${previewUrl ? `<div style="margin-bottom:10px;"><img src="${escapeHtml(previewUrl)}" alt="preview" loading="lazy" decoding="async" fetchpriority="low" width="320" height="132" style="width:100%; height:132px; object-fit:cover; border-radius:14px; border:1px solid rgba(255,255,255,0.08);"></div>` : ''}
               <div class="history-item-row"><strong>${escapeHtml(imageHistoryTitle(item))}</strong><span class="badge ${historyStatusTone(item.status)}">${escapeHtml(historyStatusLabel(item.status))}</span></div>
               <small>${escapeHtml(formatDate(item.completed_at || item.created_at))}</small>
               <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;">
@@ -9441,7 +9442,7 @@ async function loadVoiceHistory(options = {}) {
   state.voiceHistory.lastError = '';
   if (!silent) render();
   try {
-    const res = await apiFetch(`/api/workspace/tts/history?limit=${encodeURIComponent(state.voiceHistory.limit || 24)}&offset=0`);
+    const res = await apiFetch(`/api/workspace/tts/history?limit=${encodeURIComponent(state.voiceHistory.limit || 24)}&offset=0&compact=1`);
     const data = await res.json();
     const items = Array.isArray(data.items) ? data.items : [];
     state.voiceHistory.items = items;
@@ -9708,7 +9709,7 @@ async function sendChat() {
 
 
 async function loadVideoHistory(options = {}) {
-  const { silent = false, selectId = '', keepSelection = true, append = false } = options;
+  const { silent = false, selectId = '', keepSelection = true, append = false, compact = true } = options;
   if (!state.authToken) {
     state.history.items = [];
     state.history.selectedId = '';
@@ -9735,7 +9736,10 @@ async function loadVideoHistory(options = {}) {
   if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
 
   try {
+    // Cached clients and recovery/selected detail reads retain the full contract.
+    const useCompact = compact && !selectId && !state.history.selectedId && !state.video.requestStartedAt;
     const qs = new URLSearchParams({ limit: String(limit), offset: String(requestOffset) });
+    if (useCompact) qs.set('compact', '1');
     const res = await apiFetch(`/api/workspace/history?${qs.toString()}`);
     const data = await res.json();
     const page = Array.isArray(data.items) ? data.items : [];
@@ -9753,8 +9757,16 @@ async function loadVideoHistory(options = {}) {
     const preferredId = String(selectId || '').trim() || (keepSelection ? String(state.history.selectedId || '').trim() : '');
     const selected = preferredId ? state.history.items.find((item) => String(item.id) === preferredId) : null;
     if (selected) {
+      // A detail request may have finished while the compact list was in flight.
+      // Never replace that selected full item with an incomplete card.
+      const prior = state.history.selectedItem;
+      const resolved = useCompact && prior && String(prior.id) === String(selected.id)
+        ? { ...selected, ...prior } : selected;
+      if (resolved !== selected) {
+        state.history.items = state.history.items.map((item) => item === selected ? resolved : item);
+      }
       state.history.selectedId = selected.id;
-      state.history.selectedItem = selected;
+      state.history.selectedItem = resolved;
     } else if (!keepSelection) {
       state.history.selectedId = '';
       state.history.selectedItem = null;
@@ -9775,7 +9787,7 @@ async function loadVideoHistory(options = {}) {
 }
 
 async function loadImageHistory(options = {}) {
-  const { silent = false, selectId = '', keepSelection = true, append = false } = options;
+  const { silent = false, selectId = '', keepSelection = true, append = false, compact = true } = options;
   if (!state.authToken) {
     state.imageHistory.items = [];
     state.imageHistory.selectedId = '';
@@ -9802,7 +9814,10 @@ async function loadImageHistory(options = {}) {
   if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
 
   try {
+    // Cached clients and recovery/selected detail reads retain the full contract.
+    const useCompact = compact && !selectId && !state.imageHistory.selectedId && !state.image.requestStartedAt;
     const qs = new URLSearchParams({ limit: String(limit), offset: String(requestOffset) });
+    if (useCompact) qs.set('compact', '1');
     const res = await apiFetch(`/api/workspace/image/history?${qs.toString()}`);
     const data = await res.json();
     const page = Array.isArray(data.items) ? data.items : [];
@@ -9820,8 +9835,16 @@ async function loadImageHistory(options = {}) {
     const preferredId = String(selectId || '').trim() || (keepSelection ? String(state.imageHistory.selectedId || '').trim() : '');
     const selected = preferredId ? state.imageHistory.items.find((item) => String(item.id) === preferredId) : null;
     if (selected) {
+      // A detail request may have finished while the compact list was in flight.
+      // Never replace that selected full item with an incomplete card.
+      const prior = state.imageHistory.selectedItem;
+      const resolved = useCompact && prior && String(prior.id) === String(selected.id)
+        ? { ...selected, ...prior } : selected;
+      if (resolved !== selected) {
+        state.imageHistory.items = state.imageHistory.items.map((item) => item === selected ? resolved : item);
+      }
       state.imageHistory.selectedId = selected.id;
-      state.imageHistory.selectedItem = selected;
+      state.imageHistory.selectedItem = resolved;
     } else if (!keepSelection) {
       state.imageHistory.selectedId = '';
       state.imageHistory.selectedItem = null;
@@ -13065,7 +13088,7 @@ async function restorePendingVideoRun() {
     return;
   }
   if (!state.video.requestStartedAt || state.video.outputUrl) return;
-  const items = await loadVideoHistory({ silent: true, keepSelection: true });
+  const items = await loadVideoHistory({ silent: true, keepSelection: true, compact: false });
   const candidate = findRecentHistoryCandidate(items, {
     startedAt: state.video.requestStartedAt,
     provider: state.video.provider,
@@ -13100,7 +13123,7 @@ async function restorePendingImageRun() {
     return;
   }
   if (!state.image.requestStartedAt || state.image.outputUrl) return;
-  const items = await loadImageHistory({ silent: true, keepSelection: true });
+  const items = await loadImageHistory({ silent: true, keepSelection: true, compact: false });
   const candidate = findRecentHistoryCandidate(items, {
     startedAt: state.image.requestStartedAt,
     provider: state.image.provider,
