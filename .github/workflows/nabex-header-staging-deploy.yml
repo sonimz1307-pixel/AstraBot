@@ -34,7 +34,7 @@ jobs:
           fi
           echo "Confirmed: staging preview only."
 
-      - name: Check out the approved feature branch
+      - name: Check out the approved main branch
         uses: actions/checkout@v4
         with:
           ref: main
@@ -181,12 +181,13 @@ jobs:
         run: |
           set -euo pipefail
           target="$TIMEWEB_STAGING_USER@$TIMEWEB_STAGING_HOST"
+          expected_header_js_sha="$(sha256sum web_workspace_frontend/premium-header.js | awk '{print $1}')"
           ssh -i "$HOME/.ssh/id_ed25519" \
             -o IdentitiesOnly=yes \
             -o BatchMode=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            "$target" "GITHUB_RUN_ID='$GITHUB_RUN_ID' sh -s" <<'REMOTE'
+            "$target" "GITHUB_RUN_ID='$GITHUB_RUN_ID' EXPECTED_HEADER_JS_SHA='$expected_header_js_sha' sh -s" <<'REMOTE'
           set -eu
           STAGING_DIR=/srv/nabex-frontend-manager/staging
           BACKUP_DIR="$STAGING_DIR/.backups"
@@ -223,6 +224,11 @@ jobs:
           [ -s "$STAGING_DIR/index.html" ]
           [ -s "$STAGING_DIR/premium-header.css" ]
           [ -s "$STAGING_DIR/premium-theme.css" ]
+          actual_header_js_sha="$(sha256sum "$STAGING_DIR/premium-header.js" | awk '{print $1}')"
+          [ "$actual_header_js_sha" = "$EXPECTED_HEADER_JS_SHA" ] || {
+            echo "Staging verification failed: deployed premium-header.js differs from the tested main bundle."
+            exit 1
+          }
 
           committed=1
           trap - EXIT HUP INT TERM
