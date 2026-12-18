@@ -60,7 +60,7 @@
     if (scriptPromise) return scriptPromise;
     scriptPromise = loadClassicScript('./nabex-payments.js?v=tg-tbank-20261206')
       .then(function () {
-        return loadClassicScript('./app.js?v=telegram-miniapps-speed-20261218-v1');
+        return loadClassicScript('./app.js?v=workspace-on-demand-modules-20261218-v1');
       })
       .then(function () {
         loaded = true;
