@@ -9,6 +9,8 @@ on:
       - 'web_workspace_frontend/index.html'
       - 'web_workspace_frontend/styles.css'
       - 'web_workspace_frontend/app.js'
+      - 'web_workspace_frontend/nabex-showcase-media.js'
+      - 'tests/test_showcase_media_fallback.mjs'
       - 'tests/test_showcase_media_fallback.mjs'
       - 'tests/test_desktop_accessibility_main.mjs'
       - 'tests/test_mobile_showcase_lazy_load.mjs'
@@ -30,6 +32,8 @@ on:
       - 'web_workspace_frontend/index.html'
       - 'web_workspace_frontend/styles.css'
       - 'web_workspace_frontend/app.js'
+      - 'web_workspace_frontend/nabex-showcase-media.js'
+      - 'tests/test_showcase_media_fallback.mjs'
       - 'tests/test_showcase_media_fallback.mjs'
       - 'tests/test_desktop_accessibility_main.mjs'
       - 'tests/test_mobile_showcase_lazy_load.mjs'
@@ -87,7 +91,9 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:4173/ > /dev/null
       - name: Check JavaScript syntax
-        run: node --check web_workspace_frontend/app.js
+        run: |
+          node --check web_workspace_frontend/app.js
+          node --check web_workspace_frontend/nabex-showcase-media.js
       - name: Check RU/EN language script syntax
         run: node --check web_workspace_frontend/nabex-language-v3.js
       - name: Run RU/EN language switch regression
