@@ -42,7 +42,10 @@ try {
         && document.body.classList.contains('workspace-view'), { timeout: 10000 });
 
       for (const studio of studios) {
-        const button = page.locator('[data-action="switch-studio"][data-studio="' + studio + '"]:visible').first();
+        const menuToggle = page.locator('[data-action="mobile-open-menu"]:visible').first();
+        await menuToggle.click();
+        await page.waitForFunction(() => document.body.classList.contains('mobile-nav-open'), { timeout: 5000 });
+        const button = page.locator('#mobileStudioMenu [data-action="switch-studio"][data-studio="' + studio + '"]');
         await button.waitFor({ state: 'visible', timeout: 10000 });
         await button.scrollIntoViewIfNeeded();
         const requestsBefore = sameOriginRequests.length;
