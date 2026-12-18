@@ -55,7 +55,7 @@ class TBankCashImportTests(unittest.TestCase):
     def test_manifest_cannot_read_files_outside_its_directory(self):
         outside = self.root.parent / "outside-tbank-fees.csv"
         outside.write_text(
-            self.header + f"fee-1,{self.order_id},1,registry-a,RUB,301\\n",
+            self.header + f"fee-1,{self.order_id},1,registry-a,RUB,301\n",
             encoding="utf-8",
         )
         self.addCleanup(lambda: outside.unlink(missing_ok=True))
@@ -65,7 +65,7 @@ class TBankCashImportTests(unittest.TestCase):
 
         target = self.root.parent / "outside-tbank-symlink.csv"
         target.write_text(
-            self.header + f"fee-2,{self.order_id},2,registry-b,RUB,400\\n",
+            self.header + f"fee-2,{self.order_id},2,registry-b,RUB,400\n",
             encoding="utf-8",
         )
         self.addCleanup(lambda: target.unlink(missing_ok=True))
