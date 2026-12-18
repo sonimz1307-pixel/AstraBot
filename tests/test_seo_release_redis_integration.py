@@ -46,10 +46,6 @@ class RedisReleaseIntegrationTests(unittest.TestCase):
         self.assertTrue(all(0 < self.client.ttl(key) <= 3600 for key in keys))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_concurrent_overlapping_claims_only_one_wins(self):
         from concurrent.futures import ThreadPoolExecutor
         barrier = __import__("threading").Barrier(8)
@@ -61,3 +57,7 @@ if __name__ == "__main__":
         with ThreadPoolExecutor(max_workers=8) as pool:
             outcomes = list(pool.map(attempt, range(8)))
         self.assertEqual(sum(outcomes), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
