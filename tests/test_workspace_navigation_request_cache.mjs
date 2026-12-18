@@ -17,7 +17,7 @@ assert.doesNotMatch(activateStudio, /loadBalanceHistory\(\{[^}]*force:\s*true/,
 assert.match(source, /state\.balanceHistory\.loaded = true;\s*runtime\.historyLoadedAt\.balance = Date\.now\(\);/,
   'successful balance history reads must update the freshness timestamp');
 
-const historyBlock = activateStudio.match(/if \(state\.studio === 'history'[\s\S]*?\n  \}/)?.[0] || '';
+const historyBlock = activateStudio.match(/if \(state\.studio === 'history' && state\.authToken\) \{[\s\S]*?\n  \}/)?.[0] || '';
 assert.ok(historyBlock, 'history studio activation block must exist');
 assert.match(historyBlock, /loadSiteBuilderProjects\(/,
   'history studio must load the project list');
