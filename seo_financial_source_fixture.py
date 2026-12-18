@@ -179,3 +179,49 @@ def tbank_payments(rows, *, account):
     if _receipt_totals(verified)["gross_receipts_rub"] != Decimal(sum(p.kopecks for p in result)).scaleb(-2):
         return None
     return result
+
+
+def tbank_refunds(receipt_rows, entries, expected_ids, *, account):
+    """Selected synthetic finalized cash refunds, with explicit effective times.
+
+    No live coverage claim. Missing expected IDs or timestamps fail closed.
+    """
+    from analytics.tbank_cash_reconciliation import _reconcile_outflows
+    from seo_conversion_offline import Refund
+    from uuid import UUID
+
+    _fixture(account)
+    if receipt_rows is None or entries is None or expected_ids is None:
+        return None
+    payments = tbank_payments(receipt_rows, account=account)
+    if payments is None:
+        return None
+    orders, mapping = {}, {}
+    for i, (order, _, _, evidence) in enumerate(receipt_rows, 1):
+        uid = str(UUID(int=i))
+        mapping[order] = uid
+        orders[uid] = {"bank_payment_id": evidence[7], "amount_kopecks": evidence[6]}
+    for key in expected_ids:
+        _fixture(key)
+    normalized, out = [], []
+    for entry in entries:
+        for key in ("entry_id", "order_id", "bank_payment_id", "source_ref"):
+            _fixture(entry[key])
+        if entry.get("state") != "confirmed" or entry.get("kind") != "cash_refund":
+            return None
+        if entry["order_id"] not in mapping or entry.get("effective_at") is None:
+            return None
+        at = _utc(entry["effective_at"])
+        payment = next(p for p in payments if p.order == entry["order_id"])
+        if at < payment.at:
+            return None
+        normalized.append({**entry, "order_id": mapping[entry["order_id"]]})
+        out.append(Refund("tbank:" + account, entry["entry_id"], entry["order_id"],
+                          at, entry["amount_kopecks"], "confirmed"))
+    try:
+        totals, complete = _reconcile_outflows(normalized, expected_ids, orders, kind="refund")
+    except ValueError:
+        return None
+    if not complete or sum(totals.values()) != sum(r.kopecks for r in out):
+        return None
+    return out
