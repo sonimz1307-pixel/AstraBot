@@ -99,11 +99,11 @@ try {
       sameOriginTransferBytes: sameOriginResources.reduce((sum, entry) => sum + (entry.transferSize || 0), 0),
       jsResourceCount: sameOriginResources.filter((entry) => /\.js(?:[?#]|$)/i.test(entry.name)).length,
       cssResourceCount: sameOriginResources.filter((entry) => /\.css(?:[?#]|$)/i.test(entry.name)).length,
-      hiddenShowcaseVideoRequests: videoRequests.length,
       heapUsedBytes: performance.memory?.usedJSHeapSize ?? null,
       heapLimitBytes: performance.memory?.jsHeapSizeLimit ?? null,
     };
   });
+  mobilePerf.hiddenShowcaseVideoRequests = videoRequests.length;
   console.log('NABEX mobile startup metrics ' + JSON.stringify(mobilePerf));
   assert.ok(mobilePerf.resourceCount >= 0, 'Mobile navigation resource timing must be available');
 
