@@ -1179,8 +1179,20 @@ def _busy_end(user_id: int) -> None:
     _USER_BUSY.pop(uid, None)
 
 
+def _tg_main_menu_button_alias(text):
+    """Recognize only complete decorated menu labels, never prompt substrings."""
+    if not isinstance(text, str):
+        return text
+    key = " ".join(text.replace("\ufe0f", "").replace("\ufe0e", "").split()).casefold()
+    return {
+        "📸 фото будущего": "Фото будущего",
+        "🧠 ии (чат)": "ИИ (чат)",
+        "❓ помощь": "Помощь",
+    }.get(key, text)
+
+
 def _normalize_btn_text(t: str) -> str:
-    t = (t or "").strip()
+    t = (_tg_main_menu_button_alias(t) or "").strip()
     # remove leading emojis/checkmarks/spaces
     t = t.replace("✅", "").replace("☑️", "").replace("✔️", "").strip()
 
@@ -5125,11 +5137,11 @@ def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -
         chat_button, photo_button = rows[0]
         video_button, music_button = rows[1]
         rows = [
-            [photo_button, video_button],
-            [chat_button, music_button],
+            [{**photo_button, "text": "📸 Фото будущего"}, video_button],
+            [{**chat_button, "text": "🧠 ИИ (чат)"}, music_button],
             rows[2],
             rows[3],
-            [{"text": "Помощь"}],
+            [{"text": "❓ Помощь"}],
         ]
     if _tg_generation_center_enabled():
         rows.append([{"text": "📂 Мои генерации"}])
@@ -12594,12 +12606,21 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         await tg_send_message(chat_id, preview, reply_markup=_tg_generation_category_keyboard())
         return {"ok": True}
 
+    # Normalize exact reply-keyboard labels before existing navigation handlers.
+    # Stale decorated keyboards also work after rolling back the menu flag.
+    raw_menu_text = message.get("text")
+    if (
+        chat.get("type") == "private" and chat_id == user_id and user_id > 0
+        and not any(message.get(field) for field in ("photo", "document", "voice", "video", "audio", "web_app_data", "rich_message"))
+    ):
+        incoming_text = _tg_main_menu_button_alias(incoming_text)
+
     # Menu help is read-only and must not become a prompt, payout input,
     # broadcast text or a new generation. Do not clear the active draft.
     if (
-        _tg_main_menu_v2_enabled()
+        (_tg_main_menu_v2_enabled() or (isinstance(raw_menu_text, str) and _tg_main_menu_button_alias(raw_menu_text) != raw_menu_text))
         and chat.get("type") == "private" and chat_id == user_id and user_id > 0
-        and str(message.get("text") or "").strip().lower() in {"помощь", "/help"}
+        and incoming_text.strip().lower() in {"помощь", "/help"}
         and not any(message.get(field) for field in ("photo", "document", "voice", "video", "audio", "web_app_data", "rich_message"))
     ):
         await tg_send_message(chat_id, _tg_main_menu_v2_help_text(), reply_markup=_help_menu_for(user_id))
