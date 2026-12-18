@@ -1,4 +1,4 @@
-# Staging MCP service. Import this file explicitly from feature/nabex-analytics.
+# Staging MCP service. Import this file explicitly from feature/nabex-analytics-core-isolated-v2.
 # Creating or syncing a Blueprint provisions resources; review the plan first.
 previews:
   generation: "off"
