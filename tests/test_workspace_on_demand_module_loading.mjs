@@ -99,14 +99,14 @@ try {
   const musicChunkRequest = page.waitForRequest((request) => musicChunkPattern.test(new URL(request.url()).pathname), { timeout: 15000 });
   await page.locator('#studioNav [data-action="switch-studio"][data-studio="music"]').click();
   await musicChunkRequest;
-  await page.waitForFunction(() => document.querySelector('#workspaceBody')?.textContent.includes('Создание песни'));
+  await page.waitForFunction(() => document.querySelector('#workspaceBody .music-workspace-grid') !== null);
   assert.equal(requests.filter((path) => musicChunkPattern.test(path)).length, 1,
     'Music chunk must load exactly once on first entry');
   assert.deepEqual(pageErrors, [], 'Lazy Music rendering must not produce uncaught browser errors');
 
   await page.locator('#studioNav [data-action="switch-studio"][data-studio="chat"]').click();
   await page.locator('#studioNav [data-action="switch-studio"][data-studio="music"]').click();
-  await page.waitForFunction(() => document.querySelector('#workspaceBody')?.textContent.includes('Создание песни'));
+  await page.waitForFunction(() => document.querySelector('#workspaceBody .music-workspace-grid') !== null);
   assert.equal(requests.filter((path) => musicChunkPattern.test(path)).length, 1,
     'Returning to Music must reuse the loaded module');
   assert.deepEqual(pageErrors, [], 'Returning to Music must not produce uncaught browser errors');
