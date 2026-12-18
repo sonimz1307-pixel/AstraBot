@@ -4,7 +4,7 @@ import subprocess
 import time
 import unittest
 
-from seo_conversion_release_redis_fixture import claim_fixture_release
+from seo_conversion_release_redis_fixture import claim_fixture_release, delete_fixture_release, MAX_TTL_SECONDS
 
 
 @unittest.skipUnless(os.getenv("SEO_DISPOSABLE_REDIS_TEST") == "1",
@@ -80,6 +80,28 @@ class RedisReleaseIntegrationTests(unittest.TestCase):
         self.assertFalse(claim_fixture_release(self.client, self.secret,
                                                "fixture-persist-replay", self.group,
                                                ttl_seconds=3600))
+
+    def test_delete_leaves_tombstone_and_blocks_delayed_replay(self):
+        self.assertTrue(claim_fixture_release(self.client, self.secret,
+                                              "fixture-release-delete", self.group,
+                                              ttl_seconds=3600))
+        self.assertTrue(delete_fixture_release(self.client, self.secret,
+                                               self.group, ttl_seconds=3600))
+        active = list(self.client.scan_iter("nabex:seo:fixture:release:v1:*"))
+        deleted = list(self.client.scan_iter("nabex:seo:fixture:deleted:v1:*"))
+        self.assertEqual(active, [])
+        self.assertEqual(len(deleted), 5)
+        self.assertTrue(all(0 < self.client.ttl(key) <= 3600 for key in deleted))
+        self.assertFalse(claim_fixture_release(self.client, self.secret,
+                                               "fixture-delayed-replay", self.group))
+
+    def test_delete_is_idempotent_and_does_not_exceed_retention(self):
+        self.assertTrue(claim_fixture_release(self.client, self.secret,
+                                              "fixture-release-delete", self.group))
+        self.assertTrue(delete_fixture_release(self.client, self.secret,
+                                               self.group, ttl_seconds=60))
+        self.assertFalse(delete_fixture_release(self.client, self.secret,
+                                                self.group, ttl_seconds=MAX_TTL_SECONDS + 1))
 
 
 if __name__ == "__main__":
