@@ -12,6 +12,7 @@ on:
       - 'seo_conversion_redis_fixture_bridge.py'
       - 'tests/test_seo_touch_redis_fixture_bridge.py'
       - 'tests/test_seo_touch_redis_fixture.py'
+      - 'tests/test_seo_touch_redis_fixture_load.py'
       - 'seo_conversion_identity_offline.py'
       - 'tests/test_seo_conversion_offline_identity.py'
       - 'tests/test_seo_conversion_offline_refunds.py'
@@ -47,7 +48,7 @@ jobs:
         env:
           SEO_DISPOSABLE_REDIS_TEST: '1'
         run: |
-          python3 -m py_compile seo_touch_redis_fixture.py seo_conversion_redis_fixture_bridge.py tests/test_seo_touch_redis_fixture.py tests/test_seo_touch_redis_fixture_bridge.py
+          python3 -m py_compile seo_touch_redis_fixture.py seo_conversion_redis_fixture_bridge.py tests/test_seo_touch_redis_fixture.py tests/test_seo_touch_redis_fixture_bridge.py tests/test_seo_touch_redis_fixture_load.py
           python3 -m unittest discover -s tests -p 'test_seo_touch_redis_fixture*.py' -v
       - name: Remove disposable test Redis
         if: always()
