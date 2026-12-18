@@ -185,6 +185,23 @@ capturePartnerRefFromUrl();
 
 const runtime = {
   files: {},
+  workspaceModuleRegistryPromise: null,
+  workspaceModuleRegistry: null,
+  siteCreatorWorkspaceModule: null,
+  siteCreatorWorkspacePromise: null,
+  siteCreatorWorkspaceError: '',
+  profileWorkspaceModule: null,
+  profileWorkspacePromise: null,
+  profileWorkspaceError: '',
+  promptLibraryWorkspaceModule: null,
+  promptLibraryWorkspacePromise: null,
+  promptLibraryWorkspaceError: '',
+  voiceWorkspaceModule: null,
+  voiceWorkspacePromise: null,
+  voiceWorkspaceError: '',
+  musicWorkspaceModule: null,
+  musicWorkspacePromise: null,
+  musicWorkspaceError: '',
   lastChatBootstrapLoaded: false,
   videoPollTimer: null,
   imagePollTimer: null,
@@ -5948,65 +5965,56 @@ function renderImageWorkspace() {
 }
 
 function renderVoiceWorkspace() {
-  const selectedVoice = selectedVoiceData();
-  const historyItem = voiceHistorySelectedItem();
-  const activeAudioUrl = state.voice.audioUrl || voiceHistoryAudioUrl(historyItem);
-  const activeDownloadUrl = state.voice.downloadUrl || state.voice.audioUrl || voiceHistoryDownloadUrl(historyItem);
-  const voiceName = selectedVoice?.name || historyItem?.voice_name || 'Голос не выбран';
-  const textLength = String(state.voice.text || '').length;
-  const hasAudio = !!activeAudioUrl;
+  if (runtime.voiceWorkspaceModule) {
+    return runtime.voiceWorkspaceModule.renderVoiceWorkspace({
+      state,
+      selectedVoiceData,
+      voiceHistorySelectedItem,
+      voiceHistoryAudioUrl,
+      voiceHistoryDownloadUrl,
+      escapeHtml,
+      voiceEstimatedDurationText,
+      voiceModelLabel,
+      formatDate,
+      voiceDownloadFilename,
+    });
+  }
 
-  return `
-    <div class="workspace-grid single voice-workspace-grid">
-      <div class="workspace-main scroll voice-workspace-main">
-        <div class="voice-editor-card">
-          <div class="voice-editor-head">
-            <div>
-              <h3>Текст для озвучки</h3>
-              <p>Главная рабочая зона Voice Studio: пишешь текст, запускаешь генерацию и сразу получаешь готовый звук ниже.</p>
-            </div>
-            <div class="voice-toolbar-meta">
-              <span class="badge muted">${textLength} симв.</span>
-              <span class="badge muted">${escapeHtml(voiceEstimatedDurationText())}</span>
-              <span class="badge ${selectedVoice || historyItem ? 'ok' : 'warn'}">${escapeHtml(voiceName)}</span>
-            </div>
-          </div>
+  if (!runtime.voiceWorkspacePromise) {
+    runtime.voiceWorkspacePromise = loadWorkspaceFeatureModule(
+      'voice',
+      () => import('./nabex-voice-workspace.mjs'),
+    ).then((moduleNamespace) => {
+      runtime.voiceWorkspaceModule = moduleNamespace;
+      runtime.voiceWorkspaceError = '';
+    }).catch((error) => {
+      runtime.voiceWorkspaceError = String(error?.message || error || 'Unknown module loading error');
+    }).then(() => {
+      runtime.voiceWorkspacePromise = null;
+      if (state.studio === 'voice') renderWorkspace();
+    });
+  }
 
-          <textarea id="voice_text" class="voice-textarea" placeholder="Вставь текст для озвучки. Например: приветствие, дикторский текст для рекламы, voice-over для видео, CTA, сценарий ролика...">${escapeHtml(state.voice.text || '')}</textarea>
-
-          <div class="voice-toolbar">
-            <div class="help-text">Выбранный голос: <strong>${escapeHtml(voiceName)}</strong> · ${escapeHtml(voiceModelLabel(state.voice.modelId))}</div>
-            <div class="actions compact-gap" style="flex-wrap:wrap;">
-              <button class="btn outline" data-action="clear-voice-stage">Очистить результат</button>
-            </div>
+  if (runtime.voiceWorkspaceError) {
+    return `
+      <div class="workspace-grid single">
+        <div class="workspace-main scroll">
+          <div class="voice-result-empty">
+            <strong>Voice Studio временно недоступна</strong>
+            <div>Не удалось загрузить интерфейс. Текст и результаты озвучки не изменены.</div>
+            <button class="btn primary" data-action="switch-studio" data-studio="voice">Повторить загрузку</button>
           </div>
         </div>
+      </div>
+    `;
+  }
 
-        <div class="voice-result-card">
-          <div class="field-head" style="margin-bottom:14px; align-items:flex-start; gap:12px;">
-            <div>
-              <h4 style="margin:0 0 6px;">Результат</h4>
-              <div class="help-text">Здесь появляется готовый audio-файл с прослушиванием и скачиванием.</div>
-            </div>
-            ${state.voice.lastGeneratedAt ? `<span class="badge muted">${escapeHtml(formatDate(state.voice.lastGeneratedAt))}</span>` : ''}
-          </div>
-
-          ${hasAudio ? `
-            <div class="voice-result-shell">
-              <audio class="voice-audio-player" controls src="${escapeHtml(activeAudioUrl)}"></audio>
-              <div class="actions compact-gap" style="flex-wrap:wrap;">
-                <a class="btn primary" href="${escapeHtml(activeDownloadUrl || activeAudioUrl)}" download="${escapeHtml(voiceDownloadFilename())}">Скачать звук</a>
-              </div>
-              ${historyItem ? `<div class="help-text">Открыта сохранённая озвучка из истории Voice Studio.</div>` : ''}
-            </div>
-          ` : `
-            <div class="voice-result-empty">
-              <strong>${state.voice.isGenerating ? 'Генерирую аудио...' : 'Пока результата нет'}</strong>
-              <div>${state.voice.isGenerating ? 'Как только ElevenLabs вернёт файл, здесь появится плеер и кнопка скачивания.' : 'Напиши текст, выбери голос справа и запусти генерацию.'}</div>
-            </div>
-          `}
-
-          ${state.voice.errorText ? `<div class="planner-card" style="margin-top:16px;"><h4>Ошибка</h4><div class="help-text">${escapeHtml(state.voice.errorText)}</div></div>` : ''}
+  return `
+    <div class="workspace-grid single">
+      <div class="workspace-main scroll">
+        <div class="voice-result-empty" role="status" aria-live="polite">
+          <strong>Загружаем Voice Studio…</strong>
+          <div>Остальные студии продолжают работать независимо.</div>
         </div>
       </div>
     </div>
@@ -6721,223 +6729,57 @@ function renderMusicAdvancedSettingsPanel({ advancedSummary = '', centered = fal
 }
 
 function renderMusicWorkspace() {
-  ensureMusicCompatibility({ preserveLyricsTab: false });
-  const isSuno = state.music.ai === 'suno';
-  const allowedTabs = isSuno
-    ? ['idea', 'lyrics', 'songwriter', 'tools', 'results']
-    : ['idea', 'results'];
-  const fallbackTab = isSuno && state.music.mode === 'lyrics' ? 'lyrics' : 'idea';
-  const activeTab = allowedTabs.includes(String(state.music.activeTab || ''))
-    ? String(state.music.activeTab || '')
-    : fallbackTab;
-  if (state.music.activeTab !== activeTab) state.music.activeTab = activeTab;
-  const editorAuxTabs = isSuno ? ['songwriter'] : [];
+  if (runtime.musicWorkspaceModule) {
+    return runtime.musicWorkspaceModule.renderMusicWorkspace({
+      state,
+      ensureMusicCompatibility,
+      musicSelectedItem,
+      musicCurrentTracks,
+      musicExpectedTrackCount,
+      escapeHtml,
+      musicToolActionMeta,
+      renderMusicWorkspaceStage,
+      renderMusicAdvancedSettingsPanel,
+      musicToolPromptMeta,
+      musicToolStatusText,
+    });
+  }
 
-  const selected = musicSelectedItem();
-  const selectedTracks = selected && Array.isArray(selected.tracks) ? selected.tracks : [];
-  const historyItems = Array.isArray(state.musicHistory.items) ? state.musicHistory.items : [];
-  const currentTracks = musicCurrentTracks();
-  const expectedCount = musicExpectedTrackCount();
-  const statusTone = state.music.status === 'completed' ? 'ok' : state.music.status === 'failed' ? 'warn' : 'muted';
-  const toolStatusTone = state.music.toolTaskStatus === 'completed' ? 'ok' : state.music.toolTaskStatus === 'failed' ? 'warn' : 'muted';
-  const songwriterSeedText = 'Давай быстро соберём вводные: 1) жанр/стиль 2) настроение 3) язык 4) о чём песня 5) нужен ли припев с хук-фразой.';
-  const songwriterMessages = Array.isArray(state.music.songwriter.messages)
-    ? state.music.songwriter.messages.filter((msg) => String(msg?.content || '').trim() !== songwriterSeedText)
-    : [];
-  const songThread = songwriterMessages.length ? songwriterMessages.map((msg) => `
-    <div class="music-chat-bubble ${msg.role === 'user' ? 'user' : 'assistant'}">
-      <div>${escapeHtml(msg.content || '')}</div>
-    </div>
-  `).join('') : '';
+  if (!runtime.musicWorkspacePromise) {
+    runtime.musicWorkspacePromise = loadWorkspaceFeatureModule(
+      'music',
+      () => import('./nabex-music-workspace.mjs'),
+    ).then((moduleNamespace) => {
+      runtime.musicWorkspaceModule = moduleNamespace;
+      runtime.musicWorkspaceError = '';
+    }).catch((error) => {
+      runtime.musicWorkspaceError = String(error?.message || error || 'Unknown module loading error');
+    }).then(() => {
+      runtime.musicWorkspacePromise = null;
+      if (state.studio === 'music') renderWorkspace();
+    });
+  }
 
-  const currentModeLabel = activeTab === 'tools'
-    ? 'Инструменты Suno'
-    : (isSuno && state.music.mode === 'lyrics' ? 'Текст песни' : 'Описание трека');
-  const workzoneMeta = activeTab === 'tools'
-    ? `${isSuno ? 'Suno' : 'Udio'} · ${currentModeLabel} · ${musicToolActionMeta().title}`
-    : `${isSuno ? 'Suno' : 'Udio'} · ${currentModeLabel} · ${isSuno ? '2 трека' : '1 трек'}`;
-  const editorTitle = activeTab === 'songwriter'
-    ? 'Генератор текста песни'
-    : activeTab === 'tools'
-      ? 'Инструменты Suno'
-      : 'Создание песни';
-  const vocalLabel = state.music.instrumental
-    ? 'Инструментал'
-    : state.music.vocalGender === 'f'
-      ? 'Женский вокал'
-      : state.music.vocalGender === 'm'
-        ? 'Мужской вокал'
-        : 'Вокал авто';
-  const advancedSummaryParts = [
-    `Модель: ${state.music.model || 'V4_5'}`,
-    vocalLabel,
-  ];
-  if (state.music.personaId) advancedSummaryParts.push('persona подключена');
-  const advancedSummary = advancedSummaryParts.join(' · ');
-  const showCenteredAdvanced = isSuno && ['idea', 'lyrics'].includes(activeTab);
+  if (runtime.musicWorkspaceError) {
+    return `
+      <div class="workspace-grid single">
+        <div class="workspace-main scroll">
+          <div class="music-live-status" role="alert">
+            <strong>Music Studio временно недоступна</strong>
+            <small>Не удалось загрузить интерфейс. Задачи и сохранённые треки не изменены.</small>
+            <button class="btn primary" data-action="switch-studio" data-studio="music">Повторить загрузку</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
 
   return `
-    <div class="workspace-grid single music-workspace-grid">
-      <div class="workspace-main scroll music-workspace-main">
-        <div class="music-clean-shell music-layout-shell">
-          <div class="music-panel music-workzone-card music-workzone-card--clean">
-            ${renderMusicWorkspaceStage({
-              isSuno,
-              currentModeLabel,
-              currentTracks,
-              expectedCount,
-              selected,
-              toolMode: activeTab === 'tools' && isSuno,
-            })}
-          </div>
-
-          <div class="music-panel music-editor-card music-editor-card--stage">
-
-
-            ${activeTab === 'idea' ? `
-              <div class="music-editor-shell ${showCenteredAdvanced ? 'music-editor-shell--with-advanced' : ''}">
-                <div class="field-head">
-                  <div>
-                    <h4>${isSuno ? 'Описание трека' : 'Описание трека для Udio'}</h4>
-                    <div class="help-text">${isSuno ? 'Опиши звучание, вокал, динамику и общий вайб будущего трека.' : 'Это главный текст запуска для Udio. Чем точнее описание, тем лучше результат.'}</div>
-                  </div>
-                  <div class="actions compact-gap music-helper-actions">
-                    <button class="btn ghost small" data-action="music-fill-template">Шаблон</button>
-                  </div>
-                </div>
-                <textarea id="music_ideaText" rows="15" placeholder="Например: современный вдохновляющий трек для рекламы школы танцев, яркий коммерческий припев, уверенный рост энергии, премиальный urban vibe, чистый современный вокал">${escapeHtml(state.music.ideaText)}</textarea>
-              </div>
-            ` : ''}
-
-            ${activeTab === 'lyrics' && isSuno ? `
-              <div class="music-editor-shell ${showCenteredAdvanced ? 'music-editor-shell--with-advanced' : ''}">
-                <div class="field-head">
-                  <div>
-                    <h4>Готовый текст песни</h4>
-                    <div class="help-text">Suno запустит генерацию по этому тексту. Удобно держать структуру в формате [Verse], [Chorus], [Bridge].</div>
-                  </div>
-                </div>
-                <div class="actions compact-gap" style="margin:0 0 12px; flex-wrap:wrap;">
-                  <button class="btn ghost small active" data-action="music-open-editor">Редактор</button>
-                  <button class="btn ghost small" data-action="music-open-songwriter">Генератор текста</button>
-                </div>
-                <textarea id="music_lyricsText" rows="18" placeholder="[Verse]
-...
-
-[Chorus]
-...
-
-[Bridge]
-...">${escapeHtml(state.music.lyricsText)}</textarea>
-              </div>
-            ` : ''}
-
-            ${showCenteredAdvanced ? renderMusicAdvancedSettingsPanel({ advancedSummary, centered: true }) : ''}
-
-            ${activeTab === 'songwriter' ? `
-              <div class="music-editor-shell">
-                <div class="field-head">
-                  <div>
-                    <h4>Генератор текста песни</h4>
-                    <div class="help-text">Собери куплеты, припев, правки и несколько вариантов текста прямо внутри Music Studio.</div>
-                  </div>
-                </div>
-                <div class="actions compact-gap" style="margin:0 0 12px; flex-wrap:wrap;">
-                  <button class="btn ghost small" data-action="music-open-editor">Редактор</button>
-                  <button class="btn ghost small active" data-action="music-open-songwriter">Генератор текста</button>
-                </div>
-                <div class="music-chat-thread">${songThread}</div>
-                <div class="music-chat-composer">
-                  <textarea id="music_songwriterInput" rows="3" placeholder="Напиши задачу, например: сделай цепкий русский припев для рекламы школы танцев, 2 куплета и припев">${escapeHtml(state.music.songwriter.input || '')}</textarea>
-                  <div class="actions compact-gap" style="flex-wrap:wrap;">
-                    <button class="btn primary ${state.music.songwriter.loading ? 'loading' : ''}" data-action="songwriter-send" ${state.music.songwriter.loading ? 'disabled' : ''}>${state.music.songwriter.loading ? 'Генерация...' : 'Сгенерировать текст'}</button>
-                  </div>
-                </div>
-              </div>
-            ` : ''}
-
-            ${activeTab === 'tools' && isSuno ? `
-              <div class="music-panel music-tools-panel music-tools-panel--embedded">
-                <div class="field-head">
-                  <div>
-                    <h4>Инструменты для готового аудио</h4>
-                    <div class="help-text">Выбери действие, затем заполни только нужные поля ниже. Лишние технические поля убраны.</div>
-                  </div>
-                  <span class="badge ${toolStatusTone}">${escapeHtml(state.music.toolTaskStatus || 'idle')}</span>
-                </div>
-
-                <div class="music-tool-action-grid">
-                  <button class="music-tool-card ${state.music.toolAction === 'upload-cover' ? 'active' : ''}" data-action="music-set-tool-action" data-value="upload-cover">
-                    <strong>Кавер по файлу</strong>
-                    <small>Загрузи аудио и введи текст или описание для новой версии</small>
-                  </button>
-                  <button class="music-tool-card ${state.music.toolAction === 'upload-extend' ? 'active' : ''}" data-action="music-set-tool-action" data-value="upload-extend">
-                    <strong>Продлить из файла</strong>
-                    <small>Загрузи аудио и укажи, с какой секунды продолжать</small>
-                  </button>
-                  <button class="music-tool-card ${state.music.toolAction === 'add-vocals' ? 'active' : ''}" data-action="music-set-tool-action" data-value="add-vocals">
-                    <strong>Добавить вокал</strong>
-                    <small>Загрузи инструментал и впиши слова или описание нужного вокала</small>
-                  </button>
-                </div>
-
-
-                <input id="music_sourceAudio" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac" style="display:none">
-                <div class="music-tool-step-card">
-                  <div class="music-tool-step-index">1</div>
-                  <div class="music-tool-step-body">
-                    <strong>Загрузи аудиофайл</strong>
-                    <small>Подходит MP3, WAV, M4A, AAC и FLAC.</small>
-                    <div class="music-upload-box music-upload-box--tool">
-                      <div>
-                        <strong>Файл для загрузки</strong>
-                        <small>${escapeHtml(state.music.uploadFileName || 'Файл ещё не выбран')}</small>
-                      </div>
-                      <button class="btn ghost" data-action="music-pick-source-audio">Выбрать аудио</button>
-                    </div>
-                  </div>
-                </div>
-
-                ${['upload-cover', 'add-vocals'].includes(state.music.toolAction) ? `
-                  <div class="music-tool-step-card">
-                    <div class="music-tool-step-index">2</div>
-                    <div class="music-tool-step-body">
-                      <strong>${escapeHtml(musicToolPromptMeta().label)}</strong>
-                      <small>${escapeHtml(musicToolPromptMeta().hint)}</small>
-                      <textarea id="music_toolPrompt" rows="8" placeholder="${escapeHtml(musicToolPromptMeta().placeholder)}">${escapeHtml(state.music.toolPrompt || '')}</textarea>
-                    </div>
-                  </div>
-                ` : ''}
-
-                ${state.music.toolAction === 'upload-extend' ? `
-                  <div class="music-tool-step-card">
-                    <div class="music-tool-step-index">2</div>
-                    <div class="music-tool-step-body">
-                      <strong>Укажи точку продолжения</strong>
-                      <small>С какой секунды начать продолжение загруженного файла.</small>
-                      <div class="music-form-grid music-tool-form-grid">
-                        <label>Продолжить с секунды
-                          <input id="music_continueAt" type="number" min="0" step="0.1" value="${Number(state.music.continueAt ?? 60)}">
-                        </label>
-                      </div>
-                    </div>
-                  </div>
-                ` : ''}
-
-                <div class="music-live-status music-live-status--tool">
-                  <strong>${escapeHtml(musicToolStatusText())}</strong>
-                  <small>${state.music.toolTaskId ? `ID задачи ${escapeHtml(state.music.toolTaskId)} · результат появится в верхней рабочей зоне.` : 'После запуска статус обновится здесь, а результат появится в верхней рабочей зоне.'}</small>
-                </div>
-
-                <div class="actions compact-gap music-tool-actions-row">
-                  <button class="btn ghost" data-action="music-refresh-tool-status" ${!state.music.toolTaskId ? 'disabled' : ''}>Обновить статус</button>
-                </div>
-
-                ${state.music.personaResult ? `<div class="music-mini-card"><strong>Последняя persona</strong><small>${escapeHtml(state.music.personaResult.name || '')} · ${escapeHtml(state.music.personaResult.personaId || '')}</small></div>` : ''}
-              </div>
-            ` : ''}
-          </div>
-
+    <div class="workspace-grid single">
+      <div class="workspace-main scroll">
+        <div class="music-live-status" role="status" aria-live="polite">
+          <strong>Загружаем Music Studio…</strong>
+          <small>Сохранённые задачи и история остаются доступны.</small>
         </div>
       </div>
     </div>
@@ -7146,107 +6988,54 @@ function renderPromptItemModal() {
 }
 
 function renderLibraryWorkspace() {
-  const selectedGroup = promptSelectedGroup();
-  const selectedCategoryTitle = state.prompts.categories.find((c) => c.slug === state.prompts.selectedCategory)?.title || state.prompts.selectedCategory || '';
-  const autoOpenSingleGroup = shouldAutoOpenSinglePromptGroup();
+  if (runtime.promptLibraryWorkspaceModule) {
+    return runtime.promptLibraryWorkspaceModule.renderLibraryWorkspace({
+      state,
+      promptSelectedGroup,
+      shouldAutoOpenSinglePromptGroup,
+      promptLibraryMediaUrl,
+      escapeHtml,
+    });
+  }
 
-  const categories = state.prompts.categories.map((c) => `
-    <button
-      class="chip ${state.prompts.selectedCategory === c.slug ? 'active' : ''}"
-      data-action="select-category"
-      data-category="${escapeHtml(c.slug)}"
-      style="padding:8px 12px; min-height:36px; font-size:13px; border-radius:999px;"
-    >${escapeHtml(c.title || c.slug)}</button>
-  `).join('');
+  if (!runtime.promptLibraryWorkspacePromise) {
+    runtime.promptLibraryWorkspacePromise = loadWorkspaceFeatureModule(
+      'promptLibrary',
+      () => import('./nabex-prompt-library-workspace.mjs'),
+    ).then((moduleNamespace) => {
+      runtime.promptLibraryWorkspaceModule = moduleNamespace;
+      runtime.promptLibraryWorkspaceError = '';
+    }).catch((error) => {
+      runtime.promptLibraryWorkspaceError = String(error?.message || error || 'Unknown module loading error');
+    }).then(() => {
+      runtime.promptLibraryWorkspacePromise = null;
+      if (state.studio === 'library') renderWorkspace();
+    });
+  }
 
-  const groups = state.prompts.groups.map((g) => {
-    const coverUrl = promptLibraryMediaUrl(g);
-    const isActive = String(state.prompts.selectedGroupId) === String(g.id);
+  if (runtime.promptLibraryWorkspaceError) {
     return `
-      <article
-        class="prompt-group-card ${isActive ? 'active' : ''}"
-        style="border:1px solid ${isActive ? 'rgba(255,177,66,0.38)' : 'rgba(255,255,255,0.08)'}; background:linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.025)); border-radius:24px; padding:14px; display:flex; flex-direction:column; gap:10px; box-shadow:${isActive ? '0 16px 40px rgba(255,177,66,0.12)' : 'none'};"
-      >
-        <button data-action="select-group" data-group-id="${escapeHtml(g.id)}" style="all:unset; cursor:pointer; display:block;">
-          ${coverUrl ? `<div style="width:100%; aspect-ratio: 1.28 / 1; border-radius:18px; overflow:hidden; border:1px solid rgba(255,255,255,0.07); background:rgba(255,255,255,0.03);"><img src="${escapeHtml(coverUrl)}" alt="${escapeHtml(g.title)}" loading="lazy" decoding="async" style="width:100%; height:100%; object-fit:cover; display:block;"></div>` : `<div style="width:100%; aspect-ratio: 1.28 / 1; border-radius:18px; border:1px solid rgba(255,255,255,0.07); background:rgba(255,255,255,0.03); display:grid; place-items:center; color:rgba(255,255,255,0.42); font-size:12px;">Нет cover</div>`}
-          <div style="margin-top:10px;">
-            <div style="font-size:15px; font-weight:700; line-height:1.3;">${escapeHtml(g.title || 'Группа')}</div>
-            <div style="margin-top:6px; color:rgba(255,255,255,0.64); font-size:12px;">${isActive ? 'Открыта подборка' : 'Нажми, чтобы открыть карточки'}</div>
+      <div class="workspace-grid single">
+        <div class="workspace-main scroll">
+          <div class="profile-card">
+            <h4>Библиотека промптов временно недоступна</h4>
+            <small>Не удалось загрузить интерфейс. Сохранённые данные не изменены.</small>
+            <div class="actions compact-gap" style="margin-top:14px;">
+              <button class="btn primary" data-action="switch-studio" data-studio="library">Повторить загрузку</button>
+            </div>
           </div>
-        </button>
-      </article>
-    `;
-  }).join('');
-
-  const items = state.prompts.items.map((item) => {
-    const previewUrl = promptLibraryMediaUrl(item, promptLibraryMediaUrl(selectedGroup));
-    const previewText = (item.prompt_text || '').trim();
-    return `
-      <article style="border:1px solid rgba(255,255,255,0.08); background:linear-gradient(180deg, rgba(255,255,255,0.045), rgba(255,255,255,0.02)); border-radius:22px; padding:12px; display:flex; flex-direction:column; gap:10px;">
-        <button data-action="open-prompt-item" data-item-id="${escapeHtml(item.id)}" style="all:unset; cursor:pointer; display:block;">
-          ${previewUrl ? `<div style="width:100%; aspect-ratio: 1 / 1; border-radius:18px; overflow:hidden; border:1px solid rgba(255,255,255,0.07); background:rgba(6,10,20,0.92); padding:8px;"><img src="${escapeHtml(previewUrl)}" alt="${escapeHtml(item.title || 'Prompt')}" loading="lazy" decoding="async" style="width:100%; height:100%; object-fit:contain; object-position:center top; display:block; border-radius:12px;"></div>` : ''}
-          <div style="margin-top:${previewUrl ? '10px' : '0'};">
-            <div style="font-size:15px; font-weight:700; line-height:1.3;">${escapeHtml(item.title || 'Prompt')}</div>
-            <div style="margin-top:4px; color:rgba(255,255,255,0.62); font-size:12px;">${escapeHtml(item.model_hint || 'Без model hint')}</div>
-            <div style="margin-top:8px; color:rgba(255,255,255,0.8); font-size:13px; line-height:1.5;">${escapeHtml(previewText.slice(0, 140))}${previewText.length > 140 ? '…' : ''}</div>
-          </div>
-        </button>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="btn ghost small" data-action="open-prompt-item" data-item-id="${escapeHtml(item.id)}">Открыть</button>
-          <button class="btn outline small" data-action="copy-prompt" data-prompt="${encodeURIComponent(item.prompt_text || '')}">Копировать</button>
         </div>
-      </article>
+      </div>
     `;
-  }).join('');
+  }
 
   return `
     <div class="workspace-grid single">
       <div class="workspace-main scroll">
-        <section class="library-card" style="padding:18px 18px 16px;">
-          <div class="field-head" style="align-items:flex-start; gap:12px;">
-            <div>
-              <h4 style="margin:0;">Категории</h4>
-              <div class="help-text" style="margin-top:6px;">Доступ к промтам открыт только для авторизованных пользователей.</div>
-            </div>
-            <button class="btn ghost small" data-action="refresh-prompts">Обновить</button>
-          </div>
-          <div class="quick-chips" style="margin-top:14px; gap:8px;">${categories || '<span class="muted">Категории ещё не загружены.</span>'}</div>
-        </section>
-
-        ${state.prompts.selectedCategory ? `
-          ${autoOpenSingleGroup ? '' : `
-            <section class="library-card" style="margin-top:16px; padding:18px;">
-              <div class="field-head" style="align-items:flex-start; gap:12px;">
-                <div>
-                  <h4 style="margin:0;">Подборки · ${escapeHtml(selectedCategoryTitle || 'Категория')}</h4>
-                  <div class="help-text" style="margin-top:6px;">Нажми на подборку — ниже откроются карточки этой категории.</div>
-                </div>
-              </div>
-              ${groups
-                ? `<div style="margin-top:14px; display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:14px;">${groups}</div>`
-                : `<div class="empty-state" style="margin-top:14px;">Нет групп в этой категории.</div>`}
-            </section>
-          `}
-        ` : `
-          <section class="library-card" style="margin-top:16px; padding:18px;">
-            <div class="empty-state">Выбери категорию сверху — затем откроются её подборки.</div>
-          </section>
-        `}
-
-        ${state.prompts.selectedGroupId ? `
-          <section class="library-card" style="margin-top:16px; padding:18px;">
-            <div class="field-head" style="align-items:flex-start; gap:12px;">
-              <div>
-                <h4 style="margin:0;">${autoOpenSingleGroup ? `Промты · ${escapeHtml(selectedCategoryTitle || 'Видео')}` : `Карточки · ${escapeHtml(selectedGroup?.title || 'Подборка')}`}</h4>
-                <div class="help-text" style="margin-top:6px;">${autoOpenSingleGroup ? 'Промты открываются сразу без промежуточной кнопки группы.' : 'Карточки открываются отдельно, не на весь экран.'}</div>
-              </div>
-            </div>
-            ${items
-              ? `<div style="margin-top:14px; display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:14px; align-items:start;">${items}</div>`
-              : `<div class="empty-state" style="margin-top:14px;">${autoOpenSingleGroup ? 'В этой категории пока нет карточек.' : 'В этой подборке пока нет карточек.'}</div>`}
-          </section>
-        ` : ''}
-
+        <div class="profile-card" role="status" aria-live="polite">
+          <h4>Загружаем библиотеку промптов…</h4>
+          <small>Остальные студии продолжают работать независимо.</small>
+        </div>
       </div>
     </div>
   `;
@@ -7626,29 +7415,66 @@ async function downloadSiteBuilderVersion(projectId, versionNumber) {
   }
 }
 
-function renderHistoryWorkspace() {
-  const hiddenProjects = siteBuilderHiddenSet('hiddenProjects');
-  const hiddenVersions = siteBuilderHiddenSet('hiddenVersions');
-  const hiddenJobs = siteBuilderHiddenSet('hiddenJobs');
-  const projects = (Array.isArray(state.siteBuilder.projects) ? state.siteBuilder.projects : []).filter((item) => !hiddenProjects.has(siteBuilderProjectHideKey(item)));
-  const selected = projects.find((item) => String(item.id || '') === String(state.siteBuilder.selectedProjectId || '')) || (siteBuilderSelectedProject() && !hiddenProjects.has(siteBuilderProjectHideKey(siteBuilderSelectedProject())) ? siteBuilderSelectedProject() : null);
-  const selectedProjectId = String(selected?.id || state.siteBuilder.selectedProjectId || '').trim();
-  const versions = (Array.isArray(state.siteBuilder.versions) ? state.siteBuilder.versions : []).filter((item) => !hiddenVersions.has(siteBuilderVersionHideKey(selectedProjectId, item)));
-  const jobs = (Array.isArray(state.siteBuilder.jobs) ? state.siteBuilder.jobs : []).filter((item) => !hiddenJobs.has(siteBuilderJobHideKey(selectedProjectId, item)));
-  const canBuild = !!selected && Number(selected.current_version || 0) <= 0 && !['queued', 'payment_pending', 'generating'].includes(String(selected.status || ''));
-  const revisionPrice = selected && !selected.free_revision_used ? 0 : Number(state.siteBuilder.prices?.revision || 10);
-  const buildPrice = Number(state.siteBuilder.prices?.create || 30);
+function loadWorkspaceFeatureModule(name, loader) {
+  if (!runtime.workspaceModuleRegistryPromise) {
+    runtime.workspaceModuleRegistryPromise = import('./nabex-workspace-module-registry.mjs')
+      .then(({ createWorkspaceModuleRegistry }) => {
+        runtime.workspaceModuleRegistry = createWorkspaceModuleRegistry({});
+        return runtime.workspaceModuleRegistry;
+      })
+      .catch((error) => {
+        runtime.workspaceModuleRegistryPromise = null;
+        throw error;
+      });
+  }
+  return runtime.workspaceModuleRegistryPromise.then((registry) => {
+    if (!registry.hasLoader(name)) registry.register(name, loader);
+    return registry.load(name);
+  });
+}
 
-  if (!state.authToken || !state.me) {
+function renderHistoryWorkspace() {
+  if (runtime.siteCreatorWorkspaceModule) {
+    return runtime.siteCreatorWorkspaceModule.renderHistoryWorkspace({
+      state,
+      siteBuilderHiddenSet,
+      siteBuilderProjectHideKey,
+      siteBuilderSelectedProject,
+      siteBuilderVersionHideKey,
+      siteBuilderJobHideKey,
+      escapeHtml,
+      siteBuilderStatusTone,
+      siteBuilderStatusLabel,
+      formatDate,
+      renderInlineUploadField,
+      SITE_BUILDER_BRIEF_SAMPLE_URL,
+    });
+  }
+
+  if (!runtime.siteCreatorWorkspacePromise) {
+    runtime.siteCreatorWorkspacePromise = loadWorkspaceFeatureModule(
+      'siteCreator',
+      () => import('./nabex-site-creator-workspace.mjs'),
+    ).then((moduleNamespace) => {
+      runtime.siteCreatorWorkspaceModule = moduleNamespace;
+      runtime.siteCreatorWorkspaceError = '';
+    }).catch((error) => {
+      runtime.siteCreatorWorkspaceError = String(error?.message || error || 'Unknown module loading error');
+    }).then(() => {
+      runtime.siteCreatorWorkspacePromise = null;
+      if (state.studio === 'history') renderWorkspace();
+    });
+  }
+
+  if (runtime.siteCreatorWorkspaceError) {
     return `
       <div class="workspace-grid single">
         <div class="workspace-main scroll">
           <div class="profile-card">
-            <h4>Site Creator</h4>
-            <small>Чтобы создавать сайты, нужен вход через Telegram. После входа здесь появятся проекты, версии и запуск сборки через воркер.</small>
-            <div class="actions compact-gap" style="margin-top:14px; flex-wrap:wrap;">
-              <button class="btn primary" data-action="switch-studio" data-studio="profile">Перейти ко входу</button>
-              <button class="btn ghost" data-action="show-showcase">Назад к витрине</button>
+            <h4>Site Creator временно недоступен</h4>
+            <small>Не удалось загрузить интерфейс. Данные проекта не изменены.</small>
+            <div class="actions compact-gap" style="margin-top:14px;">
+              <button class="btn primary" data-action="switch-studio" data-studio="history">Повторить загрузку</button>
             </div>
           </div>
         </div>
@@ -7657,125 +7483,11 @@ function renderHistoryWorkspace() {
   }
 
   return `
-    <div class="workspace-grid site-creator-grid">
+    <div class="workspace-grid single">
       <div class="workspace-main scroll">
-        <div class="profile-card site-builder-card site-builder-hero-card">
-          <div class="field-head" style="align-items:flex-start; flex-wrap:wrap; gap:12px;">
-            <div>
-              <h4>Новый проект сайта</h4>
-              <small>Собирается лендинг в ZIP: index.html, styles.css, script.js и README.txt.</small>
-            </div>
-            <span class="badge muted">${buildPrice} ток.</span>
-          </div>
-          <div class="field-grid two" style="margin-top:12px;">
-            <div class="input-group">
-              <label class="label">Название проекта</label>
-              <input id="site_project_title" type="text" placeholder="Например: NeiroAstra Dance School" value="${escapeHtml(state.siteBuilder.create.title || '')}">
-            </div>
-            <div class="input-group">
-              <label class="label">Баланс</label>
-              <input type="text" value="${escapeHtml(state.balance == null ? '—' : `${state.balance} ток.`)}" disabled>
-            </div>
-          </div>
-          <div class="input-group" style="margin-top:12px;">
-            <div class="field-head site-brief-head">
-              <label class="label" for="site_project_brief">Бриф сайта</label>
-              <a
-                class="btn outline small site-brief-sample-btn"
-                href="${escapeHtml(SITE_BUILDER_BRIEF_SAMPLE_URL)}"
-                download="brief.txt"
-              >Скачать образец брифа</a>
-            </div>
-            <textarea id="site_project_brief" placeholder="Кто вы, что продаёте, для кого сайт, какие блоки нужны, какой стиль, какие офферы и контакты должны быть на странице.">${escapeHtml(state.siteBuilder.create.briefRaw || '')}</textarea>
-          </div>
-          <div class="input-group" style="margin-top:12px;">
-            <label class="label">Готовые тексты и доп. материалы</label>
-            <textarea id="site_project_extraTexts" placeholder="Сюда можно вставить описание компании, преимущества, тарифы, FAQ, блоки услуг, адрес, телефон, CTA и любые обязательные формулировки.">${escapeHtml(state.siteBuilder.create.extraTextsRaw || '')}</textarea>
-          </div>
-          <div class="actions compact-gap" style="margin-top:14px; flex-wrap:wrap;">
-            <button class="btn primary" data-action="site-create-project">Создать проект</button>
-            <button class="btn ghost" data-action="site-clear-draft">Очистить поля</button>
-            <button class="btn outline" data-action="refresh-site-projects">Обновить список</button>
-          </div>
-          ${state.siteBuilder.lastError ? `<div class="help-text" style="margin-top:12px;">${escapeHtml(state.siteBuilder.lastError)}</div>` : ''}
-        </div>
-
-        <div class="profile-card site-builder-card" style="margin-top:16px;">
-          <div class="field-head" style="align-items:flex-start; flex-wrap:wrap; gap:12px;">
-            <div>
-              <h4>${escapeHtml(selected?.title || 'Выбери проект')}</h4>
-              <small>${selected ? 'Запуск сборки, версия сайта и дальнейшие правки.' : 'После создания или выбора проекта справа здесь появятся действия.'}</small>
-            </div>
-            ${selected ? `<span class="badge ${siteBuilderStatusTone(selected.status)}">${escapeHtml(siteBuilderStatusLabel(selected.status))}</span>` : ''}
-          </div>
-          ${selected ? `
-            <div class="tableish" style="margin-top:12px;">
-              <div class="table-row"><span class="muted">Текущая версия</span><span>v${escapeHtml(Number(selected.current_version || 0))}</span><span class="badge muted">versions</span></div>
-              <div class="table-row"><span class="muted">Бесплатная правка</span><span>${selected.free_revision_used ? 'уже использована' : 'доступна'}</span><span class="badge muted">revision</span></div>
-              <div class="table-row"><span class="muted">Обновлён</span><span>${escapeHtml(formatDate(selected.updated_at || selected.created_at))}</span><span class="badge muted">sync</span></div>
-            </div>
-            <div class="actions compact-gap" style="margin-top:14px; flex-wrap:wrap;">
-              <button class="btn primary" data-action="site-run-build" data-project-id="${escapeHtml(selected.id || '')}" ${canBuild ? '' : 'disabled'}>${canBuild ? `Создать сайт за ${buildPrice} ток.` : 'Сайт уже создаётся / создан'}</button>
-              <button class="btn ghost" data-action="site-open-project" data-project-id="${escapeHtml(selected.id || '')}">Обновить проект</button>
-            </div>
-            <div class="input-group" style="margin-top:14px;">
-              <label class="label">Пакет правок</label>
-              <textarea id="site_revision_text" placeholder="Например: сделать первый экран светлее, усилить CTA, добавить блок с тарифами и FAQ, сократить текст о компании.">${escapeHtml(state.siteBuilder.revisionText || '')}</textarea>
-            </div>
-            ${renderInlineUploadField('Фото и скриншоты для правки', 'site_revision_files', 'Можно приложить примеры блоков, скриншоты сайта и фото, чтобы правка была точнее.', true, 'image/*')}
-            <div class="actions compact-gap" style="margin-top:12px; flex-wrap:wrap;">
-              <button class="btn secondary" data-action="site-run-revision" data-project-id="${escapeHtml(selected.id || '')}" ${Number(selected.current_version || 0) > 0 ? '' : 'disabled'}>${revisionPrice === 0 ? 'Запустить бесплатную правку' : `Запустить правку за ${revisionPrice} ток.`}</button>
-            </div>
-          ` : `<div class="empty-state" style="margin-top:14px;">Пока проект не выбран.</div>`}
-        </div>
-      </div>
-
-      <div class="workspace-side scroll">
-        <div class="result-card site-builder-card">
-          <div class="field-head"><h4>Проекты сайтов</h4><span class="badge muted">${projects.length}</span></div>
-          <small>${state.siteBuilder.loading ? 'Обновляю список...' : 'Выбери проект, чтобы открыть версии и статус.'}</small>
-          <div class="mini-list" style="margin-top:14px;">
-            ${projects.length ? projects.map((item) => `
-              <div class="history-item compact ${String(selected?.id || '') === String(item.id || '') ? 'active' : ''}">
-                <button class="history-delete-btn" data-action="dismiss-site-project" data-project-id="${escapeHtml(item.id || '')}" title="Убрать проект из списка" aria-label="Убрать проект из списка">×</button>
-                <div class="history-item-row"><strong>${escapeHtml(item.title || 'Сайт')}</strong><span class="badge ${siteBuilderStatusTone(item.status)}">${escapeHtml(siteBuilderStatusLabel(item.status))}</span></div>
-                <small>v${escapeHtml(Number(item.current_version || 0))} · ${escapeHtml(formatDate(item.updated_at || item.created_at))}</small>
-                <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;">
-                  <button class="btn outline small" data-action="site-open-project" data-project-id="${escapeHtml(item.id || '')}">Открыть</button>
-                </div>
-              </div>
-            `).join('') : `<div class="empty-state">Пока нет проектов сайта.</div>`}
-          </div>
-        </div>
-
-        <div class="result-card site-builder-card">
-          <div class="field-head"><h4>Версии</h4><span class="badge muted">${versions.length}</span></div>
-          <div class="mini-list" style="margin-top:14px;">
-            ${versions.length ? versions.map((version) => `
-              <div class="history-item compact">
-                <button class="history-delete-btn" data-action="dismiss-site-version" data-project-id="${escapeHtml(selectedProjectId)}" data-version-number="${escapeHtml(String(version.id || version.version_number || version.created_at || ''))}" title="Убрать версию из списка" aria-label="Убрать версию из списка">×</button>
-                <div class="history-item-row"><strong>v${escapeHtml(Number(version.version_number || 0))}</strong><span class="badge muted">${escapeHtml(String(version.source_type || 'build'))}</span></div>
-                <small>${escapeHtml(formatDate(version.created_at))}</small>
-                <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;">
-                  <button class="btn outline small" data-action="site-download-version" data-project-id="${escapeHtml(selected?.id || '')}" data-version-number="${escapeHtml(Number(version.version_number || 0))}">Скачать ZIP</button>
-                </div>
-              </div>
-            `).join('') : `<div class="empty-state">Версий ещё нет.</div>`}
-          </div>
-        </div>
-
-        <div class="result-card site-builder-card">
-          <div class="field-head"><h4>Очередь и статусы</h4><span class="badge muted">${jobs.length}</span></div>
-          <div class="mini-list" style="margin-top:14px;">
-            ${jobs.length ? jobs.map((job) => `
-              <div class="history-item compact">
-                <button class="history-delete-btn" data-action="dismiss-site-job" data-project-id="${escapeHtml(selectedProjectId)}" data-job-key="${escapeHtml(String(job.id || job.job_id || job.created_at || ''))}" data-job-type="${escapeHtml(String(job.job_type || 'job'))}" title="Убрать запуск из списка" aria-label="Убрать запуск из списка">×</button>
-                <div class="history-item-row"><strong>${escapeHtml(String(job.job_type || 'job').toUpperCase())}</strong><span class="badge ${siteBuilderStatusTone(job.status)}">${escapeHtml(siteBuilderStatusLabel(job.status))}</span></div>
-                <small>${escapeHtml(formatDate(job.updated_at || job.created_at))}</small>
-                <small>${job.is_free_revision ? 'Бесплатная правка' : `${escapeHtml(Number(job.tokens_cost || 0))} ток.`}</small>
-              </div>
-            `).join('') : `<div class="empty-state">Запусков пока нет.</div>`}
-          </div>
+        <div class="profile-card" role="status" aria-live="polite">
+          <h4>Загружаем Site Creator…</h4>
+          <small>Остальные студии продолжают работать независимо.</small>
         </div>
       </div>
     </div>
@@ -8002,46 +7714,41 @@ function renderPartnerInspector() {
 }
 
 function renderProfileWorkspace() {
-  const user = state.me || null;
-  const registerPending = state.authUi.registerPendingEmail || '';
-  const linkPending = state.authUi.linkPendingEmail || '';
-  if (!user) {
+  if (runtime.profileWorkspaceModule) {
+    return runtime.profileWorkspaceModule.renderProfileWorkspace({
+      state,
+      renderTelegramAuthSlot,
+      escapeHtml,
+      formatUserName,
+      authMethodsLabel,
+    });
+  }
+
+  if (!runtime.profileWorkspacePromise) {
+    runtime.profileWorkspacePromise = loadWorkspaceFeatureModule(
+      'profile',
+      () => import('./nabex-profile-workspace.mjs'),
+    ).then((moduleNamespace) => {
+      runtime.profileWorkspaceModule = moduleNamespace;
+      runtime.profileWorkspaceError = '';
+    }).catch((error) => {
+      runtime.profileWorkspaceError = String(error?.message || error || 'Unknown module loading error');
+    }).then(() => {
+      runtime.profileWorkspacePromise = null;
+      if (state.studio === 'profile') renderWorkspace();
+    });
+  }
+
+  if (runtime.profileWorkspaceError) {
     return `
       <div class="workspace-grid single">
         <div class="workspace-main scroll">
           <div class="profile-card">
-            <h4>Вход и регистрация</h4>
-            <div style="margin:0 0 16px;">
-              ${renderTelegramAuthSlot('profileTelegramLoginMount')}
-              <small class="muted" style="display:block; margin-top:10px;">Для пользователей Telegram-бота это основной способ входа.</small>
+            <h4>Профиль временно недоступен</h4>
+            <small>Не удалось загрузить интерфейс. Данные аккаунта не изменены.</small>
+            <div class="actions compact-gap" style="margin-top:14px;">
+              <button class="btn primary" data-action="switch-studio" data-studio="profile">Повторить загрузку</button>
             </div>
-            <div class="actions compact-gap" style="margin-bottom:14px; flex-wrap:wrap;">
-              <button class="btn ${state.authUi.profileTab === 'login' ? 'primary' : 'ghost'}" data-action="profile-tab-login">Вход по почте</button>
-              <button class="btn ${state.authUi.profileTab === 'register' ? 'primary' : 'ghost'}" data-action="profile-tab-register">Регистрация</button>
-            </div>
-            ${state.authUi.profileTab === 'login' ? `
-              <div class="field-grid two">
-                <div class="input-group"><label class="label">Email</label><input id="profile_login_email" type="email" placeholder="name@example.com"></div>
-                <div class="input-group"><label class="label">Пароль</label><input id="profile_login_password" type="password" placeholder="Пароль"></div>
-              </div>
-              <div class="actions compact-gap" style="margin-top:14px;"><button id="profileLoginBtn" class="btn primary">Войти по почте</button></div>
-              <small class="muted" style="display:block; margin-top:10px;">Если аккаунт уже существует в Telegram, используй кнопку «Продолжить с Telegram» выше.</small>
-            ` : `
-              <div class="field-grid two">
-                <div class="input-group"><label class="label">Email</label><input id="profile_register_email" type="email" placeholder="name@example.com" value="${escapeHtml(registerPending)}"></div>
-                <div class="input-group"><label class="label">Пароль</label><input id="profile_register_password" type="password" placeholder="Минимум 6 символов"></div>
-              </div>
-              <div class="input-group" style="margin-top:12px;"><label class="label">Повтори пароль</label><input id="profile_register_password2" type="password" placeholder="Повтори пароль"></div>
-              <div class="actions compact-gap" style="margin-top:14px;"><button id="profileRegisterStartBtn" class="btn primary">Отправить код</button></div>
-              ${registerPending ? `
-                <div class="field-grid two" style="margin-top:16px;">
-                  <div class="input-group"><label class="label">Код из письма</label><input id="profile_register_code" type="text" inputmode="numeric" placeholder="6 цифр"></div>
-                  <div class="input-group"><label class="label">Подтверждение</label><input type="text" value="${escapeHtml(registerPending)}" disabled></div>
-                </div>
-                <div class="actions compact-gap" style="margin-top:12px;"><button id="profileRegisterConfirmBtn" class="btn secondary">Подтвердить и войти</button></div>
-              ` : ''}
-              <small class="muted" style="display:block; margin-top:10px;">После подтверждения почты ты сразу войдёшь в аккаунт.</small>
-            `}
           </div>
         </div>
       </div>
@@ -8051,59 +7758,10 @@ function renderProfileWorkspace() {
   return `
     <div class="workspace-grid single">
       <div class="workspace-main scroll">
-        <div class="profile-card">
-          <h4>Профиль</h4>
-          <div class="tableish">
-            <div class="table-row"><span class="muted">Имя</span><span>${escapeHtml(formatUserName(user))}</span><span class="badge muted">account</span></div>
-            <div class="table-row"><span class="muted">Способы входа</span><span>${escapeHtml(authMethodsLabel(user))}</span><span class="badge muted">auth</span></div>
-            <div class="table-row"><span class="muted">Email</span><span>${escapeHtml(user.email || 'не привязан')}</span><span class="badge ${user.email_verified ? 'ok' : 'warn'}">${user.email_verified ? 'verified' : 'not set'}</span></div>
-            <div class="table-row"><span class="muted">Telegram</span><span>${escapeHtml(user.username ? '@' + user.username : (user.linked_telegram_user_id ? `id ${user.linked_telegram_user_id}` : 'не привязан'))}</span><span class="badge ${user.linked_telegram_user_id ? 'ok' : 'muted'}">${user.linked_telegram_user_id ? 'linked' : 'not set'}</span></div>
-          </div>
-          <div class="actions compact-gap" style="margin-top:14px;">
-            ${user.email ? `<button id="profileOpenResetBtn" class="btn secondary">Забыли пароль?</button><button id="profileChangePasswordScrollBtn" class="btn outline">Сменить пароль</button>` : ''}
-            <button id="profileLogoutBtn" class="btn ghost">Выйти</button>
-          </div>
+        <div class="profile-card" role="status" aria-live="polite">
+          <h4>Загружаем профиль…</h4>
+          <small>Остальные студии продолжают работать независимо.</small>
         </div>
-
-        ${user.email ? `
-          <div class="profile-card" id="profileChangePasswordCard" style="margin-top:16px;">
-            <h4>Сменить пароль</h4>
-            <div class="field-grid two">
-              <div class="input-group"><label class="label">Текущий пароль</label><input id="profile_change_current_password" type="password" placeholder="Текущий пароль"></div>
-              <div class="input-group"><label class="label">Новый пароль</label><input id="profile_change_new_password" type="password" placeholder="Минимум 6 символов"></div>
-            </div>
-            <div class="input-group" style="margin-top:12px;"><label class="label">Повтори новый пароль</label><input id="profile_change_new_password2" type="password" placeholder="Повтори новый пароль"></div>
-            <div class="actions compact-gap" style="margin-top:14px;"><button id="profileChangePasswordBtn" class="btn primary">Сохранить новый пароль</button></div>
-            <small class="muted" style="display:block; margin-top:10px;">Если не помнишь старый пароль, используй восстановление через код на почту.</small>
-          </div>
-        ` : ''}
-
-        ${!user.email ? `
-          <div class="profile-card" style="margin-top:16px;">
-            <h4>Привязать email и пароль</h4>
-            <div class="field-grid two">
-              <div class="input-group"><label class="label">Email</label><input id="profile_link_email" type="email" placeholder="name@example.com" value="${escapeHtml(linkPending)}"></div>
-              <div class="input-group"><label class="label">Пароль</label><input id="profile_link_password" type="password" placeholder="Минимум 6 символов"></div>
-            </div>
-            <div class="input-group" style="margin-top:12px;"><label class="label">Повтори пароль</label><input id="profile_link_password2" type="password" placeholder="Повтори пароль"></div>
-            <div class="actions compact-gap" style="margin-top:14px;"><button id="profileLinkEmailStartBtn" class="btn primary">Отправить код</button></div>
-            ${linkPending ? `
-              <div class="field-grid two" style="margin-top:16px;">
-                <div class="input-group"><label class="label">Код из письма</label><input id="profile_link_code" type="text" inputmode="numeric" placeholder="6 цифр"></div>
-                <div class="input-group"><label class="label">Email</label><input type="text" value="${escapeHtml(linkPending)}" disabled></div>
-              </div>
-              <div class="actions compact-gap" style="margin-top:12px;"><button id="profileLinkEmailConfirmBtn" class="btn secondary">Подтвердить привязку</button></div>
-            ` : ''}
-          </div>
-        ` : ''}
-
-        ${!user.linked_telegram_user_id ? `
-          <div class="profile-card" style="margin-top:16px;">
-            <h4>Привязать Telegram</h4>
-            <small class="muted" style="display:block; margin-bottom:12px;">После привязки тот же аккаунт сайта можно будет открывать через Telegram Login.</small>
-            <div id="profileTelegramLinkMount" class="telegram-login-mount"></div>
-          </div>
-        ` : ''}
       </div>
     </div>
   `;
@@ -12224,6 +11882,7 @@ function activateStudio(studio, options = {}) {
   if (!studio || !STUDIO_META[studio]) return;
   const previousStudio = state.studio;
   state.studio = studio;
+  if (state.studio === 'history') runtime.siteCreatorWorkspaceError = '';
   if (state.studio === 'video' && previousStudio !== 'video') state.video.panel = 'params';
   if (state.studio === 'library' && !state.prompts.categories.length) loadPromptCategories();
   if (state.studio === 'voice' && !state.voice.voices.length) loadVoices();

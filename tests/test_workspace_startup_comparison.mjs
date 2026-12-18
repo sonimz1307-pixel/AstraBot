@@ -18,10 +18,10 @@ async function readMetrics(page) {
       domContentLoadedMs: Math.round(nav?.domContentLoadedEventEnd || 0),
       loadEventMs: Math.round(nav?.loadEventEnd || 0),
       sameOriginTransferBytes: local.reduce((sum, entry) => sum + (entry.transferSize || 0), 0),
-      jsTransferBytes: local.filter((entry) => /\.js(?:[?#]|$)/i.test(entry.name)).reduce((sum, entry) => sum + (entry.transferSize || 0), 0),
+      jsTransferBytes: local.filter((entry) => /\.m?js(?:[?#]|$)/i.test(entry.name)).reduce((sum, entry) => sum + (entry.transferSize || 0), 0),
       cssTransferBytes: local.filter((entry) => /\.css(?:[?#]|$)/i.test(entry.name)).reduce((sum, entry) => sum + (entry.transferSize || 0), 0),
       resourceCount: resources.length,
-      jsResourceCount: local.filter((entry) => /\.js(?:[?#]|$)/i.test(entry.name)).length,
+      jsResourceCount: local.filter((entry) => /\.m?js(?:[?#]|$)/i.test(entry.name)).length,
     };
   });
 }
