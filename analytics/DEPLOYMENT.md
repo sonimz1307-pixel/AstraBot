@@ -4,7 +4,7 @@ No deployment or database migration is performed by this document.
 
 ## Render web service
 
-Use the [staging Blueprint](render-mcp-staging.yaml) to prepare a separate web service named `nabex-analytics-mcp-staging`. When creating its Render plan, select the `feature/nabex-analytics` branch and set **Blueprint Path** to `analytics/render-mcp-staging.yaml`. Leave Blueprint Auto Sync off and review the plan before applying it. The service uses Render's Free plan for staging and disables automatic deploys and previews.
+Use the [staging Blueprint](render-mcp-staging.yaml) to prepare a separate web service named `nabex-analytics-mcp-staging`. When creating its Render plan, select the `feature/nabex-analytics-core-isolated-v2` branch and set **Blueprint Path** to `analytics/render-mcp-staging.yaml`. Leave Blueprint Auto Sync off and review the plan before applying it. The service uses Render's Free plan for staging and disables automatic deploys and previews.
 
 The Blueprint defines one MCP web service. Supply the internal PostgreSQL DSN for the dedicated analytics reader and the WorkOS settings in the initial setup form. Use a password-free DSN. The staging reader environment group supplies the password, and Render generates the subject HMAC key for this service. The start command sets `NABEX_OAUTH_RESOURCE` from Render's assigned HTTPS URL and verifies the PostgreSQL login before starting. Use that exact `/mcp` URL in WorkOS before testing ChatGPT. Use the existing source schema and privilege checks against the isolated staging database, then run `python -m analytics.oauth_preflight` against the staging URLs.
 
