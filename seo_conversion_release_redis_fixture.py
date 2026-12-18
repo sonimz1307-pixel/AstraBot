@@ -4,15 +4,20 @@ import hmac
 import re
 
 MAX_TTL_SECONDS = 60 * 24 * 60 * 60
+# Fixture-only review horizon. A real retention period requires governance approval.
+FIXTURE_REVIEW_HORIZON_SECONDS = 365 * 24 * 60 * 60
 LUA_CLAIM = """
 local n = tonumber(ARGV[3])
 for i = 1, n do
-  if redis.call('EXISTS', KEYS[i]) == 1 or redis.call('EXISTS', KEYS[i+n]) == 1 then
+  if redis.call('EXISTS', KEYS[i]) == 1
+      or redis.call('EXISTS', KEYS[i+n]) == 1
+      or redis.call('EXISTS', KEYS[i+2*n]) == 1 then
     return 0
   end
 end
 for i = 1, n do
   redis.call('SET', KEYS[i], ARGV[1], 'EX', ARGV[2], 'NX')
+  redis.call('SET', KEYS[i+2*n], 'review-required', 'EX', ARGV[4], 'NX')
 end
 return 1
 """
@@ -42,7 +47,8 @@ def _keys(secret, contributor_ids):
         raise ValueError("non-empty fixture contributor set required")
     active = sorted({contributor_key(secret, item) for item in contributor_ids})
     deleted = [key.replace(":release:v1:", ":deleted:v1:") for key in active]
-    return active, deleted
+    history = [key.replace(":release:v1:", ":history:v1:") for key in active]
+    return active, deleted, history
 
 
 def claim_fixture_release(redis, secret, release_id, contributor_ids, *, ttl_seconds=MAX_TTL_SECONDS):
@@ -50,10 +56,11 @@ def claim_fixture_release(redis, secret, release_id, contributor_ids, *, ttl_sec
         raise ValueError("fixture release id required")
     if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= MAX_TTL_SECONDS:
         raise ValueError("TTL must be between 1 second and 60 days")
-    active, deleted = _keys(secret, contributor_ids)
+    active, deleted, history = _keys(secret, contributor_ids)
     try:
-        return redis.eval(LUA_CLAIM, len(active) + len(deleted),
-                          *(active + deleted), release_id, ttl_seconds, len(active)) == 1
+        return redis.eval(LUA_CLAIM, len(active) * 3,
+                          *(active + deleted + history), release_id, ttl_seconds,
+                          len(active), FIXTURE_REVIEW_HORIZON_SECONDS) == 1
     except Exception:
         return False
 
@@ -62,7 +69,7 @@ def delete_fixture_release(redis, secret, contributor_ids, *, ttl_seconds=MAX_TT
     """Delete active claims and retain bounded tombstones against delayed replay."""
     if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= MAX_TTL_SECONDS:
         raise ValueError("TTL must be between 1 second and 60 days")
-    active, deleted = _keys(secret, contributor_ids)
+    active, deleted, _history = _keys(secret, contributor_ids)
     try:
         return redis.eval(LUA_DELETE, len(active) + len(deleted),
                           *(active + deleted), ttl_seconds, len(active)) == len(active)
