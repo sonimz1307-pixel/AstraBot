@@ -212,6 +212,25 @@ class TokenRevenueAttributionTests(unittest.TestCase):
                 **common, start_at=self.t1, end_at=self.t0,
             )
 
+    def test_same_owner_paid_topups_with_same_timestamp_are_rejected(self):
+        credited = self.t0
+        topups = [
+            {"user_id": 1, "payment_id": "p1", "tokens": 2, "amount_rub": "12",
+             "credited_at": credited},
+            {"user_id": 1, "payment_id": "p2", "tokens": 3, "amount_rub": "15",
+             "credited_at": credited},
+        ]
+        with self.assertRaisesRegex(ValueError, "Paid credit order is ambiguous"):
+            attribute_paid_token_revenue(paid_topups=topups, token_debits=[])
+
+    def test_same_owner_bonus_credits_with_same_timestamp_are_rejected(self):
+        bonuses = [
+            {"user_id": 1, "bonus_id": "b1", "tokens": 2, "credited_at": self.t0},
+            {"user_id": 1, "bonus_id": "b2", "tokens": 3, "credited_at": self.t0},
+        ]
+        with self.assertRaisesRegex(ValueError, "Paid and bonus credit order is ambiguous"):
+            attribute_paid_token_revenue(paid_topups=[], token_debits=[], bonus_credits=bonuses)
+
     def test_paid_and_bonus_credits_with_same_owner_and_time_need_source_order(self):
         payment = {"user_id": 1, "payment_id": "p1", "tokens": 2, "amount_rub": "12",
                    "credited_at": self.t0}
