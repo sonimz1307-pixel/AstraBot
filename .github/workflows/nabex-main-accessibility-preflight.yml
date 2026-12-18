@@ -18,6 +18,7 @@ on:
       - 'tests/test_nabex_language_switch_main.mjs'
       - 'tests/test_seedance25_preview.mjs'
       - 'app/routers/web_workspace_api.py'
+      - 'tests/test_workspace_voice_history_payload.py'
       - 'seedance_25_kie.py'
       - 'tests/test_seedance25_prompt_validation.py'
       - 'tests/test_model_surface_parity.py'
@@ -39,6 +40,7 @@ on:
       - 'tests/test_nabex_language_switch_main.mjs'
       - 'tests/test_seedance25_preview.mjs'
       - 'app/routers/web_workspace_api.py'
+      - 'tests/test_workspace_voice_history_payload.py'
       - 'seedance_25_kie.py'
       - 'tests/test_seedance25_prompt_validation.py'
       - 'tests/test_model_surface_parity.py'
@@ -71,6 +73,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_seedance25_prompt_validation.py' -v
       - name: Run Workspace and Telegram model parity contract
         run: python -m unittest discover -s tests -p 'test_model_surface_parity.py' -v
+      - name: Verify compact voice history payload and startup restore
+        run: python -m unittest discover -s tests -p 'test_workspace_voice_history_payload.py' -v
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
