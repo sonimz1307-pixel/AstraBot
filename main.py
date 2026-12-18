@@ -5034,7 +5034,15 @@ _TG_GENERATION_CATEGORY_LABELS = {
 
 
 def _tg_generation_category(text):
-    return _TG_GENERATION_CATEGORY_LABELS.get(text) if isinstance(text, str) else None
+    if not isinstance(text, str):
+        return None
+    def normalize(value):
+        return " ".join(value.replace("\ufe0f", "").replace("\ufe0e", "").split()).casefold()
+    normalized = normalize(text)
+    for label, category in _TG_GENERATION_CATEGORY_LABELS.items():
+        if normalized in (normalize(label), normalize(label.split(" ", 1)[1])):
+            return category
+    return None
 
 
 def _tg_generation_category_keyboard():

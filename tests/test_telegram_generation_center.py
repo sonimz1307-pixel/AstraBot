@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 import os
+from httpx import ReadError
 from app.services.telegram_generation_center import read_workspace_generation_preview, SOURCES, format_workspace_generation_preview, is_generation_center_entry
 
 
@@ -75,6 +76,42 @@ class GenerationCenterTests(unittest.TestCase):
         db = FakeDB(failure=SOURCES["video"][0])
         result = read_workspace_generation_preview(db, 101, category_filter="video")
         self.assertEqual(result["unavailable_categories"], ["video"])
+        self.assertTrue(result["partial"])
+        self.assertEqual(len(db.calls), 1)
+
+    def test_transient_read_error_retries_once_with_same_owner(self):
+        table = SOURCES["voice"][0]
+        db = FakeDB({table: [row("voice", "2026-12-17T10:00:00Z")]})
+        execute = Query.execute
+        attempts = 0
+
+        def flaky(query):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise ReadError("private transport detail")
+            return execute(query)
+
+        with patch.object(Query, "execute", flaky):
+            result = read_workspace_generation_preview(db, 101, category_filter="voice")
+        self.assertFalse(result["partial"])
+        self.assertEqual(result["items"][0]["id"], "voice")
+        self.assertEqual(len(db.calls), 2)
+        self.assertEqual(db.calls[0], db.calls[1])
+
+    def test_persistent_read_errors_allow_only_one_retry_per_preview(self):
+        db = FakeDB()
+        with patch.object(Query, "execute", side_effect=ReadError("private transport detail")):
+            result = read_workspace_generation_preview(db, 101)
+        self.assertEqual(result["unavailable_categories"], list(SOURCES))
+        self.assertEqual(len(db.calls), len(SOURCES) + 1)
+
+    def test_late_read_error_does_not_retry(self):
+        db = FakeDB()
+        with patch.object(Query, "execute", side_effect=ReadError("private transport detail")), patch(
+            "app.services.telegram_generation_center.monotonic", side_effect=[0.0, 1.6]
+        ):
+            result = read_workspace_generation_preview(db, 101, category_filter="voice")
         self.assertTrue(result["partial"])
         self.assertEqual(len(db.calls), 1)
 
@@ -209,7 +246,13 @@ class GenerationCenterHandlerTests(unittest.IsolatedAsyncioTestCase):
             st = bot._ensure_state(101, 101)
             st["mode"] = "seedance_omni"
             st["seedance_omni"] = {"prompt": "keep draft"}
-            for i, (label, category) in enumerate(bot._TG_GENERATION_CATEGORY_LABELS.items(), 1):
+            variants = [(variant, category)
+                        for label, category in bot._TG_GENERATION_CATEGORY_LABELS.items()
+                        for variant in (label, label.split(" ", 1)[0] + "\ufe0f " + label.split(" ", 1)[1],
+                                        label.split(" ", 1)[1].upper(), "  " + label + "  ")]
+            for i, (label, category) in enumerate(variants, 1):
+                read.reset_mock()
+                send.reset_mock()
                 await bot._process_telegram_update_impl({"message": {
                     "message_id": i, "chat": {"id": 101, "type": "private"},
                     "from": {"id": 101}, "text": label,
