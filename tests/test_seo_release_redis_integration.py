@@ -4,7 +4,7 @@ import subprocess
 import time
 import unittest
 
-from seo_conversion_release_redis_fixture import claim_fixture_release, delete_fixture_release, MAX_TTL_SECONDS
+from seo_conversion_release_redis_fixture import claim_fixture_release, delete_fixture_release, MAX_TTL_SECONDS, FIXTURE_REVIEW_HORIZON_SECONDS
 
 
 @unittest.skipUnless(os.getenv("SEO_DISPOSABLE_REDIS_TEST") == "1",
@@ -145,9 +145,14 @@ class RedisReleaseIntegrationTests(unittest.TestCase):
         self.assertEqual(len(deleted), 5)
         time.sleep(1.2)
         self.assertEqual(list(self.client.scan_iter("nabex:seo:fixture:deleted:v1:*")), [])
-        self.assertTrue(claim_fixture_release(self.client, self.secret,
-                                              "fixture-reclaim-after-expiry", self.group,
-                                              ttl_seconds=60))
+        history = list(self.client.scan_iter("nabex:seo:fixture:history:v1:*"))
+        self.assertEqual(len(history), 5)
+        self.assertTrue(all(0 < self.client.ttl(key) <= FIXTURE_REVIEW_HORIZON_SECONDS
+                            for key in history))
+        # Expired operational tombstones do not auto-authorize another release.
+        self.assertFalse(claim_fixture_release(self.client, self.secret,
+                                               "fixture-reclaim-after-expiry", self.group,
+                                               ttl_seconds=60))
 
 
 if __name__ == "__main__":
