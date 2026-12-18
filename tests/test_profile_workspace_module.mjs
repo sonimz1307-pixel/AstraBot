@@ -20,7 +20,7 @@ test('logged-out Profile renders login and registration controls', () => {
   assert.match(html, /Вход и регистрация/);
   assert.match(html, /profile-tab-login/);
   assert.match(html, /profile-tab-register/);
-  assert.match(html, /profileTelegramLoginMount/);
+  assert.match(html, /data-test="telegram-login"/);
   assert.deepEqual(ctx.calls, ['profileTelegramLoginMount']);
 });
 
