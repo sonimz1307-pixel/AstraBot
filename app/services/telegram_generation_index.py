@@ -229,9 +229,16 @@ async def read_confirmed_image_jobs(chat_id, user_id, limit=10, *, category_filt
     return list(await asyncio.gather(*(resolve(item) for item in metadata)))
 
 
-def format_telegram_image_jobs(items):
-    lines = ["", "Telegram — недавние запросы фото, видео, музыки и озвучки (до 7 дней)"]
+def format_telegram_image_jobs(items, category_filter="all"):
+    category_titles = {"image": "Фото", "video": "Видео", "music": "Музыка", "voice": "Озвучка"}
+    category_title = category_titles.get(category_filter)
+    heading = (f"Telegram — недавние запросы: {category_title} (до 7 дней)"
+               if category_title else "Telegram — недавние запросы фото, видео, музыки и озвучки (до 7 дней)")
+    lines = ["", heading]
     lines.extend(f'{item["model"]} · {item["status"]} · {item["created_at"]}' for item in items)
     if not items:
-        lines.append("Нет индексированных запросов. Это не полная история Telegram.")
+        if category_title:
+            lines.append(f"В Telegram пока нет индексированных запросов в категории «{category_title}» за последние 7 дней. Старые задачи не импортируются.")
+        else:
+            lines.append("Нет индексированных запросов. Это не полная история Telegram.")
     return "\n".join(lines)
