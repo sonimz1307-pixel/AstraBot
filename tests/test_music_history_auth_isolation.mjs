@@ -89,7 +89,7 @@ test('logout clears music history and its loading state', () => {
 
 test('invalid auth token clears music history and its loading state', () => {
   const authStart = source.indexOf('async function loadMe() {');
-  const authEnd = source.indexOf('\\n}\\n', authStart);
+  const authEnd = source.indexOf('\n}', authStart);
   assert.ok(authStart >= 0 && authEnd > authStart, 'loadMe function must exist');
   const authFailure = source.slice(authStart, authEnd);
   assert.match(authFailure, /state\\.authToken = ''/);
