@@ -46,20 +46,21 @@ try {
   );
 
   const homepageSelectors = desktop.locator('select[data-nabex-language]');
-  await homepageSelectors.nth(0).selectOption('en');
+  assert.equal(await homepageSelectors.count(), 2, 'The hidden V3 compatibility selector and mobile drawer selector must both remain.');
+  await desktop.locator('.site-topbar--premium [data-header-action="set-language"][data-language="en"]').click();
   await desktop.waitForFunction(() =>
     document.documentElement.lang === 'en'
-    && document.querySelector('.site-topbar__actions a[href="/blog/"]')?.textContent.trim() === 'Blog'
+    && document.querySelector('.site-primary-nav a[href="/blog/"]')?.textContent.trim() === 'Blog'
   );
   assert.deepEqual(await homepageSelectors.evaluateAll((items) => items.map((item) => item.value)), ['en', 'en']);
 
   await desktop.reload({ waitUntil: 'domcontentloaded' });
   await desktop.waitForFunction(() => document.documentElement.lang === 'en');
   assert.deepEqual(await homepageSelectors.evaluateAll((items) => items.map((item) => item.value)), ['en', 'en']);
-  await homepageSelectors.nth(0).selectOption('ru');
+  await desktop.locator('.site-topbar--premium [data-header-action="set-language"][data-language="ru"]').click();
   await desktop.waitForFunction(() =>
     document.documentElement.lang === 'ru'
-    && document.querySelector('.site-topbar__actions a[href="/blog/"]')?.textContent.trim() === 'Блог'
+    && document.querySelector('.site-primary-nav a[href="/blog/"]')?.textContent.trim() === 'Блог'
   );
 
   await desktop.goto(new URL('tariffs.html', baseUrl).toString(), { waitUntil: 'domcontentloaded' });
@@ -88,7 +89,8 @@ try {
   );
   await mobile.locator('[data-action="mobile-open-menu"]').click();
   await mobile.waitForFunction(() => document.body.classList.contains('mobile-nav-open'));
-  const mobileSelector = mobile.locator('.mobile-nav-drawer select[data-nabex-language]');
+  const mobileSelector = mobile.locator('#mobileNavDrawer > .nabex-language-switch select[data-nabex-language]');
+  assert.equal(await mobileSelector.count(), 1, 'The mobile drawer must expose exactly one visible language selector.');
   await mobileSelector.selectOption('en');
   await mobile.waitForFunction(() =>
     document.documentElement.lang === 'en'
