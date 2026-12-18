@@ -7,6 +7,7 @@ on:
       - fix/nabex-mobile-optimizations-main-20261216
     paths:
       - 'web_workspace_frontend/index.html'
+      - 'tests/test_workspace_font_preconnect.mjs'
       - 'web_workspace_frontend/styles.css'
       - 'web_workspace_frontend/app.js'
       - 'tests/test_showcase_media_fallback.mjs'
@@ -28,6 +29,7 @@ on:
       - main
     paths:
       - 'web_workspace_frontend/index.html'
+      - 'tests/test_workspace_font_preconnect.mjs'
       - 'web_workspace_frontend/styles.css'
       - 'web_workspace_frontend/app.js'
       - 'tests/test_showcase_media_fallback.mjs'
@@ -88,6 +90,8 @@ jobs:
           curl --fail --silent http://127.0.0.1:4173/ > /dev/null
       - name: Check JavaScript syntax
         run: node --check web_workspace_frontend/app.js
+      - name: Verify Workspace font preconnect hints
+        run: node tests/test_workspace_font_preconnect.mjs
       - name: Check RU/EN language script syntax
         run: node --check web_workspace_frontend/nabex-language-v3.js
       - name: Run RU/EN language switch regression
