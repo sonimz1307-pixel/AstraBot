@@ -43,8 +43,8 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
     def test_discovers_yookassa_payment_and_provider_generation_read_only(self):
         billing = FakeConnection([
             ("ledger-1", 10, 100, "yookassa_topup", "payment-ref", {"payment_id": "pay-1"}, self.start),
-            ("ledger-2", 10, -5, "seedance25_video", "charge-1", {}, self.start),
-            ("ledger-3", 10, 5, "seedance25_video_refund", "charge-1", {}, self.start),
+            ("ledger-2", 10, -5, "seedance25_video", "charge-1", {}, self.start.replace(minute=1)),
+            ("ledger-3", 10, 5, "seedance25_video_refund", "charge-1", {}, self.start.replace(minute=2)),
         ])
         staging = FakeConnection([
             ("task-1", "Seedance 2.5", "charge-1", "seedance25_video", ["success"]),
