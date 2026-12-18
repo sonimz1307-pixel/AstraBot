@@ -44,15 +44,16 @@ def _required_environment_value(name):
     return value
 
 
-def _mcp_database_connection():
-    """Connect only as the dedicated, least-privilege MCP database role."""
+def _mcp_role_connection(*, read_only):
+    """Connect as the dedicated MCP role and verify its effective privileges."""
     import psycopg
     conn = psycopg.connect(_required_environment_value("NABEX_ANALYTICS_MCP_DSN"), connect_timeout=5)
     try:
         if conn.info.user != MCP_DATABASE_ROLE:
             raise RuntimeError("Analytics MCP database role is not the dedicated login")
         with conn.transaction():
-            conn.execute("SET TRANSACTION READ ONLY")
+            if read_only:
+                conn.execute("SET TRANSACTION READ ONLY")
             role = conn.execute(
                 """
                 SELECT session_user = current_user
@@ -75,6 +76,16 @@ def _mcp_database_connection():
     return conn
 
 
+def _mcp_database_connection():
+    """Read-only connection for aggregate analytics queries."""
+    return _mcp_role_connection(read_only=True)
+
+
+def _mcp_budget_connection():
+    """Dedicated role connection for the narrowly granted SECURITY DEFINER budget function."""
+    return _mcp_role_connection(read_only=False)
+
+
 def _read_with_mcp_role(metric, start=None, end=None):
     return query(metric, start, end, connect=_mcp_database_connection)
 
@@ -85,7 +96,7 @@ def consume_persistent_query_budget(subject, metric, start=None, end=None, *, co
         subject, _required_environment_value("NABEX_ANALYTICS_SUBJECT_HMAC_KEY").encode("utf-8")
     )
     if connect is None:
-        connect = _mcp_database_connection
+        connect = _mcp_budget_connection
     try:
         with connect() as conn:
             with conn.cursor() as cur:
