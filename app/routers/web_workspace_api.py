@@ -1861,11 +1861,19 @@ def _build_workspace_video_access_urls(*, storage_path: Optional[str], fallback_
     }
 
 
-def _serialize_workspace_generation(row: Dict[str, Any], *, signed_expires_in: int = 3600) -> Dict[str, Any]:
-    access = _build_workspace_video_access_urls(
-        storage_path=row.get("storage_path"),
-        fallback_url=row.get("provider_video_url"),
-        expires_in=signed_expires_in,
+def _serialize_workspace_generation(
+    row: Dict[str, Any], *, signed_expires_in: int = 3600, include_access_urls: bool = True
+) -> Dict[str, Any]:
+    # History list cards only show text/status. Resolve signed media URLs lazily
+    # when the user opens a single item, not once for every row in the page.
+    access = (
+        _build_workspace_video_access_urls(
+            storage_path=row.get("storage_path"),
+            fallback_url=row.get("provider_video_url"),
+            expires_in=signed_expires_in,
+        )
+        if include_access_urls
+        else {"video_url": None, "download_url": None, "signed_url": None}
     )
     payload = {
         "id": row.get("id"),
@@ -5873,7 +5881,7 @@ async def workspace_history(
         combined = await asyncio.to_thread(kling4_service.workspace_history_page, uid, safe_limit, safe_offset)
         if combined is not None:
             items = [kling4_service.workspace_history_item(row) if row.get("_kling4")
-                     else _serialize_workspace_generation(row) for row in combined]
+                     else _serialize_workspace_generation(row, include_access_urls=False) for row in combined]
             return {"ok": True, "items": items, "limit": safe_limit, "offset": safe_offset, "count": len(items)}
         resp = (
             supabase.table(_WORKSPACE_VIDEO_GENERATIONS_TABLE)
@@ -5887,7 +5895,7 @@ async def workspace_history(
             .execute()
         )
         rows = getattr(resp, "data", None) or []
-        items = [_serialize_workspace_generation(row) for row in rows if isinstance(row, dict)]
+        items = [_serialize_workspace_generation(row, include_access_urls=False) for row in rows if isinstance(row, dict)]
         return {
             "ok": True,
             "items": items,
