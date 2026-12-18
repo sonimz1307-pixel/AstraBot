@@ -67,7 +67,7 @@ try {
   console.log('NABEX workspace switching and memory diagnostics ' + JSON.stringify({
     cycles: 10,
     studioCount: studios.length,
-    visits: 11 * studios.length,
+    visits: 12 * studios.length,
     results,
     pageErrors,
   }));
@@ -77,7 +77,7 @@ try {
     assert.ok(Math.abs(result.deltaDomNodes) <= 80,
       result.studio + ' DOM node count drifted after repeated studio switching');
   }
-  console.log('Workspace memory regression passed: 99 studio visits, stable per-studio DOM size, no uncaught page errors.');
+  console.log('Workspace memory regression passed: 108 studio visits, stable per-studio DOM size, no uncaught page errors.');
 } finally {
   await browser.close();
 }
