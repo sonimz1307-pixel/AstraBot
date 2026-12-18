@@ -24,6 +24,22 @@ try {
   const chunkPattern = /nabex-site-creator-workspace\.mjs$/;
   assert.equal(requests.filter((path) => chunkPattern.test(path)).length, 0,
     'Site Creator chunk must not load during initial chat startup');
+  assert.equal(requests.filter((path) => profileChunkPattern.test(path)).length, 0,
+    'Profile chunk must not load during initial chat startup');
+
+  const profileChunkRequest = page.waitForRequest((request) => profileChunkPattern.test(new URL(request.url()).pathname), { timeout: 15000 });
+  await page.locator('#studioNav [data-action="switch-studio"][data-studio="profile"]').click();
+  await profileChunkRequest;
+  await page.waitForFunction(() => document.querySelector('#workspaceBody')?.textContent.includes('Вход и регистрация'));
+  assert.equal(requests.filter((path) => profileChunkPattern.test(path)).length, 1,
+    'Profile chunk must load exactly once on first entry');
+  assert.deepEqual(pageErrors, [], 'Lazy Profile rendering must not produce uncaught browser errors');
+
+  await page.locator('#studioNav [data-action="switch-studio"][data-studio="chat"]').click();
+  await page.locator('#studioNav [data-action="switch-studio"][data-studio="profile"]').click();
+  await page.waitForFunction(() => document.querySelector('#workspaceBody')?.textContent.includes('Вход и регистрация'));
+  assert.equal(requests.filter((path) => profileChunkPattern.test(path)).length, 1,
+    'Returning to Profile must reuse the loaded module');
 
   const chunkRequest = page.waitForRequest((request) => chunkPattern.test(new URL(request.url()).pathname), { timeout: 15000 });
   await page.locator('#studioNav [data-action="switch-studio"][data-studio="history"]').click();
@@ -40,7 +56,7 @@ try {
     'Returning to Site Creator must reuse the loaded module');
   assert.deepEqual(pageErrors, [], 'Returning to Site Creator must not produce uncaught browser errors');
 
-  console.log('Workspace on-demand module regression passed: chat skips Site Creator chunk; first Site Creator entry loads once; revisit reuses cached module.');
+  console.log('Workspace on-demand module regression passed: chat skips Profile and Site Creator chunks; each loads once on first entry and is reused on revisit.');
   await page.close();
 } finally {
   await browser.close();
