@@ -89,6 +89,11 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
             continue
 
         if normalized_reason in _REFUND_REASONS and delta > 0:
+            blockers.append({
+                "ledger_id": ledger_id,
+                "charge_ref": str(ref_id or metadata.get("ref_tag") or "").strip() or None,
+                "reason": "token_refund_requires_full_history_reconciliation",
+            })
             continue
 
         if delta > 0:
