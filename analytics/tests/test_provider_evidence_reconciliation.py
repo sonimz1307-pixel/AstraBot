@@ -181,6 +181,26 @@ class ProviderEvidenceReconciliationTests(unittest.TestCase):
         redis.delete.assert_not_called()
         dispatcher.assert_called_once()
 
+    def test_async_redis_collector_rejects_key_component_injection_before_get(self):
+        for queue_name, job in (
+            ("seedance25:other", self.job),
+            ("seedance25", {**self.job, "job_id": "job-123:other"}),
+        ):
+            with self.subTest(queue_name=queue_name, job_id=job["job_id"]):
+                redis = AsyncMock()
+                with self.assertRaisesRegex(ValueError, "safe Redis key component"):
+                    __import__("asyncio").run(
+                        ingest_provider_snapshot_from_redis(
+                            self.analytics, self.ledger, redis,
+                            route="seedance25", queue_name=queue_name,
+                            job=job, model="model-x",
+                            observed_at="2026-12-06T12:00:00Z",
+                        )
+                    )
+                redis.get.assert_not_awaited()
+                redis.set.assert_not_called()
+                redis.delete.assert_not_called()
+
     def test_async_redis_collector_rejects_missing_state_without_dispatch(self):
         redis = AsyncMock()
         redis.get.return_value = None
