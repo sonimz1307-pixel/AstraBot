@@ -186,3 +186,40 @@ class TbankRefundBridgeTests(unittest.TestCase):
                           ("effective_at",None),("effective_at",AT-timedelta(days=1))):
             with self.subTest(key=key):
                 self.assertIsNone(self.bridge([{**self.entry(),key:value}]))
+
+
+class CombinedFinancialBridgeTests(unittest.TestCase):
+    def test_combined_cash_contribution(self):
+        from seo_conversion_offline import Expense
+        payments = TbankBridgeTests().bridge([TbankBridgeTests().row()])
+        refunds = TbankRefundBridgeTests().bridge([TbankRefundBridgeTests().entry()])
+        expenses = FinancialBridgeTests().costs() + FinancialBridgeTests().fees()
+        expenses.append(Expense("fixture-partner-ledger","fixture-reward","partner_reward",
+                                AT,500,"confirmed",provider=PROVIDER,order="fixture-order"))
+        result = calculate([Visit("fixture-customer","video",AT)], [], payments,
+            observed_from=AT-timedelta(days=1), as_of=AT+timedelta(days=2),
+            refunds=refunds, expenses=expenses)
+        row = result["sources"]["video"]
+        self.assertEqual(row["gross_confirmed_kopecks"],10025)
+        self.assertEqual(row["observed_refund_kopecks"],2500)
+        self.assertEqual(row["observed_expenses_kopecks"],1835)
+        self.assertEqual(row["provisional_cash_contribution_kopecks"],5690)
+        self.assertFalse(result["profit_available"])
+
+    def test_duplicate_inputs_do_not_inflate_totals(self):
+        payments = TbankBridgeTests().bridge([TbankBridgeTests().row()])
+        refunds = TbankRefundBridgeTests().bridge([TbankRefundBridgeTests().entry()])
+        expenses = FinancialBridgeTests().costs() + FinancialBridgeTests().fees()
+        result = calculate([Visit("fixture-customer","video",AT)], [], payments*2,
+            observed_from=AT-timedelta(days=1), as_of=AT+timedelta(days=2),
+            refunds=refunds*2, expenses=expenses*2)
+        self.assertEqual(result["totals"]["provisional_cash_contribution_kopecks"],6190)
+
+    def test_missing_expenses_not_profit(self):
+        payments = TbankBridgeTests().bridge([TbankBridgeTests().row()])
+        refunds = TbankRefundBridgeTests().bridge([TbankRefundBridgeTests().entry()])
+        result = calculate([Visit("fixture-customer","video",AT)], [], payments,
+            observed_from=AT-timedelta(days=1), as_of=AT+timedelta(days=2),
+            refunds=refunds, expenses=None)
+        self.assertNotIn("provisional_cash_contribution_kopecks",result["totals"])
+        self.assertFalse(result["profit_available"])
