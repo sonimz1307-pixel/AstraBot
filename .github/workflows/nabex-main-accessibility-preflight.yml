@@ -11,6 +11,10 @@ on:
       - 'web_workspace_frontend/app.js'
       - 'web_workspace_frontend/nabex-workspace-loader.js'
       - 'tests/test_deferred_workspace_runtime.mjs'
+      - 'tests/test_workspace_startup_comparison.mjs'
+      - 'tests/test_workspace_font_preconnect.mjs'
+      - 'tests/test_workspace_switching_memory.mjs'
+      - 'web_workspace_frontend/nabex-showcase-media.js'
       - 'tests/test_showcase_media_fallback.mjs'
       - 'tests/test_desktop_accessibility_main.mjs'
       - 'tests/test_mobile_showcase_lazy_load.mjs'
@@ -94,16 +98,17 @@ jobs:
           done
           curl --fail --silent http://127.0.0.1:4172/ > /dev/null
           curl --fail --silent http://127.0.0.1:4173/ > /dev/null
-      - name: Compare main and candidate startup performance
-        run: node tests/test_workspace_startup_comparison.mjs
       - name: Check JavaScript syntax
         run: |
           node --check web_workspace_frontend/app.js
           node --check web_workspace_frontend/nabex-workspace-loader.js
+          node --check web_workspace_frontend/nabex-showcase-media.js
       - name: Check RU/EN language script syntax
         run: node --check web_workspace_frontend/nabex-language-v3.js
       - name: Run RU/EN language switch regression
         run: node tests/test_nabex_language_switch_main.mjs
+      - name: Verify Workspace font preconnect hints
+        run: node tests/test_workspace_font_preconnect.mjs
       - name: Run Seedance 2.5 Workspace preview browser smoke test
         run: node tests/test_seedance25_preview.mjs
       - name: Run desktop PageSpeed-equivalent accessibility audit
@@ -114,5 +119,7 @@ jobs:
         run: node tests/test_showcase_media_fallback.mjs
       - name: Run deferred Workspace runtime regression
         run: node tests/test_deferred_workspace_runtime.mjs
+      - name: Run Workspace switching and memory regression
+        run: node tests/test_workspace_switching_memory.mjs
       - name: Run main versus candidate startup comparison
         run: node tests/test_workspace_startup_comparison.mjs
