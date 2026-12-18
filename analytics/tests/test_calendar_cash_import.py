@@ -162,6 +162,14 @@ class CalendarCashImportTests(unittest.TestCase):
         self.assertEqual(result["cash_surplus_after_tax"], "59.50")
         self.assertEqual(result["missing"], [])
 
+    def test_yookassa_coverage_requires_independent_control_totals(self):
+        payouts = self.write_payout_bundle()
+        manifest = json.loads(payouts.read_text(encoding="utf-8"))
+        manifest["coverage"]["receipts"].pop("control_total_rub")
+        payouts.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "coverage dates, source_ref and files|coverage dates and source_ref"):
+            load_calendar_cash_statement(**self.period, yookassa_manifest_path=payouts)
+
     def test_wrong_bank_amount_stops_report_and_overlapping_sources_are_rejected(self):
         payouts = self.write_payout_bundle(amount="72.51")
         with self.assertRaisesRegex(ValueError, "Bank posting amount disagrees"):
