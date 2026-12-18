@@ -10,16 +10,26 @@ def reconcile_tbank_cash(connection, *, order_ids, refund_entries=(), fee_entrie
     """Reconcile cash over an explicit selection of original orders.
 
     Refunds and fees must be finalized operations from independently verified
-    evidence. Every entry needs a unique entry_id, an order_id, a bank_payment_id,
-    a source_ref, currency RUB and an integer amount_kopecks. Expected IDs attest
-    completeness for the selection. An empty refund ID list verifies absence.
-    Each order also needs a fee entry, including explicitly verified zero fees.
-    This is reconciliation by original order, not a calendar settlement report.
+    evidence. Every entry needs a unique entry_id and source_ref, an order_id,
+    a bank_payment_id, currency RUB and an integer amount_kopecks. Source
+    references are unique across the selected refund and fee exports, preventing
+    the same bank operation from being counted twice or classified twice.
+    Expected IDs attest completeness for the selection. An empty refund ID list
+    verifies absence. Each order also needs a fee entry, including explicitly
+    verified zero fees. This is reconciliation by original order, not a calendar
+    settlement report.
     """
     orders = _read_verified_tbank_orders(connection, order_ids)
     cash = _receipt_totals(orders)
-    refunds, refunds_complete = _reconcile_outflows(refund_entries, expected_refund_ids, orders, kind="refund")
-    fees, fees_complete = _reconcile_outflows(fee_entries, expected_fee_ids, orders, kind="fee")
+    seen_source_refs = set()
+    refunds, refunds_complete = _reconcile_outflows(
+        refund_entries, expected_refund_ids, orders, kind="refund",
+        seen_source_refs=seen_source_refs,
+    )
+    fees, fees_complete = _reconcile_outflows(
+        fee_entries, expected_fee_ids, orders, kind="fee",
+        seen_source_refs=seen_source_refs,
+    )
     recorded_refunds = Decimal(sum(refunds.values())).scaleb(-2)
     recorded_fees = Decimal(sum(fees.values())).scaleb(-2)
     cash_refunds = recorded_refunds if refunds_complete else None
@@ -31,7 +41,7 @@ def reconcile_tbank_cash(connection, *, order_ids, refund_entries=(), fee_entrie
                 receipts_after_refunds_rub=after_refunds, net_after_fees_rub=net)
 
 
-def _reconcile_outflows(entries, expected_ids, orders, *, kind):
+def _reconcile_outflows(entries, expected_ids, orders, *, kind, seen_source_refs):
     if not isinstance(entries, (list, tuple)):
         raise ValueError(f"T-Bank {kind} entries must be a list or tuple")
     if expected_ids is not None:
@@ -46,8 +56,13 @@ def _reconcile_outflows(entries, expected_ids, orders, *, kind):
         if not isinstance(entry, dict):
             raise ValueError(f"Each T-Bank {kind} entry must be a mapping")
         entry_id = entry.get("entry_id")
-        if not _reference(entry_id) or entry_id in seen or not _reference(entry.get("source_ref")):
-            raise ValueError(f"T-Bank {kind} requires a unique entry ID and source reference")
+        source_ref = entry.get("source_ref")
+        if not _reference(entry_id) or entry_id in seen:
+            raise ValueError(f"T-Bank {kind} requires a unique entry ID")
+        if not _reference(source_ref):
+            raise ValueError(f"T-Bank {kind} requires a nonempty source reference")
+        if source_ref in seen_source_refs:
+            raise ValueError("Duplicate T-Bank source_ref across selected settlement entries")
         order_id = _canonical_order_id(entry.get("order_id"))
         order = orders.get(order_id)
         if order is None or entry.get("bank_payment_id") != order["bank_payment_id"]:
@@ -56,6 +71,7 @@ def _reconcile_outflows(entries, expected_ids, orders, *, kind):
         if entry.get("currency") != "RUB" or type(amount) is not int or amount < (1 if kind == "refund" else 0):
             raise ValueError(f"T-Bank {kind} requires a valid integer RUB kopeck amount")
         seen.add(entry_id)
+        seen_source_refs.add(source_ref)
         totals[order_id] = totals.get(order_id, 0) + amount
         if kind == "refund" and totals[order_id] > order["amount_kopecks"]:
             raise ValueError("T-Bank refunds exceed the original payment amount")
