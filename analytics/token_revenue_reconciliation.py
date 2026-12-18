@@ -386,9 +386,14 @@ def _verify_full_history(cursor, owners, aliases, debit_and_credit_ids, refunds_
     totals = dict.fromkeys(history_owners, 0)
     refunds = []
     bonuses = []
+    seen_timestamps = set()
     for ledger_id, user_id, delta, created_at, reason, payment_id in history:
         if type(delta) is not int or created_at is None:
             raise ValueError("Full balance history contains an invalid entry")
+        timestamp_key = (user_id, created_at)
+        if timestamp_key in seen_timestamps:
+            raise ValueError("Full balance history contains ambiguous same-timestamp entries")
+        seen_timestamps.add(timestamp_key)
         totals[user_id] += delta
         if totals[user_id] < 0:
             raise ValueError("Full balance history requires a verified zero opening balance")
