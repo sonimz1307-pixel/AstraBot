@@ -8,7 +8,6 @@ from datetime import datetime
 
 from analytics.token_revenue_reconciliation import _GENERATION_REFUND_REASONS
 
-_TOPUP_REASONS = {"yookassa_topup", "tbank_topup"}
 _TBANK_REASONS = {"tbank_topup", "tbank_subscription"}
 _REFUND_REASONS = set(_GENERATION_REFUND_REASONS.values())
 _TERMINAL_STATUSES = {"success", "succeeded", "completed", "done", "failed", "cancelled", "canceled"}
