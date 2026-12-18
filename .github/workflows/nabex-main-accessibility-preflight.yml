@@ -82,14 +82,20 @@ jobs:
         run: |
           npm install --no-save playwright axe-core
           npx playwright install --with-deps chromium
-      - name: Start isolated local frontend preview
+      - name: Prepare main baseline and candidate previews
         run: |
-          python -m http.server 4173 --directory web_workspace_frontend > /tmp/nabex-preview.log 2>&1 &
+          git fetch origin main --depth=1
+          git worktree add /tmp/nabex-main FETCH_HEAD
+          python -m http.server 4172 --directory /tmp/nabex-main/web_workspace_frontend > /tmp/nabex-main-preview.log 2>&1 &
+          python -m http.server 4173 --directory web_workspace_frontend > /tmp/nabex-candidate-preview.log 2>&1 &
           for attempt in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then break; fi
+            if curl --fail --silent http://127.0.0.1:4172/ > /dev/null && curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then break; fi
             sleep 1
           done
+          curl --fail --silent http://127.0.0.1:4172/ > /dev/null
           curl --fail --silent http://127.0.0.1:4173/ > /dev/null
+      - name: Compare main and candidate startup performance
+        run: node tests/test_workspace_startup_comparison.mjs
       - name: Check JavaScript syntax
         run: |
           node --check web_workspace_frontend/app.js
@@ -108,3 +114,5 @@ jobs:
         run: node tests/test_showcase_media_fallback.mjs
       - name: Run deferred Workspace runtime regression
         run: node tests/test_deferred_workspace_runtime.mjs
+      - name: Run main versus candidate startup comparison
+        run: node tests/test_workspace_startup_comparison.mjs
