@@ -8,6 +8,9 @@ on:
       - 'seo_touch_redis_fixture.py'
       - 'seo_conversion_report_fixture.py'
       - 'seo_conversion_privacy_fixture.py'
+      - 'seo_conversion_release_redis_fixture.py'
+      - 'tests/test_seo_release_redis_fixture.py'
+      - 'tests/test_seo_release_redis_integration.py'
       - 'tests/test_seo_privacy_fixture.py'
       - 'seo_conversion_dashboard_fixture.py'
       - 'tests/test_seo_report_fixture.py'
@@ -66,6 +69,9 @@ jobs:
         run: |
           python3 -m py_compile seo_touch_redis_fixture.py seo_conversion_redis_fixture_bridge.py tests/test_seo_touch_redis_fixture.py tests/test_seo_touch_redis_fixture_bridge.py tests/test_seo_touch_redis_fixture_load.py tests/test_seo_touch_redis_fixture_guard.py
           python3 -m unittest discover -s tests -p 'test_seo_touch_redis_fixture*.py' -v
+          python3 -m py_compile seo_conversion_release_redis_fixture.py tests/test_seo_release_redis_fixture.py tests/test_seo_release_redis_integration.py
+          python3 -m unittest discover -s tests -p 'test_seo_release_redis_fixture.py' -v
+          python3 -m unittest discover -s tests -p 'test_seo_release_redis_integration.py' -v
       - name: Remove disposable test Redis
         if: always()
         run: docker rm -f seo-fixture-redis || true
