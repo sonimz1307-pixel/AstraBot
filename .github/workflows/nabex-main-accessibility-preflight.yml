@@ -11,6 +11,9 @@ on:
       - 'web_workspace_frontend/app.js'
       - 'web_workspace_frontend/nabex-workspace-loader.js'
       - 'web_workspace_frontend/nabex-workspace-module-registry.mjs'
+      - 'web_workspace_frontend/nabex-site-creator-workspace.mjs'
+      - 'tests/test_site_creator_workspace_module.mjs'
+      - 'tests/test_workspace_on_demand_module_loading.mjs'
       - 'tests/test_workspace_module_registry.mjs'
       - 'web_workspace_frontend/nabex-workspace-module-registry.mjs'
       - 'tests/test_workspace_module_registry.mjs'
@@ -122,8 +125,13 @@ jobs:
           node --check web_workspace_frontend/nabex-workspace-loader.js
           node --check web_workspace_frontend/nabex-showcase-media.js
           node --check web_workspace_frontend/nabex-workspace-module-registry.mjs
+          node --check web_workspace_frontend/nabex-site-creator-workspace.mjs
       - name: Run Workspace module registry regression
         run: node --test tests/test_workspace_module_registry.mjs
+      - name: Run Site Creator isolated renderer regression
+        run: node --test tests/test_site_creator_workspace_module.mjs
+      - name: Run on-demand Workspace module browser regression
+        run: node tests/test_workspace_on_demand_module_loading.mjs
       - name: Run prompt request deduplication regression tests
         run: node --test tests/workspace-prompt-request-dedup.test.cjs
       - name: Run music history auth-isolation regression
