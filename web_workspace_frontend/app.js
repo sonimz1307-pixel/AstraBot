@@ -193,6 +193,12 @@ const runtime = {
   musicToolPollTimer: null,
   musicSourceFile: null,
   showcaseMediaObserver: null,
+  showcaseMediaInitialized: false,
+  customSelectObserver: null,
+  voiceCatalogPromise: null,
+  promptCategoriesPromise: null,
+  balancePromise: null,
+  historyLoadedAt: { image: 0, video: 0, music: 0, voice: 0 },
   saveStateTimer: null,
   saveStatePending: false,
   pendingTopupInFlight: false,
@@ -384,6 +390,7 @@ video: {
     lastError: '',
     limit: 24,
     offset: 0,
+    hasMore: false,
   },
   voice: {
     voiceId: DEFAULT_VOICE_STATE.voiceId || '',
@@ -497,6 +504,7 @@ video: {
     lastError: '',
     limit: 24,
     offset: 0,
+    hasMore: false,
   },
   siteBuilder: {
     projects: [],
@@ -2142,6 +2150,8 @@ function removeUploadFile(inputId, index = null) {
   if (inputId === 'video_switchxSelectMask') {
     const editor = runtime.switchxMaskEditor || {};
     editor.maskDataUrl = '';
+    editor.maskCanvas = null;
+    editor.maskCanvasSourceSignature = '';
   }
 
   saveState();
@@ -3537,6 +3547,17 @@ function historyStatusTone(status) {
   return 'muted';
 }
 
+function releaseVideoProbe(video) {
+  if (!video) return;
+  video.onloadedmetadata = null;
+  video.onerror = null;
+  try { video.pause(); } catch (_e) {}
+  try {
+    video.removeAttribute('src');
+    video.load();
+  } catch (_e) {}
+}
+
 async function probeMotionDuration(fileObj) {
   if (!fileObj?.url) {
     state.video.motionDurationSec = null;
@@ -3546,18 +3567,20 @@ async function probeMotionDuration(fileObj) {
   }
   const video = document.createElement('video');
   video.preload = 'metadata';
-  video.src = fileObj.url;
   video.onloadedmetadata = () => {
     const duration = Number(video.duration || 0);
+    releaseVideoProbe(video);
     state.video.motionDurationSec = Number.isFinite(duration) && duration > 0 ? Math.ceil(duration) : null;
     saveState();
     render();
   };
   video.onerror = () => {
+    releaseVideoProbe(video);
     state.video.motionDurationSec = null;
     saveState();
     render();
   };
+  video.src = fileObj.url;
 }
 
 
@@ -3570,18 +3593,20 @@ async function probeSourceVideoDuration(fileObj) {
   }
   const video = document.createElement('video');
   video.preload = 'metadata';
-  video.src = fileObj.url;
   video.onloadedmetadata = () => {
     const duration = Number(video.duration || 0);
+    releaseVideoProbe(video);
     state.video.sourceVideoDurationSec = normalizeSwitchxSourceDurationSec(duration);
     saveState();
     render();
   };
   video.onerror = () => {
+    releaseVideoProbe(video);
     state.video.sourceVideoDurationSec = null;
     saveState();
     render();
   };
+  video.src = fileObj.url;
 }
 
 
@@ -3672,7 +3697,9 @@ async function drawSwitchxMaskSourceToCanvas(source, width, height) {
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Number(width || image?.naturalWidth || image?.videoWidth || image?.width || 1));
   canvas.height = Math.max(1, Number(height || image?.naturalHeight || image?.videoHeight || image?.height || 1));
-  const ctx = canvas.getContext('2d');
+  // This canvas is immediately read back as pixels by the mask converters.
+  // Hint the browser to optimize frequent getImageData() access on this surface.
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
   return canvas;
@@ -3748,6 +3775,11 @@ function extractFirstFrameFromVideo(url) {
       video.onloadeddata = null;
       video.onseeked = null;
       video.onerror = null;
+      try { video.pause(); } catch (_e) {}
+      try {
+        video.removeAttribute('src');
+        video.load();
+      } catch (_e) {}
     };
     const fail = (error) => {
       if (finished) return;
@@ -3860,27 +3892,45 @@ async function initSwitchxMaskEditor() {
     return;
   }
 
-  const frameImage = await loadImageElement(editor.frameDataUrl);
-  const maskCanvas = document.createElement('canvas');
-  maskCanvas.width = editor.frameWidth;
-  maskCanvas.height = editor.frameHeight;
-  const maskCtx = maskCanvas.getContext('2d');
-  maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+  const frameImage = editor.frameImage && editor.frameImageDataUrl === editor.frameDataUrl
+    ? editor.frameImage
+    : await loadImageElement(editor.frameDataUrl);
+  editor.frameImage = frameImage;
+  editor.frameImageDataUrl = editor.frameDataUrl;
 
-  if (editor.maskDataUrl) {
-    try {
-      const maskImage = await loadImageElement(editor.maskDataUrl);
-      maskCtx.drawImage(maskImage, 0, 0, maskCanvas.width, maskCanvas.height);
-    } catch (_e) {}
-  } else {
-    const existingMask = getFile('video.switchxSelectMask');
-    if (existingMask?.url) {
+  const sourceSignature = editor.sourceSignature || switchxMaskEditorSourceSignature(sourceVideo);
+  let maskCanvas = editor.maskCanvas;
+  let maskCtx = maskCanvas?.getContext('2d');
+  const needsMaskCanvas = !maskCanvas
+    || maskCanvas.width !== editor.frameWidth
+    || maskCanvas.height !== editor.frameHeight
+    || editor.maskCanvasSourceSignature !== sourceSignature;
+
+  if (needsMaskCanvas) {
+    maskCanvas = document.createElement('canvas');
+    maskCanvas.width = editor.frameWidth;
+    maskCanvas.height = editor.frameHeight;
+    maskCtx = maskCanvas.getContext('2d');
+    maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+
+    if (editor.maskDataUrl) {
       try {
-        editor.maskDataUrl = await normalizeSwitchxMaskToTransparent(existingMask.url, editor.frameWidth, editor.frameHeight);
         const maskImage = await loadImageElement(editor.maskDataUrl);
         maskCtx.drawImage(maskImage, 0, 0, maskCanvas.width, maskCanvas.height);
       } catch (_e) {}
+    } else {
+      const existingMask = getFile('video.switchxSelectMask');
+      if (existingMask?.url) {
+        try {
+          editor.maskDataUrl = await normalizeSwitchxMaskToTransparent(existingMask.url, editor.frameWidth, editor.frameHeight);
+          const maskImage = await loadImageElement(editor.maskDataUrl);
+          maskCtx.drawImage(maskImage, 0, 0, maskCanvas.width, maskCanvas.height);
+        } catch (_e) {}
+      }
     }
+
+    editor.maskCanvas = maskCanvas;
+    editor.maskCanvasSourceSignature = sourceSignature;
   }
 
   canvas.width = editor.frameWidth;
@@ -3984,6 +4034,26 @@ async function initSwitchxMaskEditor() {
     };
   };
 
+  let redrawFrameId = 0;
+  const scheduleRedraw = () => {
+    if (redrawFrameId) return;
+    if (typeof requestAnimationFrame !== 'function') {
+      redraw();
+      return;
+    }
+    redrawFrameId = requestAnimationFrame(() => {
+      redrawFrameId = 0;
+      redraw();
+    });
+  };
+  const flushRedraw = () => {
+    if (redrawFrameId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(redrawFrameId);
+      redrawFrameId = 0;
+    }
+    redraw();
+  };
+
   const paint = (fromX, fromY, toX, toY) => {
     maskCtx.save();
     maskCtx.lineCap = 'round';
@@ -4001,7 +4071,7 @@ async function initSwitchxMaskEditor() {
     maskCtx.lineTo(toX, toY);
     maskCtx.stroke();
     maskCtx.restore();
-    redraw();
+    scheduleRedraw();
   };
 
   canvas.onpointerdown = (event) => {
@@ -4028,6 +4098,7 @@ async function initSwitchxMaskEditor() {
     if (!drawing) return;
     drawing = false;
     try { canvas.releasePointerCapture?.(event?.pointerId); } catch (_e) {}
+    flushRedraw();
     await saveMask('Маска сохранена. Можно запускать SwitchX Select.');
   };
 
@@ -7083,7 +7154,7 @@ function renderLibraryWorkspace() {
         style="border:1px solid ${isActive ? 'rgba(255,177,66,0.38)' : 'rgba(255,255,255,0.08)'}; background:linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.025)); border-radius:24px; padding:14px; display:flex; flex-direction:column; gap:10px; box-shadow:${isActive ? '0 16px 40px rgba(255,177,66,0.12)' : 'none'};"
       >
         <button data-action="select-group" data-group-id="${escapeHtml(g.id)}" style="all:unset; cursor:pointer; display:block;">
-          ${coverUrl ? `<div style="width:100%; aspect-ratio: 1.28 / 1; border-radius:18px; overflow:hidden; border:1px solid rgba(255,255,255,0.07); background:rgba(255,255,255,0.03);"><img src="${escapeHtml(coverUrl)}" alt="${escapeHtml(g.title)}" style="width:100%; height:100%; object-fit:cover; display:block;"></div>` : `<div style="width:100%; aspect-ratio: 1.28 / 1; border-radius:18px; border:1px solid rgba(255,255,255,0.07); background:rgba(255,255,255,0.03); display:grid; place-items:center; color:rgba(255,255,255,0.42); font-size:12px;">Нет cover</div>`}
+          ${coverUrl ? `<div style="width:100%; aspect-ratio: 1.28 / 1; border-radius:18px; overflow:hidden; border:1px solid rgba(255,255,255,0.07); background:rgba(255,255,255,0.03);"><img src="${escapeHtml(coverUrl)}" alt="${escapeHtml(g.title)}" loading="lazy" decoding="async" style="width:100%; height:100%; object-fit:cover; display:block;"></div>` : `<div style="width:100%; aspect-ratio: 1.28 / 1; border-radius:18px; border:1px solid rgba(255,255,255,0.07); background:rgba(255,255,255,0.03); display:grid; place-items:center; color:rgba(255,255,255,0.42); font-size:12px;">Нет cover</div>`}
           <div style="margin-top:10px;">
             <div style="font-size:15px; font-weight:700; line-height:1.3;">${escapeHtml(g.title || 'Группа')}</div>
             <div style="margin-top:6px; color:rgba(255,255,255,0.64); font-size:12px;">${isActive ? 'Открыта подборка' : 'Нажми, чтобы открыть карточки'}</div>
@@ -7099,7 +7170,7 @@ function renderLibraryWorkspace() {
     return `
       <article style="border:1px solid rgba(255,255,255,0.08); background:linear-gradient(180deg, rgba(255,255,255,0.045), rgba(255,255,255,0.02)); border-radius:22px; padding:12px; display:flex; flex-direction:column; gap:10px;">
         <button data-action="open-prompt-item" data-item-id="${escapeHtml(item.id)}" style="all:unset; cursor:pointer; display:block;">
-          ${previewUrl ? `<div style="width:100%; aspect-ratio: 1 / 1; border-radius:18px; overflow:hidden; border:1px solid rgba(255,255,255,0.07); background:rgba(6,10,20,0.92); padding:8px;"><img src="${escapeHtml(previewUrl)}" alt="${escapeHtml(item.title || 'Prompt')}" style="width:100%; height:100%; object-fit:contain; object-position:center top; display:block; border-radius:12px;"></div>` : ''}
+          ${previewUrl ? `<div style="width:100%; aspect-ratio: 1 / 1; border-radius:18px; overflow:hidden; border:1px solid rgba(255,255,255,0.07); background:rgba(6,10,20,0.92); padding:8px;"><img src="${escapeHtml(previewUrl)}" alt="${escapeHtml(item.title || 'Prompt')}" loading="lazy" decoding="async" style="width:100%; height:100%; object-fit:contain; object-position:center top; display:block; border-radius:12px;"></div>` : ''}
           <div style="margin-top:${previewUrl ? '10px' : '0'};">
             <div style="font-size:15px; font-weight:700; line-height:1.3;">${escapeHtml(item.title || 'Prompt')}</div>
             <div style="margin-top:4px; color:rgba(255,255,255,0.62); font-size:12px;">${escapeHtml(item.model_hint || 'Без model hint')}</div>
@@ -8130,6 +8201,8 @@ function renderVideoInspector() {
             </div>
           `).join('') : `<div class="empty-state">Пока нет сохранённых видео.</div>`}
         </div>
+        ${state.history.hasMore ? `<button class="btn ghost full" data-action="load-more-video-history" ${state.history.loading ? 'disabled' : ''} style="margin-top:12px;">${state.history.loading ? 'Загружаю…' : 'Загрузить ещё 24'}</button>` : ''}
+        ${state.history.lastError ? `<div class="help-text" style="margin-top:10px;">${escapeHtml(state.history.lastError)}</div>` : ''}
       </div>
     `;
   }
@@ -8410,7 +8483,7 @@ function renderImageInspector() {
         <div class="mini-list" style="margin-top:14px;">
           ${state.imageHistory.loading ? `<div class="empty-state">Загружаю историю изображений...</div>` : ''}
           ${!state.imageHistory.loading && !items.length ? `<div class="empty-state">Пока нет сохранённых изображений.</div>` : ''}
-          ${!state.imageHistory.loading ? items.map((item) => {
+          ${items.map((item) => {
             const previewUrl = imageHistoryUrl(item);
             return `
             <div class="history-item compact ${state.imageHistory.selectedId === item.id ? 'active' : ''}">
@@ -8422,8 +8495,9 @@ function renderImageInspector() {
                 <button class="btn outline small" data-action="use-image-history-item" data-generation-id="${escapeHtml(item.id || '')}">В рабочую зону</button>
               </div>
             </div>`;
-          }).join('') : ''}
+          }).join('')}
         </div>
+        ${state.imageHistory.hasMore ? `<button class="btn ghost full" data-action="load-more-image-history" ${state.imageHistory.loading ? 'disabled' : ''} style="margin-top:12px;">${state.imageHistory.loading ? 'Загружаю…' : 'Загрузить ещё 24'}</button>` : ''}
         ${state.imageHistory.lastError ? `<div class="help-text" style="margin-top:12px;">${escapeHtml(state.imageHistory.lastError)}</div>` : ''}
       </div>
     `;
@@ -9128,10 +9202,29 @@ function buildCustomSelect(select) {
 
 function enhanceCustomSelects() {
   ensureCustomSelectStyles();
-  document.querySelectorAll('select').forEach(buildCustomSelect);
+
+  const enhanceTree = (root) => {
+    if (!root) return;
+    if (root.nodeType === 1 && root.matches?.('select')) buildCustomSelect(root);
+    root.querySelectorAll?.('select').forEach(buildCustomSelect);
+  };
+
+  // Do one initial scan. Future dynamically-rendered controls are handled
+  // from added subtrees instead of rescanning every select after every render.
+  if (!runtime.customSelectObserver && document.body && typeof MutationObserver !== 'undefined') {
+    enhanceTree(document);
+    runtime.customSelectObserver = new MutationObserver((records) => {
+      records.forEach((record) => record.addedNodes.forEach(enhanceTree));
+    });
+    runtime.customSelectObserver.observe(document.body, { childList: true, subtree: true });
+    return;
+  }
+
+  if (!runtime.customSelectObserver) enhanceTree(document);
 }
 
-async function checkApi() {
+async function checkApi(options = {}) {
+  const { renderNow = true } = options;
   try {
     const workspaceRes = await apiFetch('/api/workspace/health');
     const data = await workspaceRes.json();
@@ -9148,7 +9241,7 @@ async function checkApi() {
       toast('error', 'API недоступен', String(err.message || err));
     }
   }
-  render();
+  if (renderNow) render();
 }
 
 async function loadBootstrap() {
@@ -9176,9 +9269,19 @@ function refreshBalanceUi() {
 async function loadBalance(options = {}) {
   const { silent = false, renderNow = false } = options;
   if (!requireAuth()) return;
+
+  // Share only the network read. Each caller still applies its own UI behavior,
+  // and a later manual refresh starts a fresh request after this promise settles.
+  if (!runtime.balancePromise) {
+    runtime.balancePromise = (async () => {
+      const res = await apiFetch('/api/workspace/balance');
+      return await res.json();
+    })();
+  }
+
+  const request = runtime.balancePromise;
   try {
-    const res = await apiFetch('/api/workspace/balance');
-    const data = await res.json();
+    const data = await request;
     state.balance = Number(data.balance_tokens || 0);
     refreshBalanceUi();
     if (!silent) {
@@ -9190,6 +9293,8 @@ async function loadBalance(options = {}) {
     }
   } catch (e) {
     if (!silent) toast('error', 'Не удалось получить баланс', String(e.message || e));
+  } finally {
+    if (runtime.balancePromise === request) runtime.balancePromise = null;
   }
 }
 
@@ -9308,22 +9413,30 @@ async function submitPartnerPayout() {
 }
 
 async function loadVoices() {
-  try {
-    const res = await apiFetch('/api/tts/voices');
-    const data = await res.json();
-    state.voice.voices = Array.isArray(data) ? data : [];
-    const hasCurrentVoice = state.voice.voices.some((item) => item.voice_id === state.voice.voiceId);
-    if ((!state.voice.voiceId || !hasCurrentVoice) && state.voice.voices[0]) state.voice.voiceId = state.voice.voices[0].voice_id;
-    saveState();
-    render();
-  } catch (e) {
-    toast('error', 'Не удалось загрузить voices', String(e.message || e));
-  }
+  if (runtime.voiceCatalogPromise) return runtime.voiceCatalogPromise;
+  runtime.voiceCatalogPromise = (async () => {
+    try {
+      const res = await apiFetch('/api/tts/voices');
+      const data = await res.json();
+      state.voice.voices = Array.isArray(data) ? data : [];
+      const hasCurrentVoice = state.voice.voices.some((item) => item.voice_id === state.voice.voiceId);
+      if ((!state.voice.voiceId || !hasCurrentVoice) && state.voice.voices[0]) state.voice.voiceId = state.voice.voices[0].voice_id;
+      saveState();
+      render();
+    } catch (e) {
+      toast('error', 'Не удалось загрузить voices', String(e.message || e));
+    } finally {
+      runtime.voiceCatalogPromise = null;
+    }
+  })();
+  return runtime.voiceCatalogPromise;
 }
 
 async function loadVoiceHistory(options = {}) {
   const { silent = false, keepSelection = true, selectId = '' } = options;
   if (!requireAuth()) return;
+  // Avoid duplicate concurrent history reads when the studio is opened repeatedly.
+  if (state.voiceHistory.loading && !selectId) return state.voiceHistory.items || [];
   state.voiceHistory.loading = true;
   state.voiceHistory.lastError = '';
   if (!silent) render();
@@ -9333,6 +9446,7 @@ async function loadVoiceHistory(options = {}) {
     const items = Array.isArray(data.items) ? data.items : [];
     state.voiceHistory.items = items;
     state.voiceHistory.loaded = true;
+    runtime.historyLoadedAt.voice = Date.now();
 
     const preferredId = String(selectId || (keepSelection ? state.voiceHistory.selectedId : '') || '').trim();
     const selected = preferredId ? items.find((item) => String(item.id || '') === preferredId) : null;
@@ -9422,25 +9536,30 @@ async function deleteVoiceHistoryItem(generationId) {
 
 async function loadPromptCategories() {
   if (!state.authToken || !state.me) return;
-  state.prompts.loading = true;
-  render();
-  try {
-    const res = await apiFetch('/api/workspace/prompts/categories');
-    const data = await res.json();
-    state.prompts.categories = data.items || [];
-    if (state.prompts.selectedCategory && !state.prompts.categories.some((item) => item.slug === state.prompts.selectedCategory)) {
-      state.prompts.selectedCategory = '';
-      state.prompts.groups = [];
-      state.prompts.selectedGroupId = '';
-      state.prompts.items = [];
-      state.prompts.openItemId = '';
-    }
+  if (runtime.promptCategoriesPromise) return runtime.promptCategoriesPromise;
+  runtime.promptCategoriesPromise = (async () => {
+    state.prompts.loading = true;
     render();
-  } catch (e) {
-    toast('error', 'Не удалось загрузить категории', String(e.message || e));
-  } finally {
-    state.prompts.loading = false;
-  }
+    try {
+      const res = await apiFetch('/api/workspace/prompts/categories');
+      const data = await res.json();
+      state.prompts.categories = data.items || [];
+      if (state.prompts.selectedCategory && !state.prompts.categories.some((item) => item.slug === state.prompts.selectedCategory)) {
+        state.prompts.selectedCategory = '';
+        state.prompts.groups = [];
+        state.prompts.selectedGroupId = '';
+        state.prompts.items = [];
+        state.prompts.openItemId = '';
+      }
+      render();
+    } catch (e) {
+      toast('error', 'Не удалось загрузить категории', String(e.message || e));
+    } finally {
+      state.prompts.loading = false;
+      runtime.promptCategoriesPromise = null;
+    }
+  })();
+  return runtime.promptCategoriesPromise;
 }
 
 async function loadPromptGroups(category) {
@@ -9589,102 +9708,136 @@ async function sendChat() {
 
 
 async function loadVideoHistory(options = {}) {
-  const { silent = false, selectId = '', keepSelection = true } = options;
+  const { silent = false, selectId = '', keepSelection = true, append = false } = options;
   if (!state.authToken) {
     state.history.items = [];
     state.history.selectedId = '';
     state.history.selectedItem = null;
     state.history.loaded = false;
     state.history.loading = false;
+    state.history.hasMore = false;
+    state.history.offset = 0;
     state.history.lastError = '';
-    if (!silent) render();
+    if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
     return [];
   }
+  if (state.history.loading && !selectId) return state.history.items || [];
+  if (append && !state.history.hasMore) return state.history.items || [];
 
+  const limit = Math.max(1, Number(state.history.limit) || 24);
+  const requestOffset = append ? Math.max(0, Number(state.history.offset) || 0) : 0;
   state.history.loading = true;
   state.history.lastError = '';
-  if (!silent) render();
+  if (!append) {
+    state.history.offset = 0;
+    state.history.hasMore = false;
+  }
+  if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
 
   try {
-    const qs = new URLSearchParams({ limit: String(state.history.limit || 24), offset: String(state.history.offset || 0) });
+    const qs = new URLSearchParams({ limit: String(limit), offset: String(requestOffset) });
     const res = await apiFetch(`/api/workspace/history?${qs.toString()}`);
     const data = await res.json();
-    const items = Array.isArray(data.items) ? data.items : [];
-    state.history.items = items;
+    const page = Array.isArray(data.items) ? data.items : [];
+    if (append) {
+      const knownIds = new Set((state.history.items || []).map((item) => String(item.id || '')));
+      state.history.items = [...(state.history.items || []), ...page.filter((item) => !knownIds.has(String(item.id || '')))];
+    } else {
+      state.history.items = page;
+    }
+    state.history.offset = requestOffset + page.length;
+    state.history.hasMore = page.length >= limit;
     state.history.loaded = true;
+    runtime.historyLoadedAt.video = Date.now();
 
     const preferredId = String(selectId || '').trim() || (keepSelection ? String(state.history.selectedId || '').trim() : '');
-    if (preferredId && items.some((item) => item.id === preferredId)) {
-      state.history.selectedId = preferredId;
-      state.history.selectedItem = items.find((item) => item.id === preferredId) || null;
+    const selected = preferredId ? state.history.items.find((item) => String(item.id) === preferredId) : null;
+    if (selected) {
+      state.history.selectedId = selected.id;
+      state.history.selectedItem = selected;
     } else if (!keepSelection) {
       state.history.selectedId = '';
       state.history.selectedItem = null;
     }
-
-    if (!silent) render();
-    return items;
+    if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
+    return state.history.items;
   } catch (e) {
     state.history.lastError = String(e.message || e);
-    if (!silent) {
+    if (!silent || (state.studio === 'video' && state.video.panel === 'library')) {
       render();
       toast('error', 'Не удалось загрузить историю', state.history.lastError);
     }
-    return [];
+    return state.history.items || [];
   } finally {
     state.history.loading = false;
-    if (!silent) render();
+    if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
   }
 }
 
-
-
 async function loadImageHistory(options = {}) {
-  const { silent = false, selectId = '', keepSelection = true } = options;
+  const { silent = false, selectId = '', keepSelection = true, append = false } = options;
   if (!state.authToken) {
     state.imageHistory.items = [];
     state.imageHistory.selectedId = '';
     state.imageHistory.selectedItem = null;
     state.imageHistory.loaded = false;
     state.imageHistory.loading = false;
+    state.imageHistory.hasMore = false;
+    state.imageHistory.offset = 0;
     state.imageHistory.lastError = '';
-    if (!silent) render();
+    if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
     return [];
   }
+  if (state.imageHistory.loading && !selectId) return state.imageHistory.items || [];
+  if (append && !state.imageHistory.hasMore) return state.imageHistory.items || [];
 
+  const limit = Math.max(1, Number(state.imageHistory.limit) || 24);
+  const requestOffset = append ? Math.max(0, Number(state.imageHistory.offset) || 0) : 0;
   state.imageHistory.loading = true;
   state.imageHistory.lastError = '';
-  if (!silent) render();
+  if (!append) {
+    state.imageHistory.offset = 0;
+    state.imageHistory.hasMore = false;
+  }
+  if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
 
   try {
-    const qs = new URLSearchParams({ limit: String(state.imageHistory.limit || 24), offset: String(state.imageHistory.offset || 0) });
+    const qs = new URLSearchParams({ limit: String(limit), offset: String(requestOffset) });
     const res = await apiFetch(`/api/workspace/image/history?${qs.toString()}`);
     const data = await res.json();
-    const items = Array.isArray(data.items) ? data.items : [];
-    state.imageHistory.items = items;
+    const page = Array.isArray(data.items) ? data.items : [];
+    if (append) {
+      const knownIds = new Set((state.imageHistory.items || []).map((item) => String(item.id || '')));
+      state.imageHistory.items = [...(state.imageHistory.items || []), ...page.filter((item) => !knownIds.has(String(item.id || '')))];
+    } else {
+      state.imageHistory.items = page;
+    }
+    state.imageHistory.offset = requestOffset + page.length;
+    state.imageHistory.hasMore = page.length >= limit;
     state.imageHistory.loaded = true;
+    runtime.historyLoadedAt.image = Date.now();
 
     const preferredId = String(selectId || '').trim() || (keepSelection ? String(state.imageHistory.selectedId || '').trim() : '');
-    if (preferredId && items.some((item) => item.id === preferredId)) {
-      state.imageHistory.selectedId = preferredId;
-      state.imageHistory.selectedItem = items.find((item) => item.id === preferredId) || null;
+    const selected = preferredId ? state.imageHistory.items.find((item) => String(item.id) === preferredId) : null;
+    if (selected) {
+      state.imageHistory.selectedId = selected.id;
+      state.imageHistory.selectedItem = selected;
     } else if (!keepSelection) {
       state.imageHistory.selectedId = '';
       state.imageHistory.selectedItem = null;
     }
-
-    if (!silent) render();
-    return items;
+    if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
+    return state.imageHistory.items;
   } catch (e) {
     state.imageHistory.lastError = String(e.message || e);
-    if (!silent) {
+    if (!silent || (state.studio === 'image' && state.image.panel === 'library')) {
       render();
       toast('error', 'Не удалось загрузить историю изображений', state.imageHistory.lastError);
     }
-    return [];
+    return state.imageHistory.items || [];
   } finally {
     state.imageHistory.loading = false;
-    if (!silent) render();
+    if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
   }
 }
 
@@ -9788,6 +9941,7 @@ async function deleteImageHistoryItem(generationId) {
     const res = await apiFetch(`/api/workspace/image/history/${encodeURIComponent(generationIdText)}`, { method: 'DELETE' });
     if (!res.ok) throw new Error('delete_failed');
     state.imageHistory.items = state.imageHistory.items.filter((item) => item.id !== generationIdText);
+    if (state.imageHistory.hasMore) state.imageHistory.offset = Math.max(0, Number(state.imageHistory.offset || 0) - 1);
     if (state.imageHistory.selectedId === generationIdText) {
       state.imageHistory.selectedId = '';
       state.imageHistory.selectedItem = null;
@@ -9881,6 +10035,7 @@ async function deleteHistoryItem(generationId) {
     const res = await apiFetch(`/api/workspace/history/${encodeURIComponent(generationIdText)}`, { method: 'DELETE' });
     if (!res.ok) throw new Error('delete_failed');
     state.history.items = state.history.items.filter((item) => item.id !== generationIdText);
+    if (state.history.hasMore) state.history.offset = Math.max(0, Number(state.history.offset || 0) - 1);
     if (state.history.selectedId === generationIdText) {
       state.history.selectedId = '';
       state.history.selectedItem = null;
@@ -10718,6 +10873,8 @@ async function loadMusicHistory(options = {}) {
     return [];
   }
 
+  // Avoid duplicate concurrent history reads when the music library is opened repeatedly.
+  if (state.musicHistory.loading && !selectId) return state.musicHistory.items || [];
   state.musicHistory.loading = true;
   state.musicHistory.lastError = '';
   if (!silent) render();
@@ -10729,6 +10886,7 @@ async function loadMusicHistory(options = {}) {
     const items = Array.isArray(data.items) ? data.items : [];
     state.musicHistory.items = items;
     state.musicHistory.loaded = true;
+    runtime.historyLoadedAt.music = Date.now();
 
     const preferredId = String(selectId || '').trim() || (keepSelection ? String(state.musicHistory.selectedId || '').trim() : '');
     if (preferredId && items.some((item) => item.id === preferredId)) {
@@ -11579,6 +11737,8 @@ function handleInputChange(target, eventType = 'change') {
     }
     if (id === 'video_switchxSelectMask') {
       const editor = runtime.switchxMaskEditor || {};
+      editor.maskCanvas = null;
+      editor.maskCanvasSourceSignature = '';
       const current = getFile('video.switchxSelectMask');
       Promise.resolve().then(async () => {
         if (!current?.url) return;
@@ -11900,8 +12060,13 @@ function activateStudio(studio, options = {}) {
   if (state.studio === 'video' && previousStudio !== 'video') state.video.panel = 'params';
   if (state.studio === 'library' && !state.prompts.categories.length) loadPromptCategories();
   if (state.studio === 'voice' && !state.voice.voices.length) loadVoices();
-  if (state.studio === 'voice' && state.authToken) loadVoiceHistory({ silent: true, keepSelection: true }).catch(() => {});
-  if (state.studio === 'music' && state.authToken) loadMusicHistory({ silent: true, keepSelection: true }).catch(() => {});
+  const historyCacheFresh = (key) => Date.now() - (runtime.historyLoadedAt[key] || 0) < 30_000;
+  if (state.studio === 'voice' && state.authToken && (!state.voiceHistory.loaded || !historyCacheFresh('voice')) && !state.voiceHistory.loading) {
+    loadVoiceHistory({ silent: true, keepSelection: true }).catch(() => {});
+  }
+  if (state.studio === 'music' && state.authToken && (!state.musicHistory.loaded || !historyCacheFresh('music')) && !state.musicHistory.loading) {
+    loadMusicHistory({ silent: true, keepSelection: true }).catch(() => {});
+  }
   if (state.studio === 'history' && state.authToken) {
     loadSiteBuilderMeta({ silent: true }).catch(() => {});
     loadSiteBuilderProjects({ silent: true, keepSelection: true }).catch(() => {});
@@ -11912,8 +12077,12 @@ function activateStudio(studio, options = {}) {
   if (state.studio === 'partner' && state.authToken) {
     loadPartnerDashboard({ silent: true, force: false, renderNow: true }).catch(() => {});
   }
-  if (state.studio === 'video' && state.video.panel === 'library' && state.authToken) loadVideoHistory({ silent: true, keepSelection: true });
-  if (state.studio === 'image' && state.image.panel === 'library' && state.authToken) loadImageHistory({ silent: true, keepSelection: true });
+  if (state.studio === 'video' && state.video.panel === 'library' && state.authToken && (!state.history.loaded || !historyCacheFresh('video')) && !state.history.loading) {
+    loadVideoHistory({ silent: true, keepSelection: true });
+  }
+  if (state.studio === 'image' && state.image.panel === 'library' && state.authToken && (!state.imageHistory.loaded || !historyCacheFresh('image')) && !state.imageHistory.loading) {
+    loadImageHistory({ silent: true, keepSelection: true });
+  }
   if (!options.skipRender) render();
   if (!options.skipSave) saveState();
 }
@@ -12218,6 +12387,12 @@ function handleAction(action, dataset = {}) {
       break;
     case 'refresh-image-history':
       loadImageHistory();
+      break;
+    case 'load-more-image-history':
+      loadImageHistory({ append: true });
+      break;
+    case 'load-more-video-history':
+      loadVideoHistory({ append: true });
       break;
     case 'use-image-history-item':
       loadImageHistoryItem(dataset.generationId, { silent: false }).then((item) => {
@@ -12672,9 +12847,15 @@ function captureRenderSnapshot() {
 function restoreRenderSnapshot(snapshot) {
   if (!snapshot) return;
   const workspaceBody = document.getElementById('workspaceBody');
-  if (workspaceBody && typeof snapshot.workspaceScrollTop === 'number') workspaceBody.scrollTop = snapshot.workspaceScrollTop;
+  if (workspaceBody && typeof snapshot.workspaceScrollTop === 'number'
+    && workspaceBody.scrollTop !== snapshot.workspaceScrollTop) {
+    workspaceBody.scrollTop = snapshot.workspaceScrollTop;
+  }
   const chatMessages = document.getElementById('chatMessages');
-  if (chatMessages && typeof snapshot.chatScrollTop === 'number') chatMessages.scrollTop = snapshot.chatScrollTop;
+  if (chatMessages && typeof snapshot.chatScrollTop === 'number'
+    && chatMessages.scrollTop !== snapshot.chatScrollTop) {
+    chatMessages.scrollTop = snapshot.chatScrollTop;
+  }
 
   let target = null;
   if (snapshot.activeId) target = document.getElementById(snapshot.activeId);
@@ -12682,18 +12863,29 @@ function restoreRenderSnapshot(snapshot) {
     target = document.querySelector(`[name="${escapeSelectorValue(snapshot.activeName)}"]`);
   }
   if (target instanceof HTMLElement) {
-    try { target.focus({ preventScroll: true }); } catch (_) { try { target.focus(); } catch (_) {} }
+    if (document.activeElement !== target) {
+      try { target.focus({ preventScroll: true }); } catch (_) { try { target.focus(); } catch (_) {} }
+    }
     if (typeof snapshot.selectionStart === 'number' && typeof target.setSelectionRange === 'function') {
       const valueLength = String(target.value || '').length;
       const start = Math.max(0, Math.min(snapshot.selectionStart, valueLength));
       const endRaw = typeof snapshot.selectionEnd === 'number' ? snapshot.selectionEnd : snapshot.selectionStart;
       const end = Math.max(start, Math.min(endRaw, valueLength));
-      try { target.setSelectionRange(start, end, snapshot.selectionDirection || 'none'); } catch (_) {}
+      if (target.selectionStart !== start || target.selectionEnd !== end
+        || target.selectionDirection !== (snapshot.selectionDirection || 'none')) {
+        try { target.setSelectionRange(start, end, snapshot.selectionDirection || 'none'); } catch (_) {}
+      }
     }
-    if (typeof snapshot.inputScrollTop === 'number') target.scrollTop = snapshot.inputScrollTop;
-    if (typeof snapshot.inputScrollLeft === 'number') target.scrollLeft = snapshot.inputScrollLeft;
+    if (typeof snapshot.inputScrollTop === 'number' && target.scrollTop !== snapshot.inputScrollTop) {
+      target.scrollTop = snapshot.inputScrollTop;
+    }
+    if (typeof snapshot.inputScrollLeft === 'number' && target.scrollLeft !== snapshot.inputScrollLeft) {
+      target.scrollLeft = snapshot.inputScrollLeft;
+    }
   }
-  window.scrollTo(snapshot.windowScrollX || 0, snapshot.windowScrollY || 0);
+  const scrollX = snapshot.windowScrollX || 0;
+  const scrollY = snapshot.windowScrollY || 0;
+  if (window.scrollX !== scrollX || window.scrollY !== scrollY) window.scrollTo(scrollX, scrollY);
 }
 
 function render() {
@@ -13000,10 +13192,14 @@ async function init() {
     state.authUi.modalTab = 'login';
   }
   render();
-  await loadBootstrap();
-  await checkApi();
-  await loadImage26Tariffs();
-  await loadNb3LiveTariffs();
+  // Startup reads are independent: run them together so the first workspace
+  // becomes ready after one network round-trip instead of four sequential ones.
+  await Promise.all([
+    loadBootstrap(),
+    checkApi({ renderNow: false }),
+    loadImage26Tariffs(),
+    loadNb3LiveTariffs(),
+  ]);
   if (state.authToken) {
     await loadMe();
     if (state.authToken && state.me) {
@@ -13013,19 +13209,31 @@ async function init() {
     }
     await reconcilePendingYookassaPayment();
     await resumePendingTopup();
-    loadVideoHistory({ silent: true }).catch(() => {});
-    loadVoiceHistory({ silent: true, keepSelection: true }).catch(() => {});
-    if (state.image.panel === 'library') loadImageHistory({ silent: true }).catch(() => {});
+    // Load large history lists only for the studio currently opened by the user.
+    if (state.studio === 'video' && state.video.panel === 'library') {
+      loadVideoHistory({ silent: true }).catch(() => {});
+    }
+    if (state.studio === 'voice') {
+      loadVoiceHistory({ silent: true, keepSelection: true }).catch(() => {});
+    }
+    if (state.studio === 'image' && state.image.panel === 'library') {
+      loadImageHistory({ silent: true }).catch(() => {});
+    }
     if (state.studio === 'history') {
       loadSiteBuilderMeta({ silent: true }).catch(() => {});
       loadSiteBuilderProjects({ silent: true, keepSelection: true }).catch(() => {});
     }
   }
-  if (state.voice.voices.length === 0) loadVoices();
-  if (state.studio === 'library' || state.prompts.categories.length === 0) loadPromptCategories();
-  await restorePendingVideoRun();
-  await restorePendingImageRun();
-  await restorePendingVoiceRun();
+  // Voice catalog and prompt categories are fetched on demand by activateStudio().
+  if (state.studio === 'voice' && state.voice.voices.length === 0) loadVoices();
+  if (state.studio === 'library' && state.prompts.categories.length === 0) loadPromptCategories();
+  // Pending media restorations use separate state and endpoints; restore them
+  // concurrently so reopening the workspace does not wait on each history/status read.
+  await Promise.allSettled([
+    restorePendingVideoRun(),
+    restorePendingImageRun(),
+    restorePendingVoiceRun(),
+  ]);
   if (state.video.switchxRefGenerationId && !state.video.switchxReferenceImageUrl && !['failed', 'error', 'completed'].includes(String(state.video.switchxReferenceStatus || '').toLowerCase())) {
     startSwitchxRefPolling({ immediate: true });
   }
@@ -13045,8 +13253,11 @@ init();
 
 
 function initShowcaseMedia() {
+  // The showcase DOM is static; keep one observer instead of rebuilding it on every render.
+  if (runtime.showcaseMediaInitialized) return;
   const videos = Array.from(document.querySelectorAll('[data-autoplay-observe]'));
   if (!videos.length) return;
+  runtime.showcaseMediaInitialized = true;
 
   // NABEX_SHOWCASE_FALLBACK_V1: keep the category artwork visible until a real video frame is ready.
   const bindVideoFallback = (video) => {
@@ -13068,11 +13279,6 @@ function initShowcaseMedia() {
     if (video.readyState >= 2) markReady();
   };
   videos.forEach(bindVideoFallback);
-
-  if (runtime.showcaseMediaObserver) {
-    runtime.showcaseMediaObserver.disconnect();
-    runtime.showcaseMediaObserver = null;
-  }
 
   const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const playVideo = (video) => {

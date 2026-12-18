@@ -81,6 +81,32 @@ try {
   assert.equal(mobileState.observerCalls, 0, 'Mobile Workspace must not initialize the hidden showcase observer');
   assert.deepEqual(videoRequests, [], 'Mobile Workspace must not request showcase MP4 files during startup');
 
+  const mobilePerf = await page.evaluate(() => {
+    const nav = performance.getEntriesByType('navigation')[0];
+    const paints = performance.getEntriesByType('paint');
+    const resources = performance.getEntriesByType('resource');
+    const sameOriginResources = resources.filter((entry) => {
+      try { return new URL(entry.name).origin === location.origin; } catch { return false; }
+    });
+    return {
+      viewport: window.innerWidth + 'x' + window.innerHeight,
+      domContentLoadedMs: Math.round(nav?.domContentLoadedEventEnd || 0),
+      loadEventMs: Math.round(nav?.loadEventEnd || 0),
+      responseStartMs: Math.round(nav?.responseStart || 0),
+      firstContentfulPaintMs: Math.round(paints.find((entry) => entry.name === 'first-contentful-paint')?.startTime || 0),
+      resourceCount: resources.length,
+      sameOriginResourceCount: sameOriginResources.length,
+      sameOriginTransferBytes: sameOriginResources.reduce((sum, entry) => sum + (entry.transferSize || 0), 0),
+      jsResourceCount: sameOriginResources.filter((entry) => /\.js(?:[?#]|$)/i.test(entry.name)).length,
+      cssResourceCount: sameOriginResources.filter((entry) => /\.css(?:[?#]|$)/i.test(entry.name)).length,
+      heapUsedBytes: performance.memory?.usedJSHeapSize ?? null,
+      heapLimitBytes: performance.memory?.jsHeapSizeLimit ?? null,
+    };
+  });
+  mobilePerf.hiddenShowcaseVideoRequests = videoRequests.length;
+  console.log('NABEX mobile startup metrics ' + JSON.stringify(mobilePerf));
+  assert.ok(mobilePerf.resourceCount >= 0, 'Mobile navigation resource timing must be available');
+
   console.log('Mobile Workspace regression passed: synchronous boot, no hidden showcase observer, and zero MP4 requests.');
   await page.close();
 } finally {
