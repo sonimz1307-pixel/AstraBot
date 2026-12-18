@@ -99,6 +99,20 @@ class ProviderCostReconciliationTests(unittest.TestCase):
                 expected_entry_ids=[],
             )
 
+
+    def test_imported_provider_reconciliation_requires_complete_coverage_arguments(self):
+        from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
+        with self.assertRaisesRegex(ValueError, "both reporting period boundaries"):
+            reconcile_imported_provider_costs(
+                None, None, provider="kie", source_documents=["invoice.csv"],
+                coverage_manifest=[{"source_document": "invoice.csv"}],
+            )
+        with self.assertRaisesRegex(ValueError, "both reporting period boundaries"):
+            reconcile_imported_provider_costs(
+                None, None, provider="kie", source_documents=["invoice.csv"],
+                period_start="2026-12-01",
+            )
+
     def setUp(self):
         from analytics.provider_cost_import import reconcile_provider_costs
         self.reconcile = reconcile_provider_costs
