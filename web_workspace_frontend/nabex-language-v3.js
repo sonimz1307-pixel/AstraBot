@@ -651,6 +651,7 @@
   }
 
   let language = readLanguage();
+  let hasAppliedEnglish = false;
 
   function translatedValue(node, key, current) {
     const properties = originals.get(node) || {};
@@ -738,7 +739,14 @@
 
   function refresh() {
     observer.disconnect();
-    translate();
+    if (language === 'en' || hasAppliedEnglish) {
+      translate();
+      hasAppliedEnglish = language === 'en';
+    } else {
+      // Russian is the default: avoid walking the entire DOM when no translation is needed.
+      document.documentElement.lang = 'ru';
+      for (const select of selectors) select.value = 'ru';
+    }
     if (language === 'en') observer.observe(document.body, observation);
   }
 

@@ -23,6 +23,7 @@ on:
       - 'web_workspace_frontend/nabex-language-v3.js'
       - 'web_workspace_frontend/nabex-language.css'
       - 'tests/test_nabex_language_switch_main.mjs'
+      - 'tests/test_nabex_language_lazy_ru.mjs'
       - 'tests/test_seedance25_preview.mjs'
       - 'tests/test_workspace_history_compatibility.py'
       - 'tests/test_history_compact_compatibility.mjs'
@@ -124,6 +125,8 @@ jobs:
         run: node --check web_workspace_frontend/nabex-language-v3.js
       - name: Run RU/EN language switch regression
         run: node tests/test_nabex_language_switch_main.mjs
+      - name: Verify Russian startup skips unnecessary DOM translation scan
+        run: node tests/test_nabex_language_lazy_ru.mjs
       - name: Verify Workspace font preconnect hints
         run: node tests/test_workspace_font_preconnect.mjs
       - name: Run Seedance 2.5 Workspace preview browser smoke test
