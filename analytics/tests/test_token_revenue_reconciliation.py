@@ -75,7 +75,7 @@ class TokenRevenueHistoryVerificationTests(unittest.TestCase):
 
     def test_bonus_evidence_must_match_exact_ledger_credit(self):
         history = list(self.history)
-        history[-1] = ("bonus-1", 10, 6, self.at, "welcome_grant", None)
+        history[-1] = ("bonus-1", 10, 6, self.times[3], "welcome_grant", None)
         with self.assertRaisesRegex(ValueError, "does not match the balance ledger"):
             self.run_verification(history=history, balances=[(10, 106)])
 
