@@ -22,6 +22,7 @@ try {
   await page.locator('#studioNav [data-action="switch-studio"][data-studio="chat"]').waitFor();
 
   const chunkPattern = /nabex-site-creator-workspace\.mjs$/;
+  const profileChunkPattern = /nabex-profile-workspace\.mjs$/;
   assert.equal(requests.filter((path) => chunkPattern.test(path)).length, 0,
     'Site Creator chunk must not load during initial chat startup');
   assert.equal(requests.filter((path) => profileChunkPattern.test(path)).length, 0,
