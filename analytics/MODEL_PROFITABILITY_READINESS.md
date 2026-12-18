@@ -82,3 +82,12 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 - Covered: complete classified ledger matching, unclassified extra entries, missing entries, current-balance mismatch, bonus-credit mismatch and negative intermediate balances.
 - New test file: `analytics/tests/test_token_revenue_reconciliation.py`.
 - New head: `be8fea662c95569e765d43d22f7852f040aa1b4c`; all five workflows have been queued for this exact commit. The new tests are not yet considered verified until the analytics workflow completes.
+
+## Latest isolated verification (2026-12-19)
+
+- Token-ledger full-history regression coverage was added in `analytics/tests/test_token_revenue_reconciliation.py`: complete classification, unclassified extra row, missing row, closing-balance mismatch, bonus-ledger mismatch and negative intermediate balance.
+- The isolated analytics workflow passed on code commit `be8fea662c95569e765d43d22f7852f040aa1b4c`: **480 tests** passed, including the six new full-history cases; disposable PostgreSQL tests, Python compilation, MCP/financial-reader imports and disposable Redis availability also passed.
+- All five PR workflow checks passed on that same code commit.
+- The subsequent PR head `59b0f145f9c9f07162f742e7941b00fd1bc2b13e` changes only this readiness document (7 lines); no executable code changed after the verified code commit.
+- PR #80 remains Draft. This is isolated automated verification only, not a live-data reconciliation or a production-readiness certification.
+- Remaining blockers are unchanged: the FIFO adapter still depends on explicitly selected payment IDs and generation evidence; complete source-period coverage is not independently enumerated; provider invoice completeness across all providers is not proven; payment fees are not safely attributed to models; common reporting-scope evidence and staging schema/OAuth checks remain outstanding.
