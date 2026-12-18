@@ -1,13 +1,25 @@
 /* NABEX_WORKSPACE_MODULE_REGISTRY_V1
- * Small dependency-free loader for future isolated Workspace feature modules.
- * This module is intentionally not wired into app.js until feature adapters
- * have explicit dependency contracts and dedicated browser coverage.
+ * Small dependency-free loader for isolated Workspace feature modules.
+ * Successful imports are cached; concurrent imports share one promise.
+ * Failed imports clear the in-flight entry and can be retried.
  */
-
-export function createWorkspaceModuleRegistry(loaders) {
-  const definitions = loaders && typeof loaders === 'object' ? loaders : {};
+export function createWorkspaceModuleRegistry(initialLoaders) {
+  const definitions = new Map(Object.entries(initialLoaders || {}));
   const loaded = new Map();
   const inFlight = new Map();
+
+  function register(name, loader) {
+    if (typeof name !== 'string' || !name.trim() || typeof loader !== 'function') {
+      throw new TypeError('Workspace module registration requires a name and loader');
+    }
+    if (definitions.has(name)) throw new Error('Workspace module already registered: ' + name);
+    definitions.set(name, loader);
+    return api;
+  }
+
+  function hasLoader(name) {
+    return definitions.has(name);
+  }
 
   function has(name) {
     return loaded.has(name);
@@ -21,7 +33,7 @@ export function createWorkspaceModuleRegistry(loaders) {
     if (loaded.has(name)) return Promise.resolve(loaded.get(name));
     if (inFlight.has(name)) return inFlight.get(name);
 
-    const loader = definitions[name];
+    const loader = definitions.get(name);
     if (typeof loader !== 'function') {
       return Promise.reject(new Error('Unknown Workspace module: ' + String(name)));
     }
@@ -43,5 +55,6 @@ export function createWorkspaceModuleRegistry(loaders) {
     return pending;
   }
 
-  return Object.freeze({ load, has, isLoading });
+  const api = Object.freeze({ register, hasLoader, load, has, isLoading });
+  return api;
 }
