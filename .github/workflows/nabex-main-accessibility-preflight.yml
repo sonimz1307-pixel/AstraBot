@@ -10,6 +10,8 @@ on:
       - 'web_workspace_frontend/styles.css'
       - 'web_workspace_frontend/app.js'
       - 'tests/test_showcase_media_fallback.mjs'
+      - 'tests/test_workspace_switching_memory.mjs'
+      - 'tests/test_workspace_switching_memory.mjs'
       - 'tests/test_desktop_accessibility_main.mjs'
       - 'tests/test_mobile_showcase_lazy_load.mjs'
       - 'web_workspace_frontend/tariffs.html'
@@ -100,3 +102,5 @@ jobs:
         run: node tests/test_mobile_showcase_lazy_load.mjs
       - name: Run showcase media fallback regression
         run: node tests/test_showcase_media_fallback.mjs
+      - name: Run Workspace switching and memory regression
+        run: node tests/test_workspace_switching_memory.mjs
