@@ -1336,7 +1336,7 @@ class PostgresTests(unittest.TestCase):
             inputs = dict(
                 payment_ids=["statement-payment"], expected_refunds=[("statement-shop", "statement-refund")],
                 expected_fee_ids=["statement-fee"], provider_invoices={
-                    ""kie": dict(source_documents=["statement-costs"], expected_entry_ids=["statement-cost"],
+                    "kie": dict(source_documents=["statement-costs"], expected_entry_ids=["statement-cost"],
                         coverage_manifest=[{
                             "source_document": "statement-costs", "control_entry_count": 1,
                             "control_totals_by_currency": {"RUB": "18"},
