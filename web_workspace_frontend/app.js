@@ -9718,7 +9718,7 @@ async function loadVideoHistory(options = {}) {
     state.history.hasMore = false;
     state.history.offset = 0;
     state.history.lastError = '';
-    if (!silent) render();
+    if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
     return [];
   }
   if (state.history.loading && !selectId) return state.history.items || [];
@@ -9732,7 +9732,7 @@ async function loadVideoHistory(options = {}) {
     state.history.offset = 0;
     state.history.hasMore = false;
   }
-  if (!silent) render();
+  if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
 
   try {
     const qs = new URLSearchParams({ limit: String(limit), offset: String(requestOffset) });
@@ -9759,18 +9759,18 @@ async function loadVideoHistory(options = {}) {
       state.history.selectedId = '';
       state.history.selectedItem = null;
     }
-    if (!silent) render();
+    if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
     return state.history.items;
   } catch (e) {
     state.history.lastError = String(e.message || e);
-    if (!silent) {
+    if (!silent || (state.studio === 'video' && state.video.panel === 'library')) {
       render();
       toast('error', 'Не удалось загрузить историю', state.history.lastError);
     }
     return state.history.items || [];
   } finally {
     state.history.loading = false;
-    if (!silent) render();
+    if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
   }
 }
 
@@ -9785,7 +9785,7 @@ async function loadImageHistory(options = {}) {
     state.imageHistory.hasMore = false;
     state.imageHistory.offset = 0;
     state.imageHistory.lastError = '';
-    if (!silent) render();
+    if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
     return [];
   }
   if (state.imageHistory.loading && !selectId) return state.imageHistory.items || [];
@@ -9799,7 +9799,7 @@ async function loadImageHistory(options = {}) {
     state.imageHistory.offset = 0;
     state.imageHistory.hasMore = false;
   }
-  if (!silent) render();
+  if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
 
   try {
     const qs = new URLSearchParams({ limit: String(limit), offset: String(requestOffset) });
@@ -9826,18 +9826,18 @@ async function loadImageHistory(options = {}) {
       state.imageHistory.selectedId = '';
       state.imageHistory.selectedItem = null;
     }
-    if (!silent) render();
+    if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
     return state.imageHistory.items;
   } catch (e) {
     state.imageHistory.lastError = String(e.message || e);
-    if (!silent) {
+    if (!silent || (state.studio === 'image' && state.image.panel === 'library')) {
       render();
       toast('error', 'Не удалось загрузить историю изображений', state.imageHistory.lastError);
     }
     return state.imageHistory.items || [];
   } finally {
     state.imageHistory.loading = false;
-    if (!silent) render();
+    if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
   }
 }
 
