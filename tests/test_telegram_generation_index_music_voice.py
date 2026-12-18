@@ -13,6 +13,18 @@ class FakeRedis:
         self.eval = AsyncMock(return_value=1)
 
 
+class FakeReadRedis:
+    def __init__(self, rows):
+        self.rows = rows
+
+    async def time(self):
+        micros = int(__import__("time").time() * 1_000_000)
+        return divmod(micros, 1_000_000)
+
+    async def zrevrangebyscore(self, *args, **kwargs):
+        return sorted(self.rows, key=lambda row: row[1], reverse=True)[:kwargs["num"]]
+
+
 class TelegramMusicVoiceIndexTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.redis = FakeRedis()
@@ -58,6 +70,24 @@ class TelegramMusicVoiceIndexTests(unittest.IsolatedAsyncioTestCase):
                 "chat_id": 101, "user_id": 202,
             })
         self.redis.eval.assert_not_awaited()
+
+    async def test_music_and_voice_reads_apply_category_and_render_specific_empty_state(self):
+        import time
+        from app.services.telegram_generation_index import read_confirmed_image_jobs, format_telegram_image_jobs
+        stamp = time.time()
+        rows = [
+            ("music:suno:" + uuid4().hex, stamp),
+            ("voice:elevenlabs:" + uuid4().hex, stamp - 1),
+        ]
+        fake = FakeReadRedis(rows)
+        with patch("app.services.telegram_generation_index.get_redis", new=AsyncMock(return_value=fake)):
+            music = await read_confirmed_image_jobs(101, 101, category_filter="music")
+            voice = await read_confirmed_image_jobs(101, 101, category_filter="voice")
+        self.assertEqual([item["category"] for item in music], ["music"])
+        self.assertEqual([item["category"] for item in voice], ["voice"])
+        self.assertIn("Telegram — недавние запросы: Музыка", format_telegram_image_jobs(music, "music"))
+        self.assertIn("Telegram — недавние запросы: Озвучка", format_telegram_image_jobs(voice, "voice"))
+        self.assertIn("нет индексированных запросов в категории «Озвучка»", format_telegram_image_jobs([], "voice"))
 
     async def test_unexpected_job_type_and_malformed_voice_id_rejected(self):
         with self.assertRaises(ValueError):

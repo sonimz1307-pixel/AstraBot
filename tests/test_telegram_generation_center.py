@@ -190,6 +190,15 @@ class GenerationCenterRenderingTests(unittest.TestCase):
         self.assertNotIn("unmapped-status", rendered)
         self.assertNotIn("private database detail", rendered)
 
+    def test_category_heading_and_empty_state_are_specific(self):
+        for category, title in (("image", "Фото"), ("video", "Видео"), ("music", "Музыка"), ("voice", "Озвучка")):
+            with self.subTest(category=category):
+                result = {"items": [], "unavailable_categories": [], "partial": False}
+                rendered = format_workspace_generation_preview(result, category_filter=category)
+                self.assertIn(f"История {title.lower()} — Workspace", rendered)
+                self.assertIn(f"нет записей в категории «{title}»", rendered)
+                self.assertNotIn("Мои генерации — история Workspace", rendered)
+
     def test_exact_entry_only(self):
         self.assertTrue(is_generation_center_entry("📂 Мои генерации"))
         self.assertTrue(is_generation_center_entry("/generations"))
