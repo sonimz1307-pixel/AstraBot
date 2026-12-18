@@ -1,0 +1,65 @@
+name: NABEX Analytics isolated verification
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "analytics/**"
+      - ".github/workflows/nabex-analytics-isolated.yml"
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: nabex_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nabex_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NABEX_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+      NABEX_TEST_DSN: postgresql://postgres:ci_only_password@127.0.0.1:5432/nabex_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install isolated analytics dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r analytics/requirements.txt
+      - name: Verify all analytics unit and disposable PostgreSQL tests
+        run: python -m unittest discover -s analytics/tests -v
+      - name: Compile analytics modules
+        run: python -m compileall -q analytics
+      - name: Verify MCP and financial reader imports
+        run: |
+          python -c "import psycopg; from mcp.server.fastmcp import FastMCP; import analytics.mcp_server; import analytics.remote_mcp; import analytics.financial_statement"
+      - name: Verify disposable Redis availability
+        run: |
+          python - <<'PY'
+          import os
+          import redis
+          client = redis.Redis.from_url(os.environ["NABEX_TEST_REDIS_URL"])
+          assert client.ping()
+          print("Disposable Redis 7: reachable.")
+          PY
