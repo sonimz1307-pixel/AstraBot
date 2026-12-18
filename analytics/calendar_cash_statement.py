@@ -26,7 +26,6 @@ def calendar_cash_statement(*, start, end, sources):
     amounts = dict.fromkeys(CASH_CATEGORIES)
     coverage = {}
     seen = set()
-    seen_sources = set()
     for category in CASH_CATEGORIES:
         source = sources.get(category)
         if source is None:
@@ -34,9 +33,6 @@ def calendar_cash_statement(*, start, end, sources):
         if not isinstance(source, dict) or not _canonical_ref(source.get("source_ref")):
             raise ValueError("Settlement coverage requires an independent source reference")
         source_ref = source["source_ref"]
-        if source_ref in seen_sources:
-            raise ValueError("Duplicate settlement source reference across cash statement categories")
-        seen_sources.add(source_ref)
         covered_start, covered_end = _period(source.get("coverage_start"), source.get("coverage_end"))
         total, row_count = _period_total(
             source.get("entries"), start_date, end_date, covered_start, covered_end, seen,
