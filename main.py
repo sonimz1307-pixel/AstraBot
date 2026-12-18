@@ -5086,6 +5086,24 @@ async def _tg_generation_center_preview(user_id: int, category_filter: str = "al
         return "Не удалось загрузить историю Workspace. Попробуй чуть позже."
 
 
+def _tg_main_menu_v2_enabled() -> bool:
+    return os.getenv("NABEX_TG_MAIN_MENU_V2", "").strip() == "1"
+
+
+def _tg_main_menu_v2_help_text() -> str:
+    return (
+        "AstraBot • Помощь\n\n"
+        "Фото будущего — создай или отредактируй изображение.\n"
+        "Видео будущего — выбери видеомодель и её параметры.\n"
+        "ИИ (чат) — вопросы, файлы и анализ.\n"
+        "Музыка будущего — создай трек.\n"
+        "Озвучить текст — выбери голос.\n"
+        "Промпты — библиотека идей.\n\n"
+        "Баланс — токены и пополнение. Кабинет — аккаунт.\n"
+        "Текущий режим не сброшен. Для явного сброса используй /reset."
+    )
+
+
 def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -> dict:
     rows = [
         [{"text": "ИИ (чат)"}, {"text": "Фото будущего"}],
@@ -5101,6 +5119,18 @@ def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -
         # WebApp launch button when this ordinary text button is pressed.
         [{"text": "💰 Баланс"}, {"text": "👤 Кабинет"}],
     ]
+    # Optional menu-only preview: reuse the same buttons and launch URLs.
+    # No routing, generation, account or billing changes.
+    if _tg_main_menu_v2_enabled():
+        chat_button, photo_button = rows[0]
+        video_button, music_button = rows[1]
+        rows = [
+            [photo_button, video_button],
+            [chat_button, music_button],
+            rows[2],
+            rows[3],
+            [{"text": "Помощь"}],
+        ]
     if _tg_generation_center_enabled():
         rows.append([{"text": "📂 Мои генерации"}])
     if is_admin:
@@ -12562,6 +12592,17 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         category = _tg_generation_category(message.get("text"))
         preview = await _tg_generation_center_preview(user_id) if category is None else await _tg_generation_center_preview(user_id, category)
         await tg_send_message(chat_id, preview, reply_markup=_tg_generation_category_keyboard())
+        return {"ok": True}
+
+    # Menu help is read-only and must not become a prompt, payout input,
+    # broadcast text or a new generation. Do not clear the active draft.
+    if (
+        _tg_main_menu_v2_enabled()
+        and chat.get("type") == "private" and chat_id == user_id and user_id > 0
+        and str(message.get("text") or "").strip().lower() in {"помощь", "/help"}
+        and not any(message.get(field) for field in ("photo", "document", "voice", "video", "audio", "web_app_data", "rich_message"))
+    ):
+        await tg_send_message(chat_id, _tg_main_menu_v2_help_text(), reply_markup=_help_menu_for(user_id))
         return {"ok": True}
 
     # Красивая reply-кнопка должна вести себя как реальный /reset
