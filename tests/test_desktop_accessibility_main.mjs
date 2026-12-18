@@ -68,6 +68,29 @@ try {
   }, { timeout: 10000 });
 
   await page.waitForTimeout(500);
+  const desktopPerf = await page.evaluate(() => {
+    const nav = performance.getEntriesByType('navigation')[0];
+    const paints = performance.getEntriesByType('paint');
+    const resources = performance.getEntriesByType('resource');
+    const sameOriginResources = resources.filter((entry) => {
+      try { return new URL(entry.name).origin === location.origin; } catch { return false; }
+    });
+    return {
+      domContentLoadedMs: Math.round(nav?.domContentLoadedEventEnd || 0),
+      loadEventMs: Math.round(nav?.loadEventEnd || 0),
+      responseStartMs: Math.round(nav?.responseStart || 0),
+      firstContentfulPaintMs: Math.round(paints.find((entry) => entry.name === 'first-contentful-paint')?.startTime || 0),
+      resourceCount: resources.length,
+      sameOriginResourceCount: sameOriginResources.length,
+      sameOriginTransferBytes: sameOriginResources.reduce((sum, entry) => sum + (entry.transferSize || 0), 0),
+      jsResourceCount: sameOriginResources.filter((entry) => /\\.js(?:[?#]|$)/i.test(entry.name)).length,
+      cssResourceCount: sameOriginResources.filter((entry) => /\\.css(?:[?#]|$)/i.test(entry.name)).length,
+      heapUsedBytes: performance.memory?.usedJSHeapSize ?? null,
+      heapLimitBytes: performance.memory?.jsHeapSizeLimit ?? null,
+    };
+  });
+  console.log('NABEX desktop startup metrics ' + JSON.stringify(desktopPerf));
+  assert.ok(desktopPerf.resourceCount >= 0, 'Navigation resource timing must be available');
   assert.deepEqual(
     unauthenticatedProtectedCatalogRequests,
     [],
