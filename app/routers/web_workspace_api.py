@@ -4396,6 +4396,27 @@ def _workspace_voice_output_path(user_id: int, ext: str) -> str:
     return f"workspace_voice/{int(user_id)}/{dt:%Y/%m/%d}/{uuid4().hex}.{safe_ext}"
 
 
+def _serialize_workspace_voice_history_card(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Return only fields required by voice history cards and startup restore."""
+    payload = _serialize_workspace_voice_generation(row)
+    card_fields = (
+        "id",
+        "provider",
+        "model",
+        "voice_id",
+        "voice_name",
+        "text",
+        "status",
+        "output_format",
+        "audio_url",
+        "download_url",
+        "error_message",
+        "created_at",
+        "completed_at",
+    )
+    return {key: payload.get(key) for key in card_fields if key in payload}
+
+
 def _serialize_workspace_voice_generation(row: Dict[str, Any]) -> Dict[str, Any]:
     audio_url = _first_nonempty(row.get("download_url"), row.get("audio_url"))
     return {
@@ -9265,7 +9286,7 @@ async def workspace_tts_history(
             .execute()
         )
         rows = getattr(resp, "data", None) or []
-        items = [_serialize_workspace_voice_generation(row) for row in rows if isinstance(row, dict)]
+        items = [_serialize_workspace_voice_history_card(row) for row in rows if isinstance(row, dict)]
         return {
             "ok": True,
             "items": items,
