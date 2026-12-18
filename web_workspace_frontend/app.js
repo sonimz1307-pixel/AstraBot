@@ -22,6 +22,10 @@ const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
 const PENDING_TOPUP_RETURN_KEY = 'astrabot:pendingTopupReturnUrl';
 const PENDING_YOOKASSA_PAYMENT_KEY = 'astrabot:yookassaPendingPaymentId';
 let yookassaReconcileInFlight = false;
+let loadVoicesInFlight = null;
+let loadPromptCategoriesInFlight = null;
+const promptGroupsInFlight = new Map();
+const promptItemsInFlight = new Map();
 const SITE_BUILDER_BRIEF_SAMPLE_URL = 'https://storage.yandexcloud.net/astrabot-media-andre/brief.txt?response-content-disposition=attachment%3B%20filename%3Dbrief.txt&response-content-type=application%2Foctet-stream';
 
 const CHAT_WELCOME_TEXT = 'Новый диалог открыт. Выбери модель, задай вопрос или прикрепи файл.';
@@ -8800,17 +8804,33 @@ async function submitPartnerPayout() {
   }
 }
 
+
 async function loadVoices() {
+  if (loadVoicesInFlight) return loadVoicesInFlight;
+
+  const request = (async () => {
+    try {
+      const res = await apiFetch('/api/workspace/tts/voices');
+      const data = await res.json();
+      state.voice.voices = Array.isArray(data) ? data : [];
+      const hasCurrentVoice = state.voice.voices.some(
+        (item) => item.voice_id === state.voice.voiceId
+      );
+      if ((!state.voice.voiceId || !hasCurrentVoice) && state.voice.voices[0]) {
+        state.voice.voiceId = state.voice.voices[0].voice_id;
+      }
+      saveState();
+      render();
+    } catch (e) {
+      toast('error', 'Не удалось загрузить voices', String(e.message || e));
+    }
+  })();
+
+  loadVoicesInFlight = request;
   try {
-    const res = await apiFetch('/api/workspace/tts/voices');
-    const data = await res.json();
-    state.voice.voices = Array.isArray(data) ? data : [];
-    const hasCurrentVoice = state.voice.voices.some((item) => item.voice_id === state.voice.voiceId);
-    if ((!state.voice.voiceId || !hasCurrentVoice) && state.voice.voices[0]) state.voice.voiceId = state.voice.voices[0].voice_id;
-    saveState();
-    render();
-  } catch (e) {
-    toast('error', 'Не удалось загрузить voices', String(e.message || e));
+    await request;
+  } finally {
+    if (loadVoicesInFlight === request) loadVoicesInFlight = null;
   }
 }
 
@@ -8913,65 +8933,146 @@ async function deleteVoiceHistoryItem(generationId) {
   }
 }
 
+
 async function loadPromptCategories() {
+  if (loadPromptCategoriesInFlight) return loadPromptCategoriesInFlight;
+
   state.prompts.loading = true;
   render();
+
+  const request = (async () => {
+    try {
+      const res = await apiFetch('/api/workspace/prompts/categories');
+      const data = await res.json();
+      state.prompts.categories = Array.isArray(data.items) ? data.items : [];
+
+      if (
+        state.prompts.selectedCategory &&
+        !state.prompts.categories.some(
+          (item) => item.slug === state.prompts.selectedCategory
+        )
+      ) {
+        state.prompts.selectedCategory = '';
+        state.prompts.groups = [];
+        state.prompts.selectedGroupId = '';
+        state.prompts.items = [];
+        state.prompts.openItemId = '';
+      }
+      render();
+    } catch (e) {
+      toast('error', 'Не удалось загрузить категории', String(e.message || e));
+    } finally {
+      state.prompts.loading = false;
+      render();
+    }
+  })();
+
+  loadPromptCategoriesInFlight = request;
   try {
-    const res = await apiFetch('/api/workspace/prompts/categories');
-    const data = await res.json();
-    state.prompts.categories = data.items || [];
-    if (state.prompts.selectedCategory && !state.prompts.categories.some((item) => item.slug === state.prompts.selectedCategory)) {
-      state.prompts.selectedCategory = '';
-      state.prompts.groups = [];
+    await request;
+  } finally {
+    if (loadPromptCategoriesInFlight === request) {
+      loadPromptCategoriesInFlight = null;
+    }
+  }
+}
+
+
+async function loadPromptGroups(category) {
+  if (!category) return;
+
+  const existing = promptGroupsInFlight.get(category);
+  if (existing) {
+    if (state.prompts.selectedCategory !== category) {
+      state.prompts.selectedCategory = category;
       state.prompts.selectedGroupId = '';
       state.prompts.items = [];
       state.prompts.openItemId = '';
     }
-    render();
-  } catch (e) {
-    toast('error', 'Не удалось загрузить категории', String(e.message || e));
-  } finally {
-    state.prompts.loading = false;
+    return existing;
   }
-}
 
-async function loadPromptGroups(category) {
-  if (!category) return;
   state.prompts.selectedCategory = category;
   state.prompts.selectedGroupId = '';
   state.prompts.items = [];
   state.prompts.openItemId = '';
-  try {
-    const res = await apiFetch(`/api/workspace/prompts/groups?category=${encodeURIComponent(category)}`);
-    const data = await res.json();
-    state.prompts.groups = data.items || [];
-    if (shouldAutoOpenSinglePromptGroup(category, state.prompts.groups)) {
-      const firstGroupId = state.prompts.groups[0]?.id;
-      if (firstGroupId) {
-        await loadPromptItems(firstGroupId);
-        return;
+
+  const request = (async () => {
+    try {
+      const res = await apiFetch(
+        `/api/workspace/prompts/groups?category=${encodeURIComponent(category)}`
+      );
+      const data = await res.json();
+
+      if (state.prompts.selectedCategory !== category) return;
+
+      state.prompts.groups = Array.isArray(data.items) ? data.items : [];
+
+      if (shouldAutoOpenSinglePromptGroup(category, state.prompts.groups)) {
+        const firstGroupId = state.prompts.groups[0]?.id;
+        if (firstGroupId) {
+          await loadPromptItems(firstGroupId);
+          return;
+        }
+      }
+      render();
+    } catch (e) {
+      if (state.prompts.selectedCategory === category) {
+        toast('error', 'Не удалось загрузить группы', String(e.message || e));
       }
     }
-    render();
-  } catch (e) {
-    toast('error', 'Не удалось загрузить группы', String(e.message || e));
+  })();
+
+  promptGroupsInFlight.set(category, request);
+  try {
+    await request;
+  } finally {
+    if (promptGroupsInFlight.get(category) === request) {
+      promptGroupsInFlight.delete(category);
+    }
   }
 }
+
 
 async function loadPromptItems(groupId) {
   if (!groupId) return;
+
+  const existing = promptItemsInFlight.get(groupId);
+  if (existing) {
+    state.prompts.selectedGroupId = groupId;
+    return existing;
+  }
+
   state.prompts.selectedGroupId = groupId;
   state.prompts.openItemId = '';
+
+  const request = (async () => {
+    try {
+      const res = await apiFetch(
+        `/api/workspace/prompts/items?group_id=${encodeURIComponent(groupId)}`
+      );
+      const data = await res.json();
+
+      if (state.prompts.selectedGroupId !== groupId) return;
+
+      state.prompts.items = Array.isArray(data.items) ? data.items : [];
+      render();
+    } catch (e) {
+      if (state.prompts.selectedGroupId === groupId) {
+        toast('error', 'Не удалось загрузить элементы', String(e.message || e));
+      }
+    }
+  })();
+
+  promptItemsInFlight.set(groupId, request);
   try {
-    const res = await apiFetch(`/api/workspace/prompts/items?group_id=${encodeURIComponent(groupId)}`);
-    const data = await res.json();
-    state.prompts.items = data.items || [];
-    render();
-  } catch (e) {
-    toast('error', 'Не удалось загрузить элементы', String(e.message || e));
+    await request;
+  } finally {
+    if (promptItemsInFlight.get(groupId) === request) {
+      promptItemsInFlight.delete(groupId);
+    }
   }
 }
-
 
 async function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -12202,8 +12303,8 @@ async function init() {
       loadSiteBuilderProjects({ silent: true, keepSelection: true }).catch(() => {});
     }
   }
-  if (state.voice.voices.length === 0) loadVoices();
-  if (state.studio === 'library' || state.prompts.categories.length === 0) loadPromptCategories();
+  if (state.studio === 'voice' && state.voice.voices.length === 0) loadVoices();
+  if (state.studio === 'library' && state.prompts.categories.length === 0) loadPromptCategories();
   await restorePendingVideoRun();
   await restorePendingImageRun();
   await restorePendingVoiceRun();
