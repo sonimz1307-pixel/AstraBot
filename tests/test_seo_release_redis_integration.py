@@ -135,7 +135,7 @@ class RedisReleaseIntegrationTests(unittest.TestCase):
                                                "fixture-fail-closed", self.group))
         self.assertFalse(delete_fixture_release(unavailable, self.secret, self.group))
 
-    def test_expired_tombstone_allows_reclaim_after_policy_window(self):
+    def test_expired_tombstone_still_requires_review_history(self):
         self.assertTrue(claim_fixture_release(self.client, self.secret,
                                               "fixture-release-expiry", self.group,
                                               ttl_seconds=1))
