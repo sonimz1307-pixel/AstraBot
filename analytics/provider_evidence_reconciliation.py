@@ -6,6 +6,7 @@ connection creation, or production-worker wiring.
 """
 import json
 import os
+import re
 
 from analytics.provider_evidence_batch import async_reconcile_provider_evidence_batch
 from analytics.provider_evidence_pipeline import (
@@ -151,7 +152,16 @@ def ingest_provider_snapshot(
     )
 
 
-async def ingest_provider_snapshot_from_redis(
+async def _redis_key_component(value, field, *, max_length):
+    """Validate one untrusted component before composing an exact Redis key."""
+    if (not isinstance(value, str) or not value
+            or len(value) > max_length
+            or re.fullmatch(r"[A-Za-z0-9_.-]+", value) is None):
+        raise ValueError(f"{field} must be a single safe Redis key component")
+    return value
+
+
+def ingest_provider_snapshot_from_redis(
     analytics_connection,
     ledger_connection,
     redis_connection,
@@ -185,17 +195,18 @@ async def ingest_provider_snapshot_from_redis(
         raise ValueError("A read-only Redis connection is required")
     if not isinstance(queue_name, str) or not queue_name.strip():
         raise ValueError("queue_name is required")
+    queue_name = _redis_key_component(queue_name.strip(), "queue_name", max_length=128)
     if not isinstance(job, dict):
         raise ValueError("Provider job snapshot must be a mapping")
-    job_id = str(job.get("job_id") or "").strip()
-    if not job_id:
-        raise ValueError("Provider job snapshot requires job_id")
+    job_id = _redis_key_component(str(job.get("job_id") or "").strip(), "job_id", max_length=256)
 
     if normalized_route == "nano_banana_3":
         if queue_name.strip() != "workspace_nano_banana3":
             raise ValueError("Nano Banana 3 queue name does not match its isolated queue")
-        generation_id = str(job.get("generation_id") or "").strip()
-        if not generation_id or generation_id != job_id:
+        generation_id = _redis_key_component(
+            str(job.get("generation_id") or "").strip(), "generation_id", max_length=256
+        )
+        if generation_id != job_id:
             raise ValueError("Nano Banana 3 job and generation IDs do not match")
         submission_key = "astrabot:nb3:submission:" + generation_id
         usage_key = "astrabot:nb3:provider_usage:" + generation_id
