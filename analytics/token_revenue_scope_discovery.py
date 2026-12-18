@@ -1,0 +1,174 @@
+"""Read-only discovery of period-scoped token revenue inputs.
+
+This module deliberately returns blockers instead of certifying completeness.
+It enumerates the source ledger for a bounded period and resolves provider task
+metadata from the isolated analytics evidence store. No writes or API calls.
+"""
+from datetime import datetime
+
+from analytics.token_revenue_reconciliation import _GENERATION_REFUND_REASONS
+
+_TOPUP_REASONS = {"yookassa_topup", "tbank_topup"}
+_TBANK_REASONS = {"tbank_topup", "tbank_subscription"}
+_REFUND_REASONS = set(_GENERATION_REFUND_REASONS.values())
+
+
+def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
+    """Discover period events using injected idle read-only connections.
+
+    Returns explicit YooKassa payment IDs, provider generation entries, touched
+    billing owners, and blockers. A caller must still supply independently
+    verified bonus evidence and a T-Bank settlement manifest where applicable.
+    """
+    start = _aware_timestamp(period_start, "period_start")
+    end = _aware_timestamp(period_end, "period_end")
+    if start >= end:
+        raise ValueError("Reporting period start must precede end")
+
+    with billing.transaction():
+        with billing.cursor() as cursor:
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            cursor.execute("SET LOCAL statement_timeout = '5s'")
+            cursor.execute(
+                """
+                SELECT id::text, telegram_user_id, delta_tokens, reason,
+                       ref_id::text, meta, created_at
+                  FROM public.bot_balance_ledger
+                 WHERE created_at >= %s AND created_at < %s
+                 ORDER BY created_at, id
+                """,
+                (start, end),
+            )
+            rows = cursor.fetchall()
+
+    payment_ids = set()
+    charge_refs = {}
+    owners = set()
+    blockers = []
+    tbank_required = False
+    bonus_required = False
+
+    for ledger_id, owner_id, delta, reason, ref_id, meta, created_at in rows:
+        if type(owner_id) is not int or owner_id <= 0 or type(delta) is not int or delta == 0:
+            blockers.append({"ledger_id": ledger_id, "reason": "invalid_ledger_row"})
+            continue
+        owners.add(owner_id)
+        metadata = meta if isinstance(meta, dict) else {}
+        normalized_reason = str(reason or "").strip()
+
+        if normalized_reason == "yookassa_topup" and delta > 0:
+            payment_id = metadata.get("payment_id")
+            if not isinstance(payment_id, str) or not payment_id.strip():
+                blockers.append({"ledger_id": ledger_id, "reason": "yookassa_payment_reference_missing"})
+            else:
+                payment_ids.add(payment_id.strip())
+            continue
+
+        if normalized_reason in _TBANK_REASONS and delta > 0:
+            tbank_required = True
+            continue
+
+        if normalized_reason in _GENERATION_REFUND_REASONS and delta < 0:
+            charge_ref = str(ref_id or "").strip()
+            if not charge_ref:
+                charge_ref = str(metadata.get("ref_tag") or "").strip()
+            if not charge_ref:
+                blockers.append({"ledger_id": ledger_id, "reason": "generation_charge_reference_missing"})
+                continue
+            if charge_ref in charge_refs:
+                blockers.append({"ledger_id": ledger_id, "reason": "duplicate_generation_charge_reference"})
+                continue
+            charge_refs[charge_ref] = normalized_reason
+            continue
+
+        if normalized_reason in _REFUND_REASONS and delta > 0:
+            continue
+
+        if delta > 0:
+            bonus_required = True
+            blockers.append({"ledger_id": ledger_id, "reason": "unclassified_positive_credit"})
+        else:
+            blockers.append({"ledger_id": ledger_id, "reason": "unclassified_token_debit"})
+
+    generations = []
+    if charge_refs:
+        with staging.transaction():
+            with staging.cursor() as cursor:
+                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                cursor.execute("SET LOCAL statement_timeout = '5s'")
+                cursor.execute(
+                    """
+                    SELECT evidence.provider_task_id, evidence.model, evidence.charge_ref,
+                           evidence.charge_reason, ARRAY (
+                               SELECT latest.status
+                                 FROM nabex_analytics.provider_generation_status_events latest
+                                WHERE latest.provider = evidence.provider
+                                  AND latest.provider_task_id = evidence.provider_task_id
+                                ORDER BY latest.observed_at DESC
+                                FETCH FIRST 1 ROW WITH TIES
+                           ) AS latest_statuses
+                      FROM nabex_analytics.provider_generation_evidence evidence
+                     WHERE evidence.charge_ref = ANY(%s::text[])
+                    """,
+                    (list(charge_refs),),
+                )
+                evidence_rows = cursor.fetchall()
+
+        evidence_by_ref = {}
+        for task_id, model, charge_ref, charge_reason, statuses in evidence_rows:
+            if charge_ref in evidence_by_ref:
+                blockers.append({"charge_ref": charge_ref, "reason": "duplicate_provider_evidence"})
+                continue
+            normalized_statuses = set(statuses or [])
+            status = next(iter(normalized_statuses)) if len(normalized_statuses) == 1 else "unknown"
+            evidence_by_ref[charge_ref] = {
+                "generation_ref": task_id,
+                "provider": None,
+                "model": model,
+                "charge_ref": charge_ref,
+                "charge_reason": charge_reason,
+                "status": status,
+            }
+
+        for charge_ref, reason in charge_refs.items():
+            evidence = evidence_by_ref.get(charge_ref)
+            if evidence is None:
+                blockers.append({"charge_ref": charge_ref, "reason": "provider_task_evidence_missing"})
+                continue
+            if evidence["charge_reason"] != reason:
+                blockers.append({"charge_ref": charge_ref, "reason": "provider_charge_reason_mismatch"})
+                continue
+            if evidence["status"] == "unknown":
+                blockers.append({"charge_ref": charge_ref, "reason": "provider_status_unconfirmed"})
+                continue
+            generations.append(evidence)
+
+    if tbank_required:
+        blockers.append({"reason": "tbank_settlement_manifest_required"})
+    if bonus_required:
+        blockers.append({"reason": "independent_bonus_grant_manifest_required"})
+
+    return {
+        "period_start": start,
+        "period_end_exclusive": end,
+        "ledger_event_count": len(rows),
+        "billing_owner_count": len(owners),
+        "payment_ids": sorted(payment_ids),
+        "generation_entries": sorted(generations, key=lambda row: row["charge_ref"]),
+        "discovered_generation_charge_count": len(charge_refs),
+        "tbank_manifest_required": tbank_required,
+        "bonus_manifest_required": bonus_required,
+        "blockers": blockers,
+        "is_discovery_complete": not blockers,
+        "note": (
+            "Discovery covers ledger events in the requested period only. "
+            "It does not prove source-manifest authenticity or full lifetime "
+            "history for FIFO replay; all blockers must be resolved separately."
+        ),
+    }
+
+
+def _aware_timestamp(value, field):
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field} must be a timezone-aware datetime")
+    return value
