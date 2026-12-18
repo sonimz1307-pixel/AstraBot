@@ -19,9 +19,10 @@ assert.ok(htmlSource.includes('NABEX_MOBILE_LAYOUT_BOOT_V1'), 'The synchronous m
 const bodyOpenIndex = htmlSource.indexOf('<body class="showcase-view">');
 const bootMarkerIndex = htmlSource.indexOf('NABEX_MOBILE_LAYOUT_BOOT_V1');
 const splashIndex = htmlSource.indexOf('<div id="mobileSplashScreen"');
-const appScriptIndex = htmlSource.lastIndexOf('app.js?v=');
-assert.ok(bodyOpenIndex >= 0 && bodyOpenIndex < bootMarkerIndex && bootMarkerIndex < splashIndex && splashIndex < appScriptIndex,
-  'Mobile boot must run immediately after <body> and before the splash, page content, and app.js');
+const loaderScriptIndex = htmlSource.lastIndexOf('nabex-workspace-loader.js?v=');
+assert.ok(bodyOpenIndex >= 0 && bodyOpenIndex < bootMarkerIndex && bootMarkerIndex < splashIndex && splashIndex < loaderScriptIndex,
+  'Mobile boot must run immediately after <body> and before the splash, page content, and deferred runtime loader');
+assert.ok(htmlSource.includes('nabex-workspace-loader.js?v='), 'The deferred runtime loader must be present in the page');
 assert.ok(htmlSource.includes("classes.remove('showcase-view');") && htmlSource.includes("classes.add('workspace-view');"),
   'The early mobile boot must switch the body from showcase to Workspace');
 assert.ok(appSource.includes('NABEX_SHOWCASE_LAZY_V1'), 'The observer must assign video URLs lazily');
