@@ -104,13 +104,7 @@
         <span class="workspace-button-label" data-label-ru="Открыть Workspace" data-label-en="Open Workspace">Открыть Workspace</span>
       </button>
     </div>
-  
-    <div hidden aria-hidden="true"><label class="nabex-language-switch" aria-label="Язык интерфейса">
-        <select data-nabex-language aria-label="Язык интерфейса">
-          <option value="ru">RU</option>
-          <option value="en">EN</option>
-        </select>
-      </label></div>
+
   </header>
 
   <main class="site-main">
@@ -477,6 +471,12 @@
   </main>
 
   <div id="toastStack" class="toast-stack"></div>
+  <div id="nabexLanguageCompat" hidden aria-hidden="true"><label class="nabex-language-switch" aria-label="Язык интерфейса">
+    <select data-nabex-language aria-label="Язык интерфейса">
+      <option value="ru">RU</option>
+      <option value="en">EN</option>
+    </select>
+  </label></div>
   <script defer src="./nabex-workspace-loader.js?v=workspace-on-demand-modules-20261218-v1"></script>
   <script defer src="./nabex-language-v3.js?v=20261216-language-v3"></script>
   <script defer src="./premium-header.js?v=1"></script>
