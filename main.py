@@ -5080,7 +5080,7 @@ async def _tg_generation_center_preview(user_id: int, category_filter: str = "al
     async def read():
         try:
             result = await asyncio.to_thread(read_workspace_generation_preview, sb, user_id, 10, **({} if category_filter == "all" else {"category_filter": category_filter}))
-            rendered = format_workspace_generation_preview(result)
+            rendered = format_workspace_generation_preview(result, category_filter=category_filter)
             if _tg_generation_index_enabled():
                 try:
                     jobs = await asyncio.wait_for(read_confirmed_image_jobs(user_id, user_id, 10, category_filter=category_filter), timeout=0.5)
