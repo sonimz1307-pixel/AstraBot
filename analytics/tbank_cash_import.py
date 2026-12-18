@@ -21,7 +21,8 @@ def load_tbank_cash_statement(connection, manifest_path):
 
 
 def _load_tbank_cash_inputs(manifest_path):
-    manifest_path = Path(manifest_path)
+    manifest_path = Path(manifest_path).resolve()
+    manifest_root = manifest_path.parent
     manifest = _read_manifest(manifest_path)
     if not isinstance(manifest, dict) or manifest.keys() - _FIELDS:
         raise ValueError("Invalid T-Bank settlement manifest fields")
@@ -36,7 +37,12 @@ def _load_tbank_cash_inputs(manifest_path):
             raise ValueError(f"T-Bank {kind}_files must be a list of nonempty file paths")
         entries = []
         for filename in files:
-            rows = _read_csv(manifest_path.parent / filename, _COLUMNS,
+            source_path = (manifest_root / filename).resolve()
+            try:
+                source_path.relative_to(manifest_root)
+            except ValueError:
+                raise ValueError("T-Bank manifest files must remain inside the manifest directory") from None
+            rows = _read_csv(source_path, _COLUMNS,
                              row_description=f"normalized T-Bank {kind} entries")
             for row in rows:
                 if not re.fullmatch(r"[0-9]{1,19}", row["amount_kopecks"]):
