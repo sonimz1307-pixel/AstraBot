@@ -14,11 +14,13 @@ on:
       - 'web_workspace_frontend/nabex-site-creator-workspace.mjs'
       - 'web_workspace_frontend/nabex-profile-workspace.mjs'
       - 'web_workspace_frontend/nabex-prompt-library-workspace.mjs'
-      - 'web_workspace_frontend/nabex-voice-workspace.mjs'
+      - 'web_workspace_frontend/nabex-voice-workspace.mjs'      - 'web_workspace_frontend/nabex-music-workspace.mjs'
+
       - 'tests/test_site_creator_workspace_module.mjs'
       - 'tests/test_profile_workspace_module.mjs'
       - 'tests/test_prompt_library_workspace_module.mjs'
-      - 'tests/test_voice_workspace_module.mjs'
+      - 'tests/test_voice_workspace_module.mjs'      - 'tests/test_music_workspace_module.mjs'
+
       - 'tests/test_workspace_on_demand_module_loading.mjs'
       - 'tests/test_workspace_module_registry.mjs'
       - 'web_workspace_frontend/nabex-workspace-module-registry.mjs'
@@ -146,6 +148,7 @@ jobs:
           node --check web_workspace_frontend/nabex-profile-workspace.mjs
           node --check web_workspace_frontend/nabex-prompt-library-workspace.mjs
           node --check web_workspace_frontend/nabex-voice-workspace.mjs
+          node --check web_workspace_frontend/nabex-music-workspace.mjs
       - name: Run Workspace module registry regression
         run: node --test tests/test_workspace_module_registry.mjs
       - name: Run Site Creator isolated renderer regression
@@ -156,6 +159,8 @@ jobs:
         run: node --test tests/test_prompt_library_workspace_module.mjs
       - name: Run Voice isolated renderer regression
         run: node --test tests/test_voice_workspace_module.mjs
+      - name: Run Music isolated renderer regression
+        run: node --test tests/test_music_workspace_module.mjs
       - name: Run on-demand Workspace module browser regression
         run: node tests/test_workspace_on_demand_module_loading.mjs
       - name: Run prompt request deduplication regression tests
