@@ -200,7 +200,7 @@ const runtime = {
   voiceCatalogPromise: null,
   promptCategoriesPromise: null,
   balancePromise: null,
-  historyLoadedAt: { image: 0, video: 0, music: 0, voice: 0 },
+  historyLoadedAt: { image: 0, video: 0, music: 0, voice: 0, balance: 0 },
   saveStateTimer: null,
   saveStatePending: false,
   pendingTopupInFlight: false,
@@ -9320,6 +9320,7 @@ async function loadBalanceHistory(options = {}) {
     const data = await res.json();
     state.balanceHistory.items = Array.isArray(data.items) ? data.items : [];
     state.balanceHistory.loaded = true;
+    runtime.historyLoadedAt.balance = Date.now();
     if (typeof data.balance_tokens !== 'undefined') state.balance = Number(data.balance_tokens || 0);
     refreshBalanceUi();
     if (state.studio === 'profile') renderInspector();
@@ -12215,11 +12216,14 @@ function activateStudio(studio, options = {}) {
     loadMusicHistory({ silent: true, keepSelection: true }).catch(() => {});
   }
   if (state.studio === 'history' && state.authToken) {
-    loadSiteBuilderMeta({ silent: true }).catch(() => {});
+    // loadSiteBuilderProjects already loads the metadata before its project list.
+    // Avoid issuing the same metadata request twice on every studio entry.
     loadSiteBuilderProjects({ silent: true, keepSelection: true }).catch(() => {});
   }
-  if (state.studio === 'profile' && state.authToken) {
-    loadBalanceHistory({ silent: true, force: true, renderNow: true }).catch(() => {});
+  if (state.studio === 'profile' && state.authToken &&
+      (!state.balanceHistory.loaded || !historyCacheFresh('balance')) &&
+      !state.balanceHistory.loading) {
+    loadBalanceHistory({ silent: true, renderNow: true }).catch(() => {});
   }
   if (state.studio === 'partner' && state.authToken) {
     loadPartnerDashboard({ silent: true, force: false, renderNow: true }).catch(() => {});
