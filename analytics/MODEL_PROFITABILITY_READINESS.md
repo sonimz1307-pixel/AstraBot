@@ -29,6 +29,13 @@ Scope: isolated staging branch `feature/nabex-analytics-core-isolated-v2` only. 
 - Do not copy KIE's separate $0.06/request price into SunoAPI.org cost estimates. A confirmed unit cost requires an account usage export or auditable before/after balance evidence tied to the provider task ID.
 - The workspace's internal token charge (currently configured independently) is customer billing, not provider cost. Until provider debit evidence is imported and reconciled, Suno provider cost and model margin must remain unknown.
 
+## Verification checkpoint (2026-12-19)
+
+- The isolated NABEX Analytics workflow passed on commit `9a5a9c567a2db9d371daa72e44c1a42597c8c2f1`: analytics unit tests and disposable PostgreSQL tests, module compilation, MCP/financial-reader imports and disposable Redis availability all succeeded.
+- The current PR remains Draft. This verification does not authorize or perform a merge, staging deployment, production change or database migration.
+- Payment-fee CSV parsing and append-only staging import already exist. YooKassa cash reconciliation can read imported fee rows and verify them against selected payments, shops, currencies, FX evidence and expected fee IDs. This proves processor-level fees only; it does not allocate a fee to one model when a payment funded token lots later consumed by multiple models.
+- Provider invoice CSV parsing, immutable staging import and task/debit reconciliation also exist. The remaining gap is a normalized, period-complete invoice read model and independent proof that every required provider export for the same reporting window has been supplied.
+
 ## Blocking integration gaps
 
 1. **Only a partial read-only database adapter exists for FIFO inputs.** `token_revenue_reconciliation.py` can read selected YooKassa payment intents, linked ledger credits, selected generation debits/refunds and verified T-Bank orders. However, the caller must supply the payment IDs and generation evidence (`charge_ref`, `charge_reason`, model and status), and independently verified bonus evidence. It does not discover and certify every top-up, generation, bonus and refund for a complete reporting window on its own. Canonical billing-owner resolution and full-history checks are performed only for the selected records; source-period coverage still needs an independent completeness contract.
@@ -38,10 +45,10 @@ Scope: isolated staging branch `feature/nabex-analytics-core-isolated-v2` only. 
 
 ## Required implementation sequence
 
-1. Add read-only adapters for authoritative top-ups, token debits, token refunds and bonus credits. Resolve linked Telegram/workspace accounts to one canonical billing owner; exclude ambiguous identities.
-2. Add validated normalized read models for provider invoice lines and payment fees. Preserve source document hash and source entry ID. Keep original evidence append-only.
-3. Reconcile invoice lines to provider task evidence and token charge IDs. Preserve ambiguous evidence, but withhold its amount from confirmed totals.
-4. Define and test fee attribution. If a fee cannot be attributed from source evidence, model contribution remains unknown; do not silently spread it across models.
+1. Complete the existing partial read-only FIFO adapter so it can independently enumerate and classify every top-up, token debit, token refund and bonus credit for the reporting scope, rather than relying on caller-selected payment IDs and generation entries. Resolve linked Telegram/workspace accounts to one canonical billing owner; exclude ambiguous identities.
+2. Add validated normalized read models and source-coverage manifests for provider invoice lines and payment fees. Preserve source document hash and source entry ID. Keep original evidence append-only; do not treat a manually supplied list of expected IDs as proof that an export is complete.
+3. Reconcile invoice lines to provider task evidence and token charge IDs across every provider represented in the reporting window. Preserve ambiguous evidence, but withhold its amount from confirmed totals.
+4. Define and test an explicit, approved fee-allocation policy linking processor fees to FIFO payment-to-token-to-generation allocations. Until then, keep verified processor-level fees separate and model contribution unknown; do not silently spread fees across models.
 5. Calculate FIFO model revenue and pass only fully reconciled RUB costs/fees to `calculate_model_profitability`.
 6. Expose a read-only admin metric only after the data adapter and completeness checks are implemented. Until then, keep the UI status as not ready.
 7. Add PostgreSQL tests for canonical identity merges, late/missing invoice lines, duplicate documents, duplicate task references, refunds, FX gaps, fee attribution and reporting-window completeness. Add API authorization and UI tests.
