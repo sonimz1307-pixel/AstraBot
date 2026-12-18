@@ -5,7 +5,6 @@
 (function () {
   'use strict';
 
-  var started = false;
   var loaded = false;
   var pendingClick = null;
   var scriptPromise = null;
@@ -38,7 +37,6 @@
 
   function loadRuntime() {
     if (scriptPromise) return scriptPromise;
-    started = true;
     scriptPromise = loadClassicScript('./nabex-payments.js?v=tg-tbank-20261206')
       .then(function () {
         return loadClassicScript('./app.js?v=telegram-miniapps-speed-20261218-v1');
@@ -49,7 +47,6 @@
       })
       .catch(function (error) {
         scriptPromise = null;
-        started = false;
         console.error('[NABEX] Workspace runtime load failed', error);
         return false;
       });
