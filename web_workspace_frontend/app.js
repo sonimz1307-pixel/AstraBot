@@ -9433,58 +9433,112 @@ async function loadVoices() {
   return runtime.voiceCatalogPromise;
 }
 
+// Share only equivalent in-flight background history reads. Explicit refresh,
+// selection and recovery reads stay fresh and run after the previous list read.
+function queueWorkspaceHistoryRead(kind, options, start, requestOffset = 0) {
+  const token = state.authToken;
+  if (!token) return start(token);
+  const history = kind === 'video' ? state.history : state[kind + 'History'];
+  const media = state[kind];
+  const background = options.silent === true && !options.selectId &&
+    options.keepSelection !== false && options.compact !== false &&
+    !media?.requestStartedAt && !media?.isGenerating;
+  const append = options.append === true && !options.selectId &&
+    options.keepSelection !== false && options.compact !== false;
+  const key = (background || append) ? JSON.stringify([
+    !!options.append, !!options.silent, history.limit || 24,
+    requestOffset, history.selectedId || '', media?.requestStartedAt || '',
+    !!media?.isGenerating,
+  ]) : null;
+
+  const lanes = runtime.historyReadLanes ||= Object.create(null);
+  let lane = lanes[kind];
+  if (!lane || lane.token !== token) lane = lanes[kind] = { token, last: null };
+  const previous = lane.last;
+  if (key !== null && previous?.key === key) return previous.promise;
+
+  let resolve;
+  let reject;
+  const entry = { key, promise: new Promise((ok, fail) => { resolve = ok; reject = fail; }) };
+  lane.last = entry;
+  const cleanup = () => {
+    if (lanes[kind] === lane && lane.last === entry) delete lanes[kind];
+  };
+  entry.promise.then(cleanup, cleanup);
+
+  const run = () => {
+    // A queued operation must not execute under a different account.
+    if (state.authToken !== token || lanes[kind] !== lane) {
+      resolve([]);
+      return;
+    }
+    try {
+      Promise.resolve(start(token)).then(resolve, reject);
+    } catch (error) {
+      reject(error);
+    }
+  };
+  if (previous) previous.promise.then(run, run);
+  else run();
+  return entry.promise;
+}
+
 async function loadVoiceHistory(options = {}) {
-  const { silent = false, keepSelection = true, selectId = '' } = options;
-  if (!requireAuth()) return;
-  // Avoid duplicate concurrent history reads when the studio is opened repeatedly.
-  if (state.voiceHistory.loading && !selectId) return state.voiceHistory.items || [];
-  state.voiceHistory.loading = true;
-  state.voiceHistory.lastError = '';
-  if (!silent) render();
-  try {
-    const res = await apiFetch(`/api/workspace/tts/history?limit=${encodeURIComponent(state.voiceHistory.limit || 24)}&offset=0&compact=1`);
-    const data = await res.json();
-    const items = Array.isArray(data.items) ? data.items : [];
-    state.voiceHistory.items = items;
-    state.voiceHistory.loaded = true;
-    runtime.historyLoadedAt.voice = Date.now();
+  return queueWorkspaceHistoryRead('voice', options, async (readToken) => {
+    const { silent = false, keepSelection = true, selectId = '' } = options;
+    if (!requireAuth()) return;
+    state.voiceHistory.loading = true;
+    state.voiceHistory.lastError = '';
+    if (!silent) render();
+    try {
+      const res = await apiFetch(`/api/workspace/tts/history?limit=${encodeURIComponent(state.voiceHistory.limit || 24)}&offset=0&compact=1`);
+      const data = await res.json();
+      if (state.authToken !== readToken) return [];
+      const items = Array.isArray(data.items) ? data.items : [];
+      state.voiceHistory.items = items;
+      state.voiceHistory.loaded = true;
+      runtime.historyLoadedAt.voice = Date.now();
 
-    const preferredId = String(selectId || (keepSelection ? state.voiceHistory.selectedId : '') || '').trim();
-    const selected = preferredId ? items.find((item) => String(item.id || '') === preferredId) : null;
+      const preferredId = String(selectId || (keepSelection ? state.voiceHistory.selectedId : '') || '').trim();
+      const selected = preferredId ? items.find((item) => String(item.id || '') === preferredId) : null;
 
-    state.voiceHistory.selectedId = selected?.id || '';
-    state.voiceHistory.selectedItem = selected || null;
+      state.voiceHistory.selectedId = selected?.id || '';
+      state.voiceHistory.selectedItem = selected || null;
 
-    if (selected) {
-      const selectedIdText = String(selected.id || '').trim();
-      const currentGenerationId = String(state.voice.generationId || '').trim();
-      const selectedStatus = voiceHistoryStatus(selected);
-      const isCurrentPending = !!currentGenerationId && currentGenerationId === selectedIdText && ['queued', 'processing', 'running'].includes(selectedStatus);
+      if (selected) {
+        const selectedIdText = String(selected.id || '').trim();
+        const currentGenerationId = String(state.voice.generationId || '').trim();
+        const selectedStatus = voiceHistoryStatus(selected);
+        const isCurrentPending = !!currentGenerationId && currentGenerationId === selectedIdText && ['queued', 'processing', 'running'].includes(selectedStatus);
 
-      if (voiceHistoryCanHydrateWorkspace(selected) && (!state.voice.audioUrl || selectId || currentGenerationId !== selectedIdText)) {
-        applyVoiceHistoryItemToWorkspace(selected, { silent: true });
-        return;
+        if (voiceHistoryCanHydrateWorkspace(selected) && (!state.voice.audioUrl || selectId || currentGenerationId !== selectedIdText)) {
+          applyVoiceHistoryItemToWorkspace(selected, { silent: true });
+          return;
+        }
+
+        if (isCurrentPending) {
+          state.voice.errorText = selected.error_message || '';
+          state.voice.lastGeneratedAt = selected.completed_at || selected.created_at || state.voice.lastGeneratedAt;
+          state.voice.isGenerating = true;
+        }
       }
 
-      if (isCurrentPending) {
-        state.voice.errorText = selected.error_message || '';
-        state.voice.lastGeneratedAt = selected.completed_at || selected.created_at || state.voice.lastGeneratedAt;
-        state.voice.isGenerating = true;
+      saveState();
+      if (!silent) render();
+    } catch (e) {
+      if (state.authToken !== readToken) return [];
+      state.voiceHistory.lastError = String(e.message || e);
+      if (!silent) {
+        render();
+        toast('error', 'Не удалось загрузить историю voice', state.voiceHistory.lastError);
+      }
+    } finally {
+      if (state.authToken === readToken) {
+        state.voiceHistory.loading = false;
+        if (!silent) render();
       }
     }
-
-    saveState();
-    if (!silent) render();
-  } catch (e) {
-    state.voiceHistory.lastError = String(e.message || e);
-    if (!silent) {
-      render();
-      toast('error', 'Не удалось загрузить историю voice', state.voiceHistory.lastError);
-    }
-  } finally {
-    state.voiceHistory.loading = false;
-    if (!silent) render();
-  }
+  });
 }
 
 async function loadVoiceHistoryItem(generationId, options = {}) {
@@ -9709,159 +9763,169 @@ async function sendChat() {
 
 
 async function loadVideoHistory(options = {}) {
-  const { silent = false, selectId = '', keepSelection = true, append = false, compact = true } = options;
-  if (!state.authToken) {
-    state.history.items = [];
-    state.history.selectedId = '';
-    state.history.selectedItem = null;
-    state.history.loaded = false;
-    state.history.loading = false;
-    state.history.hasMore = false;
-    state.history.offset = 0;
-    state.history.lastError = '';
-    if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
-    return [];
-  }
-  if (state.history.loading && !selectId) return state.history.items || [];
-  if (append && !state.history.hasMore) return state.history.items || [];
-
-  const limit = Math.max(1, Number(state.history.limit) || 24);
-  const requestOffset = append ? Math.max(0, Number(state.history.offset) || 0) : 0;
-  state.history.loading = true;
-  state.history.lastError = '';
-  if (!append) {
-    state.history.offset = 0;
-    state.history.hasMore = false;
-  }
-  if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
-
-  try {
-    // Cached clients and recovery/selected detail reads retain the full contract.
-    const useCompact = compact && !selectId && !state.history.selectedId && !state.video.requestStartedAt;
-    const qs = new URLSearchParams({ limit: String(limit), offset: String(requestOffset) });
-    if (useCompact) qs.set('compact', '1');
-    const res = await apiFetch(`/api/workspace/history?${qs.toString()}`);
-    const data = await res.json();
-    const page = Array.isArray(data.items) ? data.items : [];
-    if (append) {
-      const knownIds = new Set((state.history.items || []).map((item) => String(item.id || '')));
-      state.history.items = [...(state.history.items || []), ...page.filter((item) => !knownIds.has(String(item.id || '')))];
-    } else {
-      state.history.items = page;
-    }
-    state.history.offset = requestOffset + page.length;
-    state.history.hasMore = page.length >= limit;
-    state.history.loaded = true;
-    runtime.historyLoadedAt.video = Date.now();
-
-    const preferredId = String(selectId || '').trim() || (keepSelection ? String(state.history.selectedId || '').trim() : '');
-    const selected = preferredId ? state.history.items.find((item) => String(item.id) === preferredId) : null;
-    if (selected) {
-      // A detail request may have finished while the compact list was in flight.
-      // Never replace that selected full item with an incomplete card.
-      const prior = state.history.selectedItem;
-      const resolved = useCompact && prior && String(prior.id) === String(selected.id)
-        ? { ...selected, ...prior } : selected;
-      if (resolved !== selected) {
-        state.history.items = state.history.items.map((item) => item === selected ? resolved : item);
-      }
-      state.history.selectedId = selected.id;
-      state.history.selectedItem = resolved;
-    } else if (!keepSelection) {
+  return queueWorkspaceHistoryRead('video', options, async (readToken) => {
+    const { silent = false, selectId = '', keepSelection = true, append = false, compact = true } = options;
+    if (!state.authToken) {
+      state.history.items = [];
       state.history.selectedId = '';
       state.history.selectedItem = null;
+      state.history.loaded = false;
+      state.history.loading = false;
+      state.history.hasMore = false;
+      state.history.offset = 0;
+      state.history.lastError = '';
+      if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
+      return [];
+    }
+    if (append && !state.history.hasMore) return state.history.items || [];
+
+    const limit = Math.max(1, Number(state.history.limit) || 24);
+    const requestOffset = append ? Math.max(0, Number(state.history.offset) || 0) : 0;
+    state.history.loading = true;
+    state.history.lastError = '';
+    if (!append) {
+      state.history.offset = 0;
+      state.history.hasMore = false;
     }
     if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
-    return state.history.items;
-  } catch (e) {
-    state.history.lastError = String(e.message || e);
-    if (!silent || (state.studio === 'video' && state.video.panel === 'library')) {
-      render();
-      toast('error', 'Не удалось загрузить историю', state.history.lastError);
+
+    try {
+      // Cached clients and recovery/selected detail reads retain the full contract.
+      const useCompact = compact && !selectId && !state.history.selectedId && !state.video.requestStartedAt;
+      const qs = new URLSearchParams({ limit: String(limit), offset: String(requestOffset) });
+      if (useCompact) qs.set('compact', '1');
+      const res = await apiFetch(`/api/workspace/history?${qs.toString()}`);
+      const data = await res.json();
+      if (state.authToken !== readToken) return [];
+      const page = Array.isArray(data.items) ? data.items : [];
+      if (append) {
+        const knownIds = new Set((state.history.items || []).map((item) => String(item.id || '')));
+        state.history.items = [...(state.history.items || []), ...page.filter((item) => !knownIds.has(String(item.id || '')))];
+      } else {
+        state.history.items = page;
+      }
+      state.history.offset = requestOffset + page.length;
+      state.history.hasMore = page.length >= limit;
+      state.history.loaded = true;
+      runtime.historyLoadedAt.video = Date.now();
+
+      const preferredId = String(selectId || '').trim() || (keepSelection ? String(state.history.selectedId || '').trim() : '');
+      const selected = preferredId ? state.history.items.find((item) => String(item.id) === preferredId) : null;
+      if (selected) {
+        // A detail request may have finished while the compact list was in flight.
+        // Never replace that selected full item with an incomplete card.
+        const prior = state.history.selectedItem;
+        const resolved = useCompact && prior && String(prior.id) === String(selected.id)
+          ? { ...selected, ...prior } : selected;
+        if (resolved !== selected) {
+          state.history.items = state.history.items.map((item) => item === selected ? resolved : item);
+        }
+        state.history.selectedId = selected.id;
+        state.history.selectedItem = resolved;
+      } else if (!keepSelection) {
+        state.history.selectedId = '';
+        state.history.selectedItem = null;
+      }
+      if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
+      return state.history.items;
+    } catch (e) {
+      if (state.authToken !== readToken) return [];
+      state.history.lastError = String(e.message || e);
+      if (!silent || (state.studio === 'video' && state.video.panel === 'library')) {
+        render();
+        toast('error', 'Не удалось загрузить историю', state.history.lastError);
+      }
+      return state.history.items || [];
+    } finally {
+      if (state.authToken === readToken) {
+        state.history.loading = false;
+        if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
+      }
     }
-    return state.history.items || [];
-  } finally {
-    state.history.loading = false;
-    if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
-  }
+  }, options.append ? state.history.offset || 0 : 0);
 }
 
 async function loadImageHistory(options = {}) {
-  const { silent = false, selectId = '', keepSelection = true, append = false, compact = true } = options;
-  if (!state.authToken) {
-    state.imageHistory.items = [];
-    state.imageHistory.selectedId = '';
-    state.imageHistory.selectedItem = null;
-    state.imageHistory.loaded = false;
-    state.imageHistory.loading = false;
-    state.imageHistory.hasMore = false;
-    state.imageHistory.offset = 0;
-    state.imageHistory.lastError = '';
-    if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
-    return [];
-  }
-  if (state.imageHistory.loading && !selectId) return state.imageHistory.items || [];
-  if (append && !state.imageHistory.hasMore) return state.imageHistory.items || [];
-
-  const limit = Math.max(1, Number(state.imageHistory.limit) || 24);
-  const requestOffset = append ? Math.max(0, Number(state.imageHistory.offset) || 0) : 0;
-  state.imageHistory.loading = true;
-  state.imageHistory.lastError = '';
-  if (!append) {
-    state.imageHistory.offset = 0;
-    state.imageHistory.hasMore = false;
-  }
-  if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
-
-  try {
-    // Cached clients and recovery/selected detail reads retain the full contract.
-    const useCompact = compact && !selectId && !state.imageHistory.selectedId && !state.image.requestStartedAt;
-    const qs = new URLSearchParams({ limit: String(limit), offset: String(requestOffset) });
-    if (useCompact) qs.set('compact', '1');
-    const res = await apiFetch(`/api/workspace/image/history?${qs.toString()}`);
-    const data = await res.json();
-    const page = Array.isArray(data.items) ? data.items : [];
-    if (append) {
-      const knownIds = new Set((state.imageHistory.items || []).map((item) => String(item.id || '')));
-      state.imageHistory.items = [...(state.imageHistory.items || []), ...page.filter((item) => !knownIds.has(String(item.id || '')))];
-    } else {
-      state.imageHistory.items = page;
-    }
-    state.imageHistory.offset = requestOffset + page.length;
-    state.imageHistory.hasMore = page.length >= limit;
-    state.imageHistory.loaded = true;
-    runtime.historyLoadedAt.image = Date.now();
-
-    const preferredId = String(selectId || '').trim() || (keepSelection ? String(state.imageHistory.selectedId || '').trim() : '');
-    const selected = preferredId ? state.imageHistory.items.find((item) => String(item.id) === preferredId) : null;
-    if (selected) {
-      // A detail request may have finished while the compact list was in flight.
-      // Never replace that selected full item with an incomplete card.
-      const prior = state.imageHistory.selectedItem;
-      const resolved = useCompact && prior && String(prior.id) === String(selected.id)
-        ? { ...selected, ...prior } : selected;
-      if (resolved !== selected) {
-        state.imageHistory.items = state.imageHistory.items.map((item) => item === selected ? resolved : item);
-      }
-      state.imageHistory.selectedId = selected.id;
-      state.imageHistory.selectedItem = resolved;
-    } else if (!keepSelection) {
+  return queueWorkspaceHistoryRead('image', options, async (readToken) => {
+    const { silent = false, selectId = '', keepSelection = true, append = false, compact = true } = options;
+    if (!state.authToken) {
+      state.imageHistory.items = [];
       state.imageHistory.selectedId = '';
       state.imageHistory.selectedItem = null;
+      state.imageHistory.loaded = false;
+      state.imageHistory.loading = false;
+      state.imageHistory.hasMore = false;
+      state.imageHistory.offset = 0;
+      state.imageHistory.lastError = '';
+      if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
+      return [];
+    }
+    if (append && !state.imageHistory.hasMore) return state.imageHistory.items || [];
+
+    const limit = Math.max(1, Number(state.imageHistory.limit) || 24);
+    const requestOffset = append ? Math.max(0, Number(state.imageHistory.offset) || 0) : 0;
+    state.imageHistory.loading = true;
+    state.imageHistory.lastError = '';
+    if (!append) {
+      state.imageHistory.offset = 0;
+      state.imageHistory.hasMore = false;
     }
     if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
-    return state.imageHistory.items;
-  } catch (e) {
-    state.imageHistory.lastError = String(e.message || e);
-    if (!silent || (state.studio === 'image' && state.image.panel === 'library')) {
-      render();
-      toast('error', 'Не удалось загрузить историю изображений', state.imageHistory.lastError);
+
+    try {
+      // Cached clients and recovery/selected detail reads retain the full contract.
+      const useCompact = compact && !selectId && !state.imageHistory.selectedId && !state.image.requestStartedAt;
+      const qs = new URLSearchParams({ limit: String(limit), offset: String(requestOffset) });
+      if (useCompact) qs.set('compact', '1');
+      const res = await apiFetch(`/api/workspace/image/history?${qs.toString()}`);
+      const data = await res.json();
+      if (state.authToken !== readToken) return [];
+      const page = Array.isArray(data.items) ? data.items : [];
+      if (append) {
+        const knownIds = new Set((state.imageHistory.items || []).map((item) => String(item.id || '')));
+        state.imageHistory.items = [...(state.imageHistory.items || []), ...page.filter((item) => !knownIds.has(String(item.id || '')))];
+      } else {
+        state.imageHistory.items = page;
+      }
+      state.imageHistory.offset = requestOffset + page.length;
+      state.imageHistory.hasMore = page.length >= limit;
+      state.imageHistory.loaded = true;
+      runtime.historyLoadedAt.image = Date.now();
+
+      const preferredId = String(selectId || '').trim() || (keepSelection ? String(state.imageHistory.selectedId || '').trim() : '');
+      const selected = preferredId ? state.imageHistory.items.find((item) => String(item.id) === preferredId) : null;
+      if (selected) {
+        // A detail request may have finished while the compact list was in flight.
+        // Never replace that selected full item with an incomplete card.
+        const prior = state.imageHistory.selectedItem;
+        const resolved = useCompact && prior && String(prior.id) === String(selected.id)
+          ? { ...selected, ...prior } : selected;
+        if (resolved !== selected) {
+          state.imageHistory.items = state.imageHistory.items.map((item) => item === selected ? resolved : item);
+        }
+        state.imageHistory.selectedId = selected.id;
+        state.imageHistory.selectedItem = resolved;
+      } else if (!keepSelection) {
+        state.imageHistory.selectedId = '';
+        state.imageHistory.selectedItem = null;
+      }
+      if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
+      return state.imageHistory.items;
+    } catch (e) {
+      if (state.authToken !== readToken) return [];
+      state.imageHistory.lastError = String(e.message || e);
+      if (!silent || (state.studio === 'image' && state.image.panel === 'library')) {
+        render();
+        toast('error', 'Не удалось загрузить историю изображений', state.imageHistory.lastError);
+      }
+      return state.imageHistory.items || [];
+    } finally {
+      if (state.authToken === readToken) {
+        state.imageHistory.loading = false;
+        if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
+      }
     }
-    return state.imageHistory.items || [];
-  } finally {
-    state.imageHistory.loading = false;
-    if (!silent || (state.studio === 'image' && state.image.panel === 'library')) render();
-  }
+  }, options.append ? state.imageHistory.offset || 0 : 0);
 }
 
 async function loadImageHistoryItem(generationId, options = {}) {
