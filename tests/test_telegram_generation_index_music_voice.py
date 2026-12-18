@@ -18,7 +18,8 @@ class FakeReadRedis:
         self.rows = rows
 
     async def time(self):
-        return (int(__import__("time").time()), 0)
+        micros = int(__import__("time").time() * 1_000_000)
+        return divmod(micros, 1_000_000)
 
     async def zrevrangebyscore(self, *args, **kwargs):
         return sorted(self.rows, key=lambda row: row[1], reverse=True)[:kwargs["num"]]
