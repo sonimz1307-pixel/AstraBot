@@ -1,0 +1,121 @@
+"""Synthetic adapter to existing PR #1 financial reconciliation.
+
+No DB/provider calls. The existing analytics package must be supplied by
+the caller's checkout; no copied financial rules or runtime integration.
+Only fixture identifiers are allowed here. A reconciled selected batch
+does not establish coverage of all real expenses.
+"""
+from decimal import Decimal
+import re
+
+from seo_conversion_offline import Expense, _utc
+
+
+def _fixture(value):
+    if not isinstance(value, str) or not re.fullmatch(r"fixture-[a-z0-9-]{1,60}", value):
+        raise ValueError("synthetic identifier required")
+    return value
+
+
+def _kopecks(value):
+    if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
+        raise ValueError("reconciled Decimal RUB amount required")
+    scaled = value * 100
+    if scaled != scaled.to_integral_value() or scaled > 2**53-1:
+        raise ValueError("exact integer kopecks required")
+    return int(scaled)
+
+
+def generation_expenses(costs, jobs, charges, owners, *, account):
+    """Reuse existing verification and FX conversion for a selected batch.
+
+    owners is explicit synthetic generation-to-canonical-customer evidence.
+    Unknown owners stay unassigned. None denotes unavailable reconciliation,
+    distinct from a verified zero-row selected batch. Scope one account.
+    """
+    from analytics.provider_cost_import import reconcile_provider_costs
+    from analytics.fx import sum_provider_costs_rub
+
+    _fixture(account)
+    if costs is None or jobs is None or charges is None or owners is None:
+        return None
+    for row in costs:
+        _fixture(row["entry_id"])
+        _fixture(row["generation_ref"])
+        _fixture(row["source_document"])
+    for row in jobs:
+        _fixture(row["generation_ref"])
+        _fixture(row["charge_ref"])
+    for row in charges:
+        _fixture(row["ref_id"])
+    for ref, owner in owners.items():
+        _fixture(ref)
+        if owner is not None:
+            _fixture(owner)
+    result = reconcile_provider_costs(costs, jobs, charges)
+    if not result["is_reconciled"]:
+        return None
+    converted = sum_provider_costs_rub(costs)
+    if converted["total_rub"] is None or converted["total_rub"] != result["total_rub"]:
+        return None
+    amounts = {r["entry_id"]: r["amount_rub"] for r in converted["converted_entries"]}
+    out = []
+    for row in costs:
+        amount = amounts[row["entry_id"]]
+        if amount != row["amount_rub"]:
+            return None
+        kopecks = _kopecks(amount)
+        at = _utc(row["incurred_at"])
+        if kopecks:
+            out.append(Expense("provider:" + account, row["entry_id"], "generation",
+                               at, kopecks, "confirmed", customer=owners.get(row["generation_ref"])))
+    return out
+
+
+def payment_fee_expenses(fees, payments, orders, *, account, provider):
+    """Use existing bank fee reconciliation; preserve each fee timestamp.
+
+    orders maps synthetic processor payment IDs to canonical order IDs.
+    provider is the same account-scoped provider key used in SEO payments.
+    No tariff-based fee estimates or implied zero fees.
+    """
+    from analytics.payment_fee_import import reconcile_payment_fees, summarize_payment_fees
+
+    _fixture(account)
+    if provider != "tbank:" + account:
+        raise ValueError("account-scoped synthetic provider required")
+    if fees is None or payments is None or orders is None:
+        return None
+    for row in payments:
+        _fixture(row["payment_id"])
+        if row["shop_account"] != account:
+            raise ValueError("mixed fixture merchant account")
+    for row in fees:
+        _fixture(row["fee_id"])
+        _fixture(row["payment_id"])
+        _fixture(row["source_document"])
+        if row["shop_account"] != account:
+            raise ValueError("mixed fixture merchant account")
+    for payment_id, order_id in orders.items():
+        _fixture(payment_id)
+        _fixture(order_id)
+    if set(orders) != {r["payment_id"] for r in payments} or len(set(orders.values())) != len(orders):
+        return None
+    result = reconcile_payment_fees(fees, payments)
+    if not result["is_financially_complete"]:
+        return None
+    expected = {r["payment_id"]: r["fee_amount_rub"] for r in result["by_payment"]}
+    actual = {k: Decimal("0") for k in expected}
+    out = []
+    for row in fees:
+        amount = summarize_payment_fees([row])["total_rub"]
+        if amount is None or amount != row["amount_rub"]:
+            return None
+        kopecks = _kopecks(amount)
+        at = _utc(row["charged_at"])
+        actual[row["payment_id"]] += amount
+        if kopecks:
+            out.append(Expense("fee:" + account, row["fee_id"], "payment_fee",
+                               at, kopecks, "confirmed", provider=provider,
+                               order=orders[row["payment_id"]]))
+    return out if actual == expected else None
