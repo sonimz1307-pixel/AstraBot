@@ -9131,7 +9131,8 @@ function enhanceCustomSelects() {
   document.querySelectorAll('select').forEach(buildCustomSelect);
 }
 
-async function checkApi() {
+async function checkApi(options = {}) {
+  const { renderNow = true } = options;
   try {
     const workspaceRes = await apiFetch('/api/workspace/health');
     const data = await workspaceRes.json();
@@ -9148,7 +9149,7 @@ async function checkApi() {
       toast('error', 'API недоступен', String(err.message || err));
     }
   }
-  render();
+  if (renderNow) render();
 }
 
 async function loadBootstrap() {
@@ -13004,7 +13005,7 @@ async function init() {
   // becomes ready after one network round-trip instead of four sequential ones.
   await Promise.all([
     loadBootstrap(),
-    checkApi(),
+    checkApi({ renderNow: false }),
     loadImage26Tariffs(),
     loadNb3LiveTariffs(),
   ]);
