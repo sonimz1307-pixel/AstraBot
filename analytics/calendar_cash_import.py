@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+from decimal import Decimal, InvalidOperation
 import json
 from pathlib import Path
 
@@ -48,7 +49,9 @@ def _load_calendar_sources(manifest_path):
             entries.extend(_read_csv(manifest_path.parent / filename, _REQUIRED_COLUMNS, require_posting_date=True,
                                      row_description="event ID, amount and one posting date"))
         sources[category] = dict(coverage_start=source["coverage_start"], coverage_end=source["coverage_end"],
-                                 source_ref=source["source_ref"], control_entry_count=source["control_entry_count"],\n                                 control_total_rub=source["control_total_rub"], entries=entries)
+                                 source_ref=source["source_ref"],
+                                 control_entry_count=source["control_entry_count"],
+                                 control_total_rub=source["control_total_rub"], entries=entries)
     return sources
 
 
@@ -75,18 +78,31 @@ def _load_yookassa_sources(manifest_path):
     entries = reconcile_yookassa_payouts(registries, payout_allocations=allocations,
                                         bank_postings=bank)["entries_by_category"]
     coverage = manifest["coverage"]
+    payout_coverage_fields = {"coverage_start", "coverage_end", "source_ref"}
     if not isinstance(coverage, dict) or coverage.keys() != entries.keys():
         raise ValueError("YooKassa coverage must match the categories from the selected registries")
     for source in coverage.values():
-        if not isinstance(source, dict) or source.keys() != _COVERAGE_FIELDS:
+        if not isinstance(source, dict) or source.keys() != payout_coverage_fields:
             raise ValueError("Each YooKassa coverage entry requires coverage dates and source_ref")
     return {
         category: dict(
             **coverage[category],
+            control_entry_count=len(rows),
+            control_total_rub=sum((_manifest_money(row["amount_rub"]) for row in rows), Decimal("0.00")),
             entries=rows,
         )
         for category, rows in entries.items()
     }
+
+
+def _manifest_money(value):
+    try:
+        amount = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        raise ValueError("Settlement manifest amount must be a finite nonnegative RUB value") from None
+    if not amount.is_finite() or amount < 0:
+        raise ValueError("Settlement manifest amount must be a finite nonnegative RUB value")
+    return amount
 
 
 def _read_allocations(path):
