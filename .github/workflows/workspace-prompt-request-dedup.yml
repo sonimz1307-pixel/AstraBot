@@ -1,0 +1,27 @@
+name: Workspace prompt request deduplication
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'web_workspace_frontend/app.js'
+      - 'tests/workspace-prompt-request-dedup.test.cjs'
+      - '.github/workflows/workspace-prompt-request-dedup.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prompt-request-dedup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check frontend JavaScript syntax
+        run: node --check web_workspace_frontend/app.js
+      - name: Test prompt request coalescing and stale-response protection
+        run: node --test tests/workspace-prompt-request-dedup.test.cjs
