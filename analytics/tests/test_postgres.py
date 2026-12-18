@@ -515,11 +515,11 @@ class PostgresTests(unittest.TestCase):
                 self.assertEqual(raw_report["tbank_register"], registered)
                 self.assertIsNone(raw_report["net_receipts"])
                 (root / "refunds.csv").write_text(
-                    header + f"refund-1,{bank_order},41001,test-tbank-settlement,RUB,2501\n", encoding="utf-8-sig",
+                    header + f"refund-1,{bank_order},41001,test-tbank-refund,RUB,2501\n", encoding="utf-8-sig",
                 )
                 (root / "fees.csv").write_text(
-                    header + f"fee-1,{bank_order},41001,test-tbank-settlement,RUB,500\n"
-                    f"fee-2,{subscription},41001,test-tbank-settlement,RUB,0\n", encoding="utf-8",
+                    header + f"fee-1,{bank_order},41001,test-tbank-fee-1,RUB,500\n"
+                    f"fee-2,{subscription},41001,test-tbank-fee-2,RUB,0\n", encoding="utf-8",
                 )
                 manifest = root / "settlement.json"
                 manifest.write_text(json.dumps({
