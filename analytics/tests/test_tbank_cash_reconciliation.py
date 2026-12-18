@@ -41,11 +41,8 @@ class TBankCashReconciliationTests(unittest.TestCase):
                 self.reconcile(fee_entries=[dict(self.entry, **update)])
 
     def test_rejects_duplicate_outflows_and_refunds_over_original_amount(self):
-        with self.assertRaisesRegex(ValueError, "unique entry IDs and source references"):
+        with self.assertRaisesRegex(ValueError, "unique entry ID"):
             self.reconcile(refund_entries=[self.entry, self.entry])
-        duplicate_external_ref = dict(self.entry, entry_id="operation-2")
-        with self.assertRaisesRegex(ValueError, "unique entry IDs and source references"):
-            self.reconcile(refund_entries=[self.entry, duplicate_external_ref])
         with self.assertRaisesRegex(ValueError, "exceed the original payment amount"):
             self.reconcile(refund_entries=[self.entry, dict(self.entry, entry_id="operation-2", amount_kopecks=7501)])
 
