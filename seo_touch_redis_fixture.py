@@ -30,6 +30,16 @@ local retention = tonumber(ARGV[3])
 local maxage = tonumber(ARGV[4])
 local maxmask = tonumber(ARGV[5])
 if at > now or at < now-maxage then return -1 end
+local erased = redis.call('GET', KEYS[2])
+if erased then
+  local cutoff = tonumber(erased)
+  local expiry = redis.call('PEXPIRETIME', KEYS[2])
+  if not cutoff or cutoff ~= math.floor(cutoff) or cutoff > now
+    or expiry <= nowms or expiry > (cutoff+maxage+1)*1000 then
+    return redis.error_reply('invalid fixture erasure state')
+  end
+  if at <= cutoff then return -2 end
+end
 local deadline = (at+retention)*1000
 local existing = redis.call('GET', KEYS[1])
 if not existing then
@@ -51,6 +61,29 @@ end
 deadline = math.min(deadline, expiry)
 redis.call('SET', KEYS[1], ARGV[1] .. ':' .. tostring(mask), 'PXAT', deadline)
 return 1
+"""
+
+
+# Bounded synthetic replay guard. The original source is deleted atomically.
+# Retain only the cutoff for the maximum accepted event age plus one second.
+# This is not a permanent opt-out or a live erasure policy.
+ERASE = """
+local now = tonumber(redis.call('TIME')[1])
+local maxage = tonumber(ARGV[1])
+local existed = redis.call('EXISTS', KEYS[1])
+local prior = redis.call('GET', KEYS[2])
+if existed == 0 and prior then
+  local cutoff = tonumber(prior)
+  if not cutoff or cutoff ~= math.floor(cutoff) or cutoff > now
+    or redis.call('PEXPIRETIME', KEYS[2]) <= 0
+    or redis.call('PEXPIRETIME', KEYS[2]) > (cutoff+maxage+1)*1000 then
+    return redis.error_reply('invalid fixture erasure state')
+  end
+  return 0
+end
+redis.call('SET', KEYS[2], tostring(now), 'PXAT', (now+maxage+1)*1000)
+redis.call('DEL', KEYS[1])
+return existed
 """
 
 
@@ -90,9 +123,11 @@ class FixtureTouchStore:
         if type(at) is not int or not 0 < at < 2**40:
             raise ValueError("integer UTC epoch seconds required")
         result = await asyncio.wait_for(self.redis.eval(
-            RECORD, 1, key, at, 1 << SOURCES.index(source),
+            RECORD, 2, key, key + ':erased', at, 1 << SOURCES.index(source),
             RETENTION_SECONDS, MAX_EVENT_AGE, MASK_MAX,
         ), TIMEOUT)
+        if result == -2:
+            return "erased_event"
         if result == -1:
             return "outside_window"
         if result == 0:
@@ -120,5 +155,16 @@ class FixtureTouchStore:
         return Touch(at, tuple(s for i, s in enumerate(SOURCES) if mask & (1 << i)))
 
     async def erase(self, subject):
-        """Fixture deletion only; live erasure/replay policy not implemented."""
-        return bool(await asyncio.wait_for(self.redis.delete(self._key(subject)), TIMEOUT))
+        """Delete touch and block pre-erasure events for their acceptance window.
+
+        Later genuinely new events may be recorded. Repeated deletion without
+        a new touch is idempotent while the cutoff exists. Production opt-out,
+        key rotation, backups and permanent erasure remain separate gates.
+        """
+        key = self._key(subject)
+        result = await asyncio.wait_for(self.redis.eval(
+            ERASE, 2, key, key + ':erased', MAX_EVENT_AGE
+        ), TIMEOUT)
+        if result not in (0, 1):
+            raise ValueError("unexpected fixture erasure response")
+        return bool(result)
