@@ -113,6 +113,8 @@ jobs:
           node --check web_workspace_frontend/app.js
           node --check web_workspace_frontend/nabex-workspace-loader.js
           node --check web_workspace_frontend/nabex-showcase-media.js
+      - name: Run prompt request deduplication regression tests
+        run: node --test tests/workspace-prompt-request-dedup.test.cjs
       - name: Check RU/EN language script syntax
         run: node --check web_workspace_frontend/nabex-language-v3.js
       - name: Run RU/EN language switch regression

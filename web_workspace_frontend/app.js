@@ -31,6 +31,8 @@ const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
 const PENDING_TOPUP_RETURN_KEY = 'astrabot:pendingTopupReturnUrl';
 const PENDING_YOOKASSA_PAYMENT_KEY = 'astrabot:yookassaPendingPaymentId';
 let yookassaReconcileInFlight = false;
+const promptGroupsInFlight = new Map();
+const promptItemsInFlight = new Map();
 const SITE_BUILDER_BRIEF_SAMPLE_URL = 'https://storage.yandexcloud.net/astrabot-media-andre/brief.txt?response-content-disposition=attachment%3B%20filename%3Dbrief.txt&response-content-type=application%2Foctet-stream';
 
 const CHAT_WELCOME_TEXT = 'Новый диалог открыт. Выбери модель, задай вопрос или прикрепи файл.';
@@ -9619,41 +9621,99 @@ async function loadPromptCategories() {
 
 async function loadPromptGroups(category) {
   if (!category) return;
+
+  const existing = promptGroupsInFlight.get(category);
+  if (existing) {
+    if (state.prompts.selectedCategory !== category) {
+      state.prompts.selectedCategory = category;
+      state.prompts.selectedGroupId = '';
+      state.prompts.items = [];
+      state.prompts.openItemId = '';
+    }
+    return existing;
+  }
+
   state.prompts.selectedCategory = category;
   state.prompts.selectedGroupId = '';
   state.prompts.items = [];
   state.prompts.openItemId = '';
-  try {
-    const res = await apiFetch(`/api/workspace/prompts/groups?category=${encodeURIComponent(category)}`);
-    const data = await res.json();
-    state.prompts.groups = data.items || [];
-    if (shouldAutoOpenSinglePromptGroup(category, state.prompts.groups)) {
-      const firstGroupId = state.prompts.groups[0]?.id;
-      if (firstGroupId) {
-        await loadPromptItems(firstGroupId);
-        return;
+
+  const request = (async () => {
+    try {
+      const res = await apiFetch(
+        `/api/workspace/prompts/groups?category=${encodeURIComponent(category)}`
+      );
+      const data = await res.json();
+
+      if (state.prompts.selectedCategory !== category) return;
+
+      state.prompts.groups = Array.isArray(data.items) ? data.items : [];
+
+      if (shouldAutoOpenSinglePromptGroup(category, state.prompts.groups)) {
+        const firstGroupId = state.prompts.groups[0]?.id;
+        if (firstGroupId) {
+          await loadPromptItems(firstGroupId);
+          return;
+        }
+      }
+      render();
+    } catch (e) {
+      if (state.prompts.selectedCategory === category) {
+        toast('error', 'Не удалось загрузить группы', String(e.message || e));
       }
     }
-    render();
-  } catch (e) {
-    toast('error', 'Не удалось загрузить группы', String(e.message || e));
+  })();
+
+  promptGroupsInFlight.set(category, request);
+  try {
+    await request;
+  } finally {
+    if (promptGroupsInFlight.get(category) === request) {
+      promptGroupsInFlight.delete(category);
+    }
   }
 }
+
 
 async function loadPromptItems(groupId) {
   if (!groupId) return;
+
+  const existing = promptItemsInFlight.get(groupId);
+  if (existing) {
+    state.prompts.selectedGroupId = groupId;
+    return existing;
+  }
+
   state.prompts.selectedGroupId = groupId;
   state.prompts.openItemId = '';
+
+  const request = (async () => {
+    try {
+      const res = await apiFetch(
+        `/api/workspace/prompts/items?group_id=${encodeURIComponent(groupId)}`
+      );
+      const data = await res.json();
+
+      if (state.prompts.selectedGroupId !== groupId) return;
+
+      state.prompts.items = Array.isArray(data.items) ? data.items : [];
+      render();
+    } catch (e) {
+      if (state.prompts.selectedGroupId === groupId) {
+        toast('error', 'Не удалось загрузить элементы', String(e.message || e));
+      }
+    }
+  })();
+
+  promptItemsInFlight.set(groupId, request);
   try {
-    const res = await apiFetch(`/api/workspace/prompts/items?group_id=${encodeURIComponent(groupId)}`);
-    const data = await res.json();
-    state.prompts.items = data.items || [];
-    render();
-  } catch (e) {
-    toast('error', 'Не удалось загрузить элементы', String(e.message || e));
+    await request;
+  } finally {
+    if (promptItemsInFlight.get(groupId) === request) {
+      promptItemsInFlight.delete(groupId);
+    }
   }
 }
-
 
 async function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));

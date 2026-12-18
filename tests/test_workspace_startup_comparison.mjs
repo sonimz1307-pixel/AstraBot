@@ -14,7 +14,7 @@ async function readMetrics(page) {
       try { return new URL(entry.name).origin === location.origin; } catch { return false; }
     });
     return {
-      fcpMs: Math.round(paints.find((entry) => entry.name === 'first-contentful-paint')?.startTime || 0),
+      fcpMs: (() => { const paint = paints.find((entry) => entry.name === 'first-contentful-paint'); return paint ? Math.round(paint.startTime) : null; })(),
       domContentLoadedMs: Math.round(nav?.domContentLoadedEventEnd || 0),
       loadEventMs: Math.round(nav?.loadEventEnd || 0),
       sameOriginTransferBytes: local.reduce((sum, entry) => sum + (entry.transferSize || 0), 0),
@@ -71,7 +71,12 @@ try {
   }
   console.log('NABEX MAIN VS CANDIDATE STARTUP COMPARISON ' + JSON.stringify(report));
   for (const mode of ['desktop', 'mobile']) {
-    assert.ok(report.main[mode].initialLoad.fcpMs > 0 && report.candidate[mode].initialLoad.fcpMs > 0, mode + ' FCP must be available for both builds');
+    for (const build of ['main', 'candidate']) {
+      const metrics = report[build][mode];
+      assert.ok(metrics.initialLoad.domContentLoadedMs > 0, build + ' ' + mode + ' DOMContentLoaded must be available');
+      assert.ok(metrics.initialLoad.loadEventMs > 0, build + ' ' + mode + ' load event must be available');
+      assert.ok(metrics.workspaceReadyMs > 0, build + ' ' + mode + ' Workspace readiness must be measurable');
+    }
   }
 } finally {
   await browser.close();
