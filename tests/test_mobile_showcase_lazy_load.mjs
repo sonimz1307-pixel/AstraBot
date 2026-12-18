@@ -4,7 +4,10 @@ import { chromium } from 'playwright';
 
 const baseUrl = process.env.NABEX_PREVIEW_URL || 'http://127.0.0.1:4173/';
 const htmlSource = await readFile(new URL('../web_workspace_frontend/index.html', import.meta.url), 'utf8');
-const appSource = await readFile(new URL('../web_workspace_frontend/app.js', import.meta.url), 'utf8');
+const [appSource, mediaSource] = await Promise.all([
+  readFile(new URL('../web_workspace_frontend/app.js', import.meta.url), 'utf8'),
+  readFile(new URL('../web_workspace_frontend/nabex-showcase-media.js', import.meta.url), 'utf8'),
+]);
 
 const videoTags = Array.from(htmlSource.matchAll(/<video\b[^>]*>/g), (match) => match[0]);
 assert.equal(videoTags.length, 15, 'Expected all 15 showcase videos to remain in the page');
@@ -24,7 +27,8 @@ assert.ok(bodyOpenIndex >= 0 && bodyOpenIndex < bootMarkerIndex && bootMarkerInd
   'Mobile boot must run immediately after <body> and before the splash, page content, and app.js');
 assert.ok(htmlSource.includes("classes.remove('showcase-view');") && htmlSource.includes("classes.add('workspace-view');"),
   'The early mobile boot must switch the body from showcase to Workspace');
-assert.ok(appSource.includes('NABEX_SHOWCASE_LAZY_V1'), 'The observer must assign video URLs lazily');
+assert.ok(appSource.includes("import('./nabex-showcase-media.js')"), 'The showcase observer must load as an on-demand module');
+assert.ok(mediaSource.includes('NABEX_SHOWCASE_LAZY_V1'), 'The extracted observer module must assign video URLs lazily');
 const workspaceBlock = appSource.match(/function renderWorkspace\(\) \{([\s\S]*?)\n\}/)?.[1] || '';
 assert.ok(workspaceBlock, 'Could not locate renderWorkspace()');
 assert.doesNotMatch(workspaceBlock, /initShowcaseMedia\(\)/, 'Workspace rendering must not initialize hidden showcase videos');
