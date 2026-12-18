@@ -125,6 +125,28 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
         )
         self.assertEqual(result["generation_entries"], [])
 
+    def test_failed_provider_task_requires_linked_token_refund_reconciliation(self):
+        billing = FakeConnection([
+            ("ledger-1", 10, -3, "seedance25_video", "charge-1", {}, self.start),
+        ])
+        staging = FakeConnection([
+            ("task-1", "Seedance 2.5", "charge-1", "seedance25_video", ["failed"]),
+        ])
+
+        result = discover_token_revenue_scope(
+            billing, staging, period_start=self.start, period_end=self.end,
+        )
+
+        self.assertFalse(result["is_discovery_complete"])
+        self.assertEqual(result["generation_entries"], [])
+        self.assertIn(
+            {
+                "charge_ref": "charge-1",
+                "reason": "provider_failure_requires_linked_token_refund_reconciliation",
+            },
+            result["blockers"],
+        )
+
     def test_naive_reporting_timestamps_are_rejected(self):
         billing = FakeConnection([])
         staging = FakeConnection([])
