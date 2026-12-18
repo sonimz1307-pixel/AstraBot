@@ -48,6 +48,7 @@ class PrivilegeAuditTests(unittest.TestCase):
 
     def test_reports_expected_view_select_permissions(self):
         self.assertIn("mcp_can_select", self.sql)
+        self.assertGreaterEqual(self.sql.count("daily_provider_usage_cost_estimate"), 2)
         for view in (
             "client_totals", "daily_payment_ledger", "daily_free_usage",
             "daily_revenue", "daily_paid_generations",
