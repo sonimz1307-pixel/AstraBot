@@ -75,3 +75,10 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 - These checks validate internal consistency against supplied source controls. They do not independently prove that every shop, registry, payout, bank statement page or reporting-period export was supplied. Coverage provenance still requires a separately verified complete source manifest.
 - Provider invoice reconciliation remains selection-based: a caller supplies source document references and, for a verified invoice total, independently verified invoice entry IDs. A normalized period-complete provider invoice read model and independent proof of export completeness remain open.
 - No staging source-schema verification, WorkOS OAuth token exchange, production deployment, database migration or live data reconciliation was performed. PR #80 remains Draft.
+
+## Token-ledger history test coverage (2026-12-19)
+
+- Added isolated unit tests for the full-history verifier using a fake read cursor; no database connection is opened.
+- Covered: complete classified ledger matching, unclassified extra entries, missing entries, current-balance mismatch, bonus-credit mismatch and negative intermediate balances.
+- New test file: `analytics/tests/test_token_revenue_reconciliation.py`.
+- New head: `be8fea662c95569e765d43d22f7852f040aa1b4c`; all five workflows have been queued for this exact commit. The new tests are not yet considered verified until the analytics workflow completes.
