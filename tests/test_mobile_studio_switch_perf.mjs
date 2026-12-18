@@ -42,9 +42,11 @@ try {
         && document.body.classList.contains('workspace-view'), { timeout: 10000 });
 
       for (const studio of studios) {
-        const button = page.locator('[data-action="switch-studio"][data-studio="' + studio + '"]');
-        await button.waitFor({ state: 'attached', timeout: 10000 });
+        const button = page.locator('[data-action="switch-studio"][data-studio="' + studio + '"]:visible').first();
+        await button.waitFor({ state: 'visible', timeout: 10000 });
         await button.scrollIntoViewIfNeeded();
+        const requestsBefore = sameOriginRequests.length;
+        const videoBefore = videoRequests.length;
         const startedAt = await page.evaluate(() => performance.now());
         await button.click();
         await page.waitForFunction((expected) => state.studio === expected, studio, { timeout: 10000 });
@@ -59,7 +61,13 @@ try {
         }));
         assert.equal(snapshot.studio, studio, 'Expected studio to become active: ' + studio);
         assert.equal(snapshot.navItemCount, studios.length, 'All nine studio navigation items must remain available');
-        switchMetrics.push({ studio, switchToPaintMs: elapsedMs, horizontalOverflow: snapshot.horizontalOverflow });
+        switchMetrics.push({
+          studio,
+          switchToPaintMs: elapsedMs,
+          sameOriginRequestDelta: sameOriginRequests.length - requestsBefore,
+          videoRequestDelta: videoRequests.length - videoBefore,
+          horizontalOverflow: snapshot.horizontalOverflow,
+        });
       }
 
       const finalMetrics = await page.evaluate(() => {
