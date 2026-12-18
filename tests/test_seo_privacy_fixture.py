@@ -106,3 +106,37 @@ class PrivacyTests(unittest.TestCase):
         self.assertFalse(result["repeated_release_checked"])
         self.assertFalse(result["live_release_allowed"])
         self.assertEqual(result["release_scope"], "single_fixed_synthetic_snapshot")
+
+
+class SyntheticReleaseLedgerTests(unittest.TestCase):
+    def test_first_release_allowed_then_exact_repeat_blocked(self):
+        from seo_conversion_privacy_fixture import SyntheticReleaseLedger
+        ledger = SyntheticReleaseLedger()
+        members = {"fixture-a", "fixture-b", "fixture-c", "fixture-d", "fixture-e"}
+        self.assertTrue(ledger.authorize("fixture-release-1", members))
+        self.assertFalse(ledger.authorize("fixture-release-1", members))
+
+    def test_overlapping_subset_and_superset_blocked(self):
+        from seo_conversion_privacy_fixture import SyntheticReleaseLedger
+        ledger = SyntheticReleaseLedger()
+        members = {"fixture-a", "fixture-b", "fixture-c", "fixture-d", "fixture-e"}
+        self.assertTrue(ledger.authorize("fixture-release-1", members))
+        self.assertFalse(ledger.authorize("fixture-release-2", {"fixture-a", "fixture-b", "fixture-c", "fixture-d", "fixture-e"}))
+        self.assertFalse(ledger.authorize("fixture-release-3", {"fixture-a", "fixture-b", "fixture-c", "fixture-d", "fixture-e", "fixture-f"}))
+        self.assertFalse(ledger.authorize("fixture-release-4", {"fixture-a", "fixture-b", "fixture-c", "fixture-d", "fixture-e"}))
+
+    def test_disjoint_cohort_allowed(self):
+        from seo_conversion_privacy_fixture import SyntheticReleaseLedger
+        ledger = SyntheticReleaseLedger()
+        self.assertTrue(ledger.authorize("fixture-release-1", {f"fixture-a{i}" for i in range(5)}))
+        self.assertTrue(ledger.authorize("fixture-release-2", {f"fixture-b{i}" for i in range(5)}))
+
+    def test_reject_real_identifiers_and_empty_sets(self):
+        from seo_conversion_privacy_fixture import SyntheticReleaseLedger
+        ledger = SyntheticReleaseLedger()
+        with self.assertRaises(ValueError):
+            ledger.authorize("live-release", {"fixture-a"})
+        with self.assertRaises(ValueError):
+            ledger.authorize("fixture-release", {"customer-123"})
+        with self.assertRaises(ValueError):
+            ledger.authorize("fixture-empty", set())
