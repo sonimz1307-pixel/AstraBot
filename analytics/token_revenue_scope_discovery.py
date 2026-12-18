@@ -48,12 +48,18 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
     blockers = []
     tbank_required = False
     bonus_required = False
+    seen_owner_timestamps = set()
 
     for ledger_id, owner_id, delta, reason, ref_id, meta, created_at in rows:
         if type(owner_id) is not int or owner_id <= 0 or type(delta) is not int or delta == 0:
             blockers.append({"ledger_id": ledger_id, "reason": "invalid_ledger_row"})
             continue
         owners.add(owner_id)
+        timestamp_key = (owner_id, created_at)
+        if timestamp_key in seen_owner_timestamps:
+            blockers.append({"ledger_id": ledger_id, "reason": "ambiguous_same_owner_timestamp"})
+            continue
+        seen_owner_timestamps.add(timestamp_key)
         metadata = meta if isinstance(meta, dict) else {}
         normalized_reason = str(reason or "").strip()
 
