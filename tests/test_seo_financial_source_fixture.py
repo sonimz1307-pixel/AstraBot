@@ -1,0 +1,95 @@
+"""Exercise the actual pinned PR #1 reconciliation modules."""
+import unittest
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+from analytics.provider_cost_import import parse_provider_cost_csv
+from analytics.payment_fee_import import parse_payment_fee_csv
+from seo_financial_source_fixture import generation_expenses, payment_fee_expenses
+from seo_conversion_offline import Visit, Payment, Refund, calculate
+
+AT = datetime(2026, 1, 2, tzinfo=timezone.utc)
+ACCOUNT = "fixture-account"
+PROVIDER = "tbank:" + ACCOUNT
+
+def cost_inputs():
+    costs = parse_provider_cost_csv(
+        "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document,rate_to_rub,rate_date,rate_source\n"
+        "fixture-cost,kie,video,fixture-job,10.25,RUB,2026-01-02T00:00:00+00:00,fixture-invoice,1,2026-01-02,fixture-rate\n")
+    jobs = [{"generation_ref":"fixture-job","provider":"kie","model":"video",
+             "status":"success","charge_ref":"fixture-charge","charge_reason":"generation"}]
+    charges = [{"ref_id":"fixture-charge","reason":"generation","delta_tokens":-5}]
+    return costs, jobs, charges, {"fixture-job":"fixture-customer"}
+
+def fee_inputs():
+    fees = parse_payment_fee_csv(
+        "fee_id,payment_id,shop_account,amount,currency,charged_at,source_document,rate_to_rub,rate_date,rate_source\n"
+        "fixture-fee,fixture-payment,fixture-account,3.10,RUB,2026-01-02T00:00:00+00:00,fixture-statement,1,2026-01-02,fixture-rate\n")
+    payments = [{"payment_id":"fixture-payment","shop_account":ACCOUNT,"currency":"RUB"}]
+    return fees, payments, {"fixture-payment":"fixture-order"}
+
+class FinancialBridgeTests(unittest.TestCase):
+    def costs(self, inputs=None):
+        return generation_expenses(*(inputs if inputs is not None else cost_inputs()), account=ACCOUNT)
+
+    def fees(self, inputs=None):
+        return payment_fee_expenses(*(inputs if inputs is not None else fee_inputs()), account=ACCOUNT, provider=PROVIDER)
+
+    def test_exact_cost_and_fee_attribution(self):
+        expenses = self.costs() + self.fees()
+        result = calculate([Visit("fixture-customer","video",AT)], [],
+            [Payment(PROVIDER,"fixture-order","fixture-customer",AT,10000,"applied")],
+            observed_from=AT-timedelta(days=1),as_of=AT+timedelta(days=1),
+            refunds=[Refund(PROVIDER,"fixture-refund","fixture-order",AT,1000,"confirmed")],
+            expenses=expenses)
+        row = result["sources"]["video"]
+        self.assertEqual(row["observed_generation_kopecks"],1025)
+        self.assertEqual(row["observed_payment_fee_kopecks"],310)
+        self.assertEqual(row["provisional_cash_contribution_kopecks"],7665)
+        self.assertFalse(result["profit_available"])
+
+    def test_missing_cost_charge(self):
+        costs,jobs,charges,owners=cost_inputs()
+        self.assertIsNone(self.costs((costs,jobs,[],owners)))
+
+    def test_unknown_owner_not_inferred(self):
+        costs,jobs,charges,owners=cost_inputs()
+        self.assertIsNone(self.costs((costs,jobs,charges,{}))[0].customer)
+
+    def test_ambiguous_invoice_lines(self):
+        costs,jobs,charges,owners=cost_inputs()
+        costs.append({**costs[0],"entry_id":"fixture-cost-two"})
+        self.assertIsNone(self.costs((costs,jobs,charges,owners)))
+
+    def test_missing_fee_not_zero(self):
+        fees,payments,orders=fee_inputs()
+        self.assertIsNone(self.fees(([],payments,orders)))
+
+    def test_missing_fx_not_zero(self):
+        fees,payments,orders=fee_inputs()
+        fees[0]["amount_rub"]=None
+        self.assertIsNone(self.fees((fees,payments,orders)))
+
+    def test_explicit_zero_fee(self):
+        fees,payments,orders=fee_inputs()
+        fees[0]["amount"]=Decimal("0")
+        fees[0]["amount_rub"]=Decimal("0")
+        self.assertEqual(self.fees((fees,payments,orders)),[])
+
+    def test_unknown_order_and_mixed_account(self):
+        fees,payments,orders=fee_inputs()
+        self.assertIsNone(self.fees((fees,payments,{})))
+        fees[0]["shop_account"]="fixture-other"
+        with self.assertRaises(ValueError):
+            self.fees((fees,payments,orders))
+
+    def test_unavailable_cost_source(self):
+        self.assertIsNone(self.costs((None,[],[],{})))
+
+    def test_reject_live_identifier_and_unverified_conversion(self):
+        costs,jobs,charges,owners=cost_inputs()
+        costs[0]["amount_rub"]=Decimal("10.26")
+        self.assertIsNone(self.costs((costs,jobs,charges,owners)))
+        costs[0]["entry_id"]="12345"
+        with self.assertRaises(ValueError):
+            self.costs((costs,jobs,charges,owners))
