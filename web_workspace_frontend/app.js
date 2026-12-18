@@ -13029,7 +13029,7 @@ async function init() {
   if (state.studio === 'library' || state.prompts.categories.length === 0) loadPromptCategories();
   // Pending media restorations use separate state and endpoints; restore them
   // concurrently so reopening the workspace does not wait on each history/status read.
-  await Promise.all([
+  await Promise.allSettled([
     restorePendingVideoRun(),
     restorePendingImageRun(),
     restorePendingVoiceRun(),
