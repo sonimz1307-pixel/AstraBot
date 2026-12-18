@@ -107,3 +107,14 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 - Provider cost reconciliation now rejects a token-ledger charge reference assigned to more than one provider generation. A single debit can no longer be reused to validate multiple provider invoice lines/generations.
 - Added a regression test with two distinct provider task references sharing one billing charge reference; reconciliation must fail closed.
 - This is a conservative integrity guard. It does not resolve the separate open question of legitimate multi-component invoices for one generation; those still require explicit component identifiers and independent source classification.
+
+
+## Latest provider debit uniqueness verification (2026-12-19)
+
+- Provider cost reconciliation now rejects any token-ledger `charge_ref` reused by multiple provider generation records. This prevents a single customer debit from validating multiple provider tasks and inflating the reconciled provider-cost scope.
+- Added regression test: two distinct provider task references sharing one `charge_ref` must raise a validation error.
+- Code/test commit: `dece75c9604451c1dcdf4799be496f11e1e4b173`.
+- Analytics isolated CI on that commit passed **492 tests**, disposable PostgreSQL 16 checks, Python compilation, MCP/financial-reader imports and disposable Redis 7 availability.
+- All five PR workflows passed on the code/test commit. All five workflows also passed on current PR head `de79a9e8160f67f3e5894031b8a553b3cd6e8dfc`, which adds only this readiness-document checkpoint.
+- PR #80 remains open and Draft; branch is 159 commits ahead and zero commits behind main. No merge or Production action was performed.
+- Remaining blockers are unchanged: complete period-wide FIFO enumeration and independently proven source coverage, normalized provider invoice coverage across all accounts/providers, defensible fee-to-model allocation, source-schema verification and WorkOS OAuth authorization checks.
