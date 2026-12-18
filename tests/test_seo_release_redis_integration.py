@@ -135,6 +135,20 @@ class RedisReleaseIntegrationTests(unittest.TestCase):
                                                "fixture-fail-closed", self.group))
         self.assertFalse(delete_fixture_release(unavailable, self.secret, self.group))
 
+    def test_expired_tombstone_allows_reclaim_after_policy_window(self):
+        self.assertTrue(claim_fixture_release(self.client, self.secret,
+                                              "fixture-release-expiry", self.group,
+                                              ttl_seconds=1))
+        self.assertTrue(delete_fixture_release(self.client, self.secret,
+                                               self.group, ttl_seconds=1))
+        deleted = list(self.client.scan_iter("nabex:seo:fixture:deleted:v1:*"))
+        self.assertEqual(len(deleted), 5)
+        time.sleep(1.2)
+        self.assertEqual(list(self.client.scan_iter("nabex:seo:fixture:deleted:v1:*")), [])
+        self.assertTrue(claim_fixture_release(self.client, self.secret,
+                                              "fixture-reclaim-after-expiry", self.group,
+                                              ttl_seconds=60))
+
 
 if __name__ == "__main__":
     unittest.main()
