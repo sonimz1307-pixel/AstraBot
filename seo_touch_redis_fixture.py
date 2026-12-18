@@ -17,10 +17,36 @@ MAX_EVENT_AGE = 7 * 86400
 SOURCES = tuple(sorted(SEO_SOURCES))
 MASK_MAX = (1 << len(SOURCES)) - 1
 TIMEOUT = 1.0
+MAX_FIXTURE_ADMISSIONS = 10000
+
+# Optional run-level guard: a non-sliding admission budget, not a live quota.
+# Each admission reserves up to two keys (touch + erasure marker). Slots
+# are deliberately never recycled, even on expiry or failed writes.
+GUARD = """
+local function guard_state()
+  if #KEYS == 2 then return nil end
+  local v = redis.call('HMGET', KEYS[3], 'cap', 'admitted', 'enabled')
+  local cap, used = tonumber(v[1]), tonumber(v[2])
+  if not cap or not used or cap < 1 or cap > 10000 or used < 0
+    or cap ~= math.floor(cap) or used ~= math.floor(used) or used > cap
+    or (v[3] ~= '0' and v[3] ~= '1') then
+    error('invalid or missing fixture guard')
+  end
+  return {cap, used, v[3]}
+end
+local function reserve(g)
+  if not g or redis.call('EXISTS', KEYS[1], KEYS[2]) > 0 then return true end
+  if g[2] >= g[1] then return false end
+  redis.call('HINCRBY', KEYS[3], 'admitted', 1)
+  return true
+end
+"""
 
 # Redis 7; server time bounds absolute expiration, never refresh on duplicates.
 # A single key per synthetic subject stores earliest timestamp and source mask.
-RECORD = """
+RECORD = GUARD + """
+local g = guard_state()
+if g and g[3] ~= '1' then return -3 end
 local clock = redis.call('TIME')
 local now = tonumber(clock[1])
 local nowms = now*1000 + math.floor(tonumber(clock[2])/1000)
@@ -43,6 +69,7 @@ end
 local deadline = (at+retention)*1000
 local existing = redis.call('GET', KEYS[1])
 if not existing then
+  if not reserve(g) then return -4 end
   redis.call('SET', KEYS[1], ARGV[1] .. ':' .. ARGV[2], 'PXAT', deadline)
   return 1
 end
@@ -67,7 +94,8 @@ return 1
 # Bounded synthetic replay guard. The original source is deleted atomically.
 # Retain only the cutoff for the maximum accepted event age plus one second.
 # This is not a permanent opt-out or a live erasure policy.
-ERASE = """
+ERASE = GUARD + """
+local g = guard_state()
 local now = tonumber(redis.call('TIME')[1])
 local maxage = tonumber(ARGV[1])
 local existed = redis.call('EXISTS', KEYS[1])
@@ -81,6 +109,7 @@ if existed == 0 and prior then
   end
   return 0
 end
+if not reserve(g) then return 0 end
 redis.call('SET', KEYS[2], tostring(now), 'PXAT', (now+maxage+1)*1000)
 redis.call('DEL', KEYS[1])
 return existed
@@ -116,16 +145,24 @@ class FixtureTouchStore:
                           hashlib.sha256).hexdigest()
         return self.prefix + digest
 
-    async def record(self, subject, source, at):
+    def _script_keys(self, subject):
         key = self._key(subject)
+        return (key, key + ':erased')
+
+    async def record(self, subject, source, at):
+        keys = self._script_keys(subject)
         if source not in SOURCES:
             raise ValueError("unknown source")
         if type(at) is not int or not 0 < at < 2**40:
             raise ValueError("integer UTC epoch seconds required")
         result = await asyncio.wait_for(self.redis.eval(
-            RECORD, 2, key, key + ':erased', at, 1 << SOURCES.index(source),
+            RECORD, len(keys), *keys, at, 1 << SOURCES.index(source),
             RETENTION_SECONDS, MAX_EVENT_AGE, MASK_MAX,
         ), TIMEOUT)
+        if result == -4:
+            return "capacity"
+        if result == -3:
+            return "disabled"
         if result == -2:
             return "erased_event"
         if result == -1:
@@ -161,10 +198,49 @@ class FixtureTouchStore:
         a new touch is idempotent while the cutoff exists. Production opt-out,
         key rotation, backups and permanent erasure remain separate gates.
         """
-        key = self._key(subject)
+        keys = self._script_keys(subject)
         result = await asyncio.wait_for(self.redis.eval(
-            ERASE, 2, key, key + ':erased', MAX_EVENT_AGE
+            ERASE, len(keys), *keys, MAX_EVENT_AGE
         ), TIMEOUT)
         if result not in (0, 1):
             raise ValueError("unexpected fixture erasure response")
         return bool(result)
+
+
+class GuardedFixtureTouchStore(FixtureTouchStore):
+    """Explicit disposable run with an atomic admission budget and kill switch.
+
+    Never initialize a reused run ID. Missing/corrupt control state is an
+    error, not permission to reinitialize or collect. No live Redis support.
+    """
+
+    @property
+    def control_key(self):
+        return self.prefix + "control"
+
+    def _script_keys(self, subject):
+        return (*super()._script_keys(subject), self.control_key)
+
+    async def initialize(self, cap):
+        if type(cap) is not int or not 1 <= cap <= MAX_FIXTURE_ADMISSIONS:
+            raise ValueError("invalid fixture admission cap")
+        result = await asyncio.wait_for(self.redis.eval("""
+if redis.call('EXISTS', KEYS[1]) > 0 then return 0 end
+redis.call('HSET', KEYS[1], 'cap', ARGV[1], 'admitted', 0, 'enabled', 0)
+return 1
+""", 1, self.control_key, cap), TIMEOUT)
+        if result != 1:
+            raise ValueError("fixture run already initialized")
+
+    async def set_enabled(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("boolean required")
+        result = await asyncio.wait_for(self.redis.eval("""
+if redis.call('HEXISTS', KEYS[1], 'cap') == 0
+  or redis.call('HEXISTS', KEYS[1], 'admitted') == 0
+  or redis.call('HEXISTS', KEYS[1], 'enabled') == 0 then return 0 end
+redis.call('HSET', KEYS[1], 'enabled', ARGV[1])
+return 1
+""", 1, self.control_key, int(enabled)), TIMEOUT)
+        if result != 1:
+            raise ValueError("missing fixture control")
