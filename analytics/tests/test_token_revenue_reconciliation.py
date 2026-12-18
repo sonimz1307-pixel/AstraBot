@@ -23,19 +23,21 @@ class TokenRevenueHistoryVerificationTests(unittest.TestCase):
         self.aliases = {20}
         self.classified = {"topup-1", "charge-1"}
         self.refunds = {"refund-1": "charge-1"}
+        self.times = [self.at, self.at.replace(minute=1), self.at.replace(minute=2),
+                      self.at.replace(minute=3)]
         self.bonus = {
             "bonus-1": {
                 "user_id": 10,
                 "tokens": 5,
-                "credited_at": self.at,
+                "credited_at": self.times[3],
                 "reason": "welcome_grant",
             }
         }
         self.history = [
-            ("topup-1", 10, 100, self.at, "yookassa_topup", "payment-1"),
-            ("charge-1", 10, -10, self.at, "image_generation", None),
-            ("refund-1", 10, 10, self.at, "image_generation_refund", None),
-            ("bonus-1", 10, 5, self.at, "welcome_grant", None),
+            ("topup-1", 10, 100, self.times[0], "yookassa_topup", "payment-1"),
+            ("charge-1", 10, -10, self.times[1], "image_generation", None),
+            ("refund-1", 10, 10, self.times[2], "image_generation_refund", None),
+            ("bonus-1", 10, 5, self.times[3], "welcome_grant", None),
         ]
 
     def run_verification(self, history=None, balances=None):
@@ -58,7 +60,7 @@ class TokenRevenueHistoryVerificationTests(unittest.TestCase):
 
     def test_unclassified_ledger_entry_blocks_full_history(self):
         history = self.history + [
-            ("unknown-1", 10, 1, self.at, "manual_adjustment", None),
+            ("unknown-1", 10, 1, self.at.replace(minute=4), "manual_adjustment", None),
         ]
         with self.assertRaisesRegex(ValueError, "missing or unclassified ledger entries"):
             self.run_verification(history=history, balances=[(10, 106)])
@@ -77,12 +79,19 @@ class TokenRevenueHistoryVerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match the balance ledger"):
             self.run_verification(history=history, balances=[(10, 106)])
 
+
+    def test_same_owner_same_timestamp_entries_are_rejected_as_ambiguous(self):
+        history = list(self.history)
+        history[1] = ("charge-1", 10, -10, self.times[0], "image_generation", None)
+        with self.assertRaisesRegex(ValueError, "ambiguous same-timestamp entries"):
+            self.run_verification(history=history, balances=[(10, 105)])
+
     def test_negative_intermediate_balance_blocks_replay(self):
         history = [
-            ("charge-1", 10, -10, self.at, "image_generation", None),
-            ("topup-1", 10, 100, self.at, "yookassa_topup", "payment-1"),
-            ("refund-1", 10, 10, self.at, "image_generation_refund", None),
-            ("bonus-1", 10, 5, self.at, "welcome_grant", None),
+            ("charge-1", 10, -10, self.times[0], "image_generation", None),
+            ("topup-1", 10, 100, self.times[1], "yookassa_topup", "payment-1"),
+            ("refund-1", 10, 10, self.times[2], "image_generation_refund", None),
+            ("bonus-1", 10, 5, self.times[3], "welcome_grant", None),
         ]
         with self.assertRaisesRegex(ValueError, "zero opening balance"):
             self.run_verification(history=history, balances=[(10, 105)])
