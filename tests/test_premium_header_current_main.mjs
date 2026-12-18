@@ -61,7 +61,9 @@ try {
   assert.equal(await header.locator('.workspace-button-label').innerText(), 'Open Workspace');
   assert.equal(await header.locator('[data-language="en"]').getAttribute('aria-pressed'), 'true');
   // Exercise the real V3 selector retained in the premium header, not a test double.
-  assert.equal(await page.locator('select[data-nabex-language]').count(), 1, 'Exactly one real V3 language selector must remain.');
+  assert.equal(await page.locator('select[data-nabex-language]').count(), 2, 'The hidden header compatibility selector and existing mobile-drawer selector must both remain.');
+  assert.equal(await page.locator('header.site-topbar--premium select[data-nabex-language]').count(), 1, 'The premium header must retain its hidden V3 compatibility selector.');
+  assert.equal(await page.locator('#mobileStudioMenu select[data-nabex-language]').count(), 1, 'The existing mobile-drawer language selector must remain.');
   assert.equal(await page.evaluate(() => typeof window.NabexLanguage), 'object', 'The current V3 language module must be loaded.');
   await header.locator('[data-language="ru"]').click();
   assert.equal(await page.locator('select[data-nabex-language]').inputValue(), 'ru');
