@@ -199,6 +199,20 @@ class ProviderCostReconciliationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "finite and nonnegative"):
             self.reconcile(costs, self.generations, self.charges)
 
+
+    def test_one_token_charge_cannot_be_reused_for_multiple_provider_generations(self):
+        generations = self.generations + [{
+            "generation_ref": "task-2", "provider": "kie", "model": "Seedance 2.5",
+            "status": "success", "charge_ref": "charge-1",
+            "charge_reason": "seedance25_video",
+        }]
+        costs = self.costs + [{
+            "entry_id": "invoice-2", "provider": "kie", "model": "Seedance 2.5",
+            "generation_ref": "task-2", "amount_rub": Decimal("90.00"),
+        }]
+        with self.assertRaisesRegex(ValueError, "assigned to multiple provider generations"):
+            self.reconcile(costs, generations, self.charges)
+
     def test_duplicate_source_ids_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             self.reconcile(self.costs * 2, self.generations, self.charges)
