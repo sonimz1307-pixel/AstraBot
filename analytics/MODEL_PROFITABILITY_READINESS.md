@@ -1,7 +1,7 @@
 # Model profitability integration readiness
 
 Status: calculation helper tested; production data integration is not complete.
-Scope: staging branch `feature/nabex-analytics` only. This document does not authorize applying migrations, changing Supabase, deploying, or changing `main`.
+Scope: isolated staging branch `feature/nabex-analytics-core-isolated-v2` only. This document does not authorize applying migrations, changing Supabase, deploying, or changing `main`.
 
 ## What exists
 
