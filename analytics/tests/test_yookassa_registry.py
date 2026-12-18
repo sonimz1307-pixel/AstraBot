@@ -4,6 +4,15 @@ from decimal import Decimal
 from analytics.calendar_cash_statement import calendar_cash_statement
 from analytics.yookassa_registry import build_yookassa_settlement_entries, parse_yookassa_registry
 
+def _cash_source(entries, source_ref):
+    rows = list(entries)
+    return dict(
+        source_ref=source_ref, coverage_start="2026-03-01", coverage_end="2026-05-01",
+        entries=rows, control_entry_count=len(rows),
+        control_total_rub=sum((row["amount_rub"] for row in rows), Decimal("0.00")),
+    )
+
+
 _PAYMENTS = """РЕЕСТР ПЛАТЕЖЕЙ ПО ДОГОВОРУ ТЕСТ.1 (123456)
 Дата платежей: 2026-03-31
 
@@ -46,8 +55,7 @@ class YooKassaRegistryTests(unittest.TestCase):
         })
         self.assertNotIn("cash_refunds", sale_entries)
         self.assertEqual(refund_entries["cash_refunds"][0]["posted_date_msk"], "2026-04-03")
-        sources = {category: dict(source_ref="bank:matched", coverage_start="2026-03-01",
-                                  coverage_end="2026-05-01", entries=entries)
+        sources = {category: _cash_source(entries, "bank:matched")
                    for category, entries in {**sale_entries, **refund_entries}.items()}
         march = calendar_cash_statement(start="2026-03-01", end="2026-04-01", sources=sources)
         april = calendar_cash_statement(start="2026-04-01", end="2026-05-01", sources=sources)
