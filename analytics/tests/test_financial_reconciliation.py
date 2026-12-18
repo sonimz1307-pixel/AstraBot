@@ -17,6 +17,7 @@ class FinancialReconciliationTests(unittest.TestCase):
         self.invoice = {
             "is_reconciled": True,
             "total_rub": Decimal("250.00"),
+            "source_coverage_verified": True,
         }
         self.tbank_cash = {
             "gross_receipts_rub": Decimal("375.00"),
