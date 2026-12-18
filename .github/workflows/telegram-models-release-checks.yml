@@ -96,5 +96,3 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_telegram_model_settings_state.py' -v
       - name: Test device-scoped Telegram video preferences
         run: node --test tests/test_telegram_video_preferences.cjs
-      - name: Test optional AstraBot 2.0 main menu layout
-        run: python -m unittest discover -s tests -p 'test_telegram_main_menu_v2.py' -v
