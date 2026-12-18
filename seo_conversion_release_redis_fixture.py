@@ -1,25 +1,28 @@
-"""Synthetic-only Redis release guard; never wired to a live report route.
-
-Stores keyed contributor fingerprints only. A single Lua script atomically
-claims all contributors for a release; any overlap rejects the whole release.
-All claims expire within 60 days. The caller must supply a dedicated isolated
-Redis client and a secret fixture HMAC key. This is not a production approval.
-"""
+"""Synthetic-only Redis release guard; never wired to a live report route."""
 import hashlib
 import hmac
 import re
 
 MAX_TTL_SECONDS = 60 * 24 * 60 * 60
 LUA_CLAIM = """
-for i, key in ipairs(KEYS) do
-  if redis.call('EXISTS', key) == 1 then
+local n = tonumber(ARGV[3])
+for i = 1, n do
+  if redis.call('EXISTS', KEYS[i]) == 1 or redis.call('EXISTS', KEYS[i+n]) == 1 then
     return 0
   end
 end
-for i, key in ipairs(KEYS) do
-  redis.call('SET', key, ARGV[1], 'EX', ARGV[2], 'NX')
+for i = 1, n do
+  redis.call('SET', KEYS[i], ARGV[1], 'EX', ARGV[2], 'NX')
 end
 return 1
+"""
+LUA_DELETE = """
+local n = tonumber(ARGV[2])
+for i = 1, n do
+  redis.call('SET', KEYS[i+n], 'deleted', 'EX', ARGV[1])
+  redis.call('DEL', KEYS[i])
+end
+return n
 """
 
 
@@ -34,17 +37,34 @@ def contributor_key(secret, contributor_id, *, namespace="nabex:seo:fixture:rele
     return f"{namespace}:{digest}"
 
 
+def _keys(secret, contributor_ids):
+    if not isinstance(contributor_ids, (set, frozenset)) or not contributor_ids:
+        raise ValueError("non-empty fixture contributor set required")
+    active = sorted({contributor_key(secret, item) for item in contributor_ids})
+    deleted = [key.replace(":release:v1:", ":deleted:v1:") for key in active]
+    return active, deleted
+
+
 def claim_fixture_release(redis, secret, release_id, contributor_ids, *, ttl_seconds=MAX_TTL_SECONDS):
-    """Return False on any previously claimed contributor; fail closed on errors."""
     if not isinstance(release_id, str) or not release_id.startswith("fixture-"):
         raise ValueError("fixture release id required")
     if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= MAX_TTL_SECONDS:
         raise ValueError("TTL must be between 1 second and 60 days")
-    if not isinstance(contributor_ids, (set, frozenset)) or not contributor_ids:
-        raise ValueError("non-empty fixture contributor set required")
-    keys = sorted({contributor_key(secret, item) for item in contributor_ids})
+    active, deleted = _keys(secret, contributor_ids)
     try:
-        result = redis.eval(LUA_CLAIM, len(keys), *keys, release_id, ttl_seconds)
+        return redis.eval(LUA_CLAIM, len(active) + len(deleted),
+                          *(active + deleted), release_id, ttl_seconds, len(active)) == 1
     except Exception:
         return False
-    return result == 1
+
+
+def delete_fixture_release(redis, secret, contributor_ids, *, ttl_seconds=MAX_TTL_SECONDS):
+    """Delete active claims and retain bounded tombstones against delayed replay."""
+    if type(ttl_seconds) is not int or not 1 <= ttl_seconds <= MAX_TTL_SECONDS:
+        raise ValueError("TTL must be between 1 second and 60 days")
+    active, deleted = _keys(secret, contributor_ids)
+    try:
+        return redis.eval(LUA_DELETE, len(active) + len(deleted),
+                          *(active + deleted), ttl_seconds, len(active)) == len(active)
+    except Exception:
+        return False
