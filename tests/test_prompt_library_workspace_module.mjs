@@ -40,7 +40,7 @@ test('categories and groups render with escaped labels and media URLs', () => {
     groups: [{ id: 'g1', title: 'Group', cover_url: '/cover.webp' }, { id: 'g2', title: 'Second group' }],
     selectedCategory: 'photo',
   } }));
-  assert.match(html, /&lt;Видео&gt;/);
+  assert.match(html, /&lt;Фото&gt;/);
   assert.match(html, /data-action="select-group"/);
   assert.match(html, /\/cover\.webp/);
 });
