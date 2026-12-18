@@ -36,9 +36,9 @@ test('empty Prompt Library renders category guidance and refresh action', () => 
 
 test('categories and groups render with escaped labels and media URLs', () => {
   const html = renderLibraryWorkspace(context({ prompts: {
-    categories: [{ slug: 'video', title: '<Видео>' }],
-    groups: [{ id: 'g1', title: 'Group', cover_url: '/cover.webp' }],
-    selectedCategory: 'video',
+    categories: [{ slug: 'photo', title: '<Фото>' }],
+    groups: [{ id: 'g1', title: 'Group', cover_url: '/cover.webp' }, { id: 'g2', title: 'Second group' }],
+    selectedCategory: 'photo',
   } }));
   assert.match(html, /&lt;Видео&gt;/);
   assert.match(html, /data-action="select-group"/);
