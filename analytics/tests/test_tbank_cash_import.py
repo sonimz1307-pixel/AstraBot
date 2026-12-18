@@ -52,6 +52,29 @@ class TBankCashImportTests(unittest.TestCase):
                     load_tbank_cash_statement(self.connection, self.manifest)
         reconcile.assert_not_called()
 
+    def test_manifest_cannot_read_files_outside_its_directory(self):
+        outside = self.root.parent / "outside-tbank-fees.csv"
+        outside.write_text(
+            self.header + f"fee-1,{self.order_id},1,registry-a,RUB,301\\n",
+            encoding="utf-8",
+        )
+        self.addCleanup(lambda: outside.unlink(missing_ok=True))
+        self.write_manifest(fee_files=["../outside-tbank-fees.csv"])
+        with self.assertRaisesRegex(ValueError, "inside the manifest directory"):
+            load_tbank_cash_statement(self.connection, self.manifest)
+
+        target = self.root.parent / "outside-tbank-symlink.csv"
+        target.write_text(
+            self.header + f"fee-2,{self.order_id},2,registry-b,RUB,400\\n",
+            encoding="utf-8",
+        )
+        self.addCleanup(lambda: target.unlink(missing_ok=True))
+        link = self.root / "linked-fees.csv"
+        link.symlink_to(target)
+        self.write_manifest(fee_files=["linked-fees.csv"])
+        with self.assertRaisesRegex(ValueError, "inside the manifest directory"):
+            load_tbank_cash_statement(self.connection, self.manifest)
+
     def test_manifest_rejects_unknown_or_repeated_fields(self):
         self.write_manifest(verified_fee_ids=[])
         with self.assertRaisesRegex(ValueError, "manifest fields"):
