@@ -114,7 +114,7 @@ class FinancialSourceCoverageTests(unittest.TestCase):
                 period_start="2026-12-01", period_end="2027-01-01",
                 documents=self.manifest(),
             )
-        with self.assertRaisesRegex(ValueError, "precedes"):
+        with self.assertRaisesRegex(ValueError, "precede"):
             verify_financial_source_coverage(
                 self.rows(), source_kind="provider_cost",
                 period_start="2027-01-01", period_end="2026-12-01",
