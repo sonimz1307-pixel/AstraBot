@@ -9,6 +9,8 @@ on:
       - 'web_workspace_frontend/index.html'
       - 'web_workspace_frontend/styles.css'
       - 'web_workspace_frontend/app.js'
+      - 'web_workspace_frontend/nabex-workspace-loader.js'
+      - 'tests/test_deferred_workspace_runtime.mjs'
       - 'tests/test_showcase_media_fallback.mjs'
       - 'tests/test_desktop_accessibility_main.mjs'
       - 'tests/test_mobile_showcase_lazy_load.mjs'
@@ -100,3 +102,5 @@ jobs:
         run: node tests/test_mobile_showcase_lazy_load.mjs
       - name: Run showcase media fallback regression
         run: node tests/test_showcase_media_fallback.mjs
+      - name: Run deferred Workspace runtime regression
+        run: node tests/test_deferred_workspace_runtime.mjs
