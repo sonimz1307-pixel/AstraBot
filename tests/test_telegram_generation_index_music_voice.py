@@ -31,8 +31,8 @@ class TelegramMusicVoiceIndexTests(unittest.IsolatedAsyncioTestCase):
         })
         args = self.redis.eval.await_args.args
         self.assertIn("music:suno:" + job_id, args)
-        self.assertEqual(args[2], 7 * 86400)
-        self.assertEqual(args[3], 30)
+        self.assertEqual(args[4], 7 * 86400)
+        self.assertEqual(args[5], 30)
 
     async def test_udio_submission_is_indexed(self):
         job_id = uuid4().hex
