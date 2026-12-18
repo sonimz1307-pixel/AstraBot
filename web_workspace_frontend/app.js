@@ -196,6 +196,9 @@ const runtime = {
   promptLibraryWorkspaceModule: null,
   promptLibraryWorkspacePromise: null,
   promptLibraryWorkspaceError: '',
+  voiceWorkspaceModule: null,
+  voiceWorkspacePromise: null,
+  voiceWorkspaceError: '',
   lastChatBootstrapLoaded: false,
   videoPollTimer: null,
   imagePollTimer: null,
@@ -5959,65 +5962,56 @@ function renderImageWorkspace() {
 }
 
 function renderVoiceWorkspace() {
-  const selectedVoice = selectedVoiceData();
-  const historyItem = voiceHistorySelectedItem();
-  const activeAudioUrl = state.voice.audioUrl || voiceHistoryAudioUrl(historyItem);
-  const activeDownloadUrl = state.voice.downloadUrl || state.voice.audioUrl || voiceHistoryDownloadUrl(historyItem);
-  const voiceName = selectedVoice?.name || historyItem?.voice_name || 'Голос не выбран';
-  const textLength = String(state.voice.text || '').length;
-  const hasAudio = !!activeAudioUrl;
+  if (runtime.voiceWorkspaceModule) {
+    return runtime.voiceWorkspaceModule.renderVoiceWorkspace({
+      state,
+      selectedVoiceData,
+      voiceHistorySelectedItem,
+      voiceHistoryAudioUrl,
+      voiceHistoryDownloadUrl,
+      escapeHtml,
+      voiceEstimatedDurationText,
+      voiceModelLabel,
+      formatDate,
+      voiceDownloadFilename,
+    });
+  }
 
-  return `
-    <div class="workspace-grid single voice-workspace-grid">
-      <div class="workspace-main scroll voice-workspace-main">
-        <div class="voice-editor-card">
-          <div class="voice-editor-head">
-            <div>
-              <h3>Текст для озвучки</h3>
-              <p>Главная рабочая зона Voice Studio: пишешь текст, запускаешь генерацию и сразу получаешь готовый звук ниже.</p>
-            </div>
-            <div class="voice-toolbar-meta">
-              <span class="badge muted">${textLength} симв.</span>
-              <span class="badge muted">${escapeHtml(voiceEstimatedDurationText())}</span>
-              <span class="badge ${selectedVoice || historyItem ? 'ok' : 'warn'}">${escapeHtml(voiceName)}</span>
-            </div>
-          </div>
+  if (!runtime.voiceWorkspacePromise) {
+    runtime.voiceWorkspacePromise = loadWorkspaceFeatureModule(
+      'voice',
+      () => import('./nabex-voice-workspace.mjs'),
+    ).then((moduleNamespace) => {
+      runtime.voiceWorkspaceModule = moduleNamespace;
+      runtime.voiceWorkspaceError = '';
+    }).catch((error) => {
+      runtime.voiceWorkspaceError = String(error?.message || error || 'Unknown module loading error');
+    }).then(() => {
+      runtime.voiceWorkspacePromise = null;
+      if (state.studio === 'voice') renderWorkspace();
+    });
+  }
 
-          <textarea id="voice_text" class="voice-textarea" placeholder="Вставь текст для озвучки. Например: приветствие, дикторский текст для рекламы, voice-over для видео, CTA, сценарий ролика...">${escapeHtml(state.voice.text || '')}</textarea>
-
-          <div class="voice-toolbar">
-            <div class="help-text">Выбранный голос: <strong>${escapeHtml(voiceName)}</strong> · ${escapeHtml(voiceModelLabel(state.voice.modelId))}</div>
-            <div class="actions compact-gap" style="flex-wrap:wrap;">
-              <button class="btn outline" data-action="clear-voice-stage">Очистить результат</button>
-            </div>
+  if (runtime.voiceWorkspaceError) {
+    return `
+      <div class="workspace-grid single">
+        <div class="workspace-main scroll">
+          <div class="voice-result-empty">
+            <strong>Voice Studio временно недоступна</strong>
+            <div>Не удалось загрузить интерфейс. Текст и результаты озвучки не изменены.</div>
+            <button class="btn primary" data-action="switch-studio" data-studio="voice">Повторить загрузку</button>
           </div>
         </div>
+      </div>
+    `;
+  }
 
-        <div class="voice-result-card">
-          <div class="field-head" style="margin-bottom:14px; align-items:flex-start; gap:12px;">
-            <div>
-              <h4 style="margin:0 0 6px;">Результат</h4>
-              <div class="help-text">Здесь появляется готовый audio-файл с прослушиванием и скачиванием.</div>
-            </div>
-            ${state.voice.lastGeneratedAt ? `<span class="badge muted">${escapeHtml(formatDate(state.voice.lastGeneratedAt))}</span>` : ''}
-          </div>
-
-          ${hasAudio ? `
-            <div class="voice-result-shell">
-              <audio class="voice-audio-player" controls src="${escapeHtml(activeAudioUrl)}"></audio>
-              <div class="actions compact-gap" style="flex-wrap:wrap;">
-                <a class="btn primary" href="${escapeHtml(activeDownloadUrl || activeAudioUrl)}" download="${escapeHtml(voiceDownloadFilename())}">Скачать звук</a>
-              </div>
-              ${historyItem ? `<div class="help-text">Открыта сохранённая озвучка из истории Voice Studio.</div>` : ''}
-            </div>
-          ` : `
-            <div class="voice-result-empty">
-              <strong>${state.voice.isGenerating ? 'Генерирую аудио...' : 'Пока результата нет'}</strong>
-              <div>${state.voice.isGenerating ? 'Как только ElevenLabs вернёт файл, здесь появится плеер и кнопка скачивания.' : 'Напиши текст, выбери голос справа и запусти генерацию.'}</div>
-            </div>
-          `}
-
-          ${state.voice.errorText ? `<div class="planner-card" style="margin-top:16px;"><h4>Ошибка</h4><div class="help-text">${escapeHtml(state.voice.errorText)}</div></div>` : ''}
+  return `
+    <div class="workspace-grid single">
+      <div class="workspace-main scroll">
+        <div class="voice-result-empty" role="status" aria-live="polite">
+          <strong>Загружаем Voice Studio…</strong>
+          <div>Остальные студии продолжают работать независимо.</div>
         </div>
       </div>
     </div>
