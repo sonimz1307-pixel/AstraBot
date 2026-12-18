@@ -91,3 +91,12 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 - The subsequent PR head `59b0f145f9c9f07162f742e7941b00fd1bc2b13e` changes only this readiness document (7 lines); no executable code changed after the verified code commit.
 - PR #80 remains Draft. This is isolated automated verification only, not a live-data reconciliation or a production-readiness certification.
 - Remaining blockers are unchanged: the FIFO adapter still depends on explicitly selected payment IDs and generation evidence; complete source-period coverage is not independently enumerated; provider invoice completeness across all providers is not proven; payment fees are not safely attributed to models; common reporting-scope evidence and staging schema/OAuth checks remain outstanding.
+
+
+## Financial source period coverage contract (2026-12-19)
+
+- Added `financial_source_coverage.py` to compare normalized provider-cost or payment-fee rows against independently supplied per-document entry counts and per-currency control totals for a half-open reporting period.
+- The verifier rejects unlisted documents, duplicate source row IDs, out-of-period rows, missing manifest provenance, count mismatches and currency-total mismatches. It preserves original-currency totals; it does not invent FX.
+- Added isolated tests for provider invoices, payment processor fees, late/unlisted documents, count and amount mismatches, provenance requirements and reporting boundaries.
+- Important limitation: matching controls do not authenticate the manifest or prove that its scope includes every provider account, shop, payout or export. Manifest authenticity and complete account coverage must be verified by the operator/source system before the result can support a final statement.
+- This is a pure validation helper. It does not read or write a database, fetch provider APIs, change Supabase, deploy or expose financial metrics.
