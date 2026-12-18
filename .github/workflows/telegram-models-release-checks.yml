@@ -98,3 +98,5 @@ jobs:
         run: node --test tests/test_telegram_video_preferences.cjs
       - name: Test read-only generation center metadata adapter
         run: python -m unittest discover -s tests -p 'test_telegram_generation_center.py' -v
+      - name: Test optional AstraBot 2.0 main menu layout
+        run: python -m unittest discover -s tests -p 'test_telegram_main_menu_v2.py' -v
