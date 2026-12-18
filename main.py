@@ -16,6 +16,8 @@ from typing import Optional, Literal, Dict, Any, Tuple, List, Union
 
 import httpx
 from telegram_http_client import telegram_http_client
+from telegram_seo_attribution import record_seo_start, seo_start_source
+from telegram_seo_counters import count_seo_start
 import telegram_model_settings_state as tg_model_preferences
 from safe_errors import redact_secrets, public_error_text, safe_print as print, install_secret_log_redaction
 
@@ -66,6 +68,13 @@ from fastapi import FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from db_supabase import track_user_activity, get_basic_stats, supabase as sb
+from app.services.telegram_generation_center import (
+    is_generation_center_entry, read_workspace_generation_preview,
+    format_workspace_generation_preview,
+)
+from app.services.telegram_generation_index import (
+    record_confirmed_image_job, record_confirmed_video_job, read_confirmed_image_jobs, format_telegram_image_jobs,
+)
 from kling_flow import run_motion_control_from_bytes, run_image_to_video_from_bytes, run_text_to_video_from_prompt, upload_bytes_to_supabase
 from kling3_motion_kie import run_kling3_motion_kie_from_bytes, normalize_kling3_motion_resolution
 from veo_flow import run_veo_text_to_video, run_veo_image_to_video
@@ -1220,7 +1229,10 @@ def _is_nav_or_menu_text(t: str) -> bool:
         "🔄 сбросить генерацию".lower(),
     }
 
-    return s in nav_exact
+    return s in nav_exact or (
+        os.getenv("NABEX_TG_GENERATION_CENTER", "").strip() == "1"
+        and (is_generation_center_entry(t) or _tg_generation_category(t) is not None)
+    )
 
 
 _TELEGRAM_RICH_TEXT_MAX_DEPTH = 64
@@ -4978,6 +4990,102 @@ def _video_preferences_url(url: str, user_id: Optional[int]) -> str:
     return urllib.parse.urlunsplit(parsed._replace(query=urllib.parse.urlencode(query)))
 
 
+def _tg_generation_center_enabled() -> bool:
+    return os.getenv("NABEX_TG_GENERATION_CENTER", "").strip() == "1"
+
+
+def _tg_generation_index_enabled() -> bool:
+    return _tg_generation_center_enabled() and os.getenv("NABEX_TG_GENERATION_CENTER_INDEX", "").strip() == "1"
+
+
+async def _tg_index_confirmed_image_job(chat_id, user_id, chat, job):
+    # Indexing is strictly post-enqueue and best effort. Never propagate an
+    # index failure into billing, retry or refund logic.
+    if not _tg_generation_index_enabled() or chat.get("type") != "private" or chat_id != user_id:
+        return
+    try:
+        await asyncio.wait_for(record_confirmed_image_job(chat_id, user_id, job), timeout=0.4)
+    except Exception:
+        logging.warning("Telegram generation index write unavailable")
+
+
+async def _tg_index_confirmed_video_job(chat_id, user_id, job):
+    # Telegram private chat ID equals its positive sender ID.
+    if not _tg_generation_index_enabled() or chat_id != user_id or user_id <= 0:
+        return
+    try:
+        await asyncio.wait_for(record_confirmed_video_job(chat_id, user_id, job), timeout=0.4)
+    except Exception:
+        logging.warning("Telegram video generation index write unavailable")
+
+
+# Limit concurrent reads even if a timed-out client request continues in a thread.
+_TG_GENERATION_CENTER_READS = set()
+_TG_GENERATION_CENTER_MAX_READS = 2
+
+
+_TG_GENERATION_CATEGORY_LABELS = {
+    "📂 Все генерации": "all",
+    "🖼 История фото": "image",
+    "🎬 История видео": "video",
+    "🎵 История музыки": "music",
+    "🎙 История озвучки": "voice",
+}
+
+
+def _tg_generation_category(text):
+    if not isinstance(text, str):
+        return None
+    def normalize(value):
+        return " ".join(value.replace("\ufe0f", "").replace("\ufe0e", "").split()).casefold()
+    normalized = normalize(text)
+    for label, category in _TG_GENERATION_CATEGORY_LABELS.items():
+        if normalized in (normalize(label), normalize(label.split(" ", 1)[1])):
+            return category
+    return None
+
+
+def _tg_generation_category_keyboard():
+    labels = list(_TG_GENERATION_CATEGORY_LABELS)
+    return {"keyboard": [[{"text": labels[0]}],
+                         [{"text": labels[1]}, {"text": labels[2]}],
+                         [{"text": labels[3]}, {"text": labels[4]}],
+                         [{"text": "🏠 Главное меню"}]],
+            "resize_keyboard": True}
+
+
+async def _tg_generation_center_preview(user_id: int, category_filter: str = "all") -> str:
+    if user_id in _TG_GENERATION_CENTER_READS or len(_TG_GENERATION_CENTER_READS) >= _TG_GENERATION_CENTER_MAX_READS:
+        return "История Workspace занята. Попробуй чуть позже."
+    _TG_GENERATION_CENTER_READS.add(user_id)
+
+    async def read():
+        try:
+            result = await asyncio.to_thread(read_workspace_generation_preview, sb, user_id, 10, **({} if category_filter == "all" else {"category_filter": category_filter}))
+            rendered = format_workspace_generation_preview(result)
+            if _tg_generation_index_enabled():
+                try:
+                    jobs = await asyncio.wait_for(read_confirmed_image_jobs(user_id, user_id, 10, category_filter=category_filter), timeout=0.5)
+                    rendered += "\n" + (format_telegram_image_jobs(jobs) if category_filter not in ("music", "voice") else "Telegram — эта категория пока не индексируется.")
+                except Exception:
+                    rendered += "\n\nTelegram — история запросов временно недоступна."
+            return rendered
+        finally:
+            _TG_GENERATION_CENTER_READS.discard(user_id)
+
+    task = asyncio.create_task(read())
+    # Consume any exception after a timeout; shield keeps the concurrency slot
+    # until the synchronous DB read really finishes.
+    def consume_result(done):
+        if not done.cancelled():
+            done.exception()
+    task.add_done_callback(consume_result)
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout=3.0)
+    except Exception:
+        return "Не удалось загрузить историю Workspace. Попробуй чуть позже."
+
+
 def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -> dict:
     rows = [
         [{"text": "ИИ (чат)"}, {"text": "Фото будущего"}],
@@ -4993,6 +5101,8 @@ def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -
         # WebApp launch button when this ordinary text button is pressed.
         [{"text": "💰 Баланс"}, {"text": "👤 Кабинет"}],
     ]
+    if _tg_generation_center_enabled():
+        rows.append([{"text": "📂 Мои генерации"}])
     if is_admin:
         rows.append([{"text": "📊 Статистика"}, {"text": "📣 Рассылка"}])
         rows.append([{"text": ADMIN_STARS_200_BUTTON_TEXT}, {"text": "Для Pro"}])
@@ -7113,6 +7223,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             wan3_enqueue_started = True
             await enqueue_reliable_job(job, queue_name=WAN3_QUEUE_NAME, dedupe_ttl_sec=0)
             wan3_enqueue_confirmed = True
+            await _tg_index_confirmed_video_job(chat_id, user_id, job)
             try:
                 await tg_send_message(chat_id, "⏳ Генерация может занять от 5 до 30 минут. Как будет готово — пришлю видео.", reply_markup=_help_menu_for(user_id))
             except Exception as notify_exc:
@@ -7140,6 +7251,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                         "Seedance 2.5 enqueue rejected a stale submission owner"
                     )
                 seedance25_enqueue_confirmed = True
+                await _tg_index_confirmed_video_job(chat_id, user_id, job)
                 submission_settled = await _seedance25_store_submission_status(
                     st,
                     job_id=job_id,
@@ -7249,6 +7361,7 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 happywan_enqueue_started = True
                 await enqueue_reliable_job(job, queue_name=HAPPYWAN_QUEUE_NAME, dedupe_ttl_sec=0)
                 happywan_enqueue_confirmed = True
+                await _tg_index_confirmed_video_job(chat_id, user_id, job)
                 await _seedance_clear_session_after_enqueue(chat_id, user_id, st)
                 try:
                     await tg_send_message(
@@ -12425,6 +12538,32 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             else 0,
         )
 
+    # The generation-center home button is a navigation action, not a prompt.
+    # Also accept stale keyboards after the generation-center flag is disabled.
+    home_text = message.get("text")
+    if (
+        isinstance(home_text, str)
+        and " ".join(home_text.replace("\ufe0f", "").replace("\ufe0e", "").split()).casefold() == "🏠 главное меню"
+        and chat.get("type") == "private" and chat_id == user_id and user_id > 0
+        and not any(message.get(field) for field in ("photo", "document", "voice", "video", "audio", "web_app_data", "rich_message"))
+    ):
+        _set_mode(chat_id, user_id, "chat")
+        await tg_send_message(chat_id, "Главное меню.", reply_markup=_main_menu_for(user_id))
+        return {"ok": True}
+
+    if (
+        _tg_generation_center_enabled()
+        and (is_generation_center_entry(message.get("text")) or _tg_generation_category(message.get("text")) is not None)
+        and not any(message.get(field) for field in ("photo", "document", "voice", "video", "audio", "web_app_data", "rich_message"))
+    ):
+        if chat.get("type") != "private" or chat_id != user_id or user_id <= 0:
+            await tg_send_message(chat_id, "История доступна только в личном чате с ботом.")
+            return {"ok": True}
+        category = _tg_generation_category(message.get("text"))
+        preview = await _tg_generation_center_preview(user_id) if category is None else await _tg_generation_center_preview(user_id, category)
+        await tg_send_message(chat_id, preview, reply_markup=_tg_generation_category_keyboard())
+        return {"ok": True}
+
     # Красивая reply-кнопка должна вести себя как реальный /reset
     if incoming_text == "🔄 Сбросить генерацию":
         incoming_text = "/reset"
@@ -14113,6 +14252,13 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
     if incoming_text.startswith("/start"):
         _set_mode(chat_id, user_id, "chat")
         partner_ref_code = _extract_partner_ref_from_start(incoming_text)
+        if record_seo_start(
+            incoming_text,
+            chat_type=chat.get("type"),
+            is_edited=bool(update.get("edited_message")),
+            logger=UVICORN_LOGGER,
+        ):
+            await count_seo_start(seo_start_source(incoming_text), update, logger=UVICORN_LOGGER)
         if partner_ref_code:
             await _enqueue_partner_bind_referral(
                 user_id,
@@ -19877,6 +20023,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         logging.exception("GPT Image 2.6 Telegram enqueue refund could not be confirmed")
                 await tg_send_message(chat_id, "❌ Не удалось поставить GPT Image 2.6 в очередь." + (" Токены возвращены." if refund_ok else " Статус возврата требует проверки.") + f"\n{str(exc)[:250]}", reply_markup=_main_menu_for(user_id))
                 return {"ok": True}
+            await _tg_index_confirmed_image_job(chat_id, user_id, chat, job)
             await tg_send_message(chat_id, f"✅ GPT Image 2.6 {model}: запрос принят. Списано {cost_tokens} токен(а).", reply_markup=_main_menu_for(user_id))
             st[state_key] = {**gi26, "step": "need_prompt" if not is_i2i else "need_image", "photo_file_ids": [] if is_i2i else gi26.get("photo_file_ids", [])}
             st["ts"] = _now()
@@ -19956,6 +20103,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 except Exception:
                     await tg_send_message(chat_id, "⚠️ Nano Banana 3 не попала в очередь, но возврат пока не подтверждён. Повторно запрос не отправляй; требуется сверка.")
                 return {"ok": True}
+            await _tg_index_confirmed_image_job(chat_id, user_id, chat, job)
             await tg_send_message(chat_id, f"✅ Nano Banana 3: запрос принят. Разрешение {resolution}, списано {cost_tokens} токен(а).", reply_markup=_main_menu_for(user_id))
             st[state_key] = {**nb3, "step": "need_prompt" if not is_i2i else "need_image", "photo_file_ids": [] if is_i2i else nb3.get("photo_file_ids", [])}
             st["ts"] = _now()
