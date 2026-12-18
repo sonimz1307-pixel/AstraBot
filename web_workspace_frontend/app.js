@@ -7635,9 +7635,7 @@ function loadWorkspaceFeatureModule(name, loader) {
   if (!runtime.workspaceModuleRegistryPromise) {
     runtime.workspaceModuleRegistryPromise = import('./nabex-workspace-module-registry.mjs')
       .then(({ createWorkspaceModuleRegistry }) => {
-        runtime.workspaceModuleRegistry = createWorkspaceModuleRegistry({
-          [name]: loader,
-        });
+        runtime.workspaceModuleRegistry = createWorkspaceModuleRegistry({});
         return runtime.workspaceModuleRegistry;
       })
       .catch((error) => {
@@ -7645,7 +7643,10 @@ function loadWorkspaceFeatureModule(name, loader) {
         throw error;
       });
   }
-  return runtime.workspaceModuleRegistryPromise.then((registry) => registry.load(name));
+  return runtime.workspaceModuleRegistryPromise.then((registry) => {
+    if (!registry.hasLoader(name)) registry.register(name, loader);
+    return registry.load(name);
+  });
 }
 
 function renderHistoryWorkspace() {
