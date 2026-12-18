@@ -12538,6 +12538,19 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             else 0,
         )
 
+    # The generation-center home button is a navigation action, not a prompt.
+    # Also accept stale keyboards after the generation-center flag is disabled.
+    home_text = message.get("text")
+    if (
+        isinstance(home_text, str)
+        and " ".join(home_text.replace("\ufe0f", "").replace("\ufe0e", "").split()).casefold() == "🏠 главное меню"
+        and chat.get("type") == "private" and chat_id == user_id and user_id > 0
+        and not any(message.get(field) for field in ("photo", "document", "voice", "video", "audio", "web_app_data", "rich_message"))
+    ):
+        _set_mode(chat_id, user_id, "chat")
+        await tg_send_message(chat_id, "Главное меню.", reply_markup=_main_menu_for(user_id))
+        return {"ok": True}
+
     if (
         _tg_generation_center_enabled()
         and (is_generation_center_entry(message.get("text")) or _tg_generation_category(message.get("text")) is not None)
