@@ -93,3 +93,16 @@ class PrivacyTests(unittest.TestCase):
         d["totals"]["buyers"] += 1
         with self.assertRaises(ValueError):
             self.row(d, {})
+
+
+    def test_live_disclosure_gates_are_explicitly_closed(self):
+        result = project_private_fixture(sample(), {"video": {
+            "gross_confirmed_kopecks": 5,
+            "observed_refund_kopecks": 5,
+            "net_after_observed_refunds_kopecks": 5,
+            "observed_generation_kopecks": 10,
+        }})
+        self.assertFalse(result["dominance_checked"])
+        self.assertFalse(result["repeated_release_checked"])
+        self.assertFalse(result["live_release_allowed"])
+        self.assertEqual(result["release_scope"], "single_fixed_synthetic_snapshot")
