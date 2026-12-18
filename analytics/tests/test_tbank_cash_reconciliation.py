@@ -16,13 +16,14 @@ class TBankCashReconciliationTests(unittest.TestCase):
         reader.start()
         self.addCleanup(reader.stop)
         self.entry = dict(entry_id="operation-1", order_id=self.order_id, bank_payment_id=self.payment_id,
-                          source_ref="verified-register", currency="RUB", amount_kopecks=2500)
+                          source_ref="verified-refund-operation", currency="RUB", amount_kopecks=2500)
 
     def reconcile(self, **kwargs):
         return reconcile_tbank_cash(self.connection, order_ids=[self.order_id], **kwargs)
 
     def test_recorded_outflows_do_not_prove_coverage(self):
-        result = self.reconcile(refund_entries=[self.entry], fee_entries=[dict(self.entry, amount_kopecks=100)])
+        fee = dict(self.entry, entry_id="fee-1", source_ref="verified-fee-operation", amount_kopecks=100)
+        result = self.reconcile(refund_entries=[self.entry], fee_entries=[fee])
         self.assertEqual(result["recorded_cash_refunds_rub"], Decimal("25.00"))
         self.assertEqual(result["recorded_payment_fees_rub"], Decimal("1.00"))
         self.assertIsNone(result["net_after_fees_rub"])
@@ -31,8 +32,8 @@ class TBankCashReconciliationTests(unittest.TestCase):
         result = self.reconcile(expected_refund_ids=[], expected_fee_ids=[])
         self.assertEqual(result["cash_refunds_rub"], Decimal("0.00"))
         self.assertIsNone(result["net_after_fees_rub"])
-        result = self.reconcile(expected_refund_ids=[], expected_fee_ids=["operation-1"],
-                                fee_entries=[dict(self.entry, amount_kopecks=0)])
+        fee = dict(self.entry, entry_id="operation-1", source_ref="verified-fee-operation", amount_kopecks=0)
+        result = self.reconcile(expected_refund_ids=[], expected_fee_ids=["operation-1"], fee_entries=[fee])
         self.assertEqual(result["net_after_fees_rub"], Decimal("100.00"))
 
     def test_rejects_mismatched_bank_identity_and_non_integer_money(self):
@@ -44,7 +45,19 @@ class TBankCashReconciliationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unique entry ID"):
             self.reconcile(refund_entries=[self.entry, self.entry])
         with self.assertRaisesRegex(ValueError, "exceed the original payment amount"):
-            self.reconcile(refund_entries=[self.entry, dict(self.entry, entry_id="operation-2", amount_kopecks=7501)])
+            self.reconcile(refund_entries=[self.entry, dict(self.entry, entry_id="operation-2",
+                                                           source_ref="verified-refund-operation-2",
+                                                           amount_kopecks=7501)])
+
+    def test_rejects_duplicate_source_ref_with_distinct_entry_ids(self):
+        duplicate = dict(self.entry, entry_id="operation-2")
+        with self.assertRaisesRegex(ValueError, "Duplicate T-Bank source_ref"):
+            self.reconcile(refund_entries=[self.entry, duplicate])
+
+    def test_rejects_same_source_ref_classified_as_refund_and_fee(self):
+        fee = dict(self.entry, entry_id="fee-1", amount_kopecks=100)
+        with self.assertRaisesRegex(ValueError, "Duplicate T-Bank source_ref"):
+            self.reconcile(refund_entries=[self.entry], fee_entries=[fee])
 
     def test_rejects_missing_or_unexpected_export_entries(self):
         with self.assertRaisesRegex(ValueError, "independently verified IDs"):
