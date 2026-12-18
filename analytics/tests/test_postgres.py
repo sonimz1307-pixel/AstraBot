@@ -1173,7 +1173,12 @@ class PostgresTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "At least one independently verified invoice entry ID is required"):
                 reconcile_imported_provider_costs(c, c, **selection, expected_entry_ids=[])
 
-            confirmed = dict(**selection, expected_entry_ids=["kie-invoice-cost"])
+            confirmed = dict(**selection, expected_entry_ids=["kie-invoice-cost"], coverage_manifest=[{
+                    "source_document": "kie-test-invoice", "control_entry_count": 1,
+                    "control_totals_by_currency": {"USD": "2"},
+                    "manifest_source": "provider export index", "manifest_reference": "kie-2026-09",
+                }],
+                period_start="2026-09-01", period_end="2026-09-02")
             result = reconcile_imported_provider_costs(c, c, **confirmed)
             self.assertTrue(result["is_reconciled"])
             self.assertEqual(result["total_rub"], Decimal("180.00"))
@@ -1186,6 +1191,16 @@ class PostgresTests(unittest.TestCase):
             pending = reconcile_imported_provider_costs(
                 c, c, provider="kie", source_documents=["kie-test-invoice", "kie-test-invoice-pending"],
                 expected_entry_ids=["kie-invoice-cost", "kie-invoice-pending"],
+                coverage_manifest=[{
+                    "source_document": "kie-test-invoice", "control_entry_count": 1,
+                    "control_totals_by_currency": {"USD": "2"},
+                    "manifest_source": "provider export index", "manifest_reference": "kie-2026-09",
+                }, {
+                    "source_document": "kie-test-invoice-pending", "control_entry_count": 1,
+                    "control_totals_by_currency": {"USD": "1"},
+                    "manifest_source": "provider export index", "manifest_reference": "kie-2026-09",
+                }],
+                period_start="2026-09-01", period_end="2026-09-02",
             )
             self.assertEqual(pending["matched_count"], 2)
             self.assertEqual(
@@ -1261,7 +1276,17 @@ class PostgresTests(unittest.TestCase):
                     dict(status="success", charge_ref="model-reader-charge",
                          charge_reason="seedance25_video", model="Seedance 2.5"),
                 ], provider_invoices={"kie": dict(source_documents=["model-reader-invoice"],
-                                                  expected_entry_ids=["model-reader-cost"])},
+                                                  expected_entry_ids=["model-reader-cost"],
+                                                  coverage_manifest=[{
+                                                      "source_document": "model-reader-invoice",
+                                                      "control_entry_count": 1,
+                                                      "control_totals_by_currency": {"RUB": "100"},
+                                                      "manifest_source": "provider export index",
+                                                      "manifest_reference": "model-reader-2026-11",
+                                                  }],
+                                                  )},
+                reporting_start_at=datetime(2026, 11, 1),
+                reporting_end_at=datetime(2026, 11, 2),
             )
             row = result["models"][0]
             self.assertEqual(row["revenue_rub"], Decimal("500"))
@@ -1311,7 +1336,14 @@ class PostgresTests(unittest.TestCase):
             inputs = dict(
                 payment_ids=["statement-payment"], expected_refunds=[("statement-shop", "statement-refund")],
                 expected_fee_ids=["statement-fee"], provider_invoices={
-                    "kie": dict(source_documents=["statement-costs"], expected_entry_ids=["statement-cost"]),
+                    ""kie": dict(source_documents=["statement-costs"], expected_entry_ids=["statement-cost"],
+                        coverage_manifest=[{
+                            "source_document": "statement-costs", "control_entry_count": 1,
+                            "control_totals_by_currency": {"RUB": "18"},
+                            "manifest_source": "provider export index",
+                            "manifest_reference": "statement-2026-10",
+                        }],
+                        period_start="2026-10-01", period_end="2026-10-02"),
                 },
                 operating_expense_entries=[dict(source_document="fixtures-bank", entry_id="expense", amount_rub="2")],
                 tax_entries=[dict(source_document="fixtures-bank", entry_id="tax", amount_rub="7")],
