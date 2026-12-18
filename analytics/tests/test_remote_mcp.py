@@ -34,6 +34,47 @@ class RemoteTests(unittest.TestCase):
         access = self.verifier.decode(self.token(sub="admin-subject-42"))
         self.assertEqual(access.subject, "admin-subject-42")
 
+    def test_budget_connection_uses_dedicated_role_without_read_only_mode(self):
+        from contextlib import nullcontext
+        from analytics.remote_mcp import _mcp_budget_connection
+
+        conn = Mock()
+        conn.info.user = "nabex_analytics_mcp"
+        conn.transaction.return_value = nullcontext()
+        conn.execute.return_value.fetchone.return_value = (True,)
+        with patch.dict(os.environ, {"NABEX_ANALYTICS_MCP_DSN": "dbname=fixture"}), patch(
+            "psycopg.connect", return_value=conn
+        ):
+            self.assertIs(_mcp_budget_connection(), conn)
+
+        executed = [call.args[0] for call in conn.execute.call_args_list]
+        self.assertNotIn("SET TRANSACTION READ ONLY", executed)
+        self.assertTrue(any("pg_catalog.pg_roles" in statement for statement in executed))
+        conn.close.assert_not_called()
+
+    def test_persistent_budget_uses_budget_connection_not_read_only_reader(self):
+        from analytics.remote_mcp import consume_persistent_query_budget
+
+        conn = Mock()
+        conn.__enter__ = Mock(return_value=conn)
+        conn.__exit__ = Mock(return_value=False)
+        cursor = Mock()
+        cursor.__enter__ = Mock(return_value=cursor)
+        cursor.__exit__ = Mock(return_value=False)
+        cursor.fetchone.return_value = (True,)
+        conn.cursor.return_value = cursor
+        with patch.dict(os.environ, {"NABEX_ANALYTICS_SUBJECT_HMAC_KEY": "x" * 32}), patch(
+            "analytics.remote_mcp._mcp_budget_connection", return_value=conn
+        ) as budget_connection, patch(
+            "analytics.remote_mcp._mcp_database_connection"
+        ) as read_connection:
+            self.assertTrue(consume_persistent_query_budget("admin-subject", "clients"))
+
+        budget_connection.assert_called_once_with()
+        read_connection.assert_not_called()
+        cursor.execute.assert_called_once()
+        self.assertIn("consume_query_budget", cursor.execute.call_args.args[0])
+
     def test_mcp_database_connection_requires_dedicated_role_dsn(self):
         import os
         from unittest.mock import patch
