@@ -12780,9 +12780,15 @@ function captureRenderSnapshot() {
 function restoreRenderSnapshot(snapshot) {
   if (!snapshot) return;
   const workspaceBody = document.getElementById('workspaceBody');
-  if (workspaceBody && typeof snapshot.workspaceScrollTop === 'number') workspaceBody.scrollTop = snapshot.workspaceScrollTop;
+  if (workspaceBody && typeof snapshot.workspaceScrollTop === 'number'
+    && workspaceBody.scrollTop !== snapshot.workspaceScrollTop) {
+    workspaceBody.scrollTop = snapshot.workspaceScrollTop;
+  }
   const chatMessages = document.getElementById('chatMessages');
-  if (chatMessages && typeof snapshot.chatScrollTop === 'number') chatMessages.scrollTop = snapshot.chatScrollTop;
+  if (chatMessages && typeof snapshot.chatScrollTop === 'number'
+    && chatMessages.scrollTop !== snapshot.chatScrollTop) {
+    chatMessages.scrollTop = snapshot.chatScrollTop;
+  }
 
   let target = null;
   if (snapshot.activeId) target = document.getElementById(snapshot.activeId);
@@ -12790,18 +12796,29 @@ function restoreRenderSnapshot(snapshot) {
     target = document.querySelector(`[name="${escapeSelectorValue(snapshot.activeName)}"]`);
   }
   if (target instanceof HTMLElement) {
-    try { target.focus({ preventScroll: true }); } catch (_) { try { target.focus(); } catch (_) {} }
+    if (document.activeElement !== target) {
+      try { target.focus({ preventScroll: true }); } catch (_) { try { target.focus(); } catch (_) {} }
+    }
     if (typeof snapshot.selectionStart === 'number' && typeof target.setSelectionRange === 'function') {
       const valueLength = String(target.value || '').length;
       const start = Math.max(0, Math.min(snapshot.selectionStart, valueLength));
       const endRaw = typeof snapshot.selectionEnd === 'number' ? snapshot.selectionEnd : snapshot.selectionStart;
       const end = Math.max(start, Math.min(endRaw, valueLength));
-      try { target.setSelectionRange(start, end, snapshot.selectionDirection || 'none'); } catch (_) {}
+      if (target.selectionStart !== start || target.selectionEnd !== end
+        || target.selectionDirection !== (snapshot.selectionDirection || 'none')) {
+        try { target.setSelectionRange(start, end, snapshot.selectionDirection || 'none'); } catch (_) {}
+      }
     }
-    if (typeof snapshot.inputScrollTop === 'number') target.scrollTop = snapshot.inputScrollTop;
-    if (typeof snapshot.inputScrollLeft === 'number') target.scrollLeft = snapshot.inputScrollLeft;
+    if (typeof snapshot.inputScrollTop === 'number' && target.scrollTop !== snapshot.inputScrollTop) {
+      target.scrollTop = snapshot.inputScrollTop;
+    }
+    if (typeof snapshot.inputScrollLeft === 'number' && target.scrollLeft !== snapshot.inputScrollLeft) {
+      target.scrollLeft = snapshot.inputScrollLeft;
+    }
   }
-  window.scrollTo(snapshot.windowScrollX || 0, snapshot.windowScrollY || 0);
+  const scrollX = snapshot.windowScrollX || 0;
+  const scrollY = snapshot.windowScrollY || 0;
+  if (window.scrollX !== scrollX || window.scrollY !== scrollY) window.scrollTo(scrollX, scrollY);
 }
 
 function render() {
