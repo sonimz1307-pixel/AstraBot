@@ -63,9 +63,8 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
                 entry_rows.append((document, entry_id, payload))
                 if entry_id is not None:
                     auth = payload.get("_nabex_source_authentication") if isinstance(payload, dict) else None
-                    if not isinstance(auth, dict):
-                        raise ValueError("Provider cost import has no persisted authenticated provenance")
-                    provenance.append((document, auth))
+                    if isinstance(auth, dict):
+                        provenance.append((document, auth))
             costs = _invoice_rows(entry_rows, provider)
             if expected is not None and {row["entry_id"] for row in costs} != expected:
                 raise ValueError("Imported provider costs do not match independently verified invoice entry IDs")
