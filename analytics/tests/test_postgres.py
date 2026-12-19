@@ -510,8 +510,9 @@ class PostgresTests(unittest.TestCase):
                 self.assertEqual(registered["fiscalization_agent_fees_rub"], Decimal("0.25"))
                 self.assertEqual(registered["listed_transfer_rub"], Decimal("121.01"))
                 raw_report = reconcile_selected_cash_statement(c, c, tbank_settlement_paths=[register])
-                self.assertEqual(raw_report["receipts"], Decimal("125.01"))
-                self.assertEqual(raw_report["payment_fees"], Decimal("4.00"))
+                self.assertIsNone(raw_report["receipts"])
+                self.assertIsNone(raw_report["payment_fees"])
+                self.assertEqual(raw_report["recorded_cash_by_processor"]["tbank"]["receipts"], Decimal("125.01"))
                 self.assertEqual(raw_report["tbank_register"], registered)
                 self.assertIsNone(raw_report["net_receipts"])
                 (root / "refunds.csv").write_text(
@@ -590,10 +591,11 @@ class PostgresTests(unittest.TestCase):
                     c, c, **selection, reporting_start_at=period_start, reporting_end_at=exact_debit_time,
                 )
                 self.assertEqual(closed_report["models"], [])
-            self.assertEqual(result["receipts"], Decimal("375.00"))
-            self.assertEqual(result["cash_refunds"], Decimal("25.01"))
-            self.assertEqual(result["payment_fees"], Decimal("5.00"))
-            self.assertEqual(result["net_receipts"], Decimal("349.99"))
+            self.assertIsNone(result["receipts"])
+            self.assertIsNone(result["cash_refunds"])
+            self.assertIsNone(result["payment_fees"])
+            self.assertIsNone(result["net_receipts"])
+            self.assertEqual(result["recorded_cash_by_processor"]["tbank"]["receipts"], Decimal("375.00"))
             self.assertIsNone(result["cash_surplus_after_tax"])
             with self.assertRaisesRegex(ValueError, "duplicate T-Bank order ID"):
                 reconcile_tbank_receipts(c, order_ids=[topup, "tb-" + topup])
@@ -997,13 +999,16 @@ class PostgresTests(unittest.TestCase):
 
             reconciled = reconcile_yookassa_cash(c, payment_ids=payments, expected_refunds=refund_ids)
             self.assertEqual(reconciled["gross_receipts_rub"], Decimal("250.00"))
-            self.assertEqual(reconciled["cash_refunds_rub"], Decimal("75.00"))
-            self.assertEqual(reconciled["net_receipts_rub"], Decimal("175.00"))
+            self.assertIsNone(reconciled["cash_refunds_rub"])
+            self.assertIsNone(reconciled["net_receipts_rub"])
+            self.assertEqual(reconciled["recorded_cash_refunds_rub"], Decimal("75.00"))
+            self.assertFalse(reconciled["refund_scope_authenticity_verified"])
             self.assertEqual(reconciled["succeeded_refund_count"], 2)
             self.assertEqual([row["net_receipts_rub"] for row in reconciled["shops"]],
                              [Decimal("75.00"), Decimal("100.00")])
             no_refund = reconcile_yookassa_cash(c, payment_ids=["cash-no-refund"], expected_refunds=[])
-            self.assertEqual(no_refund["net_receipts_rub"], Decimal("20.00"))
+            self.assertIsNone(no_refund["net_receipts_rub"])
+            self.assertEqual(no_refund["recorded_cash_refunds_rub"], Decimal("0.00"))
 
             with self.assertRaisesRegex(ValueError, "do not match independently verified refund IDs"):
                 reconcile_yookassa_cash(c, payment_ids=payments, expected_refunds=refund_ids[:1])
@@ -1064,10 +1069,11 @@ class PostgresTests(unittest.TestCase):
             self.assertIsNone(observed["net_after_payment_fees_rub"])
 
             result = reconcile_yookassa_cash(c, **inputs, expected_fee_ids=fee_ids)
-            self.assertEqual(result["payment_fees_rub"], Decimal("8.00"))
-            self.assertEqual(result["net_after_payment_fees_rub"], Decimal("217.00"))
-            self.assertEqual([row["net_after_payment_fees_rub"] for row in result["shops"]],
-                             [Decimal("72.00"), Decimal("145.00")])
+            self.assertIsNone(result["payment_fees_rub"])
+            self.assertIsNone(result["net_after_payment_fees_rub"])
+            self.assertEqual(result["recorded_payment_fees_rub"], Decimal("8.00"))
+            self.assertTrue(result["refund_ids_match"])
+            self.assertFalse(result["refund_scope_authenticity_verified"])
             with self.assertRaisesRegex(ValueError, "do not match independently verified fee IDs"):
                 reconcile_yookassa_cash(c, **inputs, expected_fee_ids=fee_ids[:1])
             with self.assertRaisesRegex(ValueError, "disagree with their originating payment"):
@@ -1114,7 +1120,8 @@ class PostgresTests(unittest.TestCase):
             self.assertIsNone(result["net_after_payment_fees_rub"])
             self.assertFalse(result["fees_verified"])
             shops = {row["shop_account"]: row for row in result["shops"]}
-            self.assertEqual(shops["legacy"]["payment_fees_rub"], Decimal("3"))
+            self.assertIsNone(shops["legacy"]["payment_fees_rub"])
+            self.assertEqual(shops["legacy"]["recorded_payment_fees_rub"], Decimal("3"))
             self.assertIsNone(shops["new"]["payment_fees_rub"])
 
             import_payment_fee_csv_to_staging(c, source_document="coverage-fee-zero", content=header + (
@@ -1123,10 +1130,11 @@ class PostgresTests(unittest.TestCase):
             c.commit()
             result = reconcile_yookassa_cash(c, **args,
                                              expected_fee_ids=["coverage-fee-1", "coverage-fee-2"])
-            self.assertTrue(result["fees_verified"])
+            self.assertFalse(result["fees_verified"])
             self.assertEqual(result["missing_fee_payment_count"], 0)
-            self.assertEqual(result["payment_fees_rub"], Decimal("3"))
-            self.assertEqual(result["net_after_payment_fees_rub"], Decimal("197"))
+            self.assertIsNone(result["payment_fees_rub"])
+            self.assertIsNone(result["net_after_payment_fees_rub"])
+            self.assertEqual(result["recorded_payment_fees_rub"], Decimal("3"))
 
     def test_imported_provider_cost_requires_invoice_terminal_status_and_unique_original_debit(self):
         from analytics.financial_import_pipeline import import_provider_cost_csv_to_staging
