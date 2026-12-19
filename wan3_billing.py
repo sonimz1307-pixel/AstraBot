@@ -257,7 +257,7 @@ def list_wan3_recovery_charges(*, batch_size: int = 250) -> List[Dict[str, Any]]
         query = (
             supabase.table("bot_balance_ledger")
             .select("id,telegram_user_id,delta_tokens,reason,ref_id,meta,created_at")
-            .in_("reason", [WAN3_CHARGE_REASON, "kling3_kie_create"])
+            .in_("reason", [WAN3_CHARGE_REASON, "kling3_kie_create", "kling3_turbo_create"])
             .contains("meta", {"wan3_recovery_open": True})
             .order("id", desc=False)
             .limit(page_size)
