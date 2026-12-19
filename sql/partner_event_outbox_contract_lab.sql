@@ -596,7 +596,7 @@ BEGIN
   IF NOT partner_outbox_lab.apply_commission('yookassa','yk-1',202,10000,500,1500) THEN
     RAISE EXCEPTION 'first commission was not applied';
   END IF;
-  IF partner_outbox_lab.apply_commission('yookassa','yk-1',202,1500) THEN
+  IF partner_outbox_lab.apply_commission('yookassa','yk-1',202,10000,500,1500) THEN
     RAISE EXCEPTION 'duplicate commission was applied twice';
   END IF;
   IF (SELECT count(*) FROM partner_outbox_lab.partner_commissions
