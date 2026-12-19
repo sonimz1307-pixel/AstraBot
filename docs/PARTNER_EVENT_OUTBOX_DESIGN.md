@@ -811,3 +811,35 @@ ledger beneficiary, wrong token delta, missing outbox, unexpected outbox,
 orphan outbox, and immutable outbox payload mismatch. CI for the new commit
 must pass before treating the lab correction as verified. This remains a
 synthetic lab, not a check of live historical NABEX records.
+
+## Signed token-ledger scope and reconciliation boundary
+
+A further read of `billing_db.py` confirms that `add_tokens()` accepts both
+positive and negative deltas and delegates the balance change plus ledger
+insert to `nabex_balance_change`. It generates a fresh UUID ledger ID on each
+function invocation. Therefore the UUID is not a stable payment or operation
+identity across separately invoked webhook retries.
+
+The helper `ledger_ref_exists(reason, ref_id)` is a read-before-write query.
+Callers that use it as their only duplicate guard remain vulnerable to a race
+unless the database RPC and a unique constraint independently enforce the
+operation identity.
+
+The current disposable payment reconciliation lab is intentionally scoped to
+top-up credits. It now detects a missing ledger row and a mismatched beneficiary
+or positive token quantity, but it does not yet model the complete signed
+history of generation debits, generation refunds, welcome bonuses, balance
+merges, manual adjustments, or current balance snapshots. It must not be
+presented as a completed historical balance reconciliation.
+
+Next lab scope: model signed non-zero ledger deltas and operation categories;
+verify per-user opening balance + sum(signed deltas) = closing balance; detect
+duplicate operation identities and orphan ledger rows; reconcile generation
+debits/refunds and bonus/merge operations separately from payment top-ups.
+Do not infer missing rows from balance snapshots alone, and do not auto-repair
+any user's balance. All unmatched rows remain report-only exceptions pending
+source evidence and owner-approved remediation.
+
+The deployed RPC definition, actual indexes, and live historical records
+remain uninspected because no Supabase access or production mutation is
+authorized in this task.
