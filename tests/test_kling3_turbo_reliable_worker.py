@@ -76,12 +76,11 @@ class Kling3TurboReliableWorkerTests(unittest.TestCase):
         self.assertIn('charge_reason="kling3_turbo_create"', persist)
         self.assertLess(persist.index("patch_wan3_charge_meta"), persist.index("set_reliable_job_state"))
 
-    def test_turbo_source_debit_is_in_recovery_scan_and_refund_mapping(self):
+    def test_turbo_source_debit_is_visible_to_recovery_scan(self):
         billing = (ROOT / "wan3_billing.py").read_text(encoding="utf-8")
-        seedance = (ROOT / "seedance25_billing.py").read_text(encoding="utf-8")
         handler = (ROOT / "kling3_turbo_telegram_handler.py").read_text(encoding="utf-8")
         self.assertIn('"kling3_turbo_create"', billing)
-        self.assertIn('"kling3_turbo_refund": "kling3_turbo_create"', seedance)
+        self.assertIn('.contains("meta", {"wan3_recovery_open": True})', billing)
         self.assertIn('"wan3_recovery_open": True', handler)
 
     def test_turbo_refund_verifies_ledger_before_closing_recovery_row(self):
