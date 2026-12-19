@@ -130,6 +130,36 @@ The disposable SQL contract lab already models provider-scoped payment
 identity and duplicate-application no-ops, but this is not yet integrated with
 the live Stars handler or its Supabase RPC. No database changes have been made.
 
+### Critical implementation gate: a stable ref_id alone is not idempotency
+
+A static review of `billing_db.add_tokens()` shows that it generates a fresh
+`ledger_id = uuid4()` for every call, then passes that new ID to
+`nabex_balance_change`. A caller-supplied UUID `ref_id` is stored separately;
+it is not used as the ledger primary identity by this Python function.
+Therefore, merely adding a deterministic Stars `ref_id` or calling
+`ledger_ref_exists()` before `add_tokens()` would not prove atomic
+idempotency under concurrent webhook deliveries. The read-before-write check
+can race, and the balance RPC implementation/unique constraints are not
+present in this repository checkout for verification.
+
+Required safe implementation:
+1. Add a dedicated database RPC that accepts provider, immutable charge ID,
+   user, token quantity, pack price snapshot and referral identity.
+2. Enforce a unique key on (provider, charge_id) inside the same database
+   transaction that changes the balance and writes the partner outbox event.
+3. On an identical replay, return the original result without another balance
+   mutation; on a payload mismatch, return a hard conflict.
+4. Only acknowledge the Telegram update after the RPC confirms committed or
+   previously committed state.
+5. Keep missing charge IDs and unknown pack-price mappings in a review state;
+   never synthesize identity from invoice payload alone.
+
+This RPC and its constraints require a reviewed Supabase database change. Under
+the current no-Supabase-change restriction, do not claim the Stars duplicate
+credit risk is fixed and do not deploy a Python-only workaround. The disposable
+PostgreSQL contract lab remains the place to validate the transaction contract
+until explicit database-change approval is given.
+
 ## Required staging validation before any live reconciliation
 
 The repository's application billing paths use Supabase tables and RPCs
