@@ -91,7 +91,7 @@ def verify_financial_source_coverage(entries, *, source_kind, period_start,
         if not isinstance(currency, str) or len(currency) != 3 or not currency.isalpha() or currency != currency.upper():
             raise ValueError("Financial source entry requires an uppercase ISO currency code")
         amount = _money(row.get("amount"))
-        occurred = _as_date(row.get(time_field), time_field)
+        occurred = _as_occurrence_date(row.get(time_field), time_field)
         if not start <= occurred < end:
             issues.append({"entry_id": entry_id, "reason": "outside_reporting_period"})
             continue
@@ -172,3 +172,27 @@ def _sum_totals(observed):
         for currency, amount in document["totals"].items():
             totals[currency] = totals.get(currency, Decimal("0")) + amount
     return totals
+
+
+def _as_occurrence_date(value, field):
+    """Accept an ISO calendar date or ISO timestamp for source-row events.
+
+    Period boundaries intentionally use _as_date and remain calendar-date
+    only. Source records, however, legitimately carry timestamps such as
+    charged_at and incurred_at; parse them strictly without truncating
+    arbitrary suffixes.
+    """
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            try:
+                normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+                return datetime.fromisoformat(normalized).date()
+            except ValueError:
+                pass
+    raise ValueError(f"{field} must be a valid ISO date or timestamp")
