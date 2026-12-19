@@ -81,6 +81,6 @@ BEGIN
     EXCEPTION WHEN invalid_parameter_value THEN ASSERT SQLERRM='REFUND_SOURCE_CONFLICT'; END;
     ASSERT (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id=uid)=83;
     ASSERT (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id=other_uid)=100;
-    RAISE NOTICE 'REFUND SQL CANDIDATE: six reasons and negative cases passed';
+    RAISE NOTICE 'REFUND SQL CANDIDATE: seven reasons and negative cases passed';
 END;
 $test$;
