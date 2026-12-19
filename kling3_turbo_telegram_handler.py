@@ -98,6 +98,10 @@ async def handle_kling3_turbo_wait_prompt(
                     "aspect_ratio": aspect_ratio,
                     "wan3_recovery_open": True,
                     "wan3_recovery_opened_at": datetime.now(timezone.utc).isoformat(),
+                    "wan3_job_id": job_id,
+                    "wan3_queue_name": queue_name,
+                    "wan3_refund_reason": "kling3_turbo_refund",
+                    "wan3_refund_tokens": int(tokens_required),
                 },
             )
         except TypeError:
@@ -140,7 +144,12 @@ async def handle_kling3_turbo_wait_prompt(
                     ref_id=ref_id,
                     meta={"stage": "enqueue_failed", "error": str(exc)[:300]},
                 )
-            refunded = original_exists
+            refunded = bool(
+                original_exists
+                and ledger_ref_exists(reason="kling3_turbo_refund", ref_id=ref_id)
+            )
+            if original_exists and not refunded:
+                raise RuntimeError("Kling Turbo enqueue refund ledger row was not confirmed")
         except Exception as refund_exc:
             print(f"[kling3_turbo] enqueue refund pending ref={ref_id}: {refund_exc}", flush=True)
         suffix = "Токены возвращены." if refunded else f"Возврат требует проверки. Код обращения: {ref_id[-8:]}."
