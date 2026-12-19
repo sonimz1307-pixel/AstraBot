@@ -133,6 +133,15 @@ jobs:
           await mobile.screenshot({ path: 'artifacts/mobile-dark.png', fullPage: true });
           await mobile.locator('[data-header-action="toggle-theme"]:visible').first().click();
           await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+          const composerNavigationOverlap = await mobile.evaluate(() => {
+            const composer = document.querySelector('.chat-composer');
+            const navigation = document.querySelector('.mobile-bottom-bar');
+            if (!composer || !navigation) return true;
+            const composerRect = composer.getBoundingClientRect();
+            const navigationRect = navigation.getBoundingClientRect();
+            return composerRect.bottom > navigationRect.top + 1;
+          });
+          assert.equal(composerNavigationOverlap, false, 'Mobile bottom navigation must not cover the chat composer');
           await mobile.screenshot({ path: 'artifacts/mobile-light.png', fullPage: true });
           const mobileOverflow = await mobile.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
           assert.equal(mobileOverflow, false, 'Mobile page should not overflow horizontally');
