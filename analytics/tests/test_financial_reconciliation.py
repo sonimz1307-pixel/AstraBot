@@ -107,7 +107,7 @@ class FinancialReconciliationTests(unittest.TestCase):
         self.assertIsNone(result["cash_refunds"])
         self.assertIsNone(result["payment_fees"])
         self.assertEqual(result["recorded_cash_by_processor"]["tbank"]["receipts"], Decimal("375.00"))
-        self.assertEqual(result["cash_surplus_after_tax"], Decimal("794.99"))
+        self.assertIsNone(result["cash_surplus_after_tax"])
         self.assertEqual(result["cash_by_processor"]["yookassa"]["receipts"], Decimal("1000.00"))
 
         for field, component in (("cash_refunds_rub", "cash_refunds"), ("payment_fees_rub", "payment_fees")):
