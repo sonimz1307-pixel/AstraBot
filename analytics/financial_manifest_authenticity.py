@@ -104,7 +104,7 @@ def load_trusted_financial_manifest_public_keys(environ=None):
     return validated
 
 def verify_signed_financial_manifest(
-    manifest, *, document_contents, trusted_public_keys,
+    manifest, *, document_contents=None, document_digests=None, trusted_public_keys,
     expected_source_kind, expected_source_system, expected_account_id,
     period_start, period_end_exclusive,
 ):
@@ -185,8 +185,14 @@ def verify_signed_financial_manifest(
     docs = manifest["documents"]
     if not isinstance(docs, list) or not docs:
         raise FinancialManifestVerificationError("Signed manifest must enumerate documents")
-    if not isinstance(document_contents, dict):
+    if (document_contents is None) == (document_digests is None):
+        raise FinancialManifestVerificationError(
+            "Supply exactly one of original source documents or immutable document digests"
+        )
+    if document_contents is not None and not isinstance(document_contents, dict):
         raise FinancialManifestVerificationError("Original source documents are required")
+    if document_digests is not None and not isinstance(document_digests, dict):
+        raise FinancialManifestVerificationError("Immutable source document digests are required")
     document_names = []
     for item in docs:
         if not isinstance(item, dict) or set(item) != {
@@ -197,7 +203,8 @@ def verify_signed_financial_manifest(
         if not isinstance(name, str) or not name or name != name.strip() or name in document_names:
             raise FinancialManifestVerificationError("Signed document names must be unique and canonical")
         document_names.append(name)
-    if set(document_contents) != set(document_names):
+    supplied_names = set(document_contents if document_contents is not None else document_digests)
+    if supplied_names != set(document_names):
         raise FinancialManifestVerificationError("Supplied documents do not exactly match signed manifest scope")
 
     controls = []
@@ -220,11 +227,16 @@ def verify_signed_financial_manifest(
             raise FinancialManifestVerificationError("Signed document entry_count must be nonnegative")
         if not isinstance(totals, dict):
             raise FinancialManifestVerificationError("Signed document currency totals are required")
-        content = document_contents[name]
-        if not isinstance(content, (str, bytes)) or not content:
-            raise FinancialManifestVerificationError("Original source document bytes are required")
-        raw = content.encode("utf-8") if isinstance(content, str) else content
-        actual_digest = hashlib.sha256(raw).hexdigest()
+        if document_digests is not None:
+            actual_digest = document_digests[name]
+        else:
+            content = document_contents[name]
+            if not isinstance(content, (str, bytes)) or not content:
+                raise FinancialManifestVerificationError("Original source document bytes are required")
+            raw = content.encode("utf-8") if isinstance(content, str) else content
+            actual_digest = hashlib.sha256(raw).hexdigest()
+        if not isinstance(actual_digest, str) or not _HEX_SHA256.fullmatch(actual_digest):
+            raise FinancialManifestVerificationError("Stored source document digest is invalid")
         if actual_digest != digest:
             raise FinancialManifestVerificationError(
                 f"Source document content hash mismatch: {name}"
