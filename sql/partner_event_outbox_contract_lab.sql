@@ -865,3 +865,120 @@ BEGIN
   END IF;
 END;
 $commission_reconciliation$;
+
+
+-- Generation cost attribution lab. Synthetic provider evidence only.
+-- Keep customer token price, provider cost and FX conversion as separate facts.
+CREATE TABLE partner_outbox_lab.generation_expectations (
+  request_id text PRIMARY KEY,
+  user_id bigint NOT NULL CHECK (user_id > 0),
+  model_key text NOT NULL,
+  charged_tokens bigint NOT NULL CHECK (charged_tokens > 0),
+  settlement_state text NOT NULL CHECK (settlement_state IN ('succeeded','failed_refunded','pending','unknown'))
+);
+
+CREATE TABLE partner_outbox_lab.generation_charge_ledger (
+  request_id text NOT NULL,
+  user_id bigint NOT NULL CHECK (user_id > 0),
+  token_delta bigint NOT NULL CHECK (token_delta <> 0),
+  reason text NOT NULL,
+  PRIMARY KEY (request_id,reason)
+);
+
+-- One request may have multiple provider attempts. Do not treat retries as
+-- free: each provider attempt carries its own actual/estimated evidence.
+CREATE TABLE partner_outbox_lab.provider_generation_attempts (
+  provider_attempt_id text PRIMARY KEY,
+  request_id text NOT NULL REFERENCES partner_outbox_lab.generation_expectations(request_id),
+  provider text NOT NULL,
+  provider_task_id text,
+  attempt_state text NOT NULL CHECK (attempt_state IN ('submitted','succeeded','failed','unknown')),
+  cost_minor_units bigint CHECK (cost_minor_units IS NULL OR cost_minor_units >= 0),
+  currency char(3),
+  cost_basis text NOT NULL CHECK (cost_basis IN ('actual','estimated','unknown')),
+  CHECK (
+    (cost_minor_units IS NULL AND currency IS NULL AND cost_basis='unknown')
+    OR (cost_minor_units IS NOT NULL AND currency IS NOT NULL AND cost_basis IN ('actual','estimated'))
+  )
+);
+
+CREATE INDEX provider_generation_attempts_request_idx
+  ON partner_outbox_lab.provider_generation_attempts(request_id);
+
+CREATE VIEW partner_outbox_lab.generation_cost_reconciliation AS
+SELECT
+  e.request_id,
+  e.user_id,
+  e.model_key,
+  e.charged_tokens,
+  count(a.provider_attempt_id) AS provider_attempt_count,
+  count(*) FILTER (WHERE a.cost_basis='unknown') AS unknown_cost_attempts,
+  count(*) FILTER (WHERE a.cost_basis='estimated') AS estimated_cost_attempts,
+  count(*) FILTER (WHERE a.cost_basis='actual') AS actual_cost_attempts,
+  CASE
+    WHEN count(a.provider_attempt_id)=0 AND e.settlement_state='succeeded' THEN 'missing_provider_attempt'
+    WHEN count(*) FILTER (WHERE a.attempt_state='unknown') > 0 THEN 'provider_outcome_unknown'
+    WHEN count(*) FILTER (WHERE a.cost_basis='unknown') > 0 THEN 'provider_cost_unknown'
+    WHEN count(*) FILTER (WHERE a.cost_basis='estimated') > 0 THEN 'provider_cost_estimated'
+    WHEN e.settlement_state='failed_refunded'
+      AND NOT EXISTS (
+        SELECT 1 FROM partner_outbox_lab.generation_charge_ledger g
+        WHERE g.request_id=e.request_id AND g.user_id=e.user_id
+          AND g.reason='generation_refund' AND g.token_delta=e.charged_tokens
+      ) THEN 'missing_token_refund'
+    WHEN e.settlement_state='succeeded'
+      AND NOT EXISTS (
+        SELECT 1 FROM partner_outbox_lab.generation_charge_ledger g
+        WHERE g.request_id=e.request_id AND g.user_id=e.user_id
+          AND g.reason='generation_debit' AND g.token_delta=-e.charged_tokens
+      ) THEN 'missing_token_debit'
+    ELSE 'evidence_complete'
+  END AS disposition
+FROM partner_outbox_lab.generation_expectations e
+LEFT JOIN partner_outbox_lab.provider_generation_attempts a USING (request_id)
+GROUP BY e.request_id,e.user_id,e.model_key,e.charged_tokens,e.settlement_state;
+
+INSERT INTO partner_outbox_lab.generation_expectations
+  (request_id,user_id,model_key,charged_tokens,settlement_state)
+VALUES
+  ('gen-success',901,'happywan',12,'succeeded'),
+  ('gen-failed',902,'seedance25',8,'failed_refunded'),
+  ('gen-retry',903,'kling',15,'succeeded'),
+  ('gen-no-cost',904,'topaz',4,'succeeded');
+
+INSERT INTO partner_outbox_lab.generation_charge_ledger
+  (request_id,user_id,token_delta,reason)
+VALUES
+  ('gen-success',901,-12,'generation_debit'),
+  ('gen-failed',902,8,'generation_refund'),
+  ('gen-retry',903,-15,'generation_debit'),
+  ('gen-no-cost',904,-4,'generation_debit');
+
+INSERT INTO partner_outbox_lab.provider_generation_attempts
+  (provider_attempt_id,request_id,provider,provider_task_id,attempt_state,cost_minor_units,currency,cost_basis)
+VALUES
+  ('attempt-success-1','gen-success','kie','task-901','succeeded',125,'USD','actual'),
+  ('attempt-failed-1','gen-failed','kie','task-902','failed',25,'USD','actual'),
+  ('attempt-retry-1','gen-retry','kling','task-903-a','failed',40,'USD','actual'),
+  ('attempt-retry-2','gen-retry','kling','task-903-b','succeeded',70,'USD','actual');
+
+DO $generation_cost_reconciliation$
+BEGIN
+  IF (SELECT disposition FROM partner_outbox_lab.generation_cost_reconciliation
+      WHERE request_id='gen-success') <> 'evidence_complete' THEN
+    RAISE EXCEPTION 'successful generation evidence not reconciled';
+  END IF;
+  IF (SELECT disposition FROM partner_outbox_lab.generation_cost_reconciliation
+      WHERE request_id='gen-failed') <> 'evidence_complete' THEN
+    RAISE EXCEPTION 'failed generation refund evidence not reconciled';
+  END IF;
+  IF (SELECT provider_attempt_count FROM partner_outbox_lab.generation_cost_reconciliation
+      WHERE request_id='gen-retry') <> 2 THEN
+    RAISE EXCEPTION 'provider retry costs were not retained as separate attempts';
+  END IF;
+  IF (SELECT disposition FROM partner_outbox_lab.generation_cost_reconciliation
+      WHERE request_id='gen-no-cost') <> 'missing_provider_attempt' THEN
+    RAISE EXCEPTION 'missing provider attempt evidence was not detected';
+  END IF;
+END;
+$generation_cost_reconciliation$;
