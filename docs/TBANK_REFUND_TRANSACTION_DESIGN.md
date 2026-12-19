@@ -744,3 +744,24 @@ For pending/available commission, a transactional adjustment may reduce the elig
 
 No subscription, commission, payout, payment, token balance, SQL migration, or deployed RPC was changed by this audit.
 
+## 27. T-Bank partner outbox acknowledgement must validate business result
+
+A further review of `app/services/tbank_payments.py` found a concrete delivery-acknowledgement bug:
+
+- `deliver_partner()` called `apply_topup_event()` but ignored its returned JSON result.
+- `apply_topup_event()` can return a business rejection such as `{ok: false, reason: ...}` without raising a transport exception.
+- `reconcile()` treats any non-exceptional return as successful delivery. If the Telegram notification also succeeds, `finish_delivery()` clears `next_check_at`.
+- That could permanently acknowledge the partner outbox item even though the commission RPC explicitly rejected the event.
+
+### Remediation implemented in this PR branch
+
+`deliver_partner()` now requires a dictionary result with `ok is True`. Any malformed or rejected result raises a bounded `RuntimeError` containing only the returned reason. This leaves the durable retry marker intact so the recovery loop can retry. Successful idempotent duplicate responses remain accepted.
+
+A regression test covers both the accepted result and a business-level rejection. This change does not modify payment confirmation, token crediting, partner commission policy, database schema, RPC definitions, or any deployed environment.
+
+### Remaining verification
+
+- Confirm the new unit test and T-Bank preflight CI pass on the current PR head.
+- Verify that the deployed partner RPC returns a stable `ok: true` shape for both newly created and duplicate commission events.
+- Keep reconciliation pending when the partner RPC response is missing, malformed, or rejected.
+
