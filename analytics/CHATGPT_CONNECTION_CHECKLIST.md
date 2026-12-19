@@ -98,7 +98,7 @@ Do not apply the SQL migrations to Supabase or production under the current proj
 
 ## 6. Separate service hosting — not performed
 
-The deployment preparation in `analytics/DEPLOYMENT.md` describes a separate Python web service on `feature/nabex-analytics`:
+The deployment preparation in `analytics/DEPLOYMENT.md` describes the existing separate Python web service on `feature/nabex-analytics-core-isolated-v2` (PR #80 branch); it does not deploy PR #104:
 
 - Build: `pip install -r analytics/requirements.txt`
 - Start: `python -m analytics.remote_mcp`
