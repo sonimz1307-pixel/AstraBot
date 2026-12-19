@@ -48,7 +48,7 @@ jobs:
             exit 1
           fi
           sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test <<'SQL'
-          DO $
+          DO $$
           DECLARE v_refunded bigint; v_ledger bigint;
           BEGIN
             SELECT refunded_kopecks INTO v_refunded FROM refund_lab.orders WHERE order_id='order-C';
@@ -57,7 +57,7 @@ jobs:
               RAISE EXCEPTION 'concurrent cumulative refund invariant failed: watermark %, ledger %', v_refunded, v_ledger;
             END IF;
           END;
-          $;
+          $$;
           SQL
           sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -c "SELECT refund_lab.apply_refund('order-D', 'evt-d-3000', 3000)" > /tmp/refund-d1.log 2>&1 &
           p1=$!
@@ -67,7 +67,7 @@ jobs:
           wait "$p2"
           cat /tmp/refund-d1.log /tmp/refund-d2.log
           sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test <<'SQL'
-          DO $
+          DO $$
           BEGIN
             IF (SELECT COUNT(*) FROM refund_lab.events WHERE provider_event_id='evt-d-3000') <> 1 THEN
               RAISE EXCEPTION 'concurrent duplicate event created more than one event';
@@ -79,7 +79,7 @@ jobs:
               RAISE EXCEPTION 'concurrent duplicate event changed watermark incorrectly';
             END IF;
           END;
-          $;
+          $$;
           SQL
       - name: Remove disposable refund transaction lab
         run: sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -c "DROP SCHEMA refund_lab CASCADE"
