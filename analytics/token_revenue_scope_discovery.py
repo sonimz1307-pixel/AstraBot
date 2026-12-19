@@ -58,8 +58,22 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
                     (sorted(period_owners),),
                 )
                 rows = cursor.fetchall()
+                # A Workspace account can have a distinct Telegram ledger
+                # identity. Until both histories can be replayed together,
+                # report the alias explicitly and refuse completeness.
+                cursor.execute(
+                    """
+                    SELECT id, telegram_user_id
+                      FROM public.workspace_accounts
+                     WHERE id = ANY(%s::bigint[])
+                        OR telegram_user_id = ANY(%s::bigint[])
+                    """,
+                    (sorted(period_owners), sorted(period_owners)),
+                )
+                linked_accounts = cursor.fetchall()
             else:
                 rows = []
+                linked_accounts = []
 
     payment_ids = set()
     charge_refs = {}
@@ -75,6 +89,13 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
         blockers.append({"reason": "duplicate_ledger_id_in_owner_history"})
     if len(period_ids) != len(set(period_ids)):
         blockers.append({"reason": "duplicate_ledger_id_in_reporting_period"})
+    for account_id, telegram_id in linked_accounts:
+        if account_id != telegram_id:
+            blockers.append({
+                "account_id": account_id,
+                "telegram_user_id": telegram_id,
+                "reason": "linked_workspace_alias_history_not_enumerated",
+            })
     if not set(period_ids).issubset(set(history_ids)):
         blockers.append({"reason": "reporting_period_ledger_missing_from_owner_history"})
     blockers.extend([
