@@ -183,6 +183,15 @@ must be reconciled against the actual provider refund status and the original
 payment before any separate reversal transaction is designed. No real refund
 records or billing database were accessed.
 
+The lab now exposes a read-only `refund_followup_reconciliation` view. It
+classifies partial/full/over refunds and explicitly marks token and (when
+applicable) partner-commission follow-up as requiring review. It does not
+perform token clawbacks or commission reversals: the current payment lab does
+not attribute later token consumption to an individual purchased pack, and
+the authoritative partner commission calculation/reversal rules have not
+been validated against live billing data. This prevents a cash refund from
+being incorrectly translated into a blind balance debit or commission change.
+
 ## Required staging validation before any live reconciliation
 
 The repository's application billing paths use Supabase tables and RPCs
