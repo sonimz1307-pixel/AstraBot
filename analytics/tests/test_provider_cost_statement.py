@@ -79,10 +79,10 @@ class ProviderCostStatementIntegrationTests(unittest.TestCase):
         self.assertIsNone(result["cash_surplus_after_tax"])
         self.assertEqual(result["payment_fee_reconciliation"]["missing_fee_ids"], ["fee-1"])
 
-    def test_verified_empty_invoice_export_is_zero_cost(self):
+    def test_empty_provider_cost_rows_do_not_prove_zero_cost_or_profit(self):
         result = self.statement([])
-        self.assertEqual(result["provider_costs"], Decimal("0.00"))
-        self.assertEqual(result["cash_surplus_after_tax"], Decimal("700.00"))
+        self.assertIsNone(result["provider_costs"])
+        self.assertIsNone(result["cash_surplus_after_tax"])
 
 
 if __name__ == "__main__":
