@@ -63,6 +63,50 @@ class YooKassaPartnerDeliveryTests(unittest.IsolatedAsyncioTestCase):
         )
         enqueue.assert_awaited_once()
 
+    async def test_applied_payment_replay_retries_partner_enqueue(self):
+        enqueue = AsyncMock(return_value=True)
+        namespace = {
+            "Any": Any,
+            "Dict": Dict,
+            "Optional": Optional,
+            "asyncio": __import__("asyncio"),
+            "get_balance": AsyncMock(return_value=100),
+            "get_subscription_plan": AsyncMock(return_value={}),
+            "tg_send_message": AsyncMock(),
+            "_help_menu_for": lambda uid: {},
+            "_enqueue_partner_topup_event": enqueue,
+        }
+        post_apply = _extract_function("_yookassa_post_apply_side_effects", namespace)
+        # Payment is already applied; a webhook replay must still retry the
+        # partner event, while it must not repeat buyer notification/credit.
+        await post_apply({
+            "user_id": 101, "payment_id": "yk-replay-1", "tokens": 50,
+            "amount_rub": 100, "payment_type": "topup", "newly_applied": False,
+        }, event="payment.succeeded")
+        enqueue.assert_awaited_once()
+        namespace["tg_send_message"].assert_not_awaited()
+
+    async def test_partner_enqueue_error_escapes_post_apply_for_webhook_retry(self):
+        enqueue = AsyncMock(side_effect=RuntimeError("redis unavailable"))
+        namespace = {
+            "Any": Any,
+            "Dict": Dict,
+            "Optional": Optional,
+            "asyncio": __import__("asyncio"),
+            "get_balance": AsyncMock(return_value=100),
+            "get_subscription_plan": AsyncMock(return_value={}),
+            "tg_send_message": AsyncMock(),
+            "_help_menu_for": lambda uid: {},
+            "_enqueue_partner_topup_event": enqueue,
+        }
+        post_apply = _extract_function("_yookassa_post_apply_side_effects", namespace)
+        with self.assertRaisesRegex(RuntimeError, "redis unavailable"):
+            await post_apply({
+                "user_id": 101, "payment_id": "yk-replay-2", "tokens": 50,
+                "amount_rub": 100, "payment_type": "topup", "newly_applied": False,
+            }, event="payment.succeeded")
+        enqueue.assert_awaited_once()
+
     def test_yookassa_post_apply_requires_partner_queue_ack(self):
         tree = ast.parse(MAIN.read_text(encoding="utf-8"))
         side_effects = next(
