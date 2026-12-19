@@ -464,7 +464,9 @@ class Kling3KieReconcilerSafetyTests(unittest.TestCase):
         self.assertLess(proof, refund)
         self.assertIn('if enqueue_proof is None:', source)
         self.assertIn('"wan3_manual_review_required": True', source)
-        self.assertIn('if enqueue_proof is True:', source)
+        self.assertIn('if enqueue_proof is False:', source)
+        self.assertIn('enqueue confirmed after transient error', source)
+        self.assertNotIn('if enqueue_proof:', source)
 
 
 if __name__ == "__main__":
