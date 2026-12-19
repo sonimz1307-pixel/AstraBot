@@ -44,6 +44,7 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
             self.legacy_list,
             queue_redis._reliable_dedupe_key(self.queue_name, self.job_id),
             queue_redis._reliable_state_key(self.queue_name, self.job_id),
+            queue_redis._reliable_submission_key(self.queue_name, self.job_id),
         ]
         try:
             await self.redis.delete(*keys)
@@ -243,6 +244,45 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
             "chat_worker", "tg_chat", str(os.getpid()),
         ])
         self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
+
+
+    async def test_fenced_enqueue_detects_missing_stream_entry_without_requeue(self):
+        job = {
+            "job_id": self.job_id,
+            "kind": "paid_video_generation",
+            "chat_id": 70004,
+            "user_id": 70004,
+            "prompt": "synthetic payload",
+        }
+        nonce = "synthetic-submission-nonce"
+        owner = "synthetic-owner"
+        submission_key = queue_redis._reliable_submission_key(self.queue_name, self.job_id)
+        dedupe_key = queue_redis._reliable_dedupe_key(self.queue_name, self.job_id)
+        await self.redis.hset(submission_key, mapping={
+            "nonce": nonce, "owner_token": owner, "status": "charged",
+        })
+
+        first = await queue_redis.enqueue_reliable_submission_job(
+            job, self.queue_name, submission_nonce=nonce, owner_token=owner,
+        )
+        self.assertEqual(first, {"status": "enqueued", "enqueued": True, "inserted": True})
+        stream_id = await self.redis.get(dedupe_key)
+        self.assertRegex(stream_id, r"^\d+-\d+$")
+        self.assertEqual(await self.redis.xlen(self.stream), 1)
+
+        duplicate = await queue_redis.enqueue_reliable_submission_job(
+            job, self.queue_name, submission_nonce=nonce, owner_token="retry-owner",
+        )
+        self.assertEqual(duplicate, {"status": "enqueued", "enqueued": True, "inserted": False})
+        self.assertEqual(await self.redis.xlen(self.stream), 1)
+
+        await self.redis.xdel(self.stream, stream_id)
+        missing = await queue_redis.enqueue_reliable_submission_job(
+            job, self.queue_name, submission_nonce=nonce, owner_token="retry-owner",
+        )
+        self.assertEqual(missing, {"status": "entry_missing", "enqueued": False, "inserted": False})
+        self.assertEqual(await self.redis.xlen(self.stream), 0)
+        self.assertEqual(await self.redis.hget(submission_key, "status"), "enqueued")
 
 
 if __name__ == "__main__":
