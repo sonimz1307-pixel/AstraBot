@@ -1,3 +1,13 @@
+## Partner commission no-referral outcome
+
+A successfully paid T-Bank order may belong to a buyer who has no referral.
+The partner RPC outcome `{"ok": false, "reason": "no_referral"}` is an explicit
+business no-op and must not keep the T-Bank delivery marker retrying forever.
+Only this exact outcome is acknowledged as a no-op. Transport errors,
+malformed responses and other negative commission outcomes remain retryable.
+This contract is covered by an isolated unit test; the live RPC response still
+requires confirmation in an approved staging billing environment.
+
 # T-Bank refund/reversal work — staging gate
 
 ## Current finding
