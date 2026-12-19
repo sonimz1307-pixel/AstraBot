@@ -84,7 +84,13 @@ Required next design:
 4. Re-enqueue only when the system can prove no provider submission started and the durable payload is available. Ambiguous submissions remain manual-review cases.
 5. Add fault-injection tests for stream loss with receipt retained, total Redis loss, payload-store outage, duplicate reconciliation and provider-started ambiguity.
 
-No existing independent durable payload store was confirmed in the inspected repository. This remains a release blocker, not a completed feature.
+The storage inventory was extended across the repository:
+- `chat_attachment_storage.py` uploads to Supabase Storage (default bucket `workspace-videos`); this is not eligible under the current no-Supabase-changes boundary.
+- Workspace video-edit jobs persist `payload_json` in Supabase tables, also outside the permitted boundary.
+- `requirements.txt` includes Supabase and Redis clients but no S3/R2/MinIO SDK. A repository search found no configured S3 endpoint, R2 credentials or MinIO integration.
+- The isolated Timeweb Redis/Worker deployment documented for HappyWan is not an approved shared payload store for Kling; its topology explicitly isolates that worker and Redis, and it is not connected to the active Workspace/Telegram producer path.
+
+No already-approved independent payload store was confirmed in the inspected repository. Do not silently repurpose Supabase Storage, the HappyWan isolated host, or ephemeral Render filesystems. This remains a release blocker, not a completed feature.
 
 ## Safety boundary
 
