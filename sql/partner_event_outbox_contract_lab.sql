@@ -80,6 +80,7 @@ SELECT
   p.payment_id,
   CASE
     WHEN l.payment_id IS NULL THEN 'missing_ledger'
+    WHEN l.user_id <> p.user_id OR l.token_delta <> p.tokens THEN 'ledger_payload_mismatch'
     WHEN p.partner_eligible AND o.event_id IS NULL THEN 'missing_outbox'
     WHEN NOT p.partner_eligible AND o.event_id IS NOT NULL THEN 'unexpected_outbox'
     WHEN p.partner_eligible AND (
@@ -449,9 +450,12 @@ INSERT INTO partner_outbox_lab.payments(
   provider,payment_id,user_id,amount_kopecks,tokens,partner_eligible,referred_user_id
 ) VALUES
   ('tbank','tb-missing-ledger',911,13000,650,false,NULL),
-  ('yookassa','yk-payload-mismatch',912,14000,700,true,912);
+  ('yookassa','yk-payload-mismatch',912,14000,700,true,912),
+  ('tbank','tb-ledger-payload-mismatch',913,15000,750,false,NULL);
 INSERT INTO partner_outbox_lab.balance_ledger(provider,payment_id,user_id,token_delta)
-VALUES ('yookassa','yk-payload-mismatch',912,700);
+VALUES
+  ('yookassa','yk-payload-mismatch',912,700),
+  ('tbank','tb-ledger-payload-mismatch',914,749);
 INSERT INTO partner_outbox_lab.partner_event_outbox(
   provider,source_payment_id,referred_user_id,payment_amount_kopecks,purchased_tokens
 ) VALUES ('yookassa','yk-payload-mismatch',912,13900,700);
@@ -473,6 +477,12 @@ BEGIN
     AND disposition='outbox_payload_mismatch';
   IF v_mismatch <> 1 THEN
     RAISE EXCEPTION 'immutable outbox payload mismatch was not detected';
+  END IF;
+
+  IF (SELECT count(*) FROM partner_outbox_lab.payment_event_reconciliation
+      WHERE provider='tbank' AND payment_id='tb-ledger-payload-mismatch'
+        AND disposition='ledger_payload_mismatch') <> 1 THEN
+    RAISE EXCEPTION 'ledger user/token payload mismatch was not detected';
   END IF;
 END;
 $payload_reconciliation$;
