@@ -29,6 +29,62 @@ Official references:
 
 This is a release blocker for refund/reversal correctness.
 
+## Confirmed application-level failure paths
+
+The current `app/services/tbank_payments.py` implementation has three separate gaps:
+
+1. `CANCELED` currently groups `REVERSED` and `REFUNDED` with pre-settlement terminal statuses.
+   The reconciliation path then calls `cancel_pending`, which only changes rows whose local
+   state is `pending`. It has no compensation path for an order already in `applied`.
+2. The webhook status allowlist does not include `PARTIAL_REVERSED` or
+   `PARTIAL_REFUNDED`. Those notifications are ignored rather than reconciled.
+3. `matches_order` currently accepts an amount less than or equal to the original amount
+   for selected refund statuses, based on an unverified assumption that `GetState.Amount`
+   means the remaining amount. This is not a safe basis for a refund delta.
+
+Do not fix these by simply adding the two partial statuses to `CANCELED`. That would
+still conflate authorization release with refund of a settled payment, and could mark a
+settled purchase as canceled without reversing its entitlement or partner accounting.
+
+## Provider status versus local financial state
+
+Keep the provider's raw status and the application's financial disposition separate.
+The provider status is evidence to reconcile; it is not itself permission to mutate a
+balance. Proposed handling boundary:
+
+| Provider status | Payment phase | Required application action |
+| --- | --- | --- |
+| `CONFIRMED` | Settled | Verify original payment identity and amount; apply the purchase exactly once. |
+| `REVERSED` | Authorization not settled | Verify with `GetState`; do not create a token credit or a refund credit. |
+| `PARTIAL_REVERSED` | Authorization not settled | Reconcile the remaining authorized/settled amount using documented provider semantics; do not infer a settled refund. |
+| `REFUNDED` | Settled, fully refunded | Reconcile cumulative refund to the original payment; create one immutable compensation event. |
+| `PARTIAL_REFUNDED` | Settled, partly refunded | Reconcile cumulative refund and apply only the newly verified delta, once. |
+| Any unknown or contradictory status | Unknown | Preserve current accounting state, record a reviewable reconciliation failure, and do not mutate entitlements. |
+
+This table is a conservative application contract, not a claim that `GetState` exposes
+a particular amount field for every terminal/payment method. Exact provider amount semantics
+must be confirmed before implementing any delta calculation.
+
+## Refund amount and event identity contract
+
+- Preserve the original `Amount` and original `PaymentId` as immutable sale facts.
+- Store refund amounts as integer kopecks. A refund request amount, a cumulative refunded
+  amount, an outstanding/remaining amount, and an authorization amount are distinct values.
+- Before implementation, prove which values the bank returns from `GetState` and the
+  notification for full and partial refunds, using official documentation and sandbox
+  fixtures. If cumulative refunded amount is not exposed, use a separately authenticated
+  provider operation/history that provides it; do not guess by subtracting an ambiguous
+  `Amount`.
+- A stable event key must be derived from a provider-supplied unique operation identifier
+  when available. If no unique refund operation identifier is supplied, serialize per
+  payment and reconcile cumulative state before creating a delta event. Do not invent
+  uniqueness from notification arrival time.
+- Enforce `0 <= cumulative_refunded <= original_amount` and monotonicity under a row lock.
+  A stale or out-of-order notification must never reduce the recorded cumulative amount.
+- Reject currency, terminal, order, payment identity, amount, and state regressions before
+  entering the compensation transaction.
+
+
 ## Why no executable migration is included yet
 
 A safe refund implementation must be based on the exact staging schema and installed
