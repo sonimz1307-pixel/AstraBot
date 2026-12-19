@@ -274,6 +274,28 @@ class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restore_state.await_args.kwargs["updates"]["task_id"], "kie-task-durable")
         self.assertEqual(restore_state.await_args.kwargs["updates"]["recovered_from"], "billing_ledger")
 
+    async def test_ambiguous_provider_submission_marker_blocks_second_create(self):
+        job = {
+            "job_id": "kling-job-ambiguous",
+            "charge_ref_id": "12345678-1234-4234-8234-123456789abc",
+        }
+        with patch.object(worker, "get_wan3_charge_meta", return_value={
+            "kling3_provider_submission_started": True,
+        }):
+            with self.assertRaises(worker.Kling3KieSubmissionUnknownError):
+                await worker._kling3_kie_resolve_task_id(job=job, state={})
+
+    async def test_manual_review_marker_blocks_second_create(self):
+        job = {
+            "job_id": "kling-job-review",
+            "charge_ref_id": "12345678-1234-4234-8234-123456789abc",
+        }
+        with patch.object(worker, "get_wan3_charge_meta", return_value={
+            "wan3_manual_review_required": True,
+        }):
+            with self.assertRaises(worker.Kling3KieSubmissionUnknownError):
+                await worker._kling3_kie_resolve_task_id(job=job, state={})
+
     async def test_redis_task_state_takes_precedence_over_billing_lookup(self):
         with patch.object(worker, "get_wan3_charge_meta") as read_ledger:
             task_id = await worker._kling3_kie_resolve_task_id(
@@ -307,7 +329,7 @@ class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
              patch.object(jobs, "refund_wan3_once", return_value=True) as refund:
             create.return_value = {"data": {"taskId": "kie-task-fail"}}
             ok = await jobs.process_tg_kling3_kie_video_job(
-                self.job, on_provider_task_id=AsyncMock()
+                self.job, on_provider_task_id=AsyncMock(), before_provider_submit=AsyncMock()
             )
         self.assertFalse(ok)
         refund.assert_called_once()
@@ -335,7 +357,7 @@ class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
              patch.object(jobs, "refund_wan3_once", return_value=False) as refund:
             with self.assertRaisesRegex(RuntimeError, "requires retry without refund"):
                 await jobs.process_tg_kling3_kie_video_job(
-                    self.job, on_provider_task_id=AsyncMock()
+                    self.job, on_provider_task_id=AsyncMock(), before_provider_submit=AsyncMock()
                 )
         refund.assert_called_once()
         self.send_message.assert_not_awaited()
@@ -346,7 +368,9 @@ class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
             new=AsyncMock(side_effect=jobs.Kling3KieSubmissionUnknownError("network timeout")),
         ), patch.object(jobs, "add_tokens") as refund:
             with self.assertRaises(jobs.Kling3KieSubmissionUnknownError):
-                await jobs.process_tg_kling3_kie_video_job(self.job)
+                await jobs.process_tg_kling3_kie_video_job(
+                    self.job, before_provider_submit=AsyncMock()
+                )
         refund.assert_not_called()
         self.send_message.assert_awaited_once()
 
