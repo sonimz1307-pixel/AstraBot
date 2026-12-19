@@ -54,6 +54,32 @@ BEGIN
             p_payment_provider,
             coalesce(p_meta, '{}'::jsonb)
         );
+
+        -- The legacy RPC can return duplicate=true from its own pre-check
+        -- without raising unique_violation. Validate that path too.
+        IF coalesce((v_result->>'duplicate')::boolean, false) THEN
+            SELECT id, partner_user_id, referred_user_id, payment_provider,
+                   payment_amount_rub, purchased_tokens, commission_amount_rub
+              INTO v_existing
+              FROM public.partner_commissions
+             WHERE source_payment_id = btrim(p_source_payment_id)
+             LIMIT 1;
+
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'duplicate commission result has no persisted payment row';
+            END IF;
+
+            IF v_existing.referred_user_id IS DISTINCT FROM p_referred_user_id
+               OR v_existing.payment_provider IS DISTINCT FROM p_payment_provider
+               OR v_existing.payment_amount_rub IS DISTINCT FROM p_payment_amount_rub
+               OR v_existing.purchased_tokens IS DISTINCT FROM p_purchased_tokens THEN
+                RETURN jsonb_build_object(
+                    'ok', false,
+                    'duplicate', false,
+                    'reason', 'payment_identity_payload_conflict'
+                );
+            END IF;
+        END IF;
     EXCEPTION WHEN unique_violation THEN
         GET STACKED DIAGNOSTICS v_constraint_name = CONSTRAINT_NAME;
 
