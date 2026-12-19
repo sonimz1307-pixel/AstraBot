@@ -157,3 +157,12 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 - Follow-up security hardening removed the trusted-key parameter from both public import functions and added tests for the server-owned registry and fail-closed behavior. Latest code/test commit: 4d34777c674e623808b069a0d5d08e3694b31246. GitHub Actions for the latest head must complete before this change is considered CI-verified.
 - The configured registry is currently empty in the example file. No real provider-issued Ed25519 manifests or operator-approved public keys have been supplied, so this is not yet a live authenticity integration.
 - PR #80 remains Draft. No merge, staging deployment, production change, Supabase change, live financial import or paid generation was performed.
+
+
+## Public import trust-boundary regression (2026-12-19)
+
+- Added a regression test that both authenticated public import entry points reject a caller-supplied trusted-key registry with TypeError before any database write.
+- This explicitly locks in the server-owned trust boundary for provider-cost and payment-fee imports.
+- Code/test commit: bebfa0a8cb41b56cfa6a58e76f4056c13c964068. The new head must pass the isolated analytics workflow and the other PR checks before being considered CI-verified.
+- The deployment environment still has no operator-approved signer key configured, and the sample environment value is intentionally empty. Real signed source exports are not yet available; this remains a fail-closed integration contract.
+- PR #80 remains Draft. No merge, deployment, Supabase change, live financial import or paid generation was performed.
