@@ -67,6 +67,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_kling45_runner.py' -v
       - name: Test Kling 4.5 webhook signature contract
         run: python -m unittest discover -s tests -p 'test_kling45_webhook.py' -v
+      - name: Test Kling 4.5 atomic billing contract
+        run: python -m unittest discover -s tests -p 'test_kling45_billing.py' -v
       - name: Test Seedance 2.5 Workspace refund confirmation without Supabase
         run: python -m unittest discover -s tests -p 'test_seedance25_refund_safety.py' -v
       - name: Test refund SQL candidate in disposable PostgreSQL
