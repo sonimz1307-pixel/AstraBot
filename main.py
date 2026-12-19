@@ -629,39 +629,60 @@ def _partner_payout_looks_like_card(text: str) -> bool:
 
 
 def _partner_payout_resolve_user_id_sync(telegram_user_id: int) -> int:
-    """Resolve payout owner strictly; never fall back to another id on DB errors."""
+    """Only a successful empty lookup permits a Telegram-only owner."""
     uid = int(telegram_user_id or 0)
-    if uid <= 0:
-        raise PartnerPayoutStateUnavailable("Некорректный Telegram user id")
-    if sb is None:
-        raise PartnerPayoutStateUnavailable("Supabase недоступен")
+    if uid <= 0 or sb is None:
+        raise PartnerPayoutStateUnavailable("Не удалось проверить владельца выплат")
     try:
         res = (
             sb.table("workspace_accounts")
             .select("id,telegram_user_id")
             .eq("telegram_user_id", uid)
-            .limit(1)
+            .limit(2)
             .execute()
         )
     except Exception as exc:
         raise PartnerPayoutStateUnavailable("Не удалось определить партнёрский аккаунт") from exc
-    rows = getattr(res, "data", None) or []
-    if rows:
-        account_id = int((rows[0] or {}).get("id") or 0)
-        if account_id > 0:
-            return account_id
-    # Bot-only / legacy partner account: Telegram id is the accounting id, but
-    # only after a successful workspace lookup proved that no link exists.
-    return uid
+    rows = getattr(res, "data", None)
+    if not isinstance(rows, list) or getattr(res, "error", None) or len(rows) > 1:
+        raise PartnerPayoutStateUnavailable("Неоднозначный ответ при поиске владельца")
+    if not rows:
+        return uid
+    row = rows[0]
+    if isinstance(row, dict) and str(row.get("telegram_user_id")) == str(uid):
+        value = str(row.get("id"))
+        if value.isascii() and value.isdecimal() and len(value) <= 19 and 0 < int(value) < 2**63:
+            return int(value)
+    raise PartnerPayoutStateUnavailable("Не удалось подтвердить связь аккаунтов")
 
 
 async def _partner_payout_resolve_user_id(telegram_user_id: int) -> int:
+    # Only retry this SELECT. Dashboard initialization and payout writes are outside.
+    async def lookup() -> int:
+        for attempt in (1, 2):
+            try:
+                return await asyncio.to_thread(_partner_payout_resolve_user_id_sync, int(telegram_user_id))
+            except PartnerPayoutStateUnavailable as exc:
+                cause = exc.__cause__
+                status = getattr(getattr(cause, "response", None), "status_code", None)
+                retry = attempt == 1 and (
+                    isinstance(cause, (httpx.NetworkError, httpx.TimeoutException,
+                                       httpx.RemoteProtocolError, ConnectionError, TimeoutError))
+                    or status in (502, 503, 504)
+                )
+                logging.warning(
+                    "partner_owner_lookup attempt=%s error=%s retry=%s",
+                    attempt, type(cause or exc).__name__, retry,
+                )
+                if not retry:
+                    raise
+                await asyncio.sleep(0.25)
+        raise PartnerPayoutStateUnavailable("Не удалось проверить аккаунт")
+
     try:
-        return await asyncio.wait_for(
-            asyncio.to_thread(_partner_payout_resolve_user_id_sync, int(telegram_user_id)),
-            timeout=PARTNER_PAYOUT_RESOLVE_TIMEOUT_SEC,
-        )
+        return await asyncio.wait_for(lookup(), timeout=PARTNER_PAYOUT_RESOLVE_TIMEOUT_SEC)
     except asyncio.TimeoutError as exc:
+        logging.warning("partner_owner_lookup deadline_exceeded")
         raise PartnerPayoutStateUnavailable("Таймаут определения партнёрского аккаунта") from exc
 
 
@@ -689,7 +710,8 @@ async def _partner_payout_history_text(user_id: int) -> str:
         partner_user_id = await _partner_payout_resolve_user_id(int(user_id))
         dashboard = await asyncio.wait_for(asyncio.to_thread(get_partner_dashboard, partner_user_id), timeout=20)
     except Exception as exc:
-        return f"⚠️ Не удалось загрузить историю выплат: {str(exc)[:220]}"
+        logging.warning("partner_payout_history error=%s", type(exc).__name__)
+        return "⚠️ История выплат временно недоступна. Попробуйте позже."
     stats = dashboard.get("stats") if isinstance(dashboard, dict) else {}
     payouts = dashboard.get("payouts") if isinstance(dashboard, dict) else []
     available = float((stats or {}).get("available_balance_rub") or 0)
@@ -720,7 +742,14 @@ async def _start_partner_payout_flow(chat_id: int, user_id: int) -> None:
         partner_user_id = await _partner_payout_resolve_user_id(int(user_id))
         dashboard = await asyncio.wait_for(asyncio.to_thread(get_partner_dashboard, partner_user_id), timeout=20)
     except Exception as exc:
-        await tg_send_message(chat_id, f"❌ Не удалось открыть выплаты: {str(exc)[:240]}")
+        logging.warning("partner_payout_open error=%s", type(exc).__name__)
+        await tg_send_message(
+            chat_id,
+            "Не удалось открыть выплаты. Новая заявка не создана. Попробуйте ещё раз через минуту.",
+            reply_markup={"inline_keyboard": [[
+                {"text": "Повторить открытие выплат", "callback_data": "partner_payout:start"}
+            ]]},
+        )
         return
 
     stats = dashboard.get("stats") if isinstance(dashboard, dict) else {}
