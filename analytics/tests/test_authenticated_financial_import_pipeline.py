@@ -78,7 +78,7 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
         self.assertTrue(result["signature_verified"])
         self.assertEqual(result["documents"][0]["content_sha256"], digest)
 
-    def test_signed_provider_cost_import_is_verified_before_persistence(self):
+    def test_signed_provider_cost_is_persisted_for_staging_but_not_release_eligible(self):
         content = (
             "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\n"
             "cost-1,kie,Seedance 2.5,task-1,1.25,USD,2026-12-10,invoice.csv"
@@ -88,18 +88,18 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
             source_system="kie-billing-export", account_id="kie-account-main",
             document="invoice.csv", count=1, currency="USD", total="1.25",
         )
-        with self.assertRaisesRegex(ValueError, "incomplete"):
-            import_authenticated_provider_cost_csv_to_staging(
-                self.conn, content=content, source_document="invoice.csv",
-                manifest=manifest,
-                source_system="kie-billing-export", account_id="kie-account-main",
-                period_start="2026-12-01", period_end="2027-01-01",
-            )
-        # Signature and row controls match, but source-scope authority is not
-        # attested; the authenticated release path must fail closed.
-        self.conn.execute.assert_not_called()
+        result = import_authenticated_provider_cost_csv_to_staging(
+            self.conn, content=content, source_document="invoice.csv",
+            manifest=manifest,
+            source_system="kie-billing-export", account_id="kie-account-main",
+            period_start="2026-12-01", period_end="2027-01-01",
+        )
+        self.assertTrue(result["authenticated"])
+        self.assertTrue(result["coverage"]["is_complete"])
+        self.assertFalse(result["release_eligible"])
+        self.conn.execute.assert_called_once()
 
-    def test_signed_fee_import_uses_fee_ids_and_currency_controls(self):
+    def test_signed_fee_is_persisted_for_staging_but_not_release_eligible(self):
         content = (
             "fee_id,payment_id,shop_account,amount,currency,charged_at,source_document\n"
             "fee-1,payment-1,main,12.50,RUB,2026-12-10,fees.csv"
@@ -109,14 +109,16 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
             source_system="processor-settlement", account_id="shop-main",
             document="fees.csv", count=1, currency="RUB", total="12.50",
         )
-        with self.assertRaisesRegex(ValueError, "incomplete"):
-            import_authenticated_payment_fee_csv_to_staging(
-                self.conn, content=content, source_document="fees.csv",
-                manifest=manifest,
-                source_system="processor-settlement", account_id="shop-main",
-                period_start="2026-12-01", period_end="2027-01-01",
-            )
-        self.conn.execute.assert_not_called()
+        result = import_authenticated_payment_fee_csv_to_staging(
+            self.conn, content=content, source_document="fees.csv",
+            manifest=manifest,
+            source_system="processor-settlement", account_id="shop-main",
+            period_start="2026-12-01", period_end="2027-01-01",
+        )
+        self.assertTrue(result["authenticated"])
+        self.assertTrue(result["coverage"]["is_complete"])
+        self.assertFalse(result["release_eligible"])
+        self.conn.execute.assert_called_once()
 
     def test_invalid_signature_blocks_database_write(self):
         content = (
@@ -171,14 +173,14 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
         with patch.dict(os.environ, {
             "NABEX_FINANCIAL_MANIFEST_PUBLIC_KEYS_JSON": json.dumps(self.keys),
         }):
-            with self.assertRaisesRegex(ValueError, "incomplete"):
-                import_authenticated_provider_cost_csv_to_staging(
-                    self.conn, content=content, source_document="invoice.csv",
-                    manifest=manifest, source_system="kie-billing-export",
-                    account_id="kie-account-main", period_start="2026-12-01",
-                    period_end="2027-01-01",
-                )
-        self.conn.execute.assert_not_called()
+            result = import_authenticated_provider_cost_csv_to_staging(
+                self.conn, content=content, source_document="invoice.csv",
+                manifest=manifest, source_system="kie-billing-export",
+                account_id="kie-account-main", period_start="2026-12-01",
+                period_end="2027-01-01",
+            )
+            self.assertFalse(result["release_eligible"])
+        self.conn.execute.assert_called_once()
 
     def test_missing_operator_registry_blocks_import_before_database_write(self):
         content = (
