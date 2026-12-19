@@ -19,6 +19,8 @@ from app.services.partner_program import (
     PartnerProgramError,
     admin_list_partners,
     admin_list_payouts,
+    partner_rewards_mode,
+    admin_payout_columns,
     admin_mark_payout_paid,
     admin_reject_payout,
     bind_referral,
@@ -709,7 +711,8 @@ async def partner_admin_user_overview(
     generations.sort(key=lambda r: str((r or {}).get("created_at") or ""), reverse=True)
     generations = generations[: max(1, min(int(generation_limit or 40), 100))]
     partner = _partner_info_for_user(effective_id)
-    payouts = _try_ordered_rows("partner_payouts", select="*", order="created_at", desc=True, limit=30, partner_user_id=effective_id)
+    reward_mode = partner_rewards_mode()
+    payouts = _try_ordered_rows("partner_payouts", select=admin_payout_columns(reward_mode), order="created_at", desc=True, limit=30, partner_user_id=effective_id)
     commissions = _try_ordered_rows("partner_commissions", select="*", order="created_at", desc=True, limit=30, partner_user_id=effective_id)
     try:
         subscription = get_current_subscription(effective_id)
@@ -734,7 +737,9 @@ async def partner_admin_user_overview(
         "payments": _payment_like_rows(ledger_items),
         "generations": generations,
         "partner": partner,
-        "partner_payouts": [serialize_payout(row, include_sensitive=True) for row in payouts],
+        "partner_rewards_mode": reward_mode,
+        "partner_payouts_read_only": reward_mode != "rub",
+        "partner_payouts": [serialize_payout(row, include_sensitive=reward_mode == "rub") for row in payouts],
         "partner_commissions": commissions,
     }
 
