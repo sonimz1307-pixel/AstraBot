@@ -309,7 +309,13 @@ async def handle_notice(body):
         raise PermissionError("Неверная подпись.")
     order_ref = str(body.get("OrderId", ""))
     status = body.get("Status")
-    if not order_ref.startswith("nbx-") or status not in CANCELED | {"CONFIRMED"}:
+    if not order_ref.startswith("nbx-"):
+        return
+    if status in {"REFUNDING", "REVERSING", "REVERSED", "PARTIAL_REVERSED", "REFUNDED", "PARTIAL_REFUNDED"}:
+        # Never acknowledge refund/reversal evidence until durable reconciliation
+        # exists. The webhook boundary maps this failure to a retryable response.
+        raise RuntimeError(f"Unsupported T-Bank refund/reversal status requires reconciliation: {status}")
+    if status not in CANCELED | {"CONFIRMED"}:
         return
     oid = str(UUID(order_ref[4:]))
     order = await asyncio.to_thread(lookup, oid)
