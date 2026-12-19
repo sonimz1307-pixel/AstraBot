@@ -7,6 +7,19 @@ const root = path.join(__dirname, '..');
 const helper = fs.readFileSync(path.join(root, 'static/nabex-telegram-auth.js'), 'utf8');
 const account = fs.readFileSync(path.join(root, 'webapp_account.html'), 'utf8');
 const topup = fs.readFileSync(path.join(root, 'webapp_topup.html'), 'utf8');
+const workspace = fs.readFileSync(path.join(root, 'web_workspace_frontend/app.js'), 'utf8');
+
+// Account identity must come only from signed Telegram initData, never a URL uid.
+const accountLoader = scriptFunction(account, 'loadAccount', 'document.addEventListener');
+assert.doesNotMatch(accountLoader, /query\.get\(["'](?:uid|tg_user_id|user_id)["']\)/);
+assert.match(accountLoader, /fetch\(["']\/api\/tg\/account["']/);
+assert.match(accountLoader, /X-Telegram-Init-Data/);
+
+// Partner campaign source survives the registration hand-off to the bind API.
+assert.match(workspace, /PARTNER_REF_SOURCE_KEY/);
+assert.match(workspace, /BOOT_QUERY\.get\(['"]ref_source['"]\)/);
+assert.match(workspace, /body: JSON\.stringify\(\{ ref_code: code, source \}\)/);
+let checks = 0;
 let checks = 0;
 
 function scriptFunction(html, name, next) {
