@@ -1473,6 +1473,9 @@ async def process_partner_event(job: Dict[str, Any]) -> None:
             )
         )
         print(f"[partner_worker] topup result={result}", flush=True)
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            reason = str(result.get("reason") or "invalid_partner_rpc_result") if isinstance(result, dict) else "invalid_partner_rpc_result"
+            raise RuntimeError(f"partner top-up commission was not confirmed: {reason}")
         return
 
     if kind == "partner_payout_created":
