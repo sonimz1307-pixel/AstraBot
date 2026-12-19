@@ -104,6 +104,20 @@ LEFT JOIN partner_outbox_lab.payments p
   ON p.provider=o.provider AND p.payment_id=o.source_payment_id
 WHERE p.payment_id IS NULL;
 
+CREATE TABLE partner_outbox_lab.payment_refunds (
+  provider text NOT NULL,
+  refund_id text NOT NULL,
+  payment_id text NOT NULL,
+  amount_kopecks bigint NOT NULL CHECK (amount_kopecks > 0),
+  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (provider, refund_id),
+  FOREIGN KEY (provider, payment_id)
+    REFERENCES partner_outbox_lab.payments(provider, payment_id)
+);
+
+CREATE INDEX payment_refunds_by_payment_idx
+  ON partner_outbox_lab.payment_refunds(provider,payment_id);
+
 CREATE TABLE partner_outbox_lab.partner_commissions (
   commission_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   provider text NOT NULL,
@@ -181,6 +195,54 @@ BEGIN
   RETURN true;
 END;
 $$;
+
+-- Records provider refunds idempotently and prevents cumulative refunds
+-- from exceeding the original captured payment. This lab does not mutate
+-- token balances or partner commissions; those require a separate reviewed
+-- reversal contract.
+CREATE OR REPLACE FUNCTION partner_outbox_lab.apply_refund(
+  p_provider text, p_refund_id text, p_payment_id text, p_amount_kopecks bigint
+) RETURNS boolean LANGUAGE plpgsql AS $refund$
+DECLARE
+  v_payment partner_outbox_lab.payments%ROWTYPE;
+  v_existing partner_outbox_lab.payment_refunds%ROWTYPE;
+  v_refunded bigint;
+BEGIN
+  SELECT * INTO v_payment
+  FROM partner_outbox_lab.payments
+  WHERE provider=p_provider AND payment_id=p_payment_id
+  FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'refund source payment not found';
+  END IF;
+  IF p_amount_kopecks IS NULL OR p_amount_kopecks <= 0
+     OR p_refund_id IS NULL OR length(btrim(p_refund_id))=0 THEN
+    RAISE EXCEPTION 'invalid refund identity or amount';
+  END IF;
+
+  INSERT INTO partner_outbox_lab.payment_refunds(provider,refund_id,payment_id,amount_kopecks)
+  VALUES (p_provider,p_refund_id,p_payment_id,p_amount_kopecks)
+  ON CONFLICT (provider,refund_id) DO NOTHING;
+  IF NOT FOUND THEN
+    SELECT * INTO v_existing FROM partner_outbox_lab.payment_refunds
+    WHERE provider=p_provider AND refund_id=p_refund_id;
+    IF v_existing.payment_id <> p_payment_id
+       OR v_existing.amount_kopecks <> p_amount_kopecks THEN
+      RAISE EXCEPTION 'refund identity payload conflict';
+    END IF;
+    RETURN false;
+  END IF;
+
+  SELECT COALESCE(sum(amount_kopecks),0) INTO v_refunded
+  FROM partner_outbox_lab.payment_refunds
+  WHERE provider=p_provider AND payment_id=p_payment_id
+    AND refund_id <> p_refund_id;
+  IF v_refunded + p_amount_kopecks > v_payment.amount_kopecks THEN
+    RAISE EXCEPTION 'cumulative refunds exceed captured payment';
+  END IF;
+  RETURN true;
+END;
+$refund$;
 
 CREATE OR REPLACE FUNCTION partner_outbox_lab.claim_one(
   p_worker text, p_lease_seconds integer DEFAULT 60
@@ -424,6 +486,51 @@ BEGIN
   END;
 END;
 $referral_conflict$;
+
+-- Refund identity is provider-scoped, idempotent and bounded by captured amount.
+DO $refund_contract$
+BEGIN
+  IF NOT partner_outbox_lab.apply_refund('yookassa','yk-refund-1','yk-1',2500) THEN
+    RAISE EXCEPTION 'first partial refund was not recorded';
+  END IF;
+  IF partner_outbox_lab.apply_refund('yookassa','yk-refund-1','yk-1',2500) THEN
+    RAISE EXCEPTION 'duplicate refund was recorded twice';
+  END IF;
+  IF NOT partner_outbox_lab.apply_refund('yookassa','yk-refund-2','yk-1',3000) THEN
+    RAISE EXCEPTION 'second partial refund was not recorded';
+  END IF;
+  IF (SELECT count(*) FROM partner_outbox_lab.payment_refunds
+      WHERE provider='yookassa' AND payment_id='yk-1') <> 2
+     OR (SELECT sum(amount_kopecks) FROM partner_outbox_lab.payment_refunds
+         WHERE provider='yookassa' AND payment_id='yk-1') <> 5500 THEN
+    RAISE EXCEPTION 'partial refund total is incorrect';
+  END IF;
+
+  BEGIN
+    PERFORM partner_outbox_lab.apply_refund('yookassa','yk-refund-1','yk-1',2600);
+    RAISE EXCEPTION 'changed refund payload was accepted';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='changed refund payload was accepted' THEN RAISE; END IF;
+    IF SQLERRM <> 'refund identity payload conflict' THEN RAISE; END IF;
+  END;
+
+  BEGIN
+    PERFORM partner_outbox_lab.apply_refund('yookassa','yk-refund-3','yk-1',5000);
+    RAISE EXCEPTION 'over-refund was accepted';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='over-refund was accepted' THEN RAISE; END IF;
+    IF SQLERRM <> 'cumulative refunds exceed captured payment' THEN RAISE; END IF;
+  END;
+
+  BEGIN
+    PERFORM partner_outbox_lab.apply_refund('tbank','tb-orphan-refund','tb-missing','1000');
+    RAISE EXCEPTION 'refund without source payment was accepted';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='refund without source payment was accepted' THEN RAISE; END IF;
+    IF SQLERRM <> 'refund source payment not found' THEN RAISE; END IF;
+  END;
+END;
+$refund_contract$;
 
 -- Commission ledger is the final idempotency boundary, even if delivery repeats.
 DO $commission$
