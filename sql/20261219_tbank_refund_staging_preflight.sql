@@ -96,7 +96,7 @@ WHERE schemaname = 'public'
   AND tablename IN (
     'nabex_tbank_orders','bot_user_balance','bot_balance_ledger',
     'user_subscriptions','subscription_events',
-    'partner_commissions','partner_balances','partner_referrals'
+    'partner_commissions','partner_balances','partner_referrals','partner_payouts'
   )
 ORDER BY tablename, policyname;
 
@@ -111,6 +111,6 @@ WHERE NOT t.tgisinternal
   AND c.relname IN (
     'nabex_tbank_orders','bot_user_balance','bot_balance_ledger',
     'user_subscriptions','subscription_events',
-    'partner_commissions','partner_balances','partner_referrals'
+    'partner_commissions','partner_balances','partner_referrals','partner_payouts'
   )
 ORDER BY c.relname, t.tgname;
