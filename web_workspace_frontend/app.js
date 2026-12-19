@@ -3307,21 +3307,29 @@ function getVideoRunCost() {
     const tokens = Math.max(1, duration) * rate;
     return { known: true, tokens, label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`, helper: 'Seedance 2.0 Preview Fast.' };
   }
-  if (model === 'seedance-kie') {
-    const priceMap = { 5: 10, 10: 20, 15: 30 };
+  if (model === 'seedance-kie' || model === 'seedance-kie-fast') {
+    const outputSeconds = Math.max(4, Math.min(15, Math.trunc(duration || 5)));
+    const isFast = model === 'seedance-kie-fast';
+    // Keep the no-reference retail grid aligned with seedance_kie.py, including its +1 retail token.
+    const basePriceMap = isFast
+      ? { 4: 6, 5: 7, 6: 9, 7: 10, 8: 11, 9: 12, 10: 13, 11: 15, 12: 16, 13: 17, 14: 18, 15: 19 }
+      : { 4: 11, 5: 13, 6: 16, 7: 18, 8: 21, 9: 23, 10: 25, 11: 27, 12: 29, 13: 31, 14: 33, 15: 34 };
     const omniVideoRefs = getFile('video.referenceVideos');
-    const hasOmniVideoRef = state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference' && Array.isArray(omniVideoRefs) && omniVideoRefs.length > 0;
-    const surcharge = hasOmniVideoRef ? 20 : 0;
-    const tokens = (priceMap[duration] || 10) + surcharge;
-    return { known: true, tokens, label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`, helper: hasOmniVideoRef ? '720p · audio on · video ref +20 ток.' : '720p · аудио включено.' };
-  }
-  if (model === 'seedance-kie-fast') {
-    const priceMap = { 5: 5, 10: 10, 15: 15 };
-    const omniVideoRefs = getFile('video.referenceVideos');
-    const hasOmniVideoRef = state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference' && Array.isArray(omniVideoRefs) && omniVideoRefs.length > 0;
-    const surcharge = hasOmniVideoRef ? 13 : 0;
-    const tokens = (priceMap[duration] || 5) + surcharge;
-    return { known: true, tokens, label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`, helper: hasOmniVideoRef ? '480p Fast · audio on · video ref +13 ток.' : '480p Fast · аудио включено.' };
+    const hasOmniVideoRef = state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference' && Array.isArray(omniVideoRefs) && omniVideoRefs.some((item) => item?.file);
+    let tokens = basePriceMap[outputSeconds] || basePriceMap[5];
+    if (hasOmniVideoRef) {
+      // Seedance 2.0 allows 15.4s total input video; backend bills ceil(seconds - 0.25), i.e. up to 16s.
+      // Mirror backend defaults: USD/RUB 100 and 8 RUB/token. Backend rechecks exact measured cost.
+      const providerUsdPerSecond = isFast ? 0.0575 : 0.125;
+      const maxProviderTokens = Math.ceil((outputSeconds + 16) * providerUsdPerSecond * 100 / 8);
+      const baseWithoutRetailExtra = tokens - 1;
+      tokens = Math.max(baseWithoutRetailExtra, maxProviderTokens) + 1;
+    }
+    const label = hasOmniVideoRef ? `▶ Запуск • до ${tokens} ${pluralizeTokens(tokens)}` : `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`;
+    const helper = hasOmniVideoRef
+      ? `${isFast ? '480p Fast' : '720p'} · верхний предел с video reference до 15,4 сек; Backend спишет точную стоимость по длительности файла.`
+      : `${isFast ? '480p Fast' : '720p'} · тариф по длительности ролика.`;
+    return { known: true, tokens, label, helper };
   }
   if (model === 'c1') {
     const pixVerseCost = getPixVerseRunCost(duration, state.video.resolution || '720p');
