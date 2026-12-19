@@ -633,3 +633,60 @@ html[data-theme="light"] .site-footer-panel .site-footer-link:hover {
   background: linear-gradient(145deg, #fffefa 0%, #f1e4d1 100%) !important;
   border-color: var(--stroke-strong) !important;
 }
+
+
+/* NABEX_LIGHT_THEME_COMPLETENESS_V2
+   Cover dynamically-rendered Workspace cards without recoloring media canvases. */
+html[data-theme="light"] body.workspace-view .workspace-body
+:is(.profile-card, .settings-card, .account-card, .auth-card, .form-card,
+    .workspace-card, .studio-card, .tool-card, .tool-panel, .control-card,
+    .result-panel, .history-panel, .library-panel, .billing-panel,
+    .partner-card, .partner-panel, .empty-state, .empty-panel,
+    .video-editor-launch-card, .site-builder-card, .site-builder-hero-card) {
+  color: var(--text) !important;
+  background: linear-gradient(145deg, #fffefa 0%, #f5eee3 100%) !important;
+  border-color: var(--stroke) !important;
+  box-shadow: 0 10px 28px rgba(66, 45, 20, .055) !important;
+}
+
+html[data-theme="light"] body.workspace-view .workspace-body
+:is(.profile-card, .settings-card, .account-card, .auth-card,
+    .workspace-card, .studio-card, .tool-card, .tool-panel, .control-card,
+    .result-panel, .history-panel, .library-panel, .billing-panel,
+    .partner-card, .partner-panel) :is(h1, h2, h3, h4, h5, strong, legend) {
+  color: var(--text) !important;
+}
+
+html[data-theme="light"] body.workspace-view .workspace-body
+:is(.profile-card, .settings-card, .account-card, .auth-card,
+    .workspace-card, .studio-card, .tool-card, .tool-panel, .control-card,
+    .result-panel, .history-panel, .library-panel, .billing-panel,
+    .partner-card, .partner-panel) :is(p, small, .muted, .helper, .help-text, .description) {
+  color: var(--muted) !important;
+}
+
+html[data-theme="light"] body.workspace-view .workspace-body
+:is(.tableish, .table-row, .profile-card .table-row, .settings-row,
+    .account-row, .history-item, .run-item, .prompt-item) {
+  color: var(--text) !important;
+  background-color: rgba(255, 255, 255, .72) !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] body.workspace-view .workspace-body
+:is(button, .btn, .chip, .tab, .segmented-control, .toggle-row):not(.primary):not(.active) {
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] body.workspace-view .workspace-body
+:is(.workspace-main, .workspace-side, .workspace-grid, .scroll, .stage, .workspace-shell) {
+  color: var(--text);
+  background-color: transparent;
+}
+
+/* Explicitly preserve dark preview surfaces and their overlaid labels. */
+html[data-theme="light"] body.workspace-view .workspace-body
+:is(.preview-media, .image-compare, .video-stage-result, .video-scan-stage,
+    .music-stage, .asset-thumb, .media-surface, .video-surface) {
+  color: inherit;
+}
