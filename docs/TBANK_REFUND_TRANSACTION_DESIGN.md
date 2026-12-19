@@ -293,3 +293,13 @@ Release blocker: do not claim end-to-end T-Bank refund support and do not merge 
 Required regression tests on disposable fixtures: PARTIAL_REFUNDED after applied; REFUNDED after applied; duplicate event; stale cumulative snapshot; same event ID with changed payload; amount/currency/order mismatch; out-of-order notifications; refund concurrent with payment delivery; refund when tokens have already been spent; old subscription refund while a newer subscription exists; partner commission available/reserved/paid. No live database, real payment or production call is permitted for these tests.
 
 Evidence boundary: this finding is based on source code and offline tests on main, not a query against the real staging billing database or a live T-Bank terminal.
+
+## 13. Official T-Bank documentation cross-check (2026-12-19)
+
+The current T-Bank EACQ documentation distinguishes authorization cancellation from settled-money refund: `PARTIAL_REVERSED` / `REVERSED` are cancellation outcomes, while `PARTIAL_REFUNDED` / `REFUNDED` are refund outcomes. The Cancel method accepts `Amount` in kopecks for the particular cancellation/refund request; for a `NEW` payment it ignores `Amount` and cancels in full. Partial cancellation/refund with online cash register may require the corresponding `Receipt` items.
+
+The Cancel API schema also documents `MerchRefundId` as a refund identifier that helps distinguish otherwise identical refund operations in notifications and may be set by the merchant. Treat it as a candidate stable operation identity only after confirming the exact notification payload and sandbox behavior for this terminal/API version. Do not assume it is populated for every historic or externally initiated refund.
+
+Notification authentication must continue to verify the T-Bank signature before interpreting any status or refund identifier. The official notification guide describes hashing all scalar notification parameters except `Token` (and nested objects) plus the terminal password; preserve exact key/value and case semantics. Unknown or absent refund identity must fall back to serialized, independently verified cumulative reconciliation or manual review, never notification timestamps.
+
+Sources checked: https://developer.tbank.ru/eacq/scenarios/cancel_confirm/ ; https://developer.tbank.ru/eacq/api/cancel ; https://developer.tbank.ru/eacq/intro/developer/notification/ . This is documentation review only; no bank API request or payment was made.
