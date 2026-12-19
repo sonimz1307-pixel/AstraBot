@@ -872,3 +872,50 @@ html[data-theme="dark"] :is(.auth-modal-close, .mobile-sheet-close) {
   background: rgba(255, 255, 255, .055);
   border-color: rgba(255, 255, 255, .12);
 }
+
+
+/* Mobile Workspace uses the inspector itself as the bottom sheet. */
+html[data-theme="dark"] body.workspace-view.mobile-sheet-open .inspector {
+  color: var(--modal-text) !important;
+  background: linear-gradient(180deg, #1b1b1e 0%, #101012 100%) !important;
+  border-color: var(--modal-border) !important;
+  box-shadow: 0 -24px 70px rgba(0, 0, 0, .52) !important;
+}
+
+html[data-theme="dark"] body.workspace-view .inspector :is(
+  select,
+  select:focus,
+  select:active,
+  .ab-select,
+  .custom-select,
+  [role="combobox"]
+) {
+  color: var(--modal-text) !important;
+  background-color: #171719 !important;
+  background-image: none !important;
+  border-color: rgba(255, 179, 71, .18) !important;
+  box-shadow: 0 5px 16px rgba(0, 0, 0, .20) !important;
+}
+
+html[data-theme="dark"] body.workspace-view .inspector :is(option, optgroup),
+html[data-theme="dark"] select option,
+html[data-theme="dark"] select optgroup {
+  color: #f7f4ef !important;
+  background: #171719 !important;
+}
+
+html[data-theme="dark"] body.workspace-view .inspector :is(
+  .inspector-head,
+  .inspector-card,
+  .mobile-settings-save-card
+) {
+  color: var(--modal-text);
+}
+
+html[data-theme="dark"] body.workspace-view .mobile-nav-drawer :is(
+  .mobile-drawer-head,
+  .mobile-studio-menu,
+  .mobile-drawer-actions
+) {
+  color: var(--modal-text);
+}
