@@ -45,8 +45,11 @@ def _load_calendar_sources(manifest_path):
             raise ValueError(f"Manifest category {category} requires at least one normalized CSV file")
         entries = []
         resolved_sources = set()
-        for filename in files:
-            source_path = _unique_source_path(manifest_path.parent, filename, resolved_sources)
+        source_paths = [
+            _unique_source_path(manifest_path.parent, filename, resolved_sources)
+            for filename in files
+        ]
+        for source_path in source_paths:
             entries.extend(_read_csv(source_path, _REQUIRED_COLUMNS,
                                      require_posting_date=True,
                                      row_description="event ID, amount and one posting date"))
