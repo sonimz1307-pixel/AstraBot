@@ -134,3 +134,15 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 - Provider invoice reconciliation likewise requires explicit source-document names, expected entry IDs and an independently obtained coverage manifest.
 - Therefore, the current 493-test success proves validation behavior for supplied synthetic fixtures, not automatic period-wide discovery or completeness of real financial history. Do not label the financial period complete until an authorized, read-only staging source enumerator has been implemented and its source schema, access scope and independent control totals verified.
 - Same-timestamp ledger events remain a hard blocker for deterministic FIFO ordering. A stable, authoritative sequence key or a source guarantee of unique per-owner event ordering is required; do not infer order from token amount or UUID lexical order.
+
+
+## Authenticated source-manifest import gate (2026-12-19)
+
+- Added Ed25519 verification for signed source manifests, SHA-256 verification of the exact original document bytes, and binding to source kind, source system, account ID and half-open reporting period.
+- Added authenticated staging import entry points for provider-cost invoices and payment processor fees. They parse the source, verify the signature and document hash, compare row counts and original-currency totals, and only then call the append-only staging persistence function.
+- Invalid signatures, unknown signing keys, account/period mismatches, missing/extra documents, changed document bytes, row-count mismatches and currency-total mismatches fail before the first database write.
+- Added tests for valid provider and fee imports, invalid signature, and signed-control mismatch. CI status for the latest branch head must be checked before treating these tests as passed.
+- The current authenticated import functions accept a trusted-public-key mapping from their caller. A production/staging runtime must source this mapping from an operator-controlled trust registry/configuration; an untrusted request must never be allowed to supply its own trusted key set.
+- No real provider currently supplies this project's proposed Ed25519 manifest format by default. Until a source can issue an independently verified signed manifest, this gate is a secure ingestion contract/prototype, not proof of authenticity for existing CSV exports.
+- The signed manifest proves the issuer's signed claims, not that every provider account, shop, payout or export was enumerated. Trusted signer governance and authoritative account/period enumeration remain required.
+- This code remains isolated in PR #80. No live imports, database migrations, staging deploy, Production changes or Supabase changes were performed.
