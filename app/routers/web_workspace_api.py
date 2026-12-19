@@ -560,8 +560,6 @@ _tts_client: ElevenTTS | None = None
 
 TOPAZ_PUBLIC_BUCKET = (os.getenv("TOPAZ_PUBLIC_BUCKET", "topaz-io") or "topaz-io").strip() or "topaz-io"
 TOPAZ_INPUT_PREFIX = (os.getenv("TOPAZ_INPUT_PREFIX", "inputs") or "inputs").strip().strip("/") or "inputs"
-TOPAZ_IMAGE_CREATE_RETRIES = max(1, int(os.getenv("TOPAZ_IMAGE_CREATE_RETRIES", "3") or "3"))
-TOPAZ_IMAGE_RETRY_DELAY_SEC = max(0.25, float(os.getenv("TOPAZ_IMAGE_RETRY_DELAY_SEC", "1.5") or "1.5"))
 
 WORKSPACE_MEDIA_QUEUE_NAME = (os.getenv("WORKSPACE_MEDIA_QUEUE_NAME", "workspace_media") or "workspace_media").strip() or "workspace_media"
 WORKSPACE_MUSIC_QUEUE_NAME = (os.getenv("WORKSPACE_MUSIC_QUEUE_NAME", "workspace_music") or "workspace_music").strip() or "workspace_music"
@@ -4199,37 +4197,6 @@ async def _upload_workspace_topaz_input_image(user_id: int, raw: bytes, *, filen
             raise RuntimeError(f"Topaz input upload failed: {resp.status_code} {resp.text[:400]}")
 
     return _supabase_public_object_url(TOPAZ_PUBLIC_BUCKET, object_key)
-
-
-def _is_workspace_retryable_topaz_error(exc: Exception) -> bool:
-    message = str(exc or "").lower()
-    markers = (
-        "connection reset by peer",
-        "[errno 104]",
-        "server disconnected",
-        "remoteprotocolerror",
-        "read error",
-        "write error",
-        "transport error",
-        "temporarily unavailable",
-        "connection aborted",
-        "connection refused",
-        "connect timeout",
-        "read timeout",
-        "pool timeout",
-    )
-    if any(marker in message for marker in markers):
-        return True
-
-    cause = getattr(exc, "__cause__", None)
-    if cause and cause is not exc:
-        return _is_workspace_retryable_topaz_error(cause)
-
-    ctx = getattr(exc, "__context__", None)
-    if ctx and ctx is not exc:
-        return _is_workspace_retryable_topaz_error(ctx)
-
-    return False
 
 
 async def _run_workspace_topaz(
