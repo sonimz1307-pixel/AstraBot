@@ -72,6 +72,18 @@ The worker now writes `kling3_provider_submission_started=true` to the exact `kl
 
 Regression coverage asserts that the marker callback runs before the provider create call and that both the submission-started and manual-review ledger markers block a second create. This deliberately favors a manual-review false positive over duplicate paid provider submissions.
 
+## Kling 3.0 Turbo cross-audit
+
+The Turbo consumer had an incorrect ambiguity branch: it wrote the quarantine state and ACK against the Grok queue rather than the Turbo queue. It also checked only transient Redis phase state, so a complete Redis state loss could miss an earlier provider submission. The branch now uses the Turbo queue consistently, resolves taskId from the exact `kling3_turbo_create` ledger row, persists taskId to that row before considering recovery complete, and writes a durable pre-submit marker before KIE createTask. An ambiguous retry is quarantined in the Turbo stream and marked in the source ledger.
+
+Important remaining billing gap: Turbo still charges and refunds through `billing_db.add_tokens`, not a confirmed atomic debit/refund RPC. This code audit does not add SQL or change Supabase. Therefore Turbo billing atomicity is not release-certified and needs a separately approved database/RPC change before any claim of exactly-once billing.
+
+## Topaz / Replicate reliability finding
+
+The Workspace Topaz image path wraps `run_topaz_image_upscale` in a retry loop. That helper internally performs both prediction creation and polling. A transient transport failure during creation or polling can therefore cause the wrapper to create a second Replicate prediction, because the first prediction ID is not durably captured by the Workspace job before retry. The API route queues ordinary Workspace image jobs, not a dedicated durable Topaz prediction-recovery stream.
+
+Do not treat transport retries around the combined create-and-poll operation as safe. A correct fix requires splitting create from poll, durably storing the Replicate prediction ID against the existing generation record before polling, and resuming polling by ID after worker restart. This is recorded as a release blocker; no paid Replicate request was made and no live service was changed.
+
 ## Full Redis stream-entry loss: recovery is not yet complete
 
 A follow-up repository audit checked for an existing independent durable job-payload store:
