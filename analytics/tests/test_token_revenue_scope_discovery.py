@@ -76,7 +76,14 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
         self.assertEqual(staging.transactions, 1)
         self.assertTrue(any("READ ONLY" in sql for sql in billing.cursor_instance.statements))
         self.assertTrue(any("READ ONLY" in sql for sql in staging.cursor_instance.statements))
-        self.assertIn("created_at >= %s AND created_at < %s", billing.cursor_instance.statements[-1])
+        self.assertTrue(any(
+            "created_at >= %s AND created_at < %s" in sql
+            for sql in billing.cursor_instance.statements
+        ))
+        self.assertTrue(any(
+            "WHERE telegram_user_id = ANY(%s::bigint[])" in sql
+            for sql in billing.cursor_instance.statements
+        ))
 
     def test_duplicate_yookassa_payment_reference_blocks_discovery(self):
         billing = FakeConnection([
