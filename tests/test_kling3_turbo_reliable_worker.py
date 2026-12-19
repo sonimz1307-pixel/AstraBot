@@ -161,6 +161,20 @@ class Kling3TurboProcessorTests(unittest.IsolatedAsyncioTestCase):
                 )
         refund.assert_not_called()
 
+    async def test_pre_submit_marker_runs_before_turbo_provider_create(self):
+        events = []
+        async def marker():
+            events.append("marker")
+        async def runner(**kwargs):
+            events.append("provider_create")
+            return ("kie-task-new", {}, "https://cdn.example/turbo.mp4")
+        with patch.object(jobs, "run_kling3_turbo_task_and_wait", new=AsyncMock(side_effect=runner)):
+            ok = await jobs.process_tg_kling3_turbo_video_job(
+                self.job, on_provider_task_id=AsyncMock(), before_provider_submit=marker
+            )
+        self.assertTrue(ok)
+        self.assertEqual(events, ["marker", "provider_create"])
+
     async def test_terminal_failure_refunds_only_after_original_charge_verification(self):
         with patch.object(
             jobs, "run_kling3_turbo_task_and_wait",
