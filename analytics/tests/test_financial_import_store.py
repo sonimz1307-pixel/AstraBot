@@ -47,6 +47,17 @@ class FinancialImportStoreTests(unittest.TestCase):
         self.assertEqual(result["inserted_count"], 0)
         self.assertEqual(result["replayed_count"], 1)
 
+    def test_identical_bytes_have_same_digest_even_under_another_document_name(self):
+        first = self.call_store()
+        self.conn.reset_mock()
+        self.conn.execute.return_value.fetchone.return_value = (True,)
+        second = self.call_store(
+            source_document="renamed-invoice.csv",
+            entries=[{**self.entries[0], "source_document": "renamed-invoice.csv"}],
+        )
+        self.assertEqual(first["content_sha256"], second["content_sha256"])
+        self.assertNotEqual(first["source_document"], second["source_document"])
+
     def test_changed_document_or_entry_is_a_conflict(self):
         self.conn.execute.side_effect = RuntimeError(
             'duplicate key value violates unique constraint "financial_import_documents_source_kind_content_sha256_key"'
