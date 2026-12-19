@@ -39,8 +39,8 @@ BEGIN
             RAISE EXCEPTION 'wrong metadata accepted';
         EXCEPTION WHEN invalid_parameter_value THEN ASSERT SQLERRM='REFUND_SOURCE_METADATA_CONFLICT'; END;
         ASSERT (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id=uid)=83;
-        ASSERT public.nabex_seedance25_refund_once(uid,17,expected_refund,rid,meta,gen_random_uuid());
-        ASSERT NOT public.nabex_seedance25_refund_once(uid,17,expected_refund,rid,meta,gen_random_uuid());
+        ASSERT public.nabex_seedance25_refund_once(uid,17,expected_refund,rid,source_meta,gen_random_uuid());
+        ASSERT NOT public.nabex_seedance25_refund_once(uid,17,expected_refund,rid,source_meta,gen_random_uuid());
         ASSERT (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id=uid)=100;
         ASSERT (SELECT count(*) FROM public.bot_balance_ledger WHERE ref_id=rid)=2;
     END LOOP;
