@@ -52,8 +52,14 @@ def calendar_cash_statement(*, start, end, sources):
         if complete:
             amounts[category] = total["period_total"]
 
-    return dict(**statement(**amounts), start=start_date.isoformat(), end=end_date.isoformat(),
-                timezone=_MOSCOW.key, coverage=coverage)
+    result = statement(**amounts)
+    # source_ref and caller-provided control totals are identifiers/claims,
+    # not cryptographic proof of origin. Keep component totals visible, but
+    # fail closed until signed source manifests are verified at this boundary.
+    result["cash_surplus_after_tax"] = None
+    result["cash_margin_pct"] = None
+    return dict(**result, start=start_date.isoformat(), end=end_date.isoformat(),
+                timezone=_MOSCOW.key, coverage=coverage, profit_verification_status="not_authenticated")
 
 
 def _period(start, end):
