@@ -88,24 +88,16 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
             source_system="kie-billing-export", account_id="kie-account-main",
             document="invoice.csv", count=1, currency="USD", total="1.25",
         )
-        result = import_authenticated_provider_cost_csv_to_staging(
-            self.conn, content=content, source_document="invoice.csv",
-            manifest=manifest,
-            source_system="kie-billing-export", account_id="kie-account-main",
-            period_start="2026-12-01", period_end="2027-01-01",
-        )
-        self.assertTrue(result["authenticated"])
-        self.assertTrue(result["release_eligible"])
-        self.assertTrue(result["coverage"]["manifest_authenticity_verified"])
-        self.assertEqual(result["inserted_count"], 1)
-        self.conn.execute.assert_called_once()
-        persisted_payload = json.loads(self.conn.execute.call_args.args[1][4])
-        stored_auth = persisted_payload["_nabex_source_authentication"]
-        self.assertEqual(stored_auth["manifest"], manifest)
-        self.assertEqual(stored_auth["source_account_id"], "kie-account-main")
-        self.assertEqual(stored_auth["raw_document_sha256"], manifest["documents"][0]["content_sha256"])
-        self.assertTrue(stored_auth["signature_verified_at_import"])
-        self.assertTrue(stored_auth["row_coverage_verified_at_import"])
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            import_authenticated_provider_cost_csv_to_staging(
+                self.conn, content=content, source_document="invoice.csv",
+                manifest=manifest,
+                source_system="kie-billing-export", account_id="kie-account-main",
+                period_start="2026-12-01", period_end="2027-01-01",
+            )
+        # Signature and row controls match, but source-scope authority is not
+        # attested; the authenticated release path must fail closed.
+        self.conn.execute.assert_not_called()
 
     def test_signed_fee_import_uses_fee_ids_and_currency_controls(self):
         content = (
@@ -117,15 +109,14 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
             source_system="processor-settlement", account_id="shop-main",
             document="fees.csv", count=1, currency="RUB", total="12.50",
         )
-        result = import_authenticated_payment_fee_csv_to_staging(
-            self.conn, content=content, source_document="fees.csv",
-            manifest=manifest,
-            source_system="processor-settlement", account_id="shop-main",
-            period_start="2026-12-01", period_end="2027-01-01",
-        )
-        self.assertTrue(result["release_eligible"])
-        self.assertEqual(result["inserted_count"], 1)
-        self.assertEqual(self.conn.execute.call_args.args[1][3], "fee-1")
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            import_authenticated_payment_fee_csv_to_staging(
+                self.conn, content=content, source_document="fees.csv",
+                manifest=manifest,
+                source_system="processor-settlement", account_id="shop-main",
+                period_start="2026-12-01", period_end="2027-01-01",
+            )
+        self.conn.execute.assert_not_called()
 
     def test_invalid_signature_blocks_database_write(self):
         content = (
@@ -180,14 +171,14 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
         with patch.dict(os.environ, {
             "NABEX_FINANCIAL_MANIFEST_PUBLIC_KEYS_JSON": json.dumps(self.keys),
         }):
-            result = import_authenticated_provider_cost_csv_to_staging(
-                self.conn, content=content, source_document="invoice.csv",
-                manifest=manifest, source_system="kie-billing-export",
-                account_id="kie-account-main", period_start="2026-12-01",
-                period_end="2027-01-01",
-            )
-        self.assertTrue(result["authenticated"])
-        self.conn.execute.assert_called_once()
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                import_authenticated_provider_cost_csv_to_staging(
+                    self.conn, content=content, source_document="invoice.csv",
+                    manifest=manifest, source_system="kie-billing-export",
+                    account_id="kie-account-main", period_start="2026-12-01",
+                    period_end="2027-01-01",
+                )
+        self.conn.execute.assert_not_called()
 
     def test_missing_operator_registry_blocks_import_before_database_write(self):
         content = (
