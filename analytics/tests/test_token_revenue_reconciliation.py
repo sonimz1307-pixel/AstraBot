@@ -50,10 +50,9 @@ class TokenRevenueHistoryVerificationTests(unittest.TestCase):
         )
         return result, cursor
 
-    def test_exact_workspace_id_collision_with_another_telegram_id_is_rejected(self):
+    def test_exact_workspace_id_takes_precedence_over_equal_telegram_id(self):
         from analytics.token_revenue_reconciliation import _resolve_workspace_owner
-        with self.assertRaisesRegex(ValueError, "collides with another workspace account"):
-            _resolve_workspace_owner(10, {10}, {10: {20}})
+        self.assertEqual(_resolve_workspace_owner(10, {10}, {10: {20}}), 10)
 
     def test_unambiguous_exact_workspace_id_is_preserved(self):
         from analytics.token_revenue_reconciliation import _resolve_workspace_owner
