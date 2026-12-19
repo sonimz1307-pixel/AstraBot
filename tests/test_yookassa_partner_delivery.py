@@ -56,11 +56,12 @@ class YooKassaPartnerDeliveryTests(unittest.IsolatedAsyncioTestCase):
             )
         enqueue.assert_not_awaited()
 
-    async def test_no_referral_is_a_valid_noop_even_when_delivery_is_required(self):
+    async def test_unresolved_partner_identity_fails_closed_when_required(self):
         enqueue = AsyncMock()
         namespace = {
             "Any": Any,
             "Dict": Dict,
+            "math": math,
             "Optional": Optional,
             "uuid4": uuid4,
             "PARTNER_EVENTS_QUEUE_NAME": "test_partner_events",
@@ -68,11 +69,11 @@ class YooKassaPartnerDeliveryTests(unittest.IsolatedAsyncioTestCase):
             "enqueue_job": enqueue,
         }
         send = _extract_function("_enqueue_partner_topup_event", namespace)
-        result = await send(
-            user_id=101, payment_id="yk-no-referral", amount_rub=100,
-            tokens=50, provider="yookassa", raise_on_error=True,
-        )
-        self.assertFalse(result)
+        with self.assertRaisesRegex(ValueError, "invalid partner top-up event identity"):
+            await send(
+                user_id=101, payment_id="yk-unresolved-identity", amount_rub=100,
+                tokens=50, provider="yookassa", raise_on_error=True,
+            )
         enqueue.assert_not_awaited()
 
     async def test_legacy_best_effort_mode_still_suppresses_queue_failure(self):
