@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from analytics.financial_import_pipeline import (
     import_authenticated_payment_fee_csv_to_staging,
     import_authenticated_provider_cost_csv_to_staging,
+    import_authenticated_provider_cost_documents_to_staging,
 )
 from analytics.financial_manifest_authenticity import verify_signed_financial_manifest
 
