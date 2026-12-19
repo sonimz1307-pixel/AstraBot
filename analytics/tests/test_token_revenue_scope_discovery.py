@@ -378,7 +378,7 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
                 if "created_at >= %s AND created_at < %s" in statement:
                     return [
                         ("ledger-charge", 99, -5, "seedance25_video",
-                         "charge-1", {}, self.start.replace(hour=1)),
+                         "charge-1", {}, datetime(2026, 12, 1, 1, tzinfo=timezone.utc)),
                     ]
                 if "FROM public.workspace_accounts account" in statement:
                     return [(99, 10, False, False)]
@@ -435,7 +435,7 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
                 if "created_at >= %s AND created_at < %s" in statement:
                     return [
                         ("ledger-period-charge", 10, -5, "seedance25_video",
-                         "charge-1", {}, self.start.replace(hour=1)),
+                         "charge-1", {}, datetime(2026, 12, 1, 1, tzinfo=timezone.utc)),
                     ]
                 if "FROM public.workspace_accounts account" in statement:
                     return [(99, 10, False, False)]
