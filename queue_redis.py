@@ -651,8 +651,1259 @@ async def enqueue_reliable_job(
             r = await get_redis(queue_name)
             dedupe_key = _reliable_dedupe_key(queue_name, job_id)
             script = """
-if redis.call('EXISTS', KEYS[2]) == 1 then
+local receipt = redis.call('GET', KEYS[2])
+if receipt then
+    -- A dedupe key is not proof that its Stream entry still exists. Keep
+    -- valid duplicates idempotent, but fail closed for legacy or stale receipts.
+    local stream_id = string.match(receipt, '^[0-9]+%-[0-9]+
+        except (RedisTimeoutError, RedisConnectionError) as exc:
+            last_exc = exc
+            await _reset_redis_client(queue_name)
+            if attempt < _REDIS_ENQUEUE_ATTEMPTS:
+                await asyncio.sleep(_REDIS_RECONNECT_SLEEP_SEC)
+    raise RuntimeError(f"Redis reliable enqueue failed after {_REDIS_ENQUEUE_ATTEMPTS} attempts: {last_exc}")
+
+
+async def reliable_job_was_enqueued(*, queue_name: str, job_id: str) -> Optional[bool]:
+    """Return Redis' durable proof for an uncertain reliable enqueue.
+
+    ``True`` means the Lua transaction created the dedupe key together with
+    XADD. ``False`` means Redis answered and the job was not committed. ``None``
+    means Redis itself is unavailable, so the caller must not guess whether it
+    is safe to refund a charge.
+    """
+    if not str(job_id or "").strip():
+        return False
+    dedupe_key = _reliable_dedupe_key(queue_name, job_id)
+    stream = _reliable_stream_key(queue_name)
+    for attempt in range(1, _REDIS_ENQUEUE_ATTEMPTS + 1):
+        try:
+            r = await get_redis(queue_name)
+            receipt = await r.get(dedupe_key)
+            if receipt is None:
+                return False
+            # Legacy receipts stored only "1"; they prove an earlier enqueue
+            # attempt but cannot prove that its stream entry is still present.
+            stream_id = str(receipt).strip()
+            if not re.fullmatch(r"[0-9]+-[0-9]+", stream_id):
+                return None
+            entry = await r.xrange(stream, min=stream_id, max=stream_id, count=1)
+            return True if entry else None
+        except (RedisTimeoutError, RedisConnectionError) as exc:
+            print(
+                f"[queue_redis] Redis enqueue proof error attempt={attempt}/{_REDIS_ENQUEUE_ATTEMPTS} "
+                f"key={dedupe_key}: {exc}",
+                flush=True,
+            )
+            await _reset_redis_client(queue_name)
+            if attempt < _REDIS_ENQUEUE_ATTEMPTS:
+                await asyncio.sleep(_REDIS_RECONNECT_SLEEP_SEC)
+        except Exception as exc:
+            print(f"[queue_redis] Redis enqueue proof unavailable key={dedupe_key}: {exc}", flush=True)
+            return None
+    return None
+
+
+async def claim_reliable_submission(
+    *,
+    queue_name: str,
+    job_id: str,
+    submission_nonce: str,
+    owner_token: str,
+    ttl_sec: int = 259200,
+    stale_after_sec: int = 600,
+) -> Dict[str, Any]:
+    """Atomically claim one user submission before any token charge.
+
+    A Telegram callback can be retried by the existing update worker.  The
+    caller therefore derives ``job_id`` from a draft nonce and uses this guard
+    to ensure that only the first handling may cross the billing boundary.
+    ``ready`` is reusable immediately. A stale ``claimed``/``charged`` lease
+    may be reclaimed with the same nonce and deterministic billing reference;
+    terminal or unresolved states remain fail-closed.
+    """
+    nonce = str(submission_nonce or "").strip()
+    owner = str(owner_token or "").strip()
+    if not nonce:
+        raise ValueError("submission_nonce is required")
+    if not owner:
+        raise ValueError("owner_token is required")
+    key = _reliable_submission_key(queue_name, job_id)
+    now_ts = time.time()
+    stale_before_ts = now_ts - max(60, int(stale_after_sec or 600))
+    script = """
+local current_status = redis.call('HGET', KEYS[1], 'status')
+local current_nonce = redis.call('HGET', KEYS[1], 'nonce')
+local current_updated_at = tonumber(redis.call('HGET', KEYS[1], 'updated_at') or '0')
+if current_nonce and current_nonce ~= ARGV[1] then
+    return {'conflict', '0', tostring(current_updated_at)}
+end
+if (not current_status) or current_status == '' or current_status == 'ready' then
+    redis.call('HSET', KEYS[1],
+        'nonce', ARGV[1],
+        'status', 'claimed',
+        'owner_token', ARGV[2],
+        'updated_at', ARGV[3])
+    redis.call('EXPIRE', KEYS[1], ARGV[4])
+    return {'claimed', '1', ARGV[3], ARGV[2]}
+end
+if (current_status == 'claimed' or current_status == 'charged')
+        and current_updated_at <= tonumber(ARGV[5]) then
+    redis.call('HSET', KEYS[1],
+        'owner_token', ARGV[2],
+        'updated_at', ARGV[3])
+    redis.call('EXPIRE', KEYS[1], ARGV[4])
+    return {current_status, '1', ARGV[3], ARGV[2]}
+end
+return {current_status, '0', tostring(current_updated_at), redis.call('HGET', KEYS[1], 'owner_token') or ''}
+"""
+    r = await get_redis(queue_name)
+    result = await r.eval(
+        script,
+        1,
+        key,
+        nonce,
+        owner,
+        now_ts,
+        max(3600, int(ttl_sec or 259200)),
+        stale_before_ts,
+    )
+    status = str((result or ["unavailable"])[0] or "unavailable")
+    claimed = str((result or ["", "0"])[1] or "0") == "1"
+    try:
+        updated_at = float((result or ["", "", "0"])[2] or 0.0)
+    except Exception:
+        updated_at = 0.0
+    current_owner = str((result or ["", "", "", ""])[3] or "")
+    return {
+        "status": status,
+        "claimed": claimed,
+        "updated_at": updated_at,
+        "owner_token": current_owner,
+    }
+
+
+async def get_reliable_submission_status(*, queue_name: str, job_id: str) -> Dict[str, Any]:
+    """Read the durable submission state used by V5 reconciliation."""
+    key = _reliable_submission_key(queue_name, job_id)
+    r = await get_redis(queue_name)
+    raw = await r.hgetall(key)
+    return dict(raw or {})
+
+
+async def refresh_reliable_submission_claim(
+    *,
+    queue_name: str,
+    job_id: str,
+    user_id: int,
+    submission_nonce: str,
+    owner_token: str,
+    ttl_sec: int = 259200,
+) -> bool:
+    """Refresh an active charge lease only while the caller still owns it."""
+    nonce = str(submission_nonce or "").strip()
+    owner = str(owner_token or "").strip()
+    if not nonce or not owner:
+        return False
+    submission_key = _reliable_submission_key(queue_name, job_id)
+    settlement_key = _reliable_user_settlement_key(queue_name, user_id)
+    now_ts = time.time()
+    script = """
+if redis.call('HGET', KEYS[1], 'nonce') ~= ARGV[1]
+        or redis.call('HGET', KEYS[1], 'owner_token') ~= ARGV[2] then
     return 0
+end
+local current_status = redis.call('HGET', KEYS[1], 'status') or ''
+if current_status ~= 'claimed' and current_status ~= 'charged' then
+    return 0
+end
+if redis.call('HGET', KEYS[2], 'job_id') ~= ARGV[3] then
+    return 0
+end
+redis.call('HSET', KEYS[1], 'updated_at', ARGV[4])
+redis.call('EXPIRE', KEYS[1], ARGV[5])
+redis.call('HSET', KEYS[2], 'updated_at', ARGV[4])
+redis.call('EXPIRE', KEYS[2], ARGV[5])
+return 1
+"""
+    r = await get_redis(queue_name)
+    return bool(int(await r.eval(
+        script,
+        2,
+        submission_key,
+        settlement_key,
+        nonce,
+        owner,
+        str(job_id),
+        now_ts,
+        max(3600, int(ttl_sec or 259200)),
+    ) or 0))
+
+
+async def set_reliable_submission_status(
+    *,
+    queue_name: str,
+    job_id: str,
+    submission_nonce: str,
+    status: str,
+    owner_token: str = "",
+    force_enqueued: bool = False,
+    ttl_sec: int = 259200,
+) -> bool:
+    """Persist a financial/queue settlement state for one submission."""
+    nonce = str(submission_nonce or "").strip()
+    owner = str(owner_token or "").strip()
+    next_status = str(status or "").strip().lower()
+    if not nonce:
+        raise ValueError("submission_nonce is required")
+    if next_status not in {
+        "ready",
+        "claimed",
+        "charged",
+        "enqueued",
+        "refunded",
+        "refund_pending",
+        "review_required",
+        "reconciling",
+        "not_charged",
+    }:
+        raise ValueError(f"unsupported reliable submission status: {next_status}")
+    key = _reliable_submission_key(queue_name, job_id)
+    script = """
+local current_nonce = redis.call('HGET', KEYS[1], 'nonce')
+if current_nonce and current_nonce ~= ARGV[1] then
+    return 0
+end
+local current_status = redis.call('HGET', KEYS[1], 'status') or ''
+local next_status = ARGV[2]
+local owner_token = ARGV[5]
+local force_enqueued = ARGV[6] == '1'
+if current_status == 'enqueued' or current_status == 'refunded' or current_status == 'not_charged' then
+    if current_status == next_status then
+        return 1
+    end
+    return 0
+end
+if force_enqueued then
+    if next_status ~= 'enqueued' then
+        return 0
+    end
+elseif owner_token == '' or redis.call('HGET', KEYS[1], 'owner_token') ~= owner_token then
+    return 0
+end
+local allowed = false
+if current_status == 'claimed' then
+    allowed = next_status == 'ready' or next_status == 'charged'
+        or next_status == 'refunded' or next_status == 'refund_pending'
+        or next_status == 'review_required' or next_status == 'not_charged'
+elseif current_status == 'charged' then
+    allowed = next_status == 'enqueued' or next_status == 'refunded'
+        or next_status == 'refund_pending' or next_status == 'review_required'
+elseif current_status == 'reconciling' then
+    allowed = next_status == 'enqueued' or next_status == 'refunded'
+        or next_status == 'refund_pending' or next_status == 'review_required'
+        or next_status == 'not_charged'
+elseif current_status == 'refund_pending' or current_status == 'review_required' then
+    allowed = next_status == 'reconciling'
+else
+    allowed = current_status == next_status
+end
+if not allowed then
+    return 0
+end
+redis.call('HSET', KEYS[1],
+    'nonce', ARGV[1],
+    'status', ARGV[2],
+    'updated_at', ARGV[3])
+if next_status == 'enqueued' or next_status == 'refunded' or next_status == 'not_charged' then
+    redis.call('HDEL', KEYS[1], 'owner_token')
+end
+redis.call('EXPIRE', KEYS[1], ARGV[4])
+return 1
+"""
+    r = await get_redis(queue_name)
+    changed = int(await r.eval(
+        script,
+        1,
+        key,
+        nonce,
+        next_status,
+        time.time(),
+        max(3600, int(ttl_sec or 259200)),
+        owner,
+        "1" if force_enqueued else "0",
+    ) or 0)
+    return bool(changed)
+
+
+async def enqueue_reliable_submission_job(
+    job: Dict[str, Any],
+    queue_name: str,
+    *,
+    submission_nonce: str,
+    owner_token: str,
+    dedupe_ttl_sec: int = 259200,
+) -> Dict[str, Any]:
+    """Atomically fence the owner, XADD the job and mark it enqueued."""
+    job_id = str(job.get("job_id") or job.get("id") or "").strip()
+    nonce = str(submission_nonce or "").strip()
+    owner = str(owner_token or "").strip()
+    if not job_id or not nonce or not owner:
+        raise ValueError("job_id, submission_nonce and owner_token are required")
+    payload = json.dumps(job, ensure_ascii=False)
+    stream, _group = await _ensure_reliable_group(queue_name)
+    dedupe_key = _reliable_dedupe_key(queue_name, job_id)
+    submission_key = _reliable_submission_key(queue_name, job_id)
+    script = """
+local receipt = redis.call('GET', KEYS[2])
+if receipt then
+    if redis.call('HGET', KEYS[3], 'nonce') ~= ARGV[2] then
+        return {'conflict', '0'}
+    end
+    -- New receipts store the exact XADD ID. Legacy "1" receipts cannot prove
+    -- that the stream entry still exists, so fail closed rather than claiming
+    -- the paid job is queued or silently submitting it again.
+    local stream_id = string.match(receipt, '^[0-9]+%-[0-9]+')
+    if not stream_id or string.len(stream_id) ~= string.len(receipt) then
+        return {'receipt_unverifiable', '0'}
+    end
+    local entry = redis.call('XRANGE', KEYS[1], receipt, receipt, 'COUNT', 1)
+    if entry and #entry > 0 then
+        return {'enqueued', '0'}
+    end
+    -- The entry may have been ACKed and deleted, or lost. The receipt alone
+    -- cannot distinguish those cases. Never re-XADD a possibly paid job.
+    return {'entry_missing', '0'}
+end
+if redis.call('HGET', KEYS[3], 'nonce') ~= ARGV[2]
+        or redis.call('HGET', KEYS[3], 'owner_token') ~= ARGV[3]
+        or redis.call('HGET', KEYS[3], 'status') ~= 'charged' then
+    return {'owner_lost', '0'}
+end
+local stream_id = redis.call('XADD', KEYS[1], '*', 'payload', ARGV[1], 'job_id', ARGV[6])
+local dedupe_ttl = tonumber(ARGV[7]) or 0
+if dedupe_ttl > 0 then
+    redis.call('SET', KEYS[2], stream_id, 'EX', dedupe_ttl)
+else
+    redis.call('SET', KEYS[2], stream_id)
+end
+redis.call('HSET', KEYS[3], 'status', 'enqueued', 'updated_at', ARGV[5])
+redis.call('HDEL', KEYS[3], 'owner_token')
+redis.call('EXPIRE', KEYS[3], ARGV[4])
+return {'enqueued', '1'}
+"""
+    last_exc: Optional[BaseException] = None
+    for attempt in range(1, _REDIS_ENQUEUE_ATTEMPTS + 1):
+        try:
+            r = await get_redis(queue_name)
+            result = await r.eval(
+                script,
+                3,
+                stream,
+                dedupe_key,
+                submission_key,
+                payload,
+                nonce,
+                owner,
+                max(3600, int(dedupe_ttl_sec or 259200)),
+                time.time(),
+                job_id,
+                max(0, int(dedupe_ttl_sec or 0)),
+            )
+            status = str((result or ["unavailable"])[0] or "unavailable")
+            inserted = str((result or ["", "0"])[1] or "0") == "1"
+            return {"status": status, "enqueued": status == "enqueued", "inserted": inserted}
+        except (RedisTimeoutError, RedisConnectionError) as exc:
+            last_exc = exc
+            await _reset_redis_client(queue_name)
+            if attempt < _REDIS_ENQUEUE_ATTEMPTS:
+                await asyncio.sleep(_REDIS_RECONNECT_SLEEP_SEC)
+    raise RuntimeError(
+        f"Redis fenced reliable enqueue failed after {_REDIS_ENQUEUE_ATTEMPTS} attempts: {last_exc}"
+    )
+
+
+async def claim_reliable_user_settlement_reconciliation(
+    *,
+    queue_name: str,
+    user_id: int,
+    job_id: str,
+    reconciliation_token: str,
+    ttl_sec: int = 259200,
+    stale_after_sec: int = 600,
+) -> Dict[str, Any]:
+    """Take a stale/unresolved pre-enqueue settlement for safe reconciliation."""
+    token = str(reconciliation_token or "").strip()
+    jid = str(job_id or "").strip()
+    if not token or not jid:
+        raise ValueError("job_id and reconciliation_token are required")
+    settlement_key = _reliable_user_settlement_key(queue_name, user_id)
+    submission_key = _reliable_submission_key(queue_name, jid)
+    now_ts = time.time()
+    stale_before = now_ts - max(60, int(stale_after_sec or 600))
+    script = """
+if redis.call('HGET', KEYS[1], 'job_id') ~= ARGV[1] then
+    return {'settlement_changed', '0', '', ''}
+end
+local block_status = redis.call('HGET', KEYS[1], 'status') or ''
+local block_updated = tonumber(redis.call('HGET', KEYS[1], 'updated_at') or '0')
+local submission_status = redis.call('HGET', KEYS[2], 'status') or ''
+local nonce = redis.call('HGET', KEYS[2], 'nonce') or ''
+if nonce == '' then
+    return {'missing_submission', '0', '', submission_status}
+end
+if submission_status == 'enqueued' or submission_status == 'refunded'
+        or submission_status == 'not_charged' then
+    return {submission_status, '0', nonce, submission_status}
+end
+if block_status == 'in_progress' and block_updated > tonumber(ARGV[4]) then
+    return {'in_progress', '0', nonce, submission_status}
+end
+if block_status == 'reconciling' and block_updated > tonumber(ARGV[4]) then
+    return {'reconciling', '0', nonce, submission_status}
+end
+redis.call('HSET', KEYS[1],
+    'status', 'reconciling',
+    'owner_token', ARGV[2],
+    'updated_at', ARGV[3])
+redis.call('EXPIRE', KEYS[1], ARGV[5])
+redis.call('HSET', KEYS[2],
+    'status', 'reconciling',
+    'owner_token', ARGV[2],
+    'updated_at', ARGV[3])
+redis.call('EXPIRE', KEYS[2], ARGV[5])
+return {'reconciling', '1', nonce, submission_status}
+"""
+    r = await get_redis(queue_name)
+    result = await r.eval(
+        script,
+        2,
+        settlement_key,
+        submission_key,
+        jid,
+        token,
+        now_ts,
+        stale_before,
+        max(3600, int(ttl_sec or 259200)),
+    )
+    return {
+        "status": str((result or ["unavailable"])[0] or "unavailable"),
+        "claimed": str((result or ["", "0"])[1] or "0") == "1",
+        "submission_nonce": str((result or ["", "", ""])[2] or ""),
+        "previous_status": str((result or ["", "", "", ""])[3] or ""),
+        "owner_token": token,
+    }
+
+
+async def get_reliable_user_settlement_block(
+    *,
+    queue_name: str,
+    user_id: int,
+) -> Dict[str, Any]:
+    """Return a durable per-user block for an unresolved paid submission."""
+    key = _reliable_user_settlement_key(queue_name, user_id)
+    r = await get_redis(queue_name)
+    raw = await r.hgetall(key)
+    return dict(raw or {})
+
+
+async def set_reliable_user_settlement_block(
+    *,
+    queue_name: str,
+    user_id: int,
+    job_id: str,
+    status: str,
+    code: str,
+    ttl_sec: int = 259200,
+) -> bool:
+    """Block every new Seedance 2.5 charge until one job is reconciled."""
+    jid = str(job_id or "").strip()
+    normalized = str(status or "").strip().lower()
+    if not jid:
+        raise ValueError("job_id is required")
+    if normalized not in {"in_progress", "refund_pending", "review_required"}:
+        raise ValueError(f"unsupported settlement block status: {normalized}")
+    key = _reliable_user_settlement_key(queue_name, user_id)
+    script = """
+local current_job = redis.call('HGET', KEYS[1], 'job_id')
+if current_job and current_job ~= ARGV[1] then
+    return 0
+end
+redis.call('HSET', KEYS[1],
+    'job_id', ARGV[1],
+    'status', ARGV[2],
+    'code', ARGV[3],
+    'updated_at', ARGV[4])
+redis.call('EXPIRE', KEYS[1], ARGV[5])
+return 1
+"""
+    r = await get_redis(queue_name)
+    stored = int(await r.eval(
+        script,
+        1,
+        key,
+        jid,
+        normalized,
+        str(code or "").strip(),
+        time.time(),
+        max(3600, int(ttl_sec or 259200)),
+    ) or 0)
+    return bool(stored)
+
+
+async def clear_reliable_user_settlement_block(
+    *,
+    queue_name: str,
+    user_id: int,
+    job_id: str,
+) -> bool:
+    """Clear only the settlement block owned by ``job_id``."""
+    jid = str(job_id or "").strip()
+    if not jid:
+        return False
+    key = _reliable_user_settlement_key(queue_name, user_id)
+    script = """
+local current_job = redis.call('HGET', KEYS[1], 'job_id')
+if not current_job then
+    return 1
+end
+if current_job ~= ARGV[1] then
+    return 0
+end
+redis.call('DEL', KEYS[1])
+return 1
+"""
+    r = await get_redis(queue_name)
+    return bool(int(await r.eval(script, 1, key, jid) or 0))
+
+
+async def _promote_one_legacy_job_to_reliable(queue_name: str) -> bool:
+    """Atomically move one pre-v3 list job into the reliable stream."""
+    legacy = _queue_key(queue_name)
+    stream, _group = await _ensure_reliable_group(queue_name)
+    script = """
+local payload = redis.call('LPOP', KEYS[1])
+if not payload then return 0 end
+redis.call('XADD', KEYS[2], '*', 'payload', payload, 'job_id', '')
+return 1
+"""
+    try:
+        r = await get_redis(queue_name)
+        return bool(int(await r.eval(script, 2, legacy, stream) or 0))
+    except Exception:
+        return False
+
+
+async def _claim_stale_reliable_job(
+    *, queue_name: str, consumer_name: str, stale_after_sec: int
+) -> Optional[Dict[str, Any]]:
+    stream, group = await _ensure_reliable_group(queue_name)
+    r = await get_redis(queue_name)
+    stale_ms = max(30_000, int(stale_after_sec) * 1000)
+    try:
+        pending = await r.xpending_range(stream, group, min="-", max="+", count=10, idle=stale_ms)
+    except TypeError:
+        pending = await r.xpending_range(stream, group, min="-", max="+", count=10)
+    except Exception:
+        return None
+
+    for item in pending or []:
+        message_id = None
+        idle_ms = 0
+        if isinstance(item, dict):
+            message_id = item.get("message_id") or item.get("messageId")
+            idle_ms = int(item.get("time_since_delivered") or item.get("idle") or 0)
+        elif isinstance(item, (list, tuple)) and item:
+            message_id = item[0]
+            if len(item) > 2:
+                try:
+                    idle_ms = int(item[2] or 0)
+                except Exception:
+                    idle_ms = 0
+        if not message_id or idle_ms < stale_ms:
+            continue
+        try:
+            claimed = await r.xclaim(
+                stream,
+                group,
+                consumer_name,
+                min_idle_time=stale_ms,
+                message_ids=[message_id],
+            )
+        except Exception:
+            continue
+        if not claimed:
+            continue
+        claimed_id, fields = claimed[0]
+        payload = (fields or {}).get("payload") if isinstance(fields, dict) else None
+        if not payload:
+            await _quarantine_reliable_message(
+                queue_name=queue_name, message_id=str(claimed_id),
+                payload="", reason="missing_payload",
+            )
+            continue
+        try:
+            job = json.loads(payload)
+        except Exception:
+            await _quarantine_reliable_message(
+                queue_name=queue_name, message_id=str(claimed_id),
+                payload=str(payload), reason="invalid_json",
+            )
+            continue
+        job["_reliable_stream_id"] = str(claimed_id)
+        job["_reliable_consumer"] = str(consumer_name)
+        return job
+    return None
+
+
+async def _quarantine_reliable_message(
+    *, queue_name: str, message_id: str, payload: str, reason: str
+) -> bool:
+    """Preserve a poison message in a DLQ before acknowledging its source entry."""
+    stream, group = await _ensure_reliable_group(queue_name)
+    dead_letter_stream = f"{stream}:dead_letter"
+    script = """
+-- Confirm that the source entry is still pending before changing either stream.
+local pending = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[2], ARGV[2], 1)
+if (not pending) or (#pending == 0) then
+    return 0
+end
+-- Preserve the raw entry before ACK. Use an auto-generated DLQ ID:
+-- source messages can be quarantined out of order, so their IDs are not
+-- necessarily monotonic in the destination stream. Consumers dedupe by
+-- source_stream + source_message_id if a retry ever creates a duplicate.
+redis.call(
+    'XADD', KEYS[2], '*',
+    'source_stream', KEYS[1],
+    'source_message_id', ARGV[2],
+    'queue_name', ARGV[3],
+    'reason', ARGV[4],
+    'raw_payload', ARGV[5],
+    'quarantined_at', ARGV[6]
+)
+-- Acknowledge only after the DLQ copy is present. If XADD fails, the
+-- original remains pending and can be retried by another consumer.
+local acked = redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+if acked > 0 then
+    redis.call('XDEL', KEYS[1], ARGV[2])
+end
+return acked
+"""
+    r = await get_redis(queue_name)
+    result = await r.eval(
+        script, 2, stream, dead_letter_stream, group, message_id,
+        queue_name, reason, payload or "", str(time.time()),
+    )
+    return bool(int(result or 0))
+
+
+async def dequeue_reliable_job(
+    *,
+    queue_name: str,
+    consumer_name: str,
+    timeout_sec: int = 10,
+    stale_after_sec: int = 300,
+) -> Optional[Dict[str, Any]]:
+    """Read one new job or reclaim one stale pending job from a Redis Stream."""
+    try:
+        await _promote_one_legacy_job_to_reliable(queue_name)
+        stale = await _claim_stale_reliable_job(
+            queue_name=queue_name,
+            consumer_name=consumer_name,
+            stale_after_sec=stale_after_sec,
+        )
+        if stale:
+            return stale
+        stream, group = await _ensure_reliable_group(queue_name)
+        r = await get_redis(queue_name)
+        rows = await r.xreadgroup(
+            group,
+            consumer_name,
+            streams={stream: ">"},
+            count=1,
+            block=max(1, int(timeout_sec)) * 1000,
+        )
+    except (RedisTimeoutError, RedisConnectionError) as exc:
+        print(f"[queue_redis] reliable dequeue error queue={queue_name}: {exc}", flush=True)
+        await _reset_redis_client(queue_name)
+        await asyncio.sleep(_REDIS_RECONNECT_SLEEP_SEC)
+        return None
+
+    if not rows:
+        return None
+    _stream_name, messages = rows[0]
+    if not messages:
+        return None
+    message_id, fields = messages[0]
+    payload = (fields or {}).get("payload") if isinstance(fields, dict) else None
+    if not payload:
+        await _quarantine_reliable_message(
+            queue_name=queue_name, message_id=str(message_id),
+            payload="", reason="missing_payload",
+        )
+        return None
+    try:
+        job = json.loads(payload)
+    except Exception:
+        await _quarantine_reliable_message(
+            queue_name=queue_name, message_id=str(message_id),
+            payload=str(payload), reason="invalid_json",
+        )
+        return None
+    job["_reliable_stream_id"] = str(message_id)
+    job["_reliable_consumer"] = str(consumer_name)
+    return job
+
+
+async def touch_reliable_job(*, queue_name: str, job: Dict[str, Any]) -> Optional[bool]:
+    """Refresh a pending entry only while this consumer still owns it.
+
+    Returns True when refreshed, False when ownership was lost / entry vanished,
+    and None for a transient Redis error. The ownership check + XCLAIM are done
+    atomically in Lua so an old worker cannot steal a job back after recovery.
+    """
+    message_id = str(job.get("_reliable_stream_id") or "").strip()
+    consumer = str(job.get("_reliable_consumer") or "").strip()
+    if not message_id or not consumer:
+        return False
+    stream, group = await _ensure_reliable_group(queue_name)
+    script = r"""
+local pending = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[2], ARGV[2], 1)
+if (not pending) or (#pending == 0) then
+    return 0
+end
+if tostring(pending[1][2]) ~= tostring(ARGV[3]) then
+    return -1
+end
+local claimed = redis.call('XCLAIM', KEYS[1], ARGV[1], ARGV[3], 0, ARGV[2], 'JUSTID')
+if claimed and #claimed > 0 then
+    return 1
+end
+return 0
+"""
+    try:
+        r = await get_redis(queue_name)
+        result = int(await r.eval(script, 1, stream, group, message_id, consumer) or 0)
+        return result == 1
+    except (RedisTimeoutError, RedisConnectionError) as exc:
+        print(f"[queue_redis] reliable touch transient error queue={queue_name} id={message_id}: {exc}", flush=True)
+        await _reset_redis_client(queue_name)
+        return None
+    except Exception as exc:
+        print(f"[queue_redis] reliable touch failed queue={queue_name} id={message_id}: {exc}", flush=True)
+        return None
+
+
+async def ack_reliable_job(*, queue_name: str, job: Dict[str, Any]) -> bool:
+    message_id = str(job.get("_reliable_stream_id") or "").strip()
+    if not message_id:
+        return False
+    stream, group = await _ensure_reliable_group(queue_name)
+    r = await get_redis(queue_name)
+    acked = int(await r.xack(stream, group, message_id) or 0)
+    try:
+        await r.xdel(stream, message_id)
+    except Exception:
+        pass
+    return bool(acked)
+
+
+async def requeue_reliable_job(*, queue_name: str, job: Dict[str, Any]) -> bool:
+    """Atomically copy an active pending job back as a new stream entry and ACK the old one."""
+    message_id = str(job.get("_reliable_stream_id") or "").strip()
+    if not message_id:
+        return False
+    clean_job = {k: v for k, v in job.items() if not str(k).startswith("_reliable_")}
+    payload = json.dumps(clean_job, ensure_ascii=False)
+    job_id = str(clean_job.get("job_id") or clean_job.get("id") or "").strip()
+    stream, group = await _ensure_reliable_group(queue_name)
+    script = """
+redis.call('XADD', KEYS[1], '*', 'payload', ARGV[3], 'job_id', ARGV[4])
+redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+redis.call('XDEL', KEYS[1], ARGV[2])
+return 1
+"""
+    r = await get_redis(queue_name)
+    return bool(int(await r.eval(script, 1, stream, group, message_id, payload, job_id) or 0))
+
+
+async def get_reliable_job_state(*, queue_name: str, job_id: str) -> Dict[str, Any]:
+    key = _reliable_state_key(queue_name, job_id)
+    try:
+        r = await get_redis(queue_name)
+        raw = await r.get(key)
+        if not raw:
+            return {}
+        value = json.loads(raw)
+        return value if isinstance(value, dict) else {}
+    except Exception:
+        return {}
+
+
+async def set_reliable_job_state(
+    *, queue_name: str, job_id: str, updates: Dict[str, Any], ttl_sec: int = 259200
+) -> Dict[str, Any]:
+    key = _reliable_state_key(queue_name, job_id)
+    current = await get_reliable_job_state(queue_name=queue_name, job_id=job_id)
+    current.update(dict(updates or {}))
+    current["updated_at"] = time.time()
+    r = await get_redis(queue_name)
+    await r.set(key, json.dumps(current, ensure_ascii=False), ex=max(3600, int(ttl_sec)))
+    return current
+
+
+async def delete_reliable_job_state(*, queue_name: str, job_id: str) -> None:
+    try:
+        r = await get_redis(queue_name)
+        await r.delete(_reliable_state_key(queue_name, job_id))
+    except Exception:
+        pass
+
+
+async def claim_reliable_user_settlement_reconciliation(
+    *,
+    queue_name: str,
+    user_id: int,
+    job_id: str,
+    reconciliation_token: str,
+    ttl_sec: int = 259200,
+    stale_after_sec: int = 600,
+) -> Dict[str, Any]:
+    """Take a stale/unresolved pre-enqueue settlement for safe reconciliation."""
+    token = str(reconciliation_token or "").strip()
+    jid = str(job_id or "").strip()
+    if not token or not jid:
+        raise ValueError("job_id and reconciliation_token are required")
+    settlement_key = _reliable_user_settlement_key(queue_name, user_id)
+    submission_key = _reliable_submission_key(queue_name, jid)
+    now_ts = time.time()
+    stale_before = now_ts - max(60, int(stale_after_sec or 600))
+    script = """
+if redis.call('HGET', KEYS[1], 'job_id') ~= ARGV[1] then
+    return {'settlement_changed', '0', '', ''}
+end
+local block_status = redis.call('HGET', KEYS[1], 'status') or ''
+local block_updated = tonumber(redis.call('HGET', KEYS[1], 'updated_at') or '0')
+local submission_status = redis.call('HGET', KEYS[2], 'status') or ''
+local nonce = redis.call('HGET', KEYS[2], 'nonce') or ''
+if nonce == '' then
+    return {'missing_submission', '0', '', submission_status}
+end
+if submission_status == 'enqueued' or submission_status == 'refunded'
+        or submission_status == 'not_charged' then
+    return {submission_status, '0', nonce, submission_status}
+end
+if block_status == 'in_progress' and block_updated > tonumber(ARGV[4]) then
+    return {'in_progress', '0', nonce, submission_status}
+end
+if block_status == 'reconciling' and block_updated > tonumber(ARGV[4]) then
+    return {'reconciling', '0', nonce, submission_status}
+end
+redis.call('HSET', KEYS[1],
+    'status', 'reconciling',
+    'owner_token', ARGV[2],
+    'updated_at', ARGV[3])
+redis.call('EXPIRE', KEYS[1], ARGV[5])
+redis.call('HSET', KEYS[2],
+    'status', 'reconciling',
+    'owner_token', ARGV[2],
+    'updated_at', ARGV[3])
+redis.call('EXPIRE', KEYS[2], ARGV[5])
+return {'reconciling', '1', nonce, submission_status}
+"""
+    r = await get_redis(queue_name)
+    result = await r.eval(
+        script,
+        2,
+        settlement_key,
+        submission_key,
+        jid,
+        token,
+        now_ts,
+        stale_before,
+        max(3600, int(ttl_sec or 259200)),
+    )
+    return {
+        "status": str((result or ["unavailable"])[0] or "unavailable"),
+        "claimed": str((result or ["", "0"])[1] or "0") == "1",
+        "submission_nonce": str((result or ["", "", ""])[2] or ""),
+        "previous_status": str((result or ["", "", "", ""])[3] or ""),
+        "owner_token": token,
+    }
+
+
+async def get_reliable_user_settlement_block(
+    *,
+    queue_name: str,
+    user_id: int,
+) -> Dict[str, Any]:
+    """Return a durable per-user block for an unresolved paid submission."""
+    key = _reliable_user_settlement_key(queue_name, user_id)
+    r = await get_redis(queue_name)
+    raw = await r.hgetall(key)
+    return dict(raw or {})
+
+
+async def set_reliable_user_settlement_block(
+    *,
+    queue_name: str,
+    user_id: int,
+    job_id: str,
+    status: str,
+    code: str,
+    ttl_sec: int = 259200,
+) -> bool:
+    """Block every new Seedance 2.5 charge until one job is reconciled."""
+    jid = str(job_id or "").strip()
+    normalized = str(status or "").strip().lower()
+    if not jid:
+        raise ValueError("job_id is required")
+    if normalized not in {"in_progress", "refund_pending", "review_required"}:
+        raise ValueError(f"unsupported settlement block status: {normalized}")
+    key = _reliable_user_settlement_key(queue_name, user_id)
+    script = """
+local current_job = redis.call('HGET', KEYS[1], 'job_id')
+if current_job and current_job ~= ARGV[1] then
+    return 0
+end
+redis.call('HSET', KEYS[1],
+    'job_id', ARGV[1],
+    'status', ARGV[2],
+    'code', ARGV[3],
+    'updated_at', ARGV[4])
+redis.call('EXPIRE', KEYS[1], ARGV[5])
+return 1
+"""
+    r = await get_redis(queue_name)
+    stored = int(await r.eval(
+        script,
+        1,
+        key,
+        jid,
+        normalized,
+        str(code or "").strip(),
+        time.time(),
+        max(3600, int(ttl_sec or 259200)),
+    ) or 0)
+    return bool(stored)
+
+
+async def clear_reliable_user_settlement_block(
+    *,
+    queue_name: str,
+    user_id: int,
+    job_id: str,
+) -> bool:
+    """Clear only the settlement block owned by ``job_id``."""
+    jid = str(job_id or "").strip()
+    if not jid:
+        return False
+    key = _reliable_user_settlement_key(queue_name, user_id)
+    script = """
+local current_job = redis.call('HGET', KEYS[1], 'job_id')
+if not current_job then
+    return 1
+end
+if current_job ~= ARGV[1] then
+    return 0
+end
+redis.call('DEL', KEYS[1])
+return 1
+"""
+    r = await get_redis(queue_name)
+    return bool(int(await r.eval(script, 1, key, jid) or 0))
+
+
+async def _promote_one_legacy_job_to_reliable(queue_name: str) -> bool:
+    """Atomically move one pre-v3 list job into the reliable stream."""
+    legacy = _queue_key(queue_name)
+    stream, _group = await _ensure_reliable_group(queue_name)
+    script = """
+local payload = redis.call('LPOP', KEYS[1])
+if not payload then return 0 end
+redis.call('XADD', KEYS[2], '*', 'payload', payload, 'job_id', '')
+return 1
+"""
+    try:
+        r = await get_redis(queue_name)
+        return bool(int(await r.eval(script, 2, legacy, stream) or 0))
+    except Exception:
+        return False
+
+
+async def _claim_stale_reliable_job(
+    *, queue_name: str, consumer_name: str, stale_after_sec: int
+) -> Optional[Dict[str, Any]]:
+    stream, group = await _ensure_reliable_group(queue_name)
+    r = await get_redis(queue_name)
+    stale_ms = max(30_000, int(stale_after_sec) * 1000)
+    try:
+        pending = await r.xpending_range(stream, group, min="-", max="+", count=10, idle=stale_ms)
+    except TypeError:
+        pending = await r.xpending_range(stream, group, min="-", max="+", count=10)
+    except Exception:
+        return None
+
+    for item in pending or []:
+        message_id = None
+        idle_ms = 0
+        if isinstance(item, dict):
+            message_id = item.get("message_id") or item.get("messageId")
+            idle_ms = int(item.get("time_since_delivered") or item.get("idle") or 0)
+        elif isinstance(item, (list, tuple)) and item:
+            message_id = item[0]
+            if len(item) > 2:
+                try:
+                    idle_ms = int(item[2] or 0)
+                except Exception:
+                    idle_ms = 0
+        if not message_id or idle_ms < stale_ms:
+            continue
+        try:
+            claimed = await r.xclaim(
+                stream,
+                group,
+                consumer_name,
+                min_idle_time=stale_ms,
+                message_ids=[message_id],
+            )
+        except Exception:
+            continue
+        if not claimed:
+            continue
+        claimed_id, fields = claimed[0]
+        payload = (fields or {}).get("payload") if isinstance(fields, dict) else None
+        if not payload:
+            await _quarantine_reliable_message(
+                queue_name=queue_name, message_id=str(claimed_id),
+                payload="", reason="missing_payload",
+            )
+            continue
+        try:
+            job = json.loads(payload)
+        except Exception:
+            await _quarantine_reliable_message(
+                queue_name=queue_name, message_id=str(claimed_id),
+                payload=str(payload), reason="invalid_json",
+            )
+            continue
+        job["_reliable_stream_id"] = str(claimed_id)
+        job["_reliable_consumer"] = str(consumer_name)
+        return job
+    return None
+
+
+async def _quarantine_reliable_message(
+    *, queue_name: str, message_id: str, payload: str, reason: str
+) -> bool:
+    """Preserve a poison message in a DLQ before acknowledging its source entry."""
+    stream, group = await _ensure_reliable_group(queue_name)
+    dead_letter_stream = f"{stream}:dead_letter"
+    script = """
+-- Confirm that the source entry is still pending before changing either stream.
+local pending = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[2], ARGV[2], 1)
+if (not pending) or (#pending == 0) then
+    return 0
+end
+-- Preserve the raw entry before ACK. Use an auto-generated DLQ ID:
+-- source messages can be quarantined out of order, so their IDs are not
+-- necessarily monotonic in the destination stream. Consumers dedupe by
+-- source_stream + source_message_id if a retry ever creates a duplicate.
+redis.call(
+    'XADD', KEYS[2], '*',
+    'source_stream', KEYS[1],
+    'source_message_id', ARGV[2],
+    'queue_name', ARGV[3],
+    'reason', ARGV[4],
+    'raw_payload', ARGV[5],
+    'quarantined_at', ARGV[6]
+)
+-- Acknowledge only after the DLQ copy is present. If XADD fails, the
+-- original remains pending and can be retried by another consumer.
+local acked = redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+if acked > 0 then
+    redis.call('XDEL', KEYS[1], ARGV[2])
+end
+return acked
+"""
+    r = await get_redis(queue_name)
+    result = await r.eval(
+        script, 2, stream, dead_letter_stream, group, message_id,
+        queue_name, reason, payload or "", str(time.time()),
+    )
+    return bool(int(result or 0))
+
+
+async def dequeue_reliable_job(
+    *,
+    queue_name: str,
+    consumer_name: str,
+    timeout_sec: int = 10,
+    stale_after_sec: int = 300,
+) -> Optional[Dict[str, Any]]:
+    """Read one new job or reclaim one stale pending job from a Redis Stream."""
+    try:
+        await _promote_one_legacy_job_to_reliable(queue_name)
+        stale = await _claim_stale_reliable_job(
+            queue_name=queue_name,
+            consumer_name=consumer_name,
+            stale_after_sec=stale_after_sec,
+        )
+        if stale:
+            return stale
+        stream, group = await _ensure_reliable_group(queue_name)
+        r = await get_redis(queue_name)
+        rows = await r.xreadgroup(
+            group,
+            consumer_name,
+            streams={stream: ">"},
+            count=1,
+            block=max(1, int(timeout_sec)) * 1000,
+        )
+    except (RedisTimeoutError, RedisConnectionError) as exc:
+        print(f"[queue_redis] reliable dequeue error queue={queue_name}: {exc}", flush=True)
+        await _reset_redis_client(queue_name)
+        await asyncio.sleep(_REDIS_RECONNECT_SLEEP_SEC)
+        return None
+
+    if not rows:
+        return None
+    _stream_name, messages = rows[0]
+    if not messages:
+        return None
+    message_id, fields = messages[0]
+    payload = (fields or {}).get("payload") if isinstance(fields, dict) else None
+    if not payload:
+        await _quarantine_reliable_message(
+            queue_name=queue_name, message_id=str(message_id),
+            payload="", reason="missing_payload",
+        )
+        return None
+    try:
+        job = json.loads(payload)
+    except Exception:
+        await _quarantine_reliable_message(
+            queue_name=queue_name, message_id=str(message_id),
+            payload=str(payload), reason="invalid_json",
+        )
+        return None
+    job["_reliable_stream_id"] = str(message_id)
+    job["_reliable_consumer"] = str(consumer_name)
+    return job
+
+
+async def touch_reliable_job(*, queue_name: str, job: Dict[str, Any]) -> Optional[bool]:
+    """Refresh a pending entry only while this consumer still owns it.
+
+    Returns True when refreshed, False when ownership was lost / entry vanished,
+    and None for a transient Redis error. The ownership check + XCLAIM are done
+    atomically in Lua so an old worker cannot steal a job back after recovery.
+    """
+    message_id = str(job.get("_reliable_stream_id") or "").strip()
+    consumer = str(job.get("_reliable_consumer") or "").strip()
+    if not message_id or not consumer:
+        return False
+    stream, group = await _ensure_reliable_group(queue_name)
+    script = r"""
+local pending = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[2], ARGV[2], 1)
+if (not pending) or (#pending == 0) then
+    return 0
+end
+if tostring(pending[1][2]) ~= tostring(ARGV[3]) then
+    return -1
+end
+local claimed = redis.call('XCLAIM', KEYS[1], ARGV[1], ARGV[3], 0, ARGV[2], 'JUSTID')
+if claimed and #claimed > 0 then
+    return 1
+end
+return 0
+"""
+    try:
+        r = await get_redis(queue_name)
+        result = int(await r.eval(script, 1, stream, group, message_id, consumer) or 0)
+        return result == 1
+    except (RedisTimeoutError, RedisConnectionError) as exc:
+        print(f"[queue_redis] reliable touch transient error queue={queue_name} id={message_id}: {exc}", flush=True)
+        await _reset_redis_client(queue_name)
+        return None
+    except Exception as exc:
+        print(f"[queue_redis] reliable touch failed queue={queue_name} id={message_id}: {exc}", flush=True)
+        return None
+
+
+async def ack_reliable_job(*, queue_name: str, job: Dict[str, Any]) -> bool:
+    message_id = str(job.get("_reliable_stream_id") or "").strip()
+    if not message_id:
+        return False
+    stream, group = await _ensure_reliable_group(queue_name)
+    r = await get_redis(queue_name)
+    acked = int(await r.xack(stream, group, message_id) or 0)
+    try:
+        await r.xdel(stream, message_id)
+    except Exception:
+        pass
+    return bool(acked)
+
+
+async def requeue_reliable_job(*, queue_name: str, job: Dict[str, Any]) -> bool:
+    """Atomically copy an active pending job back as a new stream entry and ACK the old one."""
+    message_id = str(job.get("_reliable_stream_id") or "").strip()
+    if not message_id:
+        return False
+    clean_job = {k: v for k, v in job.items() if not str(k).startswith("_reliable_")}
+    payload = json.dumps(clean_job, ensure_ascii=False)
+    job_id = str(clean_job.get("job_id") or clean_job.get("id") or "").strip()
+    stream, group = await _ensure_reliable_group(queue_name)
+    script = """
+redis.call('XADD', KEYS[1], '*', 'payload', ARGV[3], 'job_id', ARGV[4])
+redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+redis.call('XDEL', KEYS[1], ARGV[2])
+return 1
+"""
+    r = await get_redis(queue_name)
+    return bool(int(await r.eval(script, 1, stream, group, message_id, payload, job_id) or 0))
+
+
+async def get_reliable_job_state(*, queue_name: str, job_id: str) -> Dict[str, Any]:
+    key = _reliable_state_key(queue_name, job_id)
+    try:
+        r = await get_redis(queue_name)
+        raw = await r.get(key)
+        if not raw:
+            return {}
+        value = json.loads(raw)
+        return value if isinstance(value, dict) else {}
+    except Exception:
+        return {}
+
+
+async def set_reliable_job_state(
+    *, queue_name: str, job_id: str, updates: Dict[str, Any], ttl_sec: int = 259200
+) -> Dict[str, Any]:
+    key = _reliable_state_key(queue_name, job_id)
+    current = await get_reliable_job_state(queue_name=queue_name, job_id=job_id)
+    current.update(dict(updates or {}))
+    current["updated_at"] = time.time()
+    r = await get_redis(queue_name)
+    await r.set(key, json.dumps(current, ensure_ascii=False), ex=max(3600, int(ttl_sec)))
+    return current
+
+
+async def delete_reliable_job_state(*, queue_name: str, job_id: str) -> None:
+    try:
+        r = await get_redis(queue_name)
+        await r.delete(_reliable_state_key(queue_name, job_id))
+    except Exception:
+        pass
+)
+    if not stream_id then
+        return -1
+    end
+    local entry = redis.call('XRANGE', KEYS[1], stream_id, stream_id, 'COUNT', 1)
+    if entry and #entry > 0 then
+        return 0
+    end
+    return -1
 end
 local stream_id = redis.call('XADD', KEYS[1], '*', 'payload', ARGV[1], 'job_id', ARGV[2])
 local ttl = tonumber(ARGV[3]) or 0
@@ -663,7 +1914,15 @@ else
 end
 return 1
 """
-            await r.eval(script, 2, stream, dedupe_key, payload, job_id, max(0, int(dedupe_ttl_sec or 0)))
+            accepted = int(await r.eval(
+                script, 2, stream, dedupe_key, payload, job_id,
+                max(0, int(dedupe_ttl_sec or 0)),
+            ) or 0)
+            if accepted < 0:
+                raise RuntimeError(
+                    "Redis reliable enqueue receipt exists but its Stream entry "
+                    "cannot be verified; refusing a potentially duplicate submission"
+                )
             return job_id
         except (RedisTimeoutError, RedisConnectionError) as exc:
             last_exc = exc
