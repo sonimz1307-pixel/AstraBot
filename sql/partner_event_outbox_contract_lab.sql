@@ -982,3 +982,84 @@ BEGIN
   END IF;
 END;
 $generation_cost_reconciliation$;
+
+
+-- Model-level profitability lab. Monetary facts stay in minor units and are
+-- grouped by currency; no implicit FX conversion or token-to-currency guess.
+CREATE TABLE partner_outbox_lab.generation_revenue_facts (
+  request_id text PRIMARY KEY REFERENCES partner_outbox_lab.generation_expectations(request_id),
+  gross_revenue_minor_units bigint NOT NULL CHECK (gross_revenue_minor_units >= 0),
+  refund_minor_units bigint NOT NULL CHECK (refund_minor_units >= 0),
+  partner_commission_minor_units bigint NOT NULL CHECK (partner_commission_minor_units >= 0),
+  currency char(3) NOT NULL,
+  CHECK (refund_minor_units <= gross_revenue_minor_units)
+);
+
+CREATE VIEW partner_outbox_lab.model_profitability_by_currency AS
+WITH provider_costs AS (
+  SELECT
+    e.model_key,
+    a.currency,
+    sum(a.cost_minor_units) FILTER (WHERE a.cost_basis='actual')::bigint AS actual_provider_cost_minor_units,
+    sum(a.cost_minor_units) FILTER (WHERE a.cost_basis='estimated')::bigint AS estimated_provider_cost_minor_units,
+    count(*) FILTER (WHERE a.cost_basis='unknown') AS unknown_cost_attempts,
+    count(*) FILTER (WHERE a.cost_basis='estimated') AS estimated_cost_attempts
+  FROM partner_outbox_lab.generation_expectations e
+  JOIN partner_outbox_lab.provider_generation_attempts a USING (request_id)
+  GROUP BY e.model_key,a.currency
+),
+revenue AS (
+  SELECT
+    e.model_key,
+    r.currency,
+    sum(r.gross_revenue_minor_units)::bigint AS gross_revenue_minor_units,
+    sum(r.refund_minor_units)::bigint AS refund_minor_units,
+    sum(r.partner_commission_minor_units)::bigint AS partner_commission_minor_units,
+    count(*) AS monetized_requests
+  FROM partner_outbox_lab.generation_expectations e
+  JOIN partner_outbox_lab.generation_revenue_facts r USING (request_id)
+  GROUP BY e.model_key,r.currency
+)
+SELECT
+  r.model_key,
+  r.currency,
+  r.gross_revenue_minor_units,
+  r.refund_minor_units,
+  r.partner_commission_minor_units,
+  coalesce(p.actual_provider_cost_minor_units,0) AS actual_provider_cost_minor_units,
+  coalesce(p.estimated_provider_cost_minor_units,0) AS estimated_provider_cost_minor_units,
+  coalesce(p.unknown_cost_attempts,0) AS unknown_cost_attempts,
+  coalesce(p.estimated_cost_attempts,0) AS estimated_cost_attempts,
+  (r.gross_revenue_minor_units-r.refund_minor_units-r.partner_commission_minor_units
+    -coalesce(p.actual_provider_cost_minor_units,0))::bigint AS provisional_contribution_minor_units,
+  r.monetized_requests
+FROM revenue r
+LEFT JOIN provider_costs p
+  ON p.model_key=r.model_key AND p.currency=r.currency;
+
+INSERT INTO partner_outbox_lab.generation_revenue_facts
+  (request_id,gross_revenue_minor_units,refund_minor_units,partner_commission_minor_units,currency)
+VALUES
+  ('gen-success',500,0,50,'USD'),
+  ('gen-failed',300,300,0,'USD'),
+  ('gen-retry',900,0,90,'USD');
+
+DO $model_profitability$
+BEGIN
+  IF (SELECT actual_provider_cost_minor_units
+      FROM partner_outbox_lab.model_profitability_by_currency
+      WHERE model_key='kling' AND currency='USD') <> 110 THEN
+    RAISE EXCEPTION 'provider retry costs were not fully included in model profitability';
+  END IF;
+  IF (SELECT provisional_contribution_minor_units
+      FROM partner_outbox_lab.model_profitability_by_currency
+      WHERE model_key='kling' AND currency='USD') <> 700 THEN
+    RAISE EXCEPTION 'model contribution did not subtract refunds, commission and provider attempts';
+  END IF;
+  IF (SELECT refund_minor_units
+      FROM partner_outbox_lab.model_profitability_by_currency
+      WHERE model_key='seedance25' AND currency='USD') <> 300 THEN
+    RAISE EXCEPTION 'failed generation refund was not included in profitability';
+  END IF;
+END;
+$model_profitability$;
