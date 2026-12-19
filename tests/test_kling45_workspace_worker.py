@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from app.services import workspace_worker_jobs
+import worker_workspace_media
 from kling45_kie import Kling45TaskFailedError, Kling45TaskPendingError
 
 
@@ -78,6 +79,15 @@ class Kling45WorkspaceWorkerTests(unittest.IsolatedAsyncioTestCase):
                 await workspace_worker_jobs.process_tg_kling45_video_job(
                     self._job(), on_provider_task_id=callback
                 )
+
+    def test_worker_queue_must_not_overlap_existing_model_queues(self):
+        with patch.object(worker_workspace_media, "KLING45_QUEUE_NAME", "wan3"):
+            with self.assertRaisesRegex(RuntimeError, "must be isolated"):
+                worker_workspace_media._assert_kling45_queue_isolated()
+
+    def test_worker_queue_accepts_a_distinct_name(self):
+        with patch.object(worker_workspace_media, "KLING45_QUEUE_NAME", "kling45-test"):
+            worker_workspace_media._assert_kling45_queue_isolated()
 
     async def test_invalid_job_is_rejected_before_provider_call(self):
         job = self._job()
