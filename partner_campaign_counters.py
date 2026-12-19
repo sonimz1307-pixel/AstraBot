@@ -17,32 +17,41 @@ DEDUP_DAYS = 9
 COUNTER_DAYS = 91
 MAX_EVENTS_PER_SOURCE_PER_DAY = 5000
 MAX_VALIDATION_REQUESTS_PER_MINUTE = 600
+MAX_VALIDATION_REQUESTS_PER_REF_PER_MINUTE = 60
 TIMEOUT = 1.0
 ALLOWED_SOURCES = frozenset({"telegram", "vk", "blog", "youtube"})
 
 RATE_LIMIT_SCRIPT = """
-local current_type = redis.call('TYPE', KEYS[1]).ok
-if current_type ~= 'none' and current_type ~= 'string' then
+local global_type = redis.call('TYPE', KEYS[1]).ok
+local ref_type = redis.call('TYPE', KEYS[2]).ok
+if (global_type ~= 'none' and global_type ~= 'string')
+  or (ref_type ~= 'none' and ref_type ~= 'string') then
   return redis.error_reply('bad rate-limit key type')
 end
-local count = redis.call('INCR', KEYS[1])
-if count == 1 then redis.call('EXPIRE', KEYS[1], 70) end
-if count > tonumber(ARGV[1]) then return 0 end
+local global_count = redis.call('INCR', KEYS[1])
+if global_count == 1 then redis.call('EXPIRE', KEYS[1], 70) end
+if global_count > tonumber(ARGV[1]) then return 0 end
+local ref_count = redis.call('INCR', KEYS[2])
+if ref_count == 1 then redis.call('EXPIRE', KEYS[2], 70) end
+if ref_count > tonumber(ARGV[2]) then return 0 end
 return 1
 """
 
 
-async def allow_campaign_validation(*, redis_factory=None, now=None):
-    """Bound public referral-code validation load without storing client identifiers."""
+async def allow_campaign_validation(ref_code, *, redis_factory=None, now=None):
+    """Bound public validation globally and per partner without storing client identifiers."""
+    code = _valid_ref_code(ref_code) or "invalid"
     current = now or datetime.now(timezone.utc)
     minute = int(current.timestamp()) // 60
     try:
         redis = await (redis_factory or get_redis)()
         allowed = await asyncio.wait_for(
             redis.eval(
-                RATE_LIMIT_SCRIPT, 1,
+                RATE_LIMIT_SCRIPT, 2,
                 f"{PREFIX}:validation-rate:{minute}",
+                f"{PREFIX}:validation-ref-rate:{code}:{minute}",
                 MAX_VALIDATION_REQUESTS_PER_MINUTE,
+                MAX_VALIDATION_REQUESTS_PER_REF_PER_MINUTE,
             ),
             TIMEOUT,
         )
