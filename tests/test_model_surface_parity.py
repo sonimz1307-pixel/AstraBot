@@ -130,6 +130,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("максимум до", frontend)
         self.assertIn("при входном видео до 30 сек", frontend)
         self.assertIn("Math.ceil((30 + outputSeconds) * omniRate) + 1", frontend)
+        self.assertIn("const outputSeconds = duration === -1 ? 30 :", frontend)
         self.assertIn("form.append('max_tokens', String(authorizedCost.tokens))", frontend)
         self.assertIn("if (['seedance', 'seedance_kie', 'seedance25'].includes(state.video.provider))", frontend)
         self.assertIn('_workspace_seedance_price_limit(provider, form.get("max_tokens"))', workspace_api)
