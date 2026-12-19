@@ -38,6 +38,7 @@ class FinancialImportStoreTests(unittest.TestCase):
         self.assertEqual(params[0:2], ("provider_cost", "invoice.csv"))
         self.assertEqual(len(params[2]), 64)
         self.assertEqual(params[3], "row-1")
+        self.assertEqual(json.loads(params[4])["entry_id"], "row-1")
 
     def test_identical_replay_is_reported_without_duplicate_insert(self):
         self.conn.execute.return_value.fetchone.return_value = (False,)
