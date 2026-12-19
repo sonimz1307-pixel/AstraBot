@@ -1006,3 +1006,18 @@ html[data-theme="light"] body.showcase-view .trust-strip {
   }
 }
 
+/* Final page-canvas override: the showcase content sits on a full-width warm surface.
+   Keep the individual media cards dark; only the page canvas and section gutters change. */
+html[data-theme="light"] body.showcase-view,
+html[data-theme="light"] body.showcase-view .site-main,
+html[data-theme="light"] body.showcase-view .showcase-shell {
+  color: var(--text) !important;
+  background-color: #f7f4ee !important;
+  background-image: linear-gradient(180deg, #fcfaf6 0%, #f7f4ee 58%, #efe8dc 100%) !important;
+}
+
+html[data-theme="light"] body.workspace-view {
+  background-color: #f7f4ee !important;
+  background-image: linear-gradient(180deg, #fcfaf6 0%, #f7f4ee 58%, #efe8dc 100%) !important;
+}
+
