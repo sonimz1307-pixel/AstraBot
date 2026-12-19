@@ -36,8 +36,9 @@ class PartnerCampaignCounterTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("telegram", args[2])
         self.assertEqual(len(args[4]), 64)
         self.assertNotIn(event_id, args)
-        self.assertEqual(args[-2], int(datetime(2026, 12, 28, tzinfo=timezone.utc).timestamp()))
-        self.assertEqual(args[-1], int(datetime(2027, 3, 20, tzinfo=timezone.utc).timestamp()))
+        self.assertEqual(args[-3], int(datetime(2026, 12, 28, tzinfo=timezone.utc).timestamp()))
+        self.assertEqual(args[-2], int(datetime(2027, 3, 20, tzinfo=timezone.utc).timestamp()))
+        self.assertEqual(args[-1], counters.MAX_EVENTS_PER_SOURCE_PER_DAY)
 
     async def test_duplicate_event_returns_false(self):
         redis = MagicMock()
