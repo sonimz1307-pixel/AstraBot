@@ -5,11 +5,16 @@ from datetime import date
 from analytics.fx import convert_to_rub
 from analytics.provider_cost_import import reconcile_provider_costs
 from analytics.financial_source_coverage import verify_financial_source_coverage
+from analytics.financial_manifest_authenticity import (
+    load_trusted_financial_manifest_public_keys,
+    verify_signed_financial_manifest,
+)
 
 
 def reconcile_imported_provider_costs(staging, ledger, *, provider, source_documents,
                                       expected_entry_ids=None, coverage_manifest=None,
-                                      period_start=None, period_end=None):
+                                      period_start=None, period_end=None,
+                                      expected_source_system=None, expected_account_id=None):
     """Reconcile one provider's selected exports with the exact original debits.
 
     The caller supplies idle, separately authorized read connections. Supply
@@ -35,7 +40,8 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
             cursor.execute("SET LOCAL statement_timeout = '3s'")
             cursor.execute(
                 """
-                SELECT document.source_document, entry.source_entry_id, entry.payload
+                SELECT document.source_document, document.content_sha256,
+                       entry.source_entry_id, entry.payload
                   FROM nabex_analytics.financial_import_documents document
                   LEFT JOIN nabex_analytics.financial_import_entries entry USING (document_id)
                  WHERE document.source_kind = 'provider_cost'
@@ -47,7 +53,20 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
             rows = cursor.fetchall()
             if {row[0] for row in rows} != documents:
                 raise ValueError("Selected provider cost documents are missing")
-            costs = _invoice_rows(rows, provider)
+            document_digests = {}
+            entry_rows = []
+            provenance = []
+            for document, digest, entry_id, payload in rows:
+                if document in document_digests and document_digests[document] != digest:
+                    raise ValueError("Stored provider cost document digest is inconsistent")
+                document_digests[document] = digest
+                entry_rows.append((document, entry_id, payload))
+                if entry_id is not None:
+                    auth = payload.get("_nabex_source_authentication") if isinstance(payload, dict) else None
+                    if not isinstance(auth, dict):
+                        raise ValueError("Provider cost import has no persisted authenticated provenance")
+                    provenance.append(auth)
+            costs = _invoice_rows(entry_rows, provider)
             if expected is not None and {row["entry_id"] for row in costs} != expected:
                 raise ValueError("Imported provider costs do not match independently verified invoice entry IDs")
             cursor.execute(
@@ -73,26 +92,57 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
     charges, ambiguous_refs = _read_debits(ledger, generations)
     result = reconcile_provider_costs(costs, generations, charges)
     coverage = None
+    authenticated_coverage = None
     if coverage_manifest is not None:
         coverage = verify_financial_source_coverage(
             costs, source_kind="provider_cost", period_start=period_start,
             period_end=period_end, documents=coverage_manifest,
         )
-    # This legacy coverage manifest is caller-supplied diagnostic evidence,
-    # not a cryptographically authenticated source assertion. It may help
-    # explain count/amount mismatches, but must never certify invoice scope.
-    result["source_coverage_verified"] = False
-    result["source_coverage_authenticity_verified"] = False
-    result["source_coverage"] = coverage
+    if provenance:
+        if not expected_source_system or not expected_account_id or not period_start or not period_end:
+            raise ValueError("Expected source system, account and reporting period are required for authenticated reconciliation")
+        manifests = [item.get("manifest") for item in provenance]
+        first_manifest = manifests[0]
+        if not isinstance(first_manifest, dict) or any(item != first_manifest for item in manifests):
+            raise ValueError("Provider cost rows do not share one consistent signed source manifest")
+        if any(
+            item.get("source_system") != expected_source_system
+            or item.get("source_account_id") != expected_account_id
+            or item.get("period_start") != period_start
+            or item.get("period_end_exclusive") != period_end
+            for item in provenance
+        ):
+            raise ValueError("Persisted financial provenance does not match expected source scope")
+        if set(document_digests) != {
+            item.get("source_document") for item in first_manifest.get("documents", [])
+        }:
+            raise ValueError("Selected documents do not exactly match the signed manifest")
+        authenticated = verify_signed_financial_manifest(
+            first_manifest, document_digests=document_digests,
+            trusted_public_keys=load_trusted_financial_manifest_public_keys(),
+            expected_source_kind="provider_cost", expected_source_system=expected_source_system,
+            expected_account_id=expected_account_id, period_start=period_start,
+            period_end_exclusive=period_end,
+        )
+        authenticated_coverage = verify_financial_source_coverage(
+            costs, source_kind="provider_cost", period_start=period_start,
+            period_end=period_end, documents=authenticated["documents"],
+        )
+    result["source_coverage_verified"] = bool(authenticated_coverage and authenticated_coverage["is_complete"])
+    result["source_coverage_authenticity_verified"] = bool(authenticated_coverage and authenticated["signature_verified"])
+    result["source_coverage"] = authenticated_coverage or coverage
     ambiguous_tasks = {job["generation_ref"] for job in generations if job["charge_ref"] in ambiguous_refs}
     for issue in result["issues"]:
         if issue["reason"] == "charge_not_found" and issue["generation_ref"] in ambiguous_tasks:
             issue["reason"] = "charge_ambiguous"
     matched_ids = set(result["matched_entry_ids"])
-    # No signed source manifest + raw document bytes are verified at this
-    # reconciliation boundary yet. Keep this release gate closed even when
-    # caller-provided counts and totals happen to match.
-    result["invoice_verified"] = False
+    # Release only when persisted signature, immutable document digests,
+    # exact account/period scope, signed row controls and ledger matches pass.
+    result["invoice_verified"] = bool(
+        result["source_coverage_verified"]
+        and result["source_coverage_authenticity_verified"]
+        and result["is_reconciled"]
+    )
     # Internal staging evidence only; never expose these identifiers over MCP.
     result["matched_charge_refs"] = sorted({
         job["charge_ref"] for job in generations
