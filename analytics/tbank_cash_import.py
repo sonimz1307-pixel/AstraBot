@@ -16,8 +16,19 @@ _COLUMNS = {"entry_id", "order_id", "bank_payment_id", "source_ref", "currency",
 
 
 def load_tbank_cash_statement(connection, manifest_path):
-    """Read normalized files and reconcile them with the selected billing orders."""
-    return reconcile_tbank_cash(connection, **_load_tbank_cash_inputs(manifest_path))
+    """Read normalized files and reconcile them with the selected billing orders.
+
+    This legacy manifest is a local selection file, not a cryptographically
+    authenticated bank statement. Its amounts remain diagnostic evidence and
+    must not be promoted into verified financial totals.
+    """
+    result = reconcile_tbank_cash(connection, **_load_tbank_cash_inputs(manifest_path))
+    return {
+        **result,
+        "source_authenticity_verified": False,
+        "source_coverage_verified": False,
+        "verification_status": "unsigned_local_selection_manifest",
+    }
 
 
 def _load_tbank_cash_inputs(manifest_path):
