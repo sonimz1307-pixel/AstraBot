@@ -385,6 +385,11 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
     }
 
 
+def partner_rewards_mode() -> str:
+    mode = os.getenv("PARTNER_REWARDS_MODE", "rub").strip().lower()
+    return mode if mode in ("rub", "tokens") else "review"
+
+
 def create_partner_payout(
     *,
     partner_user_id: int,
@@ -394,6 +399,8 @@ def create_partner_payout(
     comment: str = "",
     idempotency_key: str = "",
 ) -> Dict[str, Any]:
+    if partner_rewards_mode() != "rub":
+        raise PartnerProgramError("Вывод на карту отключён. Откройте раздел партнёрской программы.")
     sb = _require_supabase()
     amount = _money(amount_rub)
     if amount < PARTNER_MIN_PAYOUT_RUB:
