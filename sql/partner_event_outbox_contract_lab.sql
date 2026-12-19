@@ -152,7 +152,7 @@ CREATE TABLE partner_outbox_lab.partner_commissions (
   purchased_tokens bigint NOT NULL CHECK (purchased_tokens > 0),
   commission_amount_kopecks bigint NOT NULL CHECK (commission_amount_kopecks > 0),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  UNIQUE (provider, source_payment_id)
+  UNIQUE (source_payment_id)
 );
 
 CREATE OR REPLACE FUNCTION partner_outbox_lab.apply_commission(
@@ -173,8 +173,9 @@ BEGIN
   IF FOUND THEN RETURN true; END IF;
 
   SELECT * INTO v_existing FROM partner_outbox_lab.partner_commissions
-  WHERE provider=p_provider AND source_payment_id=p_source_payment_id;
-  IF v_existing.referred_user_id IS DISTINCT FROM p_referred_user_id
+  WHERE source_payment_id=p_source_payment_id;
+  IF v_existing.provider IS DISTINCT FROM p_provider
+     OR v_existing.referred_user_id IS DISTINCT FROM p_referred_user_id
      OR v_existing.payment_amount_kopecks IS DISTINCT FROM p_payment_amount_kopecks
      OR v_existing.purchased_tokens IS DISTINCT FROM p_purchased_tokens
      OR v_existing.commission_amount_kopecks IS DISTINCT FROM p_commission_amount_kopecks THEN
@@ -622,6 +623,13 @@ BEGIN
     RAISE EXCEPTION 'conflicting payment amount was accepted';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM='conflicting payment amount was accepted' THEN RAISE; END IF;
+    IF SQLERRM <> 'commission identity payload conflict' THEN RAISE; END IF;
+  END;
+  BEGIN
+    PERFORM partner_outbox_lab.apply_commission('tbank','yk-1',202,10000,500,1500);
+    RAISE EXCEPTION 'conflicting provider was accepted';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='conflicting provider was accepted' THEN RAISE; END IF;
     IF SQLERRM <> 'commission identity payload conflict' THEN RAISE; END IF;
   END;
   BEGIN
