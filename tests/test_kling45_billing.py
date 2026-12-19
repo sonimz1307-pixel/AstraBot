@@ -104,5 +104,44 @@ class Kling45BillingTests(unittest.TestCase):
                 kling45_billing.load_kling45_task_id("00000000-0000-0000-0000-000000000123")
 
 
+    def test_task_id_persistence_is_bound_to_canonical_user_and_exact_debit(self):
+        ref = "00000000-0000-0000-0000-000000000123"
+        row = {
+            "id": "ledger-verified",
+            "meta": {"provider_kind": "kling45"},
+        }
+        client = MagicMock()
+        update_response = MagicMock()
+        update_response.execute.return_value.data = [{"id": "ledger-verified"}]
+        client.table.return_value.update.return_value.eq.return_value.eq.return_value = update_response
+        with patch.object(kling45_billing, "supabase", client), \
+             patch.object(kling45_billing, "resolve_billing_user_id", return_value=7), \
+             patch.object(kling45_billing, "_get_kling45_task_row", return_value=row) as lookup:
+            self.assertTrue(kling45_billing.persist_kling45_task_id(7, ref, "provider-task"))
+        lookup.assert_called_once_with(7, ref)
+        client.table.return_value.update.assert_called_once_with({
+            "meta": {
+                "provider_kind": "kling45",
+                "provider_task_id": "provider-task",
+                "kling45_task_id_saved": True,
+            }
+        })
+
+    def test_task_id_lookup_requires_canonical_user_and_returns_only_verified_row(self):
+        ref = "00000000-0000-0000-0000-000000000123"
+        row = {"meta": {"provider_task_id": "provider-task"}}
+        with patch.object(kling45_billing, "_get_kling45_task_row", return_value=row) as lookup:
+            self.assertEqual(kling45_billing.load_kling45_task_id(7, ref), "provider-task")
+        lookup.assert_called_once_with(7, ref)
+
+    def test_task_id_persistence_refuses_missing_source_debit(self):
+        ref = "00000000-0000-0000-0000-000000000123"
+        with patch.object(kling45_billing, "supabase", MagicMock()), \
+             patch.object(kling45_billing, "_get_kling45_task_row", return_value=None):
+            with self.assertRaisesRegex(RuntimeError, "source debit is missing"):
+                kling45_billing.persist_kling45_task_id(7, ref, "provider-task")
+
+
+
 if __name__ == "__main__":
     unittest.main()
