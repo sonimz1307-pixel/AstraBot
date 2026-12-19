@@ -24,7 +24,9 @@ from app.services.partner_program import (
     bind_referral,
     create_partner_payout,
     get_partner_dashboard,
+    get_partner_dashboard_readonly,
     get_partner_payout_by_id,
+    is_active_partner_ref_code,
     serialize_payout,
 )
 from queue_redis import enqueue_job
@@ -32,6 +34,7 @@ from app.services.admin_auth import require_admin_request, audit_admin_action
 
 from billing_db import add_tokens, get_balance, ledger_ref_exists
 from db_supabase import supabase
+from partner_campaign_counters import record_campaign_visit, read_campaign_visits
 from subscriptions_db import (
     cancel_user_subscription,
     extend_user_subscription,
@@ -48,6 +51,12 @@ PARTNER_EVENTS_QUEUE_NAME = (os.getenv("PARTNER_EVENTS_QUEUE_NAME", "partner_eve
 class ReferralBindPayload(BaseModel):
     ref_code: str = Field(..., min_length=3, max_length=64)
     source: str = Field("site", max_length=40)
+
+
+class PartnerCampaignVisitPayload(BaseModel):
+    ref_code: str = Field(..., min_length=3, max_length=32)
+    source: str = Field(..., min_length=1, max_length=40)
+    event_id: str = Field(..., min_length=36, max_length=36)
 
 
 class PayoutCreatePayload(BaseModel):
@@ -119,6 +128,38 @@ async def partner_me(user: Dict[str, Any] = Depends(get_current_workspace_user))
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Partner dashboard error: {e}")
+
+
+@router.post("/campaign/visit")
+async def partner_campaign_visit(payload: PartnerCampaignVisitPayload) -> Dict[str, Any]:
+    # Public, privacy-minimized landing-session counter. Never accepts or stores
+    # user IDs, IP addresses, cookies, payment data or arbitrary source labels.
+    from partner_campaign_counters import normalize_campaign_source
+
+    source = normalize_campaign_source(payload.source)
+    if not source or not is_active_partner_ref_code(payload.ref_code):
+        return {"ok": True, "recorded": False}
+    recorded = await record_campaign_visit(
+        payload.ref_code, source, payload.event_id,
+    )
+    return {"ok": True, "recorded": recorded}
+
+
+@router.get("/campaign/stats")
+async def partner_campaign_stats(
+    user: Dict[str, Any] = Depends(get_current_workspace_user),
+) -> Dict[str, Any]:
+    try:
+        dashboard = get_partner_dashboard_readonly(_uid_from_user(user))
+        profile = dashboard.get("profile") or {}
+        ref_code = str(profile.get("ref_code") or "")
+        if not ref_code or profile.get("status") != "active":
+            return {"ok": True, "total": 0, "sources": {}, "daily": []}
+        return await read_campaign_visits(ref_code)
+    except PartnerProgramError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=503, detail="Партнёрская статистика временно недоступна.")
 
 
 @router.post("/referral/bind")
