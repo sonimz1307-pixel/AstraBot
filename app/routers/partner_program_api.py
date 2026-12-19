@@ -34,7 +34,7 @@ from app.services.admin_auth import require_admin_request, audit_admin_action
 
 from billing_db import add_tokens, get_balance, ledger_ref_exists
 from db_supabase import supabase
-from partner_campaign_counters import record_campaign_visit, read_campaign_visits
+from partner_campaign_counters import allow_campaign_validation, record_campaign_visit, read_campaign_visits
 from subscriptions_db import (
     cancel_user_subscription,
     extend_user_subscription,
@@ -137,7 +137,13 @@ async def partner_campaign_visit(payload: PartnerCampaignVisitPayload) -> Dict[s
     from partner_campaign_counters import normalize_campaign_source
 
     source = normalize_campaign_source(payload.source)
-    if not source or not is_active_partner_ref_code(payload.ref_code):
+    if not source:
+        return {"ok": True, "recorded": False}
+    # Apply a global Redis guard before any Supabase lookup so arbitrary public
+    # ref_code values cannot turn this endpoint into an unbounded DB read path.
+    if not await allow_campaign_validation():
+        return {"ok": True, "recorded": False, "reason": "temporarily_unavailable"}
+    if not is_active_partner_ref_code(payload.ref_code):
         return {"ok": True, "recorded": False}
     recorded = await record_campaign_visit(
         payload.ref_code, source, payload.event_id,
