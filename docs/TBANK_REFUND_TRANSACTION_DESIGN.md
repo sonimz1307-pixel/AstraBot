@@ -303,3 +303,13 @@ The Cancel API schema also documents `MerchRefundId` as a refund identifier that
 Notification authentication must continue to verify the T-Bank signature before interpreting any status or refund identifier. The official notification guide describes hashing all scalar notification parameters except `Token` (and nested objects) plus the terminal password; preserve exact key/value and case semantics. Unknown or absent refund identity must fall back to serialized, independently verified cumulative reconciliation or manual review, never notification timestamps.
 
 Sources checked: https://developer.tbank.ru/eacq/scenarios/cancel_confirm/ ; https://developer.tbank.ru/eacq/api/cancel ; https://developer.tbank.ru/eacq/intro/developer/notification/ . This is documentation review only; no bank API request or payment was made.
+
+## 14. Clarification: refund identifiers and API idempotency scope
+
+Further review of the current EACQ Cancel API schema confirms `MerchRefundId` is a merchant-supplied refund identifier intended to distinguish otherwise identical refund operations in notifications. The public schema describes it as a Cancel request field, but the reviewed notification parameter list does not guarantee its presence for every notification/version or for refunds initiated directly in the merchant cabinet. Therefore treat it as an optional correlation key when actually present and authenticated; do not make it the sole idempotency key and do not assume it is always echoed.
+
+The same Cancel schema documents `ExternalRequestId` idempotency specifically for installment and Dolями operations (and some route-specific constraints). Do not generalize this guarantee to ordinary card EACQ refunds. For ordinary EACQ, merchant-side durable idempotency and reconciliation remain mandatory.
+
+Notification signature validation must include all root scalar notification parameters except Token and nested objects, plus Password, sorted by key and SHA-256 hashed, per the current notification guide. Preserve the current handler's exact algorithm only with regression tests against the bank's published vector. A successful notification response requires HTTP 200 with plain-text `OK`; the bank retries when this acknowledgement is not received, so durable event acceptance must precede the acknowledgement.
+
+Official sources: https://developer.tbank.ru/eacq/api/cancel ; https://developer.tbank.ru/eacq/scenarios/cancel_confirm/ ; https://developer.tbank.ru/eacq/intro/developer/notification/ . Documentation review only; no bank calls made.
