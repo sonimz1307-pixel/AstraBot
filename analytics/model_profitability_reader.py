@@ -45,10 +45,15 @@ def read_selected_model_profitability(
         if coverage_manifest is not None:
             if reporting_start_at is None or reporting_end_at is None:
                 raise ValueError("Provider source coverage requires explicit reporting period boundaries")
+            # Reuse the exact normalized calendar window produced by the
+            # revenue reader. Do not pass datetime timestamps into the
+            # document-coverage validator, whose boundaries are calendar dates.
+            if "period_start" not in fifo or "period_end_exclusive" not in fifo:
+                raise ValueError("Verified reporting window is unavailable for provider source coverage")
             coverage_kwargs = {
                 "coverage_manifest": coverage_manifest,
-                "period_start": reporting_start_at,
-                "period_end": reporting_end_at,
+                "period_start": fifo["period_start"],
+                "period_end": fifo["period_end_exclusive"],
             }
         summaries[provider] = reconcile_imported_provider_costs(
             staging, billing, provider=provider,
