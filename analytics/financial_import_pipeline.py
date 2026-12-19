@@ -97,14 +97,14 @@ def import_authenticated_provider_cost_csv_to_staging(
 
 
 def import_authenticated_payment_fee_csv_to_staging(
-    conn, *, content, source_document, manifest, trusted_public_keys=None,
+    conn, *, content, source_document, manifest,
     source_system, account_id, period_start, period_end,
 ):
     """Verify signed processor-fee provenance and coverage before writing."""
     return _authenticated_import(
         conn, content=content, source_document=source_document,
         source_kind="payment_fee", parser=parse_payment_fee_csv,
-        manifest=manifest, trusted_public_keys=trusted_public_keys,
+        manifest=manifest,
         source_system=source_system, account_id=account_id,
         period_start=period_start, period_end=period_end,
     )
