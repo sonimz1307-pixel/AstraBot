@@ -129,6 +129,12 @@ historical events automatically until referral eligibility and source payloads
 are verified. The disposable contract lab now includes a synthetic pre-outbox
 payment and asserts that it is surfaced as missing_outbox.
 
+The reconciliation view is bidirectional: it identifies eligible payments
+missing an outbox event, outbox rows without a source payment, events attached
+to payments explicitly marked ineligible, missing token-ledger rows and
+immutable amount/token payload mismatches. These classifications are review
+signals only; the lab does not automatically create or reverse commissions.
+
 ## Contract lab coverage
 
 The disposable PostgreSQL lab is intended to verify:
