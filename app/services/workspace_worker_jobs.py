@@ -437,6 +437,83 @@ async def process_workspace_switchx_ref_job(job: Dict[str, Any]) -> None:
 
 
 
+async def process_tg_kling45_video_job(
+    job: Dict[str, Any],
+    *,
+    on_provider_task_id: Optional[Callable[[str], Any]] = None,
+) -> bool:
+    """Process one Telegram Kling 4.5 job; ambiguous provider outcomes are never refunded."""
+    from kling45_billing import refund_kling45_once
+    from kling45_kie import Kling45TaskFailedError, Kling45TaskPendingError
+    from kling45_pricing import (
+        normalize_kling45_price_duration,
+        normalize_kling45_price_resolution,
+    )
+    from kling45_runner import run_kling45_task_and_wait
+
+    chat_id = int(job.get("chat_id") or 0)
+    user_id = int(job.get("user_id") or 0)
+    job_id = str(job.get("job_id") or "").strip()
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    charge_tokens = int(job.get("charge_tokens") or 0)
+    if not chat_id or not user_id or not job_id or not charge_ref_id or charge_tokens <= 0:
+        raise RuntimeError("tg_kling45_video_run missing chat/user/job/verified charge data")
+
+    prompt = str(job.get("prompt") or "").strip()
+    duration = normalize_kling45_price_duration(job.get("duration") or 5)
+    resolution = normalize_kling45_price_resolution(job.get("resolution") or "1080p")
+    aspect_ratio = str(job.get("aspect_ratio") or "16:9").strip()
+    start_frame_url = str(job.get("start_frame_url") or "").strip() or None
+    end_frame_url = str(job.get("end_frame_url") or "").strip() or None
+    resume_task_id = str(job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+
+    if not prompt:
+        raise RuntimeError("Kling 4.5 prompt is required")
+    if end_frame_url and not start_frame_url:
+        raise RuntimeError("Kling 4.5 end frame requires a start frame")
+    if not resume_task_id and on_provider_task_id is None:
+        raise RuntimeError("Kling 4.5 requires a durable provider taskId callback")
+
+    try:
+        _task_id, _raw_task, video_url = await run_kling45_task_and_wait(
+            prompt=prompt,
+            duration=duration,
+            resolution=resolution,
+            aspect_ratio=aspect_ratio,
+            start_frame_url=start_frame_url,
+            end_frame_url=end_frame_url,
+            resume_task_id=resume_task_id,
+            on_task_id=on_provider_task_id,
+        )
+        if not video_url:
+            raise Kling45TaskPendingError("Kling 4.5 completed without a confirmed result URL")
+        try:
+            await _tg_send_video_url(chat_id, video_url, caption="✅ Kling 4.5 готов")
+        except Exception as exc:
+            # Delivery can be retried by querying the same persisted provider task.
+            raise Kling45TaskPendingError(f"Kling 4.5 result delivery needs retry: {exc}") from exc
+        return True
+    except Kling45TaskFailedError as exc:
+        refunded = await asyncio.to_thread(
+            refund_kling45_once,
+            user_id,
+            charge_tokens,
+            ref_id=charge_ref_id,
+            meta={"origin": "telegram_kling45", "job_id": job_id,
+                  "stage": "provider_terminal_fail", "error": str(exc)[:300]},
+        )
+        if not refunded:
+            raise RuntimeError("Kling 4.5 terminal failure refund was not confirmed") from exc
+        try:
+            await _tg_send_message(chat_id, f"❌ Kling 4.5 не смог создать видео. Токены возвращены.\\n{str(exc)[:700]}")
+        except Exception:
+            pass
+        return False
+    except Kling45TaskPendingError:
+        # Keep the original debit and the same task. The reliable worker owns recovery.
+        raise
+
+
 async def process_tg_happywan_video_job(
     job: Dict[str, Any],
     *,
