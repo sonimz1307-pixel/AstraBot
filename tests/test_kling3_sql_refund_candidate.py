@@ -16,6 +16,8 @@ class Kling3RefundSqlCandidateTests(unittest.TestCase):
         self.assertIn("'kling3_turbo_create'", source)
         self.assertIn("'kling3_kie_create'", source)
         self.assertIn("'kling3_kie_refund'", source)
+        self.assertIn("'kling3_turbo_refund'", source)
+        self.assertIn("'workspace_topaz_photo_refund'", source)
 
     def test_candidate_checks_exact_source_user_reason_and_amount(self):
         source = SQL.read_text(encoding="utf-8")
