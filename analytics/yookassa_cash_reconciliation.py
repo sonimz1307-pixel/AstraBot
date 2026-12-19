@@ -4,12 +4,19 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from analytics.payment_fee_import import reconcile_payment_fees, summarize_payment_fees
+from analytics.financial_source_coverage import verify_financial_source_coverage
+from analytics.financial_manifest_authenticity import (
+    load_trusted_financial_manifest_public_keys,
+    verify_signed_financial_manifest,
+)
 
 _ZERO = Decimal("0.00")
 
 
 def reconcile_yookassa_cash(connection, *, payment_ids, expected_refunds=None,
-                            fee_connection=None, expected_fee_ids=None):
+                            fee_connection=None, expected_fee_ids=None,
+                            expected_fee_source_system=None, expected_fee_account_id=None,
+                            fee_period_start=None, fee_period_end=None):
     """Summarize cash for explicitly selected originating payments.
 
     To establish completeness, supply all successful (shop_id, refund_id)
@@ -27,6 +34,12 @@ def reconcile_yookassa_cash(connection, *, payment_ids, expected_refunds=None,
                      else _unique_identifiers(expected_fee_ids, "fee IDs"))
     if expected_fees is not None and fee_connection is None:
         raise ValueError("Expected fees require an analytics staging connection")
+    fee_scope = (expected_fee_source_system, expected_fee_account_id,
+                 fee_period_start, fee_period_end)
+    if any(value is not None for value in fee_scope) and (
+        expected_fees is None or any(value is None for value in fee_scope)
+    ):
+        raise ValueError("Authenticated fee scope requires expected fee IDs, source, account and period")
 
     with connection.transaction():
         with connection.cursor() as cursor:
@@ -100,19 +113,30 @@ def reconcile_yookassa_cash(connection, *, payment_ids, expected_refunds=None,
                   recorded_cash_refunds_rub=sum(refunded_by_payment.values(), _ZERO))
     result = dict(**_cash_totals(totals, expected is not None), shops=by_shop)
     if fee_connection is not None:
-        fees = _read_fee_entries(fee_connection, payments, expected_fees)
-        _attach_fees(result, payment_evidence, fees, expected_fees)
+        fees, authenticated_fee_coverage = _read_fee_entries(
+            fee_connection, payments, expected_fees,
+            expected_source_system=expected_fee_source_system,
+            expected_account_id=expected_fee_account_id,
+            period_start=fee_period_start, period_end=fee_period_end,
+        )
+        _attach_fees(
+            result, payment_evidence, fees, expected_fees,
+            authenticated=authenticated_fee_coverage,
+        )
     return result
 
 
-def _read_fee_entries(connection, payments, expected_fees):
+def _read_fee_entries(connection, payments, expected_fees, *,
+                      expected_source_system=None, expected_account_id=None,
+                      period_start=None, period_end=None):
     with connection.transaction():
         with connection.cursor() as cursor:
             cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             cursor.execute("SET LOCAL statement_timeout = '3s'")
             cursor.execute(
                 """
-                SELECT entry.source_entry_id, document.source_document, entry.payload
+                SELECT entry.source_entry_id, document.source_document,
+                       document.content_sha256, entry.payload
                   FROM nabex_analytics.financial_import_entries entry
                   JOIN nabex_analytics.financial_import_documents document USING (document_id)
                  WHERE document.source_kind = 'payment_fee'
@@ -124,7 +148,16 @@ def _read_fee_entries(connection, payments, expected_fees):
             rows = cursor.fetchall()
 
     fees = []
-    for fee_id, source_document, payload in rows:
+    document_digests = {}
+    provenance = []
+    for fee_id, source_document, digest, payload in rows:
+        if source_document in document_digests and document_digests[source_document] != digest:
+            raise ValueError("Stored payment fee document digest is inconsistent")
+        document_digests[source_document] = digest
+        auth = payload.get("_nabex_source_authentication") if isinstance(payload, dict) else None
+        if not isinstance(auth, dict):
+            raise ValueError("Payment fee import has no persisted authenticated provenance")
+        provenance.append((source_document, auth))
         if (not isinstance(payload, dict) or not _canonical_id(fee_id)
                 or not _canonical_id(payload.get("payment_id")) or payload.get("fee_id") != fee_id
                 or payload.get("source_document") != source_document):
@@ -145,10 +178,47 @@ def _read_fee_entries(connection, payments, expected_fees):
             if not valid_rate:
                 raise ValueError("RUB payment fees require a unit conversion rate")
         fees.append(fee)
-    return fees
+
+    authenticated = False
+    if provenance:
+        if not expected_source_system or not expected_account_id or not period_start or not period_end:
+            raise ValueError("Expected payment fee source, account and reporting period are required")
+        manifests = [auth.get("manifest") for _, auth in provenance]
+        manifest = manifests[0]
+        if not isinstance(manifest, dict) or any(item != manifest for item in manifests):
+            raise ValueError("Payment fee rows do not share one consistent signed manifest")
+        if any(
+            auth.get("source_system") != expected_source_system
+            or auth.get("source_account_id") != expected_account_id
+            or auth.get("period_start") != period_start
+            or auth.get("period_end_exclusive") != period_end
+            or auth.get("raw_document_sha256") != document_digests.get(document)
+            for document, auth in provenance
+        ):
+            raise ValueError("Persisted payment fee provenance does not match expected source scope or document digest")
+        if set(document_digests) != {
+            item.get("source_document") for item in manifest.get("documents", [])
+        }:
+            raise ValueError("Selected payment fee documents do not exactly match the signed manifest")
+        verified_manifest = verify_signed_financial_manifest(
+            manifest, document_digests=document_digests,
+            trusted_public_keys=load_trusted_financial_manifest_public_keys(),
+            expected_source_kind="payment_fee",
+            expected_source_system=expected_source_system,
+            expected_account_id=expected_account_id,
+            period_start=period_start,
+            period_end_exclusive=period_end,
+        )
+        coverage = verify_financial_source_coverage(
+            fees, source_kind="payment_fee",
+            period_start=period_start, period_end=period_end,
+            documents=verified_manifest["documents"],
+        )
+        authenticated = bool(verified_manifest["signature_verified"] and coverage["is_complete"])
+    return fees, authenticated
 
 
-def _attach_fees(result, payments, fees, expected_fees):
+def _attach_fees(result, payments, fees, expected_fees, *, authenticated=False):
     payment_rows = [dict(payment_id=payment_id, shop_account=shop[0], currency="RUB")
                     for payment_id, (shop, _) in payments.items()]
     reconciliation = reconcile_payment_fees(fees, payment_rows)
@@ -156,12 +226,14 @@ def _attach_fees(result, payments, fees, expected_fees):
         raise ValueError("Imported payment fees disagree with their originating payment, shop or currency")
     if expected_fees is not None and {fee["fee_id"] for fee in fees} != expected_fees:
         raise ValueError("Imported payment fees do not match independently verified fee IDs")
+    if expected_fees is not None and not authenticated:
+        raise ValueError("Payment fee manifest authenticity and completeness are not verified")
 
     fees_by_shop = {}
     for fee in fees:
         shop, _ = payments[fee["payment_id"]]
         fees_by_shop.setdefault(shop, []).append(fee)
-    verified = expected_fees is not None
+    verified = expected_fees is not None and authenticated
     missing = set(reconciliation["missing_payment_ids"])
     result["missing_fee_payment_count"] = len(missing)
     for shop_row in result["shops"]:
