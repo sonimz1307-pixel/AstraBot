@@ -153,16 +153,52 @@ class Payments(unittest.IsolatedAsyncioTestCase):
             await bank.handle_notice(body)
         self.apply.assert_called_once_with(ORDER)
 
-    async def test_refund_and_reversal_notifications_are_not_silently_acknowledged(self):
-        for status in ("REFUNDING", "REVERSING", "REVERSED", "PARTIAL_REVERSED",
-                       "REFUNDED", "PARTIAL_REFUNDED"):
-            with self.subTest(status=status):
-                body = proof(Status=status)
-                body["Token"] = bank.signature(body, "fake-secret")
-                with self.assertRaisesRegex(RuntimeError, "requires reconciliation"):
+    async def test_in_progress_refund_and_reversal_are_acknowledged_without_mutation(self):
+        with patch.object(bank, "reconcile", new=AsyncMock()) as reconcile:
+            for status in ("REFUNDING", "REVERSING"):
+                with self.subTest(status=status):
+                    body = proof(Status=status)
+                    body["Token"] = bank.signature(body, "fake-secret")
+                    with self.assertLogs(bank.log, level="INFO") as captured:
+                        await bank.handle_notice(body)
+                    self.assertIn(status, captured.output[0])
+            self.lookup.assert_any_call(OID)
+            reconcile.assert_not_awaited()
+
+    async def test_partial_refund_and_partial_reversal_remain_retryable(self):
+        with patch.object(bank, "reconcile", new=AsyncMock()) as reconcile:
+            for status in ("PARTIAL_REFUNDED", "PARTIAL_REVERSED"):
+                with self.subTest(status=status):
+                    body = proof(Status=status)
+                    body["Token"] = bank.signature(body, "fake-secret")
+                    with self.assertLogs(bank.log, level="WARNING") as captured:
+                        with self.assertRaisesRegex(RuntimeError, "требует отдельной сверки"):
+                            await bank.handle_notice(body)
+                    self.assertIn(status, captured.output[0])
+            reconcile.assert_not_awaited()
+
+    async def test_full_refund_or_reversal_after_applied_order_remains_retryable(self):
+        self.lookup.return_value = dict(ORDER, state="applied", next_check_at=None)
+        with patch.object(bank, "reconcile", new=AsyncMock()) as reconcile:
+            for status in ("REFUNDED", "REVERSED"):
+                with self.subTest(status=status):
+                    body = proof(Status=status)
+                    body["Token"] = bank.signature(body, "fake-secret")
+                    with self.assertLogs(bank.log, level="WARNING") as captured:
+                        with self.assertRaisesRegex(RuntimeError, "уже начисленного заказа требует компенсации"):
+                            await bank.handle_notice(body)
+                    self.assertIn(status, captured.output[0])
+            reconcile.assert_not_awaited()
+
+    async def test_full_refund_or_reversal_for_pending_order_uses_existing_cancel_reconciliation(self):
+        with patch.object(bank, "reconcile", new=AsyncMock()) as reconcile:
+            for status in ("REFUNDED", "REVERSED"):
+                with self.subTest(status=status):
+                    body = proof(Status=status)
+                    body["Token"] = bank.signature(body, "fake-secret")
                     await bank.handle_notice(body)
-        self.lookup.assert_not_called()
-        self.apply.assert_not_called()
+            self.assertEqual(reconcile.await_count, 2)
+            self.assertTrue(all(call.kwargs["confirmed_notice"] is False for call in reconcile.await_args_list))
 
     async def test_invalid_signature_amount_and_nonfinal_status(self):
         with self.assertRaises(PermissionError):
