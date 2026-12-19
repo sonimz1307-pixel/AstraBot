@@ -450,11 +450,13 @@ async def _enqueue_partner_topup_event(
     provider: str,
     meta: Optional[Dict[str, Any]] = None,
     raise_on_error: bool = False,
-) -> None:
+) -> bool:
     raw_user_id = int(user_id or 0)
     partner_referred_user_id = _resolve_partner_referred_user_id(raw_user_id)
     if partner_referred_user_id <= 0 or not str(payment_id or "").strip() or float(amount_rub or 0) <= 0:
-        return
+        if raise_on_error:
+            raise ValueError("invalid partner top-up event identity")
+        return False
 
     meta_payload = dict(meta or {})
     if partner_referred_user_id != raw_user_id:
@@ -475,6 +477,7 @@ async def _enqueue_partner_topup_event(
             },
             queue_name=PARTNER_EVENTS_QUEUE_NAME,
         )
+        return True
     except Exception as exc:
         try:
             print(f"[partner] failed to enqueue topup event: {exc}", flush=True)
@@ -482,6 +485,7 @@ async def _enqueue_partner_topup_event(
             pass
         if raise_on_error:
             raise
+        return False
 
 
 PARTNER_PAYOUT_STATE_PREFIX = "partner_payout_"
@@ -10430,16 +10434,12 @@ async def yookassa_webhook(request: Request):
         return Response(status_code=500, content="processing error")
 
     if str(result.get("status") or "") == "applied":
-        await _yookassa_post_apply_side_effects(
-            result, event=event or "payment.succeeded", require_partner_delivery=True,
-        )
+        await _yookassa_post_apply_side_effects(result, event=event or "payment.succeeded")
 
     return {"ok": True}
 
 
-async def _yookassa_post_apply_side_effects(
-    result: Dict[str, Any], *, event: str, require_partner_delivery: bool = False
-) -> None:
+async def _yookassa_post_apply_side_effects(result: Dict[str, Any], *, event: str) -> None:
     """Non-critical notifications/partner accounting after the financial commit."""
     uid = int(result.get("user_id") or 0)
     payment_id = str(result.get("payment_id") or "").strip()
@@ -10448,21 +10448,17 @@ async def _yookassa_post_apply_side_effects(
     payment_type = str(result.get("payment_type") or "topup").strip().lower() or "topup"
     plan_code = str(result.get("plan_code") or "").strip().lower()
 
-    # Partner commission RPC is payment-id idempotent, so enqueueing it again after
-    # a retry is safe and closes the gap if a previous enqueue was lost.
-    try:
-        await _enqueue_partner_topup_event(
-            user_id=uid,
-            payment_id=payment_id,
-            amount_rub=amount_rub,
-            tokens=tokens,
-            provider="yookassa",
-            meta={"event": event, "status": "succeeded", "payment_type": payment_type},
-            raise_on_error=require_partner_delivery,
-        )
-    except Exception:
-        if require_partner_delivery:
-            raise
+    # A queue failure must escape the webhook so YooKassa retries the event.
+    # The worker is idempotent by source_payment_id, so a replay is safe.
+    await _enqueue_partner_topup_event(
+        user_id=uid,
+        payment_id=payment_id,
+        amount_rub=amount_rub,
+        tokens=tokens,
+        provider="yookassa",
+        meta={"event": event, "status": "succeeded", "payment_type": payment_type},
+        raise_on_error=True,
+    )
 
     if not bool(result.get("newly_applied")):
         return
