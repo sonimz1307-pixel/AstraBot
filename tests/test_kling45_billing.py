@@ -58,6 +58,16 @@ class Kling45BillingTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "does not match"):
                 kling45_billing.charge_kling45_once(7, 20, ref_id=ref, attempts=1)
 
+    def test_charge_reason_allowlist_rejection_fails_without_retry(self):
+        ref = "00000000-0000-0000-0000-000000000123"
+        client = MagicMock()
+        client.rpc.side_effect = RuntimeError("unsupported charge reason")
+        with patch.object(kling45_billing, "supabase", client), \\
+             patch.object(kling45_billing, "resolve_billing_user_id", return_value=7):
+            with self.assertRaisesRegex(RuntimeError, "not enabled"):
+                kling45_billing.charge_kling45_once(7, 20, ref_id=ref, attempts=3)
+        client.rpc.assert_called_once()
+
     def test_refund_reason_is_bound_to_exact_kling45_source_debit(self):
         self.assertEqual(REFUND_SOURCE_REASON_BY_REFUND_REASON["kling45_video_refund"], "kling45_video")
 
