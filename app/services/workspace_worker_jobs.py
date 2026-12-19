@@ -2380,6 +2380,8 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                         "topaz_provider_terminal_failure_confirmed": True,
                         "topaz_provider_terminal_status": e.status,
                         "topaz_provider_terminal_failure_at": ww._utc_now_iso(),
+                        "topaz_manual_review_required": False,
+                        "topaz_recovery_note": None,
                     },
                     charge_reason="workspace_topaz_photo",
                 )
