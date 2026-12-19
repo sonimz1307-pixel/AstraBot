@@ -61,6 +61,9 @@ class Kling3KieReliableWorkerTests(unittest.TestCase):
         source = (ROOT / "kling3_kie_telegram_handler.py").read_text(encoding="utf-8")
         self.assertIn("enqueue_reliable_job(job, queue_name=queue_name)", source)
         self.assertIn("ref_id = str(uuid4())", source)
+        self.assertIn("charge_wan3_once(", source)
+        self.assertIn('reason="kling3_kie_create"', source)
+        self.assertNotIn("add_tokens(", source)
         self.assertNotIn("enqueue_job(job, queue_name=queue_name)", source)
 
 
