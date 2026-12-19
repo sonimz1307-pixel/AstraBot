@@ -388,7 +388,9 @@ def _resolve_partner_referred_user_id(user_id: int) -> int:
 
     try:
         if sb is None:
-            return raw_user_id
+            # Without the account lookup we cannot know whether the canonical
+            # referral identity is a workspace account ID or the Telegram ID.
+            return 0
         res = (
             sb.table("workspace_accounts")
             .select("id,telegram_user_id")
@@ -406,6 +408,9 @@ def _resolve_partner_referred_user_id(user_id: int) -> int:
             print(f"[partner] failed to resolve workspace account for telegram_user_id={raw_user_id}: {exc}", flush=True)
         except Exception:
             pass
+        # A failed lookup is not evidence that no linked workspace account
+        # exists. Fail closed so a false no_referral result cannot be acked.
+        return 0
 
     return raw_user_id
 
