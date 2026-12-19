@@ -1,4 +1,5 @@
 import unittest
+from contextlib import nullcontext
 from decimal import Decimal
 
 from analytics.calendar_cash_statement import calendar_cash_statement
@@ -37,7 +38,56 @@ refund-a;payment-a;25.00;RUB;31.03.2026 23:59:00
 """
 
 
+class _ReadOnlyCursor:
+    def __init__(self, result_sets):
+        self.result_sets = iter(result_sets)
+        self.rows = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def execute(self, *_args):
+        self.rows = next(self.result_sets)
+
+    def fetchall(self):
+        return self.rows
+
+
+class _ReadOnlyConnection:
+    def __init__(self, result_sets):
+        self.result_sets = result_sets
+
+    def transaction(self):
+        return nullcontext()
+
+    def cursor(self):
+        return _ReadOnlyCursor(self.result_sets)
+
+
 class YooKassaRegistryTests(unittest.TestCase):
+    def test_matching_caller_refund_ids_remain_untrusted_and_net_receipts_unknown(self):
+        from analytics.yookassa_cash_reconciliation import reconcile_yookassa_cash
+        connection = _ReadOnlyConnection([
+            [("payment-1", Decimal("100.00"), "applied", "succeeded", "legacy", "shop-1")],
+            [("payment-1", "refund-1", "legacy", "shop-1",
+              Decimal("20.00"), Decimal("100.00"), "RUB")],
+        ])
+        result = reconcile_yookassa_cash(
+            connection, payment_ids=["payment-1"],
+            expected_refunds=[("shop-1", "refund-1")],
+        )
+        self.assertTrue(result["refund_ids_match"])
+        self.assertFalse(result["refund_scope_authenticity_verified"])
+        self.assertEqual(result["refund_verification_status"],
+                         "expected_ids_match_untrusted_scope")
+        self.assertEqual(result["recorded_cash_refunds_rub"], Decimal("20.00"))
+        self.assertIsNone(result["cash_refunds_rub"])
+        self.assertIsNone(result["net_receipts_rub"])
+        self.assertFalse(result["refunds_verified"])
+
     def test_refund_id_agreement_alone_does_not_authenticate_cash_completeness(self):
         from analytics.yookassa_cash_reconciliation import _cash_totals
         totals = dict(
