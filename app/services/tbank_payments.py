@@ -298,12 +298,22 @@ async def handle_notice(body):
         raise PermissionError("Неверная подпись.")
     order_ref = str(body.get("OrderId", ""))
     status = body.get("Status")
-    if not order_ref.startswith("nbx-") or status not in CANCELED | {"CONFIRMED"}:
+    supported_statuses = CANCELED | {"CONFIRMED", "PARTIAL_REVERSED", "PARTIAL_REFUNDED"}
+    if not order_ref.startswith("nbx-") or status not in supported_statuses:
         return
     oid = str(UUID(order_ref[4:]))
     order = await asyncio.to_thread(lookup, oid)
     if not order or not matches_order(body, order):
         raise RuntimeError("Уведомление не совпадает с заказом.")
+
+    # Never acknowledge refund/reversal events that the current accounting flow
+    # cannot durably reconcile. RuntimeError becomes HTTP 503 at the router,
+    # allowing the bank to retry instead of treating a discarded event as delivered.
+    if status in {"PARTIAL_REVERSED", "PARTIAL_REFUNDED"}:
+        raise RuntimeError(f"Статус {status} пока требует отдельной сверки.")
+    if status in {"REVERSED", "REFUNDED"} and order.get("state") == "applied":
+        raise RuntimeError(f"Статус {status} для уже начисленного заказа требует компенсации.")
+
     if status == "CONFIRMED" and (body.get("Success") is not True or str(body.get("ErrorCode")) != "0"):
         raise ValueError("Некорректное подтверждение.")
     await reconcile(order, confirmed_notice=status == "CONFIRMED")
