@@ -156,6 +156,15 @@ def _wan3_charge_row(ref_id: str, *, reason: str = WAN3_CHARGE_REASON) -> Option
     return dict(rows[0]) if rows and isinstance(rows[0], dict) else None
 
 
+def get_wan3_charge_meta(ref_id: str, *, charge_reason: str = WAN3_CHARGE_REASON) -> Optional[Dict[str, Any]]:
+    """Read metadata from the exact source debit; never infer task state from Redis."""
+    row = _wan3_charge_row(ref_id, reason=charge_reason)
+    if not row:
+        return None
+    meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+    return dict(meta)
+
+
 def patch_wan3_charge_meta(
     ref_id: str, updates: Dict[str, Any], *, charge_reason: str = WAN3_CHARGE_REASON
 ) -> bool:
