@@ -267,7 +267,9 @@ def apply_topup_event(
     data = getattr(res, "data", None)
     if isinstance(data, dict):
         return data
-    return {"ok": True, "data": data}
+    # RPC success must be explicit. Never convert an empty/scalar/malformed
+    # PostgREST response into a successful commission acknowledgement.
+    return {"ok": False, "reason": "invalid_partner_rpc_result"}
 
 
 def _count(table: str, **filters: Any) -> int:
