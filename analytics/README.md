@@ -1,6 +1,6 @@
 # NABEX analytics — isolated feature-branch staging
 
-This work is confined to `feature/nabex-analytics`. An isolated staging MCP service is deployed on Render and connected to ChatGPT through the WorkOS staging OAuth app. It uses synthetic data only and is not connected to production. No migration in this directory has been applied to Supabase or another production database.
+The current isolated implementation and verification work is on `feature/nabex-analytics-clean-v1` (PR #104). The existing Render staging MCP service is separate: it remains on `feature/nabex-analytics-core-isolated-v2` (PR #80 branch), with auto-deploy disabled; it is not running the current PR #104 head. The staging service is intended for synthetic data only and is not connected to production. No migration in this directory has been applied to Supabase or another production database.
 
 Current staging evidence and production blockers: [STAGING_VERIFICATION_2026-12-08.md](STAGING_VERIFICATION_2026-12-08.md).
 
