@@ -90,19 +90,23 @@ class FinancialReconciliationTests(unittest.TestCase):
                                                        tbank_manifest_path="tbank.json")
         load_tbank.assert_called_once_with(self.billing, "tbank.json")
         yookassa.assert_not_called()
-        self.assertEqual(result["net_receipts"], Decimal("349.99"))
+        self.assertIsNone(result["net_receipts"])
         self.assertEqual(result["cash_by_processor"], {"tbank": {
+            "receipts": None, "cash_refunds": None, "payment_fees": None,
+        }})
+        self.assertEqual(result["recorded_cash_by_processor"]["tbank"], {
             "receipts": Decimal("375.00"), "cash_refunds": Decimal("25.01"),
             "payment_fees": Decimal("5.00"),
-        }})
+        })
 
     def test_combined_statement_adds_only_complete_components(self):
         with patch("analytics.financial_reconciliation.load_tbank_cash_statement",
                    return_value=self.tbank_cash):
             result = self.run_statement(tbank_manifest_path="tbank.json", verified_scope_ref="verified:combined")
-        self.assertEqual(result["receipts"], Decimal("1375.00"))
-        self.assertEqual(result["cash_refunds"], Decimal("125.01"))
-        self.assertEqual(result["payment_fees"], Decimal("35.00"))
+        self.assertIsNone(result["receipts"])
+        self.assertIsNone(result["cash_refunds"])
+        self.assertIsNone(result["payment_fees"])
+        self.assertEqual(result["recorded_cash_by_processor"]["tbank"]["receipts"], Decimal("375.00"))
         self.assertEqual(result["cash_surplus_after_tax"], Decimal("794.99"))
         self.assertEqual(result["cash_by_processor"]["yookassa"]["receipts"], Decimal("1000.00"))
 
@@ -112,7 +116,7 @@ class FinancialReconciliationTests(unittest.TestCase):
                 return_value=dict(self.tbank_cash, **{field: None}),
             ):
                 result = self.run_statement(tbank_manifest_path="tbank.json", verified_scope_ref="verified:combined")
-            self.assertEqual(result["receipts"], Decimal("1375.00"))
+            self.assertIsNone(result["receipts"])
             self.assertIsNone(result[component])
             self.assertIsNone(result["cash_surplus_after_tax"])
 
@@ -129,8 +133,9 @@ class FinancialReconciliationTests(unittest.TestCase):
         with patch("analytics.financial_reconciliation.load_tbank_settlement_debits", return_value=register) as load:
             result = self.run_statement(tbank_settlement_paths=["register.csv"], verified_scope_ref="verified:combined")
         load.assert_called_once_with(self.billing, ["register.csv"])
-        self.assertEqual(result["receipts"], Decimal("1125.01"))
-        self.assertEqual(result["payment_fees"], Decimal("34.00"))
+        self.assertIsNone(result["receipts"])
+        self.assertIsNone(result["payment_fees"])
+        self.assertEqual(result["recorded_cash_by_processor"]["tbank"]["receipts"], Decimal("125.01"))
         self.assertEqual(result["tbank_register"], register)
         self.assertEqual(result["cash_by_processor"]["yookassa"]["cash_refunds"], Decimal("100.00"))
         self.assertIsNone(result["cash_by_processor"]["tbank"]["cash_refunds"])
