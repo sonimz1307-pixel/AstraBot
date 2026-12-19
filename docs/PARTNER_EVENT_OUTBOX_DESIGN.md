@@ -167,6 +167,22 @@ worker has claimed the row yet. Partner-eligible payment fixtures require a
 non-NULL positive referred-user identity; SQL CHECK expressions that evaluate
 to NULL are not sufficient to enforce this invariant in PostgreSQL.
 
+## Refund reconciliation contract (disposable lab only)
+
+The PostgreSQL contract lab now models provider-scoped refund identities and
+partial refunds. Refund IDs are unique per provider; an identical replay is a
+no-op, a changed payload under the same refund ID is a hard conflict, and
+cumulative refunds cannot exceed the captured payment amount. The function
+locks the source payment row while checking the cumulative total so concurrent
+partial refunds for one payment are serialized.
+
+This contract deliberately covers the monetary refund register only. It does
+not infer token clawbacks, restore spent tokens, reverse subscription time, or
+reverse partner commissions. Those effects have distinct business rules and
+must be reconciled against the actual provider refund status and the original
+payment before any separate reversal transaction is designed. No real refund
+records or billing database were accessed.
+
 ## Required staging validation before any live reconciliation
 
 The repository's application billing paths use Supabase tables and RPCs
