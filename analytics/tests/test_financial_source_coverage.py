@@ -146,6 +146,16 @@ class FinancialSourceCoverageTests(unittest.TestCase):
                         documents=self.manifest(),
                     )
 
+    def test_financial_source_identity_rejects_surrounding_whitespace(self):
+        rows = self.rows()
+        rows[0] = {**rows[0], "entry_id": " cost-1 "}
+        with self.assertRaisesRegex(ValueError, "canonical entry_id"):
+            verify_financial_source_coverage(
+                rows, source_kind="provider_cost",
+                period_start="2026-12-01", period_end="2027-01-01",
+                documents=self.manifest(),
+            )
+
     def test_duplicate_rows_and_invalid_periods_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             verify_financial_source_coverage(
