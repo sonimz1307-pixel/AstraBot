@@ -107,6 +107,8 @@ jobs:
           assert.deepEqual(pageErrors, [], 'Desktop should not emit uncaught JavaScript errors');
 
           const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+          const mobilePageErrors = [];
+          mobile.on('pageerror', error => mobilePageErrors.push(error.message));
           await mobile.addInitScript(() => localStorage.setItem('nabex:interfaceTheme', 'dark'));
           await mobile.goto('http://127.0.0.1:4173/index.html', { waitUntil: 'domcontentloaded' });
           await mobile.waitForFunction(
@@ -134,7 +136,8 @@ jobs:
           await mobile.screenshot({ path: 'artifacts/mobile-light.png', fullPage: true });
           const mobileOverflow = await mobile.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
           assert.equal(mobileOverflow, false, 'Mobile page should not overflow horizontally');
-          assert.deepEqual(pageErrors, [], 'Desktop/mobile pages should not emit uncaught JavaScript errors');
+          assert.deepEqual(pageErrors, [], 'Desktop page should not emit uncaught JavaScript errors');
+          assert.deepEqual(mobilePageErrors, [], 'Mobile page should not emit uncaught JavaScript errors');
 
           await browser.close();
           JS
