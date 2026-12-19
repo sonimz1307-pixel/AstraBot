@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
+from safe_errors import redact_secrets
+
 from kling45_kie import (
     Kling45KieError,
     Kling45TaskFailedError,
@@ -32,6 +34,9 @@ async def run_kling45_task_and_wait(
     task_id = str(resume_task_id or "").strip()
     raw_task: Dict[str, Any] = {}
 
+    if not task_id and on_task_id is None:
+        raise Kling45KieError("A durable taskId persistence callback is required before creating a Kling 4.5 task")
+
     if not task_id:
         raw_task = await create_kling45_task(
             prompt=prompt,
@@ -53,7 +58,7 @@ async def run_kling45_task_and_wait(
             except Exception as exc:
                 # The provider task exists. Keep the queue item pending and never
                 # refund or submit another task until taskId persistence recovers.
-                raise Kling45TaskPendingError(f"Kling 4.5 taskId persistence failed; resume task {task_id}: {exc}") from exc
+                raise Kling45TaskPendingError(f"Kling 4.5 taskId persistence failed; resume task {task_id}: {redact_secrets(exc)}") from exc
 
     loop = asyncio.get_running_loop()
     started = loop.time()
