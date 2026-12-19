@@ -19,7 +19,7 @@ try {
     '[data-header-action="toggle-theme"]',
     '[data-header-action="set-language"][data-language="ru"]',
     '[data-header-action="set-language"][data-language="en"]',
-    '.site-profile-button[data-action="switch-studio"]',
+    '.site-profile-button[data-action="open-workspace"][data-studio="profile"]',
     '.site-workspace-button[data-action="open-workspace"]'
   ]) {
     assert.equal(await header.locator(selector).count(), 1, `Missing header control: ${selector}`);
