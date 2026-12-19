@@ -169,6 +169,71 @@ try {
   assert.equal(mobileTextToken, '#2b2217');
   await mobile.screenshot({ path: 'test-results/premium-workspace-mobile-light-390.png' });
 
+
+  // Exercise the new dark modal, form, dropdown and mobile inspector surfaces.
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'dark';
+    document.body.classList.add('workspace-view', 'mobile-sheet-open');
+    const fixture = document.createElement('section');
+    fixture.id = 'dark-theme-regression-fixture';
+    fixture.innerHTML = `
+      <div class="auth-modal-card">
+        <h2 class="auth-modal-title">Sign in</h2>
+        <p class="auth-modal-subtitle">Account access</p>
+        <input aria-label="Email" placeholder="Email" />
+      </div>
+      <div class="modal-card"><h3>Settings</h3><p>Preferences</p><textarea placeholder="Prompt"></textarea></div>
+      <div class="prompt-library-modal-card"><h3>Prompt library</h3></div>
+      <div class="inspector">
+        <div class="inspector-head"><h2>Settings</h2></div>
+        <div class="ab-select__menu"><div role="option" aria-selected="true">Selected option</div></div>
+        <select><option>Model</option></select>
+      </div>
+    `;
+    document.body.appendChild(fixture);
+  });
+  const darkFixture = page.locator('#dark-theme-regression-fixture');
+  const darkModal = darkFixture.locator('.auth-modal-card');
+  const darkModalStyle = await darkModal.evaluate((node) => ({
+    color: getComputedStyle(node).color,
+    backgroundImage: getComputedStyle(node).backgroundImage,
+    borderColor: getComputedStyle(node).borderTopColor
+  }));
+  assert.equal(darkModalStyle.color, 'rgb(247, 244, 239)', 'Dark dialog foreground must be warm white.');
+  assert.match(darkModalStyle.backgroundImage, /29, 29, 32/, 'Dark dialog must use the graphite gradient surface.');
+  assert.notEqual(darkModalStyle.borderColor, 'rgba(0, 0, 0, 0)', 'Dark dialog must have a visible border.');
+  const darkInputStyle = await darkFixture.locator('.auth-modal-card input').evaluate((node) => ({
+    color: getComputedStyle(node).color,
+    background: getComputedStyle(node).backgroundColor
+  }));
+  assert.equal(darkInputStyle.color, 'rgb(247, 244, 239)');
+  assert.equal(darkInputStyle.background, 'rgb(16, 16, 18)', 'Dark dialog fields must use the deep graphite surface.');
+  const darkMenuStyle = await darkFixture.locator('.inspector .ab-select__menu').evaluate((node) => ({
+    color: getComputedStyle(node).color,
+    background: getComputedStyle(node).backgroundColor
+  }));
+  assert.equal(darkMenuStyle.color, 'rgb(247, 244, 239)');
+  assert.equal(darkMenuStyle.background, 'rgb(25, 25, 28)', 'Dark dropdown must use the unified graphite surface.');
+  const darkOptionStyle = await darkFixture.locator('.inspector [role="option"]').evaluate((node) => ({
+    color: getComputedStyle(node).color,
+    background: getComputedStyle(node).backgroundColor
+  }));
+  assert.equal(darkOptionStyle.color, 'rgb(247, 244, 239)');
+  assert.equal(darkOptionStyle.background, 'rgba(0, 0, 0, 0)', 'Unselected dropdown options must remain visually neutral.');
+  const mobileInspectorStyle = await darkFixture.locator('.inspector').evaluate((node) => ({
+    color: getComputedStyle(node).color,
+    backgroundImage: getComputedStyle(node).backgroundImage
+  }));
+  assert.equal(mobileInspectorStyle.color, 'rgb(247, 244, 239)');
+  assert.match(mobileInspectorStyle.backgroundImage, /27, 27, 30/, 'Mobile inspector sheet must use the dark graphite gradient.');
+  await page.screenshot({ path: 'test-results/premium-dark-dialogs-1440.png' });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.screenshot({ path: 'test-results/premium-dark-dialogs-mobile-390.png' });
+  await page.evaluate(() => document.getElementById('dark-theme-regression-fixture')?.remove());
+  document.body.classList.remove('mobile-sheet-open');
+  await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+
   console.log('Global premium theme browser checks passed.');
   await mobile.close();
 } finally {
