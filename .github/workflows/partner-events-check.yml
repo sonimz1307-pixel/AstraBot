@@ -33,6 +33,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_partner_program.py' -v
       - name: Verify reliable worker retries, ACK and dead-letter behavior
         run: python -m unittest discover -s tests -p 'test_partner_events_reliable_worker.py' -v
+      - name: Verify YooKassa partner enqueue boundary without live services
+        run: python -m unittest discover -s tests -p 'test_yookassa_partner_enqueue.py' -v
       - name: Verify Redis 7 recovery and legacy-list promotion
         run: python -m unittest discover -s tests -p 'test_partner_events_redis.py' -v
       - name: Verify stable T-Bank payment identity
