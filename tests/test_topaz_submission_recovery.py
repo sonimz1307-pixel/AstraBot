@@ -89,6 +89,17 @@ class TopazSubmissionRecoveryTests(unittest.TestCase):
         self.assertIn('topaz_row.get("source_image_url")', block)
         self.assertIn('prediction_id=topaz_task_id or None', block)
 
+    def test_topaz_refund_reason_is_bound_to_exact_source_debit(self):
+        billing = (ROOT / "seedance25_billing.py").read_text(encoding="utf-8")
+        wan_billing = (ROOT / "wan3_billing.py").read_text(encoding="utf-8")
+        self.assertIn('"workspace_topaz_photo_refund": "workspace_topaz_photo"', billing)
+        start = wan_billing.index("def refund_wan3_once(")
+        end = wan_billing.index("\n\ndef _wan3_charge_row", start)
+        refund = wan_billing[start:end]
+        self.assertIn("REFUND_SOURCE_REASON_BY_REFUND_REASON.get(refund_reason)", refund)
+        self.assertIn("refund_seedance25_once(", refund)
+        self.assertIn("mark_wan3_refund_reconciled(", refund)
+
     def test_topaz_workspace_billing_uses_atomic_charge_and_refund(self):
         source = (ROOT / "app" / "routers" / "web_workspace_api.py").read_text(encoding="utf-8")
         start = source.index("    charged = False", source.index("async def workspace_image_run"))
