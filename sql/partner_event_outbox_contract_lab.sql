@@ -211,7 +211,8 @@ BEGIN
       lease_owner=NULL, lease_token=NULL, lease_until=NULL,
       last_error_code=NULL, updated_at=clock_timestamp()
   WHERE event_id=p_event_id AND state='processing'
-    AND lease_owner=p_worker AND lease_token=p_lease_token;
+    AND lease_owner=p_worker AND lease_token=p_lease_token
+    AND lease_until > clock_timestamp();
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n=1;
 END;
@@ -234,6 +235,36 @@ BEGIN
   RETURN n=1;
 END;
 $$;
+
+-- An expired lease is invalid even before another worker reclaims it.
+DO $expired_lease_fence$
+DECLARE c record;
+BEGIN
+  INSERT INTO partner_outbox_lab.partner_event_outbox(
+    provider,source_payment_id,referred_user_id,payment_amount_kopecks,purchased_tokens
+  ) VALUES ('yookassa','yk-expired-before-reclaim',650,6500,325);
+  SELECT * INTO c FROM partner_outbox_lab.claim_one('expired-worker',5);
+  IF c.source_payment_id <> 'yk-expired-before-reclaim' THEN
+    RAISE EXCEPTION 'unexpected event claimed in expired-lease fence test';
+  END IF;
+  UPDATE partner_outbox_lab.partner_event_outbox
+    SET lease_until=clock_timestamp()-interval '1 second'
+    WHERE event_id=c.event_id;
+  IF partner_outbox_lab.ack_delivered(c.event_id,'expired-worker',c.lease_token) THEN
+    RAISE EXCEPTION 'expired worker acknowledged before reclaim';
+  END IF;
+  IF partner_outbox_lab.schedule_retry(c.event_id,'expired-worker',c.lease_token,'late_failure') THEN
+    RAISE EXCEPTION 'expired worker scheduled retry before reclaim';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM partner_outbox_lab.partner_event_outbox
+    WHERE event_id=c.event_id AND state='processing'
+      AND lease_owner='expired-worker' AND lease_until < clock_timestamp()
+  ) THEN
+    RAISE EXCEPTION 'expired event state changed unexpectedly';
+  END IF;
+END;
+$expired_lease_fence$;
 
 -- Exactly-once source registration and atomic payment/outbox creation.
 DO $$
