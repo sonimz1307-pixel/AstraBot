@@ -11,6 +11,23 @@ from analytics.financial_manifest_authenticity import (
 )
 
 
+def _require_complete_authenticated_provenance(rows, provenance, document_digests):
+    """Reject mixed signed/legacy entries before any invoice can be release-eligible.
+
+    Authentication metadata is persisted on each normalized entry. A signed
+    manifest attached to only some rows must not bless other rows/documents
+    selected in the same reconciliation. Empty documents also fail closed:
+    there is no entry-level authentication record to bind them to the import.
+    """
+    persisted_entry_count = sum(1 for _, _, entry_id, _ in rows if entry_id is not None)
+    provenance_documents = {document for document, _ in provenance}
+    if (len(provenance) != persisted_entry_count
+            or provenance_documents != set(document_digests)):
+        raise ValueError(
+            "Every selected provider cost entry and document must carry authenticated provenance"
+        )
+
+
 def reconcile_imported_provider_costs(staging, ledger, *, provider, source_documents,
                                       expected_entry_ids=None, coverage_manifest=None,
                                       period_start=None, period_end=None,
