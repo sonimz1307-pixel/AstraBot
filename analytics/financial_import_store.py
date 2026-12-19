@@ -29,7 +29,8 @@ def _json_default(value):
     raise TypeError(f"Unsupported financial import value: {type(value).__name__}")
 
 
-def persist_financial_import(conn, *, source_kind, source_document, raw_content, entries):
+def persist_financial_import(conn, *, source_kind, source_document, raw_content, entries,
+                             authentication=None):
     """Persist each normalized entry idempotently; caller owns transaction.
 
     Re-importing identical bytes and rows is safe. Reusing a document name with
@@ -63,9 +64,20 @@ def persist_financial_import(conn, *, source_kind, source_document, raw_content,
         seen.add(entry_id)
         if entry.get("source_document") != source_document:
             raise ValueError("Entry source_document does not match imported document")
+        stored_entry = dict(entry)
+        if authentication is not None:
+            stored_entry["_nabex_source_authentication"] = authentication
         prepared.append((entry_id, json.dumps(
-            entry, sort_keys=True, separators=(",", ":"), default=_json_default
+            stored_entry, sort_keys=True, separators=(",", ":"), default=_json_default
         )))
+
+    if authentication is not None:
+        if not isinstance(authentication, dict) or not authentication:
+            raise ValueError("Financial import authentication metadata must be a non-empty object")
+        try:
+            json.dumps(authentication, sort_keys=True, separators=(",", ":"), default=_json_default)
+        except (TypeError, ValueError):
+            raise ValueError("Financial import authentication metadata must be JSON serializable") from None
 
     inserted = 0
     replayed = 0
