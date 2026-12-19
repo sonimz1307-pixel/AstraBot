@@ -169,9 +169,9 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
         if not isinstance(job, dict):
             raise ValueError("Each generation entry must be a mapping")
         generation_ref = job.get("generation_ref")
-        if not isinstance(generation_ref, str) or not generation_ref.strip():
-            raise ValueError("Each generation needs a generation_ref")
-        generation_ref = generation_ref.strip()
+        if (not isinstance(generation_ref, str) or not generation_ref.strip()
+                or generation_ref != generation_ref.strip()):
+            raise ValueError("Each generation needs a canonical generation_ref")
         if generation_ref in generations:
             raise ValueError("Duplicate generation_ref in generation evidence")
         provider = job.get("provider")
@@ -182,7 +182,9 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
         if not all(isinstance(value, str) and value.strip()
                    for value in (provider, model, status, charge_ref, charge_reason)):
             raise ValueError("Generation evidence requires provider, model, status, charge_ref and charge_reason")
-        normalized_charge_ref = charge_ref.strip()
+        if charge_ref != charge_ref.strip():
+            raise ValueError("Generation evidence requires a canonical charge_ref")
+        normalized_charge_ref = charge_ref
         if normalized_charge_ref in generation_charge_refs:
             raise ValueError("A token charge reference is assigned to multiple provider generations")
         generation_charge_refs[normalized_charge_ref] = generation_ref
@@ -201,8 +203,9 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
         ref_id = charge.get("ref_id")
         reason = charge.get("reason")
         delta = charge.get("delta_tokens")
-        if not isinstance(ref_id, str) or not ref_id.strip():
-            raise ValueError("Each charge entry needs a ref_id")
+        if (not isinstance(ref_id, str) or not ref_id.strip()
+                or ref_id != ref_id.strip()):
+            raise ValueError("Each charge entry needs a canonical ref_id")
         if not isinstance(reason, str) or not reason.strip():
             raise ValueError("Each charge entry needs a reason")
         if isinstance(delta, bool):
@@ -213,7 +216,6 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
             raise ValueError("Each charge entry needs an integer delta_tokens") from None
         if str(delta) != str(charge.get("delta_tokens")).strip():
             raise ValueError("Each charge entry needs an integer delta_tokens")
-        ref_id = ref_id.strip()
         if ref_id in charges:
             raise ValueError("Duplicate charge ref_id in charge evidence")
         charges[ref_id] = {"reason": reason.strip(), "delta_tokens": delta}
@@ -247,8 +249,8 @@ def reconcile_provider_costs(cost_entries, generation_entries, charge_entries):
         if not all(isinstance(value, str) and value.strip()
                    for value in (entry_id, generation_ref, provider, model)):
             raise ValueError("Provider cost entry requires ID, generation_ref, provider and model")
-        entry_id = entry_id.strip()
-        generation_ref = generation_ref.strip()
+        if entry_id != entry_id.strip() or generation_ref != generation_ref.strip():
+            raise ValueError("Provider cost entry requires canonical entry_id and generation_ref")
         if entry_id in seen_cost_ids:
             raise ValueError("Duplicate provider cost entry_id")
         seen_cost_ids.add(entry_id)
