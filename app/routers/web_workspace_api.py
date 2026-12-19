@@ -511,7 +511,11 @@ from seedream_5_pro_kie import (
     validate_seedream_5_pro_reference_bytes,
 )
 from switchx_service import SwitchXClient, SwitchXError
-from topaz_image_replicate import TopazImageParams, run_topaz_image_upscale
+from topaz_image_replicate import (
+    TopazImageParams,
+    create_topaz_image_prediction,
+    wait_topaz_image_prediction,
+)
 from topaz_pricing import get_photo_preset_settings, get_photo_preset_tokens
 from app.services import tbank_payments
 from app.services.checkout_options import checkout_options, log_checkout_configuration, select_checkout_account
@@ -4228,19 +4232,30 @@ def _is_workspace_retryable_topaz_error(exc: Exception) -> bool:
     return False
 
 
-async def _run_workspace_topaz_with_retry(params: TopazImageParams):
-    last_exc: Optional[Exception] = None
-    for attempt in range(1, TOPAZ_IMAGE_CREATE_RETRIES + 1):
-        try:
-            return await run_topaz_image_upscale(params)
-        except Exception as exc:
-            last_exc = exc
-            if attempt >= TOPAZ_IMAGE_CREATE_RETRIES or not _is_workspace_retryable_topaz_error(exc):
-                raise
-            await asyncio.sleep(TOPAZ_IMAGE_RETRY_DELAY_SEC * attempt)
-    if last_exc:
-        raise last_exc
-    raise RuntimeError("Topaz upscale failed without exception")
+async def _run_workspace_topaz(
+    params: TopazImageParams,
+    *,
+    prediction_id: Optional[str] = None,
+    on_prediction_id: Optional[Callable[[str], Any]] = None,
+):
+    """Create once, durably hand off the prediction ID, then poll that exact task.
+
+    Retrying create-and-poll as one operation can submit a second paid prediction
+    after a transient polling/network failure. Callers must persist the ID before
+    polling; an unknown create outcome must be quarantined by the caller.
+    """
+    task_id = str(prediction_id or "").strip()
+    if not task_id:
+        prediction = await create_topaz_image_prediction(params)
+        task_id = str(getattr(prediction, "id", "") or "").strip()
+        if not task_id:
+            raise RuntimeError("Topaz create returned no prediction ID")
+        if on_prediction_id is not None:
+            result = on_prediction_id(task_id)
+            if hasattr(result, "__await__"):
+                await result
+    return await wait_topaz_image_prediction(task_id)
+
 
 
 def _strip_workspace_image_optional_columns(payload: Dict[str, Any]) -> Dict[str, Any]:
