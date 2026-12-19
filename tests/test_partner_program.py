@@ -134,6 +134,17 @@ class PartnerProgramTests(unittest.TestCase):
         self.assertEqual(result["reason"], "bad_payment_amount")
         sb.rpc.assert_not_called()
 
+    def test_website_partner_dashboard_uses_shared_readonly_aggregation(self):
+        expected = {"ok": True, "stats": {"total_referrals": 3}, "referrals": [], "commissions": [], "payouts": []}
+        with patch.object(partner, "ensure_partner_profile") as ensure_profile, patch.object(
+            partner, "get_partner_dashboard_readonly", return_value=expected
+        ) as read_dashboard:
+            result = partner.get_partner_dashboard(41)
+
+        ensure_profile.assert_called_once_with(41)
+        read_dashboard.assert_called_once_with(41)
+        self.assertIs(result, expected)
+
     def test_readonly_partner_dashboard_never_creates_profile_or_balance(self):
         sb = MagicMock()
         sb.table.return_value.select.return_value.eq.return_value.not_.is_.return_value.execute.return_value = SimpleNamespace(count=2, data=[])
