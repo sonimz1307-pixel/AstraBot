@@ -88,6 +88,11 @@ class ProviderCostImportTests(unittest.TestCase):
             parse_provider_cost_csv(HEADER + ",amount\n" + BASE.split("\n", 1)[1] + ",1")
 
 
+    def test_rejects_unrecognized_provider_cost_columns(self):
+        csv_text = HEADER + ",unreviewed_total\n" + BASE.split("\n", 1)[1] + ",999"
+        with self.assertRaisesRegex(ValueError, "Unexpected provider cost CSV columns: unreviewed_total"):
+            parse_provider_cost_csv(csv_text)
+
     def test_rejects_rows_with_extra_columns(self):
         with self.assertRaisesRegex(ValueError, "Too many CSV fields"):
             parse_provider_cost_csv(BASE + ",unexpected")
