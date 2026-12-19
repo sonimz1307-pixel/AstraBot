@@ -181,7 +181,9 @@ class Payments(unittest.IsolatedAsyncioTestCase):
 
     def test_partner_delivery_uses_stable_tbank_payment_identity(self):
         bank.apply_topup_event.reset_mock()
-        DELIVER_PARTNER(ORDER)
+        bank.apply_topup_event.return_value = {"ok": True, "duplicate": False}
+        result = DELIVER_PARTNER(ORDER)
+        self.assertTrue(result["ok"])
         bank.apply_topup_event.assert_called_once_with(
             referred_user_id=42,
             source_payment_id="tb-" + OID,
@@ -190,6 +192,13 @@ class Payments(unittest.IsolatedAsyncioTestCase):
             payment_provider="tbank",
             meta={"payment_type": "topup"},
         )
+
+    def test_partner_delivery_rejection_raises_to_keep_outbox_retryable(self):
+        bank.apply_topup_event.reset_mock()
+        bank.apply_topup_event.return_value = {"ok": False, "reason": "partner_inactive"}
+        with self.assertRaisesRegex(RuntimeError, "partner_inactive"):
+            DELIVER_PARTNER(ORDER)
+        bank.apply_topup_event.assert_called_once()
 
     async def test_paid_order_retries_partner_without_new_credit(self):
         with patch.object(bank, "bank_call", new=AsyncMock()) as call:
