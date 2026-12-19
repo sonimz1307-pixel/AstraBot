@@ -138,7 +138,7 @@ class PartnerTopupIdempotencyPostgresTests(unittest.TestCase):
                 conn.execute(FIXTURE, prepare=False)
                 conn.execute(MIGRATION.read_text(encoding="utf-8"), prepare=False)
 
-            def call(payment_id, referred_user_id):
+            def call(payment_id, referred_user_id, amount="100.00", tokens=100, provider="yookassa"):
                 with psycopg.connect(test_dsn, autocommit=True) as conn:
                     return conn.execute(
                         """
@@ -146,7 +146,7 @@ class PartnerTopupIdempotencyPostgresTests(unittest.TestCase):
                             %s, %s, %s, %s, %s, %s::jsonb
                         )
                         """,
-                        (referred_user_id, payment_id, "100.00", 100, "yookassa", "{}"),
+                        (referred_user_id, payment_id, amount, tokens, provider, "{}"),
                     ).fetchone()[0]
 
             # Sequential retry: the existing pre-check returns duplicate successfully.
@@ -192,7 +192,7 @@ class PartnerTopupIdempotencyPostgresTests(unittest.TestCase):
             # A reused source identity with different economics is a hard error,
             # not a successful duplicate that could hide a misrouted payment.
             with self.assertRaises(psycopg.errors.UniqueViolation):
-                call("sequential-payment", 1)
+                call("sequential-payment", 1, amount="101.00")
         finally:
             with psycopg.connect(admin_dsn, autocommit=True) as admin:
                 admin.execute(
