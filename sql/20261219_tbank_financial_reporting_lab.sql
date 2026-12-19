@@ -38,11 +38,13 @@ WITH latest_refund AS (
 )
 SELECT
   COALESCE(sum(p.gross_kopecks) FILTER (WHERE p.settled),0)::bigint AS gross_settled_kopecks,
-  COALESCE(sum(least(COALESCE(r.refunded_kopecks,0),p.gross_kopecks))
+  COALESCE(sum(COALESCE(r.refunded_kopecks,0))
     FILTER (WHERE p.settled),0)::bigint AS verified_refunds_kopecks,
   (COALESCE(sum(p.gross_kopecks) FILTER (WHERE p.settled),0)
-   - COALESCE(sum(least(COALESCE(r.refunded_kopecks,0),p.gross_kopecks))
-      FILTER (WHERE p.settled),0))::bigint AS net_cash_receipts_kopecks
+   - COALESCE(sum(COALESCE(r.refunded_kopecks,0))
+      FILTER (WHERE p.settled),0))::bigint AS net_cash_receipts_kopecks,
+  COALESCE(sum(GREATEST(COALESCE(r.refunded_kopecks,0)-p.gross_kopecks,0))
+    FILTER (WHERE p.settled),0)::bigint AS refund_overage_kopecks
 FROM refund_reporting_lab.payments p
 LEFT JOIN latest_refund r USING(payment_id);
 
@@ -94,6 +96,17 @@ BEGIN
   IF v_gross <> 29000 THEN RAISE EXCEPTION 'gross settled mismatch: %',v_gross; END IF;
   IF v_refunds <> 18000 THEN RAISE EXCEPTION 'verified refunds mismatch: %',v_refunds; END IF;
   IF v_net <> 11000 THEN RAISE EXCEPTION 'net cash receipts mismatch: %',v_net; END IF;
+
+  -- Do not silently clamp an over-refund to the original payment amount.
+  INSERT INTO refund_reporting_lab.refunds VALUES
+    ('over-refund-test','payment-open',8000,'refund',true);
+  IF (SELECT refund_overage_kopecks FROM refund_reporting_lab.cash_report) <> 1000 THEN
+    RAISE EXCEPTION 'over-refund anomaly was hidden instead of surfaced';
+  END IF;
+  IF (SELECT net_cash_receipts_kopecks FROM refund_reporting_lab.cash_report) <> 1000 THEN
+    RAISE EXCEPTION 'over-refund raw amount was silently capped';
+  END IF;
+  DELETE FROM refund_reporting_lab.refunds WHERE provider_event_id='over-refund-test';
 
   -- Replaying the same event cannot change the report due to provider event identity.
   BEGIN
