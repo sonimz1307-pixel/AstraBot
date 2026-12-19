@@ -346,11 +346,16 @@ def get_partner_dashboard_readonly(user_id: int) -> Dict[str, Any]:
     )
 
     referrals = []
-    for row in getattr(referrals_rows, "data", None) or []:
+    referral_labels = {}
+    for index, row in enumerate(getattr(referrals_rows, "data", None) or [], start=1):
+        referred_user_id = row.get("referred_user_id")
+        label = f"Реферал №{index}"
+        if referred_user_id is not None:
+            referral_labels[str(referred_user_id)] = label
         referrals.append(
             {
                 "id": row.get("id"),
-                "label": f"Реферал #{str(row.get('referred_user_id') or '')[-6:]}",
+                "label": label,
                 "source": row.get("source") or "unknown",
                 "created_at": row.get("created_at"),
                 "first_paid_at": row.get("first_paid_at"),
@@ -363,7 +368,7 @@ def get_partner_dashboard_readonly(user_id: int) -> Dict[str, Any]:
         commissions.append(
             {
                 "id": row.get("id"),
-                "referral_label": f"Реферал #{str(row.get('referred_user_id') or '')[-6:]}",
+                "referral_label": referral_labels.get(str(row.get("referred_user_id")), "Реферал"),
                 "payment_provider": row.get("payment_provider") or "unknown",
                 "payment_amount_rub": _money(row.get("payment_amount_rub")),
                 "purchased_tokens": row.get("purchased_tokens"),
