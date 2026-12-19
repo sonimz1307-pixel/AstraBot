@@ -96,7 +96,8 @@ def statement_with_evidence_entries(*, receipts, cash_refunds, payment_fee_entri
     result = statement(
         receipts=receipts,
         cash_refunds=cash_refunds,
-        payment_fees=None if fee_reconciliation is None else fee_reconciliation["total_rub"],
+        payment_fees=(None if fee_reconciliation is None or not payment_fee_entries
+                      else fee_reconciliation["total_rub"]),
         provider_costs=(None if provider_reconciliation is None or not provider_cost_entries
                         else provider_reconciliation["total_rub"]),
         operating_expenses=operating_expenses,
