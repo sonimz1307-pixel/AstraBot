@@ -1004,8 +1004,7 @@ class PostgresTests(unittest.TestCase):
             self.assertEqual(reconciled["recorded_cash_refunds_rub"], Decimal("75.00"))
             self.assertFalse(reconciled["refund_scope_authenticity_verified"])
             self.assertEqual(reconciled["succeeded_refund_count"], 2)
-            self.assertEqual([row["net_receipts_rub"] for row in reconciled["shops"]],
-                             [Decimal("75.00"), Decimal("100.00")])
+            self.assertEqual([row["net_receipts_rub"] for row in reconciled["shops"]], [None, None])
             no_refund = reconcile_yookassa_cash(c, payment_ids=["cash-no-refund"], expected_refunds=[])
             self.assertIsNone(no_refund["net_receipts_rub"])
             self.assertEqual(no_refund["recorded_cash_refunds_rub"], Decimal("0.00"))
@@ -1086,7 +1085,8 @@ class PostgresTests(unittest.TestCase):
             incomplete = reconcile_yookassa_cash(c, **inputs, expected_fee_ids=[*fee_ids, "pending-fee"])
             self.assertIsNone(incomplete["payment_fees_rub"])
             self.assertIsNone(incomplete["net_after_payment_fees_rub"])
-            self.assertEqual(incomplete["shops"][1]["payment_fees_rub"], Decimal("5.00"))
+            self.assertIsNone(incomplete["shops"][1]["payment_fees_rub"])
+            self.assertEqual(incomplete["shops"][1]["recorded_payment_fees_rub"], Decimal("5.00"))
 
             import_payment_fee_csv_to_staging(c, source_document="duplicate-fee-statement", content=header + (
                 "settlement-fee-old,fee-cash-old,legacy,3,RUB,2026-08-01,duplicate-fee-statement,1,2026-08-01,statement\n"
