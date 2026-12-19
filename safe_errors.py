@@ -26,6 +26,10 @@ _NAMED_SECRET = re.compile(
     r"client[_-]?secret|password)\b[\"']?\s*[:=]\s*[\"']?)([^\s\"'&,;}<>]+)", re.I
 )
 _URL_PASSWORD = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^\s/@:]+:)[^\s/@]+(@)", re.I)
+_QUERY_SENSITIVE = re.compile(
+    r"([?&](?:telegram_user_id|telegram_id|user_id|chat_id|customer_id|account_id|"
+    r"email|phone|id|token|access_token|refresh_token|api_key|authorization)=)([^&#\\s]*)", re.I
+)
 
 
 def redact_secrets(value: object) -> str:
