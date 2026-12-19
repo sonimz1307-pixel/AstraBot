@@ -690,3 +690,85 @@ html[data-theme="light"] body.workspace-view .workspace-body
     .music-stage, .asset-thumb, .media-surface, .video-surface) {
   color: inherit;
 }
+
+
+/* NABEX_LIGHT_THEME_OVERLAYS_AND_CARDS_V3
+   Bring remaining legacy dark surfaces into the warm light palette. */
+html[data-theme="light"] body.showcase-view .showcase-studio-grid--media .showcase-card,
+html[data-theme="light"] body.showcase-view .showcase-card--history,
+html[data-theme="light"] body.showcase-view .showcase-card--billing {
+  color: #302315 !important;
+  background: linear-gradient(145deg, #fffefa 0%, #f3e8d7 100%) !important;
+  border-color: rgba(142, 99, 48, .22) !important;
+  box-shadow: 0 12px 30px rgba(71, 48, 21, .08) !important;
+}
+html[data-theme="light"] body.showcase-view .showcase-studio-grid--media .showcase-card :is(strong, small),
+html[data-theme="light"] body.showcase-view .showcase-card--history :is(strong, small),
+html[data-theme="light"] body.showcase-view .showcase-card--billing :is(strong, small) {
+  color: #302315 !important;
+}
+html[data-theme="light"] body.showcase-view .showcase-studio-grid--media .showcase-card::before {
+  opacity: .24;
+}
+html[data-theme="light"] body.showcase-view .showcase-studio-grid--media .showcase-card .showcase-card__tag {
+  color: #76501f !important;
+  background: rgba(255,255,255,.72) !important;
+  border-color: rgba(142,99,48,.20) !important;
+}
+
+/* Auth and secondary modal surfaces. */
+html[data-theme="light"] .auth-modal-card,
+html[data-theme="light"] .modal-card,
+html[data-theme="light"] .prompt-library-modal,
+html[data-theme="light"] .prompt-library-modal-card,
+html[data-theme="light"] .modal-content,
+html[data-theme="light"] [role="dialog"]:not(.preview-media):not(.video-scan-stage) {
+  color: #302315 !important;
+  background: linear-gradient(145deg, #fffefa 0%, #f3eadd 100%) !important;
+  border-color: rgba(142, 99, 48, .22) !important;
+  box-shadow: 0 24px 70px rgba(61, 43, 23, .20) !important;
+}
+html[data-theme="light"] :is(.auth-modal-title, .modal-title, .modal-card h1, .modal-card h2, .modal-card h3, .prompt-library-modal h1, .prompt-library-modal h2, .prompt-library-modal h3) {
+  color: #302315 !important;
+}
+html[data-theme="light"] :is(.auth-modal-subtitle, .modal-subtitle, .modal-card p, .modal-card small, .prompt-library-modal p, .prompt-library-modal small) {
+  color: #766958 !important;
+}
+html[data-theme="light"] :is(.auth-modal-card, .modal-card, .prompt-library-modal, .prompt-library-modal-card, .modal-content) :is(input, textarea, select, .form-control) {
+  color: #302315 !important;
+  background: #fffefa !important;
+  border-color: rgba(142, 99, 48, .25) !important;
+}
+html[data-theme="light"] .auth-modal-backdrop,
+html[data-theme="light"] .mobile-overlay-backdrop,
+html[data-theme="light"] .mobile-sheet-backdrop {
+  background: rgba(48, 35, 21, .30) !important;
+}
+html[data-theme="light"] body.workspace-view .mobile-nav-drawer,
+html[data-theme="light"] body.workspace-view .mobile-settings-sheet,
+html[data-theme="light"] body.workspace-view .mobile-sheet,
+html[data-theme="light"] body.workspace-view .mobile-history-sheet {
+  color: #302315 !important;
+  background: linear-gradient(180deg, #fffefa 0%, #f2e9dc 100%) !important;
+  border-color: rgba(142, 99, 48, .22) !important;
+}
+
+/* Selects and custom dropdown menus used inside the workspace inspector. */
+html[data-theme="light"] body.workspace-view .inspector :is(select, select:focus, select:active),
+html[data-theme="light"] body.workspace-view .inspector :is(.ab-select, .custom-select, [role="combobox"]) {
+  color: #302315 !important;
+  background-color: #fffefa !important;
+  background-image: none !important;
+  border-color: rgba(142, 99, 48, .25) !important;
+  box-shadow: 0 5px 16px rgba(71, 48, 21, .06) !important;
+}
+html[data-theme="light"] body.workspace-view .inspector :is(.ab-select__menu, .custom-select-menu, [role="listbox"], [role="option"]) {
+  color: #302315 !important;
+  background: #fffefa !important;
+  border-color: rgba(142, 99, 48, .22) !important;
+  box-shadow: 0 16px 36px rgba(61, 43, 23, .16) !important;
+}
+html[data-theme="light"] body.workspace-view .inspector :is(option, optgroup) {
+  color: #302315 !important;
+  background: #fffefa !important;
+}
