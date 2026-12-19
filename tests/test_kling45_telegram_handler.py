@@ -34,6 +34,20 @@ class Kling45TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
         charge.assert_not_called()
         enqueue.assert_not_awaited()
 
+    async def test_feature_flag_alone_never_charges_without_billing_readiness(self):
+        deps = self._deps()
+        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "1", "KLING45_TG_BILLING_READY": "0"}), \
+             patch.object(handler, "charge_kling45_once") as charge, \
+             patch.object(handler, "enqueue_reliable_job", new=AsyncMock()) as enqueue:
+            handled = await handler.handle_kling45_wait_prompt(
+                chat_id=10, user_id=10, incoming_text="cinematic city", st=self._state(), deps=deps
+            )
+        self.assertTrue(handled)
+        charge.assert_not_called()
+        enqueue.assert_not_awaited()
+        sent = deps["tg_send_message"].await_args.args[1]
+        self.assertIn("закрытую проверку", sent)
+
     async def test_success_uses_atomic_charge_and_reliable_queue(self):
         deps = self._deps()
         job_capture = {}
@@ -44,7 +58,7 @@ class Kling45TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(dedupe_ttl_sec, 0)
             return job["job_id"]
 
-        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "1"}), \
+        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "1", "KLING45_TG_BILLING_READY": "1"}), \
              patch.object(handler, "charge_kling45_once", return_value={"ok": True}) as charge, \
              patch.object(handler, "enqueue_reliable_job", new=enqueue), \
              patch.object(handler, "ensure_user_row") as ensure:
@@ -61,7 +75,7 @@ class Kling45TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
     async def test_uncertain_enqueue_keeps_charge_and_warns_do_not_retry(self):
         deps = self._deps()
         state = self._state()
-        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "1"}), \
+        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "1", "KLING45_TG_BILLING_READY": "1"}), \
              patch.object(handler, "charge_kling45_once", return_value={"ok": True}), \
              patch.object(handler, "enqueue_reliable_job", new=AsyncMock(side_effect=RuntimeError("redis timeout"))), \
              patch.object(handler, "reliable_job_was_enqueued", new=AsyncMock(return_value=None)), \
@@ -76,7 +90,7 @@ class Kling45TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_proven_enqueue_failure_refunds_once(self):
         deps = self._deps()
-        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "1"}), \
+        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "1", "KLING45_TG_BILLING_READY": "1"}), \
              patch.object(handler, "charge_kling45_once", return_value={"ok": True}), \
              patch.object(handler, "enqueue_reliable_job", new=AsyncMock(side_effect=RuntimeError("redis down"))), \
              patch.object(handler, "reliable_job_was_enqueued", new=AsyncMock(return_value=False)), \
@@ -89,7 +103,7 @@ class Kling45TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_charge_outcome_unknown_does_not_enqueue_or_suggest_retry(self):
         deps = self._deps()
-        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "1"}), \
+        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "1", "KLING45_TG_BILLING_READY": "1"}), \
              patch.object(handler, "charge_kling45_once", side_effect=RuntimeError("debit outcome is unconfirmed")), \
              patch.object(handler, "enqueue_reliable_job", new=AsyncMock()) as enqueue:
             handled = await handler.handle_kling45_wait_prompt(
