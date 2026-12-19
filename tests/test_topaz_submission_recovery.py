@@ -91,7 +91,7 @@ class TopazSubmissionRecoveryTests(unittest.TestCase):
         start = scanner.index("async def _wan3_reconcile_refunds_once")
         end = scanner.index("async def _wan3_refund_reconciler_loop", start)
         block = scanner[start:end]
-        task_guard = block.index("if generation_task_id:")
+        task_guard = block.index("if generation_task_id and not topaz_terminal_failure_confirmed:")
         stream_check = block.index("wan3_reliable_enqueue_known", task_guard)
         recovery = block[task_guard:stream_check]
         self.assertIn("TOPAZ_STALE_RECOVERY_SEC", recovery)
