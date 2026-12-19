@@ -118,6 +118,7 @@ BEGIN
         WHEN 'gpt_image_26_sunburst_refund' THEN 'gpt_image_26_sunburst'
         WHEN 'kling3_kie_refund' THEN 'kling3_kie_create'
         WHEN 'kling3_turbo_refund' THEN 'kling3_turbo_create'
+        WHEN 'workspace_topaz_photo_refund' THEN 'workspace_topaz_photo'
         ELSE NULL END;
     IF v_charge_reason IS NULL THEN
         RAISE EXCEPTION 'REFUND_UNSUPPORTED_REASON' USING ERRCODE = '22023';
@@ -136,7 +137,7 @@ BEGIN
         FROM public.bot_balance_ledger
         WHERE ref_id = p_ref_id AND reason IN (
             'seedance25_video','wan3_video','happywan_video','nano_banana_3',
-            'gpt_image_26_flare','gpt_image_26_sunburst','kling3_kie_create','kling3_turbo_create'
+            'gpt_image_26_flare','gpt_image_26_sunburst','kling3_kie_create','kling3_turbo_create','workspace_topaz_photo'
         ) FOR UPDATE
     LOOP
         v_count := v_count + 1;
