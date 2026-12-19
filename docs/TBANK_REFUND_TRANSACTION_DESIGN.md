@@ -191,3 +191,29 @@ The existing purchase RPC creates a new active subscription row and marks all cu
 Before wiring any refund path, require: (a) provider-supported authoritative cumulative refund evidence; (b) a persisted immutable refund-event identity and cumulative watermark; (c) a single transaction that locks the original order and writes the refund event/watermark/compensation together; (d) explicit subscription, token, and partner disposition states; (e) tests for duplicate, concurrent, stale, out-of-order, partial-to-full, post-payout, and later-subscription scenarios.
 
 No runtime code, production code, schema, or database was changed by this audit.
+## 9. Partner commission/payout code audit — repository evidence only
+
+Read-only inspection of `app/services/partner_program.py` and `sql/20261216_partner_topup_idempotency_guard.sql` found:
+
+1. Commission creation is keyed by `source_payment_id` through a unique constraint and `partner_apply_topup_commission_guarded` wrapper. This provides a duplicate barrier for the same source payment, but it is not a refund reversal mechanism.
+2. The wrapper catches a unique violation on `partner_commissions_source_payment_id_key`, selects the existing commission by `source_payment_id`, and returns `duplicate=true`. The selected fields are `id`, `partner_user_id`, and `commission_amount_rub`; the wrapper does not compare the existing commission's referred user, payment amount, purchased tokens, or provider with the retry payload before returning success. A conflicting retry payload can therefore be mislabeled as a harmless duplicate. This must be resolved by comparing immutable business fields and returning a conflict/review result when they differ; do not silently treat every unique-key collision as equivalent.
+3. The application exposes separate RPC calls for `partner_create_payout[_idempotent]`, `partner_mark_payout_paid`, and `partner_reject_payout`. The Python layer does not prove the database locking, balance movements, status transition guards, or atomicity of those RPCs.
+4. The dashboard reads separate `earned_total_rub`, `available_balance_rub`, `pending_payout_balance_rub`, and `paid_total_rub` values. Any refund adjustment must reconcile these dimensions without rewriting paid payout history.
+5. The visible application converts monetary values to Python `float` after Decimal quantization. This is presentation/application behavior, not a suitable source of truth for financial transaction arithmetic. New refund/commission calculations should use integer kopecks or PostgreSQL NUMERIC with explicit scale and rounding.
+
+### Required partner refund cases before implementation
+
+- Exact commission match: source payment, referred user, original payment amount, provider and commission basis all match.
+- Duplicate same-payload commission event: return idempotent success.
+- Duplicate source payment with different user/amount/provider/token count: reject as an identity conflict and require review; never report it as a valid duplicate.
+- Commission available: create a separate immutable adjustment linked to the exact commission.
+- Commission reserved in pending payout or payout in-flight: lock and reconcile payout state; otherwise mark review_required.
+- Payout already paid: preserve payout and paid totals; record a separate receivable/offset only under an approved policy.
+- Rejected payout: prove whether funds were returned to available balance and ensure a refund adjustment cannot reverse them twice.
+- Concurrent refund and payout transition: serialize against the same commission/payout liabilities and prove no double release or double deduction.
+
+### Remaining evidence gap
+
+The actual installed SQL definitions for `partner_apply_topup_commission`, `partner_create_payout[_idempotent]`, `partner_mark_payout_paid`, and `partner_reject_payout`, plus constraints/triggers and status enum/check values, are not available in the repository snapshot inspected here. Do not infer their behavior or execute an adjustment until those exact definitions are inspected on a positively identified staging database with read-only access.
+
+No runtime code, payout rows, balances, or database were changed by this audit.
