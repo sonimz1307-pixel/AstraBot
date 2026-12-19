@@ -11,6 +11,7 @@ from app.services import workspace_worker_jobs as jobs
 import worker_workspace_media as worker
 from queue_redis import delete_reliable_job_state, get_reliable_job_state
 import wan3_billing
+import seedance25_billing
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -92,6 +93,68 @@ class Kling3KieReliableWorkerTests(unittest.TestCase):
             ref_id="12345678-1234-4234-8234-123456789abc",
             meta={"origin": "telegram"},
         )
+
+    def test_kling_refund_validates_exact_charge_and_confirms_credit(self):
+        class Response:
+            def __init__(self, data):
+                self.data = data
+
+        class Query:
+            def __init__(self):
+                self.filters = {}
+
+            def select(self, fields):
+                return self
+
+            def eq(self, key, value):
+                self.filters[key] = value
+                return self
+
+            def limit(self, count):
+                return self
+
+            def execute(self):
+                reason = self.filters.get("reason")
+                if reason == "kling3_kie_create":
+                    return Response([{"id":"c1","telegram_user_id":2002,"delta_tokens":-40,"reason":reason,"ref_id":"12345678-1234-4234-8234-123456789abc","meta":{"model":"Kling 3.0 - New"}}])
+                if reason == "kling3_kie_refund":
+                    return Response([{"id":"r1","telegram_user_id":2002,"delta_tokens":40,"reason":reason,"ref_id":"12345678-1234-4234-8234-123456789abc","meta":{"origin":"telegram"}}])
+                return Response([])
+
+        class FakeDB:
+            def __init__(self):
+                self.rpc_calls = []
+
+            def table(self, name):
+                return Query()
+
+            def rpc(self, name, args):
+                self.rpc_calls.append((name, args))
+                return self
+
+            def execute(self):
+                return Response({"ok": True})
+
+        fake = FakeDB()
+        with patch.object(seedance25_billing, "supabase", fake), \
+             patch.object(seedance25_billing, "resolve_billing_user_id", return_value=2002):
+            ok = seedance25_billing.refund_seedance25_once(
+                2002, 40, reason="kling3_kie_refund",
+                ref_id="12345678-1234-4234-8234-123456789abc",
+                meta={"origin":"telegram"},
+            )
+        self.assertTrue(ok)
+        self.assertEqual(fake.rpc_calls[0][0], "nabex_seedance25_refund_once")
+        self.assertEqual(fake.rpc_calls[0][1]["p_reason"], "kling3_kie_refund")
+
+    def test_atomic_refund_rejects_unmapped_reason_before_credit(self):
+        with patch.object(seedance25_billing, "supabase", object()), \
+             patch.object(seedance25_billing, "resolve_billing_user_id", return_value=2002):
+            with self.assertRaisesRegex(ValueError, "Unsupported atomic refund reason"):
+                seedance25_billing.refund_seedance25_once(
+                    2002, 40, reason="unknown_refund",
+                    ref_id="12345678-1234-4234-8234-123456789abc",
+                )
 
     def test_existing_media_worker_starts_dedicated_kling_consumer(self):
         tree = _tree("worker_workspace_media.py")
