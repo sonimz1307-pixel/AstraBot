@@ -35,11 +35,21 @@ try {
   await page.waitForFunction(() => document.body.classList.contains('workspace-view'));
   await page.locator('#studioNav [data-action="switch-studio"][data-studio="chat"]').waitFor();
 
+  const voiceRequestObserved = page.waitForRequest(
+    (request) => request.url().includes('nabex-voice-workspace.mjs'),
+    { timeout: 10000 },
+  );
   await page.locator('#studioNav [data-action="switch-studio"][data-studio="voice"]').click();
+  const firstVoiceRequest = await voiceRequestObserved;
+  console.log('Voice lazy-module request observed:', firstVoiceRequest.url());
   await page.waitForFunction(() => {
-    const message = document.querySelector('.voice-result-empty strong');
+    const message = document.querySelector('#workspaceBody .voice-result-empty strong');
     return message?.textContent?.trim() === 'Voice Studio временно недоступна';
-  }, { timeout: 10000 });
+  }, { timeout: 10000 }).catch(async (error) => {
+    const diagnostics = await page.locator('#workspaceBody').innerText().catch(() => '<workspaceBody missing>');
+    throw new Error('Voice failure UI did not render. Requests=' + voiceModuleRequests +
+      ', failed=' + failedVoiceModuleRequests + ', body=' + diagnostics + '; ' + error.message);
+  });
   assert.equal(failedVoiceModuleRequests, 1, 'The first Voice module request must receive the intentional HTTP 503');
   const requestsBeforeUserRetry = voiceModuleRequests;
   await page.locator('[data-action="switch-studio"][data-studio="voice"]').last().click();
