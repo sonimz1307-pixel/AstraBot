@@ -34,12 +34,18 @@ def verify_authenticated_financial_source_coverage(
     result["manifest_id"] = verified["manifest_id"]
     result["signing_key_id"] = verified["signing_key_id"]
     result["source_account_id"] = verified["source_account_id"]
-    result["release_eligible"] = bool(
-        result["is_complete"] and verified["signature_verified"]
+    # Cryptographic integrity and row-level coverage do not prove that the
+    # signer enumerated every account/export in the provider's system. Until
+    # operator-governed signer scope and authoritative enumeration are
+    # independently attested, this evidence is diagnostic/staging-only.
+    result["source_scope_authority_verified"] = False
+    result["release_eligible"] = False
+    result["release_block_reason"] = (
+        "trusted signer scope and authoritative source enumeration are not independently attested"
     )
     result["completeness_note"] = (
         "Signature and document hashes verified; row counts and original-currency "
-        "totals checked. Completeness across all accounts/exports still depends "
-        "on trusted signer scope and authoritative source enumeration."
+        "totals checked. Full source scope is not independently attested; "
+        "this evidence is not release-eligible."
     )
     return result
