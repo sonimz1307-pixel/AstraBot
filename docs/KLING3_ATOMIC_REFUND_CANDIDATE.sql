@@ -136,7 +136,7 @@ BEGIN
         FROM public.bot_balance_ledger
         WHERE ref_id = p_ref_id AND reason IN (
             'seedance25_video','wan3_video','happywan_video','nano_banana_3',
-            'gpt_image_26_flare','gpt_image_26_sunburst','kling3_kie_create'
+            'gpt_image_26_flare','gpt_image_26_sunburst','kling3_kie_create','kling3_turbo_create'
         ) FOR UPDATE
     LOOP
         v_count := v_count + 1;
