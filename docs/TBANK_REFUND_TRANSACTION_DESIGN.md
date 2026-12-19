@@ -446,3 +446,32 @@ Do not backfill old debits using a guessed FIFO sequence. Legacy balances may in
 
 This section is an architectural contract only. Do not create or apply SQL, modify the generic billing RPC, or change Supabase until the exact installed schema/RPC definitions and all balance-write paths are confirmed on a positively identified staging database.
 
+## 20. Generation refunds are not purchase refunds
+
+A source-code audit of the current billing adapters shows two different financial events that must not be conflated:
+
+1. **Purchase refund from T-Bank**: cash returned against a payment/order. This changes payment revenue and may require separate entitlement, partner-commission and token-lot adjustments.
+2. **Generation refund**: tokens credited back after a failed/eligible generation. This reverses a prior token debit; it is not evidence that the underlying cash purchase was refunded.
+
+Current model adapters (including HappyWan, Nano Banana 3, Seedance 2.5 and Wan 3.0) verify the original generation debit by user, reason, reference, amount and selected metadata before issuing an idempotent positive ledger entry through the shared refund RPC. The adapters use stable generation references. This is a useful safety boundary, but the visible application layer does not retain a source-lot allocation for the original debit.
+
+### Required lot-accounting behavior for generation refunds
+
+- At generation charge time, persist the exact source-lot allocation for that debit in the same transaction as the negative balance ledger row.
+- At generation refund time, load the exact allocation set for the original debit and restore those same lots (up to the exact refunded debit amount); do not create an unclassified new purchase lot and do not allocate the refund to whichever lots happen to be newest/oldest at refund time.
+- Make restoration idempotent by tying it to the original debit reference and refund ledger identity. A repeated provider callback must not restore the same lot quantity twice.
+- If the original debit has no complete allocation record (legacy operation, partial migration, merged-account ambiguity), keep the existing aggregate refund behavior only if its current contract is independently valid, and mark provenance as unresolved. Do not fabricate a lot allocation.
+- A partial generation refund must restore only the explicitly verified amount and a deterministic subset of the original allocation rows. The current visible wrappers primarily enforce exact full-charge refunds; do not assume partial generation refunds are supported.
+- A T-Bank cash refund must never be implemented by calling a generation-refund RPC. It needs its own payment-level ledger and entitlement/partner reconciliation transaction.
+
+### Verified code touchpoints (main snapshot)
+
+- `billing_db.py:add_tokens()`: general balance change calls `nabex_balance_change`; application code does not allocate spend across source purchases.
+- `sql/20261206_tbank_payments.sql`: T-Bank purchase credit calls `nabex_balance_change` and stores payment/order metadata on the positive ledger entry.
+- `seedance25_billing.py:charge_seedance25_once()` and `refund_seedance25_once()`: generation debit/refund use dedicated atomic RPCs and verify exact ledger identity/amount.
+- `happywan_billing.py` and `nano_banana_3_billing.py`: verify a generation debit before issuing a one-time refund against the same stable reference.
+- `wan3_billing.py`: delegates Wan 3.0 refunds to the shared verified Seedance refund boundary.
+- `billing_db.py:merge_user_balance_records()`: linked-account balance merge is a separate atomic operation; any future lot migration must move/merge provenance under the same lock discipline, not merely sum balances.
+
+This is a source audit and design update only. The deployed definitions of the shared charge/refund/merge RPCs and the full set of callers still need confirmation from the positively identified staging database before a migration can be safely specified.
+
