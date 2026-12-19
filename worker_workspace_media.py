@@ -272,9 +272,6 @@ async def _wan3_persist_task_id_reliably(*, job: Dict[str, Any], task_id: str) -
         raise RuntimeError("Wan 3.0 KIE returned an empty taskId")
     job["resume_task_id"] = task
     job["provider_task_id"] = task
-    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
-    if not charge_ref_id:
-        raise RuntimeError("Kling 3.0 - New taskId persistence requires charge_ref_id")
     attempt = 0
     while True:
         attempt += 1
@@ -848,8 +845,9 @@ async def _seedance25_worker_slot(slot: int) -> None:
 async def _kling3_kie_persist_task_id(*, job: Dict[str, Any], task_id: str) -> None:
     task = str(task_id or "").strip()
     job_id = str(job.get("job_id") or "").strip()
-    if not task or not job_id:
-        raise RuntimeError("Kling 3.0 - New taskId persistence requires task_id and job_id")
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    if not task or not job_id or not charge_ref_id:
+        raise RuntimeError("Kling 3.0 - New taskId persistence requires task_id, job_id and charge_ref_id")
     job["resume_task_id"] = task
     job["provider_task_id"] = task
     attempt = 0
