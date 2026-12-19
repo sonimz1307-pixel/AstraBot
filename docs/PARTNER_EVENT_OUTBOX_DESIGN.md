@@ -418,3 +418,35 @@ This is a static finding from the checked-in wrapper and its disposable test
 fixture, not evidence that any live commission row is affected. No database was
 queried or changed. Keep this as a release blocker; do not merge or deploy the
 wrapper on the strength of the current identical-retry test alone.
+
+## Telegram Stars credit idempotency and charge identity release gate
+
+A read-only review of the successful-payment handler in `main.py` found that
+the customer `stars_topup` path calls `add_tokens(..., reason="stars_topup")`
+without passing a stable `ref_id`. The Telegram charge ID is only included in
+metadata and in the partner-event payment ID. The inspected `billing_db.add_tokens`
+implementation generates a fresh UUID ledger ID for each invocation. Therefore,
+the checked-in Python path does not demonstrate atomic duplicate-credit
+protection for a replayed successful-payment update.
+
+The handler also constructs the partner event identity as
+`stars:{tg_charge_id or payload}`. If the charge ID is absent, invoice payload
+is used as a fallback; invoice payloads can be reused across separate purchases
+and are not a safe payment identity.
+
+Release requirements:
+- reject or quarantine a successful Stars payment with a missing
+  `telegram_payment_charge_id`; never substitute invoice payload as a payment ID;
+- bind the exact charge ID to a durable payment-intent record;
+- make token credit idempotent atomically at the database boundary, using the
+  charge ID as the unique provider payment identity;
+- persist partner-event intent in the same transaction as the credit, then let
+  the worker retry independently of Telegram webhook redelivery;
+- test sequential and concurrent replay of one charge ID, plus two distinct
+  charge IDs sharing the same invoice payload.
+
+Do not implement this by adding a non-atomic `ledger_ref_exists` pre-check
+around `add_tokens`: concurrent webhook deliveries can race between the check
+and the credit. The required uniqueness/transaction contract must be verified
+against the actual deployed billing RPC and database schema first. This review
+did not query or change Supabase or any live database.
