@@ -404,3 +404,45 @@ Final `REFUNDED`, `PARTIAL_REFUNDED`, `REVERSED`, and `PARTIAL_REVERSED` states 
 
 Official reference: https://developer.tbank.ru/ecosystembundle/scenarios/payments/b-side/cancel_confirm/
 
+## 19. Token provenance and spend-allocation design
+
+### What the current code proves
+
+The T-Bank purchase RPC in `sql/20261206_tbank_payments.sql` credits the shared balance through `nabex_balance_change` and writes payment metadata (`provider`, `payment_id`, `order_id`, `amount_rub`) to the corresponding `bot_balance_ledger` credit. The purchase row itself contains the purchased token quantity and is linked to the ledger by its UUID reference.
+
+General balance changes in `billing_db.py:add_tokens()` also call `nabex_balance_change`, but the repository snapshot does not include that RPC's installed SQL definition. The visible application API does not allocate each debit to one or more originating purchases. A single aggregate balance plus append-only ledger is therefore insufficient to prove how many tokens from a particular purchase remain unspent.
+
+### Proposed additive model (design only; no migration prepared or applied)
+
+- `token_lots`: one immutable source lot per eligible positive purchase/credit ledger entry; fields include lot UUID, user ID, source ledger UUID, source type, original quantity, remaining quantity, created timestamp, and provenance state. Enforce one lot per source ledger entry.
+- `token_lot_consumptions`: append-only allocation rows linking a negative debit ledger entry to one or more source lots; store positive allocated quantity, stable debit/lot identity, and timestamp. Enforce uniqueness for each debit-ledger/lot pair.
+- `token_lot_adjustments`: append-only corrections/reversals linked to a verified refund event and source lot; never rewrite the original credit or debit.
+- Use deterministic FIFO (oldest eligible lot first) as an explicit policy, unless product/accounting policy chooses another rule. The policy must be stable and covered by tests.
+
+### Atomicity requirement
+
+A token debit must update the aggregate balance, insert its normal ledger row, and allocate the debit across source lots in the same PostgreSQL transaction. A purchase credit must create the balance credit, source lot, and payment-to-ledger link in the same transaction. The current generic `nabex_balance_change` RPC is a critical dependency: do not introduce a separate application-side allocation call after it, because a crash between the balance debit and allocation would permanently lose provenance. Its installed definition and every caller/locking invariant must be inspected before implementation.
+
+### Refund calculation
+
+For a verified refund of a particular purchase, the maximum automatically attributable unspent quantity is the lot's verified remaining quantity, not the user's aggregate balance. Do not claw back tokens that were consumed from other purchase lots. If the refund policy requires accounting for already-consumed units, calculate that separately from immutable consumption allocations and an approved business rule; never create a negative balance or silently debit another lot.
+
+### Historical data and unknown provenance
+
+Do not backfill old debits using a guessed FIFO sequence. Legacy balances may include opening balances, bonuses, manual adjustments, merged Telegram/workspace accounts, and periods with incomplete ledger history. A lot is eligible for automatic compensation only if its source credit and all subsequent relevant debits can be reconciled without gaps or ambiguous account merges. Otherwise mark it `unknown_provenance` and require manual review. Preserve all original ledger rows.
+
+### Required tests before implementation
+
+1. One purchase followed by several debits crossing lot boundaries.
+2. Multiple purchases and deterministic FIFO allocation.
+3. Concurrent debits for the same user; no overspend or duplicate allocation.
+4. Retry of the same debit; exactly one ledger debit and one allocation set.
+5. Purchase credit and lot creation rollback together on failure.
+6. Refund after some, all, or none of the lot was consumed.
+7. Refund of an older purchase after a newer purchase and newer subscription.
+8. Linked-account merge and legacy rows with missing source references.
+9. Bonus/manual credits with an explicit non-refundable or separately classified source policy.
+10. Allocation integrity: sum of allocations per debit equals absolute debit quantity; lot remaining never negative and never exceeds original quantity.
+
+This section is an architectural contract only. Do not create or apply SQL, modify the generic billing RPC, or change Supabase until the exact installed schema/RPC definitions and all balance-write paths are confirmed on a positively identified staging database.
+
