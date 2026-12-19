@@ -72,6 +72,44 @@ Before a production schema change, choose and verify one canonical strategy:
 
 Do not claim provider-scoped uniqueness from the current global constraint.
 
+## Provider-specific recovery coverage verified in code
+
+The provider paths are not equivalent today and must not be described as one
+shared durable outbox:
+
+- **YooKassa:** the payment intent is marked `applied` after the token credit
+  and subscription application. The partner event is enqueued afterward.
+  A webhook retry can retry delivery, but the normal recovery scan for
+  `pending/processing` intents does not by itself recover an already-applied
+  intent whose Redis enqueue failed. The new durable outbox is not yet wired
+  into the authoritative YooKassa credit/subscription RPC transaction.
+- **T-Bank:** `nabex_apply_tbank_order` commits the payment application and
+  leaves `next_check_at` due. The reconciliation path attempts partner
+  delivery and clears that marker only after the partner and Telegram delivery
+  calls complete. This is a useful durable retry marker, but it is not the
+  same as an atomic provider-scoped outbox row; the commission RPC remains
+  idempotent by the current global source-payment key.
+- **Telegram Stars:** token credit is applied before the partner enqueue.
+  The current caller does not require the enqueue to succeed and does not
+  persist a separate durable partner-delivery marker. A Redis failure can
+  therefore leave the Stars token credit complete while the partner event is
+  absent. Recovery needs an authoritative ledger-to-partner reconciliation
+  using the Stars charge identity and the original token-pack price mapping.
+
+These are static code-path findings, not observations from live transactions.
+No provider credentials, payment data, or billing database were accessed.
+
+## Required staging validation before any live reconciliation
+
+The repository's application billing paths use Supabase tables and RPCs
+including `yookassa_payment_intents`, `bot_balance_ledger`,
+`nabex_tbank_orders`, `workspace_accounts`, and
+`partner_apply_topup_commission_guarded`. The Analytics staging service is
+not evidence of the application billing database. The correct application
+staging project and its read-only credentials must be positively identified
+before inspecting actual schema, RLS, RPC definitions, or financial rows.
+Until then, work remains static/offline and no real payment rows are queried.
+
 ## Required production architecture
 
 1. **Atomic source transaction.** The authoritative payment-application RPC must
