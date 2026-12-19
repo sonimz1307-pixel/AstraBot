@@ -125,6 +125,20 @@ def verify_signed_financial_manifest(
     docs = manifest["documents"]
     if not isinstance(docs, list) or not docs:
         raise FinancialManifestVerificationError("Signed manifest must enumerate documents")
+    if not isinstance(document_contents, dict):
+        raise FinancialManifestVerificationError("Original source documents are required")
+    document_names = []
+    for item in docs:
+        if not isinstance(item, dict) or set(item) != {
+            "source_document", "content_sha256", "entry_count", "totals_by_currency"
+        }:
+            raise FinancialManifestVerificationError("Signed document control is malformed")
+        name = item["source_document"]
+        if not isinstance(name, str) or not name or name != name.strip() or name in document_names:
+            raise FinancialManifestVerificationError("Signed document names must be unique and canonical")
+        document_names.append(name)
+    if set(document_contents) != set(document_names):
+        raise FinancialManifestVerificationError("Supplied documents do not exactly match signed manifest scope")
 
     controls = []
     seen = set()
@@ -167,9 +181,6 @@ def verify_signed_financial_manifest(
                 _canonical_json(signed_payload)
             ).hexdigest(),
         })
-
-    if not isinstance(document_contents, dict) or set(document_contents) != seen:
-        raise FinancialManifestVerificationError("Supplied documents do not exactly match signed manifest scope")
 
     return {
         "manifest_id": manifest["manifest_id"],
