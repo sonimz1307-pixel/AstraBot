@@ -154,8 +154,8 @@ try {
         name: 'reference.mp4', mimeType: 'video/mp4', buffer: Buffer.from('mp4-test')
       });
       await page.waitForFunction(() =>
-        document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 2.75 ток./сек'
-        && document.querySelector('.studio-run-card .help-text')?.textContent?.includes('2.75 ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск')
+        document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 до 98 ток.'
+        && document.querySelector('.studio-run-card .help-text')?.textContent?.includes('максимум до 98 ток. при входном видео до 30 сек')
       );
       await page.locator('#video_model').evaluate((select) => {
         select.value = 'seedance25-480p';
@@ -176,8 +176,8 @@ try {
         name: 'reference.png', mimeType: 'image/png', buffer: Buffer.from('png-test')
       });
       await page.waitForFunction(() =>
-        document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 1.25 ток./сек'
-        && document.querySelector('.studio-run-card .help-text')?.textContent?.includes('1.25 ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск')
+        document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 до 45 ток.'
+        && document.querySelector('.studio-run-card .help-text')?.textContent?.includes('максимум до 45 ток. при входном видео до 30 сек')
       );
       assert.equal(await page.locator('#videoRunPrimaryBtn').evaluate((button) => button.disabled), true);
       await page.locator('#video_referenceAudios').setInputFiles([
