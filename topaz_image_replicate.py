@@ -78,7 +78,6 @@ class TopazImageParams:
             raise ReplicateError("Topaz Image: face_enhancement_strength must be in range 0..1")
 
 
-@dataclass(slots=True)
 class TopazPredictionFailedError(ReplicateError):
     """A provider-confirmed terminal failure for one known prediction."""
 
@@ -88,6 +87,7 @@ class TopazPredictionFailedError(ReplicateError):
         super().__init__(message or f"Topaz prediction {self.prediction_id} finished with status={self.status}")
 
 
+@dataclass(slots=True)
 class TopazImageResult:
     prediction_id: str
     status: str
