@@ -180,7 +180,7 @@ The following require explicit approval before execution:
 - Deploying or enabling the remote MCP endpoint.
 - Connecting ChatGPT to the production endpoint.
 
-Until then, work remains limited to `feature/nabex-analytics`; no main-branch changes, Supabase changes, Render changes, deployment, or live payment/generation tests are authorized.
+Until then, current implementation work remains limited to `feature/nabex-analytics-clean-v1`; no main-branch changes, Supabase changes, Render changes, deployment, or live payment/generation tests are authorized.
 
 
 ## WorkOS OAuth staging configuration
