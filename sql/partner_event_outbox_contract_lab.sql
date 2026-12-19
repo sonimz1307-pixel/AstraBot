@@ -789,3 +789,79 @@ BEGIN
   END IF;
 END;
 $signed_ledger_reconciliation$;
+
+
+-- Partner commission reconciliation lab. Expected commissions are derived
+-- from independently confirmed referral/payment facts, not from outbox state.
+CREATE TABLE partner_outbox_lab.expected_partner_commissions (
+  provider text NOT NULL,
+  payment_id text NOT NULL,
+  referred_user_id bigint NOT NULL CHECK (referred_user_id > 0),
+  payment_amount_kopecks bigint NOT NULL CHECK (payment_amount_kopecks > 0),
+  purchased_tokens bigint NOT NULL CHECK (purchased_tokens > 0),
+  commission_amount_kopecks bigint NOT NULL CHECK (commission_amount_kopecks > 0),
+  PRIMARY KEY (provider,payment_id)
+);
+
+CREATE VIEW partner_outbox_lab.partner_commission_reconciliation AS
+SELECT
+  e.provider,
+  e.payment_id,
+  CASE
+    WHEN c.commission_id IS NULL THEN 'missing_commission'
+    WHEN c.referred_user_id <> e.referred_user_id
+      OR c.payment_amount_kopecks <> e.payment_amount_kopecks
+      OR c.purchased_tokens <> e.purchased_tokens
+      OR c.commission_amount_kopecks <> e.commission_amount_kopecks
+      THEN 'commission_payload_mismatch'
+    ELSE 'matched'
+  END AS disposition
+FROM partner_outbox_lab.expected_partner_commissions e
+LEFT JOIN partner_outbox_lab.partner_commissions c
+  ON c.provider=e.provider AND c.source_payment_id=e.payment_id
+UNION ALL
+SELECT
+  c.provider,
+  c.source_payment_id AS payment_id,
+  'orphan_commission'::text AS disposition
+FROM partner_outbox_lab.partner_commissions c
+LEFT JOIN partner_outbox_lab.expected_partner_commissions e
+  ON e.provider=c.provider AND e.payment_id=c.source_payment_id
+WHERE e.payment_id IS NULL;
+
+INSERT INTO partner_outbox_lab.expected_partner_commissions(
+  provider,payment_id,referred_user_id,payment_amount_kopecks,
+  purchased_tokens,commission_amount_kopecks
+) VALUES
+  ('yookassa','commission-match',801,10000,500,1500),
+  ('tbank','commission-missing',802,12000,600,1800),
+  ('yookassa','commission-mismatch',803,14000,700,2100);
+
+INSERT INTO partner_outbox_lab.partner_commissions(
+  provider,source_payment_id,referred_user_id,payment_amount_kopecks,
+  purchased_tokens,commission_amount_kopecks
+) VALUES
+  ('yookassa','commission-match',801,10000,500,1500),
+  ('yookassa','commission-mismatch',803,14000,700,2000),
+  ('tbank','commission-orphan',804,9000,450,1350);
+
+DO $commission_reconciliation$
+BEGIN
+  IF (SELECT disposition FROM partner_outbox_lab.partner_commission_reconciliation
+      WHERE provider='yookassa' AND payment_id='commission-match') <> 'matched' THEN
+    RAISE EXCEPTION 'valid partner commission was not matched';
+  END IF;
+  IF (SELECT disposition FROM partner_outbox_lab.partner_commission_reconciliation
+      WHERE provider='tbank' AND payment_id='commission-missing') <> 'missing_commission' THEN
+    RAISE EXCEPTION 'missing partner commission was not detected';
+  END IF;
+  IF (SELECT disposition FROM partner_outbox_lab.partner_commission_reconciliation
+      WHERE provider='yookassa' AND payment_id='commission-mismatch') <> 'commission_payload_mismatch' THEN
+    RAISE EXCEPTION 'partner commission amount mismatch was not detected';
+  END IF;
+  IF (SELECT disposition FROM partner_outbox_lab.partner_commission_reconciliation
+      WHERE provider='tbank' AND payment_id='commission-orphan') <> 'orphan_commission' THEN
+    RAISE EXCEPTION 'orphan partner commission was not detected';
+  END IF;
+END;
+$commission_reconciliation$;
