@@ -1872,6 +1872,29 @@ async def _partner_events_worker_slot(slot: int) -> None:
                             flush=True,
                         )
                 else:
+                    # Do not persist a terminal DLQ state or ACK after the
+                    # processing lease may have been reclaimed by another worker.
+                    try:
+                        owned = await touch_reliable_job(
+                            queue_name=PARTNER_EVENTS_QUEUE_NAME,
+                            job=job,
+                        )
+                    except Exception as lease_exc:
+                        print(
+                            f"[partner_worker] dead-letter lease check failed job={job_id} "
+                            f"error={type(lease_exc).__name__}; entry remains pending",
+                            flush=True,
+                        )
+                        job = None
+                        continue
+                    if owned is not True:
+                        print(
+                            f"[partner_worker] dead-letter skipped; lease not confirmed job={job_id}",
+                            flush=True,
+                        )
+                        job = None
+                        continue
+
                     original_job = {
                         key: value for key, value in job.items()
                         if not str(key).startswith("_reliable_")
