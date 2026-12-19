@@ -39,6 +39,15 @@ class Kling45BillingTests(unittest.TestCase):
             ))
         self.assertEqual(refund.call_args.kwargs["reason"], "kling45_video_refund")
 
+    def test_refund_metadata_does_not_invent_provider_field(self):
+        with patch.object(kling45_billing, "refund_seedance25_once", return_value=True) as refund:
+            kling45_billing.refund_kling45_once(
+                7, 20, ref_id="00000000-0000-0000-0000-000000000123",
+                meta={"stage": "provider_terminal_fail"},
+            )
+        self.assertNotIn("provider", refund.call_args.kwargs["meta"])
+        self.assertEqual(refund.call_args.kwargs["meta"]["provider_kind"], "kling45")
+
     def test_task_id_lookup_rejects_ambiguous_source_rows(self):
         response = MagicMock()
         response.execute.return_value.data = [{"meta": {}}, {"meta": {}}]
