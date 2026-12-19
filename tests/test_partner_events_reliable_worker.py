@@ -264,6 +264,36 @@ class PartnerTopupDispatchTests(unittest.IsolatedAsyncioTestCase):
             meta={"event": "payment.succeeded"},
         )
 
+    async def test_partner_topup_not_ok_rpc_response_propagates_for_queue_retry(self):
+        from unittest.mock import Mock
+
+        apply_topup_event = Mock(return_value={"ok": False, "reason": "commission_rejected"})
+        process = self._process_partner_event(apply_topup_event)
+        with self.assertRaisesRegex(RuntimeError, "commission_rejected"):
+            await process({
+                "kind": "partner_topup",
+                "referred_user_id": 70001,
+                "source_payment_id": "synthetic-payment-retry-not-ok",
+                "payment_amount_rub": 1250,
+                "purchased_tokens": 125,
+                "payment_provider": "yookassa",
+            })
+
+    async def test_partner_topup_malformed_rpc_response_propagates_for_queue_retry(self):
+        from unittest.mock import Mock
+
+        apply_topup_event = Mock(return_value=None)
+        process = self._process_partner_event(apply_topup_event)
+        with self.assertRaisesRegex(RuntimeError, "invalid_partner_rpc_result"):
+            await process({
+                "kind": "partner_topup",
+                "referred_user_id": 70001,
+                "source_payment_id": "synthetic-payment-retry-malformed",
+                "payment_amount_rub": 1250,
+                "purchased_tokens": 125,
+                "payment_provider": "yookassa",
+            })
+
     async def test_partner_topup_rpc_exception_propagates_for_queue_retry(self):
         from unittest.mock import Mock
 
