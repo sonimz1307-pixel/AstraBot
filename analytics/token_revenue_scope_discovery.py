@@ -124,6 +124,7 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
     if len(period_ids) != len(set(period_ids)):
         blockers.append({"reason": "duplicate_ledger_id_in_reporting_period"})
     linked_workspace_aliases = []
+    eligible_alias_ids = set()
     for account_id, telegram_id, ambiguous, has_balance in linked_accounts:
         if (type(account_id) is not int or account_id <= 0
                 or type(telegram_id) is not int or telegram_id <= 0):
@@ -146,6 +147,8 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
                     "telegram_user_id": telegram_id,
                     "reason": "linked_workspace_alias_has_nonzero_balance",
                 })
+            else:
+                eligible_alias_ids.add(telegram_id)
     linked_workspace_aliases.sort(
         key=lambda item: (item["account_id"], item["telegram_user_id"])
     )
@@ -228,6 +231,15 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
             blockers.append({"ledger_id": ledger_id, "reason": "unclassified_positive_credit"})
         else:
             blockers.append({"ledger_id": ledger_id, "reason": "unclassified_token_debit"})
+
+    for alias_id in sorted(eligible_alias_ids):
+        alias_event_count = sum(1 for row in rows if row[1] == alias_id)
+        if alias_event_count:
+            blockers.append({
+                "telegram_user_id": alias_id,
+                "alias_history_event_count": alias_event_count,
+                "reason": "linked_workspace_alias_history_requires_canonical_fifo_replay",
+            })
 
     for refund in refund_rows:
         expected_charge_reason = refund_reason_to_charge_reason.get(refund["refund_reason"])
