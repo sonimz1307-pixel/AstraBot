@@ -185,6 +185,8 @@ def _as_occurrence_date(value, field):
     arbitrary suffixes.
     """
     if isinstance(value, datetime):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError(f"{field} timestamp must include a timezone")
         return value.date()
     if isinstance(value, date):
         return value
@@ -194,7 +196,10 @@ def _as_occurrence_date(value, field):
         except ValueError:
             try:
                 normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
-                return datetime.fromisoformat(normalized).date()
+                timestamp = datetime.fromisoformat(normalized)
+                if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+                    raise ValueError
+                return timestamp.date()
             except ValueError:
                 pass
-    raise ValueError(f"{field} must be a valid ISO date or timestamp")
+    raise ValueError(f"{field} must be a valid ISO date or timezone-aware timestamp")
