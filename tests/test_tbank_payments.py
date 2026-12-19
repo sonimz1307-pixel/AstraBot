@@ -153,6 +153,17 @@ class Payments(unittest.IsolatedAsyncioTestCase):
             await bank.handle_notice(body)
         self.apply.assert_called_once_with(ORDER)
 
+    async def test_refund_and_reversal_notifications_are_not_silently_acknowledged(self):
+        for status in ("REFUNDING", "REVERSING", "REVERSED", "PARTIAL_REVERSED",
+                       "REFUNDED", "PARTIAL_REFUNDED"):
+            with self.subTest(status=status):
+                body = proof(Status=status)
+                body["Token"] = bank.signature(body, "fake-secret")
+                with self.assertRaisesRegex(RuntimeError, "requires reconciliation"):
+                    await bank.handle_notice(body)
+        self.lookup.assert_not_called()
+        self.apply.assert_not_called()
+
     async def test_invalid_signature_amount_and_nonfinal_status(self):
         with self.assertRaises(PermissionError):
             await bank.handle_notice(proof(Token="0"*64))
