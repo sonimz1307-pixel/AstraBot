@@ -69,26 +69,29 @@ def _authenticated_import(
         )
 
     persisted_documents = []
-    for source_document, (content, entries) in parsed_documents.items():
-        persisted_documents.append(persist_financial_import(
-            conn,
-            source_kind=source_kind,
-            source_document=source_document,
-            raw_content=content,
-            entries=entries,
-            authentication={
-                "manifest": manifest,
-                "source_system": source_system,
-                "source_account_id": account_id,
-                "period_start": period_start,
-                "period_end_exclusive": period_end,
-                "raw_document_sha256": hashlib.sha256(
-                    content if isinstance(content, bytes) else content.encode("utf-8")
-                ).hexdigest(),
-                "signature_verified_at_import": True,
-                "row_coverage_verified_at_import": True,
-            },
-        ))
+    # Keep every document in one database transaction. A later write failure
+    # must roll back earlier documents in this signed bundle as well.
+    with conn.transaction():
+        for source_document, (content, entries) in parsed_documents.items():
+            persisted_documents.append(persist_financial_import(
+                conn,
+                source_kind=source_kind,
+                source_document=source_document,
+                raw_content=content,
+                entries=entries,
+                authentication={
+                    "manifest": manifest,
+                    "source_system": source_system,
+                    "source_account_id": account_id,
+                    "period_start": period_start,
+                    "period_end_exclusive": period_end,
+                    "raw_document_sha256": hashlib.sha256(
+                        content if isinstance(content, bytes) else content.encode("utf-8")
+                    ).hexdigest(),
+                    "signature_verified_at_import": True,
+                    "row_coverage_verified_at_import": True,
+                },
+            ))
 
     result = {
         "source_kind": source_kind,

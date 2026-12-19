@@ -3,7 +3,7 @@ import hashlib
 import json
 import os
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -27,6 +27,7 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
         self.registry_patch.start()
         self.addCleanup(self.registry_patch.stop)
         self.conn = Mock()
+        self.conn.transaction.return_value = MagicMock()
         self.conn.execute.return_value.fetchone.return_value = (True,)
 
     def signed_manifest(self, *, content, source_kind, source_system, account_id,
@@ -281,6 +282,45 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
         self.assertEqual(result["entry_count"], 2)
         self.assertEqual(result["inserted_count"], 2)
         self.assertEqual(result["source_documents"], ["invoice-a.csv", "invoice-b.csv"])
+        self.assertEqual(self.conn.execute.call_count, 2)
+
+    def test_signed_bundle_rolls_back_all_documents_when_a_later_write_fails(self):
+        first = (
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "cost-1,kie,Seedance 2.5,task-1,1.25,USD,2026-12-10,invoice-a.csv"
+        )
+        second = (
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "cost-2,kie,Seedance 2.5,task-2,1.75,USD,2026-12-11,invoice-b.csv"
+        )
+        first_result = Mock()
+        first_result.fetchone.return_value = (True,)
+        self.conn.execute.side_effect = [first_result, RuntimeError("simulated second-document write failure")]
+
+        verified_coverage = {
+            "manifest_authenticity_verified": True,
+            "is_complete": True,
+            "release_eligible": False,
+        }
+        with patch(
+            "analytics.financial_import_pipeline.verify_authenticated_financial_source_coverage",
+            return_value=verified_coverage,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "second-document"):
+                import_authenticated_provider_cost_documents_to_staging(
+                    self.conn,
+                    document_contents={"invoice-a.csv": first, "invoice-b.csv": second},
+                    manifest={"test": "signed-bundle"},
+                    source_system="kie-billing-export",
+                    account_id="kie-account-main",
+                    period_start="2026-12-01",
+                    period_end="2027-01-01",
+                )
+
+        self.conn.transaction.assert_called_once_with()
+        self.conn.transaction.return_value.__exit__.assert_called_once()
+        exit_args = self.conn.transaction.return_value.__exit__.call_args.args
+        self.assertIs(exit_args[0], RuntimeError)
         self.assertEqual(self.conn.execute.call_count, 2)
 
     def test_signed_provider_bundle_rejects_missing_document_before_any_write(self):
