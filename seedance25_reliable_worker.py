@@ -31,8 +31,11 @@ async def _heartbeat(job: Dict[str, Any]) -> None:
     while True:
         await asyncio.sleep(SEEDANCE25_TOUCH_SEC)
         owned = await touch_reliable_job(queue_name=SEEDANCE25_QUEUE_NAME, job=job)
-        if owned is False:
-            raise _LeaseLost(f"Seedance 2.5 reliable lease lost job={job.get('job_id')}")
+        if owned is not True:
+            # False means ownership was lost; None means Redis could not
+            # confirm the lease. In either case stop provider polling/submission
+            # rather than risk two consumers running the same paid generation.
+            raise _LeaseLost(f"Seedance 2.5 reliable lease not confirmed job={job.get('job_id')}")
 
 
 async def _worker_slot(slot: int) -> None:
