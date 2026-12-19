@@ -247,15 +247,19 @@ def _resolve_billing_owners(cursor, payment_rows, charge_rows, bonus_by_id, tban
         if telegram_id in raw_ids:
             linked.setdefault(telegram_id, set()).add(account_id)
 
-    def resolve(raw_id):
-        if raw_id in exact_ids:
-            return raw_id
-        candidates = linked.get(raw_id, set())
-        if len(candidates) > 1:
-            raise ValueError("Telegram billing owner maps to multiple workspace accounts")
-        return next(iter(candidates)) if candidates else raw_id
+    return {raw_id: _resolve_workspace_owner(raw_id, exact_ids, linked) for raw_id in raw_ids}
 
-    return {raw_id: resolve(raw_id) for raw_id in raw_ids}
+
+def _resolve_workspace_owner(raw_id, exact_ids, linked):
+    """Resolve a Telegram/account identifier only when its mapping is unique."""
+    candidates = linked.get(raw_id, set())
+    if raw_id in exact_ids:
+        if any(candidate != raw_id for candidate in candidates):
+            raise ValueError("Billing owner ID collides with another workspace account's Telegram ID")
+        return raw_id
+    if len(candidates) > 1:
+        raise ValueError("Telegram billing owner maps to multiple workspace accounts")
+    return next(iter(candidates)) if candidates else raw_id
 
 
 def _verified_history_aliases(cursor, owners):
