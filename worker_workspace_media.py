@@ -1830,7 +1830,7 @@ async def _grok_lease_heartbeat(job: Dict[str, Any]) -> None:
 
 
 async def _grok_worker_slot(slot: int) -> None:
-    consumer = f"workspace_media:veo31_fast_relax:{os.getpid()}:{slot}"
+    consumer = f"workspace_media:grok:{os.getpid()}:{slot}"
     print(f"[workspace_media] grok reliable slot={slot} queue={GROK_RELIABLE_QUEUE_NAME}", flush=True)
     while True:
         job: Optional[Dict[str, Any]] = None
@@ -1859,7 +1859,7 @@ async def _grok_worker_slot(slot: int) -> None:
             phase = str((state or {}).get("phase") or "").strip().lower()
             if not resume_task_id and phase == "provider_submission_started":
                 await set_reliable_job_state(
-                    queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id,
+                    queue_name=GROK_RELIABLE_QUEUE_NAME, job_id=job_id,
                     updates={"terminal": "review_required", "phase": "review_required",
                              "error_code": "provider_submission_unknown",
                              "charge_ref_id": str(job.get("charge_ref_id") or ""),
@@ -1867,8 +1867,8 @@ async def _grok_worker_slot(slot: int) -> None:
                              "chat_id": int(job.get("chat_id") or 0)},
                     ttl_sec=30 * 24 * 3600,
                 )
-                await ack_reliable_job(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job=job)
-                print(f"[workspace_media/veo31_fast_relax] quarantined ambiguous submission job={job_id}", flush=True)
+                await ack_reliable_job(queue_name=GROK_RELIABLE_QUEUE_NAME, job=job)
+                print(f"[workspace_media/grok] quarantined ambiguous submission job={job_id}", flush=True)
                 job = None
                 continue
 
