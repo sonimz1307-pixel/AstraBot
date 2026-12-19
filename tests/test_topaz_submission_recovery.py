@@ -137,7 +137,7 @@ class TopazSubmissionRecoveryTests(unittest.TestCase):
         end = source.index("        if isinstance(e, GPTImage26KIEPendingError):", start)
         block = source[start:end]
         self.assertIn('if provider == "topaz_photo":', block)
-        self.assertIn("Never auto-refund or re-create", block)
+        self.assertIn("A timeout, transport failure or unknown response", block)
         self.assertLess(block.index('if provider == "topaz_photo":'), block.index("if charge_tokens > 0:") if "if charge_tokens > 0:" in block else len(block))
 
 
