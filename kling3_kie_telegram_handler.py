@@ -7,7 +7,9 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from uuid import uuid4
 
 from billing_db import ensure_user_row, get_balance, ledger_ref_exists
-from wan3_billing import Wan3InsufficientBalanceError, charge_wan3_once, refund_wan3_once
+from wan3_billing import (
+    Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending, refund_wan3_once,
+)
 from kling3_kie_flow import Kling3KieError, normalize_kling3_kie_elements, upload_kling3_kie_input_bytes
 from kling3_kie_pricing import (
     calculate_kling3_kie_price,
@@ -146,6 +148,8 @@ async def handle_kling3_kie_wait_prompt(
         return True
 
     ref_id = str(uuid4())
+    job_id = uuid4().hex
+    queue_name = str(deps.get("queue_name") or os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
     try:
         if start_image_bytes and not start_image_url:
             start_image_url = upload_kling3_kie_input_bytes(
@@ -182,6 +186,10 @@ async def handle_kling3_kie_wait_prompt(
                 "multi_shots": len(multi_shots),
                 "elements": [e.get("name") for e in elements],
                 "origin": "telegram",
+                "wan3_job_id": job_id,
+                "wan3_queue_name": queue_name,
+                "wan3_refund_reason": "kling3_kie_refund",
+                "wan3_refund_tokens": int(tokens_required),
             },
         )
     except Wan3InsufficientBalanceError as exc:
@@ -202,7 +210,7 @@ async def handle_kling3_kie_wait_prompt(
         return True
 
     job = {
-        "job_id": uuid4().hex,
+        "job_id": job_id,
         "kind": "tg_kling3_kie_run",
         "chat_id": int(chat_id),
         "user_id": int(user_id),
@@ -221,11 +229,24 @@ async def handle_kling3_kie_wait_prompt(
         "refund_reason": "kling3_kie_refund",
         "origin": "telegram",
     }
-    queue_name = str(deps.get("queue_name") or os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
     try:
         await enqueue_reliable_job(job, queue_name=queue_name)
     except Exception as exc:
         try:
+            # Persist the refund obligation before attempting the immediate credit.
+            # The worker reconciler can then recover it after process/Redis outages.
+            marked = mark_wan3_refund_pending(
+                ref_id,
+                job_id=job_id,
+                queue_name=queue_name,
+                tokens=int(tokens_required),
+                refund_reason="kling3_kie_refund",
+                stage="queue_enqueue_failed",
+                error=str(exc),
+                charge_reason="kling3_kie_create",
+            )
+            if not marked:
+                raise RuntimeError("Could not persist Kling refund recovery marker")
             refunded = refund_wan3_once(
                 user_id,
                 int(tokens_required),
