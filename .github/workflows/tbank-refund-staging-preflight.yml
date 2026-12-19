@@ -1,4 +1,5 @@
 name: T-Bank refund staging preflight SQL
+run-name: T-Bank refund preflight — ${{ github.event_name }} / ${{ github.sha }}
 on:
   pull_request:
     branches: [main]
