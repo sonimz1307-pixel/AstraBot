@@ -167,7 +167,7 @@ class FinancialSourceCoverageTests(unittest.TestCase):
             "2026-12-10T12:00:00garbage",
         ):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(
-                ValueError, "timezone-aware timestamp"
+                ValueError, "valid ISO date or timestamp"
             ):
                 verify_financial_source_coverage(
                     [{**self.rows()[0], "incurred_at": invalid}],
