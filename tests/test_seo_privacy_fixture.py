@@ -140,3 +140,56 @@ class SyntheticReleaseLedgerTests(unittest.TestCase):
             ledger.authorize("fixture-release", {"customer-123"})
         with self.assertRaises(ValueError):
             ledger.authorize("fixture-empty", set())
+
+
+
+class DominanceDiagnosticTests(unittest.TestCase):
+    def test_balanced_five_contributors_not_dominant(self):
+        from seo_conversion_privacy_fixture import is_dominant_fixture_cell
+        amounts = {f"fixture-user-{i}": 2000 for i in range(5)}
+        self.assertFalse(is_dominant_fixture_cell(amounts))
+
+    def test_one_contributor_over_half_is_dominant(self):
+        from seo_conversion_privacy_fixture import is_dominant_fixture_cell
+        amounts = {"fixture-user-0": 6000, **{
+            f"fixture-user-{i}": 1000 for i in range(1, 5)
+        }}
+        self.assertTrue(is_dominant_fixture_cell(amounts))
+
+    def test_top_two_contributors_over_eighty_percent_are_dominant(self):
+        from seo_conversion_privacy_fixture import is_dominant_fixture_cell
+        amounts = {
+            "fixture-user-0": 4100, "fixture-user-1": 4100,
+            "fixture-user-2": 600, "fixture-user-3": 600,
+            "fixture-user-4": 600,
+        }
+        self.assertTrue(is_dominant_fixture_cell(amounts))
+
+    def test_exact_thresholds_are_not_over_threshold(self):
+        from seo_conversion_privacy_fixture import is_dominant_fixture_cell
+        amounts = {
+            "fixture-user-0": 5000, "fixture-user-1": 3000,
+            "fixture-user-2": 1000, "fixture-user-3": 500,
+            "fixture-user-4": 500,
+        }
+        self.assertFalse(is_dominant_fixture_cell(amounts))
+
+    def test_fewer_than_five_positive_contributors_is_suppressed(self):
+        from seo_conversion_privacy_fixture import is_dominant_fixture_cell
+        amounts = {"fixture-user-0": 100, "fixture-user-1": 100,
+                   "fixture-user-2": 100, "fixture-user-3": 100,
+                   "fixture-user-4": 0}
+        self.assertTrue(is_dominant_fixture_cell(amounts))
+
+    def test_invalid_inputs_rejected(self):
+        from seo_conversion_privacy_fixture import is_dominant_fixture_cell
+        for amounts in ({"customer-1": 100, **{
+                            f"fixture-user-{i}": 100 for i in range(4)}},
+                        {f"fixture-user-{i}": -1 for i in range(5)},
+                        {f"fixture-user-{i}": True for i in range(5)}):
+            with self.subTest(amounts=amounts), self.assertRaises(ValueError):
+                is_dominant_fixture_cell(amounts)
+        with self.assertRaises(ValueError):
+            is_dominant_fixture_cell({f"fixture-user-{i}": 1 for i in range(5)},
+                                     max_single_share_bps=8000,
+                                     max_top_two_share_bps=7000)
