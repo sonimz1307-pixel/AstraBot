@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 
 from billing_db import supabase as billing_supabase
 from wan3_billing import (
-    list_wan3_recovery_charges, mark_wan3_refund_reconciled, refund_wan3_once, wan3_refund_exists,
+    list_wan3_recovery_charges, mark_wan3_refund_reconciled, patch_wan3_charge_meta, refund_wan3_once, wan3_refund_exists,
 )
 from wan3_queue_guard import assert_wan3_queue_isolated, wan3_reserved_queues
 from kling3_turbo_kie import Kling3TurboSubmissionUnknownError
@@ -272,6 +272,9 @@ async def _wan3_persist_task_id_reliably(*, job: Dict[str, Any], task_id: str) -
         raise RuntimeError("Wan 3.0 KIE returned an empty taskId")
     job["resume_task_id"] = task
     job["provider_task_id"] = task
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    if not charge_ref_id:
+        raise RuntimeError("Kling 3.0 - New taskId persistence requires charge_ref_id")
     attempt = 0
     while True:
         attempt += 1
@@ -367,6 +370,11 @@ async def _wan3_reconcile_refunds_once() -> None:
             tokens = int(meta.get("wan3_refund_tokens") or abs(delta) or 0)
             if not ref_id or not user_id or not job_id or tokens <= 0:
                 continue
+            if bool(meta.get("wan3_manual_review_required")):
+                # An ambiguous provider submission must never be auto-refunded.
+                continue
+
+            charge_reason = str(row.get("reason") or "wan3_video").strip()
 
             # A provider taskId is stronger evidence than Redis: this charge already
             # crossed the provider boundary and must be resumed, never orphan-refunded.
@@ -385,7 +393,10 @@ async def _wan3_reconcile_refunds_once() -> None:
                     except Exception:
                         pass
                     try:
-                        await asyncio.to_thread(mark_wan3_refund_reconciled, ref_id, stage="refund_already_exists")
+                        await asyncio.to_thread(
+                            mark_wan3_refund_reconciled, ref_id,
+                            stage="refund_already_exists", charge_reason=charge_reason
+                        )
                     except Exception:
                         pass
                     continue
@@ -421,10 +432,13 @@ async def _wan3_reconcile_refunds_once() -> None:
                 },
             )
             try:
-                await asyncio.to_thread(mark_wan3_refund_reconciled, ref_id, stage="orphan_enqueue_reconcile")
+                await asyncio.to_thread(
+                    mark_wan3_refund_reconciled, ref_id,
+                    stage="orphan_enqueue_reconcile", charge_reason=charge_reason
+                )
             except Exception:
                 pass
-            print(f"[workspace_media/wan3] reconciled orphan charge ref={ref_id} job={job_id} tokens={tokens}", flush=True)
+            print(f"[workspace_media/video] reconciled orphan charge reason={charge_reason} ref={ref_id} job={job_id} tokens={tokens}", flush=True)
         except Exception as exc:
             print(f"[workspace_media/wan3] refund reconcile row failed: {exc}", flush=True)
 
@@ -850,7 +864,21 @@ async def _kling3_kie_persist_task_id(*, job: Dict[str, Any], task_id: str) -> N
             )
             state = await get_reliable_job_state(queue_name=KLING3_KIE_QUEUE_NAME, job_id=job_id)
             if str((state or {}).get("task_id") or "").strip() == task:
-                return
+                ledger_saved = await asyncio.to_thread(
+                    patch_wan3_charge_meta,
+                    charge_ref_id,
+                    {
+                        "provider_task_id": task,
+                        "wan3_recovery_open": False,
+                        "wan3_refund_pending": False,
+                        "wan3_recovery_closed_at": datetime.now(timezone.utc).isoformat(),
+                        "wan3_recovery_closed_reason": "provider_task_id_saved",
+                    },
+                    charge_reason="kling3_kie_create",
+                )
+                if ledger_saved:
+                    return
+                raise RuntimeError("Kling taskId persisted in Redis but not in the source billing ledger")
         except Exception as exc:
             if attempt == 1 or attempt % 12 == 0:
                 print(f"[workspace_media/kling3_kie] taskId persistence retry job={job_id}: {exc}", flush=True)
