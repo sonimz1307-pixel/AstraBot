@@ -654,8 +654,29 @@ async def _kling45_worker_slot(slot: int) -> None:
                 handler_task.cancel()
                 await asyncio.gather(handler_task, return_exceptions=True)
 
+def _assert_kling45_queue_isolated() -> None:
+    from happywan_config import HAPPYWAN_QUEUE_NAME
+
+    reserved = {
+        WORKSPACE_MEDIA_QUEUE_NAME,
+        WORKSPACE_VEO_RELAX_QUEUE_NAME,
+        WORKSPACE_GROK15_QUEUE_NAME,
+        TG_TTS_QUEUE_NAME,
+        SEEDANCE25_QUEUE_NAME,
+        WAN3_QUEUE_NAME,
+        KLING3_KIE_QUEUE_NAME,
+        HAPPYWAN_QUEUE_NAME,
+    }
+    if KLING45_QUEUE_NAME in reserved:
+        raise RuntimeError(
+            f"Kling 4.5 reliable queue must be isolated; queue name overlaps an existing queue: {KLING45_QUEUE_NAME}"
+        )
+
+
 async def main() -> None:
     assert_wan3_queue_isolated(WAN3_QUEUE_NAME)
+    if KLING45_WORKER_ENABLED:
+        _assert_kling45_queue_isolated()
     print(
         f"[workspace_media] worker started "
         f"media_queue={WORKSPACE_MEDIA_QUEUE_NAME} "
