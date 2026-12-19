@@ -843,3 +843,22 @@ source evidence and owner-approved remediation.
 The deployed RPC definition, actual indexes, and live historical records
 remain uninspected because no Supabase access or production mutation is
 authorized in this task.
+
+## Signed balance reconciliation lab added
+
+Added a disposable signed-ledger model with explicit operation categories:
+top-up, generation debit, generation refund, welcome bonus, balance merge and
+manual adjustment. The lab separates expected source operations from observed
+ledger rows so it can classify missing, duplicate, mismatched and orphaned
+entries without mutating any balance.
+
+Added opening/closing balance snapshots and the invariant:
+
+`opening_balance + SUM(signed ledger deltas) = closing_balance`.
+
+Regression fixtures cover a valid mixed credit/debit/refund sequence, a
+closing-balance mismatch, a duplicate operation identity, a mismatched
+operation amount, and an orphan ledger row. This is synthetic disposable
+PostgreSQL coverage only; it does not reconcile actual NABEX users or prove
+the live Supabase RPC/index contract. CI must pass before this lab is treated
+as verified.
