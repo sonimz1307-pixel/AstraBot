@@ -217,3 +217,59 @@ Read-only inspection of `app/services/partner_program.py` and `sql/20261216_part
 The actual installed SQL definitions for `partner_apply_topup_commission`, `partner_create_payout[_idempotent]`, `partner_mark_payout_paid`, and `partner_reject_payout`, plus constraints/triggers and status enum/check values, are not available in the repository snapshot inspected here. Do not infer their behavior or execute an adjustment until those exact definitions are inspected on a positively identified staging database with read-only access.
 
 No runtime code, payout rows, balances, or database were changed by this audit.
+## 10. Unified reconciliation state machine — proposal, not runtime behavior
+
+Cash refund, token disposition, subscription entitlement and partner commission/payout are separate accounting dimensions. A single boolean such as `refunded=true` is insufficient because one dimension may be verified while another remains unresolved.
+
+### Proposed aggregate reconciliation record
+
+Use one reconciliation case keyed by the original `nabex_tbank_orders.id`, with immutable source references and independent dispositions:
+
+| Dimension | Suggested states | Required reference/evidence |
+|---|---|---|
+| Provider cash | `unverified`, `partial`, `full`, `reversal_only`, `conflict`, `review_required` | Authenticated provider operation/event and verified cumulative kopecks |
+| Token entitlement | `not_applicable`, `unchanged`, `review_required`, `adjustment_proposed`, `adjusted` | Original balance ledger source row; proven token-lot allocation if available |
+| Subscription | `not_applicable`, `unchanged`, `review_required`, `adjustment_proposed`, `adjusted` | Exact `user_subscriptions.payment_id` and subscription event lineage |
+| Partner commission | `not_applicable`, `not_created`, `available`, `reserved`, `paid`, `review_required`, `adjustment_proposed`, `adjusted` | Exact commission row and source payment identity |
+| Overall case | `observed`, `verified`, `partially_applied`, `review_required`, `completed`, `failed_retryable` | All dimension states plus immutable audit trail |
+
+Do not collapse `reversal_only` into a cash refund. Do not mark the overall case `completed` while any applicable dimension is unresolved or awaiting an approved policy.
+
+### Transaction boundary
+
+Within one database transaction, after authoritative provider evidence is verified outside the database:
+
+1. Lock the original T-Bank order row.
+2. Validate terminal/payment/user/currency/original amount identity and monotonic cumulative refund watermark.
+3. Insert the immutable provider refund event using a database-enforced idempotency key.
+4. Update the cumulative refund watermark and create the cash-refund accounting entry exactly once.
+5. Write dimension dispositions. Apply a token, subscription or commission adjustment only if its lineage and approved policy are proven; otherwise persist `review_required` without guessing.
+6. Insert an outbox event for notifications and downstream reporting; deliver only after commit with retry-safe deduplication.
+7. Commit. A failure at any step rolls back every database write in this transaction.
+
+External bank API calls, Telegram sends and partner notifications must not be made while holding the database transaction open. Their outcomes are reconciled through retryable outbox processing.
+
+### Financial reporting rules
+
+- Gross settled receipts remain visible as original immutable payment entries.
+- Verified refunds are separate negative cash-flow/contra-revenue entries linked to the original payment; partial refunds reduce net receipts by the verified delta only.
+- Authorization reversals do not reduce settled revenue if the sale never settled.
+- Token compensation, subscription entitlement adjustment and partner commission adjustment are not cash refunds and must not be double-counted as cash expenses.
+- Reports must expose unresolved `review_required` amounts separately; never silently treat them as zero or as completed adjustments.
+- All money arithmetic uses integer kopecks or PostgreSQL `NUMERIC` with explicit scale; do not use Python float for accounting calculations.
+
+### Partner commission duplicate conflict
+
+The existing guarded commission RPC's duplicate branch must be tightened before refund integration. A same-`source_payment_id` collision is idempotent only when immutable business fields match the existing row: referred user, partner, payment amount, purchased tokens, provider, commission percentage/basis and resulting commission amount (where those fields are stored). If any field differs, return a stable conflict/review result and do not mutate balances. The installed base RPC and exact column set must be inspected before drafting a replacement function.
+
+### Acceptance cases added
+
+- Provider cash refund verified while token disposition remains `review_required` — cash report updates once; no token balance mutation.
+- Provider refund verified while subscription lineage is ambiguous — no active subscription is canceled; case remains `partially_applied` / `review_required`.
+- Provider refund verified while partner payout is pending or paid — no payout row or paid total is rewritten; case remains unresolved until a separately approved settlement policy exists.
+- Exact same provider event replay — no second cash, token, subscription or commission mutation.
+- Same provider identity with changed payload — conflict, not duplicate success.
+- Crash after commit but before notification — outbox retry delivers once without repeating accounting.
+- Crash before commit — no persisted event, watermark, ledger or disposition changes.
+
+No runtime code, SQL migration, payout, balance, subscription, database, or deployment was changed by this design update.
