@@ -22,6 +22,25 @@ BEGIN
         RAISE EXCEPTION 'partner top-up guard preflight failed: source_payment_id unique constraint is missing';
     END IF;
 
+    IF EXISTS (
+        SELECT required.column_name
+          FROM (VALUES
+              ('referred_user_id'),
+              ('payment_amount_rub'),
+              ('purchased_tokens'),
+              ('payment_provider')
+          ) AS required(column_name)
+         WHERE NOT EXISTS (
+             SELECT 1
+               FROM information_schema.columns c
+              WHERE c.table_schema = 'public'
+                AND c.table_name = 'partner_commissions'
+                AND c.column_name = required.column_name
+         )
+    ) THEN
+        RAISE EXCEPTION 'partner top-up guard preflight failed: commission identity columns are missing';
+    END IF;
+
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'service_role') THEN
         RAISE EXCEPTION 'partner top-up guard preflight failed: service_role is missing';
     END IF;
@@ -44,6 +63,7 @@ DECLARE
     v_result jsonb;
     v_constraint_name text;
     v_existing record;
+    v_duplicate boolean := false;
 BEGIN
     BEGIN
         v_result := public.partner_apply_topup_commission(
@@ -60,15 +80,29 @@ BEGIN
         IF v_constraint_name IS DISTINCT FROM 'partner_commissions_source_payment_id_key' THEN
             RAISE;
         END IF;
+        v_duplicate := true;
+    END;
 
-        SELECT id, partner_user_id, commission_amount_rub
+    -- The legacy RPC can return duplicate=true before attempting an INSERT.
+    -- The unique-violation path can also reach here after a concurrent retry.
+    -- In both cases compare immutable payment identity, not only the ID.
+    IF v_duplicate OR coalesce((v_result->>'duplicate')::boolean, false) THEN
+        SELECT id, partner_user_id, referred_user_id, payment_amount_rub,
+               purchased_tokens, payment_provider, commission_amount_rub
           INTO v_existing
           FROM public.partner_commissions
          WHERE source_payment_id = btrim(p_source_payment_id)
          LIMIT 1;
 
         IF NOT FOUND THEN
-            RAISE;
+            RAISE EXCEPTION 'partner commission duplicate identity has no existing row';
+        END IF;
+
+        IF v_existing.referred_user_id IS DISTINCT FROM p_referred_user_id
+           OR v_existing.payment_amount_rub IS DISTINCT FROM round(p_payment_amount_rub, 2)
+           OR v_existing.purchased_tokens IS DISTINCT FROM p_purchased_tokens
+           OR v_existing.payment_provider IS DISTINCT FROM p_payment_provider THEN
+            RAISE EXCEPTION 'partner commission source payment identity payload conflict';
         END IF;
 
         RETURN jsonb_build_object(
@@ -78,7 +112,7 @@ BEGIN
             'partner_user_id', v_existing.partner_user_id,
             'commission_amount_rub', v_existing.commission_amount_rub
         );
-    END;
+    END IF;
 
     RETURN v_result;
 END;

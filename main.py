@@ -388,7 +388,9 @@ def _resolve_partner_referred_user_id(user_id: int) -> int:
 
     try:
         if sb is None:
-            return raw_user_id
+            # Without the account lookup we cannot know whether the canonical
+            # referral identity is a workspace account ID or the Telegram ID.
+            return 0
         res = (
             sb.table("workspace_accounts")
             .select("id,telegram_user_id")
@@ -406,6 +408,9 @@ def _resolve_partner_referred_user_id(user_id: int) -> int:
             print(f"[partner] failed to resolve workspace account for telegram_user_id={raw_user_id}: {exc}", flush=True)
         except Exception:
             pass
+        # A failed lookup is not evidence that no linked workspace account
+        # exists. Fail closed so a false no_referral result cannot be acked.
+        return 0
 
     return raw_user_id
 
@@ -449,11 +454,14 @@ async def _enqueue_partner_topup_event(
     tokens: int,
     provider: str,
     meta: Optional[Dict[str, Any]] = None,
-) -> None:
+    raise_on_error: bool = False,
+) -> bool:
     raw_user_id = int(user_id or 0)
     partner_referred_user_id = _resolve_partner_referred_user_id(raw_user_id)
     if partner_referred_user_id <= 0 or not str(payment_id or "").strip() or float(amount_rub or 0) <= 0:
-        return
+        if raise_on_error:
+            raise ValueError("invalid partner top-up event identity")
+        return False
 
     meta_payload = dict(meta or {})
     if partner_referred_user_id != raw_user_id:
@@ -474,11 +482,15 @@ async def _enqueue_partner_topup_event(
             },
             queue_name=PARTNER_EVENTS_QUEUE_NAME,
         )
+        return True
     except Exception as exc:
         try:
             print(f"[partner] failed to enqueue topup event: {exc}", flush=True)
         except Exception:
             pass
+        if raise_on_error:
+            raise
+        return False
 
 
 PARTNER_PAYOUT_STATE_PREFIX = "partner_payout_"
@@ -10441,19 +10453,17 @@ async def _yookassa_post_apply_side_effects(result: Dict[str, Any], *, event: st
     payment_type = str(result.get("payment_type") or "topup").strip().lower() or "topup"
     plan_code = str(result.get("plan_code") or "").strip().lower()
 
-    # Partner commission RPC is payment-id idempotent, so enqueueing it again after
-    # a retry is safe and closes the gap if a previous enqueue was lost.
-    try:
-        await _enqueue_partner_topup_event(
-            user_id=uid,
-            payment_id=payment_id,
-            amount_rub=amount_rub,
-            tokens=tokens,
-            provider="yookassa",
-            meta={"event": event, "status": "succeeded", "payment_type": payment_type},
-        )
-    except Exception:
-        pass
+    # A queue failure must escape the webhook so YooKassa retries the event.
+    # The worker is idempotent by source_payment_id, so a replay is safe.
+    await _enqueue_partner_topup_event(
+        user_id=uid,
+        payment_id=payment_id,
+        amount_rub=amount_rub,
+        tokens=tokens,
+        provider="yookassa",
+        meta={"event": event, "status": "succeeded", "payment_type": payment_type},
+        raise_on_error=True,
+    )
 
     if not bool(result.get("newly_applied")):
         return

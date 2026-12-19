@@ -343,6 +343,116 @@ def with_tg_payments(scope):
     return extract_functions({'_tg_create_payment', '_tg_create_cabinet_payment', '_tg_send_pack_payment'}, scope)
 
 
+class PartnerIdentityResolutionTests(unittest.TestCase):
+    def _resolver(self, client):
+        return extract_functions(
+            {"_resolve_partner_referred_user_id"},
+            {"sb": client},
+        )["_resolve_partner_referred_user_id"]
+
+    def test_missing_database_client_is_unresolved_not_raw_telegram_id(self):
+        self.assertEqual(self._resolver(None)(42), 0)
+
+    def test_successful_lookup_without_workspace_link_uses_telegram_id(self):
+        class Query:
+            def select(self, *_): return self
+            def eq(self, *_): return self
+            def limit(self, *_): return self
+            def execute(self): return types.SimpleNamespace(data=[])
+        class Client:
+            def table(self, *_): return Query()
+        self.assertEqual(self._resolver(Client())(42), 42)
+
+    def test_successful_lookup_uses_workspace_account_id(self):
+        class Query:
+            def select(self, *_): return self
+            def eq(self, *_): return self
+            def limit(self, *_): return self
+            def execute(self): return types.SimpleNamespace(data=[{"id": 90042, "telegram_user_id": 42}])
+        class Client:
+            def table(self, *_): return Query()
+        self.assertEqual(self._resolver(Client())(42), 90042)
+
+    def test_failed_workspace_lookup_is_unresolved_not_raw_telegram_id(self):
+        class Query:
+            def select(self, *_): return self
+            def eq(self, *_): return self
+            def limit(self, *_): return self
+            def execute(self): raise RuntimeError("database unavailable")
+        class Client:
+            def table(self, *_): return Query()
+        self.assertEqual(self._resolver(Client())(42), 0)
+
+
+class PartnerOutboxRetryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_yookassa_partner_enqueue_failure_is_not_acknowledged(self):
+        from typing import Any, Dict, Optional
+        enqueue = AsyncMock(side_effect=RuntimeError("redis unavailable"))
+        scope = extract_functions(
+            {"_enqueue_partner_topup_event"},
+            dict(
+                Any=Any, Dict=Dict, Optional=Optional, uuid4=__import__("uuid").uuid4,
+                PARTNER_EVENTS_QUEUE_NAME="partner_events",
+                _resolve_partner_referred_user_id=lambda uid: uid,
+                enqueue_job=enqueue,
+            ),
+        )
+        with self.assertRaisesRegex(RuntimeError, "redis unavailable"):
+            await scope["_enqueue_partner_topup_event"](
+                user_id=42, payment_id="yk-payment-1", amount_rub=100,
+                tokens=10, provider="yookassa", raise_on_error=True,
+            )
+        enqueue.assert_awaited_once()
+
+        # Legacy callers retain the old best-effort behavior unless they opt in.
+        enqueue.reset_mock()
+        enqueue.side_effect = RuntimeError("redis unavailable")
+        self.assertFalse(await scope["_enqueue_partner_topup_event"](
+            user_id=42, payment_id="yk-payment-1", amount_rub=100,
+            tokens=10, provider="telegram_stars",
+        ))
+
+    async def test_yookassa_partner_outbox_rejects_unresolved_referral_identity(self):
+        from typing import Any, Dict, Optional
+        enqueue = AsyncMock()
+        scope = extract_functions(
+            {"_enqueue_partner_topup_event"},
+            dict(
+                Any=Any, Dict=Dict, Optional=Optional, uuid4=__import__("uuid").uuid4,
+                PARTNER_EVENTS_QUEUE_NAME="partner_events",
+                _resolve_partner_referred_user_id=lambda uid: 0,
+                enqueue_job=enqueue,
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "identity"):
+            await scope["_enqueue_partner_topup_event"](
+                user_id=0, payment_id="yk-payment-invalid", amount_rub=100,
+                tokens=10, provider="yookassa", raise_on_error=True,
+            )
+        enqueue.assert_not_awaited()
+
+        self.assertFalse(await scope["_enqueue_partner_topup_event"](
+            user_id=0, payment_id="stars-invalid", amount_rub=100,
+            tokens=10, provider="telegram_stars",
+        ))
+        enqueue.assert_not_awaited()
+
+    async def test_yookassa_post_apply_propagates_partner_outbox_failure(self):
+        from typing import Any, Dict
+        enqueue = AsyncMock(side_effect=RuntimeError("outbox unavailable"))
+        scope = extract_functions(
+            {"_yookassa_post_apply_side_effects"},
+            dict(Any=Any, Dict=Dict, _enqueue_partner_topup_event=enqueue),
+        )
+        with self.assertRaisesRegex(RuntimeError, "outbox unavailable"):
+            await scope["_yookassa_post_apply_side_effects"](
+                {"user_id": 42, "payment_id": "yk-payment-1", "tokens": 10,
+                 "amount_rub": 100, "payment_type": "topup", "newly_applied": False},
+                event="payment.succeeded",
+            )
+        enqueue.assert_awaited_once()
+
+
 class EndpointTests(unittest.IsolatedAsyncioTestCase):
     async def test_workspace_checkout_routes_forward_authenticated_choice(self):
         from typing import Any, Dict

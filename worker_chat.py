@@ -1473,7 +1473,15 @@ async def process_partner_event(job: Dict[str, Any]) -> None:
             )
         )
         print(f"[partner_worker] topup result={result}", flush=True)
-        return
+        if isinstance(result, dict) and result.get("ok") is True:
+            return
+        # A buyer without a referral is a legitimate no-op. Accept only the
+        # exact documented outcome; all other negative/malformed results retry.
+        if isinstance(result, dict) and result.get("ok") is False and result.get("reason") == "no_referral":
+            print("[partner_worker] topup skipped: no_referral", flush=True)
+            return
+        reason = str(result.get("reason") or "invalid_partner_rpc_result") if isinstance(result, dict) else "invalid_partner_rpc_result"
+        raise RuntimeError(f"partner top-up commission was not confirmed: {reason}")
 
     if kind == "partner_payout_created":
         payout = job.get("payout") if isinstance(job.get("payout"), dict) else {}
