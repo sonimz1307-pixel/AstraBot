@@ -185,22 +185,6 @@ BEGIN
 END;
 $commission$;
 
--- The same opaque provider charge string is valid in separate namespaces.
-DO $provider_scope$
-BEGIN
-  IF NOT partner_outbox_lab.apply_commission('tbank','yk-1',303,12000,600,1800) THEN
-    RAISE EXCEPTION 'same raw payment ID under another provider was not independently accepted';
-  END IF;
-  IF (SELECT count(*) FROM partner_outbox_lab.partner_commissions
-      WHERE source_payment_id='yk-1') <> 2 THEN
-    RAISE EXCEPTION 'provider-scoped commission identity was not preserved';
-  END IF;
-  IF partner_outbox_lab.apply_commission('tbank','yk-1',303,12000,600,1800) THEN
-    RAISE EXCEPTION 'provider-scoped duplicate commission was applied twice';
-  END IF;
-END;
-$provider_scope$;
-
 -- Simulates one payment-application transaction: payment, balance ledger and
 -- partner outbox are committed together or rolled back together.
 CREATE OR REPLACE FUNCTION partner_outbox_lab.apply_payment(
@@ -657,5 +641,22 @@ BEGIN
   END;
 END;
 $commission$;
+
+-- The same opaque provider charge string is valid in separate namespaces.
+DO $provider_scope$
+BEGIN
+  IF NOT partner_outbox_lab.apply_commission('tbank','yk-1',303,12000,600,1800) THEN
+    RAISE EXCEPTION 'same raw payment ID under another provider was not independently accepted';
+  END IF;
+  IF (SELECT count(*) FROM partner_outbox_lab.partner_commissions
+      WHERE source_payment_id='yk-1') <> 2 THEN
+    RAISE EXCEPTION 'provider-scoped commission identity was not preserved';
+  END IF;
+  IF partner_outbox_lab.apply_commission('tbank','yk-1',303,12000,600,1800) THEN
+    RAISE EXCEPTION 'provider-scoped duplicate commission was applied twice';
+  END IF;
+END;
+$provider_scope$;
+
 
 
