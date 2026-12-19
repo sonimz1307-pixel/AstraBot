@@ -20,7 +20,7 @@ from nano_banana_3_billing import (
 )
 from seedream_5_pro_kie import handle_seedream_5_pro_kie
 from billing_db import add_tokens, ledger_ref_exists
-from wan3_billing import refund_wan3_once
+from wan3_billing import refund_wan3_once, mark_wan3_refund_reconciled, patch_wan3_charge_meta
 
 from wan3_kie import (
     Wan3KieError,
@@ -1122,6 +1122,7 @@ async def process_tg_veo_relax_video_job(
 async def process_tg_kling3_kie_video_job(
     job: Dict[str, Any],
     on_provider_task_id: Optional[Callable[[str], Any]] = None,
+    before_provider_submit: Optional[Callable[[], Any]] = None,
 ) -> bool:
     """Process Telegram Kling 3.0 - New with durable taskId-based recovery."""
     chat_id = int(job.get("chat_id") or 0)
@@ -1156,22 +1157,28 @@ async def process_tg_kling3_kie_video_job(
         )
         if not original_exists:
             raise RuntimeError("Kling 3.0 refund cannot verify original charge")
-        already_refunded = await asyncio.to_thread(
-            ledger_ref_exists, reason=refund_reason, ref_id=charge_ref_id
-        )
-        if already_refunded:
-            return
-        await asyncio.to_thread(
-            add_tokens,
+        refunded = await asyncio.to_thread(
+            refund_wan3_once,
             user_id,
             charge_tokens,
             reason=refund_reason,
             ref_id=charge_ref_id,
             meta={"origin": "tg_kling3_kie", "stage": stage, "error": str(error)[:300]},
         )
+        if not refunded:
+            already_refunded = await asyncio.to_thread(
+                ledger_ref_exists, reason=refund_reason, ref_id=charge_ref_id
+            )
+            if not already_refunded:
+                raise RuntimeError("Kling 3.0 atomic refund was not confirmed")
 
     try:
         if not known_task_id:
+            if before_provider_submit is None:
+                raise RuntimeError("Kling reliable worker has no durable pre-submit marker callback")
+            marker_result = before_provider_submit()
+            if hasattr(marker_result, "__await__"):
+                await marker_result
             try:
                 created = await create_kling3_kie_task(
                     prompt=str(job.get("prompt") or ""),
@@ -1238,6 +1245,7 @@ async def process_tg_kling3_kie_video_job(
 async def process_tg_kling3_turbo_video_job(
     job: Dict[str, Any],
     on_provider_task_id: Optional[Callable[[str], Any]] = None,
+    before_provider_submit: Optional[Callable[[], Any]] = None,
 ) -> bool:
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
@@ -1273,28 +1281,44 @@ async def process_tg_kling3_turbo_video_job(
         known_task_id = task
 
     async def _refund_once(stage: str, error: BaseException) -> None:
+        # Atomic RPC validates the exact Kling Turbo source debit and serializes
+        # concurrent retries. Never emulate this with ledger_ref_exists + add_tokens.
         original_exists = await asyncio.to_thread(
             ledger_ref_exists, reason="kling3_turbo_create", ref_id=charge_ref_id
         )
         if not original_exists:
             raise RuntimeError("Kling 3.0 Turbo refund cannot verify original charge")
-        already_refunded = await asyncio.to_thread(
-            ledger_ref_exists, reason=refund_reason, ref_id=charge_ref_id
-        )
-        if already_refunded:
-            return
         await asyncio.to_thread(
-            add_tokens,
+            refund_wan3_once,
             user_id,
             charge_tokens,
             reason=refund_reason,
             ref_id=charge_ref_id,
             meta={"origin": "tg_kling3_turbo_video", "stage": stage, "error": str(error)[:300]},
         )
+        confirmed_refund = await asyncio.to_thread(
+            ledger_ref_exists, reason=refund_reason, ref_id=charge_ref_id
+        )
+        if not confirmed_refund:
+            raise RuntimeError("Kling Turbo atomic refund ledger row was not confirmed")
+        reconciled = await asyncio.to_thread(
+            mark_wan3_refund_reconciled,
+            charge_ref_id,
+            stage="kling3_turbo_atomic_refund_confirmed",
+            charge_reason="kling3_turbo_create",
+        )
+        if not reconciled:
+            raise RuntimeError("Kling Turbo recovery ledger row could not be closed")
 
     try:
         if mode == "image_to_video" and not start_frame_url:
             raise Kling3TurboKieError("Для Kling 3.0 Turbo Image → Video нужен start frame")
+        if not known_task_id:
+            if before_provider_submit is None:
+                raise RuntimeError("Kling Turbo reliable worker has no durable pre-submit marker callback")
+            marker_result = before_provider_submit()
+            if hasattr(marker_result, "__await__"):
+                await marker_result
         _task_id, _raw_task, video_url = await run_kling3_turbo_task_and_wait(
             prompt=prompt,
             duration=duration,
@@ -1749,6 +1773,27 @@ def _image26_generation_row(generation_id, user_id):
     return rows[0]
 
 
+TOPAZ_SUBMISSION_MARKER = "topaz_provider_submission_started"
+
+
+def _topaz_generation_row(generation_id, user_id):
+    """Read the existing Workspace row used as the durable Topaz task receipt."""
+    if ww.supabase is None or not generation_id:
+        raise RuntimeError("Topaz generation storage unavailable")
+    response = (
+        ww.supabase.table(ww._WORKSPACE_IMAGE_GENERATIONS_TABLE)
+        .select("id,status,image_url,provider_task_id,error_code,source_image_url,preset_slug,model,mode,prompt,resolution,aspect_ratio")
+        .eq("id", str(generation_id))
+        .eq("user_id", str(user_id))
+        .limit(1)
+        .execute()
+    )
+    rows = getattr(response, "data", None) or []
+    if not rows:
+        raise RuntimeError("Topaz generation row unavailable")
+    return rows[0]
+
+
 async def settle_image26_failure(job):
     return await _settle_reliable_image_failure(job, {"gpt_image_26_flare_refund", "gpt_image_26_sunburst_refund"})
 
@@ -1904,8 +1949,7 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
         generation_id,
         {
             "status": "processing",
-            "error_code": None,
-            "error_message": None,
+            **({"error_code": None, "error_message": None} if provider != "topaz_photo" else {}),
             "updated_at": ww._utc_now_iso(),
         },
     )
@@ -2128,24 +2172,92 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 **trend_provider_options,
             )
         elif provider == "topaz_photo":
+            topaz_row = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
+            preset_slug = str(topaz_row.get("preset_slug") or preset_slug).strip().lower() or "standard"
             preset_settings = ww.get_photo_preset_settings(preset_slug)
-            source_url = await ww._upload_workspace_topaz_input_image(
-                user_id,
-                source_image or b"",
-                filename=job.get("source_filename"),
-                slot=f"topaz_{preset_slug}_worker",
-            )
-            topaz_result = await ww._run_workspace_topaz_with_retry(
-                ww.TopazImageParams(
-                    image_url=source_url,
-                    enhance_model=str(preset_settings.get("enhance_model") or "Standard V2"),
-                    upscale_factor=str(preset_settings.get("upscale_factor") or "2x"),
-                    output_format=str(preset_settings.get("output_format") or "jpg"),
-                    subject_detection=str(preset_settings.get("subject_detection") or "Foreground"),
-                    face_enhancement=bool(preset_settings.get("face_enhancement")),
-                    face_enhancement_creativity=float(preset_settings.get("face_enhancement_creativity") or 0.0),
-                    face_enhancement_strength=float(preset_settings.get("face_enhancement_strength") or 0.8),
+            persisted_source_url = str(topaz_row.get("source_image_url") or "").strip()
+            source_url = persisted_source_url or str(job.get("source_image_url") or "").strip()
+            if not source_url:
+                source_url = await ww._upload_workspace_topaz_input_image(
+                    user_id,
+                    source_image or b"",
+                    filename=job.get("source_filename"),
+                    slot=f"topaz_{preset_slug}_worker",
                 )
+                ww._update_workspace_image_generation(generation_id, {"source_image_url": source_url})
+                topaz_row = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
+                if str(topaz_row.get("source_image_url") or "").strip() != source_url:
+                    raise RuntimeError("Topaz source image URL persistence was not confirmed")
+            topaz_params = ww.TopazImageParams(
+                image_url=source_url,
+                enhance_model=str(preset_settings.get("enhance_model") or "Standard V2"),
+                upscale_factor=str(preset_settings.get("upscale_factor") or "2x"),
+                output_format=str(preset_settings.get("output_format") or "jpg"),
+                subject_detection=str(preset_settings.get("subject_detection") or "Foreground"),
+                face_enhancement=bool(preset_settings.get("face_enhancement")),
+                face_enhancement_creativity=float(preset_settings.get("face_enhancement_creativity") or 0.0),
+                face_enhancement_strength=float(preset_settings.get("face_enhancement_strength") or 0.8),
+            )
+            if topaz_row.get("status") == "completed" and topaz_row.get("image_url"):
+                return
+            topaz_task_id = str(topaz_row.get("provider_task_id") or "").strip()
+            if not topaz_task_id:
+                if str(topaz_row.get("error_code") or "").strip():
+                    raise RuntimeError(
+                        "Topaz prior submission outcome is ambiguous; manual review required, refusing duplicate create"
+                    )
+                # Persist the pre-submit marker before the paid provider call. If
+                # create returns an ambiguous transport error, redelivery cannot
+                # submit a second prediction.
+                ww._update_workspace_image_generation(
+                    generation_id,
+                    {"status": "processing", "error_code": TOPAZ_SUBMISSION_MARKER,
+                     "error_message": "Проверяется статус отправки задания"},
+                )
+                topaz_row = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
+                if str(topaz_row.get("error_code") or "") != TOPAZ_SUBMISSION_MARKER:
+                    raise RuntimeError("Topaz pre-submit marker was not durably confirmed")
+                ledger_marked = await asyncio.to_thread(
+                    patch_wan3_charge_meta,
+                    charge_ref_id,
+                    {"topaz_provider_submission_started": True, "topaz_submission_stage": "pre_submit"},
+                    charge_reason="workspace_topaz_photo",
+                )
+                if not ledger_marked:
+                    raise RuntimeError("Topaz billing-ledger pre-submit marker was not durably confirmed")
+
+            async def _persist_topaz_task_id(task_id: str) -> None:
+                task = str(task_id or "").strip()
+                if not task:
+                    raise RuntimeError("Topaz returned an empty prediction ID")
+                ww._update_workspace_image_generation(
+                    generation_id,
+                    {"provider_task_id": task, "status": "processing",
+                     "error_code": None, "error_message": None, "updated_at": ww._utc_now_iso()},
+                )
+                saved = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
+                if str(saved.get("provider_task_id") or "").strip() != task:
+                    raise RuntimeError("Topaz prediction ID persistence was not confirmed")
+                ledger_task_saved = await asyncio.to_thread(
+                    patch_wan3_charge_meta,
+                    charge_ref_id,
+                    {"provider_task_id": task, "topaz_provider_submission_started": True,
+                     "topaz_submission_stage": "provider_task_id_persisted"},
+                    charge_reason="workspace_topaz_photo",
+                )
+                if not ledger_task_saved:
+                    raise RuntimeError("Topaz prediction ID was not durably confirmed in billing ledger")
+                if on_provider_task_id is not None:
+                    maybe = on_provider_task_id(task)
+                    if hasattr(maybe, "__await__"):
+                        await maybe
+
+            if topaz_task_id:
+                await _persist_topaz_task_id(topaz_task_id)
+            topaz_result = await ww._run_workspace_topaz(
+                topaz_params,
+                prediction_id=topaz_task_id or None,
+                on_prediction_id=_persist_topaz_task_id,
             )
             out_bytes, ext = await ww._download_workspace_image_bytes(topaz_result.output_url)
             before_image_url = source_url
@@ -2215,6 +2327,15 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
             row = await asyncio.to_thread(_image26_generation_row, generation_id, user_id)
             if row.get("status") != "completed" or not row.get("image_url"):
                 raise RuntimeError("Image26 completion not persisted")
+        if provider == "topaz_photo":
+            closed = await asyncio.to_thread(
+                mark_wan3_refund_reconciled,
+                charge_ref_id,
+                stage="topaz_workspace_completed",
+                charge_reason="workspace_topaz_photo",
+            )
+            if not closed:
+                raise RuntimeError("Topaz completed generation could not close its billing recovery row")
     except Exception as e:
         if is_trend:
             # The combined marketplace operation owns refunds. Keep raw provider
@@ -2227,6 +2348,48 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 "error_code": "provider_error" if terminal else "provider_pending",
                 "error_message": "Ошибка генерации" if terminal else "Проверяется статус генерации",
             })
+            raise
+        if provider == "topaz_photo":
+            from topaz_image_replicate import TopazPredictionFailedError
+            if isinstance(e, TopazPredictionFailedError):
+                failed_row = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
+                saved_task_id = str(failed_row.get("provider_task_id") or "").strip()
+                if not saved_task_id or saved_task_id != e.prediction_id:
+                    raise RuntimeError("Topaz terminal failure does not match the durable Workspace prediction ID") from e
+                ww._update_workspace_image_generation(
+                    generation_id,
+                    {
+                        "status": "failed",
+                        "error_code": "topaz_provider_terminal_failure",
+                        "error_message": "Провайдер подтвердил ошибку генерации",
+                        "updated_at": ww._utc_now_iso(),
+                        "completed_at": ww._utc_now_iso(),
+                    },
+                )
+                failed_saved = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
+                if (
+                    str(failed_saved.get("status") or "").strip().lower() != "failed"
+                    or str(failed_saved.get("error_code") or "").strip() != "topaz_provider_terminal_failure"
+                    or str(failed_saved.get("provider_task_id") or "").strip() != e.prediction_id
+                ):
+                    raise RuntimeError("Topaz terminal failure state was not durably confirmed") from e
+                ledger_marked = await asyncio.to_thread(
+                    patch_wan3_charge_meta,
+                    charge_ref_id,
+                    {
+                        "topaz_provider_terminal_failure_confirmed": True,
+                        "topaz_provider_terminal_status": e.status,
+                        "topaz_provider_terminal_failure_at": ww._utc_now_iso(),
+                        "topaz_manual_review_required": False,
+                        "topaz_recovery_note": None,
+                    },
+                    charge_reason="workspace_topaz_photo",
+                )
+                if not ledger_marked:
+                    raise RuntimeError("Topaz terminal failure was not confirmed in the source billing ledger") from e
+                raise
+            # A timeout, transport failure or unknown response is not a terminal
+            # provider failure. Preserve the debit and require resume/manual review.
             raise
         if provider in {"gpt_image_26", "nano_banana_3"} and before_provider_submit is not None:
             # The reliable queue owns settlement. Ambiguous failures never refund.

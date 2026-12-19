@@ -1225,20 +1225,64 @@ async def _claim_stale_reliable_job(
         claimed_id, fields = claimed[0]
         payload = (fields or {}).get("payload") if isinstance(fields, dict) else None
         if not payload:
-            try:
-                await r.xack(stream, group, claimed_id)
-                await r.xdel(stream, claimed_id)
-            except Exception:
-                pass
+            await _quarantine_reliable_message(
+                queue_name=queue_name, message_id=str(claimed_id),
+                payload="", reason="missing_payload",
+            )
             continue
         try:
             job = json.loads(payload)
         except Exception:
-            job = {"job_id": "bad_payload", "raw": payload}
+            await _quarantine_reliable_message(
+                queue_name=queue_name, message_id=str(claimed_id),
+                payload=str(payload), reason="invalid_json",
+            )
+            continue
         job["_reliable_stream_id"] = str(claimed_id)
         job["_reliable_consumer"] = str(consumer_name)
         return job
     return None
+
+
+async def _quarantine_reliable_message(
+    *, queue_name: str, message_id: str, payload: str, reason: str
+) -> bool:
+    """Preserve a poison message in a DLQ before acknowledging its source entry."""
+    stream, group = await _ensure_reliable_group(queue_name)
+    dead_letter_stream = f"{stream}:dead_letter"
+    script = """
+-- Confirm that the source entry is still pending before changing either stream.
+local pending = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[2], ARGV[2], 1)
+if (not pending) or (#pending == 0) then
+    return 0
+end
+-- Preserve the raw entry before ACK. Use an auto-generated DLQ ID:
+-- source messages can be quarantined out of order, so their IDs are not
+-- necessarily monotonic in the destination stream. Consumers dedupe by
+-- source_stream + source_message_id if a retry ever creates a duplicate.
+redis.call(
+    'XADD', KEYS[2], '*',
+    'source_stream', KEYS[1],
+    'source_message_id', ARGV[2],
+    'queue_name', ARGV[3],
+    'reason', ARGV[4],
+    'raw_payload', ARGV[5],
+    'quarantined_at', ARGV[6]
+)
+-- Acknowledge only after the DLQ copy is present. If XADD fails, the
+-- original remains pending and can be retried by another consumer.
+local acked = redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+if acked > 0 then
+    redis.call('XDEL', KEYS[1], ARGV[2])
+end
+return acked
+"""
+    r = await get_redis(queue_name)
+    result = await r.eval(
+        script, 2, stream, dead_letter_stream, group, message_id,
+        queue_name, reason, payload or "", str(time.time()),
+    )
+    return bool(int(result or 0))
 
 
 async def dequeue_reliable_job(
@@ -1281,16 +1325,19 @@ async def dequeue_reliable_job(
     message_id, fields = messages[0]
     payload = (fields or {}).get("payload") if isinstance(fields, dict) else None
     if not payload:
-        try:
-            await r.xack(stream, group, message_id)
-            await r.xdel(stream, message_id)
-        except Exception:
-            pass
+        await _quarantine_reliable_message(
+            queue_name=queue_name, message_id=str(message_id),
+            payload="", reason="missing_payload",
+        )
         return None
     try:
         job = json.loads(payload)
     except Exception:
-        job = {"job_id": "bad_payload", "raw": payload}
+        await _quarantine_reliable_message(
+            queue_name=queue_name, message_id=str(message_id),
+            payload=str(payload), reason="invalid_json",
+        )
+        return None
     job["_reliable_stream_id"] = str(message_id)
     job["_reliable_consumer"] = str(consumer_name)
     return job

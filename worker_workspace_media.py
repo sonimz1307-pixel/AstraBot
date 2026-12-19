@@ -6,13 +6,14 @@ from typing import Any, Dict, Optional
 
 from billing_db import supabase as billing_supabase
 from wan3_billing import (
-    list_wan3_recovery_charges, mark_wan3_refund_reconciled, refund_wan3_once, wan3_refund_exists,
+    get_wan3_charge_meta, list_wan3_recovery_charges, mark_wan3_refund_reconciled,
+    patch_wan3_charge_meta, refund_wan3_once, wan3_refund_exists,
 )
 from wan3_queue_guard import assert_wan3_queue_isolated, wan3_reserved_queues
 from kling3_turbo_kie import Kling3TurboSubmissionUnknownError
 from wan3_reliable import wan3_reliable_enqueue_known, wan3_release_enqueue_marker
 from queue_redis import (
-    ack_reliable_job, delete_reliable_job_state, dequeue_job, dequeue_reliable_job, enqueue_reliable_job,
+    ack_reliable_job, delete_reliable_job_state, dequeue_job, dequeue_reliable_job, enqueue_job, enqueue_reliable_job,
     get_reliable_job_state, promote_due_delayed_jobs, requeue_reliable_job,
     set_reliable_job_state, touch_reliable_job,
 )
@@ -43,6 +44,9 @@ TG_TTS_QUEUE_NAME = (os.getenv("TG_TTS_QUEUE_NAME", "workspace_tg_tts") or "work
 SEEDANCE25_QUEUE_NAME = (os.getenv("SEEDANCE25_QUEUE_NAME", "seedance25") or "seedance25").strip() or "seedance25"
 WORKSPACE_MUSIC_QUEUE_NAME = (os.getenv("WORKSPACE_MUSIC_QUEUE_NAME", "workspace_music") or "workspace_music").strip() or "workspace_music"
 WAN3_QUEUE_NAME = (os.getenv("WAN3_QUEUE_NAME", "wan3") or "wan3").strip() or "wan3"
+WORKSPACE_IMAGE_QUEUE_NAME = (os.getenv("WORKSPACE_IMAGE_QUEUE_NAME", "workspace_image") or "workspace_image").strip() or "workspace_image"
+TOPAZ_STALE_RECOVERY_SEC = max(2400, int(os.getenv("TOPAZ_STALE_RECOVERY_SEC", "2700") or "2700"))
+TOPAZ_RECOVERY_ENQUEUE_TTL_SEC = max(3600, int(os.getenv("TOPAZ_RECOVERY_ENQUEUE_TTL_SEC", "3600") or "3600"))
 KLING3_KIE_QUEUE_NAME = (os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
 KLING3_TURBO_QUEUE_NAME = (os.getenv("KLING3_TURBO_QUEUE_NAME", "kling3_turbo") or "kling3_turbo").strip() or "kling3_turbo"
 GROK_RELIABLE_QUEUE_NAME = (os.getenv("GROK_RELIABLE_QUEUE_NAME", "grok_reliable") or "grok_reliable").strip() or "grok_reliable"
@@ -367,12 +371,162 @@ async def _wan3_reconcile_refunds_once() -> None:
             tokens = int(meta.get("wan3_refund_tokens") or abs(delta) or 0)
             if not ref_id or not user_id or not job_id or tokens <= 0:
                 continue
+            charge_reason = str(row.get("reason") or "wan3_video").strip()
+            topaz_terminal_failure_confirmed = False
+
+            # Topaz Workspace jobs use the legacy workspace_image list queue,
+            # not the Wan3 reliable Stream. A missing Stream receipt therefore
+            # says nothing about whether a Topaz job is still queued. Inspect its
+            # durable Workspace row before considering any orphan refund.
+            if charge_reason == "workspace_topaz_photo":
+                try:
+                    response = (
+                        billing_supabase.table("workspace_image_generations")
+                        .select("id,status,image_url,provider_task_id,error_code,updated_at,source_image_url,preset_slug,model,mode,prompt,resolution,aspect_ratio")
+                        .eq("id", str(meta.get("generation_id") or job_id))
+                        .eq("user_id", str(user_id))
+                        .limit(1)
+                        .execute()
+                    )
+                    generation_rows = list(getattr(response, "data", None) or [])
+                    generation = generation_rows[0] if generation_rows and isinstance(generation_rows[0], dict) else {}
+                except Exception as exc:
+                    print(f"[workspace_media/topaz] generation lookup failed ref={ref_id}: {exc}", flush=True)
+                    continue
+
+                generation_status = str(generation.get("status") or "").strip().lower()
+                generation_task_id = str(generation.get("provider_task_id") or "").strip()
+                generation_error_code = str(generation.get("error_code") or "").strip()
+                if generation_error_code == "topaz_provider_submission_started" and not generation_task_id:
+                    try:
+                        patch_wan3_charge_meta(
+                            ref_id,
+                            {
+                                "topaz_manual_review_required": True,
+                                "topaz_provider_submission_started": True,
+                                "topaz_recovery_note": "Workspace pre-submit marker exists without a provider task ID; provider acceptance is ambiguous.",
+                            },
+                            charge_reason=charge_reason,
+                        )
+                    except Exception as exc:
+                        print(f"[workspace_media/topaz] ambiguous-submit marker failed ref={ref_id}: {exc}", flush=True)
+                    continue
+                if generation_status == "completed" and generation.get("image_url"):
+                    try:
+                        patch_wan3_charge_meta(
+                            ref_id,
+                            {
+                                "wan3_recovery_open": False,
+                                "wan3_recovery_closed_reason": "topaz_workspace_completed",
+                                "wan3_recovery_closed_at": datetime.now(timezone.utc).isoformat(),
+                            },
+                            charge_reason=charge_reason,
+                        )
+                    except Exception as exc:
+                        print(f"[workspace_media/topaz] completion ledger close failed ref={ref_id}: {exc}", flush=True)
+                    continue
+                topaz_terminal_failure_confirmed = (
+                    generation_task_id
+                    and generation_status in {"failed", "cancelled"}
+                    and generation_error_code == "topaz_provider_terminal_failure"
+                )
+                if generation_task_id and not topaz_terminal_failure_confirmed:
+                    # The original list-queue item is destructive (BLPOP). If
+                    # its worker died after saving the provider ID, safely enqueue
+                    # a resume job for that exact prediction after the normal
+                    # Topaz polling window has elapsed. The provider ID is reused;
+                    # this path must never create a second paid prediction.
+                    stale_age = _wan3_charge_age_seconds(generation.get("updated_at"))
+                    if (
+                        generation_status == "processing"
+                        and stale_age is not None
+                        and stale_age >= TOPAZ_STALE_RECOVERY_SEC
+                    ):
+                        generation_id = str(generation.get("id") or meta.get("generation_id") or job_id).strip()
+                        source_url = str(generation.get("source_image_url") or "").strip()
+                        if not generation_id or not source_url:
+                            print(f"[workspace_media/topaz] stale task lacks durable source ref={ref_id}", flush=True)
+                            continue
+                        resume_job = {
+                            "job_id": generation_id,
+                            "kind": "workspace_image_run",
+                            "generation_id": generation_id,
+                            "user_id": user_id,
+                            "provider": "topaz_photo",
+                            "model": generation.get("model"),
+                            "mode": generation.get("mode"),
+                            "prompt": generation.get("prompt") or "",
+                            "resolution": generation.get("resolution"),
+                            "aspect_ratio": generation.get("aspect_ratio"),
+                            "preset_slug": generation.get("preset_slug"),
+                            "source_image_url": source_url,
+                            "resume_task_id": generation_task_id,
+                            "provider_task_id": generation_task_id,
+                            "charge_tokens": tokens,
+                            "charge_ref_id": ref_id,
+                            "refund_reason": refund_reason,
+                            "origin": "workspace_image",
+                        }
+                        try:
+                            await enqueue_job(
+                                resume_job,
+                                queue_name=WORKSPACE_IMAGE_QUEUE_NAME,
+                                dedupe_ttl_sec=TOPAZ_RECOVERY_ENQUEUE_TTL_SEC,
+                            )
+                            patch_wan3_charge_meta(
+                                ref_id,
+                                {
+                                    "topaz_recovery_requeued_at": datetime.now(timezone.utc).isoformat(),
+                                    "topaz_recovery_queue": WORKSPACE_IMAGE_QUEUE_NAME,
+                                    "topaz_recovery_task_id": generation_task_id,
+                                },
+                                charge_reason=charge_reason,
+                            )
+                            print(f"[workspace_media/topaz] stale prediction requeued generation={generation_id}", flush=True)
+                        except Exception as exc:
+                            print(f"[workspace_media/topaz] stale prediction requeue failed ref={ref_id}: {exc}", flush=True)
+                    # A known prediction ID is always resumed, never orphan-refunded.
+                    continue
+                if generation_status not in {"failed", "cancelled"} and not topaz_terminal_failure_confirmed:
+                    try:
+                        patch_wan3_charge_meta(
+                            ref_id,
+                            {
+                                "topaz_manual_review_required": True,
+                                "topaz_recovery_note": "Workspace job is not terminal; legacy queue state cannot be inferred from Wan3 Stream receipts.",
+                            },
+                            charge_reason=charge_reason,
+                        )
+                    except Exception as exc:
+                        print(f"[workspace_media/topaz] manual-review marker failed ref={ref_id}: {exc}", flush=True)
+                    continue
+
+            if (
+                bool(meta.get("wan3_manual_review_required"))
+                or bool(meta.get("kling3_provider_submission_started"))
+                or bool(meta.get("kling3_turbo_manual_review_required"))
+                or bool(meta.get("kling3_turbo_submission_started"))
+                or (
+                    bool(meta.get("topaz_provider_submission_started"))
+                    and not topaz_terminal_failure_confirmed
+                )
+                or (
+                    bool(meta.get("topaz_manual_review_required"))
+                    and not topaz_terminal_failure_confirmed
+                )
+            ):
+                # An ambiguous provider submission must never be auto-refunded.
+                # The pre-submit marker is durable before createTask; if the worker
+                # dies before taskId persistence, provider acceptance is unknown.
+                # Keep the debit open for manual reconciliation even after the
+                # Redis enqueue receipt expires or the Stream entry is lost.
+                continue
 
             # A provider taskId is stronger evidence than Redis: this charge already
             # crossed the provider boundary and must be resumed, never orphan-refunded.
             # If a prior worker failed to bound the persistent enqueue marker after
             # saving taskId, cleanup it here without refreshing an existing TTL.
-            if str(meta.get("provider_task_id") or "").strip():
+            if str(meta.get("provider_task_id") or "").strip() and not topaz_terminal_failure_confirmed:
                 try:
                     await wan3_release_enqueue_marker(queue_name=queue_name, job_id=job_id)
                 except Exception:
@@ -385,12 +539,50 @@ async def _wan3_reconcile_refunds_once() -> None:
                     except Exception:
                         pass
                     try:
-                        await asyncio.to_thread(mark_wan3_refund_reconciled, ref_id, stage="refund_already_exists")
+                        await asyncio.to_thread(
+                            mark_wan3_refund_reconciled, ref_id,
+                            stage="refund_already_exists", charge_reason=charge_reason
+                        )
                     except Exception:
                         pass
                     continue
             except Exception as exc:
                 print(f"[workspace_media/wan3] refund existence check failed ref={ref_id}: {exc}", flush=True)
+                continue
+
+            if topaz_terminal_failure_confirmed:
+                # Topaz uses the legacy workspace_image list queue, not the
+                # Wan3 reliable Stream. A provider-confirmed terminal failure
+                # with the exact persisted prediction ID is sufficient evidence
+                # to settle the exact source debit; do not gate this refund on
+                # an unrelated Stream receipt.
+                refunded = await asyncio.to_thread(
+                    refund_wan3_once,
+                    user_id,
+                    tokens,
+                    reason=refund_reason,
+                    ref_id=ref_id,
+                    meta={
+                        "origin": "workspace_topaz_terminal_failure",
+                        "stage": "provider_terminal_failure",
+                        "generation_id": str(generation.get("id") or job_id),
+                        "provider_task_id": generation_task_id,
+                        "provider_status": meta.get("topaz_provider_terminal_status"),
+                    },
+                )
+                if not refunded:
+                    raise RuntimeError(f"Topaz terminal refund was not confirmed ref={ref_id}")
+                await asyncio.to_thread(
+                    mark_wan3_refund_reconciled,
+                    ref_id,
+                    stage="topaz_provider_terminal_failure",
+                    charge_reason=charge_reason,
+                )
+                print(
+                    f"[workspace_media/topaz] confirmed terminal failure refunded "
+                    f"generation={generation.get('id') or job_id} ref={ref_id} tokens={tokens}",
+                    flush=True,
+                )
                 continue
 
             known = await wan3_reliable_enqueue_known(queue_name=queue_name, job_id=job_id, make_durable=True)
@@ -421,10 +613,13 @@ async def _wan3_reconcile_refunds_once() -> None:
                 },
             )
             try:
-                await asyncio.to_thread(mark_wan3_refund_reconciled, ref_id, stage="orphan_enqueue_reconcile")
+                await asyncio.to_thread(
+                    mark_wan3_refund_reconciled, ref_id,
+                    stage="orphan_enqueue_reconcile", charge_reason=charge_reason
+                )
             except Exception:
                 pass
-            print(f"[workspace_media/wan3] reconciled orphan charge ref={ref_id} job={job_id} tokens={tokens}", flush=True)
+            print(f"[workspace_media/video] reconciled orphan charge reason={charge_reason} ref={ref_id} job={job_id} tokens={tokens}", flush=True)
         except Exception as exc:
             print(f"[workspace_media/wan3] refund reconcile row failed: {exc}", flush=True)
 
@@ -834,14 +1029,32 @@ async def _seedance25_worker_slot(slot: int) -> None:
 async def _kling3_kie_persist_task_id(*, job: Dict[str, Any], task_id: str) -> None:
     task = str(task_id or "").strip()
     job_id = str(job.get("job_id") or "").strip()
-    if not task or not job_id:
-        raise RuntimeError("Kling 3.0 - New taskId persistence requires task_id and job_id")
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    if not task or not job_id or not charge_ref_id:
+        raise RuntimeError("Kling 3.0 - New taskId persistence requires task_id, job_id and charge_ref_id")
     job["resume_task_id"] = task
     job["provider_task_id"] = task
     attempt = 0
     while True:
         attempt += 1
         try:
+            # The source billing ledger is the durable recovery anchor. Save
+            # the provider taskId there before touching Redis: Redis may be lost,
+            # but a ledger-confirmed taskId prevents duplicate provider submission.
+            ledger_saved = await asyncio.to_thread(
+                patch_wan3_charge_meta,
+                charge_ref_id,
+                {
+                    "provider_task_id": task,
+                    "wan3_recovery_open": False,
+                    "wan3_refund_pending": False,
+                    "wan3_recovery_closed_at": datetime.now(timezone.utc).isoformat(),
+                    "wan3_recovery_closed_reason": "provider_task_id_saved",
+                },
+                charge_reason="kling3_kie_create",
+            )
+            if not ledger_saved:
+                raise RuntimeError("Kling taskId was not confirmed in the source billing ledger")
             await set_reliable_job_state(
                 queue_name=KLING3_KIE_QUEUE_NAME,
                 job_id=job_id,
@@ -851,10 +1064,28 @@ async def _kling3_kie_persist_task_id(*, job: Dict[str, Any], task_id: str) -> N
             state = await get_reliable_job_state(queue_name=KLING3_KIE_QUEUE_NAME, job_id=job_id)
             if str((state or {}).get("task_id") or "").strip() == task:
                 return
+            raise RuntimeError("Kling taskId is in the billing ledger but Redis confirmation is pending")
         except Exception as exc:
             if attempt == 1 or attempt % 12 == 0:
                 print(f"[workspace_media/kling3_kie] taskId persistence retry job={job_id}: {exc}", flush=True)
         await asyncio.sleep(min(5.0, 0.5 * attempt))
+
+
+async def _kling3_kie_mark_provider_submission_started(job: Dict[str, Any]) -> None:
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    if not charge_ref_id:
+        raise RuntimeError("Kling provider submission marker requires charge_ref_id")
+    saved = await asyncio.to_thread(
+        patch_wan3_charge_meta,
+        charge_ref_id,
+        {
+            "kling3_provider_submission_started": True,
+            "kling3_provider_submission_started_at": datetime.now(timezone.utc).isoformat(),
+        },
+        charge_reason="kling3_kie_create",
+    )
+    if not saved:
+        raise RuntimeError("Kling provider submission marker was not confirmed in billing ledger")
 
 
 async def _kling3_kie_lease_heartbeat(job: Dict[str, Any]) -> None:
@@ -863,6 +1094,44 @@ async def _kling3_kie_lease_heartbeat(job: Dict[str, Any]) -> None:
         owned = await touch_reliable_job(queue_name=KLING3_KIE_QUEUE_NAME, job=job)
         if owned is False:
             raise RuntimeError(f"Kling 3.0 - New reliable lease lost for job={job.get('job_id')}")
+
+
+async def _kling3_kie_resolve_task_id(*, job: Dict[str, Any], state: Optional[Dict[str, Any]]) -> str:
+    """Resolve provider task identity from Redis first, then the source billing ledger."""
+    task_id = str(
+        (state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or ""
+    ).strip()
+    if task_id:
+        return task_id
+
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    job_id = str(job.get("job_id") or "").strip()
+    if not charge_ref_id or not job_id:
+        raise RuntimeError("Kling recovery requires charge_ref_id and job_id when Redis task state is absent")
+
+    ledger_meta = await asyncio.to_thread(
+        get_wan3_charge_meta,
+        charge_ref_id,
+        charge_reason="kling3_kie_create",
+    )
+    task_id = str((ledger_meta or {}).get("provider_task_id") or "").strip()
+    if task_id:
+        await set_reliable_job_state(
+            queue_name=KLING3_KIE_QUEUE_NAME,
+            job_id=job_id,
+            updates={"task_id": task_id, "phase": "provider_running", "recovered_from": "billing_ledger"},
+            ttl_sec=30 * 24 * 3600,
+        )
+        return task_id
+
+    # A provider request may have been accepted just before the previous worker
+    # died, before its taskId was durably recorded. Never issue another createTask.
+    meta = ledger_meta if isinstance(ledger_meta, dict) else {}
+    if bool(meta.get("wan3_manual_review_required")) or bool(meta.get("kling3_provider_submission_started")):
+        raise Kling3KieSubmissionUnknownError(
+            f"Kling provider submission is ambiguous without taskId; job={job_id}"
+        )
+    return ""
 
 
 async def _kling3_kie_worker_slot(slot: int) -> None:
@@ -890,9 +1159,9 @@ async def _kling3_kie_worker_slot(slot: int) -> None:
                 job = None
                 continue
 
-            resume_task_id = str(
-                (state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or ""
-            ).strip()
+            # Redis may have lost task state after KIE accepted the request.
+            # Resolve from the durable source debit before any provider create call.
+            resume_task_id = await _kling3_kie_resolve_task_id(job=job, state=state)
             if resume_task_id:
                 job["resume_task_id"] = resume_task_id
                 job["provider_task_id"] = resume_task_id
@@ -902,7 +1171,11 @@ async def _kling3_kie_worker_slot(slot: int) -> None:
 
             async def _run_job() -> bool:
                 async with kling3_kie_sem:
-                    return bool(await process_tg_kling3_kie_video_job(job, on_provider_task_id=_persist))
+                    return bool(await process_tg_kling3_kie_video_job(
+                        job,
+                        on_provider_task_id=_persist,
+                        before_provider_submit=lambda: _kling3_kie_mark_provider_submission_started(job),
+                    ))
 
             heartbeat = asyncio.create_task(_kling3_kie_lease_heartbeat(job))
             handler_task = asyncio.create_task(_run_job())
@@ -987,6 +1260,23 @@ async def _kling3_kie_worker_slot(slot: int) -> None:
                             },
                             ttl_sec=30 * 24 * 3600,
                         )
+                        charge_ref_id = str((job or {}).get("charge_ref_id") or "").strip()
+                        if not charge_ref_id:
+                            raise RuntimeError("Kling manual review settlement has no charge_ref_id")
+                        ledger_saved = await asyncio.to_thread(
+                            patch_wan3_charge_meta,
+                            charge_ref_id,
+                            {
+                                "wan3_manual_review_required": True,
+                                "wan3_recovery_open": False,
+                                "wan3_refund_pending": False,
+                                "wan3_manual_review_reason": "provider_submission_unknown",
+                                "wan3_manual_review_at": datetime.now(timezone.utc).isoformat(),
+                            },
+                            charge_reason="kling3_kie_create",
+                        )
+                        if not ledger_saved:
+                            raise RuntimeError("Kling manual review state was not confirmed in billing ledger")
                         await ack_reliable_job(queue_name=KLING3_KIE_QUEUE_NAME, job=job)
                         break
                     except Exception as state_exc:
@@ -1229,14 +1519,28 @@ async def _workspace_music_worker_slot(slot: int) -> None:
 async def _kling3_turbo_persist_task_id(*, job: Dict[str, Any], task_id: str) -> None:
     task = str(task_id or "").strip()
     job_id = str(job.get("job_id") or "").strip()
-    if not task or not job_id:
-        raise RuntimeError("Grok taskId persistence requires task_id and job_id")
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    if not task or not job_id or not charge_ref_id:
+        raise RuntimeError("Kling Turbo taskId persistence requires task_id, job_id and charge_ref_id")
     job["resume_task_id"] = task
     job["provider_task_id"] = task
     attempt = 0
     while True:
         attempt += 1
         try:
+            ledger_saved = await asyncio.to_thread(
+                patch_wan3_charge_meta,
+                charge_ref_id,
+                {
+                    "provider_task_id": task,
+                    "kling3_turbo_recovery_open": False,
+                    "kling3_turbo_submission_started": True,
+                    "kling3_turbo_recovery_closed_at": datetime.now(timezone.utc).isoformat(),
+                },
+                charge_reason="kling3_turbo_create",
+            )
+            if not ledger_saved:
+                raise RuntimeError("Kling Turbo taskId was not persisted in the source billing ledger")
             await set_reliable_job_state(
                 queue_name=KLING3_TURBO_QUEUE_NAME,
                 job_id=job_id,
@@ -1252,12 +1556,59 @@ async def _kling3_turbo_persist_task_id(*, job: Dict[str, Any], task_id: str) ->
         await asyncio.sleep(min(5.0, 0.5 * attempt))
 
 
+async def _kling3_turbo_resolve_task_id(*, job: Dict[str, Any], state: Optional[Dict[str, Any]]) -> str:
+    task_id = str(
+        (state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or ""
+    ).strip()
+    if task_id:
+        return task_id
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    job_id = str(job.get("job_id") or "").strip()
+    if not charge_ref_id or not job_id:
+        raise RuntimeError("Kling Turbo recovery requires charge_ref_id and job_id")
+    meta = await asyncio.to_thread(
+        get_wan3_charge_meta, charge_ref_id, charge_reason="kling3_turbo_create"
+    )
+    meta = meta if isinstance(meta, dict) else {}
+    task_id = str(meta.get("provider_task_id") or "").strip()
+    if task_id:
+        await set_reliable_job_state(
+            queue_name=KLING3_TURBO_QUEUE_NAME,
+            job_id=job_id,
+            updates={"task_id": task_id, "phase": "provider_running", "recovered_from": "billing_ledger"},
+            ttl_sec=30 * 24 * 3600,
+        )
+        return task_id
+    if meta.get("kling3_turbo_submission_started") or meta.get("kling3_turbo_manual_review_required"):
+        raise Kling3TurboSubmissionUnknownError(
+            f"Kling Turbo submission is ambiguous without taskId; job={job_id}"
+        )
+    return ""
+
+
+async def _kling3_turbo_mark_provider_submission_started(job: Dict[str, Any]) -> None:
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    if not charge_ref_id:
+        raise RuntimeError("Kling Turbo pre-submit marker requires charge_ref_id")
+    saved = await asyncio.to_thread(
+        patch_wan3_charge_meta,
+        charge_ref_id,
+        {
+            "kling3_turbo_submission_started": True,
+            "kling3_turbo_submission_started_at": datetime.now(timezone.utc).isoformat(),
+        },
+        charge_reason="kling3_turbo_create",
+    )
+    if not saved:
+        raise RuntimeError("Kling Turbo pre-submit marker was not confirmed in billing ledger")
+
+
 async def _kling3_turbo_lease_heartbeat(job: Dict[str, Any]) -> None:
     while True:
         await asyncio.sleep(float(KLING3_TURBO_RELIABLE_TOUCH_SEC))
         owned = await touch_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job)
         if owned is False:
-            raise RuntimeError(f"Grok reliable lease lost for job={job.get('job_id')}")
+            raise RuntimeError(f"Kling Turbo reliable lease lost for job={job.get('job_id')}")
 
 
 async def _kling3_turbo_worker_slot(slot: int) -> None:
@@ -1285,29 +1636,40 @@ async def _kling3_turbo_worker_slot(slot: int) -> None:
                 job = None
                 continue
 
-            resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
-            phase = str((state or {}).get("phase") or "").strip().lower()
-            if not resume_task_id and phase == "provider_submission_started":
-                await set_reliable_job_state(
-                    queue_name=GROK_RELIABLE_QUEUE_NAME, job_id=job_id,
-                    updates={"terminal": "review_required", "phase": "review_required",
-                             "error_code": "provider_submission_unknown",
-                             "charge_ref_id": str(job.get("charge_ref_id") or ""),
-                             "user_id": int(job.get("user_id") or 0),
-                             "chat_id": int(job.get("chat_id") or 0)},
-                    ttl_sec=30 * 24 * 3600,
+            resume_task_id = await _kling3_turbo_resolve_task_id(job=job, state=state)
+            if not resume_task_id:
+                meta = await asyncio.to_thread(
+                    get_wan3_charge_meta,
+                    str(job.get("charge_ref_id") or ""),
+                    charge_reason="kling3_turbo_create",
                 )
-                await ack_reliable_job(queue_name=GROK_RELIABLE_QUEUE_NAME, job=job)
-                print(f"[workspace_media/grok] quarantined ambiguous submission job={job_id}", flush=True)
-                job = None
-                continue
+                if isinstance(meta, dict) and (
+                    meta.get("kling3_turbo_submission_started") or meta.get("kling3_turbo_manual_review_required")
+                ):
+                    await set_reliable_job_state(
+                        queue_name=KLING3_TURBO_QUEUE_NAME, job_id=job_id,
+                        updates={"terminal": "review_required", "phase": "review_required",
+                                 "error_code": "provider_submission_unknown",
+                                 "charge_ref_id": str(job.get("charge_ref_id") or ""),
+                                 "user_id": int(job.get("user_id") or 0),
+                                 "chat_id": int(job.get("chat_id") or 0)},
+                        ttl_sec=30 * 24 * 3600,
+                    )
+                    await ack_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job)
+                    print(f"[workspace_media/kling3_turbo] quarantined ambiguous submission job={job_id}", flush=True)
+                    job = None
+                    continue
 
             async def _persist(task_id: str) -> None:
                 await _kling3_turbo_persist_task_id(job=job, task_id=task_id)
 
             async def _run_job() -> bool:
                 async with kling3_turbo_reliable_sem:
-                    return bool(await process_tg_kling3_turbo_video_job(job, on_provider_task_id=_persist))
+                    return bool(await process_tg_kling3_turbo_video_job(
+                        job,
+                        on_provider_task_id=_persist,
+                        before_provider_submit=lambda: _kling3_turbo_mark_provider_submission_started(job),
+                    ))
 
             if resume_task_id:
                 job["resume_task_id"] = resume_task_id
@@ -1382,6 +1744,7 @@ async def _kling3_turbo_worker_slot(slot: int) -> None:
             if job_id:
                 while True:
                     try:
+                        charge_ref_id = str((job or {}).get("charge_ref_id") or "").strip()
                         await set_reliable_job_state(
                             queue_name=KLING3_TURBO_QUEUE_NAME,
                             job_id=job_id,
@@ -1389,12 +1752,23 @@ async def _kling3_turbo_worker_slot(slot: int) -> None:
                                 "terminal": "review_required",
                                 "phase": "review_required",
                                 "error_code": "provider_submission_unknown",
-                                "charge_ref_id": str((job or {}).get("charge_ref_id") or ""),
+                                "charge_ref_id": charge_ref_id,
                                 "user_id": int((job or {}).get("user_id") or 0),
                                 "chat_id": int((job or {}).get("chat_id") or 0),
                             },
                             ttl_sec=30 * 24 * 3600,
                         )
+                        ledger_saved = await asyncio.to_thread(
+                            patch_wan3_charge_meta,
+                            charge_ref_id,
+                            {
+                                "kling3_turbo_manual_review_required": True,
+                                "kling3_turbo_manual_review_at": datetime.now(timezone.utc).isoformat(),
+                            },
+                            charge_reason="kling3_turbo_create",
+                        )
+                        if not ledger_saved:
+                            raise RuntimeError("Kling Turbo manual-review state was not confirmed in billing ledger")
                         await ack_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job)
                         break
                     except Exception as state_exc:
@@ -1456,7 +1830,7 @@ async def _grok_lease_heartbeat(job: Dict[str, Any]) -> None:
 
 
 async def _grok_worker_slot(slot: int) -> None:
-    consumer = f"workspace_media:veo31_fast_relax:{os.getpid()}:{slot}"
+    consumer = f"workspace_media:grok:{os.getpid()}:{slot}"
     print(f"[workspace_media] grok reliable slot={slot} queue={GROK_RELIABLE_QUEUE_NAME}", flush=True)
     while True:
         job: Optional[Dict[str, Any]] = None
@@ -1485,7 +1859,7 @@ async def _grok_worker_slot(slot: int) -> None:
             phase = str((state or {}).get("phase") or "").strip().lower()
             if not resume_task_id and phase == "provider_submission_started":
                 await set_reliable_job_state(
-                    queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job_id=job_id,
+                    queue_name=GROK_RELIABLE_QUEUE_NAME, job_id=job_id,
                     updates={"terminal": "review_required", "phase": "review_required",
                              "error_code": "provider_submission_unknown",
                              "charge_ref_id": str(job.get("charge_ref_id") or ""),
@@ -1493,8 +1867,8 @@ async def _grok_worker_slot(slot: int) -> None:
                              "chat_id": int(job.get("chat_id") or 0)},
                     ttl_sec=30 * 24 * 3600,
                 )
-                await ack_reliable_job(queue_name=VEO31_FAST_RELAX_QUEUE_NAME, job=job)
-                print(f"[workspace_media/veo31_fast_relax] quarantined ambiguous submission job={job_id}", flush=True)
+                await ack_reliable_job(queue_name=GROK_RELIABLE_QUEUE_NAME, job=job)
+                print(f"[workspace_media/grok] quarantined ambiguous submission job={job_id}", flush=True)
                 job = None
                 continue
 
