@@ -186,6 +186,11 @@ def _as_occurrence_date(value, field):
     """
     if isinstance(value, datetime):
         if value.tzinfo is None or value.utcoffset() is None:
+            # PostgreSQL may materialize an ISO calendar date stored in a
+            # timestamp-without-time-zone column as midnight. Preserve that
+            # date-only meaning; reject actual wall-clock timestamps without TZ.
+            if value.time().isoformat() == "00:00:00":
+                return value.date()
             raise ValueError(f"{field} timestamp must include a timezone")
         return value.date()
     if isinstance(value, date):
@@ -202,4 +207,4 @@ def _as_occurrence_date(value, field):
                 return timestamp.date()
             except ValueError:
                 pass
-    raise ValueError(f"{field} must be a valid ISO date or timezone-aware timestamp")
+    raise ValueError(f"{field} must be a valid ISO date or timestamp; timestamps require a timezone")
