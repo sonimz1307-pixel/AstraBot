@@ -471,3 +471,30 @@ unique constraint on the intended idempotency key. A Python-side existence
 check is not sufficient for concurrent deliveries.
 
 No live Supabase schema or function was queried or changed in this audit.
+
+## Release gate — Stars atomic credit and refund candidate scope (2026-12-19)
+
+Repository review confirms that `billing_db.add_tokens()` forwards `p_ref_id`
+to `nabex_balance_change`, but the repository does not contain the deployed
+function definition or a schema-level uniqueness contract for repeated
+`(reason, ref_id)`. The ordinary customer Stars top-up still omits
+`ref_id`; the admin-only Stars path uses a deterministic UUIDv5 helper but
+also performs a Python-side `ledger_ref_exists` pre-check. Neither path is
+sufficient evidence of atomic replay protection under concurrent webhook
+delivery.
+
+Release gate: do not wire deterministic Stars references into customer
+payments until the exact deployed RPC definition and unique/idempotency
+constraint are reviewed in the authorized staging environment. Require
+concurrent duplicate-charge tests proving one balance credit and one durable
+partner event. A missing Telegram charge ID must not be replaced with a
+reusable invoice payload as the payment identity.
+
+The repository also contains `docs/ATOMIC_REFUND_SOURCE_CANDIDATE.sql`
+and a disposable PostgreSQL regression fixture. They are review candidates,
+not approved migrations. They cover six refund reasons and reject mismatched
+source user, amount, reason, metadata, ambiguous debit rows, and conflicting
+historical credits. They must remain unapplied until their advisory-lock
+namespace is verified against the exact existing charge RPCs and the tests
+exercise concurrent charge/refund races. No Supabase or live database was
+queried or changed during this review.
