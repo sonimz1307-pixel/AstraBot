@@ -55,6 +55,38 @@ CREATE INDEX partner_outbox_lab_due_idx
   ON partner_outbox_lab.partner_event_outbox (next_attempt_at, event_id)
   WHERE state IN ('pending', 'processing');
 
+CREATE TABLE partner_outbox_lab.partner_commissions (
+  commission_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  provider text NOT NULL,
+  source_payment_id text NOT NULL,
+  referred_user_id bigint NOT NULL CHECK (referred_user_id > 0),
+  commission_amount_kopecks bigint NOT NULL CHECK (commission_amount_kopecks > 0),
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  UNIQUE (provider, source_payment_id)
+);
+
+CREATE OR REPLACE FUNCTION partner_outbox_lab.apply_commission(
+  p_provider text, p_source_payment_id text, p_referred_user_id bigint,
+  p_commission_amount_kopecks bigint
+) RETURNS boolean LANGUAGE plpgsql AS $
+DECLARE v_existing partner_outbox_lab.partner_commissions%ROWTYPE;
+BEGIN
+  INSERT INTO partner_outbox_lab.partner_commissions(
+    provider,source_payment_id,referred_user_id,commission_amount_kopecks
+  ) VALUES (p_provider,p_source_payment_id,p_referred_user_id,p_commission_amount_kopecks)
+  ON CONFLICT (provider,source_payment_id) DO NOTHING;
+  IF FOUND THEN RETURN true; END IF;
+
+  SELECT * INTO v_existing FROM partner_outbox_lab.partner_commissions
+  WHERE provider=p_provider AND source_payment_id=p_source_payment_id;
+  IF v_existing.referred_user_id <> p_referred_user_id
+     OR v_existing.commission_amount_kopecks <> p_commission_amount_kopecks THEN
+    RAISE EXCEPTION 'commission identity payload conflict';
+  END IF;
+  RETURN false;
+END;
+$;
+
 -- Simulates one payment-application transaction: payment, balance ledger and
 -- partner outbox are committed together or rolled back together.
 CREATE OR REPLACE FUNCTION partner_outbox_lab.apply_payment(
@@ -202,3 +234,59 @@ BEGIN
   END IF;
 END;
 $rollback$;
+
+-- Commission ledger is the final idempotency boundary, even if delivery repeats.
+DO $commission$
+BEGIN
+  IF NOT partner_outbox_lab.apply_commission('yookassa','yk-1',202,1500) THEN
+    RAISE EXCEPTION 'first commission was not applied';
+  END IF;
+  IF partner_outbox_lab.apply_commission('yookassa','yk-1',202,1500) THEN
+    RAISE EXCEPTION 'duplicate commission was applied twice';
+  END IF;
+  IF (SELECT count(*) FROM partner_outbox_lab.partner_commissions
+      WHERE provider='yookassa' AND source_payment_id='yk-1') <> 1 THEN
+    RAISE EXCEPTION 'commission idempotency invariant failed';
+  END IF;
+  BEGIN
+    PERFORM partner_outbox_lab.apply_commission('yookassa','yk-1',202,1501);
+    RAISE EXCEPTION 'conflicting commission payload was accepted';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='conflicting commission payload was accepted' THEN RAISE; END IF;
+    IF SQLERRM <> 'commission identity payload conflict' THEN RAISE; END IF;
+  END;
+END;
+$commission$;
+
+-- Retry exhaustion must move the event to dead-letter, not leave it cycling.
+DO $deadletter$
+DECLARE c record; attempt_no integer;
+BEGIN
+  INSERT INTO partner_outbox_lab.partner_event_outbox(
+    provider,source_payment_id,referred_user_id,payment_amount_kopecks,purchased_tokens
+  ) VALUES ('tbank','tb-dead-letter',505,9000,450);
+
+  FOR attempt_no IN 1..8 LOOP
+    SELECT * INTO c FROM partner_outbox_lab.claim_one('retry-worker',60);
+    IF c.source_payment_id <> 'tb-dead-letter' THEN
+      RAISE EXCEPTION 'unexpected event claimed during dead-letter test';
+    END IF;
+    IF NOT partner_outbox_lab.schedule_retry(c.event_id,'retry-worker',c.lease_token,'provider_unavailable') THEN
+      RAISE EXCEPTION 'valid lease failed to schedule retry %', attempt_no;
+    END IF;
+    IF attempt_no < 8 THEN
+      UPDATE partner_outbox_lab.partner_event_outbox
+        SET next_attempt_at=clock_timestamp()-interval '1 second'
+        WHERE event_id=c.event_id;
+    END IF;
+  END LOOP;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM partner_outbox_lab.partner_event_outbox
+    WHERE provider='tbank' AND source_payment_id='tb-dead-letter'
+      AND state='dead_letter' AND attempts=8 AND lease_token IS NULL
+  ) THEN
+    RAISE EXCEPTION 'retry exhaustion did not produce a clean dead-letter record';
+  END IF;
+END;
+$deadletter$;
