@@ -1156,7 +1156,7 @@ async def process_tg_kling3_kie_video_job(
         )
         if not original_exists:
             raise RuntimeError("Kling 3.0 refund cannot verify original charge")
-        await asyncio.to_thread(
+        refunded = await asyncio.to_thread(
             refund_wan3_once,
             user_id,
             charge_tokens,
@@ -1164,6 +1164,12 @@ async def process_tg_kling3_kie_video_job(
             ref_id=charge_ref_id,
             meta={"origin": "tg_kling3_kie", "stage": stage, "error": str(error)[:300]},
         )
+        if not refunded:
+            already_refunded = await asyncio.to_thread(
+                ledger_ref_exists, reason=refund_reason, ref_id=charge_ref_id
+            )
+            if not already_refunded:
+                raise RuntimeError("Kling 3.0 atomic refund was not confirmed")
 
     try:
         if not known_task_id:
