@@ -40,7 +40,7 @@ begin
     if p_amount is null or p_amount <= 0 then
         raise exception 'WAN3_INVALID_AMOUNT' using errcode = '22023';
     end if;
-    if p_reason is null or p_reason not in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create', 'workspace_topaz_photo', 'kling3_turbo_create') then
+    if p_reason is null or p_reason not in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create', 'workspace_topaz_photo') then
         raise exception 'WAN3_INVALID_REASON:%', coalesce(p_reason, '<null>') using errcode = '22023';
     end if;
     if p_ref_id is null then
@@ -95,7 +95,7 @@ begin
      limit 1;
     v_existing_found := FOUND;
 
-    if p_reason in ('kling3_kie_create', 'kling3_turbo_create') then
+    if p_reason in ('kling3_kie_create', 'kling3_turbo_create', 'workspace_topaz_photo') then
         select count(*) into v_existing_count
           from public.bot_balance_ledger l
          where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create', 'workspace_topaz_photo')
