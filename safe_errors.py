@@ -27,8 +27,10 @@ _NAMED_SECRET = re.compile(
 )
 _URL_PASSWORD = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^\s/@:]+:)[^\s/@]+(@)", re.I)
 _QUERY_SENSITIVE = re.compile(
-    r"([?&](?:telegram_user_id|telegram_id|user_id|chat_id|customer_id|account_id|"
-    r"email|phone|id|token|access_token|refresh_token|api_key|authorization)=)([^&#\s]*)", re.I
+    r"([?&](?:telegram[_-]?user[_-]?id|telegram[_-]?id|user[_-]?id|chat[_-]?id|"
+    r"customer[_-]?id|account[_-]?id|session[_-]?id|email(?:[_-]?address)?|"
+    r"phone(?:[_-]?number)?|id|access[_-]?token|refresh[_-]?token|token|"
+    r"api[_-]?key|authorization|client[_-]?secret|password)=)([^&#\\s]*)", re.I
 )
 
 
