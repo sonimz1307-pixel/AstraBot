@@ -1,0 +1,44 @@
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class TopazSubmissionRecoveryTests(unittest.TestCase):
+    def test_create_and_poll_are_separate_and_prediction_id_is_handed_off_first(self):
+        source = (ROOT / "app" / "routers" / "web_workspace_api.py").read_text(encoding="utf-8")
+        start = source.index("async def _run_workspace_topaz(")
+        end = source.index("\ndef _strip_workspace_image_optional_columns", start)
+        helper = source[start:end]
+        create_at = helper.index("create_topaz_image_prediction(params)")
+        persist_at = helper.index("on_prediction_id(task_id)")
+        poll_at = helper.index("wait_topaz_image_prediction(task_id)")
+        self.assertLess(create_at, persist_at)
+        self.assertLess(persist_at, poll_at)
+        self.assertNotIn("create_and_poll_prediction", helper)
+        self.assertNotIn("run_topaz_image_upscale", helper)
+
+    def test_worker_persists_pre_submit_marker_and_task_id_before_polling(self):
+        source = (ROOT / "app" / "services" / "workspace_worker_jobs.py").read_text(encoding="utf-8")
+        start = source.index('elif provider == "topaz_photo":')
+        end = source.index('elif provider in {"two_images", "nano_banana_pro"}:', start)
+        block = source[start:end]
+        self.assertIn("TOPAZ_SUBMISSION_MARKER", block)
+        self.assertIn("Topaz submission outcome is ambiguous", block)
+        self.assertIn('"provider_task_id": task', block)
+        self.assertIn("prediction_id=topaz_task_id or None", block)
+        self.assertLess(block.index("_persist_topaz_task_id(topaz_task_id)"), block.index("ww._run_workspace_topaz("))
+
+    def test_ambiguous_topaz_failures_are_not_auto_refunded(self):
+        source = (ROOT / "app" / "services" / "workspace_worker_jobs.py").read_text(encoding="utf-8")
+        start = source.index("    except Exception as e:", source.index('elif provider == "topaz_photo":'))
+        end = source.index("        if isinstance(e, GPTImage26KIEPendingError):", start)
+        block = source[start:end]
+        self.assertIn('if provider == "topaz_photo":', block)
+        self.assertIn("Never auto-refund or re-create", block)
+        self.assertLess(block.index('if provider == "topaz_photo":'), block.index("if charge_tokens > 0:") if "if charge_tokens > 0:" in block else len(block))
+
+
+if __name__ == "__main__":
+    unittest.main()
