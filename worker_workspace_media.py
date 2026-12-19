@@ -547,6 +547,41 @@ async def _wan3_reconcile_refunds_once() -> None:
                 print(f"[workspace_media/wan3] refund existence check failed ref={ref_id}: {exc}", flush=True)
                 continue
 
+            if topaz_terminal_failure_confirmed:
+                # Topaz uses the legacy workspace_image list queue, not the
+                # Wan3 reliable Stream. A provider-confirmed terminal failure
+                # with the exact persisted prediction ID is sufficient evidence
+                # to settle the exact source debit; do not gate this refund on
+                # an unrelated Stream receipt.
+                refunded = await asyncio.to_thread(
+                    refund_wan3_once,
+                    user_id,
+                    tokens,
+                    reason=refund_reason,
+                    ref_id=ref_id,
+                    meta={
+                        "origin": "workspace_topaz_terminal_failure",
+                        "stage": "provider_terminal_failure",
+                        "generation_id": str(generation.get("id") or job_id),
+                        "provider_task_id": generation_task_id,
+                        "provider_status": generation.get("error_code"),
+                    },
+                )
+                if not refunded:
+                    raise RuntimeError(f"Topaz terminal refund was not confirmed ref={ref_id}")
+                await asyncio.to_thread(
+                    mark_wan3_refund_reconciled,
+                    ref_id,
+                    stage="topaz_provider_terminal_failure",
+                    charge_reason=charge_reason,
+                )
+                print(
+                    f"[workspace_media/topaz] confirmed terminal failure refunded "
+                    f"generation={generation.get('id') or job_id} ref={ref_id} tokens={tokens}",
+                    flush=True,
+                )
+                continue
+
             known = await wan3_reliable_enqueue_known(queue_name=queue_name, job_id=job_id, make_durable=True)
             if known is None:
                 continue
