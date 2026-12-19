@@ -67,6 +67,10 @@ def verify_signed_financial_manifest(
         raise FinancialManifestVerificationError("Manifest fields are missing or unexpected")
     if manifest["version"] != 1 or type(manifest["version"]) is not int:
         raise FinancialManifestVerificationError("Unsupported manifest version")
+    for field in ("manifest_id", "source_kind", "source_system", "source_account_id"):
+        value = manifest[field]
+        if not isinstance(value, str) or not value.strip() or value != value.strip():
+            raise FinancialManifestVerificationError(f"Manifest {field} must be a canonical non-empty string")
     for field, expected in (
         ("source_kind", expected_source_kind),
         ("source_system", expected_source_system),
@@ -93,9 +97,13 @@ def verify_signed_financial_manifest(
     key_id = manifest["signing_key_id"]
     if not isinstance(key_id, str) or not key_id.strip():
         raise FinancialManifestVerificationError("Manifest signing key ID is required")
-    encoded_key = (trusted_public_keys or {}).get(key_id)
+    if not isinstance(trusted_public_keys, dict):
+        raise FinancialManifestVerificationError("Trusted public-key registry is unavailable")
+    encoded_key = trusted_public_keys.get(key_id)
     if not isinstance(encoded_key, str):
         raise FinancialManifestVerificationError("Manifest signer is not in the trusted key registry")
+    if not isinstance(manifest["signature"], str):
+        raise FinancialManifestVerificationError("Manifest signature encoding is invalid")
     try:
         public_key = base64.b64decode(encoded_key, validate=True)
         signature = base64.b64decode(manifest["signature"], validate=True)
@@ -117,10 +125,6 @@ def verify_signed_financial_manifest(
     docs = manifest["documents"]
     if not isinstance(docs, list) or not docs:
         raise FinancialManifestVerificationError("Signed manifest must enumerate documents")
-    if not isinstance(document_contents, dict) or set(document_contents) != {
-        item.get("source_document") for item in docs if isinstance(item, dict)
-    }:
-        raise FinancialManifestVerificationError("Supplied documents do not exactly match signed manifest scope")
 
     controls = []
     seen = set()
@@ -163,6 +167,9 @@ def verify_signed_financial_manifest(
                 _canonical_json(signed_payload)
             ).hexdigest(),
         })
+
+    if not isinstance(document_contents, dict) or set(document_contents) != seen:
+        raise FinancialManifestVerificationError("Supplied documents do not exactly match signed manifest scope")
 
     return {
         "manifest_id": manifest["manifest_id"],
