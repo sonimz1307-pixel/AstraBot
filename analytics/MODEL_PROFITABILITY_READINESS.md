@@ -183,3 +183,12 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 - Added regression coverage for a linked Workspace account. The implementation does not yet merge or replay alias ledgers; that remains a separate task requiring a verified account-identity and balance-history strategy.
 - Code/test commits: `01835ce76f32814123a619329410d42f98a9247e` and `96998c1d3cb0a3f99a77697cec53d81cc325e989`. CI for the latest head must pass before this guard is considered verified.
 - Read-only scope discovery only; no database writes, migrations, deployment, production changes or Supabase access.
+
+
+## Workspace alias diagnostics (2026-12-19)
+
+- Scope discovery now returns a deterministic `linked_workspace_aliases` list and `linked_workspace_alias_count`, making the exact Workspace ID ↔ Telegram ID pairs visible to the reconciliation operator instead of exposing only a generic blocker.
+- Invalid/non-positive identity pairs now produce `invalid_workspace_account_identity_mapping` and remain blocking; they are not silently dropped.
+- Added regression coverage for both valid distinct-ID mappings and malformed identity mappings.
+- This is diagnostic visibility only: the system still does not merge separate ledgers or certify profitability when aliases are present. Full-history reconciliation must independently verify each ledger and balance before any alias can be cleared.
+- Code/test commits: `1f00572b74ec57709db43b44e3bbc3c122f4d603` and `6e846839117e3ebe001dd275cc9805a2ff24a8c2`. CI on the latest head is required.
