@@ -81,7 +81,7 @@ def reconcile_selected_cash_statement(
         cash_reports["tbank"] = {
             "gross_receipts_rub": tbank_register["gross_receipts_rub"],
             "cash_refunds_rub": None,
-            "payment_fees_rub": tbank_register["bank_fees_rub"] + tbank_register["fiscalization_agent_fees_rub"],
+            "payment_fees_rub": (tbank_register["payment_fees_rub"] if "payment_fees_rub" in tbank_register\n                                else tbank_register["bank_fees_rub"] + tbank_register["fiscalization_agent_fees_rub"]),
             "source_authenticity_verified": tbank_register.get("source_authenticity_verified") is True,
             "source_coverage_verified": tbank_register.get("source_coverage_verified") is True,
             "verification_status": tbank_register.get("verification_status", "unsigned_original_register"),
@@ -90,20 +90,31 @@ def reconcile_selected_cash_statement(
 
     cash_fields = {"receipts": "gross_receipts_rub", "cash_refunds": "cash_refunds_rub",
                    "payment_fees": "payment_fees_rub"}
+    recorded_fields = {
+        "receipts": ("gross_receipts_rub", "gross_receipts_rub"),
+        "cash_refunds": ("recorded_cash_refunds_rub", "cash_refunds_rub"),
+        "payment_fees": ("recorded_payment_fees_rub", "payment_fees_rub"),
+    }
     recorded_cash_by_processor = {
+        processor: {
+            component: report.get(recorded_key, report.get(verified_key))
+            for component, (recorded_key, verified_key) in recorded_fields.items()
+        }
+        for processor, report in cash_reports.items()
+    }
+    # Diagnostic recorded amounts are deliberately separate from amounts
+    # eligible for financial aggregation.
+    cash_by_processor = {
         processor: {component: report.get(field) for component, field in cash_fields.items()}
         for processor, report in cash_reports.items()
     }
-    cash_by_processor = {
-        processor: (
-            values if processor != "tbank" or (
-                cash_reports[processor].get("source_authenticity_verified") is True
-                and cash_reports[processor].get("source_coverage_verified") is True
-                and cash_reports[processor].get("release_eligible") is True
-            ) else {component: None for component in cash_fields}
-        )
-        for processor, values in recorded_cash_by_processor.items()
-    }
+    for processor, report in cash_reports.items():
+        if processor == "tbank" and not (
+            report.get("source_authenticity_verified") is True
+            and report.get("source_coverage_verified") is True
+            and report.get("release_eligible") is True
+        ):
+            cash_by_processor[processor] = {component: None for component in cash_fields}
     # Processor-local IDs are not globally comparable: a YooKassa payment
     # and a T-Bank order may represent the same underlying customer payment.
     # Until a signed cross-processor identity map proves disjointness (or
