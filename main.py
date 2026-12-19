@@ -449,6 +449,7 @@ async def _enqueue_partner_topup_event(
     tokens: int,
     provider: str,
     meta: Optional[Dict[str, Any]] = None,
+    raise_on_error: bool = False,
 ) -> None:
     raw_user_id = int(user_id or 0)
     partner_referred_user_id = _resolve_partner_referred_user_id(raw_user_id)
@@ -479,6 +480,8 @@ async def _enqueue_partner_topup_event(
             print(f"[partner] failed to enqueue topup event: {exc}", flush=True)
         except Exception:
             pass
+        if raise_on_error:
+            raise
 
 
 PARTNER_PAYOUT_STATE_PREFIX = "partner_payout_"
@@ -10427,12 +10430,16 @@ async def yookassa_webhook(request: Request):
         return Response(status_code=500, content="processing error")
 
     if str(result.get("status") or "") == "applied":
-        await _yookassa_post_apply_side_effects(result, event=event or "payment.succeeded")
+        await _yookassa_post_apply_side_effects(
+            result, event=event or "payment.succeeded", require_partner_delivery=True,
+        )
 
     return {"ok": True}
 
 
-async def _yookassa_post_apply_side_effects(result: Dict[str, Any], *, event: str) -> None:
+async def _yookassa_post_apply_side_effects(
+    result: Dict[str, Any], *, event: str, require_partner_delivery: bool = False
+) -> None:
     """Non-critical notifications/partner accounting after the financial commit."""
     uid = int(result.get("user_id") or 0)
     payment_id = str(result.get("payment_id") or "").strip()
@@ -10451,9 +10458,11 @@ async def _yookassa_post_apply_side_effects(result: Dict[str, Any], *, event: st
             tokens=tokens,
             provider="yookassa",
             meta={"event": event, "status": "succeeded", "payment_type": payment_type},
+            raise_on_error=require_partner_delivery,
         )
     except Exception:
-        pass
+        if require_partner_delivery:
+            raise
 
     if not bool(result.get("newly_applied")):
         return
