@@ -52,6 +52,29 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
             # Each isolated async test owns a fresh loop; close the shared pool before it ends.
             await queue_redis._reset_redis_client(self.queue_name)
 
+    async def test_reconciler_requires_a_live_matching_entry_before_confirming(self):
+        from wan3_reliable import wan3_reliable_enqueue_known, wan3_release_enqueue_marker
+
+        args = dict(queue_name=self.queue_name, job_id=self.job_id)
+        key = queue_redis._reliable_dedupe_key(self.queue_name, self.job_id)
+        self.assertIs(await wan3_reliable_enqueue_known(**args), False)
+        await queue_redis.enqueue_reliable_job({"job_id": self.job_id}, self.queue_name)
+        self.assertIs(await wan3_reliable_enqueue_known(**args, make_durable=False), True)
+        self.assertGreater(await self.redis.ttl(key), 0)
+        self.assertIs(await wan3_reliable_enqueue_known(**args), True)
+        self.assertEqual(await self.redis.ttl(key), -1)
+        await wan3_release_enqueue_marker(**args)
+        self.assertGreater(await self.redis.ttl(key), 0)
+        await self.redis.xdel(self.stream, await self.redis.get(key))
+        self.assertIsNone(await wan3_reliable_enqueue_known(**args))
+        self.assertEqual(await self.redis.ttl(key), -1)
+        other = await self.redis.xadd(self.stream, {"job_id": "unrelated"})
+        for value in (other, "1", "broken"):
+            await self.redis.set(key, value, ex=60)
+            self.assertIsNone(await wan3_reliable_enqueue_known(**args))
+            self.assertEqual(await self.redis.ttl(key), -1)
+        self.assertEqual(await self.redis.xlen(self.stream), 1)
+
     async def test_enqueue_deduplicates_and_ack_clears_pending_entry(self):
         job = {
             "job_id": self.job_id,
