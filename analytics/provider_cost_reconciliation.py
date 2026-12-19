@@ -142,6 +142,9 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
     result["invoice_verified"] = bool(
         result["source_coverage_verified"]
         and result["source_coverage_authenticity_verified"]
+        and authenticated_coverage
+        and authenticated_coverage.get("source_scope_authority_verified") is True
+        and authenticated_coverage.get("release_eligible") is True
         and result["is_reconciled"]
     )
     # Internal staging evidence only; never expose these identifiers over MCP.
