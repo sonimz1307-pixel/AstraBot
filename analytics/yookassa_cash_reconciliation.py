@@ -108,7 +108,7 @@ def reconcile_yookassa_cash(connection, *, payment_ids, expected_refunds=None,
         raise ValueError("Recorded cash refunds do not match supplied expected refund IDs")
     refund_ids_match = expected is not None and expected == recorded
 
-    by_shop = [dict(shop_account=account, shop_id=shop_id, **_cash_totals(summary, expected is not None))
+    by_shop = [dict(shop_account=account, shop_id=shop_id, **_cash_totals(summary, False))
                for (account, shop_id), summary in sorted(shops.items())]
     totals = dict(payment_count=len(payments), succeeded_refund_count=len(recorded),
                   gross_receipts_rub=sum((row["gross_receipts_rub"] for row in by_shop), _ZERO),
