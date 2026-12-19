@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from telegram_seo_attribution import SEO_SOURCES
+from seo_conversion_privacy_fixture import project_private_fixture
 
 BASE_FIELDS = (
     "observed_users", "verified_new_registrations", "known_existing_users",
@@ -99,7 +100,7 @@ def project_fixture_report(report):
     }
 
 
-def create_fixture_app(*, loader, authorize=None):
+def create_fixture_app(*, loader, support_loader=None, authorize=None):
     """ASGI factory for isolated tests only. Deny by default, no runtime mount."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -122,7 +123,8 @@ def create_fixture_app(*, loader, authorize=None):
             return JSONResponse({"ok": False, "error": "fixed fixture report only"}, status_code=400)
         try:
             data = await asyncio.wait_for(loader(), timeout=2.0)
-            return JSONResponse(project_fixture_report(data))
+            support = {} if support_loader is None else await asyncio.wait_for(support_loader(), timeout=2.0)
+            return JSONResponse(project_private_fixture(data, support))
         except Exception:
             return JSONResponse({"ok": False, "error": "fixture report unavailable"}, status_code=503)
 
@@ -139,7 +141,8 @@ def create_fixture_app(*, loader, authorize=None):
         try:
             from seo_conversion_dashboard_fixture import render_fixture_report
             data = await asyncio.wait_for(loader(), timeout=2.0)
-            return HTMLResponse(render_fixture_report(data), headers={
+            support = {} if support_loader is None else await asyncio.wait_for(support_loader(), timeout=2.0)
+            return HTMLResponse(render_fixture_report(data, support), headers={
                 "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
                 "Referrer-Policy": "no-referrer",
             })
