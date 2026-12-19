@@ -8,7 +8,8 @@ from uuid import uuid4
 
 from billing_db import ensure_user_row, get_balance, ledger_ref_exists
 from wan3_billing import (
-    Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending, refund_wan3_once,
+    Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending,
+    patch_wan3_charge_meta, refund_wan3_once,
 )
 from kling3_kie_flow import Kling3KieError, normalize_kling3_kie_elements, upload_kling3_kie_input_bytes
 from kling3_kie_pricing import (
@@ -20,7 +21,7 @@ from kling3_kie_pricing import (
     normalize_kling3_kie_mode,
     normalize_kling3_kie_shots,
 )
-from queue_redis import enqueue_reliable_job
+from queue_redis import enqueue_reliable_job, reliable_job_was_enqueued
 
 
 def _parse_multishot_prompt(text: str) -> List[Dict[str, Any]]:
@@ -232,8 +233,33 @@ async def handle_kling3_kie_wait_prompt(
     try:
         await enqueue_reliable_job(job, queue_name=queue_name)
     except Exception as exc:
-        try:
-            # Persist the refund obligation before attempting the immediate credit.
+        # A Redis timeout can happen after XADD committed. Confirm the atomic
+        # enqueue receipt before refunding; an unavailable proof is manual review.
+        enqueue_proof = await reliable_job_was_enqueued(queue_name=queue_name, job_id=job_id)
+        if enqueue_proof is True:
+            print(f"[kling3_kie] enqueue confirmed after transient error job={job_id}", flush=True)
+        elif enqueue_proof is None:
+            review_saved = patch_wan3_charge_meta(
+                ref_id,
+                {
+                    "wan3_manual_review_required": True,
+                    "wan3_recovery_open": False,
+                    "wan3_manual_review_reason": "redis_enqueue_outcome_unknown",
+                    "wan3_manual_review_at": datetime.now().astimezone().isoformat(),
+                },
+                charge_reason="kling3_kie_create",
+            )
+            await tg_send_message(
+                chat_id,
+                f"⏳ Запрос Kling 3.0 - New принят на проверку состояния очереди. "
+                f"Повторный запуск и автоматический возврат отключены до сверки. Код: {ref_id[-8:]}",
+                reply_markup=_main_menu_for(user_id),
+            )
+            print(f"[kling3_kie] enqueue outcome unknown ref={ref_id} review_saved={review_saved}", flush=True)
+            return True
+        else:
+            try:
+                # Persist the refund obligation before attempting the immediate credit.
             # The worker reconciler can then recover it after process/Redis outages.
             marked = mark_wan3_refund_pending(
                 ref_id,
@@ -265,12 +291,12 @@ async def handle_kling3_kie_wait_prompt(
             )
             print(f"[kling3_kie] enqueue refund pending ref={ref_id}: {refund_exc}", flush=True)
             return True
-        await tg_send_message(
-            chat_id,
-            "❌ Не удалось поставить Kling 3.0 - New в очередь. Токены возвращены.",
-            reply_markup=_main_menu_for(user_id),
-        )
-        return True
+            await tg_send_message(
+                chat_id,
+                "❌ Не удалось поставить Kling 3.0 - New в очередь. Токены возвращены.",
+                reply_markup=_main_menu_for(user_id),
+            )
+            return True
 
     await tg_send_message(
         chat_id,

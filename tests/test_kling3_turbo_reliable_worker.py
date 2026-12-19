@@ -299,5 +299,16 @@ class Kling3TurboProcessorTests(unittest.IsolatedAsyncioTestCase):
             await delete_reliable_job_state(queue_name=queue_name, job_id=job_id)
 
 
+    def test_enqueue_timeout_requires_durable_proof_before_refund(self):
+        from pathlib import Path
+        source = (Path(__file__).resolve().parents[1] / "kling3_turbo_telegram_handler.py").read_text(encoding="utf-8")
+        proof = source.index("reliable_job_was_enqueued")
+        refund = source.index("mark_wan3_refund_pending", proof)
+        self.assertLess(proof, refund)
+        self.assertIn('if enqueue_proof is None:', source)
+        self.assertIn('"kling3_turbo_manual_review_required": True', source)
+        self.assertIn('if enqueue_proof is True:', source)
+
+
 if __name__ == "__main__":
     unittest.main()

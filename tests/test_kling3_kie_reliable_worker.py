@@ -457,5 +457,15 @@ class Kling3KieReconcilerSafetyTests(unittest.TestCase):
         self.assertIn("provider acceptance is unknown", reconciler)
 
 
+    def test_enqueue_timeout_requires_durable_proof_before_refund(self):
+        source = (ROOT / "kling3_kie_telegram_handler.py").read_text(encoding="utf-8")
+        proof = source.index("reliable_job_was_enqueued")
+        refund = source.index("mark_wan3_refund_pending", proof)
+        self.assertLess(proof, refund)
+        self.assertIn('if enqueue_proof is None:', source)
+        self.assertIn('"wan3_manual_review_required": True', source)
+        self.assertIn('if enqueue_proof is True:', source)
+
+
 if __name__ == "__main__":
     unittest.main()
