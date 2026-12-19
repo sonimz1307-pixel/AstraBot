@@ -5230,7 +5230,7 @@ async def _handle_kling45_entry_message(message: Dict[str, Any]) -> bool:
     _set_mode(chat_id, user_id, "kling45_wait_prompt")
     await tg_send_message(
         chat_id,
-        "🎬 Kling 4.5 Preview\nПришли текстовый prompt. Стоимость будет рассчитана по выбранному режиму перед запуском.",
+        "🎬 Kling 4.5 Preview\nПервая версия: 1080p · 5 сек · 20 токенов. Пришли текстовый prompt.",
         reply_markup=_main_menu_for(user_id),
     )
     return True
