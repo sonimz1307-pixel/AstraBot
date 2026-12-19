@@ -19,6 +19,11 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
         self.private = Ed25519PrivateKey.generate()
         public = self.private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
         self.keys = {"trusted-export-key": base64.b64encode(public).decode("ascii")}
+        self.registry_patch = patch.dict(os.environ, {
+            "NABEX_FINANCIAL_MANIFEST_PUBLIC_KEYS_JSON": json.dumps(self.keys),
+        })
+        self.registry_patch.start()
+        self.addCleanup(self.registry_patch.stop)
         self.conn = Mock()
         self.conn.execute.return_value.fetchone.return_value = (True,)
 
@@ -61,7 +66,7 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
         )
         result = import_authenticated_provider_cost_csv_to_staging(
             self.conn, content=content, source_document="invoice.csv",
-            manifest=manifest, trusted_public_keys=self.keys,
+            manifest=manifest,
             source_system="kie-billing-export", account_id="kie-account-main",
             period_start="2026-12-01", period_end="2027-01-01",
         )
