@@ -93,7 +93,7 @@ class SyntheticReleaseLedger:
 
 
 def is_dominant_fixture_cell(contributor_amounts, *, max_single_share_bps=5000,
-                            max_top_two_share_bps=8000):
+                            max_top_two_share_bps=8000, max_top_three_share_bps=9000):
     """Diagnostic for synthetic fixtures only; never authorizes report release.
 
     Amounts must be independently supplied per-contributor integer kopecks.
@@ -107,8 +107,12 @@ def is_dominant_fixture_cell(contributor_amounts, *, max_single_share_bps=5000,
         raise ValueError("invalid single-contributor threshold")
     if type(max_top_two_share_bps) is not int or not 1 <= max_top_two_share_bps <= 10000:
         raise ValueError("invalid top-two threshold")
+    if type(max_top_three_share_bps) is not int or not 1 <= max_top_three_share_bps <= 10000:
+        raise ValueError("invalid top-three threshold")
     if max_top_two_share_bps < max_single_share_bps:
         raise ValueError("top-two threshold cannot be lower than single threshold")
+    if max_top_three_share_bps < max_top_two_share_bps:
+        raise ValueError("top-three threshold cannot be lower than top-two threshold")
     if any(not isinstance(key, str) or not key.startswith("fixture-")
            for key in contributor_amounts):
         raise ValueError("fixture contributor ids required")
@@ -124,4 +128,5 @@ def is_dominant_fixture_cell(contributor_amounts, *, max_single_share_bps=5000,
     positive.sort(reverse=True)
     # Integer arithmetic avoids floating-point disclosure-boundary drift.
     return (positive[0] * 10000 > total * max_single_share_bps
-            or sum(positive[:2]) * 10000 > total * max_top_two_share_bps)
+            or sum(positive[:2]) * 10000 > total * max_top_two_share_bps
+            or sum(positive[:3]) * 10000 > total * max_top_three_share_bps)
