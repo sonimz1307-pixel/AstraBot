@@ -198,3 +198,14 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 
 - Fixed the `test_period_ledger_event_missing_from_owner_history_blocks_discovery` cursor fixture to return an empty result for the additional read-only `workspace_accounts` lookup. The fixture now models the actual query sequence and preserves the intended missing-owner-history assertion.
 - No production code changed in this follow-up. Isolated analytics workflow was triggered for commit `bb1974f4f6bc28ab0d080a4a8bf0eef1ea0b3131`; result is pending and must be checked before declaring tests green.
+
+
+## Unsigned provider-coverage release gate (2026-12-19)
+
+- Found that `reconcile_imported_provider_costs` accepted caller-supplied `coverage_manifest` controls for a legacy completeness comparison and then promoted a matching count/total to `invoice_verified`.
+- This bypassed the Ed25519/raw-document verification boundary used by the authenticated import pipeline. Caller-supplied document names, counts and totals are diagnostic controls only; they do not prove source authenticity.
+- Closed the release gate: legacy coverage may still be calculated for diagnostics, but `source_coverage_verified`, `source_coverage_authenticity_verified` and `invoice_verified` remain false until signed manifest + original document bytes are verified at the reconciliation boundary.
+- Consequently provider cost totals, model profitability contributions and cash surplus/margin remain null when the only provenance is an unsigned coverage manifest.
+- Updated PostgreSQL integration expectations to assert this fail-closed behavior, including the cash statement and model reader paths.
+- Next implementation step: thread the original signed manifest and raw source document bytes through the reconciliation API, load trusted public keys only from operator-managed environment configuration, and verify exact account/source/period before release.
+- No SQL migrations, production changes, Supabase access or provider actions performed.
