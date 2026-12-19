@@ -27,10 +27,9 @@ def _validate_document_rows(entries, source_document):
 
 def _authenticated_import(
     conn, *, content, source_document, source_kind, parser, manifest,
-    trusted_public_keys, source_system, account_id, period_start, period_end,
+    source_system, account_id, period_start, period_end,
 ):
-    if trusted_public_keys is None:
-        trusted_public_keys = load_trusted_financial_manifest_public_keys()
+    trusted_public_keys = load_trusted_financial_manifest_public_keys()
     entries = parser(content)
     _validate_document_rows(entries, source_document)
     coverage = verify_authenticated_financial_source_coverage(
@@ -84,14 +83,14 @@ def import_payment_fee_csv_to_staging(conn, *, content, source_document):
 
 
 def import_authenticated_provider_cost_csv_to_staging(
-    conn, *, content, source_document, manifest, trusted_public_keys=None,
+    conn, *, content, source_document, manifest,
     source_system, account_id, period_start, period_end,
 ):
     """Verify signed provider invoice provenance and coverage before writing."""
     return _authenticated_import(
         conn, content=content, source_document=source_document,
         source_kind="provider_cost", parser=parse_provider_cost_csv,
-        manifest=manifest, trusted_public_keys=trusted_public_keys,
+        manifest=manifest,
         source_system=source_system, account_id=account_id,
         period_start=period_start, period_end=period_end,
     )
