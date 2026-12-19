@@ -131,6 +131,7 @@ class FinancialReconciliationTests(unittest.TestCase):
             self.tbank_cash,
             source_authenticity_verified=True,
             source_coverage_verified=True,
+            release_eligible=True,
             verification_status="signed_manifest_verified",
         )
         with patch("analytics.financial_reconciliation.load_authenticated_tbank_settlement_debits",
@@ -164,6 +165,7 @@ class FinancialReconciliationTests(unittest.TestCase):
             self.tbank_cash,
             source_authenticity_verified=True,
             source_coverage_verified=True,
+            release_eligible=True,
             verification_status="signed_manifest_verified",
         )
         with patch("analytics.financial_reconciliation.load_authenticated_tbank_settlement_debits",
