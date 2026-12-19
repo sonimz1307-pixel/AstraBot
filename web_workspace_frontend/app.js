@@ -199,9 +199,13 @@ const runtime = {
   voiceWorkspaceModule: null,
   voiceWorkspacePromise: null,
   voiceWorkspaceError: '',
+  voiceWorkspaceRetryCount: 0,
   musicWorkspaceModule: null,
   musicWorkspacePromise: null,
   musicWorkspaceError: '',
+  musicWorkspaceRetryCount: 0,
+  profileWorkspaceRetryCount: 0,
+  promptLibraryWorkspaceRetryCount: 0,
   lastChatBootstrapLoaded: false,
   videoPollTimer: null,
   imagePollTimer: null,
@@ -5983,7 +5987,7 @@ function renderVoiceWorkspace() {
   if (!runtime.voiceWorkspacePromise) {
     runtime.voiceWorkspacePromise = loadWorkspaceFeatureModule(
       'voice',
-      () => import('./nabex-voice-workspace.mjs'),
+      () => import('./nabex-voice-workspace.mjs?retry=' + runtime.voiceWorkspaceRetryCount),
     ).then((moduleNamespace) => {
       runtime.voiceWorkspaceModule = moduleNamespace;
       runtime.voiceWorkspaceError = '';
@@ -6748,7 +6752,7 @@ function renderMusicWorkspace() {
   if (!runtime.musicWorkspacePromise) {
     runtime.musicWorkspacePromise = loadWorkspaceFeatureModule(
       'music',
-      () => import('./nabex-music-workspace.mjs'),
+      () => import('./nabex-music-workspace.mjs?retry=' + runtime.musicWorkspaceRetryCount),
     ).then((moduleNamespace) => {
       runtime.musicWorkspaceModule = moduleNamespace;
       runtime.musicWorkspaceError = '';
@@ -7001,7 +7005,7 @@ function renderLibraryWorkspace() {
   if (!runtime.promptLibraryWorkspacePromise) {
     runtime.promptLibraryWorkspacePromise = loadWorkspaceFeatureModule(
       'promptLibrary',
-      () => import('./nabex-prompt-library-workspace.mjs'),
+      () => import('./nabex-prompt-library-workspace.mjs?retry=' + runtime.promptLibraryWorkspaceRetryCount),
     ).then((moduleNamespace) => {
       runtime.promptLibraryWorkspaceModule = moduleNamespace;
       runtime.promptLibraryWorkspaceError = '';
@@ -7727,7 +7731,7 @@ function renderProfileWorkspace() {
   if (!runtime.profileWorkspacePromise) {
     runtime.profileWorkspacePromise = loadWorkspaceFeatureModule(
       'profile',
-      () => import('./nabex-profile-workspace.mjs'),
+      () => import('./nabex-profile-workspace.mjs?retry=' + runtime.profileWorkspaceRetryCount),
     ).then((moduleNamespace) => {
       runtime.profileWorkspaceModule = moduleNamespace;
       runtime.profileWorkspaceError = '';
@@ -11885,10 +11889,22 @@ function activateStudio(studio, options = {}) {
   if (state.studio === 'history') runtime.siteCreatorWorkspaceError = '';
   // Clear a previous lazy-module failure when the user explicitly retries a studio.
   // The registry drops failed in-flight imports, so the next render can safely retry.
-  if (state.studio === 'voice') runtime.voiceWorkspaceError = '';
-  if (state.studio === 'music') runtime.musicWorkspaceError = '';
-  if (state.studio === 'library') runtime.promptLibraryWorkspaceError = '';
-  if (state.studio === 'profile') runtime.profileWorkspaceError = '';
+  if (state.studio === 'voice') {
+    if (runtime.voiceWorkspaceError) runtime.voiceWorkspaceRetryCount += 1;
+    runtime.voiceWorkspaceError = '';
+  }
+  if (state.studio === 'music') {
+    if (runtime.musicWorkspaceError) runtime.musicWorkspaceRetryCount += 1;
+    runtime.musicWorkspaceError = '';
+  }
+  if (state.studio === 'library') {
+    if (runtime.promptLibraryWorkspaceError) runtime.promptLibraryWorkspaceRetryCount += 1;
+    runtime.promptLibraryWorkspaceError = '';
+  }
+  if (state.studio === 'profile') {
+    if (runtime.profileWorkspaceError) runtime.profileWorkspaceRetryCount += 1;
+    runtime.profileWorkspaceError = '';
+  }
   if (state.studio === 'video' && previousStudio !== 'video') state.video.panel = 'params';
   if (state.studio === 'library' && !state.prompts.categories.length) loadPromptCategories();
   if (state.studio === 'voice' && !state.voice.voices.length) loadVoices();
