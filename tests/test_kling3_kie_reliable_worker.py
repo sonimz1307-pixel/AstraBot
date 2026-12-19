@@ -319,6 +319,28 @@ class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
             1001, "https://cdn.example/video.mp4", caption="✅ Kling 3.0 - New готов"
         )
 
+    async def test_pre_submit_marker_runs_before_provider_create(self):
+        events = []
+        async def mark_started():
+            events.append("marker")
+        async def create_task(**kwargs):
+            events.append("provider_create")
+            return {"data": {"taskId": "kie-task-order"}}
+        async def poll_task(task_id):
+            return {"state": "success"}
+        with patch.object(jobs, "create_kling3_kie_task", new=AsyncMock(side_effect=create_task)), \\
+             patch.object(jobs, "get_kling3_kie_task", new=AsyncMock(side_effect=poll_task)), \\
+             patch.object(jobs, "normalize_kling3_kie_task", return_value={
+                 "status": "succeeded", "finished": True, "video_url": "https://cdn.example/video.mp4"
+             }):
+            ok = await jobs.process_tg_kling3_kie_video_job(
+                self.job,
+                on_provider_task_id=AsyncMock(),
+                before_provider_submit=mark_started,
+            )
+        self.assertTrue(ok)
+        self.assertEqual(events, ["marker", "provider_create"])
+
     async def test_explicit_terminal_failure_refunds_only_when_charge_exists(self):
         with patch.object(jobs, "create_kling3_kie_task", new=AsyncMock()) as create, \
              patch.object(jobs, "get_kling3_kie_task", new=AsyncMock(return_value={"state": "fail"})), \
