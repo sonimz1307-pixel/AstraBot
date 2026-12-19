@@ -2233,7 +2233,7 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 ww._update_workspace_image_generation(
                     generation_id,
                     {"provider_task_id": task, "status": "processing",
-                     "error_code": None, "error_message": None},
+                     "error_code": None, "error_message": None, "updated_at": ww._utc_now_iso()},
                 )
                 saved = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
                 if str(saved.get("provider_task_id") or "").strip() != task:
