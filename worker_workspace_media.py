@@ -892,6 +892,35 @@ async def _kling3_kie_lease_heartbeat(job: Dict[str, Any]) -> None:
             raise RuntimeError(f"Kling 3.0 - New reliable lease lost for job={job.get('job_id')}")
 
 
+async def _kling3_kie_resolve_task_id(*, job: Dict[str, Any], state: Optional[Dict[str, Any]]) -> str:
+    """Resolve provider task identity from Redis first, then the source billing ledger."""
+    task_id = str(
+        (state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or ""
+    ).strip()
+    if task_id:
+        return task_id
+
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    job_id = str(job.get("job_id") or "").strip()
+    if not charge_ref_id or not job_id:
+        raise RuntimeError("Kling recovery requires charge_ref_id and job_id when Redis task state is absent")
+
+    ledger_meta = await asyncio.to_thread(
+        get_wan3_charge_meta,
+        charge_ref_id,
+        charge_reason="kling3_kie_create",
+    )
+    task_id = str((ledger_meta or {}).get("provider_task_id") or "").strip()
+    if task_id:
+        await set_reliable_job_state(
+            queue_name=KLING3_KIE_QUEUE_NAME,
+            job_id=job_id,
+            updates={"task_id": task_id, "phase": "provider_running", "recovered_from": "billing_ledger"},
+            ttl_sec=30 * 24 * 3600,
+        )
+    return task_id
+
+
 async def _kling3_kie_worker_slot(slot: int) -> None:
     consumer = f"workspace_media:kling3_kie:{os.getpid()}:{slot}"
     print(f"[workspace_media] kling3_kie reliable slot={slot} queue={KLING3_KIE_QUEUE_NAME}", flush=True)
@@ -917,30 +946,9 @@ async def _kling3_kie_worker_slot(slot: int) -> None:
                 job = None
                 continue
 
-            resume_task_id = str(
-                (state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or ""
-            ).strip()
-            if not resume_task_id:
-                # Redis state may be lost after the provider accepted the job.
-                # The source debit ledger is the durable recovery authority:
-                # if it already has a provider task ID, resume polling instead
-                # of issuing a second paid create request.
-                charge_ref_id = str(job.get("charge_ref_id") or "").strip()
-                if not charge_ref_id:
-                    raise RuntimeError("Kling recovery requires charge_ref_id when Redis task state is absent")
-                ledger_meta = await asyncio.to_thread(
-                    get_wan3_charge_meta,
-                    charge_ref_id,
-                    charge_reason="kling3_kie_create",
-                )
-                resume_task_id = str((ledger_meta or {}).get("provider_task_id") or "").strip()
-                if resume_task_id:
-                    await set_reliable_job_state(
-                        queue_name=KLING3_KIE_QUEUE_NAME,
-                        job_id=job_id,
-                        updates={"task_id": resume_task_id, "phase": "provider_running", "recovered_from": "billing_ledger"},
-                        ttl_sec=30 * 24 * 3600,
-                    )
+            # Redis may have lost task state after KIE accepted the request.
+            # Resolve from the durable source debit before any provider create call.
+            resume_task_id = await _kling3_kie_resolve_task_id(job=job, state=state)
             if resume_task_id:
                 job["resume_task_id"] = resume_task_id
                 job["provider_task_id"] = resume_task_id
