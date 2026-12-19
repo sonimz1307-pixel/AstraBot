@@ -26,6 +26,7 @@ const SEEDANCE25_UI_PREVIEW = ['localhost', '127.0.0.1', 'nabex-gpt-image26-stag
 const SEEDANCE25_WORKSPACE_TARIFF_APPROVED = true;
 let nb3LiveAvailable = false;
 const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
+const PARTNER_PAYOUT_IDEMPOTENCY_PREFIX = 'astrabot:partnerPayoutIdempotency:';
 const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
 const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
 const PENDING_TOPUP_RETURN_KEY = 'astrabot:pendingTopupReturnUrl';
@@ -9058,6 +9059,39 @@ async function loadPartnerDashboard(options = {}) {
   }
 }
 
+function partnerPayoutIdempotencyStorageKey() {
+  const userId = String(state.me?.workspace_user_id || state.me?.telegram_user_id || state.me?.id || 'unknown');
+  return `${PARTNER_PAYOUT_IDEMPOTENCY_PREFIX}${userId}`;
+}
+
+function getPartnerPayoutIdempotencyKey() {
+  const storageKey = partnerPayoutIdempotencyStorageKey();
+  let key = '';
+  try { key = localStorage.getItem(storageKey) || ''; } catch {}
+  if (key) return key;
+
+  let randomPart = '';
+  try {
+    if (window.crypto?.randomUUID) {
+      randomPart = window.crypto.randomUUID().replace(/-/g, '');
+    } else if (window.crypto?.getRandomValues) {
+      const bytes = new Uint8Array(16);
+      window.crypto.getRandomValues(bytes);
+      randomPart = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+    }
+  } catch {}
+  if (!randomPart) {
+    randomPart = `${Date.now()}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
+  }
+  key = `webpayout_${randomPart}`;
+  try { localStorage.setItem(storageKey, key); } catch {}
+  return key;
+}
+
+function clearPartnerPayoutIdempotencyKey() {
+  try { localStorage.removeItem(partnerPayoutIdempotencyStorageKey()); } catch {}
+}
+
 async function submitPartnerPayout() {
   if (!requireAuth()) return;
   const amount = Number(document.getElementById('partnerPayoutAmount')?.value || '0');
@@ -9070,16 +9104,35 @@ async function submitPartnerPayout() {
   state.partner.payoutSending = true;
   render();
   try {
-    await apiFetch('/api/partner/payouts', {
+    const idempotencyKey = getPartnerPayoutIdempotencyKey();
+    const res = await apiFetch('/api/partner/payouts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ amount_rub: amount, card_number: card, card_holder_name: name, comment }),
+      body: JSON.stringify({
+        amount_rub: amount,
+        card_number: card,
+        card_holder_name: name,
+        comment,
+        idempotency_key: idempotencyKey,
+      }),
     });
-    toast('success', 'Заявка отправлена', 'Выплата будет обработана до 3 рабочих дней.');
+    const result = await res.json().catch(() => ({}));
+    clearPartnerPayoutIdempotencyKey();
+    if (result.idempotent_replay) {
+      toast('info', 'Заявка уже принята', 'Повторный запрос распознан. Новая заявка не создана.');
+    } else {
+      toast('success', 'Заявка отправлена', 'Выплата будет обработана до 3 рабочих дней.');
+    }
     state.partner.loaded = false;
     await loadPartnerDashboard({ silent: true, force: true, renderNow: true });
   } catch (e) {
-    toast('error', 'Не удалось отправить заявку', String(e.message || e));
+    if (Number(e?.status || 0) >= 400 && Number(e?.status || 0) < 500) {
+      clearPartnerPayoutIdempotencyKey();
+    }
+    const message = Number(e?.status || 0) >= 500 || !e?.status
+      ? `${String(e.message || e)} Повтори отправку, не меняя данные: защита от дубля сохранена.`
+      : String(e.message || e);
+    toast('error', 'Не удалось подтвердить заявку', message);
   } finally {
     state.partner.payoutSending = false;
     if (state.studio === 'partner') render();
