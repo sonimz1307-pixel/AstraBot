@@ -89,7 +89,37 @@ jobs:
       - name: Run disposable subscription and partner refund contract lab
         run: |
           sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -f sql/20261219_tbank_entitlement_partner_lab.sql
-          sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -c "DROP SCHEMA entitlement_partner_lab CASCADE"
+      - name: Exercise concurrent partner commission idempotency
+        run: |
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -c "SELECT entitlement_partner_lab.apply_commission('pay-concurrent','partner-9','buyer-9',9000,450,'tbank',900,'available')" > /tmp/commission-c1.log 2>&1 &
+          p1=$!
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -c "SELECT entitlement_partner_lab.apply_commission('pay-concurrent','partner-9','buyer-9',9000,450,'tbank',900,'available')" > /tmp/commission-c2.log 2>&1 &
+          p2=$!
+          wait "$p1"
+          wait "$p2"
+          cat /tmp/commission-c1.log /tmp/commission-c2.log
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test <<'SQL'
+          DO $
+          BEGIN
+            IF (SELECT COUNT(*) FROM entitlement_partner_lab.commissions
+                WHERE source_payment_id='pay-concurrent') <> 1 THEN
+              RAISE EXCEPTION 'concurrent commission replay created duplicate rows';
+            END IF;
+            IF (SELECT COUNT(*) FROM entitlement_partner_lab.commissions
+                WHERE source_payment_id='pay-concurrent'
+                  AND partner_user_id='partner-9'
+                  AND referred_user_id='buyer-9'
+                  AND payment_kopecks=9000
+                  AND purchased_tokens=450
+                  AND provider='tbank'
+                  AND commission_kopecks=900) <> 1 THEN
+              RAISE EXCEPTION 'concurrent commission payload mismatch';
+            END IF;
+          END;
+          $;
+          SQL
+      - name: Remove disposable subscription and partner refund contract lab
+        run: sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -c "DROP SCHEMA entitlement_partner_lab CASCADE"
       - name: Run metadata preflight against empty disposable database
         run: |
           sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -f sql/20261219_tbank_refund_staging_preflight.sql
