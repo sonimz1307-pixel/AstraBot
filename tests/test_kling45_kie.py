@@ -31,6 +31,10 @@ class Kling45KieContractTests(unittest.TestCase):
         self.assertEqual(kling45_kie.normalize_kling45_resolution("1080p"), "1080p")
         with self.assertRaises(kling45_kie.Kling45KieError):
             kling45_kie.normalize_kling45_duration(46)
+        for invalid in (5.5, "5.5", float("nan"), float("inf")):
+            with self.subTest(duration=invalid):
+                with self.assertRaises(kling45_kie.Kling45KieError):
+                    kling45_kie.normalize_kling45_duration(invalid)
         with self.assertRaises(kling45_kie.Kling45KieError):
             kling45_kie.normalize_kling45_resolution("4k")
 
