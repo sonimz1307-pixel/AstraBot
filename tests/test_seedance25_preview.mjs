@@ -9,7 +9,7 @@ assert.match(appSource, /form\.append\('max_tokens', String\(authorizedCost\.tok
   'Seedance Workspace requests must send the cost authorization ceiling.');
 assert.match(appSource, /Math\.ceil\(\(30 \+ outputSeconds\) \* omniRate\) \+ 1/,
   'Seedance 2.5 Omni video references must authorize the worst-case 30-second input.');
-assert.match(appSource, /const outputSeconds = duration === -1 \\? 30 :/,
+assert.match(appSource, /const outputSeconds = duration === -1 \? 30 :/,
   'Seedance 2.5 Video Editing must authorize an output as long as the 30-second source.');
 const viewports = [
   { width: 1440, height: 900 },
