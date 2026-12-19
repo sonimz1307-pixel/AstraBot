@@ -108,6 +108,15 @@ class Kling3TurboReliableWorkerTests(unittest.TestCase):
         self.assertIn('charge_reason="kling3_turbo_create"', persist)
         self.assertLess(persist.index("patch_wan3_charge_meta"), persist.index("set_reliable_job_state"))
 
+    def test_reconciler_quarantines_ambiguous_turbo_submissions(self):
+        source = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
+        start = source.index("async def _wan3_reconcile_refunds_once")
+        end = source.index("\\n\\nasync def ", start + 10)
+        scan = source[start:end]
+        self.assertIn('meta.get("kling3_turbo_submission_started")', scan)
+        self.assertIn('meta.get("kling3_turbo_manual_review_required")', scan)
+        self.assertIn('meta.get("kling3_provider_submission_started")', scan)
+
     def test_turbo_source_debit_is_visible_to_recovery_scan(self):
         billing = (ROOT / "wan3_billing.py").read_text(encoding="utf-8")
         handler = (ROOT / "kling3_turbo_telegram_handler.py").read_text(encoding="utf-8")
