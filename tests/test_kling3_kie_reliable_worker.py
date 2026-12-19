@@ -180,6 +180,8 @@ class Kling3KieReliableWorkerTests(unittest.TestCase):
         unknown = source[source.index("except Kling3KieSubmissionUnknownError"):source.index("except Exception as exc:", source.index("except Kling3KieSubmissionUnknownError"))]
         self.assertIn('"wan3_manual_review_required": True', unknown)
         self.assertIn('charge_reason="kling3_kie_create"', unknown)
+        self.assertIn('meta.get("wan3_manual_review_required")', source)
+        self.assertIn('.in_("reason", [WAN3_CHARGE_REASON, "kling3_kie_create"])', (ROOT / "wan3_billing.py").read_text(encoding="utf-8"))
 
     def test_existing_media_worker_starts_dedicated_kling_consumer(self):
         tree = _tree("worker_workspace_media.py")
