@@ -467,9 +467,12 @@ async def _enqueue_partner_topup_event(
         return False
 
     partner_referred_user_id = _resolve_partner_referred_user_id(raw_user_id)
-    # A buyer without a referral is a normal business outcome, not a delivery
-    # failure. Strict mode applies to malformed payment identity and queue errors.
+    # Referral absence is represented by the commission RPC's explicit
+    # {ok:false, reason:no_referral} result in the worker. A zero resolved
+    # identity here is a lookup/identity failure and must not be silently dropped.
     if partner_referred_user_id <= 0:
+        if raise_on_error:
+            raise ValueError("invalid partner top-up event identity")
         return False
 
     meta_payload = dict(meta or {})
