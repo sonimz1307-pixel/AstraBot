@@ -545,3 +545,24 @@ A future consolidation should route paid subscription state changes through one 
 
 No webhook behavior, RPC, database schema, subscription, partner payout, or payment record was changed by this audit.
 
+## 23. Existing isolated SQL candidates and their scope
+
+The repository already contains `docs/ATOMIC_REFUND_SOURCE_CANDIDATE.sql` and `tests/sql/atomic_refund_source_regression.sql`. The candidate is explicitly marked for disposable PostgreSQL CI only and includes a strict baseline guard over the existing refund RPC body and ACL before replacing it.
+
+The candidate's application scope is limited to verified generation refunds for the listed model reasons (Seedance 2.5, Wan 3.0, HappyWan, Nano Banana 3, GPT Image 2.6 Flare/Sunburst). It:
+- maps each refund reason to its exact original charge reason;
+- serializes by generation reference with transaction-scoped advisory locks;
+- locks and validates the original debit by user, model reason, exact amount and selected metadata;
+- rejects missing, ambiguous, cross-user, cross-model or conflicting source debits;
+- detects existing refund credits and legacy `workspace_video_refund` credits;
+- updates the balance and inserts the refund ledger row in the same transaction;
+- preserves the existing function signature and checks execution privileges.
+
+The SQL regression fixture exercises valid one-time refunds and negative cases, including wrong amount/user/metadata, missing source, unsupported reason, cross-model source, duplicate ledger ID, legacy alias credit and ambiguous debit.
+
+**Important boundary:** this candidate is not a T-Bank cash-refund implementation, does not create token-lot spend allocations, does not reconcile paid subscription terms or partner commissions, and does not prove that the candidate has been installed in any deployed database. It must remain a CI-only candidate until the actual staging function definition and ACL are captured and compared to its preflight baseline.
+
+The partner top-up guard in `sql/20261216_partner_topup_idempotency_guard.sql` similarly depends on the deployed `partner_commissions_source_payment_id_key` unique constraint and existing RPC signature. Its PostgreSQL test creates a disposable database and fixture; this is useful evidence for the guard's concurrency design, but it does not establish that the same constraint and wrapper are installed in the live staging project.
+
+No candidate SQL was applied by this audit.
+
