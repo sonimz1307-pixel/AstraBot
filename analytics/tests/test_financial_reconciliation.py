@@ -18,6 +18,8 @@ class FinancialReconciliationTests(unittest.TestCase):
             "is_reconciled": True,
             "total_rub": Decimal("250.00"),
             "source_coverage_verified": True,
+            "source_coverage_authenticity_verified": True,
+            "invoice_verified": True,
         }
         self.tbank_cash = {
             "gross_receipts_rub": Decimal("375.00"),
@@ -34,6 +36,10 @@ class FinancialReconciliationTests(unittest.TestCase):
                 "kie": {
                     "source_documents": ["kie-december.csv"],
                     "expected_entry_ids": ["kie-entry-1"],
+                    "expected_source_system": "kie-billing-export",
+                    "expected_account_id": "kie-account-main",
+                    "period_start": "2026-12-01",
+                    "period_end": "2027-01-01",
                 }
             },
             operating_expense_entries=[{
