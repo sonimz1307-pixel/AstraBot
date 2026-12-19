@@ -68,7 +68,7 @@ CREATE TABLE partner_outbox_lab.partner_commissions (
 CREATE OR REPLACE FUNCTION partner_outbox_lab.apply_commission(
   p_provider text, p_source_payment_id text, p_referred_user_id bigint,
   p_commission_amount_kopecks bigint
-) RETURNS boolean LANGUAGE plpgsql AS $
+) RETURNS boolean LANGUAGE plpgsql AS $commission$
 DECLARE v_existing partner_outbox_lab.partner_commissions%ROWTYPE;
 BEGIN
   INSERT INTO partner_outbox_lab.partner_commissions(
@@ -85,7 +85,7 @@ BEGIN
   END IF;
   RETURN false;
 END;
-$;
+$commission$;
 
 -- Simulates one payment-application transaction: payment, balance ledger and
 -- partner outbox are committed together or rolled back together.
