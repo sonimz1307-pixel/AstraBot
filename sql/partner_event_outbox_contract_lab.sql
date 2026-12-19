@@ -11,7 +11,9 @@ CREATE TABLE partner_outbox_lab.payments (
   amount_kopecks bigint NOT NULL CHECK (amount_kopecks > 0),
   tokens bigint NOT NULL CHECK (tokens > 0),
   partner_eligible boolean NOT NULL DEFAULT false,
+  referred_user_id bigint,
   applied_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  CHECK ((partner_eligible AND referred_user_id > 0) OR (NOT partner_eligible AND referred_user_id IS NULL)),
   PRIMARY KEY (provider, payment_id)
 );
 
@@ -70,6 +72,7 @@ SELECT
     WHEN p.partner_eligible AND (
       o.payment_amount_kopecks <> p.amount_kopecks
       OR o.purchased_tokens <> p.tokens
+      OR o.referred_user_id <> p.referred_user_id
     ) THEN 'outbox_payload_mismatch'
     ELSE 'matched'
   END AS disposition
@@ -130,10 +133,11 @@ CREATE OR REPLACE FUNCTION partner_outbox_lab.apply_payment(
 DECLARE v_existing partner_outbox_lab.payments%ROWTYPE;
 BEGIN
   INSERT INTO partner_outbox_lab.payments(
-    provider,payment_id,user_id,amount_kopecks,tokens,partner_eligible
+    provider,payment_id,user_id,amount_kopecks,tokens,partner_eligible,referred_user_id
   )
   VALUES (
-    p_provider,p_payment_id,p_user_id,p_amount_kopecks,p_tokens,p_referred_user_id > 0
+    p_provider,p_payment_id,p_user_id,p_amount_kopecks,p_tokens,
+    COALESCE(p_referred_user_id,0) > 0,NULLIF(p_referred_user_id,0)
   )
   ON CONFLICT (provider,payment_id) DO NOTHING;
 
@@ -142,7 +146,8 @@ BEGIN
       WHERE provider=p_provider AND payment_id=p_payment_id;
     IF v_existing.user_id <> p_user_id
        OR v_existing.amount_kopecks <> p_amount_kopecks
-       OR v_existing.tokens <> p_tokens THEN
+       OR v_existing.tokens <> p_tokens
+       OR v_existing.referred_user_id IS DISTINCT FROM NULLIF(p_referred_user_id,0) THEN
       RAISE EXCEPTION 'payment identity payload conflict';
     END IF;
     -- A replay is not a second payment application or commission event.
@@ -275,8 +280,8 @@ $rollback$;
 -- Historical applied payments from before outbox rollout are not repaired
 -- by replaying the already-applied payment. Reconciliation must surface them.
 INSERT INTO partner_outbox_lab.payments(
-  provider,payment_id,user_id,amount_kopecks,tokens,partner_eligible
-) VALUES ('yookassa','yk-legacy-no-outbox',808,9000,450,true);
+  provider,payment_id,user_id,amount_kopecks,tokens,partner_eligible,referred_user_id
+) VALUES ('yookassa','yk-legacy-no-outbox',808,9000,450,true,202);
 INSERT INTO partner_outbox_lab.balance_ledger(provider,payment_id,user_id,token_delta)
 VALUES ('yookassa','yk-legacy-no-outbox',808,450);
 
@@ -299,10 +304,10 @@ $reconciliation$;
 
 -- Reconciliation also checks missing ledger effects and immutable outbox payloads.
 INSERT INTO partner_outbox_lab.payments(
-  provider,payment_id,user_id,amount_kopecks,tokens,partner_eligible
+  provider,payment_id,user_id,amount_kopecks,tokens,partner_eligible,referred_user_id
 ) VALUES
-  ('tbank','tb-missing-ledger',911,13000,650,false),
-  ('yookassa','yk-payload-mismatch',912,14000,700,true);
+  ('tbank','tb-missing-ledger',911,13000,650,false,NULL),
+  ('yookassa','yk-payload-mismatch',912,14000,700,true,912);
 INSERT INTO partner_outbox_lab.balance_ledger(provider,payment_id,user_id,token_delta)
 VALUES ('yookassa','yk-payload-mismatch',912,700);
 INSERT INTO partner_outbox_lab.partner_event_outbox(
@@ -338,8 +343,8 @@ INSERT INTO partner_outbox_lab.partner_event_outbox(
   ('yookassa','yk-orphan-outbox',909,11000,550),
   ('yookassa','yk-ineligible-outbox',910,12000,600);
 INSERT INTO partner_outbox_lab.payments(
-  provider,payment_id,user_id,amount_kopecks,tokens,partner_eligible
-) VALUES ('yookassa','yk-ineligible-outbox',910,12000,600,false);
+  provider,payment_id,user_id,amount_kopecks,tokens,partner_eligible,referred_user_id
+) VALUES ('yookassa','yk-ineligible-outbox',910,12000,600,false,NULL);
 INSERT INTO partner_outbox_lab.balance_ledger(provider,payment_id,user_id,token_delta)
 VALUES ('yookassa','yk-ineligible-outbox',910,600);
 
@@ -362,6 +367,19 @@ BEGIN
   END IF;
 END;
 $reverse_reconciliation$;
+
+-- Same payment identity with a different referred user is a hard conflict.
+DO $referral_conflict$
+BEGIN
+  BEGIN
+    PERFORM partner_outbox_lab.apply_payment('yookassa','yk-1',101,10000,500,999);
+    RAISE EXCEPTION 'changed referral identity was accepted';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='changed referral identity was accepted' THEN RAISE; END IF;
+    IF SQLERRM <> 'payment identity payload conflict' THEN RAISE; END IF;
+  END;
+END;
+$referral_conflict$;
 
 -- Commission ledger is the final idempotency boundary, even if delivery repeats.
 DO $commission$
