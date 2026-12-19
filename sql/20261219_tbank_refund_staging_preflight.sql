@@ -69,7 +69,6 @@ WHERE n.nspname = 'public'
     'nabex_balance_change',
     'partner_apply_topup_commission',
     'partner_apply_topup_commission_guarded',
-    'nabex_balance_change',
     'partner_create_payout',
     'partner_create_payout_idempotent',
     'partner_mark_payout_paid',
@@ -86,7 +85,7 @@ WHERE n.nspname = 'public'
   AND c.relname IN (
     'nabex_tbank_orders','bot_user_balance','bot_balance_ledger',
     'user_subscriptions','subscription_events',
-    'partner_commissions','partner_balances','partner_referrals'
+    'partner_commissions','partner_balances','partner_referrals','partner_payouts'
   )
 ORDER BY c.relname;
 
