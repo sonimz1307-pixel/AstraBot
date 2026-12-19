@@ -9,6 +9,14 @@ const account = fs.readFileSync(path.join(root, 'webapp_account.html'), 'utf8');
 const topup = fs.readFileSync(path.join(root, 'webapp_topup.html'), 'utf8');
 const workspace = fs.readFileSync(path.join(root, 'web_workspace_frontend/app.js'), 'utf8');
 
+// Workspace partner dashboard must expose campaign links and show only server aggregates.
+assert.match(workspace, /function partnerCampaignLink\(profile = \{\}, source = ''\)/);
+assert.match(workspace, /apiFetch\('\/api\/partner\/campaign\/stats'\)/);
+assert.match(workspace, /partner-copy-campaign-link/);
+assert.match(workspace, /campaignStats\.sources/);
+assert.match(workspace, /recordPartnerCampaignLanding\(\)/);
+assert.match(workspace, /sessionStorage\.getItem\(key\)/);
+
 // Account identity must come only from signed Telegram initData, never a URL uid.
 const accountLoader = scriptFunction(account, 'loadAccount', 'document.addEventListener');
 assert.doesNotMatch(accountLoader, /query\.get\(["'](?:uid|tg_user_id|user_id)["']\)/);
@@ -27,7 +35,6 @@ assert.match(account, /url\.searchParams\.set\("ref_source", source\)/);
 for (const source of ['telegram', 'vk', 'blog', 'youtube']) {
   assert.match(account, new RegExp('data-copy-campaign="' + source + '"'));
 }
-let checks = 0;
 let checks = 0;
 
 function scriptFunction(html, name, next) {
