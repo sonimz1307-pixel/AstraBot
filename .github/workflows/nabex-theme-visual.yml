@@ -190,8 +190,8 @@ jobs:
           assert.equal(sheetGeometry.visible, true, 'Settings sheet must be visible when opened');
           assert.ok(sheetGeometry.top >= 0 && sheetGeometry.bottom <= sheetGeometry.viewportHeight + 1, 'Settings sheet must fit inside the mobile viewport');
           assert.equal(sheetGeometry.navDisplay, 'none', 'Bottom navigation must hide while the settings sheet is open');
-          const closeSheet = mobile.locator('[data-action="mobile-close-sheet"]:visible').first();
-          assert.equal(await closeSheet.count(), 1, 'Settings sheet should expose a close control');
+          const closeSheet = mobile.locator('button[data-action="mobile-close-sheet"]:visible');
+          assert.equal(await closeSheet.count(), 1, 'Settings sheet should expose exactly one visible close button');
           await closeSheet.click();
           await mobile.waitForFunction(() => !document.body.classList.contains('mobile-sheet-open'));
           assert.equal(await mobile.locator('.mobile-sheet-backdrop').isVisible(), false, 'Settings sheet should close cleanly');
