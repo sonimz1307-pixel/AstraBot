@@ -1180,8 +1180,11 @@ class PostgresTests(unittest.TestCase):
                 }],
                 period_start="2026-09-01", period_end="2026-09-02")
             result = reconcile_imported_provider_costs(c, c, **confirmed)
-            self.assertTrue(result["is_reconciled"])
-            self.assertEqual(result["total_rub"], Decimal("180.00"))
+            self.assertFalse(result["is_reconciled"])
+            self.assertFalse(result["invoice_verified"])
+            self.assertFalse(result["source_coverage_verified"])
+            self.assertFalse(result["source_coverage_authenticity_verified"])
+            self.assertIsNone(result["total_rub"])
 
             import_provider_cost_csv_to_staging(c, source_document="kie-test-invoice-pending", content=header + (
                 "kie-invoice-pending,kie,Seedance 2.5,invoice-task,1,USD,2026-09-01,"
@@ -1290,7 +1293,7 @@ class PostgresTests(unittest.TestCase):
             )
             row = result["models"][0]
             self.assertEqual(row["revenue_rub"], Decimal("500"))
-            self.assertEqual(row["provider_cost_rub"], Decimal("100"))
+            self.assertIsNone(row["provider_cost_rub"])
             self.assertIsNone(row["contribution_rub"])
             self.assertFalse(row["is_complete"])
             self.assertIn("verified_reporting_scope", row["missing_evidence"])
@@ -1352,9 +1355,9 @@ class PostgresTests(unittest.TestCase):
             result = reconcile_selected_cash_statement(c, c, **inputs)
             self.assertEqual(result["net_receipts"], Decimal("90.00"))
             self.assertEqual(result["payment_fees"], Decimal("3.00"))
-            self.assertEqual(result["provider_costs_by_provider"], {"kie": Decimal("18.00")})
-            self.assertEqual(result["cash_surplus_after_tax"], Decimal("60.00"))
-            self.assertEqual(result["cash_margin_pct"].quantize(Decimal("0.01")), Decimal("66.67"))
+            self.assertEqual(result["provider_costs_by_provider"], {"kie": None})
+            self.assertIsNone(result["cash_surplus_after_tax"])
+            self.assertIsNone(result["cash_margin_pct"])
 
             for override, missing in (
                 ({"tax_entries": None}, "taxes"),
