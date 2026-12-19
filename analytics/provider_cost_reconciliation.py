@@ -151,7 +151,7 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
             costs, source_kind="provider_cost", period_start=period_start,
             period_end=period_end, documents=authenticated["documents"],
         )
-        scope_attestations = [item.get("scope_attestation") for _, item in provenance]
+        scope_attestations = [item.get("scope_authority_attestation") for _, item in provenance]
         if (scope_attestations and isinstance(scope_attestations[0], dict)
                 and all(item == scope_attestations[0] for item in scope_attestations)):
             try:
