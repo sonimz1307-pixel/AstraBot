@@ -72,6 +72,11 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
     tbank_required = False
     bonus_required = False
     seen_owner_timestamps = set()
+    refund_rows = []
+    refund_reason_to_charge_reason = {
+        refund_reason: charge_reason
+        for charge_reason, refund_reason in _GENERATION_REFUND_REASONS.items()
+    }
 
     for ledger_id, owner_id, delta, reason, ref_id, meta, created_at in rows:
         if type(owner_id) is not int or owner_id <= 0 or type(delta) is not int or delta == 0:
@@ -119,10 +124,10 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
             continue
 
         if normalized_reason in _REFUND_REASONS and delta > 0:
-            blockers.append({
+            refund_rows.append({
                 "ledger_id": ledger_id,
-                "charge_ref": str(ref_id or metadata.get("ref_tag") or "").strip() or None,
-                "reason": "token_refund_requires_full_history_reconciliation",
+                "charge_ref": str(ref_id or metadata.get("ref_tag") or "").strip(),
+                "refund_reason": normalized_reason,
             })
             continue
 
@@ -131,6 +136,16 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
             blockers.append({"ledger_id": ledger_id, "reason": "unclassified_positive_credit"})
         else:
             blockers.append({"ledger_id": ledger_id, "reason": "unclassified_token_debit"})
+
+    for refund in refund_rows:
+        expected_charge_reason = refund_reason_to_charge_reason.get(refund["refund_reason"])
+        if (not refund["charge_ref"] or
+                charge_refs.get(refund["charge_ref"]) != expected_charge_reason):
+            blockers.append({
+                "ledger_id": refund["ledger_id"],
+                "charge_ref": refund["charge_ref"] or None,
+                "reason": "unlinked_or_mismatched_generation_token_refund",
+            })
 
     generations = []
     if charge_refs:
