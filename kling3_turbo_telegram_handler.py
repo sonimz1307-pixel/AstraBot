@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
@@ -130,59 +131,62 @@ async def handle_kling3_turbo_wait_prompt(
     try:
         await enqueue_reliable_job(job, queue_name=queue_name)
     except Exception as exc:
-        # Redis may have committed XADD before a connection timeout. Do not
-        # refund unless Redis explicitly proves that enqueue did not commit.
+        # Redis may commit XADD before a connection timeout. Never refund on
+        # an unknown enqueue outcome; retain the debit for manual reconciliation.
         enqueue_proof = await reliable_job_was_enqueued(queue_name=queue_name, job_id=job_id)
-        if enqueue_proof is True:
-            print(f"[kling3_turbo] enqueue confirmed after transient error job={job_id}", flush=True)
-        elif enqueue_proof is None:
+        if enqueue_proof is None:
             review_saved = patch_wan3_charge_meta(
                 ref_id,
                 {
                     "kling3_turbo_manual_review_required": True,
                     "wan3_recovery_open": False,
                     "kling3_turbo_manual_review_reason": "redis_enqueue_outcome_unknown",
-                    "kling3_turbo_manual_review_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+                    "kling3_turbo_manual_review_at": datetime.now(timezone.utc).isoformat(),
                 },
                 charge_reason="kling3_turbo_create",
             )
+            print(f"[kling3_turbo] enqueue outcome unknown ref={ref_id} review_saved={review_saved}", flush=True)
             await tg_send_message(
                 chat_id,
                 f"⏳ Запрос Kling 3.0 Turbo принят на проверку очереди. "
                 f"Повторный запуск и автоматический возврат отключены до сверки. Код: {ref_id[-8:]}.",
                 reply_markup=_main_menu_for(user_id),
             )
-            print(f"[kling3_turbo] enqueue outcome unknown ref={ref_id} review_saved={review_saved}", flush=True)
             return True
-        else:
+        if enqueue_proof is False:
             refunded = False
             try:
                 marked = mark_wan3_refund_pending(
-                ref_id,
-                job_id=job_id,
-                queue_name=queue_name,
-                tokens=int(tokens_required),
-                refund_reason="kling3_turbo_refund",
-                stage="queue_enqueue_failed",
-                error=str(exc),
-                charge_reason="kling3_turbo_create",
-            )
-            if not marked:
-                raise RuntimeError("Could not persist Kling Turbo refund recovery marker")
-            refunded = refund_wan3_once(
-                user_id,
-                int(tokens_required),
-                reason="kling3_turbo_refund",
-                ref_id=ref_id,
-                meta={"stage": "enqueue_failed", "error": str(exc)[:300]},
-            )
-            if not refunded and not ledger_ref_exists(reason="kling3_turbo_refund", ref_id=ref_id):
-                raise RuntimeError("Kling Turbo atomic enqueue refund was not confirmed")
-        except Exception as refund_exc:
-            print(f"[kling3_turbo] enqueue refund pending ref={ref_id}: {refund_exc}", flush=True)
+                    ref_id,
+                    job_id=job_id,
+                    queue_name=queue_name,
+                    tokens=int(tokens_required),
+                    refund_reason="kling3_turbo_refund",
+                    stage="queue_enqueue_failed",
+                    error=str(exc),
+                    charge_reason="kling3_turbo_create",
+                )
+                if not marked:
+                    raise RuntimeError("Could not persist Kling Turbo refund recovery marker")
+                refunded = refund_wan3_once(
+                    user_id,
+                    int(tokens_required),
+                    reason="kling3_turbo_refund",
+                    ref_id=ref_id,
+                    meta={"stage": "enqueue_failed", "error": str(exc)[:300]},
+                )
+                if not refunded and not ledger_ref_exists(reason="kling3_turbo_refund", ref_id=ref_id):
+                    raise RuntimeError("Kling Turbo atomic enqueue refund was not confirmed")
+            except Exception as refund_exc:
+                print(f"[kling3_turbo] enqueue refund pending ref={ref_id}: {refund_exc}", flush=True)
             suffix = "Токены возвращены." if refunded else f"Возврат требует проверки. Код обращения: {ref_id[-8:]}."
-            await tg_send_message(chat_id, f"❌ Не удалось поставить Kling 3.0 Turbo в очередь: {exc}\n{suffix}", reply_markup=_main_menu_for(user_id))
+            await tg_send_message(
+                chat_id,
+                f"❌ Не удалось поставить Kling 3.0 Turbo в очередь: {exc}\n{suffix}",
+                reply_markup=_main_menu_for(user_id),
+            )
             return True
+        print(f"[kling3_turbo] enqueue confirmed after transient error job={job_id}", flush=True)
 
     st.pop("kling3_turbo_settings", None)
     _set_mode(chat_id, user_id, "chat")
