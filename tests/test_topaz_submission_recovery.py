@@ -5,6 +5,36 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class TopazPredictionStatusTests(unittest.IsolatedAsyncioTestCase):
+    async def test_provider_terminal_status_becomes_identity_bearing_failure(self):
+        from unittest.mock import AsyncMock, patch
+        from replicate_common import ReplicatePrediction
+        from topaz_image_replicate import TopazPredictionFailedError, wait_topaz_image_prediction
+
+        prediction = ReplicatePrediction(
+            id="prediction-terminal-1",
+            status="failed",
+            raw={"id": "prediction-terminal-1", "status": "failed"},
+            error="provider rejected image",
+        )
+        with patch("topaz_image_replicate.poll_prediction", new=AsyncMock(return_value=prediction)):
+            with self.assertRaises(TopazPredictionFailedError) as caught:
+                await wait_topaz_image_prediction("prediction-terminal-1")
+        self.assertEqual(caught.exception.prediction_id, "prediction-terminal-1")
+        self.assertEqual(caught.exception.status, "failed")
+
+    async def test_poll_timeout_is_not_misclassified_as_provider_terminal_failure(self):
+        from unittest.mock import AsyncMock, patch
+        from replicate_common import ReplicateTimeoutError
+        from topaz_image_replicate import TopazPredictionFailedError, wait_topaz_image_prediction
+
+        timeout = ReplicateTimeoutError("poll timeout")
+        with patch("topaz_image_replicate.poll_prediction", new=AsyncMock(side_effect=timeout)):
+            with self.assertRaises(ReplicateTimeoutError) as caught:
+                await wait_topaz_image_prediction("prediction-pending-1")
+        self.assertNotIsInstance(caught.exception, TopazPredictionFailedError)
+
+
 class TopazSubmissionRecoveryTests(unittest.TestCase):
     def test_terminal_failure_exception_preserves_prediction_identity(self):
         from topaz_image_replicate import TopazImageResult, TopazPredictionFailedError
