@@ -22,7 +22,11 @@ FIXTURE = r"""
 CREATE TABLE public.partner_commissions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     partner_user_id bigint NOT NULL,
+    referred_user_id bigint NOT NULL,
     source_payment_id text NOT NULL,
+    payment_amount_rub numeric(18,2) NOT NULL,
+    purchased_tokens integer,
+    payment_provider text NOT NULL,
     commission_amount_rub numeric(18,2) NOT NULL,
     CONSTRAINT partner_commissions_source_payment_id_key UNIQUE (source_payment_id)
 );
@@ -59,7 +63,8 @@ BEGIN
         RETURN jsonb_build_object('ok', false, 'reason', 'bad_source_payment_id');
     END IF;
 
-    SELECT id, partner_user_id, commission_amount_rub
+    SELECT id, partner_user_id, referred_user_id, payment_amount_rub,
+           purchased_tokens, payment_provider, commission_amount_rub
       INTO v_existing
       FROM public.partner_commissions
      WHERE source_payment_id = p_source_payment_id
@@ -82,9 +87,11 @@ BEGIN
     ON CONFLICT (partner_user_id) DO NOTHING;
 
     INSERT INTO public.partner_commissions (
-        partner_user_id, source_payment_id, commission_amount_rub
+        partner_user_id, referred_user_id, source_payment_id,
+        payment_amount_rub, purchased_tokens, payment_provider, commission_amount_rub
     ) VALUES (
-        v_partner_user_id, btrim(p_source_payment_id), v_commission
+        v_partner_user_id, p_referred_user_id, btrim(p_source_payment_id),
+        p_payment_amount_rub, p_purchased_tokens, p_payment_provider, v_commission
     )
     RETURNING id INTO v_commission_id;
 
@@ -132,7 +139,7 @@ class PartnerTopupIdempotencyPostgresTests(unittest.TestCase):
                 conn.execute(FIXTURE, prepare=False)
                 conn.execute(MIGRATION.read_text(encoding="utf-8"), prepare=False)
 
-            def call(payment_id, referred_user_id):
+            def call(payment_id, referred_user_id, amount="100.00", tokens=100, provider="yookassa"):
                 with psycopg.connect(test_dsn, autocommit=True) as conn:
                     return conn.execute(
                         """
@@ -140,7 +147,7 @@ class PartnerTopupIdempotencyPostgresTests(unittest.TestCase):
                             %s, %s, %s, %s, %s, %s::jsonb
                         )
                         """,
-                        (referred_user_id, payment_id, "100.00", 100, "yookassa", "{}"),
+                        (referred_user_id, payment_id, amount, tokens, provider, "{}"),
                     ).fetchone()[0]
 
             # Sequential retry: the existing pre-check returns duplicate successfully.
@@ -149,6 +156,24 @@ class PartnerTopupIdempotencyPostgresTests(unittest.TestCase):
             self.assertTrue(first["ok"])
             self.assertTrue(second["ok"])
             self.assertTrue(second["duplicate"])
+
+            # Same source ID with changed immutable payload is a conflict,
+            # never a successful duplicate acknowledgement.
+            for changed in (
+                {"referred_user_id": 9},
+                {"amount": "101.00"},
+                {"tokens": 101},
+                {"provider": "tbank"},
+            ):
+                with self.subTest(changed=changed):
+                    args = {
+                        "referred_user_id": changed.get("referred_user_id", 1),
+                        "amount": changed.get("amount", "100.00"),
+                        "tokens": changed.get("tokens", 100),
+                        "provider": changed.get("provider", "yookassa"),
+                    }
+                    with self.assertRaisesRegex(psycopg.Error, "payload conflict"):
+                        call("sequential-payment", **args)
 
             # Concurrent retry: both calls pass the legacy pre-check, but only one
             # commission insert and one balance increment may commit.
