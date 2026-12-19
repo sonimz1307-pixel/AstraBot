@@ -70,7 +70,7 @@ Required invariants:
 
 ## 4. Required staging-only metadata inspection
 
-The existing PR preflight queries the columns, constraints, indexes, RPC definitions/ACLs, RLS policies and triggers for:
+The existing PR preflight SQL is a metadata-only script intended for a separately authorized read-only run against a positively identified staging billing database. The GitHub Actions workflow does **not** connect to staging: it validates the script against empty and partial disposable PostgreSQL schemas and runs the contract labs on synthetic fixtures only. A successful CI run is not evidence that the actual staging schema has been inspected. The preflight queries the columns, constraints, indexes, RPC definitions/ACLs, RLS policies and triggers for:
 - `nabex_tbank_orders`;
 - `bot_user_balance`, `bot_balance_ledger`;
 - `user_subscriptions`, `subscription_events`;
@@ -163,7 +163,7 @@ No schema or runtime changes are authorized by this design note.
 Read-only inspection of `app/services/tbank_payments.py` on `main` confirms these concrete release blockers:
 
 1. `CANCELED` currently includes `REVERSED` and `REFUNDED` alongside pre-settlement statuses. `reconcile()` sends all of them to `cancel_pending()`, which only updates orders whose local state is `pending`. An already-applied sale is therefore not compensated.
-2. `PARTIAL_REVERSED` is not in the notification allowlist. `PARTIAL_REFUNDED` is allowed by `matches_order()` but is not in the `CANCELED` status set, so the handler can accept the notice and then fail to reconcile it.
+2. Neither `PARTIAL_REVERSED` nor `PARTIAL_REFUNDED` is in the `handle_notice()` status allowlist (`CANCELED | {'CONFIRMED'}`). The handler returns before order lookup and before `matches_order()` for both statuses. The special amount branch in `matches_order()` therefore does not make `PARTIAL_REFUNDED` processable; both partial notifications are silently ignored and acknowledged by the current route.
 3. `matches_order()` assumes `GetState.Amount` can be less than or equal to the original amount for `REVERSED`, `REFUNDED`, and `PARTIAL_REFUNDED`. This is not established by the documented response schema. The original amount must remain immutable and refund amounts must come from an independently verified provider field/event.
 4. `reconcile()` only enters the provider `GetState` path for `pending` orders, or a confirmed notice against a locally canceled order. An already `applied` order does not enter refund reconciliation at all.
 5. The partner commission is delivered after purchase through a separate idempotent RPC keyed by the original payment. The inspected path has no refund-aware commission reversal or payout-state policy.
@@ -331,3 +331,20 @@ Implementation implication: do not simply add partial statuses to `CANCELED`. Fi
 Suggested additive schema contract for a future, separately reviewed migration (not executable SQL and not applied): refund event identity scoped to terminal + bank payment + merchant refund ID/event ID where available; immutable raw verified payload digest and normalized status; requested amount and verified cumulative watermark in kopecks; processing outcome (`accepted`, `duplicate`, `review_required`, `applied`, `rejected`); timestamps; FK to original order; unique idempotency constraint; separate append-only compensation ledger linked to original token ledger entries, subscription payment_id, and partner commission source_payment_id. Do not infer a cumulative amount from `GetState.Amount` without a provider guarantee.
 
 Evidence boundary: this is a source-code/schema-file audit of repository `main`, not a live query of the paused staging billing database. No migrations, payment requests, deploys, or service resumes were performed.
+
+## 16. Clarification of validation boundary
+
+The latest PR #93 GitHub Actions run completed all five workflows successfully. This confirms:
+- the pure refund-policy tests pass;
+- the read-only catalog SQL parses and executes against empty and partial disposable PostgreSQL schemas;
+- the synthetic refund, subscription/partner and reporting contract labs pass their included checks;
+- the concurrent synthetic refund and commission tests pass.
+
+It does **not** confirm:
+- that the NABEX staging billing database was queried;
+- that the currently inactive Supabase project is the correct staging target;
+- that deployed staging columns, function definitions, grants, RLS policies or triggers match repository files;
+- that the real T-Bank notification payload contains a unique refund operation identifier or a cumulative refunded amount;
+- that any live refund, token, subscription or partner compensation is safe to automate.
+
+No live database connection or provider request was made for this validation. The next infrastructure step remains blocked until the exact staging database identity and a least-privilege read-only connection are available. No Supabase project should be restored and no staging service should be resumed as part of this work without separate approval.
