@@ -1332,14 +1332,28 @@ async def _workspace_music_worker_slot(slot: int) -> None:
 async def _kling3_turbo_persist_task_id(*, job: Dict[str, Any], task_id: str) -> None:
     task = str(task_id or "").strip()
     job_id = str(job.get("job_id") or "").strip()
-    if not task or not job_id:
-        raise RuntimeError("Grok taskId persistence requires task_id and job_id")
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    if not task or not job_id or not charge_ref_id:
+        raise RuntimeError("Kling Turbo taskId persistence requires task_id, job_id and charge_ref_id")
     job["resume_task_id"] = task
     job["provider_task_id"] = task
     attempt = 0
     while True:
         attempt += 1
         try:
+            ledger_saved = await asyncio.to_thread(
+                patch_wan3_charge_meta,
+                charge_ref_id,
+                {
+                    "provider_task_id": task,
+                    "kling3_turbo_recovery_open": False,
+                    "kling3_turbo_submission_started": True,
+                    "kling3_turbo_recovery_closed_at": datetime.now(timezone.utc).isoformat(),
+                },
+                charge_reason="kling3_turbo_create",
+            )
+            if not ledger_saved:
+                raise RuntimeError("Kling Turbo taskId was not persisted in the source billing ledger")
             await set_reliable_job_state(
                 queue_name=KLING3_TURBO_QUEUE_NAME,
                 job_id=job_id,
@@ -1353,6 +1367,53 @@ async def _kling3_turbo_persist_task_id(*, job: Dict[str, Any], task_id: str) ->
             if attempt == 1 or attempt % 12 == 0:
                 print(f"[workspace_media/kling3_turbo] taskId persistence retry job={job_id}: {exc}", flush=True)
         await asyncio.sleep(min(5.0, 0.5 * attempt))
+
+
+async def _kling3_turbo_resolve_task_id(*, job: Dict[str, Any], state: Optional[Dict[str, Any]]) -> str:
+    task_id = str(
+        (state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or ""
+    ).strip()
+    if task_id:
+        return task_id
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    job_id = str(job.get("job_id") or "").strip()
+    if not charge_ref_id or not job_id:
+        raise RuntimeError("Kling Turbo recovery requires charge_ref_id and job_id")
+    meta = await asyncio.to_thread(
+        get_wan3_charge_meta, charge_ref_id, charge_reason="kling3_turbo_create"
+    )
+    meta = meta if isinstance(meta, dict) else {}
+    task_id = str(meta.get("provider_task_id") or "").strip()
+    if task_id:
+        await set_reliable_job_state(
+            queue_name=KLING3_TURBO_QUEUE_NAME,
+            job_id=job_id,
+            updates={"task_id": task_id, "phase": "provider_running", "recovered_from": "billing_ledger"},
+            ttl_sec=30 * 24 * 3600,
+        )
+        return task_id
+    if meta.get("kling3_turbo_submission_started") or meta.get("kling3_turbo_manual_review_required"):
+        raise Kling3TurboSubmissionUnknownError(
+            f"Kling Turbo submission is ambiguous without taskId; job={job_id}"
+        )
+    return ""
+
+
+async def _kling3_turbo_mark_provider_submission_started(job: Dict[str, Any]) -> None:
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    if not charge_ref_id:
+        raise RuntimeError("Kling Turbo pre-submit marker requires charge_ref_id")
+    saved = await asyncio.to_thread(
+        patch_wan3_charge_meta,
+        charge_ref_id,
+        {
+            "kling3_turbo_submission_started": True,
+            "kling3_turbo_submission_started_at": datetime.now(timezone.utc).isoformat(),
+        },
+        charge_reason="kling3_turbo_create",
+    )
+    if not saved:
+        raise RuntimeError("Kling Turbo pre-submit marker was not confirmed in billing ledger")
 
 
 async def _kling3_turbo_lease_heartbeat(job: Dict[str, Any]) -> None:
@@ -1388,29 +1449,40 @@ async def _kling3_turbo_worker_slot(slot: int) -> None:
                 job = None
                 continue
 
-            resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
-            phase = str((state or {}).get("phase") or "").strip().lower()
-            if not resume_task_id and phase == "provider_submission_started":
-                await set_reliable_job_state(
-                    queue_name=GROK_RELIABLE_QUEUE_NAME, job_id=job_id,
-                    updates={"terminal": "review_required", "phase": "review_required",
-                             "error_code": "provider_submission_unknown",
-                             "charge_ref_id": str(job.get("charge_ref_id") or ""),
-                             "user_id": int(job.get("user_id") or 0),
-                             "chat_id": int(job.get("chat_id") or 0)},
-                    ttl_sec=30 * 24 * 3600,
+            resume_task_id = await _kling3_turbo_resolve_task_id(job=job, state=state)
+            if not resume_task_id:
+                meta = await asyncio.to_thread(
+                    get_wan3_charge_meta,
+                    str(job.get("charge_ref_id") or ""),
+                    charge_reason="kling3_turbo_create",
                 )
-                await ack_reliable_job(queue_name=GROK_RELIABLE_QUEUE_NAME, job=job)
-                print(f"[workspace_media/grok] quarantined ambiguous submission job={job_id}", flush=True)
-                job = None
-                continue
+                if isinstance(meta, dict) and (
+                    meta.get("kling3_turbo_submission_started") or meta.get("kling3_turbo_manual_review_required")
+                ):
+                    await set_reliable_job_state(
+                        queue_name=KLING3_TURBO_QUEUE_NAME, job_id=job_id,
+                        updates={"terminal": "review_required", "phase": "review_required",
+                                 "error_code": "provider_submission_unknown",
+                                 "charge_ref_id": str(job.get("charge_ref_id") or ""),
+                                 "user_id": int(job.get("user_id") or 0),
+                                 "chat_id": int(job.get("chat_id") or 0)},
+                        ttl_sec=30 * 24 * 3600,
+                    )
+                    await ack_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job)
+                    print(f"[workspace_media/kling3_turbo] quarantined ambiguous submission job={job_id}", flush=True)
+                    job = None
+                    continue
 
             async def _persist(task_id: str) -> None:
                 await _kling3_turbo_persist_task_id(job=job, task_id=task_id)
 
             async def _run_job() -> bool:
                 async with kling3_turbo_reliable_sem:
-                    return bool(await process_tg_kling3_turbo_video_job(job, on_provider_task_id=_persist))
+                    return bool(await process_tg_kling3_turbo_video_job(
+                        job,
+                        on_provider_task_id=_persist,
+                        before_provider_submit=lambda: _kling3_turbo_mark_provider_submission_started(job),
+                    ))
 
             if resume_task_id:
                 job["resume_task_id"] = resume_task_id
