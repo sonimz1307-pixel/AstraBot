@@ -30,6 +30,20 @@ class TopazSubmissionRecoveryTests(unittest.TestCase):
         self.assertIn("prediction_id=topaz_task_id or None", block)
         self.assertLess(block.index("_persist_topaz_task_id(topaz_task_id)"), block.index("ww._run_workspace_topaz("))
 
+    def test_workspace_image_consumer_dispatches_topaz_via_generic_workspace_job(self):
+        worker = (ROOT / "worker_workspace_image.py").read_text(encoding="utf-8")
+        jobs = (ROOT / "app" / "services" / "workspace_worker_jobs.py").read_text(encoding="utf-8")
+        router = (ROOT / "app" / "routers" / "web_workspace_api.py").read_text(encoding="utf-8")
+        self.assertIn('if kind == "workspace_image_run":', worker)
+        self.assertIn("await process_workspace_image_job(job)", worker)
+        self.assertIn('elif provider == "topaz_photo":', jobs)
+        self.assertIn('"topaz_photo"', router)
+        self.assertIn("WORKSPACE_IMAGE_QUEUE_NAME", router)
+        # Topaz is a Workspace provider here; do not claim a dedicated Telegram
+        # Topaz queue/handler exists unless one is explicitly added and tested.
+        self.assertNotIn("telegram_topaz", worker.lower())
+
+
     def test_ambiguous_topaz_failures_are_not_auto_refunded(self):
         source = (ROOT / "app" / "services" / "workspace_worker_jobs.py").read_text(encoding="utf-8")
         start = source.index("    except Exception as e:", source.index('elif provider == "topaz_photo":'))
