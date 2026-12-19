@@ -70,6 +70,29 @@ class Kling45WorkspaceWorkerTests(unittest.IsolatedAsyncioTestCase):
         )
         send.assert_awaited_once()
 
+    async def test_definite_provider_rejection_refunds_exact_charge(self):
+        callback = AsyncMock()
+        send = AsyncMock()
+        with patch("kling45_runner.run_kling45_task_and_wait", new=AsyncMock(
+            side_effect=__import__("kling45_kie").Kling45KieError("KIE rejected request: HTTP 400")
+        )), patch("kling45_billing.refund_kling45_once", return_value=True) as refund, \
+             patch.object(workspace_worker_jobs, "_tg_send_message", new=send):
+            result = await workspace_worker_jobs.process_tg_kling45_video_job(
+                self._job(), on_provider_task_id=callback
+            )
+        self.assertFalse(result)
+        refund.assert_called_once_with(
+            7, 20,
+            ref_id="00000000-0000-0000-0000-000000000123",
+            meta={
+                "origin": "telegram_kling45",
+                "job_id": "job-kling45-1",
+                "stage": "provider_rejected",
+                "error": "KIE rejected request: HTTP 400",
+            },
+        )
+        send.assert_awaited_once()
+
     async def test_refund_unconfirmed_keeps_job_retryable(self):
         callback = AsyncMock()
         with patch("kling45_runner.run_kling45_task_and_wait", new=AsyncMock(
