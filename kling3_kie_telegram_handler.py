@@ -6,8 +6,8 @@ import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from uuid import uuid4
 
-from billing_db import add_tokens, ensure_user_row, get_balance, ledger_ref_exists
-from wan3_billing import refund_wan3_once
+from billing_db import ensure_user_row, get_balance, ledger_ref_exists
+from wan3_billing import Wan3InsufficientBalanceError, charge_wan3_once, refund_wan3_once
 from kling3_kie_flow import Kling3KieError, normalize_kling3_kie_elements, upload_kling3_kie_input_bytes
 from kling3_kie_pricing import (
     calculate_kling3_kie_price,
@@ -165,23 +165,41 @@ async def handle_kling3_kie_wait_prompt(
 
     elements = normalize_kling3_kie_elements(settings.get("kling_elements") or [])
 
-    add_tokens(
-        user_id,
-        -tokens_required,
-        reason="kling3_kie_create",
-        ref_id=ref_id,
-        meta={
-            "model": "Kling 3.0 - New",
-            "provider": "kie",
-            "mode": gen_mode,
-            "kie_mode": kie_mode,
-            "duration": bill_seconds,
-            "enable_audio": enable_audio,
-            "aspect_ratio": aspect_ratio,
-            "multi_shots": len(multi_shots),
-            "elements": [e.get("name") for e in elements],
-        },
-    )
+    try:
+        charge_wan3_once(
+            user_id,
+            tokens_required,
+            reason="kling3_kie_create",
+            ref_id=ref_id,
+            meta={
+                "model": "Kling 3.0 - New",
+                "provider": "kie",
+                "mode": gen_mode,
+                "kie_mode": kie_mode,
+                "duration": bill_seconds,
+                "enable_audio": enable_audio,
+                "aspect_ratio": aspect_ratio,
+                "multi_shots": len(multi_shots),
+                "elements": [e.get("name") for e in elements],
+                "origin": "telegram",
+            },
+        )
+    except Wan3InsufficientBalanceError as exc:
+        await tg_send_message(
+            chat_id,
+            f"❌ Недостаточно токенов. Нужно: {exc.required}. Баланс: {exc.balance}",
+            reply_markup=_main_menu_for(user_id),
+        )
+        return True
+    except Exception as exc:
+        print(f"[kling3_kie] atomic charge failed ref={ref_id}: {exc}", flush=True)
+        await tg_send_message(
+            chat_id,
+            "⚠️ Не удалось безопасно подтвердить списание. Задание не отправлено. "
+            f"Код обращения: {ref_id[-8:]}",
+            reply_markup=_main_menu_for(user_id),
+        )
+        return True
 
     job = {
         "job_id": uuid4().hex,
