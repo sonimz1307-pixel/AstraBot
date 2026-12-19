@@ -453,9 +453,9 @@ async def _enqueue_partner_topup_event(
 ) -> bool:
     raw_user_id = int(user_id or 0)
     partner_referred_user_id = _resolve_partner_referred_user_id(raw_user_id)
-    if not str(payment_id or "").strip() or float(amount_rub or 0) <= 0:
+    if partner_referred_user_id <= 0 or not str(payment_id or "").strip() or float(amount_rub or 0) <= 0:
         if raise_on_error:
-            raise ValueError("invalid partner top-up event")
+            raise ValueError("invalid partner top-up event identity")
         return False
 
     meta_payload = dict(meta or {})
