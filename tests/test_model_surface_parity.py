@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import unittest
 
 from model_surface_contract import MODEL_SURFACE_CONTRACTS
@@ -126,7 +127,14 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("Math.ceil(Math.max(4, Math.min(30, duration || 5)) * rate) + 1", frontend)
         self.assertIn('"seedance25-480p": 1.25', adapter)
         self.assertIn('"seedance25-720p": 2.75', adapter)
-        self.assertIn("ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск", frontend)
+        self.assertIn("максимум до", frontend)
+        self.assertIn("при входном видео до 30 сек", frontend)
+        self.assertIn("Math.ceil((30 + outputSeconds) * omniRate) + 1", frontend)
+        self.assertIn("const outputSeconds = duration === -1 ? 30 :", frontend)
+        self.assertIn("form.append('max_tokens', String(authorizedCost.tokens))", frontend)
+        self.assertIn("if (['seedance', 'seedance_kie', 'seedance25'].includes(state.video.provider))", frontend)
+        self.assertIn('_workspace_seedance_price_limit(provider, form.get("max_tokens"))', workspace_api)
+        self.assertIn('if seedance_price_limit is not None and cost_tokens > seedance_price_limit', workspace_api)
         self.assertIn("SEEDANCE25_WORKSPACE_GENERATION_ENABLED = _seedance25_workspace_generation_enabled()", workspace_api)
         self.assertIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0").strip() == "1"', workspace_api)
         video_run = workspace_api.split('@router.post("/video/run")', 1)[1]
@@ -139,6 +147,54 @@ class ModelSurfaceParityTests(unittest.TestCase):
             workspace_api,
         )
 
+
+    def test_seedance20_frontend_retail_grid_matches_backend(self):
+        frontend = _read("web_workspace_frontend/app.js")
+        backend = _read("seedance_kie.py")
+        frontend_match = re.search(
+            r"const basePriceMap = isFast\s*\?\s*\{([^}]+)\}\s*:\s*\{([^}]+)\}",
+            frontend,
+        )
+        self.assertIsNotNone(frontend_match, "Seedance 2.0 frontend price maps must remain explicit.")
+        backend_maps = {}
+        for model in ("seedance-kie-480p", "seedance-kie-720p"):
+            match = re.search(rf'"{model}":\s*\{{([^}}]+)\}}', backend)
+            self.assertIsNotNone(match, f"Missing backend retail map for {model}.")
+            backend_maps[model] = {
+                int(seconds): int(tokens)
+                for seconds, tokens in re.findall(r"(\d+)\s*:\s*(\d+)", match.group(1))
+            }
+        frontend_fast = {
+            int(seconds): int(tokens)
+            for seconds, tokens in re.findall(r"(\d+)\s*:\s*(\d+)", frontend_match.group(1))
+        }
+        frontend_720 = {
+            int(seconds): int(tokens)
+            for seconds, tokens in re.findall(r"(\d+)\s*:\s*(\d+)", frontend_match.group(2))
+        }
+        self.assertEqual(
+            frontend_fast,
+            {seconds: tokens + 1 for seconds, tokens in backend_maps["seedance-kie-480p"].items()},
+        )
+        self.assertEqual(
+            frontend_720,
+            {seconds: tokens + 1 for seconds, tokens in backend_maps["seedance-kie-720p"].items()},
+        )
+
+    def test_seedance20_workspace_price_authorization_matches_backend(self):
+        frontend = _read("web_workspace_frontend/app.js")
+        kie = _read("seedance_kie.py")
+        workspace_api = _read("app/routers/web_workspace_api.py")
+        self.assertIn("стоимость рассчитывается по фактической суммарной длительности входного и выходного видео", frontend)
+        self.assertNotIn("к запуску прибавляется +${surcharge} ток.", frontend)
+        self.assertIn("const basePriceMap = isFast", frontend)
+        self.assertIn("const maxProviderTokens = Math.ceil((outputSeconds + 16) * providerUsdPerSecond * 100 / 8)", frontend)
+        self.assertIn("Math.max(baseWithoutRetailExtra, maxProviderTokens) + 1", frontend)
+        self.assertIn('SEEDANCE_KIE_USD_RUB = float(os.getenv("SEEDANCE_KIE_USD_RUB", "100")', kie)
+        self.assertIn('SEEDANCE_KIE_TOKEN_RUB = float(os.getenv("SEEDANCE_KIE_TOKEN_RUB", "8")', kie)
+        self.assertIn("SEEDANCE_VIDEO_TOTAL_MAX_DURATION_SEC = 15.4", workspace_api)
+        self.assertIn("if reference_video_total_duration_sec > SEEDANCE_VIDEO_TOTAL_MAX_DURATION_SEC", workspace_api)
+        self.assertIn("seedance_kie_pricing_breakdown(normalized_model, normalized_duration, input_video_duration_sec=input_video_sec)", workspace_api)
 
     def test_seedance25_workspace_enqueue_and_refund_fail_closed(self):
         workspace_api = _read("app/routers/web_workspace_api.py")

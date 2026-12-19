@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 
 const previewUrl = 'http://127.0.0.1:4173/?seedance25_preview=1#workspace';
+
+const appSource = readFileSync(new URL('../web_workspace_frontend/app.js', import.meta.url), 'utf8');
+assert.match(appSource, /form\.append\('max_tokens', String\(authorizedCost\.tokens\)\)/,
+  'Seedance Workspace requests must send the cost authorization ceiling.');
+assert.match(appSource, /Math\.ceil\(\(30 \+ outputSeconds\) \* omniRate\) \+ 1/,
+  'Seedance 2.5 Omni video references must authorize the worst-case 30-second input.');
+assert.match(appSource, /const outputSeconds = duration === -1 \? 30 :/,
+  'Seedance 2.5 Video Editing must authorize an output as long as the 30-second source.');
 const viewports = [
   { width: 1440, height: 900 },
   { width: 390, height: 844 },
@@ -154,8 +163,8 @@ try {
         name: 'reference.mp4', mimeType: 'video/mp4', buffer: Buffer.from('mp4-test')
       });
       await page.waitForFunction(() =>
-        document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 2.75 ток./сек'
-        && document.querySelector('.studio-run-card .help-text')?.textContent?.includes('2.75 ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск')
+        document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 до 98 ток.'
+        && document.querySelector('.studio-run-card .help-text')?.textContent?.includes('максимум до 98 ток. при входном видео до 30 сек')
       );
       await page.locator('#video_model').evaluate((select) => {
         select.value = 'seedance25-480p';
@@ -176,8 +185,8 @@ try {
         name: 'reference.png', mimeType: 'image/png', buffer: Buffer.from('png-test')
       });
       await page.waitForFunction(() =>
-        document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 1.25 ток./сек'
-        && document.querySelector('.studio-run-card .help-text')?.textContent?.includes('1.25 ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск')
+        document.querySelector('#videoRunPrimaryBtn')?.textContent?.trim() === '🔒 до 45 ток.'
+        && document.querySelector('.studio-run-card .help-text')?.textContent?.includes('максимум до 45 ток. при входном видео до 30 сек')
       );
       assert.equal(await page.locator('#videoRunPrimaryBtn').evaluate((button) => button.disabled), true);
       await page.locator('#video_referenceAudios').setInputFiles([
