@@ -348,3 +348,43 @@ It does **not** confirm:
 - that any live refund, token, subscription or partner compensation is safe to automate.
 
 No live database connection or provider request was made for this validation. The next infrastructure step remains blocked until the exact staging database identity and a least-privilege read-only connection are available. No Supabase project should be restored and no staging service should be resumed as part of this work without separate approval.
+
+## 17. Refund inbox contract — identity and acknowledgement rules
+
+The inbox must not assume that a webhook delivery is itself a unique refund operation. A provider may retry the same notification, while two legitimate partial refunds can have identical amounts and statuses. Therefore:
+
+### Identity hierarchy
+1. Prefer a bank-guaranteed immutable refund/operation identifier, scoped by terminal and PaymentId.
+2. If the notification does not expose such an identifier, store each delivery attempt separately with a cryptographic digest of the normalized, signature-verified payload. Treat the digest only as a transport-duplicate hint, not proof that two equal-looking payloads are the same financial operation.
+3. Reconcile the payment against an authoritative bank source that provides a verifiable cumulative refunded amount or a list of refund operations with stable identifiers.
+4. If the bank contract cannot provide either, do not automatically calculate a refund delta from repeated webhook `Amount` values. Route the case to manual reconciliation.
+
+### Suggested inbox fields (design only; not executable SQL)
+- internal inbox UUID;
+- terminal key and bank PaymentId;
+- local order UUID, resolved only after matching the signed notification;
+- provider status and currency;
+- provider refund/operation ID, nullable until confirmed by contract;
+- exact normalized payload digest;
+- received and signature-verified timestamps;
+- processing state: `received`, `accepted`, `processing`, `retry_wait`, `applied`, `review_required`, `rejected`;
+- attempt count, last error code, next-attempt timestamp;
+- authoritative reconciliation watermark and source reference, nullable until verified;
+- immutable created/updated audit timestamps.
+
+Do not store card numbers, card expiry, authentication secrets, full webhook Token, or unnecessary personal/payment data. Store only the minimum fields needed for signature verification evidence and reconciliation.
+
+### Acknowledgement transaction
+- Verify signature, terminal and payment/order identity.
+- In one database transaction, insert the inbox record (or resolve a proven duplicate) and enqueue processing through an outbox/claimable state.
+- Commit the durable record.
+- Only then return HTTP 200 with plain-text `OK`.
+- A worker claims rows using a lease/locking strategy, reconciles with the authoritative provider source, and applies the refund transaction atomically.
+- Transient failures use bounded exponential backoff; permanent ambiguity becomes `review_required`; exhausted retries create an alert and an operator replay task.
+- Duplicate deliveries must not create duplicate financial effects. A unique provider operation ID, when contractually guaranteed, is the strongest idempotency key.
+
+### Critical unresolved provider-contract question
+The current handler's visible notification fields include PaymentId, OrderId, Status, Amount, TerminalKey and Token. The repository does not yet prove that each refund notification includes a stable unique refund operation ID, nor that `Amount` is a cumulative total rather than the amount of an individual request. This must be confirmed from the exact T-Bank notification contract and sandbox examples before implementing the inbox's final unique key or applying token/partner compensation.
+
+A payload digest alone cannot distinguish two legitimate partial refunds with identical fields. Never silently collapse those operations into one event.
+
