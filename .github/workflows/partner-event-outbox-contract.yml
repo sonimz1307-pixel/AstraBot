@@ -1,0 +1,190 @@
+name: Partner event outbox contract lab
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'sql/partner_event_outbox_contract_lab.sql'
+      - 'docs/PARTNER_EVENT_OUTBOX_DESIGN.md'
+      - '.github/workflows/partner-event-outbox-contract.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  disposable-postgres-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install disposable PostgreSQL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql
+          sudo service postgresql start
+          sudo -u postgres createdb partner_outbox_contract
+          pg_isready -h 127.0.0.1 -U postgres -d partner_outbox_contract
+      - name: Run isolated outbox contract lab
+        run: |
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract -f sql/partner_event_outbox_contract_lab.sql
+      - name: Verify concurrent refund replay and cumulative cap
+        run: |
+          set -euo pipefail
+          # Identical concurrent refund deliveries must persist one row only.
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract \
+            -c "SELECT partner_outbox_lab.apply_refund('yookassa','yk-refund-concurrent-same','yk-1',1000)" \
+            > /tmp/refund-same-a.txt &
+          p1=$!
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract \
+            -c "SELECT partner_outbox_lab.apply_refund('yookassa','yk-refund-concurrent-same','yk-1',1000)" \
+            > /tmp/refund-same-b.txt &
+          p2=$!
+          wait "$p1"
+          wait "$p2"
+          same_count=$(sudo -u postgres psql -At -v ON_ERROR_STOP=1 -d partner_outbox_contract \
+            -c "SELECT count(*) FROM partner_outbox_lab.payment_refunds WHERE provider='yookassa' AND refund_id='yk-refund-concurrent-same'")
+          test "$same_count" = "1"
+
+          # Existing refunds total 6,500; two concurrent 2,000 refunds cannot
+          # both commit against a 10,000 captured payment.
+          set +e
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract \
+            -c "SELECT partner_outbox_lab.apply_refund('yookassa','yk-refund-race-a','yk-1',2000)" \
+            > /tmp/refund-race-a.txt 2>&1 &
+          p1=$!
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract \
+            -c "SELECT partner_outbox_lab.apply_refund('yookassa','yk-refund-race-b','yk-1',2000)" \
+            > /tmp/refund-race-b.txt 2>&1 &
+          p2=$!
+          wait "$p1"; s1=$?
+          wait "$p2"; s2=$?
+          set -e
+          if { test "$s1" -eq 0 && test "$s2" -eq 0; } || { test "$s1" -ne 0 && test "$s2" -ne 0; }; then
+            echo "expected exactly one concurrent partial refund to commit; got statuses $s1/$s2"
+            cat /tmp/refund-race-a.txt /tmp/refund-race-b.txt
+            exit 1
+          fi
+          total=$(sudo -u postgres psql -At -v ON_ERROR_STOP=1 -d partner_outbox_contract \
+            -c "SELECT sum(amount_kopecks) FROM partner_outbox_lab.payment_refunds WHERE provider='yookassa' AND payment_id='yk-1'")
+          test "$total" = "8500"
+      - name: Verify claim and fenced acknowledgement
+        run: |
+          set -e
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract <<'SQL'
+          UPDATE partner_outbox_lab.partner_event_outbox
+            SET state='delivered', delivered_at=clock_timestamp(),
+                lease_owner=NULL, lease_token=NULL, lease_until=NULL;
+          INSERT INTO partner_outbox_lab.partner_event_outbox(
+            provider,source_payment_id,referred_user_id,payment_amount_kopecks,purchased_tokens
+          ) VALUES ('yookassa','yk-worker-ack-fixture',700,7000,350);
+          DO $ack$
+          DECLARE c record; stale record; c2 record;
+          BEGIN
+            SELECT * INTO c FROM partner_outbox_lab.claim_one('worker-A', 5);
+            IF c.event_id IS NULL THEN RAISE EXCEPTION 'worker A did not claim due event'; END IF;
+            IF partner_outbox_lab.ack_delivered(c.event_id,'worker-B',c.lease_token) THEN
+              RAISE EXCEPTION 'wrong worker acknowledged event';
+            END IF;
+            IF partner_outbox_lab.ack_delivered(c.event_id,'worker-A',gen_random_uuid()) THEN
+              RAISE EXCEPTION 'stale token acknowledged event';
+            END IF;
+            IF NOT partner_outbox_lab.schedule_retry(c.event_id,'worker-A',c.lease_token,'redis_unavailable') THEN
+              RAISE EXCEPTION 'current lease could not schedule retry';
+            END IF;
+            UPDATE partner_outbox_lab.partner_event_outbox
+              SET next_attempt_at=clock_timestamp()-interval '1 second'
+              WHERE event_id=c.event_id;
+            SELECT * INTO c2 FROM partner_outbox_lab.claim_one('worker-B',5);
+            IF c2.event_id <> c.event_id THEN RAISE EXCEPTION 'retry was not reclaimed'; END IF;
+            IF NOT partner_outbox_lab.ack_delivered(c2.event_id,'worker-B',c2.lease_token) THEN
+              RAISE EXCEPTION 'current worker could not acknowledge delivery';
+            END IF;
+            IF EXISTS (SELECT 1 FROM partner_outbox_lab.partner_event_outbox WHERE event_id=c.event_id AND state <> 'delivered') THEN
+              RAISE EXCEPTION 'event did not reach delivered state';
+            END IF;
+          END;
+          $ack$;
+          SQL
+      - name: Verify concurrent workers claim distinct events
+        run: |
+          set -e
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract <<'SQL'
+          INSERT INTO partner_outbox_lab.partner_event_outbox(
+            provider,source_payment_id,referred_user_id,payment_amount_kopecks,purchased_tokens
+          ) VALUES
+            ('yookassa','yk-concurrent-1',401,7000,350),
+            ('yookassa','yk-concurrent-2',402,8000,400);
+          SQL
+          sudo -u postgres psql -At -v ON_ERROR_STOP=1 -d partner_outbox_contract -c "SELECT event_id FROM partner_outbox_lab.claim_one('parallel-A',60)" > /tmp/claim-a.txt &
+          p1=$!
+          sudo -u postgres psql -At -v ON_ERROR_STOP=1 -d partner_outbox_contract -c "SELECT event_id FROM partner_outbox_lab.claim_one('parallel-B',60)" > /tmp/claim-b.txt &
+          p2=$!
+          wait "$p1"
+          wait "$p2"
+          a=$(cat /tmp/claim-a.txt)
+          b=$(cat /tmp/claim-b.txt)
+          test -n "$a"
+          test -n "$b"
+          test "$a" != "$b"
+      - name: Verify expired lease can be reclaimed and old token is fenced
+        run: |
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract <<'SQL'
+          INSERT INTO partner_outbox_lab.partner_event_outbox(
+            provider,source_payment_id,referred_user_id,payment_amount_kopecks,purchased_tokens
+          ) VALUES ('yookassa','yk-lease-expiry',303,5000,250);
+          DO $$
+          DECLARE first_claim record; second_claim record;
+          BEGIN
+            SELECT * INTO first_claim FROM partner_outbox_lab.claim_one('crashed-worker',5);
+            IF first_claim.source_payment_id <> 'yk-lease-expiry' THEN
+              RAISE EXCEPTION 'unexpected event claimed for lease-expiry test';
+            END IF;
+            UPDATE partner_outbox_lab.partner_event_outbox
+              SET lease_until=clock_timestamp()-interval '1 second'
+              WHERE event_id=first_claim.event_id;
+            SELECT * INTO second_claim FROM partner_outbox_lab.claim_one('recovery-worker',5);
+            IF second_claim.event_id <> first_claim.event_id THEN
+              RAISE EXCEPTION 'expired lease was not reclaimed';
+            END IF;
+            IF partner_outbox_lab.ack_delivered(first_claim.event_id,'crashed-worker',first_claim.lease_token) THEN
+              RAISE EXCEPTION 'expired worker lease was not fenced';
+            END IF;
+            IF NOT partner_outbox_lab.ack_delivered(second_claim.event_id,'recovery-worker',second_claim.lease_token) THEN
+              RAISE EXCEPTION 'recovery worker could not acknowledge';
+            END IF;
+          END;
+          $$;
+          SQL
+      - name: Verify bounded retries transition to dead-letter
+        run: |
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract <<'SQL'
+          INSERT INTO partner_outbox_lab.partner_event_outbox(
+            provider,source_payment_id,referred_user_id,payment_amount_kopecks,purchased_tokens
+          ) VALUES ('tbank','tb-dead-letter',505,9000,450);
+          DO $deadletter$
+          DECLARE c record; attempt_no integer;
+          BEGIN
+            FOR attempt_no IN 1..8 LOOP
+              SELECT * INTO c FROM partner_outbox_lab.claim_one('retry-worker',60);
+              IF c.source_payment_id <> 'tb-dead-letter' THEN
+                RAISE EXCEPTION 'unexpected event claimed during dead-letter test';
+              END IF;
+              IF NOT partner_outbox_lab.schedule_retry(c.event_id,'retry-worker',c.lease_token,'provider_unavailable') THEN
+                RAISE EXCEPTION 'valid lease failed to schedule retry %', attempt_no;
+              END IF;
+              IF attempt_no < 8 THEN
+                UPDATE partner_outbox_lab.partner_event_outbox
+                  SET next_attempt_at=clock_timestamp()-interval '1 second'
+                  WHERE event_id=c.event_id;
+              END IF;
+            END LOOP;
+            IF NOT EXISTS (
+              SELECT 1 FROM partner_outbox_lab.partner_event_outbox
+              WHERE provider='tbank' AND source_payment_id='tb-dead-letter'
+                AND state='dead_letter' AND attempts=8 AND lease_token IS NULL
+            ) THEN
+              RAISE EXCEPTION 'retry exhaustion did not produce a clean dead-letter record';
+            END IF;
+          END;
+          $deadletter$;
+          SQL
+      - name: Drop disposable lab schema
+        run: sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract -c "DROP SCHEMA partner_outbox_lab CASCADE"

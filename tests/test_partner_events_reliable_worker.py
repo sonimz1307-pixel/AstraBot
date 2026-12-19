@@ -183,6 +183,20 @@ class PartnerEventsBehaviorTests(unittest.IsolatedAsyncioTestCase):
         env["ack_reliable_job"].assert_awaited_once()
         self.assertEqual(env["set_reliable_job_state"].call_args.kwargs["updates"]["terminal"], "dead_lettered")
 
+    async def test_dead_letter_is_not_written_or_acked_without_confirmed_lease(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        job = {"job_id": "test-dead-letter-lease", "_partner_event_attempts": 4}
+        env = self.make_worker([job], AsyncMock(side_effect=TimeoutError()))
+        env["touch_reliable_job"] = AsyncMock(return_value=False)
+
+        with self.assertRaises(asyncio.CancelledError):
+            await env["_partner_events_worker_slot"](0)
+
+        env["enqueue_reliable_job"].assert_not_awaited()
+        env["set_reliable_job_state"].assert_not_awaited()
+        env["ack_reliable_job"].assert_not_awaited()
+
     async def test_completed_replay_does_not_invoke_handler(self):
         import asyncio
         from unittest.mock import AsyncMock
@@ -274,6 +288,51 @@ class PartnerTopupDispatchTests(unittest.IsolatedAsyncioTestCase):
                 "kind": "partner_topup",
                 "referred_user_id": 70001,
                 "source_payment_id": "synthetic-payment-retry-002",
+                "payment_amount_rub": 1250,
+                "purchased_tokens": 125,
+                "payment_provider": "yookassa",
+            })
+
+    async def test_partner_topup_no_referral_is_successful_noop(self):
+        from unittest.mock import Mock
+
+        apply_topup_event = Mock(return_value={"ok": False, "reason": "no_referral"})
+        process = self._process_partner_event(apply_topup_event)
+        await process({
+            "kind": "partner_topup",
+            "referred_user_id": 70001,
+            "source_payment_id": "synthetic-payment-no-referral",
+            "payment_amount_rub": 1250,
+            "purchased_tokens": 125,
+            "payment_provider": "yookassa",
+        })
+        apply_topup_event.assert_called_once()
+
+    async def test_partner_topup_not_ok_rpc_response_propagates_for_queue_retry(self):
+        from unittest.mock import Mock
+
+        apply_topup_event = Mock(return_value={"ok": False, "reason": "commission_rejected"})
+        process = self._process_partner_event(apply_topup_event)
+        with self.assertRaisesRegex(RuntimeError, "commission_rejected"):
+            await process({
+                "kind": "partner_topup",
+                "referred_user_id": 70001,
+                "source_payment_id": "synthetic-payment-retry-not-ok",
+                "payment_amount_rub": 1250,
+                "purchased_tokens": 125,
+                "payment_provider": "yookassa",
+            })
+
+    async def test_partner_topup_malformed_rpc_response_propagates_for_queue_retry(self):
+        from unittest.mock import Mock
+
+        apply_topup_event = Mock(return_value=None)
+        process = self._process_partner_event(apply_topup_event)
+        with self.assertRaisesRegex(RuntimeError, "invalid_partner_rpc_result"):
+            await process({
+                "kind": "partner_topup",
+                "referred_user_id": 70001,
+                "source_payment_id": "synthetic-payment-retry-malformed",
                 "payment_amount_rub": 1250,
                 "purchased_tokens": 125,
                 "payment_provider": "yookassa",

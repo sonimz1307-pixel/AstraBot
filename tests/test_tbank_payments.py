@@ -181,6 +181,7 @@ class Payments(unittest.IsolatedAsyncioTestCase):
 
     def test_partner_delivery_uses_stable_tbank_payment_identity(self):
         bank.apply_topup_event.reset_mock()
+        bank.apply_topup_event.return_value = {"ok": True}
         DELIVER_PARTNER(ORDER)
         bank.apply_topup_event.assert_called_once_with(
             referred_user_id=42,
@@ -190,6 +191,27 @@ class Payments(unittest.IsolatedAsyncioTestCase):
             payment_provider="tbank",
             meta={"payment_type": "topup"},
         )
+
+    def test_partner_delivery_accepts_explicit_no_referral_noop(self):
+        with patch.object(bank, "apply_topup_event", return_value={"ok": False, "reason": "no_referral"}) as rpc:
+            DELIVER_PARTNER(ORDER)
+        rpc.assert_called_once()
+
+    def test_partner_delivery_rejects_negative_or_malformed_rpc_result(self):
+        for result in (
+            {"ok": False, "reason": "commission_rejected"},
+            {"ok": False, "reason": "invalid_partner_rpc_result"},
+            None,
+            {},
+        ):
+            with self.subTest(result=result), patch.object(bank, "apply_topup_event", return_value=result):
+                with self.assertRaisesRegex(RuntimeError, "T-Bank partner commission was not confirmed"):
+                    DELIVER_PARTNER(ORDER)
+
+    def test_partner_delivery_propagates_rpc_transport_error(self):
+        with patch.object(bank, "apply_topup_event", side_effect=TimeoutError("rpc timeout")):
+            with self.assertRaisesRegex(TimeoutError, "rpc timeout"):
+                DELIVER_PARTNER(ORDER)
 
     async def test_paid_order_retries_partner_without_new_credit(self):
         with patch.object(bank, "bank_call", new=AsyncMock()) as call:
