@@ -16,7 +16,10 @@ from queue_redis import enqueue_reliable_job, reliable_job_was_enqueued
 
 
 def kling45_telegram_enabled() -> bool:
-    return os.getenv("KLING45_TG_ENABLED", "0").strip().lower() in {"1", "true", "yes"}
+    """Require both the feature switch and explicit DB/billing readiness approval."""
+    feature_enabled = os.getenv("KLING45_TG_ENABLED", "0").strip().lower() in {"1", "true", "yes"}
+    billing_ready = os.getenv("KLING45_TG_BILLING_READY", "0").strip().lower() in {"1", "true", "yes"}
+    return feature_enabled and billing_ready
 
 
 async def handle_kling45_wait_prompt(
