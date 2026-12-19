@@ -178,13 +178,22 @@ def refund_kling45_once(
     meta: Optional[Dict[str, Any]] = None,
 ) -> bool:
     """Refund only the exact original Kling 4.5 debit, idempotently."""
-    return bool(refund_seedance25_once(
+    amount = int(tokens or 0)
+    if amount <= 0:
+        raise ValueError("Kling 4.5 refund must be positive")
+    result = refund_seedance25_once(
         int(user_id),
-        int(tokens),
+        amount,
         reason=KLING45_REFUND_REASON,
         ref_id=_uuid(ref_id),
         meta={**dict(meta or {}), "provider_kind": "kling45"},
-    ))
+    )
+    # refund_seedance25_once verifies the exact existing credit before returning
+    # False for an idempotent replay. Both True (new credit) and False (already
+    # credited) mean settlement is confirmed; missing/mismatched rows raise.
+    if result is True or result is False:
+        return True
+    raise RuntimeError("Kling 4.5 refund outcome is unconfirmed")
 
 
 def _get_kling45_task_row(user_id: int, ref_id: str) -> Optional[Dict[str, Any]]:
