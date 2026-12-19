@@ -152,7 +152,7 @@ CREATE TABLE partner_outbox_lab.partner_commissions (
   purchased_tokens bigint NOT NULL CHECK (purchased_tokens > 0),
   commission_amount_kopecks bigint NOT NULL CHECK (commission_amount_kopecks > 0),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  UNIQUE (source_payment_id)
+  UNIQUE (provider, source_payment_id)
 );
 
 CREATE OR REPLACE FUNCTION partner_outbox_lab.apply_commission(
@@ -169,11 +169,11 @@ BEGIN
     p_provider,p_source_payment_id,p_referred_user_id,p_payment_amount_kopecks,
     p_purchased_tokens,p_commission_amount_kopecks
   )
-  ON CONFLICT (source_payment_id) DO NOTHING;
+  ON CONFLICT (provider, source_payment_id) DO NOTHING;
   IF FOUND THEN RETURN true; END IF;
 
   SELECT * INTO v_existing FROM partner_outbox_lab.partner_commissions
-  WHERE source_payment_id=p_source_payment_id;
+  WHERE provider=p_provider AND source_payment_id=p_source_payment_id;
   IF v_existing.provider IS DISTINCT FROM p_provider
      OR v_existing.referred_user_id IS DISTINCT FROM p_referred_user_id
      OR v_existing.payment_amount_kopecks IS DISTINCT FROM p_payment_amount_kopecks
@@ -184,6 +184,22 @@ BEGIN
   RETURN false;
 END;
 $commission$;
+
+-- The same opaque provider charge string is valid in separate namespaces.
+DO $provider_scope$
+BEGIN
+  IF NOT partner_outbox_lab.apply_commission('tbank','yk-1',303,12000,600,1800) THEN
+    RAISE EXCEPTION 'same raw payment ID under another provider was not independently accepted';
+  END IF;
+  IF (SELECT count(*) FROM partner_outbox_lab.partner_commissions
+      WHERE source_payment_id='yk-1') <> 2 THEN
+    RAISE EXCEPTION 'provider-scoped commission identity was not preserved';
+  END IF;
+  IF partner_outbox_lab.apply_commission('tbank','yk-1',303,12000,600,1800) THEN
+    RAISE EXCEPTION 'provider-scoped duplicate commission was applied twice';
+  END IF;
+END;
+$provider_scope$;
 
 -- Simulates one payment-application transaction: payment, balance ledger and
 -- partner outbox are committed together or rolled back together.
