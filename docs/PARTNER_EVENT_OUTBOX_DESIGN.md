@@ -116,6 +116,19 @@ No Supabase project has been identified as the application staging database.
 Until that identity and schema are verified, do not write a migration or claim
 that the contract lab is a production-ready migration.
 
+## Legacy-payment reconciliation boundary
+
+The atomic outbox transaction protects payments applied after the outbox is
+wired into the authoritative payment RPC. It does not repair historical
+payments already marked applied before rollout, including payments whose
+Redis enqueue was lost. A separate read-only reconciliation must compare
+eligible applied payments with ledger and outbox identities, classify missing
+ledger rows, missing outbox rows and immutable-payload mismatches, and produce
+a reviewable backfill candidate list. It must not create commissions or replay
+historical events automatically until referral eligibility and source payloads
+are verified. The disposable contract lab now includes a synthetic pre-outbox
+payment and asserts that it is surfaced as missing_outbox.
+
 ## Contract lab coverage
 
 The disposable PostgreSQL lab is intended to verify:
