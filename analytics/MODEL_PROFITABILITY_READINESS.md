@@ -146,3 +146,14 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 - No real provider currently supplies this project's proposed Ed25519 manifest format by default. Until a source can issue an independently verified signed manifest, this gate is a secure ingestion contract/prototype, not proof of authenticity for existing CSV exports.
 - The signed manifest proves the issuer's signed claims, not that every provider account, shop, payout or export was enumerated. Trusted signer governance and authoritative account/period enumeration remain required.
 - This code remains isolated in PR #80. No live imports, database migrations, staging deploy, Production changes or Supabase changes were performed.
+
+
+## Trusted manifest key registry hardening (2026-12-19)
+
+- Added load_trusted_financial_manifest_public_keys, which loads Ed25519 public keys only from the operator-managed NABEX_FINANCIAL_MANIFEST_PUBLIC_KEYS_JSON service environment setting. Import requests cannot nominate their own trust registry.
+- The loader rejects an unset/empty registry, malformed JSON, duplicate key IDs, invalid base64 and public keys that are not exactly 32 bytes. The sample environment file documents the setting; it contains an empty placeholder registry, not a usable trust key.
+- Authenticated provider-cost and processor-fee import entry points now default to this operator-managed registry when no explicit key mapping is passed. Explicit key mappings remain available for isolated tests/internal callers; the deployment request path must not expose that argument to untrusted callers.
+- Added regression coverage for registry parsing and for the import pipeline default registry behavior, including a fail-closed missing-registry case that asserts no database write occurs.
+- Latest code/test commit for this hardening: 191e58dd122c2c956f46325ce36e9e0a63836a03. GitHub Actions for the latest head must complete before this change is considered CI-verified.
+- The configured registry is currently empty in the example file. No real provider-issued Ed25519 manifests or operator-approved public keys have been supplied, so this is not yet a live authenticity integration.
+- PR #80 remains Draft. No merge, staging deployment, production change, Supabase change, live financial import or paid generation was performed.
