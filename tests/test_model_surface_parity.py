@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import unittest
 
 from model_surface_contract import MODEL_SURFACE_CONTRACTS
@@ -145,6 +146,39 @@ class ModelSurfaceParityTests(unittest.TestCase):
             workspace_api,
         )
 
+
+    def test_seedance20_frontend_retail_grid_matches_backend(self):
+        frontend = _read("web_workspace_frontend/app.js")
+        backend = _read("seedance_kie.py")
+        frontend_match = re.search(
+            r"const basePriceMap = isFast\\s*\\?\\s*\\{([^}]+)\\}\\s*:\\s*\\{([^}]+)\\}",
+            frontend,
+        )
+        self.assertIsNotNone(frontend_match, "Seedance 2.0 frontend price maps must remain explicit.")
+        backend_maps = {}
+        for model in ("seedance-kie-480p", "seedance-kie-720p"):
+            match = re.search(rf'"{model}":\\s*\\{{([^}}]+)\\}}', backend)
+            self.assertIsNotNone(match, f"Missing backend retail map for {model}.")
+            backend_maps[model] = {
+                int(seconds): int(tokens)
+                for seconds, tokens in re.findall(r"(\\d+)\\s*:\\s*(\\d+)", match.group(1))
+            }
+        frontend_fast = {
+            int(seconds): int(tokens)
+            for seconds, tokens in re.findall(r"(\\d+)\\s*:\\s*(\\d+)", frontend_match.group(1))
+        }
+        frontend_720 = {
+            int(seconds): int(tokens)
+            for seconds, tokens in re.findall(r"(\\d+)\\s*:\\s*(\\d+)", frontend_match.group(2))
+        }
+        self.assertEqual(
+            frontend_fast,
+            {seconds: tokens + 1 for seconds, tokens in backend_maps["seedance-kie-480p"].items()},
+        )
+        self.assertEqual(
+            frontend_720,
+            {seconds: tokens + 1 for seconds, tokens in backend_maps["seedance-kie-720p"].items()},
+        )
 
     def test_seedance20_workspace_price_authorization_matches_backend(self):
         frontend = _read("web_workspace_frontend/app.js")
