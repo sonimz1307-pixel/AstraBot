@@ -89,7 +89,7 @@ def _reconcile_outflows(entries, expected_ids, orders, *, kind, seen_source_refs
 
     if expected_ids is not None and set(expected_ids) != seen:
         raise ValueError(f"T-Bank {kind} evidence does not match the independently verified IDs")
-    complete = expected_ids is not None and (kind == "refund" or totals.keys() == orders.keys())
+    complete = expected_ids is not None and set(expected_ids) == seen
     return totals, complete
 
 
