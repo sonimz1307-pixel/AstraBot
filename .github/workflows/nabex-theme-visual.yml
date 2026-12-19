@@ -47,7 +47,8 @@ jobs:
 
           const browser = await chromium.launch({ headless: true });
           const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
-          page.on('pageerror', error => console.error('PAGE_ERROR:', error.message));
+          const pageErrors = [];
+          page.on('pageerror', error => pageErrors.push(error.message));
 
           await page.addInitScript(() => {
             // Seed only once per tab. Re-seeding on every navigation would overwrite
@@ -91,12 +92,14 @@ jobs:
           assert.equal(reloadState.theme, 'light', 'Light theme should be restored after reload');
 
           const openWorkspace = page.locator('[data-action="open-workspace"]').first();
-          if (await openWorkspace.count()) {
-            await openWorkspace.click();
-            await page.waitForTimeout(500);
-            assert.equal(await page.locator('body').evaluate(el => el.classList.contains('workspace-view')), true, 'Workspace view should activate');
-            await page.screenshot({ path: 'artifacts/desktop-workspace-light.png', fullPage: true });
-          }
+          assert.equal(await openWorkspace.count(), 1, 'Workspace entry control should exist');
+          await openWorkspace.click();
+          await page.waitForFunction(() => document.body.classList.contains('workspace-view'));
+          await page.screenshot({ path: 'artifacts/desktop-workspace-light.png', fullPage: true });
+
+          const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+          assert.equal(desktopOverflow, false, 'Desktop page should not overflow horizontally');
+          assert.deepEqual(pageErrors, [], 'Desktop should not emit uncaught JavaScript errors');
 
           const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
           await mobile.addInitScript(() => localStorage.setItem('nabex:interfaceTheme', 'dark'));
@@ -107,6 +110,9 @@ jobs:
           await mobile.locator('[data-header-action="toggle-theme"]:visible').first().click();
           await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light');
           await mobile.screenshot({ path: 'artifacts/mobile-light.png', fullPage: true });
+          const mobileOverflow = await mobile.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+          assert.equal(mobileOverflow, false, 'Mobile page should not overflow horizontally');
+          assert.deepEqual(pageErrors, [], 'Desktop/mobile pages should not emit uncaught JavaScript errors');
 
           await browser.close();
           JS
