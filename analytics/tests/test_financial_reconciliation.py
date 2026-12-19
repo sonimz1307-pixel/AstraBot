@@ -127,6 +127,28 @@ class FinancialReconciliationTests(unittest.TestCase):
             reconcile_selected_cash_statement(self.billing, self.staging, tbank_manifest_path="tbank.json",
                                               expected_refunds=[])
 
+    def test_signed_tbank_register_is_passed_through_authenticated_importer(self):
+        authenticated = dict(
+            self.tbank_cash,
+            source_authenticity_verified=True,
+            source_coverage_verified=True,
+            verification_status="signed_manifest_verified",
+        )
+        with patch("analytics.financial_reconciliation.load_authenticated_tbank_settlement_debits",
+                   return_value=authenticated) as load:
+            result = self.run_statement(
+                tbank_settlement_paths=["bank.csv"],
+                tbank_signed_manifest={"signed": "manifest"},
+                tbank_source_system="tbank-business-export",
+                tbank_account_id="settlement-main",
+                tbank_period_start="2026-06-01",
+                tbank_period_end="2026-07-01",
+            )
+        load.assert_called_once()
+        self.assertEqual(result["cash_by_processor"]["tbank"]["receipts"], Decimal("375.00"))
+        self.assertIsNone(result["cash_by_processor"]["tbank"]["cash_refunds"])
+        self.assertIsNone(result["net_receipts"])
+
     def test_original_tbank_register_combines_fees_but_leaves_refunds_unknown(self):
         register = dict(gross_receipts_rub=Decimal("125.01"), bank_fees_rub=Decimal("3.75"),
                         fiscalization_agent_fees_rub=Decimal("0.25"), listed_transfer_rub=Decimal("121.01"))
