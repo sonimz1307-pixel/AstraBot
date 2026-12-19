@@ -1,0 +1,81 @@
+# Partner Event Outbox — design and release gates
+
+## Scope
+
+This is a design/contract exercise only. It does not add a production migration,
+change payment handlers, touch Supabase, or deploy workers. The accompanying SQL
+runs only in a disposable PostgreSQL schema created by CI.
+
+## Verified current failure mode
+
+The YooKassa payment flow commits token/subscription application and marks the
+payment intent `applied` before the partner event is sent to Redis. The periodic
+YooKassa recovery query selects only `pending` and `processing` intents.
+Therefore an applied payment whose partner enqueue fails can fall outside that
+recovery query. Webhook retry is a useful second chance, not a durable delivery
+record.
+
+## Required production architecture
+
+1. **Atomic source transaction.** The authoritative payment-application RPC must
+   write its payment/ledger effect and an outbox row in the same PostgreSQL
+   transaction. A later HTTP/Redis enqueue is not the durable source of truth.
+2. **Stable identity.** Unique key is provider + immutable provider payment ID.
+   Replays with identical immutable financial payload are no-ops; mismatched
+   payload under the same identity is a hard reconciliation conflict.
+3. **Immutable event payload.** Store provider, source payment ID, canonical
+   referred-user ID, amount in integer kopecks, purchased token count, payload
+   version and creation time. Do not recalculate commission from mutable tariff
+   settings during retry.
+4. **Leased delivery.** Workers claim due rows with row-level locking and
+   `SKIP LOCKED`, a bounded lease and a fresh lease token. Expired leases are
+   reclaimable after process death.
+5. **Fenced acknowledgement.** Only the current worker and lease token may mark
+   an event delivered or schedule its retry. A stale worker cannot acknowledge
+   a later worker's claim.
+6. **Idempotent commission RPC.** Commission creation must remain unique by
+   source payment identity. The outbox gives at-least-once delivery; the
+   commission ledger's unique key gives exactly-once financial effect.
+7. **Retry and dead letter.** Bounded exponential backoff, capped attempts,
+   sanitized error codes, operator-visible dead-letter state and a controlled
+   replay operation that retains the original event identity.
+8. **Reconciliation.** Periodically compare applied payments that qualify for
+   referrals with outbox rows, and outbox rows with commission rows. Missing,
+   rejected and conflicting events must be reported separately.
+
+## Important integration boundary
+
+The current YooKassa implementation uses `nabex_credit_tokens_once` for token
+credit and separate subscription RPCs. The T-Bank implementation uses
+`nabex_apply_tbank_order`. A production outbox must be written inside the
+actual authoritative transaction(s), not by adding a best-effort insert after
+the payment has already committed. This requires inspecting the exact installed
+RPC definitions, grants, RLS, triggers and schema in a positively identified
+staging application database.
+
+The currently available NABEX Analytics staging database is a separate
+read-only analytics service and is not evidence of the billing database.
+No Supabase project has been identified as the application staging database.
+Until that identity and schema are verified, do not write a migration or claim
+that the contract lab is a production-ready migration.
+
+## Contract lab coverage
+
+The disposable PostgreSQL lab is intended to verify:
+
+- unique payment and outbox identity;
+- immutable-payload conflict detection;
+- atomic payment + ledger + outbox transaction;
+- rollback of all effects on an injected transaction failure;
+- worker leases, lease expiry and stale-token fencing;
+- safe retry and bounded dead-letter transition;
+- concurrent claims without two workers receiving the same active lease;
+- idempotent downstream commission application.
+
+## Release gates
+
+- No production/Supabase migration from this PR.
+- No payment handler wiring until staging schema and transaction boundaries are
+  confirmed.
+- No merge to `main` or deployment without explicit authorization.
+- No new services, paid infrastructure or paid generation.
