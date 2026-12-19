@@ -99,6 +99,10 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
         self.assertTrue(result["authenticated"])
         self.assertTrue(result["coverage"]["is_complete"])
         self.assertFalse(result["release_eligible"])
+        persisted_payload = json.loads(self.conn.execute.call_args.args[1][4])
+        stored_authentication = persisted_payload["_nabex_source_authentication"]
+        self.assertFalse(stored_authentication["source_scope_authority_verified_at_import"])
+        self.assertIsNone(stored_authentication["scope_authority_attestation"])
         self.conn.execute.assert_called_once()
 
     def test_signed_fee_is_persisted_for_staging_but_not_release_eligible(self):

@@ -91,6 +91,13 @@ def _authenticated_import(
                     ).hexdigest(),
                     "signature_verified_at_import": True,
                     "row_coverage_verified_at_import": True,
+                    "scope_authority_attestation": scope_attestation,
+                    "source_scope_authority_verified_at_import": bool(
+                        coverage["source_scope_authority_verified"]
+                    ),
+                    "scope_authority_attestation_id": (
+                        coverage.get("scope_authority") or {}
+                    ).get("attestation_id"),
                 },
             ))
 
