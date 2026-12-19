@@ -64,6 +64,28 @@ When found in the billing ledger, the worker restores the Redis task state and r
 
 Regression tests cover ledger fallback and Redis precedence. This protects task-state loss when the reliable stream entry is redelivered. It does not reconstruct a completely lost stream entry or its original prompt payload; that separate disaster-recovery path remains open and must not be described as solved.
 
+## Full Redis stream-entry loss: recovery is not yet complete
+
+A follow-up repository audit checked for an existing independent durable job-payload store:
+
+- `chat_job_store.py` stores status JSON in Redis with a TTL; it is not an independent durable payload store.
+- The Kling Telegram handler builds the complete job payload in memory and calls `enqueue_reliable_job`.
+- Before enqueue, it stores recovery coordinates and refund fields in the source billing row, but not the complete prompt/settings/image URL payload.
+- The reliable queue dedupe receipt is also a Redis key. If Redis loses the stream entry but retains the receipt, the normal enqueue path can treat the job as already submitted; if Redis loses both, the source billing row cannot reconstruct the job.
+
+The ledger task-ID fallback therefore only recovers a redelivered stream entry whose job payload still exists. It does not recover a completely lost stream entry and prompt payload.
+
+Do not copy arbitrary user prompts and private input URLs into the financial ledger. That would expand retention and access to user content in an accounting table.
+
+Required next design:
+1. Identify an already-approved durable payload store with suitable privacy, access controls and retention. Redis status storage does not qualify.
+2. Persist an immutable payload record keyed by stable charge reference before enqueue; keep only a non-sensitive pointer/hash in the ledger.
+3. Distinguish stream-entry existence from a stale dedupe marker; a marker alone is not proof that the payload remains consumable.
+4. Re-enqueue only when the system can prove no provider submission started and the durable payload is available. Ambiguous submissions remain manual-review cases.
+5. Add fault-injection tests for stream loss with receipt retained, total Redis loss, payload-store outage, duplicate reconciliation and provider-started ambiguity.
+
+No existing independent durable payload store was confirmed in the inspected repository. This remains a release blocker, not a completed feature.
+
 ## Safety boundary
 
 - This note changes repository documentation only.
