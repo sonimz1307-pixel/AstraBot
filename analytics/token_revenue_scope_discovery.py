@@ -89,13 +89,25 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
         blockers.append({"reason": "duplicate_ledger_id_in_owner_history"})
     if len(period_ids) != len(set(period_ids)):
         blockers.append({"reason": "duplicate_ledger_id_in_reporting_period"})
+    linked_workspace_aliases = []
     for account_id, telegram_id in linked_accounts:
+        if (type(account_id) is not int or account_id <= 0
+                or type(telegram_id) is not int or telegram_id <= 0):
+            blockers.append({"reason": "invalid_workspace_account_identity_mapping"})
+            continue
         if account_id != telegram_id:
+            linked_workspace_aliases.append({
+                "account_id": account_id,
+                "telegram_user_id": telegram_id,
+            })
             blockers.append({
                 "account_id": account_id,
                 "telegram_user_id": telegram_id,
                 "reason": "linked_workspace_alias_history_not_enumerated",
             })
+    linked_workspace_aliases.sort(
+        key=lambda item: (item["account_id"], item["telegram_user_id"])
+    )
     if not set(period_ids).issubset(set(history_ids)):
         blockers.append({"reason": "reporting_period_ledger_missing_from_owner_history"})
     blockers.extend([
@@ -256,6 +268,8 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
         "history_ledger_event_count": len(rows),
         "ledger_event_count": len(rows),
         "billing_owner_count": len(owners),
+        "linked_workspace_alias_count": len(linked_workspace_aliases),
+        "linked_workspace_aliases": linked_workspace_aliases,
         "payment_ids": sorted(payment_ids),
         "generation_entries": sorted(generations, key=lambda row: row["charge_ref"]),
         "discovered_generation_charge_count": len(charge_refs),
