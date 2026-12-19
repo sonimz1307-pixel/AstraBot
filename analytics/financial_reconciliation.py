@@ -102,11 +102,19 @@ def reconcile_selected_cash_statement(
         )
         for processor, values in recorded_cash_by_processor.items()
     }
+    # Processor-local IDs are not globally comparable: a YooKassa payment
+    # and a T-Bank order may represent the same underlying customer payment.
+    # Until a signed cross-processor identity map proves disjointness (or
+    # supplies canonical economic-event IDs), never add processor totals.
+    cross_processor_identity_verified = len(cash_reports) <= 1
     cash_totals = {}
     for component in cash_fields:
         amounts = [report[component] for report in cash_by_processor.values()]
-        cash_totals[component] = (sum(amounts, Decimal("0.00"))
-                                  if all(amount is not None for amount in amounts) else None)
+        cash_totals[component] = (
+            sum(amounts, Decimal("0.00"))
+            if cross_processor_identity_verified and all(amount is not None for amount in amounts)
+            else None
+        )
 
     costs_by_provider = {}
     for provider, selection in (provider_invoices or {}).items():
@@ -141,7 +149,10 @@ def reconcile_selected_cash_statement(
     if tbank_register is not None:
         result["tbank_register"] = tbank_register
     return dict(**result, verified_scope_ref=verified_scope_ref, provider_costs_by_provider=costs_by_provider,
-                cash_by_processor=cash_by_processor, recorded_cash_by_processor=recorded_cash_by_processor)
+                cash_by_processor=cash_by_processor, recorded_cash_by_processor=recorded_cash_by_processor,
+                cross_processor_identity_verified=cross_processor_identity_verified,
+                cross_processor_status=("single_processor_selection" if cross_processor_identity_verified
+                                        else "cross_processor_identity_unverified"))
 
 
 def _verified_outflow_total(entries, seen):
