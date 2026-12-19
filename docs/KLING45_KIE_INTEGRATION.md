@@ -15,6 +15,16 @@
 - Audio is generated together with the video; there is no audio-off parameter.
 - A 480p draft and its 1080p draft-to-video conversion are separately billable. Draft promotion is intentionally not implemented in this first adapter slice.
 
+## Retail tariff economics (reference only; no live account verification)
+
+The current NABEX face value is 9 RUB per retail token (same convention as the existing Kling 3.0 - New tariff). The proposed Kling 4.5 retail rates are 1 NABEX token/sec at 480p and 4 NABEX tokens/sec at 1080p.
+
+At the Bank of Russia reference rate for 2026-12-19 (83.4458 RUB/USD), Kie.ai's currently published promotional prices ($0.044/sec at 480p and $0.177/sec at 1080p) imply direct provider costs of approximately 3.67 RUB/sec and 14.77 RUB/sec. Gross margin against 9 RUB/token is approximately 59.2% and 59.0%.
+
+For a conservative non-promotional comparison, Kling's own published prices are $0.049/sec and $0.197/sec. At the same reference FX rate, these imply costs of approximately 4.09 RUB/sec and 16.44 RUB/sec, leaving gross margins of approximately 54.6% and 54.3%.
+
+These are reference calculations, not a live KIE account quote. They exclude FX spread, payment/top-up fees, VAT/tax, infrastructure and storage. Recheck the effective credit acquisition cost and current provider tariff before enabling paid traffic. The 480p draft-to-1080p conversion is a separate paid task and must be charged separately if added later.
+
 ## Safety and rollout
 The adapter is isolated in `kling45_kie.py`; `kling45_runner.py` creates a task once, persists the returned taskId through a callback before polling, resumes only by a known taskId, and uses bounded backoff. It does not activate generation, change existing tariffs, or submit provider requests during tests. A provisional retail pricing helper is isolated in `kling45_pricing.py`: 1 token/sec at 480p and 4 tokens/sec at 1080p. These are planning values only, not an approved customer tariff. The helper is not yet wired into customer billing or displayed in the UI; verify the live KIE account price and calculate margin before enabling paid traffic. No paid generation, top-up, Supabase change, production deployment, or secrets change is part of this work.
 
