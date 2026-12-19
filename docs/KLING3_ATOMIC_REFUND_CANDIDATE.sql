@@ -167,7 +167,8 @@ BEGIN
         WHERE ref_id = p_ref_id AND reason IN (
             'seedance25_video_refund','wan3_video_refund','happywan_video_refund',
             'nano_banana_3_refund','gpt_image_26_flare_refund',
-            'gpt_image_26_sunburst_refund','kling3_kie_refund','workspace_video_refund'
+            'gpt_image_26_sunburst_refund','kling3_kie_refund','kling3_turbo_refund',
+            'workspace_topaz_photo_refund','workspace_video_refund'
         ) FOR UPDATE
     LOOP
         v_credits := v_credits + 1;
