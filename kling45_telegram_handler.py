@@ -6,6 +6,7 @@ from typing import Any, Awaitable, Callable, Dict
 from uuid import uuid4
 
 from billing_db import ensure_user_row
+from kling45_kie import normalize_kling45_prompt
 from kling45_billing import (
     Kling45InsufficientBalanceError,
     charge_kling45_once,
@@ -43,6 +44,15 @@ async def handle_kling45_wait_prompt(
     if deps.get("_is_nav_or_menu_text") and deps["_is_nav_or_menu_text"](text):
         return True
     if not text:
+        return True
+    try:
+        text = normalize_kling45_prompt(text)
+    except Exception as exc:
+        await tg_send_message(
+            chat_id,
+            f"Проверь prompt Kling 4.5: {exc}",
+            reply_markup=main_menu(user_id),
+        )
         return True
     if not kling45_telegram_enabled():
         await tg_send_message(
