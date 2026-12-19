@@ -622,3 +622,35 @@ refund replay and provider-scoped reuse of a raw refund ID.
 
 This is a contract-lab property only. Do not treat it as evidence that current
 YooKassa/T-Bank production refund handlers use this locking/RPC boundary.
+
+## Provider refund reconciliation audit — current handlers are not the lab contract
+
+Read-only review of the payment handlers found a gap that must remain a release
+blocker:
+
+- YooKassa recovery maps provider status `canceled` to an order state and
+  updates the provider status. The reviewed recovery path does not create a
+  provider-scoped refund record or reconcile a confirmed cash refund against
+  the original token grant and partner commission.
+- T-Bank recognizes `REVERSED`, `REFUNDED`, and `PARTIAL_REFUNDED` as
+  terminal/canceled provider states. The reviewed status path updates/cancels
+  the pending order; it does not demonstrate a durable partial-refund ledger
+  or a linked token/commission reconciliation.
+
+A canceled payment is not necessarily a settled refund. A reversed payment,
+full refund, partial refund and rejected/expired authorization are distinct
+financial outcomes and must not be collapsed into one `canceled` status.
+
+Before implementing any automatic token or commission reversal, build a
+read-only provider status adapter that preserves the raw provider status,
+provider refund ID, original payment ID, amount/currency, effective timestamp,
+and confirmed/unknown state. Only a confirmed refund may enter the refund
+ledger. Unknown, incomplete, or contradictory statuses must be quarantined
+for reconciliation. Token clawback and commission reversal remain separate
+decisions; never debit already-spent tokens or silently rewrite historical
+commission records.
+
+The new workflow concurrency test exercises only the disposable PostgreSQL
+contract. It is not evidence that YooKassa/T-Bank handlers are connected to
+that contract. No provider API, live payment, Supabase or Production state was
+queried or changed in this audit.
