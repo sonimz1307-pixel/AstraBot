@@ -43,7 +43,7 @@ class ProviderCostImportTests(unittest.TestCase):
             "kie-001,kie,Seedance 2.5,task-123,1.25,USD,2026-12-05,invoice.csv ",
         ):
             with self.subTest(row=row), self.assertRaisesRegex(ValueError, "canonical identifier"):
-                parse_provider_cost_csv(HEADER + "\\n" + row)
+                parse_provider_cost_csv(HEADER + "\n" + row)
 
     def test_rejects_missing_document_or_generation_reference(self):
         for row in (
