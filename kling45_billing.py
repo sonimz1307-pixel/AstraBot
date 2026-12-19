@@ -20,6 +20,10 @@ class Kling45InsufficientBalanceError(RuntimeError):
         super().__init__(f"Insufficient balance: have {self.balance}, need {self.required}")
 
 
+class Kling45ChargeVerificationError(RuntimeError):
+    """The RPC response was successful but the exact ledger debit could not be verified."""
+
+
 def _payload(value: Any) -> Dict[str, Any]:
     if isinstance(value, dict):
         return dict(value)
@@ -113,9 +117,14 @@ def charge_kling45_once(
             data = _payload(getattr(response, "data", response))
             if not data or data.get("ok") is not True:
                 raise RuntimeError("Kling 4.5 atomic charge returned an invalid response")
-            row = _verified_charge_row(uid, amount, ref)
+            try:
+                row = _verified_charge_row(uid, amount, ref)
+            except Exception as verify_exc:
+                raise Kling45ChargeVerificationError(str(verify_exc)) from verify_exc
             if row is None:
-                raise RuntimeError("Kling 4.5 RPC returned success without a confirmed ledger debit")
+                raise Kling45ChargeVerificationError(
+                    "Kling 4.5 RPC returned success without a confirmed ledger debit"
+                )
             return {
                 "ok": True,
                 "charged": bool(data.get("charged")),
@@ -124,6 +133,9 @@ def charge_kling45_once(
                 "balance_tokens": int(data.get("balance_tokens") or 0),
                 "telegram_user_id": uid,
             }
+        except Kling45ChargeVerificationError:
+            # The RPC returned success; do not retry or obscure a ledger mismatch.
+            raise
         except Exception as exc:
             match = re.search(r"(?:WAN3|KLING45)_INSUFFICIENT_BALANCE\s*:\s*(\d+)\s*:\s*(\d+)", str(exc), re.I)
             if match:
