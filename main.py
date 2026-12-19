@@ -453,12 +453,6 @@ async def _enqueue_partner_topup_event(
 ) -> bool:
     raw_user_id = int(user_id or 0)
     partner_referred_user_id = _resolve_partner_referred_user_id(raw_user_id)
-    # A payment by a user without a partner referral is a normal non-partner
-    # payment, not a delivery failure. Only validate/enqueue when a referral
-    # exists; otherwise never turn a successful customer payment into a
-    # retried YooKassa webhook.
-    if partner_referred_user_id <= 0:
-        return False
     if not str(payment_id or "").strip() or float(amount_rub or 0) <= 0:
         if raise_on_error:
             raise ValueError("invalid partner top-up event")
