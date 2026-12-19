@@ -9976,7 +9976,7 @@ async def workspace_image_run(
 
     charged = False
     reason = _workspace_image_charge_reason(provider, mode, action_type="generate", model=model)
-    ref_id = uuid4().hex if cost > 0 and reason else ""
+    ref_id = (str(uuid4()) if provider == "topaz_photo" else uuid4().hex) if cost > 0 and reason else ""
     generation_id = _insert_workspace_image_generation(
         {
             "user_id": str(uid),
