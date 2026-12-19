@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+import re
+import uuid
+from typing import Any, Dict, Optional
+from uuid import uuid4
+
+from billing_db import resolve_billing_user_id, supabase
+from seedance25_billing import refund_seedance25_once
+
+KLING45_CHARGE_RPC = "nabex_wan3_charge_once"
+KLING45_CHARGE_REASON = "kling45_video"
+KLING45_REFUND_REASON = "kling45_video_refund"
+
+
+class Kling45InsufficientBalanceError(RuntimeError):
+    def __init__(self, balance: int, required: int):
+        self.balance = max(0, int(balance or 0))
+        self.required = max(0, int(required or 0))
+        super().__init__(f"Insufficient balance: have {self.balance}, need {self.required}")
+
+
+def _payload(value: Any) -> Dict[str, Any]:
+    if isinstance(value, dict):
+        return dict(value)
+    if isinstance(value, list) and value:
+        return _payload(value[0])
+    return {}
+
+
+def _uuid(value: str) -> str:
+    try:
+        return str(uuid.UUID(str(value or "").strip()))
+    except Exception as exc:
+        raise ValueError("Kling 4.5 billing reference must be a UUID") from exc
+
+
+def charge_kling45_once(
+    user_id: int,
+    tokens: int,
+    *,
+    ref_id: str,
+    meta: Optional[Dict[str, Any]] = None,
+    attempts: int = 3,
+) -> Dict[str, Any]:
+    """Use the already-deployed generic atomic charge RPC; no schema change."""
+    amount = int(tokens or 0)
+    if amount <= 0:
+        raise ValueError("Kling 4.5 charge must be positive")
+    if supabase is None:
+        raise RuntimeError("Supabase billing client is unavailable; Kling 4.5 charge refused")
+    ref = _uuid(ref_id)
+    uid = int(resolve_billing_user_id(int(user_id)))
+    details = dict(meta or {})
+    details.setdefault("provider_kind", "kling45")
+    max_attempts = max(1, min(int(attempts or 3), 5))
+    last_error: Exception | None = None
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            response = supabase.rpc(
+                KLING45_CHARGE_RPC,
+                {
+                    "p_telegram_user_id": uid,
+                    "p_amount": amount,
+                    "p_reason": KLING45_CHARGE_REASON,
+                    "p_ref_id": ref,
+                    "p_meta": details,
+                    "p_ledger_id": str(uuid4()),
+                },
+            ).execute()
+            data = _payload(getattr(response, "data", response))
+            if not data or data.get("ok") is not True:
+                raise RuntimeError("Kling 4.5 atomic charge returned an invalid response")
+            return {
+                "ok": True,
+                "charged": bool(data.get("charged")),
+                "already_charged": bool(data.get("already_charged")),
+                "ledger_id": str(data.get("ledger_id") or ""),
+                "balance_tokens": int(data.get("balance_tokens") or 0),
+                "telegram_user_id": int(data.get("telegram_user_id") or uid),
+            }
+        except Exception as exc:
+            match = re.search(r"(?:WAN3|KLING45)_INSUFFICIENT_BALANCE\s*:\s*(\d+)\s*:\s*(\d+)", str(exc), re.I)
+            if match:
+                raise Kling45InsufficientBalanceError(int(match.group(1)), int(match.group(2))) from exc
+            last_error = exc
+            if attempt < max_attempts:
+                # The same (reason, ref_id) makes an ambiguous retry idempotent.
+                continue
+    raise RuntimeError(f"Kling 4.5 atomic charge failed: {type(last_error).__name__}") from last_error
+
+
+def refund_kling45_once(
+    user_id: int,
+    tokens: int,
+    *,
+    ref_id: str,
+    meta: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Refund only the exact original Kling 4.5 debit, idempotently."""
+    return bool(refund_seedance25_once(
+        int(user_id),
+        int(tokens),
+        reason=KLING45_REFUND_REASON,
+        ref_id=_uuid(ref_id),
+        meta={"provider": "kling45", "provider_kind": "kling45", **dict(meta or {})},
+    ))
+
+
+def persist_kling45_task_id(ref_id: str, task_id: str) -> bool:
+    """Persist the provider taskId into the original debit ledger row."""
+    if supabase is None:
+        raise RuntimeError("Supabase billing client is unavailable; taskId persistence refused")
+    ref = _uuid(ref_id)
+    task = str(task_id or "").strip()
+    if not task:
+        raise ValueError("Kling 4.5 provider taskId is required")
+    response = (
+        supabase.table("bot_balance_ledger")
+        .select("id,meta")
+        .eq("reason", KLING45_CHARGE_REASON)
+        .eq("ref_id", ref)
+        .limit(2)
+        .execute()
+    )
+    rows = getattr(response, "data", None)
+    if not isinstance(rows, list) or len(rows) != 1:
+        raise RuntimeError("Kling 4.5 source debit is missing or ambiguous; taskId not persisted")
+    row = rows[0]
+    meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+    existing = str(meta.get("provider_task_id") or "").strip()
+    if existing and existing != task:
+        raise RuntimeError("Kling 4.5 source debit already references a different provider task")
+    merged = {**meta, "provider_task_id": task, "kling45_task_id_saved": True}
+    updated = (
+        supabase.table("bot_balance_ledger")
+        .update({"meta": merged})
+        .eq("id", row["id"])
+        .execute()
+    )
+    if not getattr(updated, "data", None):
+        # A concurrent identical update may return no row; verify the durable value.
+        check = (
+            supabase.table("bot_balance_ledger")
+            .select("meta")
+            .eq("id", row["id"])
+            .limit(1)
+            .execute()
+        )
+        saved = (getattr(check, "data", None) or [{}])[0]
+        if str((saved.get("meta") or {}).get("provider_task_id") or "").strip() != task:
+            raise RuntimeError("Kling 4.5 provider taskId was not durably persisted")
+    return True
+
+
+def load_kling45_task_id(ref_id: str) -> str:
+    if supabase is None:
+        raise RuntimeError("Supabase billing client is unavailable; taskId lookup refused")
+    ref = _uuid(ref_id)
+    response = (
+        supabase.table("bot_balance_ledger")
+        .select("meta")
+        .eq("reason", KLING45_CHARGE_REASON)
+        .eq("ref_id", ref)
+        .limit(2)
+        .execute()
+    )
+    rows = getattr(response, "data", None)
+    if not isinstance(rows, list) or len(rows) > 1:
+        raise RuntimeError("Kling 4.5 source debit is missing or ambiguous")
+    if not rows:
+        return ""
+    meta = rows[0].get("meta") if isinstance(rows[0].get("meta"), dict) else {}
+    return str(meta.get("provider_task_id") or "").strip()
