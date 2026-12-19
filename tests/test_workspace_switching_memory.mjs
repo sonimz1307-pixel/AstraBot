@@ -11,12 +11,14 @@ try {
   // Keep the browser fully offline and inject one deterministic Voice module failure
   // through the same route handler, avoiding route-priority ambiguity.
   let voiceModuleRequests = 0;
+  let failedVoiceModuleRequests = 0;
   await page.route('**/*', (route) => {
     const requestUrl = route.request().url();
     const url = new URL(requestUrl);
     if (url.pathname.endsWith('/nabex-voice-workspace.mjs')) {
       voiceModuleRequests += 1;
-      if (voiceModuleRequests === 1) {
+      if (failedVoiceModuleRequests === 0) {
+        failedVoiceModuleRequests += 1;
         return route.fulfill({
           status: 503,
           contentType: 'text/javascript',
@@ -38,10 +40,11 @@ try {
     const message = document.querySelector('.voice-result-empty strong');
     return message?.textContent?.trim() === 'Voice Studio временно недоступна';
   }, { timeout: 10000 });
-  assert.equal(voiceModuleRequests, 1, 'First Voice module request must be intentionally failed');
+  assert.equal(failedVoiceModuleRequests, 1, 'The first Voice module request must receive the intentional HTTP 503');
+  const requestsBeforeUserRetry = voiceModuleRequests;
   await page.locator('[data-action="switch-studio"][data-studio="voice"]').last().click();
   await page.locator('#voice_text').waitFor({ timeout: 10000 });
-  assert.ok(voiceModuleRequests >= 2, 'Retry button must request the Voice module again');
+  assert.ok(voiceModuleRequests > requestsBeforeUserRetry, 'Retry button must issue a new Voice module request');
   assert.deepEqual(pageErrors, [], 'A handled lazy-module failure and retry must not produce uncaught browser errors');
   console.log('Workspace module UI retry passed: first Voice import failed, explicit retry loaded the module.');
 
