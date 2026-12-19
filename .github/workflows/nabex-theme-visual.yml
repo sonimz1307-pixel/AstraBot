@@ -113,9 +113,13 @@ jobs:
           await mobile.addInitScript(() => localStorage.setItem('nabex:interfaceTheme', 'dark'));
           await mobile.goto('http://127.0.0.1:4173/index.html', { waitUntil: 'domcontentloaded' });
           await mobile.waitForFunction(
-            () => document.body.classList.contains('workspace-view') && Boolean(document.querySelector('.mobile-appbar')),
+            () => document.body.classList.contains('workspace-view')
+              && Boolean(document.querySelector('.mobile-appbar'))
+              && Boolean(document.querySelector('.workspace-shell')),
             { timeout: 20000 }
           );
+          assert.equal(await mobile.locator('.workspace-shell').isVisible(), true, 'Mobile Workspace shell should be visible');
+          assert.equal(await mobile.locator('.mobile-appbar').isVisible(), true, 'Mobile app bar should be visible');
           assert.equal(await mobile.evaluate(() => document.documentElement.dataset.theme), 'dark');
           await mobile.screenshot({ path: 'artifacts/mobile-dark.png', fullPage: true });
           await mobile.locator('[data-header-action="toggle-theme"]:visible').first().click();
