@@ -22,7 +22,11 @@ FIXTURE = r"""
 CREATE TABLE public.partner_commissions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     partner_user_id bigint NOT NULL,
+    referred_user_id bigint NOT NULL,
     source_payment_id text NOT NULL,
+    payment_provider text NOT NULL,
+    payment_amount_rub numeric(18,2) NOT NULL,
+    purchased_tokens integer NOT NULL,
     commission_amount_rub numeric(18,2) NOT NULL,
     CONSTRAINT partner_commissions_source_payment_id_key UNIQUE (source_payment_id)
 );
@@ -59,7 +63,8 @@ BEGIN
         RETURN jsonb_build_object('ok', false, 'reason', 'bad_source_payment_id');
     END IF;
 
-    SELECT id, partner_user_id, commission_amount_rub
+    SELECT id, partner_user_id, referred_user_id, payment_provider,
+           payment_amount_rub, purchased_tokens, commission_amount_rub
       INTO v_existing
       FROM public.partner_commissions
      WHERE source_payment_id = p_source_payment_id
@@ -82,9 +87,11 @@ BEGIN
     ON CONFLICT (partner_user_id) DO NOTHING;
 
     INSERT INTO public.partner_commissions (
-        partner_user_id, source_payment_id, commission_amount_rub
+        partner_user_id, referred_user_id, source_payment_id, payment_provider,
+        payment_amount_rub, purchased_tokens, commission_amount_rub
     ) VALUES (
-        v_partner_user_id, btrim(p_source_payment_id), v_commission
+        v_partner_user_id, p_referred_user_id, btrim(p_source_payment_id),
+        p_payment_provider, p_payment_amount_rub, p_purchased_tokens, v_commission
     )
     RETURNING id INTO v_commission_id;
 
@@ -182,6 +189,19 @@ class PartnerTopupIdempotencyPostgresTests(unittest.TestCase):
             self.assertEqual(concurrent_count, 1)
             self.assertEqual(tuple(map(str, sequential_balance)), ("10.00", "10.00"))
             self.assertEqual(tuple(map(str, concurrent_balance)), ("10.00", "10.00"))
+            # Existing payment ID with a changed immutable payload must fail closed.
+            conflicts = [
+                call("sequential-payment", 999),
+            ]
+            self.assertFalse(conflicts[0]["ok"])
+            self.assertEqual(conflicts[0]["reason"], "payment_identity_payload_conflict")
+
+            with psycopg.connect(test_dsn) as conn:
+                unchanged = conn.execute(
+                    "SELECT earned_total_rub, available_balance_rub FROM public.partner_balances WHERE partner_user_id=9001"
+                ).fetchone()
+            self.assertEqual(tuple(map(str, unchanged)), ("10.00", "10.00"))
+
         finally:
             with psycopg.connect(admin_dsn, autocommit=True) as admin:
                 admin.execute(
