@@ -35,3 +35,72 @@ test('deferred chooser preserves single-method and unavailable-method fallbacks'
   assert.equal(await choose(async () => response([])), '');
   await assert.rejects(() => choose(async () => ({ ok: false, status: 503 })), /Не удалось загрузить способы оплаты/);
 });
+
+
+test('payment chooser dialog selects T-Bank and restores focus', async () => {
+  const { chromium } = await import('playwright');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<button id="open">Open checkout</button>');
+    await page.addScriptTag({ content: helper });
+    await page.locator('#open').focus();
+    await page.evaluate(() => {
+      window.__choicePromise = window.NabexPayments.choose(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          default: 'tbank',
+          methods: [
+            { id: 'legacy', label: 'Старый способ' },
+            { id: 'tbank', label: 'Т-Банк' }
+          ]
+        })
+      }));
+    });
+    const dialog = page.getByRole('dialog', { name: 'Способ оплаты' });
+    await dialog.waitFor({ state: 'visible' });
+    await page.getByRole('button', { name: 'Т-Банк' }).click();
+    assert.equal(await page.evaluate(async () => await window.__choicePromise), 'tbank');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'open');
+    assert.equal(await dialog.count(), 0);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('payment chooser dialog supports cancel button and Escape', async () => {
+  const { chromium } = await import('playwright');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<button id="open">Open checkout</button>');
+    await page.addScriptTag({ content: helper });
+    const startChooser = async () => page.evaluate(() => {
+      window.__choicePromise = window.NabexPayments.choose(async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          methods: [
+            { id: 'legacy', label: 'Старый способ' },
+            { id: 'tbank', label: 'Т-Банк' }
+          ]
+        })
+      }));
+    });
+    await startChooser();
+    await page.getByRole('dialog', { name: 'Способ оплаты' }).waitFor({ state: 'visible' });
+    await page.getByRole('button', { name: 'Отмена' }).click();
+    assert.equal(await page.evaluate(async () => await window.__choicePromise), null);
+
+    await startChooser();
+    await page.getByRole('dialog', { name: 'Способ оплаты' }).waitFor({ state: 'visible' });
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(async () => await window.__choicePromise), null);
+    assert.equal(await page.getByRole('dialog', { name: 'Способ оплаты' }).count(), 0);
+  } finally {
+    await browser.close();
+  }
+});
