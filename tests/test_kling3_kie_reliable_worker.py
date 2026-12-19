@@ -184,6 +184,22 @@ class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
         )
         self.send_message.assert_awaited_once()
 
+    async def test_unconfirmed_atomic_refund_keeps_job_retryable(self):
+        with patch.object(jobs, "create_kling3_kie_task", new=AsyncMock(
+            return_value={"data": {"taskId": "kie-task-refund-pending"}}
+        )), patch.object(jobs, "get_kling3_kie_task", new=AsyncMock(
+            return_value={"state": "fail"}
+        )), patch.object(jobs, "normalize_kling3_kie_task", return_value={
+            "status": "failed", "error_message": "provider failed"
+        }), patch.object(jobs, "ledger_ref_exists", side_effect=[True, False]), \
+             patch.object(jobs, "refund_wan3_once", return_value=False) as refund:
+            with self.assertRaisesRegex(RuntimeError, "requires retry without refund"):
+                await jobs.process_tg_kling3_kie_video_job(
+                    self.job, on_provider_task_id=AsyncMock()
+                )
+        refund.assert_called_once()
+        self.send_message.assert_not_awaited()
+
     async def test_unknown_create_outcome_is_not_refunded(self):
         with patch.object(
             jobs, "create_kling3_kie_task",
