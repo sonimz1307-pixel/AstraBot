@@ -11,6 +11,8 @@ class Kling3ChargeSqlCandidateTests(unittest.TestCase):
         source = SQL.read_text(encoding="utf-8")
         self.assertIn("'kling3_kie_create'", source)
         self.assertIn("KLING3_INVALID_METADATA", source)
+        self.assertIn("'kling3_turbo_create'", source)
+        self.assertIn("KLING3_TURBO_INVALID_METADATA", source)
         for fragment in (
             "p_meta->>'provider' is distinct from 'kie'",
             "p_meta->>'model' is distinct from 'Kling 3.0 - New'",
