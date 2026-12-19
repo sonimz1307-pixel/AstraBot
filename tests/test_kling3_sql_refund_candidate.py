@@ -11,6 +11,8 @@ class Kling3RefundSqlCandidateTests(unittest.TestCase):
         source = SQL.read_text(encoding="utf-8")
         self.assertIn("WHEN 'kling3_kie_refund' THEN 'kling3_kie_create'", source)
         self.assertIn("WHEN 'kling3_turbo_refund' THEN 'kling3_turbo_create'", source)
+        self.assertIn("WHEN 'workspace_topaz_photo_refund' THEN 'workspace_topaz_photo'", source)
+        self.assertIn("'workspace_topaz_photo'", source)
         self.assertIn("'kling3_turbo_create'", source)
         self.assertIn("'kling3_kie_create'", source)
         self.assertIn("'kling3_kie_refund'", source)
