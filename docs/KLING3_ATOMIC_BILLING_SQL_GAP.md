@@ -34,6 +34,12 @@ Therefore it does not accept Kling refunds as written.
 
 These are review-candidate files, not proof of the live database function definitions. The deployed PostgreSQL RPCs have not been queried or modified.
 
+## Charge candidate follow-up
+
+The manual candidate `docs/NANO_BANANA_3_CHARGE_CANDIDATE.sql` has now been extended to recognize `kling3_kie_create`, validate the Telegram/KIE model metadata, and include the exact Kling source debit in its idempotency lookup. Its existing baseline-definition hash guard and privilege checks are retained. Static regression tests were added and wired into NABEX Analytics CI.
+
+This is still a review candidate only. The accepted baseline hashes have not been independently matched against the currently deployed PostgreSQL function, and the live function has not been inspected. The matching refund candidate is not present on this branch and remains unresolved. No SQL was executed and no Supabase state was changed.
+
 ## Required contract before any deployment
 
 1. Obtain the exact deployed definitions, signatures, owners, SECURITY DEFINER settings, search_path and grants for both RPCs through an explicitly approved read-only database inspection.
