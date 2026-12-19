@@ -875,3 +875,17 @@ Moved the duplicate-operation fixture to a separate synthetic account (704),
 isolating the test dimensions. This is a test-fixture correction, not a change
 to balance logic. The corrected lab must pass a fresh PostgreSQL CI before
 being marked successful.
+
+## Partner commission reconciliation lab added
+
+Added a separate read-only reconciliation view comparing independently expected
+partner commissions with the recorded commission ledger, keyed by
+`(provider, payment_id)`. It classifies matched, missing, payload-mismatched
+and orphan commissions. Synthetic fixtures cover all four outcomes.
+
+This closes a gap in the disposable lab only. Expected commission facts must
+come from verified payment/referral eligibility and the applicable commission
+policy; an Outbox delivery or an existing commission row alone is not proof
+that a commission was owed. The lab does not connect to live partner balances,
+reverse commissions, or inspect actual historical NABEX records. CI is
+required before considering this contract verified.
