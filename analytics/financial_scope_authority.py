@@ -183,5 +183,5 @@ def verify_financial_scope_authority_attestation(
         "authority_key_id": key_id,
         "enumeration_method": attestation["enumeration_method"],
         "enumeration_reference": attestation["enumeration_reference"],
-        "expires_at": expires,
+        "expires_at": expires.isoformat(),
     }
