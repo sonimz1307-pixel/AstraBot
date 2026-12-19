@@ -347,5 +347,23 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
         self.assertEqual(billing.transactions, 0)
 
 
+    def test_empty_ledger_period_requires_independent_zero_activity_evidence(self):
+        billing = FakeConnection([])
+        staging = FakeConnection([])
+
+        result = discover_token_revenue_scope(
+            billing, staging, period_start=self.start, period_end=self.end,
+        )
+
+        self.assertFalse(result["is_discovery_complete"])
+        self.assertIn(
+            {"reason": "empty_ledger_period_requires_independent_zero_activity_evidence"},
+            result["blockers"],
+        )
+        self.assertEqual(result["payment_ids"], [])
+        self.assertEqual(result["generation_entries"], [])
+        self.assertEqual(staging.transactions, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
