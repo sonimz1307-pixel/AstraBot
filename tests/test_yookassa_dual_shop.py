@@ -371,6 +371,31 @@ class PartnerOutboxRetryTests(unittest.IsolatedAsyncioTestCase):
             tokens=10, provider="telegram_stars",
         ))
 
+    async def test_yookassa_partner_outbox_rejects_unresolved_referral_identity(self):
+        from typing import Any, Dict, Optional
+        enqueue = AsyncMock()
+        scope = extract_functions(
+            {"_enqueue_partner_topup_event"},
+            dict(
+                Any=Any, Dict=Dict, Optional=Optional, uuid4=__import__("uuid").uuid4,
+                PARTNER_EVENTS_QUEUE_NAME="partner_events",
+                _resolve_partner_referred_user_id=lambda uid: 0,
+                enqueue_job=enqueue,
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "identity"):
+            await scope["_enqueue_partner_topup_event"](
+                user_id=0, payment_id="yk-payment-invalid", amount_rub=100,
+                tokens=10, provider="yookassa", raise_on_error=True,
+            )
+        enqueue.assert_not_awaited()
+
+        self.assertFalse(await scope["_enqueue_partner_topup_event"](
+            user_id=0, payment_id="stars-invalid", amount_rub=100,
+            tokens=10, provider="telegram_stars",
+        ))
+        enqueue.assert_not_awaited()
+
     async def test_yookassa_post_apply_propagates_partner_outbox_failure(self):
         from typing import Any, Dict
         enqueue = AsyncMock(side_effect=RuntimeError("outbox unavailable"))
