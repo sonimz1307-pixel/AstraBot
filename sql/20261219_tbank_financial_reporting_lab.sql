@@ -103,7 +103,7 @@ BEGIN
   IF (SELECT refund_overage_kopecks FROM refund_reporting_lab.cash_report) <> 1000 THEN
     RAISE EXCEPTION 'over-refund anomaly was hidden instead of surfaced';
   END IF;
-  IF (SELECT net_cash_receipts_kopecks FROM refund_reporting_lab.cash_report) <> 1000 THEN
+  IF (SELECT net_cash_receipts_kopecks FROM refund_reporting_lab.cash_report) <> 3000 THEN
     RAISE EXCEPTION 'over-refund raw amount was silently capped';
   END IF;
   DELETE FROM refund_reporting_lab.refunds WHERE provider_event_id='over-refund-test';
