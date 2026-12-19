@@ -7,6 +7,8 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
+from analytics.authenticated_financial_source_coverage import verify_authenticated_financial_source_coverage
+from analytics.financial_manifest_authenticity import load_trusted_financial_manifest_public_keys
 from analytics.tbank_receipts import _canonical_order_id, _read_verified_tbank_orders
 
 _TRANSFER_DATE = "Дата перечисления"
@@ -96,9 +98,24 @@ def load_tbank_settlement_debits(connection, export_paths):
     """Match register payments to credited NABEX orders and return aggregate RUB totals."""
     if not isinstance(export_paths, (list, tuple)) or not export_paths:
         raise ValueError("At least one T-Bank settlement register is required")
-    payments = {}
+    documents = {}
     for path in export_paths:
-        batch = parse_tbank_settlement_debits(Path(path).read_bytes())
+        name = Path(path).name
+        if name in documents:
+            raise ValueError("Duplicate T-Bank source document name")
+        documents[name] = Path(path).read_bytes()
+    return load_tbank_settlement_debits_from_contents(connection, documents)
+
+
+def load_tbank_settlement_debits_from_contents(connection, documents):
+    """Reconcile the exact original bytes supplied by a caller."""
+    if not isinstance(documents, dict) or not documents:
+        raise ValueError("At least one T-Bank settlement document is required")
+    payments = {}
+    for name, content in documents.items():
+        if not isinstance(name, str) or not name.strip() or name != name.strip():
+            raise ValueError("T-Bank source document names must be canonical")
+        batch = parse_tbank_settlement_debits(content)
         if payments.keys() & batch.keys():
             raise ValueError("Duplicate NABEX order across T-Bank settlement registers")
         payments.update(batch)
@@ -126,12 +143,49 @@ def load_tbank_settlement_debits(connection, export_paths):
         by_transfer_date=[
             dict(transfer_date=day.isoformat(), **by_day[day]) for day in sorted(by_day)
         ],
-        # A local CSV can be reconciled to NABEX orders, but that does not
-        # authenticate the bank's export or prove complete account coverage.
         source_authenticity_verified=False,
         source_coverage_verified=False,
         verification_status="unsigned_original_register",
     )
+
+
+def load_authenticated_tbank_settlement_debits(
+    connection, documents, *, manifest, source_system, account_id,
+    period_start, period_end,
+):
+    """Verify signed provenance and coverage over the exact bytes being reconciled."""
+    if not isinstance(documents, dict) or not documents:
+        raise ValueError("At least one original T-Bank document is required")
+    parsed = []
+    for name, content in documents.items():
+        rows = parse_tbank_settlement_debits(content)
+        for payment in rows.values():
+            parsed.append({
+                "payment_id": payment["bank_payment_id"],
+                "source_document": name,
+                "transfer_date": payment["transfer_date"].isoformat(),
+                "currency": "RUB",
+                "amount": payment["gross_receipts_rub"],
+            })
+    coverage = verify_authenticated_financial_source_coverage(
+        parsed, manifest=manifest, document_contents=documents,
+        trusted_public_keys=load_trusted_financial_manifest_public_keys(),
+        source_kind="tbank_settlement", source_system=source_system,
+        account_id=account_id, period_start=period_start, period_end=period_end,
+    )
+    if not coverage["release_eligible"]:
+        raise ValueError("Authenticated T-Bank settlement coverage is incomplete")
+    result = load_tbank_settlement_debits_from_contents(connection, documents)
+    return {
+        **result,
+        "source_authenticity_verified": True,
+        "source_coverage_verified": True,
+        "verification_status": "signed_manifest_verified",
+        "manifest_id": coverage["manifest_id"],
+        "signing_key_id": coverage["signing_key_id"],
+        "source_account_id": coverage["source_account_id"],
+        "coverage": coverage,
+    }
 
 
 def _rub(value, line_number, *, allow_whole=False):
