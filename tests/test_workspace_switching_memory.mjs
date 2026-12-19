@@ -16,7 +16,7 @@ try {
 
   // Exercise the UI-level retry path, not only the registry's isolated retry contract.
   let voiceModuleRequests = 0;
-  await page.route(/nabex-voice-workspace\\.mjs(?:\\?|$)/, (route) => {
+  await page.route(/nabex-voice-workspace\.mjs(?:\?|$)/, (route) => {
     voiceModuleRequests += 1;
     if (voiceModuleRequests === 1) {
       return route.fulfill({
