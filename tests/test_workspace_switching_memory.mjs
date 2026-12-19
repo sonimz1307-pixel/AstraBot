@@ -14,10 +14,27 @@ try {
     return route.abort();
   });
 
+  // Exercise the UI-level retry path, not only the registry's isolated retry contract.
+  let voiceModuleRequests = 0;
+  await page.route('**/nabex-voice-workspace.mjs*', (route) => {
+    voiceModuleRequests += 1;
+    if (voiceModuleRequests === 1) return route.abort('failed');
+    return route.continue();
+  });
+
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
   await page.locator('[data-action="open-workspace"][data-studio="chat"]').first().click();
   await page.waitForFunction(() => document.body.classList.contains('workspace-view'));
   await page.locator('#studioNav [data-action="switch-studio"][data-studio="chat"]').waitFor();
+
+  await page.locator('#studioNav [data-action="switch-studio"][data-studio="voice"]').click();
+  await page.getByText('Voice Studio временно недоступна').waitFor();
+  assert.equal(voiceModuleRequests, 1, 'First Voice module request must be intentionally failed');
+  await page.locator('[data-action="switch-studio"][data-studio="voice"]').last().click();
+  await page.locator('#voice_text').waitFor({ timeout: 10000 });
+  assert.ok(voiceModuleRequests >= 2, 'Retry button must request the Voice module again');
+  assert.deepEqual(pageErrors, [], 'A handled lazy-module failure and retry must not produce uncaught browser errors');
+  console.log('Workspace module UI retry passed: first Voice import failed, explicit retry loaded the module.');
 
   const studios = ['chat', 'image', 'video', 'voice', 'music', 'library', 'history', 'profile', 'partner'];
   const samples = new Map();
