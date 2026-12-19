@@ -2427,6 +2427,17 @@
         </div>
       </div>
 
+      <div class="partner-details" style="padding:14px;margin-top:12px">
+        <div class="partner-detail-heading">Ссылки для рекламных каналов</div>
+        <div class="partner-detail-status">Каждая ссылка сохраняет источник регистрации, чтобы сравнивать результаты каналов.</div>
+        <div class="partner-detail-list">
+          <div class="partner-detail-row"><span>Telegram</span><button class="copy-link-btn" type="button" data-copy-campaign="telegram" aria-label="Скопировать партнёрскую ссылку для Telegram">Копировать</button></div>
+          <div class="partner-detail-row"><span>ВКонтакте</span><button class="copy-link-btn" type="button" data-copy-campaign="vk" aria-label="Скопировать партнёрскую ссылку для ВКонтакте">Копировать</button></div>
+          <div class="partner-detail-row"><span>Блог и статьи</span><button class="copy-link-btn" type="button" data-copy-campaign="blog" aria-label="Скопировать партнёрскую ссылку для блога">Копировать</button></div>
+          <div class="partner-detail-row"><span>YouTube</span><button class="copy-link-btn" type="button" data-copy-campaign="youtube" aria-label="Скопировать партнёрскую ссылку для YouTube">Копировать</button></div>
+        </div>
+      </div>
+
       <div class="partner-payout-wrap">
         <button class="green-btn" type="button" data-partner-payout>
           <span>💸 Запросить выплату в Telegram</span>
@@ -2925,6 +2936,18 @@
         url.searchParams.set("uid", uid);
       }
       return url.toString();
+    }
+
+    function partnerCampaignLink(source) {
+      const allowed = new Set(["telegram", "vk", "blog", "youtube"]);
+      if (!allowed.has(String(source || "")) || !state.siteRef) return "";
+      try {
+        const url = new URL(state.siteRef, window.location.origin);
+        url.searchParams.set("ref_source", source);
+        return url.toString();
+      } catch (error) {
+        return "";
+      }
     }
 
     async function copyText(text, successText) {
@@ -3468,6 +3491,13 @@
         }
         showToast("Открываю выплату в Telegram…");
         startPartnerPayoutInBot();
+        return;
+      }
+
+      const copyCampaign = event.target.closest("[data-copy-campaign]");
+      if (copyCampaign) {
+        const campaignUrl = partnerCampaignLink(copyCampaign.dataset.copyCampaign);
+        await copyText(campaignUrl, "Рекламная ссылка скопирована");
         return;
       }
 
