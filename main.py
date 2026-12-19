@@ -374,7 +374,7 @@ def _extract_partner_ref_from_start(text: str) -> str:
     return payload[:64]
 
 
-def _resolve_partner_referred_user_id(user_id: int) -> int:
+def _resolve_partner_referred_user_id(user_id: int, *, raise_on_error: bool = False) -> int:
     """
     Partner accounting must use workspace_accounts.id when a Telegram user is
     linked to a site/email workspace account. Otherwise a referral created on
@@ -407,6 +407,8 @@ def _resolve_partner_referred_user_id(user_id: int) -> int:
             print(f"[partner] failed to resolve workspace account for telegram_user_id={raw_user_id}: {exc}", flush=True)
         except Exception:
             pass
+        if raise_on_error:
+            raise
 
     return raw_user_id
 
@@ -466,7 +468,7 @@ async def _enqueue_partner_topup_event(
             raise ValueError("invalid partner top-up event identity")
         return False
 
-    partner_referred_user_id = _resolve_partner_referred_user_id(raw_user_id)
+    partner_referred_user_id = _resolve_partner_referred_user_id(raw_user_id, raise_on_error=raise_on_error)
     # Referral absence is represented by the commission RPC's explicit
     # {ok:false, reason:no_referral} result in the worker. A zero resolved
     # identity here is a lookup/identity failure and must not be silently dropped.
