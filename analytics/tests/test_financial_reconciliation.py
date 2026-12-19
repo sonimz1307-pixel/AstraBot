@@ -32,6 +32,10 @@ class FinancialReconciliationTests(unittest.TestCase):
             payment_ids=["payment-1"],
             expected_refunds=[],
             expected_fee_ids=["fee-1"],
+            expected_fee_source_system="processor-settlement",
+            expected_fee_account_id="shop-main",
+            fee_period_start="2026-12-01",
+            fee_period_end="2027-01-01",
             provider_invoices={
                 "kie": {
                     "source_documents": ["kie-december.csv"],
