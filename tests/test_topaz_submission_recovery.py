@@ -198,7 +198,8 @@ class TopazSubmissionRecoveryTests(unittest.TestCase):
         self.assertIn('"topaz_recovery_note": None', jobs)
         self.assertIn("topaz_terminal_failure_confirmed", scanner)
         self.assertIn('and not topaz_terminal_failure_confirmed', scanner)
-        self.assertIn('and not bool(meta.get("topaz_provider_terminal_failure_confirmed"))', scanner)
+        self.assertGreaterEqual(scanner.count("and not topaz_terminal_failure_confirmed"), 2)
+        self.assertIn('bool(meta.get("topaz_manual_review_required"))', scanner)
 
     def test_ambiguous_topaz_failures_are_not_auto_refunded(self):
         source = (ROOT / "app" / "services" / "workspace_worker_jobs.py").read_text(encoding="utf-8")
