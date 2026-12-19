@@ -313,3 +313,21 @@ The same Cancel schema documents `ExternalRequestId` idempotency specifically fo
 Notification signature validation must include all root scalar notification parameters except Token and nested objects, plus Password, sorted by key and SHA-256 hashed, per the current notification guide. Preserve the current handler's exact algorithm only with regression tests against the bank's published vector. A successful notification response requires HTTP 200 with plain-text `OK`; the bank retries when this acknowledgement is not received, so durable event acceptance must precede the acknowledgement.
 
 Official sources: https://developer.tbank.ru/eacq/api/cancel ; https://developer.tbank.ru/eacq/scenarios/cancel_confirm/ ; https://developer.tbank.ru/eacq/intro/developer/notification/ . Documentation review only; no bank calls made.
+
+## 15. Detailed audit of the deployed T-Bank order schema and webhook route
+
+Read-only inspection of `main` files `sql/20261206_tbank_payments.sql`, `app/services/tbank_payments.py`, `app/routers/web_workspace_api.py`, and `tests/test_tbank_payments.py` confirms the following concrete contract:
+
+- `public.nabex_tbank_orders` has only `pending`, `applied`, and `canceled` states. It has no refund event table, cumulative-refund watermark, refunded amount, or refund lifecycle state.
+- `public.nabex_apply_tbank_order` atomically credits the purchase and creates the subscription/event records, then marks the order `applied`. It returns `newly_applied=false` for an already-applied order. There is no paired payment-refund RPC in this migration.
+- `app/services/tbank_payments.py` defines `CANCELED` as `CANCELED`, `REJECTED`, `DEADLINE_EXPIRED`, `REVERSED`, `REFUNDED`; it does not include `PARTIAL_REVERSED` or `PARTIAL_REFUNDED`.
+- `matches_order()` has a special amount rule for `REFUNDED` and `PARTIAL_REFUNDED`, but this does not make the latter processable: `handle_notice()` filters statuses against `CANCELED | {'CONFIRMED'}` before lookup, so both partial statuses are silently ignored.
+- For `REFUNDED`, the handler reaches `reconcile()`. A pending order is marked canceled; an already-applied order stays applied and enters the normal partner/Telegram delivery retry branch. No refund ledger event or entitlement correction is performed.
+- `app/routers/web_workspace_api.py` returns HTTP 200 with plain-text `OK` whenever `handle_notice()` returns normally. Thus an ignored partial-refund notification is acknowledged to T-Bank and will not be retried by the bank.
+- Current `tests/test_tbank_payments.py` cover signature validation, payment confirmation, pending cancellation, and delivery retries; no tests assert the expected handling of `PARTIAL_REFUNDED`, `PARTIAL_REVERSED`, or `REFUNDED` after `applied`.
+
+Implementation implication: do not simply add partial statuses to `CANCELED`. First persist every authenticated refund/reversal notification as an immutable event, validate order/payment/terminal/currency/amount, and route it to a dedicated state machine. `REVERSED` is only a pre-settlement authorization outcome; `REFUNDED` is a post-settlement cash event. A refund for an applied order must never be treated as a pending cancellation or as a delivery retry. Acknowledgement policy must distinguish durably accepted events from unsupported/malformed events; never return `OK` for a partial refund that was silently discarded.
+
+Suggested additive schema contract for a future, separately reviewed migration (not executable SQL and not applied): refund event identity scoped to terminal + bank payment + merchant refund ID/event ID where available; immutable raw verified payload digest and normalized status; requested amount and verified cumulative watermark in kopecks; processing outcome (`accepted`, `duplicate`, `review_required`, `applied`, `rejected`); timestamps; FK to original order; unique idempotency constraint; separate append-only compensation ledger linked to original token ledger entries, subscription payment_id, and partner commission source_payment_id. Do not infer a cumulative amount from `GetState.Amount` without a provider guarantee.
+
+Evidence boundary: this is a source-code/schema-file audit of repository `main`, not a live query of the paused staging billing database. No migrations, payment requests, deploys, or service resumes were performed.
