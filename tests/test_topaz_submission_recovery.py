@@ -57,6 +57,17 @@ class TopazSubmissionRecoveryTests(unittest.TestCase):
         self.assertNotIn("telegram_topaz", worker.lower())
 
 
+    def test_topaz_recovery_is_scanned_and_submission_evidence_is_in_billing_ledger(self):
+        billing = (ROOT / "wan3_billing.py").read_text(encoding="utf-8")
+        scanner = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
+        jobs = (ROOT / "app" / "services" / "workspace_worker_jobs.py").read_text(encoding="utf-8")
+        self.assertIn('"workspace_topaz_photo"', billing)
+        self.assertIn('meta.get("topaz_provider_submission_started")', scanner)
+        self.assertIn('"topaz_provider_submission_started": True', jobs)
+        self.assertIn('"provider_task_id": task', jobs)
+        self.assertIn('stage="topaz_workspace_completed"', jobs)
+        self.assertIn('charge_reason="workspace_topaz_photo"', jobs)
+
     def test_ambiguous_topaz_failures_are_not_auto_refunded(self):
         source = (ROOT / "app" / "services" / "workspace_worker_jobs.py").read_text(encoding="utf-8")
         start = source.index("    except Exception as e:", source.index('elif provider == "topaz_photo":'))
