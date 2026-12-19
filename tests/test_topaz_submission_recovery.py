@@ -75,6 +75,18 @@ class TopazSubmissionRecoveryTests(unittest.TestCase):
         self.assertNotIn("telegram_topaz", worker.lower())
 
 
+    def test_topaz_legacy_queue_is_not_mistaken_for_missing_wan3_stream_job(self):
+        scanner = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
+        start = scanner.index("async def _wan3_reconcile_refunds_once")
+        end = scanner.index("async def _wan3_refund_reconciler_loop", start)
+        block = scanner[start:end]
+        topaz_guard = block.index('if charge_reason == "workspace_topaz_photo":')
+        stream_check = block.index("wan3_reliable_enqueue_known", topaz_guard)
+        self.assertIn('billing_supabase.table("workspace_image_generations")', block[topaz_guard:stream_check])
+        self.assertIn('generation_status not in {"failed", "cancelled"}', block[topaz_guard:stream_check])
+        self.assertIn('"topaz_manual_review_required": True', block[topaz_guard:stream_check])
+        self.assertLess(topaz_guard, stream_check)
+
     def test_topaz_recovery_is_scanned_and_submission_evidence_is_in_billing_ledger(self):
         billing = (ROOT / "wan3_billing.py").read_text(encoding="utf-8")
         scanner = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
