@@ -83,6 +83,12 @@ class Kling3TurboReliableWorkerTests(unittest.TestCase):
         self.assertIn('.contains("meta", {"wan3_recovery_open": True})', billing)
         self.assertIn('"wan3_recovery_open": True', handler)
 
+    def test_turbo_source_debit_contains_reconciler_required_metadata(self):
+        source = (ROOT / "kling3_turbo_telegram_handler.py").read_text(encoding="utf-8")
+        for field in ("wan3_job_id", "wan3_queue_name", "wan3_refund_reason", "wan3_refund_tokens"):
+            self.assertIn(f'"{field}"', source)
+        self.assertIn('ledger_ref_exists(reason="kling3_turbo_refund", ref_id=ref_id)', source)
+
     def test_turbo_refund_verifies_ledger_before_closing_recovery_row(self):
         tree = _tree("app/services/workspace_worker_jobs.py")
         processor = _function(tree, "process_tg_kling3_turbo_video_job")
