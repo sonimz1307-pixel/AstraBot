@@ -884,6 +884,23 @@ async def _kling3_kie_persist_task_id(*, job: Dict[str, Any], task_id: str) -> N
         await asyncio.sleep(min(5.0, 0.5 * attempt))
 
 
+async def _kling3_kie_mark_provider_submission_started(job: Dict[str, Any]) -> None:
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    if not charge_ref_id:
+        raise RuntimeError("Kling provider submission marker requires charge_ref_id")
+    saved = await asyncio.to_thread(
+        patch_wan3_charge_meta,
+        charge_ref_id,
+        {
+            "kling3_provider_submission_started": True,
+            "kling3_provider_submission_started_at": datetime.now(timezone.utc).isoformat(),
+        },
+        charge_reason="kling3_kie_create",
+    )
+    if not saved:
+        raise RuntimeError("Kling provider submission marker was not confirmed in billing ledger")
+
+
 async def _kling3_kie_lease_heartbeat(job: Dict[str, Any]) -> None:
     while True:
         await asyncio.sleep(float(KLING3_KIE_RELIABLE_TOUCH_SEC))
@@ -918,7 +935,16 @@ async def _kling3_kie_resolve_task_id(*, job: Dict[str, Any], state: Optional[Di
             updates={"task_id": task_id, "phase": "provider_running", "recovered_from": "billing_ledger"},
             ttl_sec=30 * 24 * 3600,
         )
-    return task_id
+        return task_id
+
+    # A provider request may have been accepted just before the previous worker
+    # died, before its taskId was durably recorded. Never issue another createTask.
+    meta = ledger_meta if isinstance(ledger_meta, dict) else {}
+    if bool(meta.get("wan3_manual_review_required")) or bool(meta.get("kling3_provider_submission_started")):
+        raise Kling3KieSubmissionUnknownError(
+            f"Kling provider submission is ambiguous without taskId; job={job_id}"
+        )
+    return ""
 
 
 async def _kling3_kie_worker_slot(slot: int) -> None:
@@ -958,7 +984,11 @@ async def _kling3_kie_worker_slot(slot: int) -> None:
 
             async def _run_job() -> bool:
                 async with kling3_kie_sem:
-                    return bool(await process_tg_kling3_kie_video_job(job, on_provider_task_id=_persist))
+                    return bool(await process_tg_kling3_kie_video_job(
+                        job,
+                        on_provider_task_id=_persist,
+                        before_provider_submit=lambda: _kling3_kie_mark_provider_submission_started(job),
+                    ))
 
             heartbeat = asyncio.create_task(_kling3_kie_lease_heartbeat(job))
             handler_task = asyncio.create_task(_run_job())
