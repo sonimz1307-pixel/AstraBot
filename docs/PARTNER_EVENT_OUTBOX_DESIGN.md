@@ -384,3 +384,37 @@ The disposable PostgreSQL lab is intended to verify:
   confirmed.
 - No merge to `main` or deployment without explicit authorization.
 - No new services, paid infrastructure or paid generation.
+
+## Concurrent duplicate payload-conflict gate for the existing commission wrapper
+
+A further static review of `sql/20261216_partner_topup_idempotency_guard.sql`
+found an important limitation in its unique-violation recovery branch. After
+catching a conflict on the global `source_payment_id` unique constraint, the
+wrapper selects the existing commission's ID, partner ID and commission amount
+and returns `ok: true, duplicate: true`. That branch does not itself compare
+the existing row's referred-user identity, payment amount, provider, purchased
+token count or immutable metadata with the retry payload.
+
+The normal path may perform its own duplicate pre-check, but that is not enough
+to prove safety under a concurrent race: two calls with the same source ID and
+different immutable payloads can both pass a pre-check before one loses at the
+unique constraint. The catch branch must therefore distinguish an identical
+replay from a payload conflict using the persisted immutable source fields.
+If the commission table does not retain enough source fields to make that
+comparison, the wrapper must not silently return successful duplicate status;
+the contract needs a durable payment-identity record or another verified
+immutable payload fingerprint.
+
+Required offline regression cases before this wrapper is considered release
+ready:
+- concurrent identical calls: one commission effect and one successful no-op;
+- concurrent calls with the same source ID but different referred user;
+- concurrent calls with the same source ID but different amount;
+- concurrent calls with the same source ID but different provider;
+- concurrent calls with the same source ID but different token quantity;
+- every mismatched replay must return a conflict and leave balances unchanged.
+
+This is a static finding from the checked-in wrapper and its disposable test
+fixture, not evidence that any live commission row is affected. No database was
+queried or changed. Keep this as a release blocker; do not merge or deploy the
+wrapper on the strength of the current identical-retry test alone.
