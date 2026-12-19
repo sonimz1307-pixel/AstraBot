@@ -110,7 +110,7 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "signature"):
             import_authenticated_provider_cost_csv_to_staging(
                 self.conn, content=content, source_document="invoice.csv",
-                manifest=manifest, trusted_public_keys=self.keys,
+                manifest=manifest,
                 source_system="kie-billing-export", account_id="kie-account-main",
                 period_start="2026-12-01", period_end="2027-01-01",
             )
@@ -129,7 +129,7 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incomplete"):
             import_authenticated_provider_cost_csv_to_staging(
                 self.conn, content=content, source_document="invoice.csv",
-                manifest=manifest, trusted_public_keys=self.keys,
+                manifest=manifest,
                 source_system="kie-billing-export", account_id="kie-account-main",
                 period_start="2026-12-01", period_end="2027-01-01",
             )
