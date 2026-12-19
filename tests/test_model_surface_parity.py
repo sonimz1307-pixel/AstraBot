@@ -130,6 +130,9 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("при входном видео до 30 сек", frontend)
         self.assertIn("Math.ceil((30 + outputSeconds) * omniRate) + 1", frontend)
         self.assertIn("form.append('max_tokens', String(authorizedCost.tokens))", frontend)
+        self.assertIn("if (['seedance', 'seedance_kie', 'seedance25'].includes(state.video.provider))", frontend)
+        self.assertIn("_workspace_seedance_price_limit(provider, form.get('max_tokens'))", workspace_api)
+        self.assertIn('if seedance_price_limit is not None and cost_tokens > seedance_price_limit', workspace_api)
         self.assertIn("SEEDANCE25_WORKSPACE_GENERATION_ENABLED = _seedance25_workspace_generation_enabled()", workspace_api)
         self.assertIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0").strip() == "1"', workspace_api)
         video_run = workspace_api.split('@router.post("/video/run")', 1)[1]
