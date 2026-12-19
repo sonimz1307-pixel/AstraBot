@@ -43,9 +43,9 @@ def _authenticated_import(
         period_start=period_start,
         period_end=period_end,
     )
-    if not coverage["release_eligible"]:
+    if not coverage["manifest_authenticity_verified"] or not coverage["is_complete"]:
         raise ValueError(
-            "Authenticated financial import is incomplete; persistence is blocked"
+            "Financial import authenticity or row coverage failed; persistence is blocked"
         )
     persisted = persist_financial_import(
         conn,
@@ -68,7 +68,7 @@ def _authenticated_import(
         **persisted,
         "coverage": coverage,
         "authenticated": True,
-        "release_eligible": True,
+        "release_eligible": bool(coverage["release_eligible"]),
     }
 
 
