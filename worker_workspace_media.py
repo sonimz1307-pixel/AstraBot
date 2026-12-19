@@ -36,6 +36,7 @@ SEEDANCE25_QUEUE_NAME = (os.getenv("SEEDANCE25_QUEUE_NAME", "seedance25") or "se
 WAN3_QUEUE_NAME = (os.getenv("WAN3_QUEUE_NAME", "wan3") or "wan3").strip() or "wan3"
 KLING3_KIE_QUEUE_NAME = (os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
 KLING45_QUEUE_NAME = (os.getenv("KLING45_QUEUE_NAME", "kling45") or "kling45").strip() or "kling45"
+KLING45_WORKER_ENABLED = os.getenv("KLING45_WORKER_ENABLED", "0").strip().lower() in {"1", "true", "yes"}
 KLING45_CONCURRENCY = max(1, int(os.getenv("KLING45_CONCURRENCY", "1") or "1"))
 KLING45_RELIABLE_STALE_SEC = max(120, int(os.getenv("KLING45_RELIABLE_STALE_SEC", "300") or "300"))
 KLING45_RELIABLE_TOUCH_SEC = max(15, int(os.getenv("KLING45_RELIABLE_TOUCH_SEC", "60") or "60"))
@@ -584,13 +585,13 @@ async def _kling45_worker_slot(slot: int) -> None:
             resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
             user_id = int(job.get("user_id") or 0)
             charge_ref_id = str(job.get("charge_ref_id") or "").strip()
-            if not resume_task_id and phase == "submission_uncertain":
-                print(f"[workspace_media/kling45] needs review job={job_id}: ambiguous createTask without taskId", flush=True)
-                continue
             if not resume_task_id and user_id and charge_ref_id:
                 resume_task_id = await asyncio.to_thread(load_kling45_task_id, user_id, charge_ref_id)
                 if resume_task_id:
                     await set_reliable_job_state(queue_name=KLING45_QUEUE_NAME, job_id=job_id, updates={"task_id": resume_task_id, "phase": "provider_running"})
+            if not resume_task_id and phase == "submission_uncertain":
+                print(f"[workspace_media/kling45] needs review job={job_id}: ambiguous createTask without taskId", flush=True)
+                continue
             if resume_task_id:
                 job["resume_task_id"] = resume_task_id
                 job["provider_task_id"] = resume_task_id
@@ -710,8 +711,11 @@ async def main() -> None:
     for slot in range(1, WAN3_CONCURRENCY + 1):
         consumers.append(asyncio.create_task(_wan3_worker_slot(slot)))
     # Kling 4.5 uses a dedicated reliable Redis Stream in this existing worker process.
-    for slot in range(1, KLING45_CONCURRENCY + 1):
-        consumers.append(asyncio.create_task(_kling45_worker_slot(slot)))
+    if KLING45_WORKER_ENABLED:
+        for slot in range(1, KLING45_CONCURRENCY + 1):
+            consumers.append(asyncio.create_task(_kling45_worker_slot(slot)))
+    else:
+        print("[workspace_media] Kling 4.5 worker disabled; set KLING45_WORKER_ENABLED=1 only after staging validation.", flush=True)
     # Reconcile the only cross-system uncertainty: charge committed in Supabase
     # while the Redis enqueue response was lost/unavailable. No extra worker is
     # created; this lightweight loop runs inside the existing media process.
