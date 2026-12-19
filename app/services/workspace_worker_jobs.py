@@ -2173,6 +2173,8 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
             )
         elif provider == "topaz_photo":
             topaz_row = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
+            preset_slug = str(topaz_row.get("preset_slug") or preset_slug).strip().lower() or "standard"
+            preset_settings = ww.get_photo_preset_settings(preset_slug)
             persisted_source_url = str(topaz_row.get("source_image_url") or "").strip()
             source_url = persisted_source_url or str(job.get("source_image_url") or "").strip()
             if not source_url:
