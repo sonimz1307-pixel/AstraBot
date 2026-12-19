@@ -60,6 +60,16 @@ class Kling45KieContractTests(unittest.TestCase):
             with self.assertRaises(kling45_kie.Kling45TaskPendingError):
                 asyncio.run(kling45_kie.create_kling45_task(prompt="A scene", duration=5))
 
+    def test_server_error_submission_is_pending_not_refunded_or_retried(self):
+        async def fake_post(self, url, **kwargs):
+            response = _Response({"error": "gateway timeout"})
+            response.status_code = 502
+            return response
+        with patch("kling45_kie.KIE_API_TOKEN", "test-token"), patch("kling45_kie.httpx.AsyncClient.post", new=fake_post):
+            import asyncio
+            with self.assertRaises(kling45_kie.Kling45TaskPendingError):
+                asyncio.run(kling45_kie.create_kling45_task(prompt="A scene", duration=5))
+
     def test_task_status_normalization(self):
         result = kling45_kie.normalize_kling45_task({
             "data": {"taskId": "t1", "state": "success", "resultJson": '{"resultUrls":["https://cdn.example/video.mp4"]}'}
