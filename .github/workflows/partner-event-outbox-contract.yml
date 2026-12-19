@@ -29,7 +29,13 @@ jobs:
         run: |
           set -e
           sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract <<'SQL'
-          DO $$
+          UPDATE partner_outbox_lab.partner_event_outbox
+            SET state='delivered', delivered_at=clock_timestamp(),
+                lease_owner=NULL, lease_token=NULL, lease_until=NULL;
+          INSERT INTO partner_outbox_lab.partner_event_outbox(
+            provider,source_payment_id,referred_user_id,payment_amount_kopecks,purchased_tokens
+          ) VALUES ('yookassa','yk-worker-ack-fixture',700,7000,350);
+          DO $
           DECLARE c record; stale record; c2 record;
           BEGIN
             SELECT * INTO c FROM partner_outbox_lab.claim_one('worker-A', 5);
