@@ -92,6 +92,10 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
         if type(owner_id) is not int or owner_id <= 0 or type(delta) is not int or delta == 0:
             blockers.append({"ledger_id": ledger_id, "reason": "invalid_ledger_row"})
             continue
+        if (not isinstance(created_at, datetime) or created_at.tzinfo is None
+                or created_at.utcoffset() is None):
+            blockers.append({"ledger_id": ledger_id, "reason": "invalid_ledger_timestamp"})
+            continue
         owners.add(owner_id)
         timestamp_key = (owner_id, created_at)
         if timestamp_key in seen_owner_timestamps:
