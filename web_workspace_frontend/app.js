@@ -11883,6 +11883,12 @@ function activateStudio(studio, options = {}) {
   const previousStudio = state.studio;
   state.studio = studio;
   if (state.studio === 'history') runtime.siteCreatorWorkspaceError = '';
+  // Clear a previous lazy-module failure when the user explicitly retries a studio.
+  // The registry drops failed in-flight imports, so the next render can safely retry.
+  if (state.studio === 'voice') runtime.voiceWorkspaceError = '';
+  if (state.studio === 'music') runtime.musicWorkspaceError = '';
+  if (state.studio === 'library') runtime.promptLibraryWorkspaceError = '';
+  if (state.studio === 'profile') runtime.profileWorkspaceError = '';
   if (state.studio === 'video' && previousStudio !== 'video') state.video.panel = 'params';
   if (state.studio === 'library' && !state.prompts.categories.length) loadPromptCategories();
   if (state.studio === 'voice' && !state.voice.voices.length) loadVoices();
