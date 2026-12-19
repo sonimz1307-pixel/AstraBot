@@ -9,6 +9,11 @@ from analytics.financial_manifest_authenticity import (
     load_trusted_financial_manifest_public_keys,
     verify_signed_financial_manifest,
 )
+from analytics.financial_scope_authority import (
+    FinancialScopeAuthorityVerificationError,
+    load_trusted_financial_scope_authority_public_keys,
+    verify_financial_scope_authority_attestation,
+)
 
 _ZERO = Decimal("0.00")
 
@@ -222,11 +227,36 @@ def _read_fee_entries(connection, payments, expected_fees, *,
             period_start=period_start, period_end=period_end,
             documents=verified_manifest["documents"],
         )
+        scope_attestations = [
+            auth.get("scope_authority_attestation") for _, auth in provenance
+        ]
+        authority_verified = False
+        authority_details = None
+        if (scope_attestations and isinstance(scope_attestations[0], dict)
+                and all(item == scope_attestations[0] for item in scope_attestations)):
+            try:
+                authority_details = verify_financial_scope_authority_attestation(
+                    scope_attestations[0],
+                    trusted_public_keys=load_trusted_financial_scope_authority_public_keys(),
+                    expected_manifest_id=verified_manifest["manifest_id"],
+                    expected_signing_key_id=verified_manifest["signing_key_id"],
+                    expected_source_kind="payment_fee",
+                    expected_source_system=expected_source_system,
+                    expected_account_id=expected_account_id,
+                    period_start=period_start,
+                    period_end_exclusive=period_end,
+                )
+                authority_verified = True
+            except FinancialScopeAuthorityVerificationError:
+                authority_verified = False
+        coverage["source_scope_authority_verified"] = authority_verified
+        coverage["scope_authority"] = authority_details
+        coverage["release_eligible"] = bool(coverage["is_complete"] and authority_verified)
         authenticated = bool(
             verified_manifest["signature_verified"]
             and coverage["is_complete"]
-            and coverage.get("source_scope_authority_verified") is True
-            and coverage.get("release_eligible") is True
+            and authority_verified
+            and coverage["release_eligible"]
         )
     return fees, authenticated
 
