@@ -196,6 +196,19 @@ class ProviderCostReconciliationTests(unittest.TestCase):
         self.assertIsNone(result["total_rub"])
         self.assertFalse(result["is_reconciled"])
 
+    def test_reconciliation_rejects_noncanonical_source_and_join_ids(self):
+        cases = [
+            ( [{**self.costs[0], "entry_id": " invoice-1 "}], self.generations, self.charges ),
+            ( [{**self.costs[0], "generation_ref": " task-1 "}], self.generations, self.charges ),
+            ( self.costs, [{**self.generations[0], "generation_ref": " task-1 "}], self.charges ),
+            ( self.costs, [{**self.generations[0], "charge_ref": " charge-1 "}], self.charges ),
+            ( self.costs, self.generations, [{**self.charges[0], "ref_id": " charge-1 "}] ),
+        ]
+        for costs, generations, charges in cases:
+            with self.subTest(costs=costs, generations=generations, charges=charges):
+                with self.assertRaisesRegex(ValueError, "canonical"):
+                    self.reconcile(costs, generations, charges)
+
     def test_rejects_boolean_and_fractional_charge_deltas(self):
         for delta in (True, "1.5"):
             with self.subTest(delta=delta), self.assertRaisesRegex(ValueError, "integer delta_tokens"):
