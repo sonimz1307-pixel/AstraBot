@@ -68,7 +68,10 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(d["synthetic"])
         self.assertFalse(d["profit_available"])
         self.assertFalse(d["coverage_verified"])
-        self.assertEqual(d["sources"]["video"]["provisional_cash_contribution_kopecks"], 7000)
+        self.assertNotIn("totals", d)
+        self.assertIsNone(d["sources"]["video"]["observed_users"])
+        self.assertIsNone(d["sources"]["video"]["buyers"])
+        self.assertIsNone(d["sources"]["video"]["provisional_cash_contribution_kopecks"])
 
     async def test_extra_private_fields_never_exposed(self):
         async def loader():
@@ -106,8 +109,9 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
             return d
         r = await self.authorized(loader=loader)
         self.assertEqual(r.status_code, 200)
-        self.assertNotIn("provisional_cash_contribution_kopecks", r.json()["totals"])
-        self.assertNotIn("observed_refund_kopecks", r.json()["totals"])
+        self.assertNotIn("totals", r.json())
+        self.assertIsNone(r.json()["sources"]["video"]["provisional_cash_contribution_kopecks"])
+        self.assertIsNone(r.json()["sources"]["video"]["observed_refund_kopecks"])
 
     async def test_loader_error_generic(self):
         async def loader():
@@ -148,9 +152,9 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("text/html", r.headers["content-type"])
         self.assertIn("Только искусственные данные", r.text)
-        self.assertIn("70,00 ₽", r.text)
-        self.assertIn("Чистая прибыль", r.text)
+        self.assertNotIn("70,00 ₽", r.text)
         self.assertIn("Нет данных", r.text)
+        self.assertIn("Итоги между источниками не публикуются", r.text)
         self.assertIn("AI-видео", r.text)
         self.assertNotIn("fixture-person", r.text)
         self.assertNotIn("fixture-order", r.text)
