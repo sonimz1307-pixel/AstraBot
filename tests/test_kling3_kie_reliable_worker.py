@@ -202,12 +202,14 @@ class Kling3KieReliableWorkerTests(unittest.TestCase):
             (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8"), slot
         ))
 
-    def test_task_id_is_persisted_and_verified_in_redis_before_polling(self):
+    def test_task_id_is_persisted_to_billing_ledger_before_redis_and_verified(self):
         tree = _tree("worker_workspace_media.py")
         persist = _function(tree, "_kling3_kie_persist_task_id")
         calls = _calls(persist)
+        self.assertIn("patch_wan3_charge_meta", calls)
         self.assertIn("set_reliable_job_state", calls)
         self.assertIn("get_reliable_job_state", calls)
+        self.assertLess(calls.index("patch_wan3_charge_meta"), calls.index("set_reliable_job_state"))
         self.assertIn("touch_reliable_job", _calls(_function(tree, "_kling3_kie_lease_heartbeat")))
 
     def test_telegram_handler_uses_reliable_queue_and_uuid_charge_reference(self):
