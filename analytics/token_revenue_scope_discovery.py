@@ -1,0 +1,293 @@
+"""Read-only discovery of period-scoped token revenue inputs.
+
+This module deliberately returns blockers instead of certifying completeness.
+It enumerates the source ledger for a bounded period and resolves provider task
+metadata from the isolated analytics evidence store. No writes or API calls.
+"""
+from datetime import datetime
+
+from analytics.token_revenue_reconciliation import _GENERATION_REFUND_REASONS
+
+_TBANK_REASONS = {"tbank_topup", "tbank_subscription"}
+_REFUND_REASONS = set(_GENERATION_REFUND_REASONS.values())
+_TERMINAL_STATUSES = {"success", "succeeded", "completed", "done", "failed", "cancelled", "canceled"}
+
+
+def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
+    """Discover period events using injected idle read-only connections.
+
+    Returns explicit YooKassa payment IDs, provider generation entries, touched
+    billing owners, and blockers. A caller must still supply independently
+    verified bonus evidence and a T-Bank settlement manifest where applicable.
+    """
+    start = _aware_timestamp(period_start, "period_start")
+    end = _aware_timestamp(period_end, "period_end")
+    if start >= end:
+        raise ValueError("Reporting period start must precede end")
+
+    with billing.transaction():
+        with billing.cursor() as cursor:
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            cursor.execute("SET LOCAL statement_timeout = '5s'")
+            cursor.execute(
+                """
+                SELECT id::text, telegram_user_id, delta_tokens, reason,
+                       ref_id::text, meta, created_at
+                  FROM public.bot_balance_ledger
+                 WHERE created_at >= %s AND created_at < %s
+                 ORDER BY created_at, id
+                """,
+                (start, end),
+            )
+            period_rows = cursor.fetchall()
+            # FIFO attribution for this period needs the owners' entire token
+            # history: older top-ups can fund current-period generations.
+            period_owners = {
+                row[1] for row in period_rows
+                if type(row[1]) is int and row[1] > 0
+            }
+            if period_owners:
+                cursor.execute(
+                    """
+                    SELECT id::text, telegram_user_id, delta_tokens, reason,
+                           ref_id::text, meta, created_at
+                      FROM public.bot_balance_ledger
+                     WHERE telegram_user_id = ANY(%s::bigint[])
+                     ORDER BY created_at, id
+                    """,
+                    (sorted(period_owners),),
+                )
+                rows = cursor.fetchall()
+                # A Workspace account can have a distinct Telegram ledger
+                # identity. Until both histories can be replayed together,
+                # report the alias explicitly and refuse completeness.
+                cursor.execute(
+                    """
+                    SELECT id, telegram_user_id
+                      FROM public.workspace_accounts
+                     WHERE id = ANY(%s::bigint[])
+                        OR telegram_user_id = ANY(%s::bigint[])
+                    """,
+                    (sorted(period_owners), sorted(period_owners)),
+                )
+                linked_accounts = cursor.fetchall()
+            else:
+                rows = []
+                linked_accounts = []
+
+    payment_ids = set()
+    charge_refs = {}
+    owners = set()
+    history_ids = [row[0] for row in rows]
+    period_ids = [row[0] for row in period_rows]
+    blockers = []
+    if not period_rows:
+        blockers.append({
+            "reason": "empty_ledger_period_requires_independent_zero_activity_evidence",
+        })
+    if len(history_ids) != len(set(history_ids)):
+        blockers.append({"reason": "duplicate_ledger_id_in_owner_history"})
+    if len(period_ids) != len(set(period_ids)):
+        blockers.append({"reason": "duplicate_ledger_id_in_reporting_period"})
+    linked_workspace_aliases = []
+    for account_id, telegram_id in linked_accounts:
+        if (type(account_id) is not int or account_id <= 0
+                or type(telegram_id) is not int or telegram_id <= 0):
+            blockers.append({"reason": "invalid_workspace_account_identity_mapping"})
+            continue
+        if account_id != telegram_id:
+            linked_workspace_aliases.append({
+                "account_id": account_id,
+                "telegram_user_id": telegram_id,
+            })
+            blockers.append({
+                "account_id": account_id,
+                "telegram_user_id": telegram_id,
+                "reason": "linked_workspace_alias_history_not_enumerated",
+            })
+    linked_workspace_aliases.sort(
+        key=lambda item: (item["account_id"], item["telegram_user_id"])
+    )
+    if not set(period_ids).issubset(set(history_ids)):
+        blockers.append({"reason": "reporting_period_ledger_missing_from_owner_history"})
+    blockers.extend([
+
+        {"ledger_id": row[0], "reason": "invalid_ledger_owner_in_reporting_period"}
+        for row in period_rows
+        if type(row[1]) is not int or row[1] <= 0
+    ])
+    tbank_required = False
+    bonus_required = False
+    seen_owner_timestamps = set()
+    refund_rows = []
+    refund_reason_to_charge_reason = {
+        refund_reason: charge_reason
+        for charge_reason, refund_reason in _GENERATION_REFUND_REASONS.items()
+    }
+
+    for ledger_id, owner_id, delta, reason, ref_id, meta, created_at in rows:
+        if type(owner_id) is not int or owner_id <= 0 or type(delta) is not int or delta == 0:
+            blockers.append({"ledger_id": ledger_id, "reason": "invalid_ledger_row"})
+            continue
+        if (not isinstance(created_at, datetime) or created_at.tzinfo is None
+                or created_at.utcoffset() is None):
+            blockers.append({"ledger_id": ledger_id, "reason": "invalid_ledger_timestamp"})
+            continue
+        owners.add(owner_id)
+        timestamp_key = (owner_id, created_at)
+        if timestamp_key in seen_owner_timestamps:
+            blockers.append({"ledger_id": ledger_id, "reason": "ambiguous_same_owner_timestamp"})
+            continue
+        seen_owner_timestamps.add(timestamp_key)
+        metadata = meta if isinstance(meta, dict) else {}
+        normalized_reason = str(reason or "").strip()
+
+        if normalized_reason == "yookassa_topup" and delta > 0:
+            payment_id = metadata.get("payment_id")
+            if not isinstance(payment_id, str) or not payment_id.strip():
+                blockers.append({"ledger_id": ledger_id, "reason": "yookassa_payment_reference_missing"})
+            else:
+                normalized_payment_id = payment_id.strip()
+                if normalized_payment_id in payment_ids:
+                    blockers.append({
+                        "ledger_id": ledger_id,
+                        "reason": "duplicate_yookassa_payment_reference",
+                    })
+                else:
+                    payment_ids.add(normalized_payment_id)
+            continue
+
+        if normalized_reason in _TBANK_REASONS and delta > 0:
+            tbank_required = True
+            continue
+
+        if normalized_reason in _GENERATION_REFUND_REASONS and delta < 0:
+            charge_ref = str(ref_id or "").strip()
+            if not charge_ref:
+                charge_ref = str(metadata.get("ref_tag") or "").strip()
+            if not charge_ref:
+                blockers.append({"ledger_id": ledger_id, "reason": "generation_charge_reference_missing"})
+                continue
+            if charge_ref in charge_refs:
+                blockers.append({"ledger_id": ledger_id, "reason": "duplicate_generation_charge_reference"})
+                continue
+            charge_refs[charge_ref] = normalized_reason
+            continue
+
+        if normalized_reason in _REFUND_REASONS and delta > 0:
+            refund_rows.append({
+                "ledger_id": ledger_id,
+                "charge_ref": str(ref_id or metadata.get("ref_tag") or "").strip(),
+                "refund_reason": normalized_reason,
+            })
+            continue
+
+        if delta > 0:
+            bonus_required = True
+            blockers.append({"ledger_id": ledger_id, "reason": "unclassified_positive_credit"})
+        else:
+            blockers.append({"ledger_id": ledger_id, "reason": "unclassified_token_debit"})
+
+    for refund in refund_rows:
+        expected_charge_reason = refund_reason_to_charge_reason.get(refund["refund_reason"])
+        if (not refund["charge_ref"] or
+                charge_refs.get(refund["charge_ref"]) != expected_charge_reason):
+            blockers.append({
+                "ledger_id": refund["ledger_id"],
+                "charge_ref": refund["charge_ref"] or None,
+                "reason": "unlinked_or_mismatched_generation_token_refund",
+            })
+
+    generations = []
+    if charge_refs:
+        with staging.transaction():
+            with staging.cursor() as cursor:
+                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                cursor.execute("SET LOCAL statement_timeout = '5s'")
+                cursor.execute(
+                    """
+                    SELECT evidence.provider_task_id, evidence.model, evidence.charge_ref,
+                           evidence.charge_reason, ARRAY (
+                               SELECT latest.status
+                                 FROM nabex_analytics.provider_generation_status_events latest
+                                WHERE latest.provider = evidence.provider
+                                  AND latest.provider_task_id = evidence.provider_task_id
+                                ORDER BY latest.observed_at DESC
+                                FETCH FIRST 1 ROW WITH TIES
+                           ) AS latest_statuses
+                      FROM nabex_analytics.provider_generation_evidence evidence
+                     WHERE evidence.charge_ref = ANY(%s::text[])
+                    """,
+                    (list(charge_refs),),
+                )
+                evidence_rows = cursor.fetchall()
+
+        evidence_by_ref = {}
+        for task_id, model, charge_ref, charge_reason, statuses in evidence_rows:
+            if charge_ref in evidence_by_ref:
+                blockers.append({"charge_ref": charge_ref, "reason": "duplicate_provider_evidence"})
+                continue
+            normalized_statuses = set(statuses or [])
+            status = next(iter(normalized_statuses)) if len(normalized_statuses) == 1 else "unknown"
+            evidence_by_ref[charge_ref] = {
+                "generation_ref": task_id,
+                "model": model,
+                "charge_ref": charge_ref,
+                "charge_reason": charge_reason,
+                "status": status,
+            }
+
+        for charge_ref, reason in charge_refs.items():
+            evidence = evidence_by_ref.get(charge_ref)
+            if evidence is None:
+                blockers.append({"charge_ref": charge_ref, "reason": "provider_task_evidence_missing"})
+                continue
+            if evidence["charge_reason"] != reason:
+                blockers.append({"charge_ref": charge_ref, "reason": "provider_charge_reason_mismatch"})
+                continue
+            if evidence["status"] not in _TERMINAL_STATUSES:
+                blockers.append({"charge_ref": charge_ref, "reason": "provider_status_unconfirmed"})
+                continue
+            if evidence["status"] in {"failed", "cancelled", "canceled"}:
+                blockers.append({
+                    "charge_ref": charge_ref,
+                    "reason": "provider_failure_requires_linked_token_refund_reconciliation",
+                })
+                continue
+            generations.append(evidence)
+
+    if tbank_required:
+        blockers.append({"reason": "tbank_settlement_manifest_required"})
+    if bonus_required:
+        blockers.append({"reason": "independent_bonus_grant_manifest_required"})
+
+    return {
+        "period_start": start,
+        "period_end_exclusive": end,
+        "period_ledger_event_count": len(period_rows),
+        "history_ledger_event_count": len(rows),
+        "ledger_event_count": len(rows),
+        "billing_owner_count": len(owners),
+        "linked_workspace_alias_count": len(linked_workspace_aliases),
+        "linked_workspace_aliases": linked_workspace_aliases,
+        "payment_ids": sorted(payment_ids),
+        "generation_entries": sorted(generations, key=lambda row: row["charge_ref"]),
+        "discovered_generation_charge_count": len(charge_refs),
+        "tbank_manifest_required": tbank_required,
+        "bonus_manifest_required": bonus_required,
+        "blockers": blockers,
+        "is_discovery_complete": not blockers,
+        "note": (
+            "Discovery starts from owners active in the requested period and "
+            "enumerates their full available ledger history for FIFO inputs. "
+            "It does not prove completeness of linked workspace aliases, source "
+            "manifest authenticity or external provider exports; all blockers "
+            "must be resolved separately."
+        ),
+    }
+
+
+def _aware_timestamp(value, field):
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError(f"{field} must be a timezone-aware datetime")
+    return value
