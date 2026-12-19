@@ -16,8 +16,41 @@ REPORT_DAYS = 30
 DEDUP_DAYS = 9
 COUNTER_DAYS = 91
 MAX_EVENTS_PER_SOURCE_PER_DAY = 5000
+MAX_VALIDATION_REQUESTS_PER_MINUTE = 600
 TIMEOUT = 1.0
 ALLOWED_SOURCES = frozenset({"telegram", "vk", "blog", "youtube"})
+
+RATE_LIMIT_SCRIPT = """
+local current_type = redis.call('TYPE', KEYS[1]).ok
+if current_type ~= 'none' and current_type ~= 'string' then
+  return redis.error_reply('bad rate-limit key type')
+end
+local count = redis.call('INCR', KEYS[1])
+if count == 1 then redis.call('EXPIRE', KEYS[1], 70) end
+if count > tonumber(ARGV[1]) then return 0 end
+return 1
+"""
+
+
+async def allow_campaign_validation(*, redis_factory=None, now=None):
+    """Bound public referral-code validation load without storing client identifiers."""
+    current = now or datetime.now(timezone.utc)
+    minute = int(current.timestamp()) // 60
+    try:
+        redis = await (redis_factory or get_redis)()
+        allowed = await asyncio.wait_for(
+            redis.eval(
+                RATE_LIMIT_SCRIPT, 1,
+                f"{PREFIX}:validation-rate:{minute}",
+                MAX_VALIDATION_REQUESTS_PER_MINUTE,
+            ),
+            TIMEOUT,
+        )
+        return bool(allowed)
+    except Exception:
+        # Fail closed: do not fall through to a Supabase lookup if Redis is down.
+        return False
+
 
 RECORD_SCRIPT = """
 local seen_type = redis.call('TYPE', KEYS[1]).ok
