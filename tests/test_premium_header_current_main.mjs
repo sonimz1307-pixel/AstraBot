@@ -231,7 +231,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: 'test-results/premium-dark-dialogs-mobile-390.png' });
   await page.evaluate(() => document.getElementById('dark-theme-regression-fixture')?.remove());
-  document.body.classList.remove('mobile-sheet-open');
+  await page.evaluate(() => document.body.classList.remove('mobile-sheet-open'));
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
 
   console.log('Global premium theme browser checks passed.');
