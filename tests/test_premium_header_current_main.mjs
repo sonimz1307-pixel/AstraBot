@@ -69,8 +69,8 @@ try {
       footerHeading: getComputedStyle(footerHeading).color
     };
   });
-  assert.equal(showcaseCardColors.cardText, 'rgb(247, 244, 239)', 'Dark showcase media cards must keep a light foreground in light theme.');
-  assert.equal(showcaseCardColors.cardTitle, 'rgb(247, 244, 239)', 'Showcase card titles must remain readable over dark media surfaces.');
+  assert.equal(showcaseCardColors.cardText, 'rgb(245, 240, 232)', 'Dark showcase media cards must keep a light foreground in light theme.');
+  assert.equal(showcaseCardColors.cardTitle, 'rgb(245, 240, 232)', 'Showcase card titles must remain readable over dark media surfaces.');
   assert.equal(showcaseCardColors.trustText, 'rgb(89, 75, 59)', 'Trust-strip labels must use a readable warm dark foreground.');
   assert.equal(showcaseCardColors.footerLinkText, 'rgb(43, 34, 23)', 'Footer link text must be dark on the light footer surface.');
   assert.match(showcaseCardColors.footerLinkBackground, /255, 254, 250/, 'Footer links must use the warm light surface, not legacy dark gradients.');
@@ -199,20 +199,20 @@ try {
     backgroundImage: getComputedStyle(node).backgroundImage,
     borderColor: getComputedStyle(node).borderTopColor
   }));
-  assert.equal(darkModalStyle.color, 'rgb(247, 244, 239)', 'Dark dialog foreground must be warm white.');
+  assert.equal(darkModalStyle.color, 'rgb(245, 240, 232)', 'Dark dialog foreground must be warm white.');
   assert.match(darkModalStyle.backgroundImage, /29, 29, 32/, 'Dark dialog must use the graphite gradient surface.');
   assert.notEqual(darkModalStyle.borderColor, 'rgba(0, 0, 0, 0)', 'Dark dialog must have a visible border.');
   const darkInputStyle = await darkFixture.locator('.auth-modal-card input').evaluate((node) => ({
     color: getComputedStyle(node).color,
     background: getComputedStyle(node).backgroundColor
   }));
-  assert.equal(darkInputStyle.color, 'rgb(247, 244, 239)');
+  assert.equal(darkInputStyle.color, 'rgb(245, 240, 232)');
   assert.equal(darkInputStyle.background, 'rgb(16, 16, 18)', 'Dark dialog fields must use the deep graphite surface.');
   const darkMenuStyle = await darkFixture.locator('.inspector .ab-select__menu').evaluate((node) => ({
     color: getComputedStyle(node).color,
     background: getComputedStyle(node).backgroundColor
   }));
-  assert.equal(darkMenuStyle.color, 'rgb(247, 244, 239)');
+  assert.equal(darkMenuStyle.color, 'rgb(245, 240, 232)');
   assert.equal(darkMenuStyle.background, 'rgb(25, 25, 28)', 'Dark dropdown must use the unified graphite surface.');
   const darkOptionStyle = await darkFixture.locator('.inspector [role="option"]').evaluate((node) => ({
     color: getComputedStyle(node).color,
@@ -224,7 +224,7 @@ try {
     color: getComputedStyle(node).color,
     backgroundImage: getComputedStyle(node).backgroundImage
   }));
-  assert.equal(mobileInspectorStyle.color, 'rgb(247, 244, 239)');
+  assert.equal(mobileInspectorStyle.color, 'rgb(245, 240, 232)');
   assert.match(mobileInspectorStyle.backgroundImage, /27, 27, 30/, 'Mobile inspector sheet must use the dark graphite gradient.');
   await page.screenshot({ path: 'test-results/premium-dark-dialogs-1440.png' });
 
