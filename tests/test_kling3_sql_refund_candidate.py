@@ -10,6 +10,8 @@ class Kling3RefundSqlCandidateTests(unittest.TestCase):
     def test_candidate_maps_kling_refund_only_to_kling_source_debit(self):
         source = SQL.read_text(encoding="utf-8")
         self.assertIn("WHEN 'kling3_kie_refund' THEN 'kling3_kie_create'", source)
+        self.assertIn("WHEN 'kling3_turbo_refund' THEN 'kling3_turbo_create'", source)
+        self.assertIn("'kling3_turbo_create'", source)
         self.assertIn("'kling3_kie_create'", source)
         self.assertIn("'kling3_kie_refund'", source)
 
