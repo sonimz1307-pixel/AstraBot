@@ -1421,7 +1421,7 @@ async def _kling3_turbo_lease_heartbeat(job: Dict[str, Any]) -> None:
         await asyncio.sleep(float(KLING3_TURBO_RELIABLE_TOUCH_SEC))
         owned = await touch_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job)
         if owned is False:
-            raise RuntimeError(f"Grok reliable lease lost for job={job.get('job_id')}")
+            raise RuntimeError(f"Kling Turbo reliable lease lost for job={job.get('job_id')}")
 
 
 async def _kling3_turbo_worker_slot(slot: int) -> None:
