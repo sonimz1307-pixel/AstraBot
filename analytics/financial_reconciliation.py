@@ -77,9 +77,14 @@ def reconcile_selected_cash_statement(
             coverage_manifest=selection.get("coverage_manifest"),
             period_start=selection.get("period_start"),
             period_end=selection.get("period_end"),
+            expected_source_system=selection.get("expected_source_system"),
+            expected_account_id=selection.get("expected_account_id"),
         )
         costs_by_provider[provider] = summary["total_rub"] if (
-            summary["is_reconciled"] and summary.get("source_coverage_verified") is True
+            summary.get("invoice_verified") is True
+            and summary.get("source_coverage_authenticity_verified") is True
+            and summary.get("source_coverage_verified") is True
+            and summary["is_reconciled"]
         ) else None
     # An empty mapping means no provider invoice scope was supplied; it
     # must not be interpreted as verified zero provider spend.
