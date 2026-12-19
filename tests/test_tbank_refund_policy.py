@@ -111,6 +111,27 @@ class RefundPolicyTests(unittest.TestCase):
                 )
 
 
+
+    def test_malformed_provider_status_is_rejected_without_type_error(self):
+        for status in (None, 123, [], {}, True):
+            with self.subTest(status=status), self.assertRaises(RefundSnapshotError):
+                calculate_verified_refund_delta(
+                    provider_status=status,
+                    original_amount_kopecks=10_000,
+                    previous_cumulative_kopecks=0,
+                    verified_cumulative_kopecks=2_500,
+                )
+
+    def test_unknown_provider_status_is_rejected(self):
+        for status in ("AUTHORIZED", "CANCELED", "REVERSED", "PARTIAL_REVERSED", ""):
+            with self.subTest(status=status), self.assertRaises(RefundSnapshotError):
+                calculate_verified_refund_delta(
+                    provider_status=status,
+                    original_amount_kopecks=10_000,
+                    previous_cumulative_kopecks=0,
+                    verified_cumulative_kopecks=2_500,
+                )
+
     def test_non_positive_original_amount_is_rejected(self):
         for original in (0, -1):
             with self.subTest(original=original), self.assertRaises(RefundSnapshotError):
