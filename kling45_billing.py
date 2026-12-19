@@ -84,7 +84,7 @@ def charge_kling45_once(
     meta: Optional[Dict[str, Any]] = None,
     attempts: int = 3,
 ) -> Dict[str, Any]:
-    """Use the already-deployed generic atomic charge RPC; no schema change."""
+    """Call the shared atomic charge RPC; the kling45 reason must be allowlisted there."""
     amount = int(tokens or 0)
     if amount <= 0:
         raise ValueError("Kling 4.5 charge must be positive")
@@ -129,6 +129,9 @@ def charge_kling45_once(
             if match:
                 raise Kling45InsufficientBalanceError(int(match.group(1)), int(match.group(2))) from exc
             last_error = exc
+            error_text = str(exc).lower()
+            if "charge reason" in error_text and any(word in error_text for word in ("unsupported", "invalid", "not allowed", "not permitted")):
+                raise RuntimeError("Kling 4.5 charge reason is not enabled in the database RPC; keep generation disabled") from exc
             # A lost RPC response is safe to reconcile only by the exact debit
             # row. Never treat a generic response or a reason/ref-only match as
             # proof that the user's balance was changed correctly.
