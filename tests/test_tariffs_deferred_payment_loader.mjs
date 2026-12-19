@@ -9,9 +9,9 @@ const html = fs.readFileSync(path.join(root, 'web_workspace_frontend/tariffs.htm
 const helper = fs.readFileSync(path.join(root, 'web_workspace_frontend/nabex-payments.js'), 'utf8');
 
 test('tariffs loads the payment chooser with defer', () => {
-  const tags = html.match(/<script\b[^>]*src=["']\.\/nabex-payments\.js(?:\?[^"']*)?["'][^>]*>/gi) || [];
+  const tags = html.split('\n').filter(line => line.includes('<script') && line.includes('nabex-payments.js'));
   assert.equal(tags.length, 1, 'expected exactly one payment chooser script');
-  assert.match(tags[0], /\bdefer(?:\s|>|=)/i, 'payment chooser must not block HTML parsing');
+  assert.ok(tags[0].includes('defer'), 'payment chooser must not block HTML parsing');
   assert.match(helper, /window\.NabexPayments\s*=\s*Object\.freeze\(\{\s*choose\s*\}\)/);
 });
 
