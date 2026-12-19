@@ -170,6 +170,12 @@ jobs:
           assert.equal(await settingsTab.isEnabled(), true, 'Settings tab should be available in chat Workspace');
           await settingsTab.click();
           await mobile.waitForFunction(() => document.body.classList.contains('mobile-sheet-open'));
+          await mobile.waitForFunction(() => {
+            const sheet = document.querySelector('.inspector');
+            if (!sheet) return false;
+            const transform = new DOMMatrixReadOnly(getComputedStyle(sheet).transform);
+            return Math.abs(transform.m42) < 1;
+          });
           assert.equal(await mobile.locator('.mobile-sheet-backdrop').isVisible(), true, 'Settings sheet backdrop should open');
           const sheetGeometry = await mobile.locator('.inspector').evaluate(el => {
             const rect = el.getBoundingClientRect();
