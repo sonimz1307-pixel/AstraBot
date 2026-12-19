@@ -505,3 +505,43 @@ These application patterns create duplicate-credit / incomplete-provenance risks
 
 Obtain and inspect the deployed definitions for `nabex_balance_change`, `nabex_balance_merge`, `grant_welcome_bonus`, `nabex_wan3_charge_once`, and `nabex_seedance25_refund_once`, plus unique indexes/constraints on `bot_balance_ledger`. Then run concurrent duplicate-operation tests on a positively identified isolated staging database. No SQL or runtime changes are authorized by this design update.
 
+## 22. T-Bank notification and subscription/payout lifecycle audit
+
+### T-Bank partial-refund status gap confirmed in application code
+
+The current `app/services/tbank_payments.py` defines:
+
+- `CANCELED = {CANCELED, REJECTED, DEADLINE_EXPIRED, REVERSED, REFUNDED}`
+- `matches_order()` permits a reduced `Amount` for `REVERSED`, `REFUNDED`, and `PARTIAL_REFUNDED`.
+- `handle_notice()` accepts only `CANCELED` plus `CONFIRMED`.
+
+Consequences:
+- `PARTIAL_REFUNDED` is allowed by the amount matcher but rejected by the notification status allow-list before reconciliation.
+- `PARTIAL_REVERSED` is not present in the amount exceptions or notification allow-list.
+- The reconciliation state machine only handles pending orders and confirmed payments; it has no payment-level refund reconciliation branch for an already-applied order.
+- Therefore, the current visible webhook/reconciliation path does not yet account for partial cash refunds after a T-Bank order was applied. A full `REFUNDED` or `REVERSED` notification may be accepted syntactically, but for an already-applied order the state machine does not reverse token entitlements, subscriptions, partner commission, or revenue.
+
+This is a confirmed application-code coverage gap. It is not evidence that a specific real payment was mishandled. The bank's authoritative event semantics and current GetState behavior must be validated against the official contract before changing status transitions.
+
+### Subscription lifecycle atomicity gap
+
+The T-Bank order-application SQL does place the top-up credit, subscription replacement/insert, subscription event, and order state transition in one transaction. However, the general application helpers in `subscriptions_db.py` (`cancel_user_subscription`, `set_user_subscription`, `extend_user_subscription`, and `merge_user_subscription_records`) perform multiple PostgREST operations. For example, plan replacement and new-row insertion are separate requests, and event insertion occurs separately. The visible application layer therefore cannot guarantee all-or-nothing behavior for those non-T-Bank administrative/account-merge paths.
+
+A future consolidation should route paid subscription state changes through one idempotent database transaction, preserve already-paid time, and keep administrative actions separately audited. Do not silently cancel or shorten an independently paid term when reconciling a refund for an older payment.
+
+### Partner payout idempotency is conditional
+
+`create_partner_payout()` calls `partner_create_payout_idempotent` only when an idempotency key is supplied; without a key it falls back to `partner_create_payout`. The client validates a supplied key, but the deployed RPC definition and unique constraints are not present in this source snapshot. Thus the user-facing retry path is only demonstrably idempotent when the caller supplies the key and the installed RPC enforces it. The admin paid/rejected transitions are also RPC-backed and need their deployed definitions inspected for state-transition guards and audit atomicity.
+
+### Required follow-up tests
+
+1. Notification with `PARTIAL_REFUNDED` and `PARTIAL_REVERSED` is authenticated and routed to a refund reconciliation path, not mistaken for a pending cancellation.
+2. Partial and full refund after order state `applied` create exactly one payment-level refund record per verified bank event.
+3. Duplicate/out-of-order bank notifications cannot double-adjust tokens, subscriptions, partner commissions, or revenue.
+4. Older purchase refund leaves newer independently paid subscription terms intact.
+5. Partner payout creation with the same idempotency key returns the same payout; different keys create distinct requests only when policy allows.
+6. Concurrent admin payout state transitions cannot mark the same payout paid and rejected or apply either transition twice.
+7. Subscription cancel/set/extend/account-merge operations either commit their state and event together or roll back together.
+
+No webhook behavior, RPC, database schema, subscription, partner payout, or payment record was changed by this audit.
+
