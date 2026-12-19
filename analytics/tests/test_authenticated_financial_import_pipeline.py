@@ -304,6 +304,8 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
         verified_coverage = {
             "manifest_authenticity_verified": True,
             "is_complete": True,
+            "source_scope_authority_verified": False,
+            "scope_authority": None,
             "release_eligible": False,
         }
         with patch(
