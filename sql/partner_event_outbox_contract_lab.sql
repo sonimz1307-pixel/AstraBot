@@ -758,7 +758,7 @@ VALUES
   ('op-701-generation',701,'generation_debit',-2),
   ('op-701-refund',701,'generation_refund',4),
   ('op-702-topup',702,'topup',10),
-  ('op-duplicate',701,'manual_adjustment',1);
+  ('op-duplicate',704,'manual_adjustment',1);
 
 INSERT INTO partner_outbox_lab.signed_balance_ledger(operation_key,user_id,category,delta_tokens,source_ref)
 VALUES
@@ -766,8 +766,8 @@ VALUES
   ('op-701-generation',701,'generation_debit',-2,'generation-701'),
   ('op-701-refund',701,'generation_refund',4,'generation-701'),
   ('op-702-topup',702,'topup',8,'payment-702'),
-  ('op-duplicate',701,'manual_adjustment',1,'adjustment-1'),
-  ('op-duplicate',701,'manual_adjustment',1,'adjustment-1'),
+  ('op-duplicate',704,'manual_adjustment',1,'adjustment-1'),
+  ('op-duplicate',704,'manual_adjustment',1,'adjustment-1'),
   ('op-orphan',703,'manual_adjustment',-3,'unknown-source');
 
 DO $signed_ledger_reconciliation$
