@@ -21,6 +21,16 @@ html[data-theme="light"] {
   --line: rgba(72, 53, 31, 0.14);
 }
 
+html[data-theme="light"] {
+  background-color: #f7f4ee !important;
+}
+
+html[data-theme="light"] body,
+html[data-theme="light"] body.showcase-view,
+html[data-theme="light"] body.workspace-view {
+  background-color: #f7f4ee !important;
+}
+
 html[data-theme="light"] body,
 html[data-theme="light"] body.showcase-view,
 html[data-theme="light"] body.workspace-view {
@@ -334,6 +344,17 @@ html[data-theme="light"] .auth-social-btn {
   border-color: var(--stroke) !important;
 }
 
+/* Telegram's fallback label has inline white styling for dark mode.
+   Override that inline color in light mode to keep the login action readable. */
+html[data-theme="light"] body.workspace-view .auth-social-btn--telegram .auth-telegram-fallback {
+  color: #31271b !important;
+}
+
+html[data-theme="light"] body.workspace-view .auth-social-btn--telegram .auth-social-icon {
+  color: #146b91 !important;
+  background: rgba(34, 158, 217, .12) !important;
+}
+
 html[data-theme="light"] .auth-modal-close {
   color: var(--text) !important;
   background: rgba(80, 57, 29, 0.06) !important;
@@ -603,6 +624,41 @@ html[data-theme="light"] .showcase-card--history small,
 html[data-theme="light"] .showcase-card--billing strong,
 html[data-theme="light"] .showcase-card--billing small {
   color: #f7f4ef !important;
+}
+
+/* Light canvas must continue behind every landing-page section, not only panels. */
+html[data-theme="light"] body.showcase-view .site-main,
+html[data-theme="light"] body.showcase-view #showcaseView,
+html[data-theme="light"] body.showcase-view .featured-strip,
+html[data-theme="light"] body.showcase-view .trust-strip {
+  color: var(--text) !important;
+  background: transparent !important;
+}
+
+/* Reserve space for the fixed mobile action bar so it cannot cover the composer. */
+@media (max-width: 900px) {
+  html[data-theme="light"] body.workspace-view .chat-composer {
+    position: relative !important;
+    margin-bottom: calc(78px + env(safe-area-inset-bottom)) !important;
+    z-index: 1;
+  }
+
+  html[data-theme="light"] body.workspace-view .chat-feed {
+    scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Keep the showcase canvas light between intentionally dark media cards. */
+html[data-theme="light"] body.showcase-view .showcase-shell,
+html[data-theme="light"] body.showcase-view .featured-strip,
+html[data-theme="light"] body.showcase-view .trust-strip,
+html[data-theme="light"] body.showcase-view .showcase-block {
+  background-color: transparent !important;
+}
+
+html[data-theme="light"] body.showcase-view .featured-strip {
+  border-color: transparent !important;
+  box-shadow: none !important;
 }
 
 html[data-theme="light"] .trust-strip span {
@@ -919,3 +975,101 @@ html[data-theme="dark"] body.workspace-view .mobile-nav-drawer :is(
 ) {
   color: var(--modal-text);
 }
+
+/* Light-theme showcase section: keep the media cards dark, but give their
+   heading and section controls a warm readable canvas. */
+html[data-theme="light"] #showcaseStudios {
+  color: var(--text) !important;
+  padding: 22px;
+  border: 1px solid var(--stroke);
+  border-radius: 24px;
+  background: linear-gradient(145deg, #fffefa 0%, #f5eee2 100%) !important;
+  box-shadow: var(--shadow);
+}
+
+html[data-theme="light"] #showcaseStudios .section-head h2 {
+  color: var(--text) !important;
+}
+
+html[data-theme="light"] #showcaseStudios .section-kicker {
+  color: #8d510e !important;
+  background: rgba(255, 174, 62, 0.13) !important;
+  border-color: rgba(184, 116, 35, 0.22) !important;
+}
+
+/* Give the media showcase rows their own warm canvas in light mode.
+   Individual video/media cards remain intentionally graphite. */
+html[data-theme="light"] body.showcase-view .featured-strip,
+html[data-theme="light"] body.showcase-view .trust-strip {
+  box-sizing: border-box;
+  padding: 14px;
+  border: 1px solid var(--stroke) !important;
+  border-radius: 24px;
+  background: linear-gradient(145deg, #fffefa 0%, #f5eee2 100%) !important;
+  box-shadow: var(--shadow);
+}
+
+@media (max-width: 900px) {
+  html[data-theme="light"] body.showcase-view .featured-strip,
+  html[data-theme="light"] body.showcase-view .trust-strip {
+    padding: 10px;
+    border-radius: 18px;
+  }
+}
+
+/* Final page-canvas override: the showcase content sits on a full-width warm surface.
+   Keep the individual media cards dark; only the page canvas and section gutters change. */
+html[data-theme="light"] body.showcase-view,
+html[data-theme="light"] body.showcase-view .site-main,
+html[data-theme="light"] body.showcase-view .showcase-shell {
+  color: var(--text) !important;
+  background-color: #f7f4ee !important;
+  background-image: linear-gradient(180deg, #fcfaf6 0%, #f7f4ee 58%, #efe8dc 100%) !important;
+}
+
+html[data-theme="light"] body.workspace-view {
+  background-color: #f7f4ee !important;
+  background-image: linear-gradient(180deg, #fcfaf6 0%, #f7f4ee 58%, #efe8dc 100%) !important;
+}
+
+/* The document canvas itself must follow the selected light theme.
+   Overriding body alone leaves the html canvas visible in full-page/mobile gutters. */
+html[data-theme="light"],
+html[data-theme="light"] body {
+  min-height: 100%;
+  color: var(--text);
+  background-color: #f7f4ee !important;
+  background-image: linear-gradient(180deg, #fcfaf6 0%, #f7f4ee 58%, #efe8dc 100%) !important;
+}
+
+/* Keep the fixed mobile navigation clear of the composer in BOTH themes. */
+@media (max-width: 900px) {
+  html[data-theme] body.workspace-view .chat-composer {
+    position: relative !important;
+    z-index: 1;
+    margin-bottom: calc(92px + env(safe-area-inset-bottom)) !important;
+  }
+
+  html[data-theme] body.workspace-view .chat-feed {
+    scroll-padding-bottom: calc(108px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Reserve a full navigation-height tail for scrollable mobile Workspace content.
+   The fixed bottom bar must not cover the last panel or tab content. */
+@media (max-width: 900px) {
+  html[data-theme] body.workspace-view .workspace-section {
+    padding-bottom: calc(104px + env(safe-area-inset-bottom)) !important;
+  }
+
+  html[data-theme] body.workspace-view .workspace-body {
+    padding-bottom: calc(24px + env(safe-area-inset-bottom));
+  }
+}
+
+
+/* Light-theme footer social cards: align actual markup classes with the theme. */
+html[data-theme="light"] .site-social-link { color: var(--text) !important; background: rgba(255,254,250,.96) !important; border-color: var(--stroke) !important; box-shadow: 0 8px 20px rgba(67,48,23,.08) !important; }
+html[data-theme="light"] .site-social-link__label { color: var(--muted) !important; }
+html[data-theme="light"] .site-social-link strong { color: var(--text) !important; }
+html[data-theme="light"] .site-social-link__icon { color: #8d510e !important; background: rgba(255,174,62,.18) !important; }

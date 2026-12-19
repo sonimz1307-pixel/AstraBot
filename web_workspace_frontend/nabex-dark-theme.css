@@ -1,0 +1,139 @@
+/* NABEX global dark palette: warm graphite + amber, shared by showcase and Workspace. */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #11100f;
+  --bg-2: #191715;
+  --panel: rgba(25, 23, 21, .92);
+  --panel-2: rgba(255, 247, 235, .055);
+  --panel-3: rgba(255, 247, 235, .035);
+  --stroke: rgba(255, 235, 208, .11);
+  --stroke-strong: rgba(242, 161, 59, .38);
+  --text: #f5f0e8;
+  --muted: #b8aa98;
+  --primary: #f2a13b;
+  --primary-2: #ffc16a;
+  --success: #55c58a;
+  --danger: #ef7379;
+  --warning: #e8ad50;
+  --shadow: 0 22px 64px rgba(0, 0, 0, .34);
+  --line: rgba(255, 235, 208, .12);
+  --theme-ink-rgb: 245, 240, 232;
+  --modal-surface: #191715;
+  --modal-surface-raised: #24211e;
+  --modal-border: rgba(255, 179, 71, .2);
+  --modal-text: #f5f0e8;
+  --modal-muted: #b8aa98;
+}
+
+html[data-theme="dark"] body,
+html[data-theme="dark"] body.showcase-view,
+html[data-theme="dark"] body.workspace-view {
+  color: var(--text) !important;
+  background:
+    radial-gradient(circle at 0% 0%, rgba(242, 161, 59, .105), transparent 29%),
+    radial-gradient(circle at 100% 0%, rgba(174, 111, 42, .075), transparent 25%),
+    linear-gradient(180deg, #171513 0%, #11100f 54%, #0c0b0a 100%) !important;
+}
+
+html[data-theme="dark"] body::before {
+  background:
+    linear-gradient(rgba(255, 235, 208, .018) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 235, 208, .018) 1px, transparent 1px) !important;
+  opacity: .14;
+}
+
+html[data-theme="dark"] :is(.panel, .soft-panel, .metric-card, .value-card, .showcase-hero__copy, .workspace-portal-head, .site-footer-panel) {
+  color: var(--text);
+  border-color: var(--stroke);
+}
+
+html[data-theme="dark"] :is(.panel, .sidebar.panel, .inspector.panel, .workspace-shell.panel) {
+  background: rgba(25, 23, 21, .88) !important;
+  border-color: var(--stroke) !important;
+  box-shadow: var(--shadow) !important;
+}
+
+html[data-theme="dark"] :is(.soft-panel, .metric-card, .value-card, .showcase-hero__copy) {
+  background: linear-gradient(145deg, rgba(39, 35, 30, .88), rgba(23, 21, 19, .94)) !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="dark"] :is(.showcase-hero, .spotlight-banner, .showcase-final-cta, .workspace-portal-head, .site-footer-panel) {
+  color: var(--text) !important;
+  background:
+    radial-gradient(circle at 92% 8%, rgba(242, 161, 59, .105), transparent 32%),
+    linear-gradient(145deg, #211d19 0%, #121110 100%) !important;
+  border-color: var(--stroke) !important;
+  box-shadow: var(--shadow) !important;
+}
+
+html[data-theme="dark"] :is(h1, h2, h3, h4, .brand-title, .brand-subtitle, .topbar h1, .inspector h2, .section-title, .workspace-portal-head strong) {
+  color: var(--text);
+}
+
+html[data-theme="dark"] :is(.muted, .helper, .help-text, .empty-copy, .meta-copy, .label, .field label, .field-head, .topbar p, .showcase-hero__lead, .showcase-block p, .workspace-portal-head p) {
+  color: var(--muted);
+}
+
+html[data-theme="dark"] :is(input, select, textarea, .workspace-prompt-textarea) {
+  color: var(--text) !important;
+  background: #171513 !important;
+  border-color: rgba(255, 235, 208, .16) !important;
+}
+
+html[data-theme="dark"] :is(input, select, textarea):focus {
+  border-color: rgba(242, 161, 59, .62) !important;
+  box-shadow: 0 0 0 3px rgba(242, 161, 59, .13) !important;
+}
+
+html[data-theme="dark"] :is(input, textarea)::placeholder { color: #8e8274 !important; }
+
+html[data-theme="dark"] .btn.primary,
+html[data-theme="dark"] .site-workspace-button,
+html[data-theme="dark"] .workspace-theme-toggle.is-accent {
+  color: #251707 !important;
+  background: linear-gradient(135deg, #ffc16a, #ed9228) !important;
+  border-color: rgba(255, 193, 106, .32) !important;
+  box-shadow: 0 10px 26px rgba(205, 126, 35, .2) !important;
+}
+
+html[data-theme="dark"] :is(.btn.ghost, .btn.outline, .chip, .meta-pill, .status-pill, .workspace-theme-toggle, .mobile-theme-toggle) {
+  color: var(--text);
+  background: rgba(255, 247, 235, .055);
+  border-color: var(--stroke);
+}
+
+html[data-theme="dark"] .nav-item {
+  color: var(--text);
+  background: rgba(255, 247, 235, .035);
+  border-color: transparent;
+}
+
+html[data-theme="dark"] .nav-item.active {
+  color: #ffd08a;
+  background: linear-gradient(135deg, rgba(255, 183, 83, .16), rgba(255, 222, 169, .07));
+  border-color: rgba(242, 161, 59, .25);
+}
+
+html[data-theme="dark"] body.workspace-view :is(.mobile-appbar, .mobile-bottom-bar, .mobile-nav-drawer, .inspector) {
+  color: var(--text);
+  background: rgba(25, 23, 21, .97) !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="dark"] body.workspace-view .mobile-bottom-item.active,
+html[data-theme="dark"] body.workspace-view .mobile-studio-item.active {
+  color: #ffd08a;
+  background: rgba(242, 161, 59, .16);
+}
+
+html[data-theme="dark"] :is(.site-footer-link, .run-item, .prompt-item, .history-item, .plan-item, .toggle-row, .toggle-panel, .table-row, .metric, .balance-block, .chat-file-pill, .chat-file-card) {
+  color: var(--text);
+  background-color: rgba(255, 247, 235, .045);
+  border-color: var(--stroke);
+}
+
+/* Keep image/video preview canvases and their overlays intentionally dark. */
+html[data-theme="dark"] :is(.preview-media, .preview-media *, .video-stage-result, .video-scan-stage, .music-stage, .showcase-card, .hero-stack-card, .featured-card, .hero-media, .model-poster, .result-tile) {
+  color-scheme: dark;
+}
