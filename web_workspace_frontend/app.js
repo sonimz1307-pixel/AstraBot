@@ -3235,7 +3235,7 @@ function getVideoRunCost() {
     if (hasVideoReference) {
       const omniRate = model === 'seedance25-480p' ? 1.25 : 2.75;
       const resolutionLabel = model === 'seedance25-480p' ? '480p' : '720p';
-      const outputSeconds = Math.max(4, Math.min(30, Math.trunc(duration || 5)));
+      const outputSeconds = duration === -1 ? 30 : Math.max(4, Math.min(30, Math.trunc(duration || 5)));
       // The backend measures input-video duration after upload (maximum 30s).
       // Authorize a safe upper bound; the backend still charges the exact measured cost.
       const maxAuthorizedTokens = Math.ceil((30 + outputSeconds) * omniRate) + 1;
@@ -3243,7 +3243,7 @@ function getVideoRunCost() {
         known: true,
         tokens: maxAuthorizedTokens,
         label: `${SEEDANCE25_PREVIEW ? '🔒 ' : ''}до ${maxAuthorizedTokens} ток.`,
-        helper: `Seedance 2.5 Omni Reference · ${resolutionLabel} · максимум до ${maxAuthorizedTokens} ток. при входном видео до 30 сек; фактическое списание рассчитывается Backend по измеренной длительности + 1 токен за запуск.${SEEDANCE25_PREVIEW ? ' Предпросмотр: генерации отключены.' : ''}`,
+        helper: `Seedance 2.5 Omni Reference · ${resolutionLabel} · максимум до ${maxAuthorizedTokens} ток. при входном видео до 30 сек${duration === -1 ? ' и Video Editing (выходная длительность равна исходной)' : ''}; фактическое списание рассчитывается Backend по измеренной длительности + 1 токен за запуск.${SEEDANCE25_PREVIEW ? ' Предпросмотр: генерации отключены.' : ''}`,
       };
     }
     const tokens = Math.ceil(Math.max(4, Math.min(30, duration || 5)) * rate) + 1;
