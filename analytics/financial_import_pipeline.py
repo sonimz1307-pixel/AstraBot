@@ -11,6 +11,9 @@ from analytics.financial_import_store import persist_financial_import
 from analytics.authenticated_financial_source_coverage import (
     verify_authenticated_financial_source_coverage,
 )
+from analytics.financial_manifest_authenticity import (
+    load_trusted_financial_manifest_public_keys,
+)
 
 
 def _validate_document_rows(entries, source_document):
@@ -26,6 +29,8 @@ def _authenticated_import(
     conn, *, content, source_document, source_kind, parser, manifest,
     trusted_public_keys, source_system, account_id, period_start, period_end,
 ):
+    if trusted_public_keys is None:
+        trusted_public_keys = load_trusted_financial_manifest_public_keys()
     entries = parser(content)
     _validate_document_rows(entries, source_document)
     coverage = verify_authenticated_financial_source_coverage(
@@ -79,7 +84,7 @@ def import_payment_fee_csv_to_staging(conn, *, content, source_document):
 
 
 def import_authenticated_provider_cost_csv_to_staging(
-    conn, *, content, source_document, manifest, trusted_public_keys,
+    conn, *, content, source_document, manifest, trusted_public_keys=None,
     source_system, account_id, period_start, period_end,
 ):
     """Verify signed provider invoice provenance and coverage before writing."""
