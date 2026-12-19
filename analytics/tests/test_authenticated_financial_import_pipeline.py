@@ -12,6 +12,7 @@ from analytics.financial_import_pipeline import (
     import_authenticated_payment_fee_csv_to_staging,
     import_authenticated_provider_cost_csv_to_staging,
 )
+from analytics.financial_manifest_authenticity import verify_signed_financial_manifest
 
 
 class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
@@ -53,6 +54,29 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
             self.private.sign(payload)
         ).decode("ascii")
         return manifest
+
+    def test_persisted_manifest_can_be_reverified_against_immutable_digest(self):
+        content = (
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "cost-1,kie,Seedance 2.5,task-1,1.25,USD,2026-12-10,invoice.csv"
+        )
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        manifest = self.signed_manifest(
+            content=content, source_kind="provider_cost",
+            source_system="kie-billing-export", account_id="kie-account-main",
+            document="invoice.csv", count=1, currency="USD", total="1.25",
+        )
+        result = verify_signed_financial_manifest(
+            manifest, document_digests={"invoice.csv": digest},
+            trusted_public_keys=self.keys,
+            expected_source_kind="provider_cost",
+            expected_source_system="kie-billing-export",
+            expected_account_id="kie-account-main",
+            period_start="2026-12-01",
+            period_end_exclusive="2027-01-01",
+        )
+        self.assertTrue(result["signature_verified"])
+        self.assertEqual(result["documents"][0]["content_sha256"], digest)
 
     def test_signed_provider_cost_import_is_verified_before_persistence(self):
         content = (
