@@ -117,6 +117,11 @@ def _verified_model_payment_fees(fifo, entries, expected_ids):
         fees[fee_id] = dict(entry, amount_rub=amount)
     if fees.keys() != set(expected_ids):
         raise ValueError("Model payment fee evidence does not match the independently verified IDs")
+    # A caller-provided empty ID list is not proof that the processor
+    # export was complete and contained zero fees. Until an authenticated
+    # signed scope manifest is wired into this reader, fail closed.
+    if not fees:
+        return None
     if fifo.get("full_history_verified") is not True or fifo.get("unattributed_tokens") != 0:
         return None
 
