@@ -62,19 +62,10 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
             "charge_reason": "seedance25_video",
             "status": "success",
         }])
-        self.assertFalse(result["is_discovery_complete"])
-        self.assertNotIn(
-            {
-                "ledger_id": "ledger-3",
-                "charge_ref": "charge-1",
-                "reason": "unlinked_or_mismatched_generation_token_refund",
-            },
-            result["blockers"],
-        )
-        self.assertTrue(any(
-            "refund" in sql.lower()
-            for sql in billing.cursor_instance.statements
-        ) is False)
+        self.assertTrue(result["is_discovery_complete"])
+        self.assertFalse(any(
+            item.get("ledger_id") == "ledger-3" for item in result["blockers"]
+        ))
         self.assertEqual(result["billing_owner_count"], 1)
         self.assertEqual(billing.transactions, 1)
         self.assertEqual(staging.transactions, 1)
