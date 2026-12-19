@@ -1,0 +1,100 @@
+# T-Bank refund transaction design — repository-grounded, no schema assumptions
+
+Status: design only. No migration, payment-path change, database call, or deployment is included.
+
+## 1. Verified facts in the repository
+
+### Original T-Bank sale
+`sql/20261206_tbank_payments.sql` defines `nabex_tbank_orders` with:
+- immutable sale identity fields: order UUID, terminal key, bank payment ID, user ID, original amount in kopecks, purchased tokens, optional plan code and duration;
+- local state constrained to `pending | applied | canceled`;
+- `next_check_at` used for retry/reconciliation;
+- uniqueness on (terminal_key, bank_payment_id).
+
+`nabex_apply_tbank_order` locks the order row, verifies terminal/payment/amount against the stored sale, and commits token credit, subscription activation/event, and order state in one PostgreSQL transaction. If already applied, it is idempotent and returns without crediting again.
+
+The Python service then delivers the partner top-up commission and Telegram confirmation separately. The order's `next_check_at` is used as a retry/outbox marker; this delivery is not in the same SQL transaction as the original credit.
+
+### Token ledger
+`billing_db.py` routes balance mutations through `nabex_balance_change`, passing a reason, reference ID, metadata and ledger UUID. T-Bank uses the sale order UUID as the reference ID and records the reason as `tbank_topup` or `tbank_subscription`.
+
+The inspected repository code does not establish a per-purchase token-lot/depletion model. Tokens are fungible in the exposed balance API. Therefore, the system cannot safely infer how many tokens from a particular T-Bank purchase remain unspent merely by looking at the current aggregate balance.
+
+### Subscription records
+The T-Bank SQL function creates a subscription row with source `tbank`, payment_id equal to the T-Bank order UUID, and a matching `plan_purchased` event. It can replace other active subscriptions and extends same-plan purchases from the later existing expiry.
+
+This means a refund must not simply cancel whichever subscription happens to be active now. A later independently purchased or administratively granted plan may have replaced the original row.
+
+### Partner commission and payouts
+`app/services/partner_program.py` reads separate `partner_commissions`, `partner_balances` and `partner_payouts` records. The visible balance fields include earned, available, pending-payout and paid totals. Commission creation is guarded by a stable unique `source_payment_id` and a duplicate-safe RPC.
+
+Payouts are created and transitioned through separate RPCs (`partner_create_payout[_idempotent]`, `partner_mark_payout_paid`, `partner_reject_payout`). The repository snapshot does not contain their installed SQL definitions or all table constraints. No assumptions about safe balance reversal, in-flight payout locks, or paid-out clawback are permitted until those definitions are inspected on the explicitly identified staging database.
+
+## 2. Consequences for refund design
+
+1. Preserve the original order and original sale ledger entry. A refund is a new compensating event, never an edit/delete of the sale.
+2. Keep provider status separate from local accounting disposition. `REVERSED` / `PARTIAL_REVERSED` concern authorization; `REFUNDED` / `PARTIAL_REFUNDED` concern settled money.
+3. Do not derive a refund delta from the ambiguous `GetState.Amount`. A delta requires a cumulative refund amount from an authoritative, authenticated source with documented semantics, or a separately authenticated refund-operation history.
+4. Serialize refund reconciliation per original order. Store the last verified cumulative amount in integer kopecks; reject stale regressions and values above the original amount.
+5. Give every refund operation a stable provider operation identity where available. If no such identity is supplied, serialize and reconcile cumulative state before writing a delta. Never use notification arrival time as identity.
+6. Token compensation is not safe to automate yet. Without purchase-specific token-lot accounting, aggregate balance cannot identify whether tokens from this sale were consumed or whether current tokens came from another purchase/bonus. A negative balance, arbitrary balance clawback, or automatic debt would be a product-policy change and requires explicit approval.
+7. Subscription compensation must target the exact source payment/order and preserve later independent entitlements. If the schema cannot reconstruct the entitlement chain unambiguously, route to manual review rather than canceling the current active plan.
+8. Partner commission compensation must reference the original commission row. If commission is still available, a reversible accounting offset may be possible; if reserved in a pending payout or already paid, preserve payout history and create a separately auditable receivable/offset only after the actual payout RPC semantics are verified.
+9. Keep the financial event atomic: refund event identity, cumulative refund update, compensating ledger rows, entitlement decisions, commission adjustment and reconciliation status must commit together where they share the same database. External provider calls must happen before the transaction; notifications/outbox delivery must be retryable after commit.
+
+## 3. Proposed local data model — not executable SQL
+
+The staging review should decide whether a separate `nabex_tbank_refund_events` table is safer than expanding the sale row. Preferred logical fields:
+
+- internal UUID primary key;
+- original T-Bank order UUID;
+- provider terminal/payment IDs;
+- provider operation ID (nullable only if provider does not expose one);
+- provider raw status;
+- operation type: full/partial refund or authorization reversal;
+- requested amount and verified cumulative refunded amount, both integer kopecks and kept semantically distinct;
+- currency;
+- verified source/evidence timestamp and reconciliation timestamp;
+- idempotency key / unique provider event identity;
+- immutable sanitized metadata;
+- local processing state: observed, verified, applied, duplicate, review_required, failed_retryable;
+- created/updated timestamps.
+
+Required invariants:
+- unique provider operation identity within terminal/payment scope where supplied;
+- at most one applied compensation per operation identity;
+- cumulative refunded amount is monotonic and never exceeds original amount;
+- authorization reversals never create settled-refund compensation;
+- a duplicate or stale notification cannot change balances or entitlements;
+- no refund event can point to a different user/order/payment/currency than its original sale.
+
+## 4. Required staging-only metadata inspection
+
+The existing PR preflight queries the columns, constraints, indexes, RPC definitions/ACLs, RLS policies and triggers for:
+- `nabex_tbank_orders`;
+- `bot_user_balance`, `bot_balance_ledger`;
+- `user_subscriptions`, `subscription_events`;
+- `partner_commissions`, `partner_balances`, `partner_referrals`.
+
+The next preflight must additionally inspect:
+- `partner_payouts` and every payout-related RPC definition/ACL;
+- `nabex_balance_change` exact definition/ACL and uniqueness/idempotency behavior;
+- all triggers and constraints that enforce token non-negativity or ledger immutability;
+- any token debit/consumption tables that may provide purchase-level provenance;
+- exact unique constraints and status transitions for commission and payout rows.
+
+Run only with a read-only role against a positively identified staging database. Do not query payment/customer rows. If staging identity cannot be established, stop.
+
+## 5. Release gates
+
+No executable migration or payment-handler integration until all are true:
+- provider refund amount semantics and event identity are confirmed from official docs plus sandbox fixtures;
+- exact staging DDL/RPCs/ACLs are inspected;
+- token provenance and spent-token policy are resolved;
+- subscription overlap/replacement behavior is specified;
+- partner commission and payout rollback/offset semantics are proven;
+- a single transactional RPC is tested for duplicate, concurrent, out-of-order, full, partial and conflicting events;
+- disposable PostgreSQL tests prove rollback on every intermediate failure;
+- provider sandbox end-to-end tests pass.
+
+No Production, main, Supabase changes, real payment attempts, paid generations, or additional paid infrastructure are part of this work.
