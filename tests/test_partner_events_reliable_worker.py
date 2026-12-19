@@ -279,6 +279,21 @@ class PartnerTopupDispatchTests(unittest.IsolatedAsyncioTestCase):
                 "payment_provider": "yookassa",
             })
 
+    async def test_partner_topup_no_referral_is_successful_noop(self):
+        from unittest.mock import Mock
+
+        apply_topup_event = Mock(return_value={"ok": False, "reason": "no_referral"})
+        process = self._process_partner_event(apply_topup_event)
+        await process({
+            "kind": "partner_topup",
+            "referred_user_id": 70001,
+            "source_payment_id": "synthetic-payment-no-referral",
+            "payment_amount_rub": 1250,
+            "purchased_tokens": 125,
+            "payment_provider": "yookassa",
+        })
+        apply_topup_event.assert_called_once()
+
     async def test_partner_topup_not_ok_rpc_response_propagates_for_queue_retry(self):
         from unittest.mock import Mock
 
