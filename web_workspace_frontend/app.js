@@ -5833,10 +5833,9 @@ function renderSeedanceFrameControls() {
 
 function renderSeedanceOmniVideoReference() {
   if (!(state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference')) return '';
-  const surcharge = state.video.model === 'seedance-kie-fast' ? 13 : 20;
   return `
     <div style="margin-top:16px;">
-      ${sectionUpload('Video reference', 'video_referenceVideos', `MP4 / MOV. Можно без видео, но если добавлен хотя бы один video reference, к запуску прибавляется +${surcharge} ток.`, true, 'video/mp4,video/quicktime,.mp4,.mov')}
+      ${sectionUpload('Video reference', 'video_referenceVideos', 'MP4 / MOV. Можно без видео. При добавлении video reference стоимость рассчитывается по фактической суммарной длительности входного и выходного видео; верхний предел показан в кнопке запуска.', true, 'video/mp4,video/quicktime,.mp4,.mov')}
       <div class="help-text" style="margin-top:10px;">Суммарная длина всех video references — до 15.4 сек. Photo reference и audio reference остаются справа.</div>
     </div>
   `;
