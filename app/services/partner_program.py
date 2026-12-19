@@ -280,109 +280,14 @@ def _count(table: str, **filters: Any) -> int:
 
 
 def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
-    sb = _require_supabase()
+    """Return the canonical partner dashboard, preserving legacy profile creation."""
     uid = int(user_id)
-    profile = ensure_partner_profile(uid)
-    balance = _ensure_partner_balance(uid)
-
-    total_referrals = _count("partner_referrals", partner_user_id=uid)
-    paid_res = (
-        sb.table("partner_referrals")
-        .select("id", count="exact")
-        .eq("partner_user_id", uid)
-        .not_.is_("first_paid_at", "null")
-        .execute()
-    )
-    paid_referrals = int(getattr(paid_res, "count", None) or 0)
-
-    referrals_rows = (
-        sb.table("partner_referrals")
-        .select("id,referred_user_id,source,first_paid_at,created_at")
-        .eq("partner_user_id", uid)
-        .order("created_at", desc=True)
-        .limit(30)
-        .execute()
-    )
-    commission_rows = (
-        sb.table("partner_commissions")
-        .select("id,referred_user_id,source_payment_id,payment_provider,payment_amount_rub,purchased_tokens,commission_percent,commission_amount_rub,period_days,status,created_at")
-        .eq("partner_user_id", uid)
-        .order("created_at", desc=True)
-        .limit(30)
-        .execute()
-    )
-    payout_rows = (
-        sb.table("partner_payouts")
-        .select("id,amount_rub,card_last4,card_holder_name,comment,status,admin_note,created_at,updated_at,paid_at,rejected_at")
-        .eq("partner_user_id", uid)
-        .order("created_at", desc=True)
-        .limit(30)
-        .execute()
-    )
-
-    referrals = []
-    for row in getattr(referrals_rows, "data", None) or []:
-        referrals.append(
-            {
-                "id": row.get("id"),
-                "label": f"Реферал #{str(row.get('referred_user_id') or '')[-6:]}",
-                "source": row.get("source") or "unknown",
-                "created_at": row.get("created_at"),
-                "first_paid_at": row.get("first_paid_at"),
-                "paid": bool(row.get("first_paid_at")),
-            }
-        )
-
-    commissions = []
-    for row in getattr(commission_rows, "data", None) or []:
-        commissions.append(
-            {
-                "id": row.get("id"),
-                "referral_label": f"Реферал #{str(row.get('referred_user_id') or '')[-6:]}",
-                "payment_provider": row.get("payment_provider") or "unknown",
-                "payment_amount_rub": _money(row.get("payment_amount_rub")),
-                "purchased_tokens": row.get("purchased_tokens"),
-                "commission_percent": _money(row.get("commission_percent")),
-                "commission_amount_rub": _money(row.get("commission_amount_rub")),
-                "period_days": _int(row.get("period_days")),
-                "status": row.get("status") or "approved",
-                "created_at": row.get("created_at"),
-            }
-        )
-
-    payouts = []
-    for row in getattr(payout_rows, "data", None) or []:
-        payouts.append(
-            {
-                "id": row.get("id"),
-                "amount_rub": _money(row.get("amount_rub")),
-                "card_last4": row.get("card_last4"),
-                "card_holder_name": row.get("card_holder_name"),
-                "comment": row.get("comment"),
-                "status": row.get("status"),
-                "admin_note": row.get("admin_note"),
-                "created_at": row.get("created_at"),
-                "paid_at": row.get("paid_at"),
-                "rejected_at": row.get("rejected_at"),
-            }
-        )
-
-    return {
-        "ok": True,
-        "profile": _public_profile(profile),
-        "stats": {
-            "total_referrals": total_referrals,
-            "paid_referrals": paid_referrals,
-            "earned_total_rub": _money(balance.get("earned_total_rub")),
-            "available_balance_rub": _money(balance.get("available_balance_rub")),
-            "pending_payout_balance_rub": _money(balance.get("pending_payout_balance_rub")),
-            "paid_total_rub": _money(balance.get("paid_total_rub")),
-            "min_payout_rub": PARTNER_MIN_PAYOUT_RUB,
-        },
-        "referrals": referrals,
-        "commissions": commissions,
-        "payouts": payouts,
-    }
+    if uid <= 0:
+        raise PartnerProgramError("Некорректный user_id партнёра.")
+    ensure_partner_profile(uid)
+    _ensure_partner_balance(uid)
+    # Both website and Telegram read from the same aggregation implementation.
+    return get_partner_dashboard_readonly(uid)
 
 
 def get_partner_dashboard_readonly(user_id: int) -> Dict[str, Any]:
