@@ -80,5 +80,5 @@ class NewModelWorkspaceApiContractTests(unittest.TestCase):
         self.assertIn("idempotent charge/refund", contract)
 
 
-if __test__ == "__main__":
+if __name__ == "__main__":
     unittest.main()
