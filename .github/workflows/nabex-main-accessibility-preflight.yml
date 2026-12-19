@@ -37,6 +37,8 @@ on:
       - 'tests/test_desktop_accessibility_main.mjs'
       - 'tests/test_mobile_showcase_lazy_load.mjs'
       - 'web_workspace_frontend/tariffs.html'
+      - 'web_workspace_frontend/nabex-payments.js'
+      - 'tests/test_tariffs_deferred_payment_loader.mjs'
       - 'web_workspace_frontend/nabex-language-v3.js'
       - 'web_workspace_frontend/nabex-language.css'
       - 'tests/test_nabex_language_switch_main.mjs'
@@ -79,6 +81,8 @@ on:
       - 'tests/test_desktop_accessibility_main.mjs'
       - 'tests/test_mobile_showcase_lazy_load.mjs'
       - 'web_workspace_frontend/tariffs.html'
+      - 'web_workspace_frontend/nabex-payments.js'
+      - 'tests/test_tariffs_deferred_payment_loader.mjs'
       - 'web_workspace_frontend/nabex-language-v3.js'
       - 'web_workspace_frontend/nabex-language.css'
       - 'tests/test_nabex_language_switch_main.mjs'
@@ -145,6 +149,7 @@ jobs:
       - name: Check JavaScript syntax
         run: |
           node --check web_workspace_frontend/app.js
+          node --check web_workspace_frontend/nabex-payments.js
           node --check web_workspace_frontend/nabex-workspace-loader.js
           node --check web_workspace_frontend/nabex-showcase-media.js
           node --check web_workspace_frontend/nabex-workspace-module-registry.mjs
@@ -153,6 +158,8 @@ jobs:
           node --check web_workspace_frontend/nabex-prompt-library-workspace.mjs
           node --check web_workspace_frontend/nabex-voice-workspace.mjs
           node --check web_workspace_frontend/nabex-music-workspace.mjs
+      - name: Run deferred tariffs payment chooser regression
+        run: node --test tests/test_tariffs_deferred_payment_loader.mjs
       - name: Run Workspace module registry regression
         run: node --test tests/test_workspace_module_registry.mjs
       - name: Run Site Creator isolated renderer regression
