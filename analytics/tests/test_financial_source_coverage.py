@@ -107,6 +107,35 @@ class FinancialSourceCoverageTests(unittest.TestCase):
         self.assertTrue(result["is_complete"])
         self.assertEqual(result["totals_by_currency"]["RUB"], Decimal("12.50"))
 
+    def test_source_rows_accept_strict_iso_timestamps_but_reject_garbage(self):
+        rows = [{
+            "fee_id": "fee-1", "source_document": "processor.csv",
+            "charged_at": "2026-12-10T12:00:00Z",
+            "currency": "RUB", "amount": "12.50",
+        }]
+        manifest = [{
+            "source_document": "processor.csv", "control_entry_count": 1,
+            "control_totals_by_currency": {"RUB": "12.50"},
+            "manifest_source": "processor settlement summary",
+            "manifest_reference": "settlement-2026-12",
+        }]
+        result = verify_financial_source_coverage(
+            rows, source_kind="payment_fee",
+            period_start="2026-12-01", period_end="2027-01-01",
+            documents=manifest,
+        )
+        self.assertTrue(result["is_complete"])
+        for invalid in ("2026-12-10T12:00:00Zgarbage", "2026-12-10garbage"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                ValueError, "valid ISO date or timestamp"
+            ):
+                verify_financial_source_coverage(
+                    [{**rows[0], "charged_at": invalid}],
+                    source_kind="payment_fee",
+                    period_start="2026-12-01", period_end="2027-01-01",
+                    documents=manifest,
+                )
+
     def test_period_dates_reject_timestamp_and_trailing_text_suffixes(self):
         for invalid in ("2026-12-01T00:00:00Z", "2026-12-01garbage", "2026-12-01 "):
             with self.subTest(invalid=invalid):
