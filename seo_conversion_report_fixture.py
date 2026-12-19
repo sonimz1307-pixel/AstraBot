@@ -1,5 +1,7 @@
 """Synthetic-only HTTP report prototype; not mounted in the production app.
 
+Both fixture representations use the same conservative private projection.
+
 No production auth, DB, Redis configuration or live data reader. Caller
 supplies a fixture report loader and explicit synthetic authorizer.
 """
