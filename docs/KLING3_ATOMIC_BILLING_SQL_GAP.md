@@ -124,6 +124,6 @@ No already-approved independent payload store was confirmed in the inspected rep
 
 ## Safety boundary
 
-- This note changes repository documentation only.
+- This note records review findings; PR #101 also contains application-code and regression-test changes.
 - No Supabase connection, SQL execution, schema change, Production deployment, customer balance mutation or paid generation was performed.
 - PR #101 must remain draft and must not be merged or deployed until the database contract and CI are independently verified.
