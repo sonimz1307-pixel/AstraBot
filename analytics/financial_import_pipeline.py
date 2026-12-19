@@ -5,6 +5,8 @@ Authenticated entry points require a trusted signed manifest, exact original
 document bytes, account/source/period binding and matching row controls before
 the first database write. The caller owns the database transaction.
 """
+import hashlib
+
 from analytics.payment_fee_import import parse_payment_fee_csv
 from analytics.provider_cost_import import parse_provider_cost_csv
 from analytics.financial_import_store import persist_financial_import
@@ -45,7 +47,7 @@ def _authenticated_import(
     )
     if not coverage["manifest_authenticity_verified"] or not coverage["is_complete"]:
         raise ValueError(
-            "Financial import authenticity or row coverage failed; persistence is blocked"
+            "Financial import is incomplete: authenticity or row coverage failed; persistence is blocked"
         )
     persisted = persist_financial_import(
         conn,
@@ -59,7 +61,7 @@ def _authenticated_import(
             "source_account_id": account_id,
             "period_start": period_start,
             "period_end_exclusive": period_end,
-            "raw_document_sha256": coverage["documents"][0]["content_sha256"],
+            "raw_document_sha256": hashlib.sha256(content if isinstance(content, bytes) else content.encode("utf-8")).hexdigest(),
             "signature_verified_at_import": True,
             "row_coverage_verified_at_import": True,
         },
