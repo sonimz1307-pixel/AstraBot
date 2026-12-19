@@ -20,7 +20,7 @@ from nano_banana_3_billing import (
 )
 from seedream_5_pro_kie import handle_seedream_5_pro_kie
 from billing_db import add_tokens, ledger_ref_exists
-from wan3_billing import mark_wan3_refund_reconciled
+from wan3_billing import refund_wan3_once, mark_wan3_refund_reconciled
 
 from wan3_kie import (
     Wan3KieError,
