@@ -67,7 +67,14 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
             if not isinstance(payment_id, str) or not payment_id.strip():
                 blockers.append({"ledger_id": ledger_id, "reason": "yookassa_payment_reference_missing"})
             else:
-                payment_ids.add(payment_id.strip())
+                normalized_payment_id = payment_id.strip()
+                if normalized_payment_id in payment_ids:
+                    blockers.append({
+                        "ledger_id": ledger_id,
+                        "reason": "duplicate_yookassa_payment_reference",
+                    })
+                else:
+                    payment_ids.add(normalized_payment_id)
             continue
 
         if normalized_reason in _TBANK_REASONS and delta > 0:
