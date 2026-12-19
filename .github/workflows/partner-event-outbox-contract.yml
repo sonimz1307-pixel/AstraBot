@@ -35,7 +35,7 @@ jobs:
           INSERT INTO partner_outbox_lab.partner_event_outbox(
             provider,source_payment_id,referred_user_id,payment_amount_kopecks,purchased_tokens
           ) VALUES ('yookassa','yk-worker-ack-fixture',700,7000,350);
-          DO $
+          DO $ack$
           DECLARE c record; stale record; c2 record;
           BEGIN
             SELECT * INTO c FROM partner_outbox_lab.claim_one('worker-A', 5);
@@ -61,7 +61,7 @@ jobs:
               RAISE EXCEPTION 'event did not reach delivered state';
             END IF;
           END;
-          $$;
+          $ack$;
           SQL
       - name: Verify concurrent workers claim distinct events
         run: |
