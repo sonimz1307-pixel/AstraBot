@@ -23,6 +23,13 @@ assert.match(submit, /clearPartnerPayoutIdempotencyKey\(\);[\s\S]*?if \(result\.
   'successful and replayed requests must clear the pending key');
 assert.match(submit, /if \(Number\(e\?\.status \|\| 0\) >= 400 && Number\(e\?\.status \|\| 0\) < 500\)/,
   'definitive client rejections may clear the key');
-assert.doesNotMatch(submit, /catch \(e\) \{[\s\S]*?clearPartnerPayoutIdempotencyKey\(\);[\s\S]*?toast\('error'/,
-  'ambiguous network/server failures must retain the key for a safe retry');
+const catchStart = submit.indexOf('  } catch (e) {');
+assert.ok(catchStart >= 0, 'payout failure handler must exist');
+const catchBlock = submit.slice(catchStart);
+assert.match(catchBlock, /if \\(Number\\(e\\?\\.status \\|\\| 0\\) >= 400 && Number\\(e\\?\\.status \\|\\| 0\\) < 500\\) \\{\\s*clearPartnerPayoutIdempotencyKey\\(\\);/,
+  'only definitive 4xx responses may clear the key');
+assert.match(catchBlock, /Number\\(e\\?\\.status \\|\\| 0\\) >= 500 \\|\\| !e\\?\\.status/,
+  'ambiguous network and server failures must preserve the key');
+assert.match(catchBlock, /защита от дубля сохранена/,
+  'the partner must be told to retry the same request after an ambiguous failure');
 console.log('Partner payout idempotency regression passed.');
