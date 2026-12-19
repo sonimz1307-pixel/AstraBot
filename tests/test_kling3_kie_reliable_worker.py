@@ -120,14 +120,25 @@ class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
              patch.object(jobs, "normalize_kling3_kie_task", return_value={
                  "status": "failed", "error_message": "provider failed"
              }), \
-             patch.object(jobs, "ledger_ref_exists", side_effect=[True, False]), \
-             patch.object(jobs, "add_tokens") as refund:
+             patch.object(jobs, "ledger_ref_exists", return_value=True), \
+             patch.object(jobs, "refund_wan3_once", return_value=True) as refund:
             create.return_value = {"data": {"taskId": "kie-task-fail"}}
             ok = await jobs.process_tg_kling3_kie_video_job(
                 self.job, on_provider_task_id=AsyncMock()
             )
         self.assertFalse(ok)
         refund.assert_called_once()
+        refund.assert_called_once_with(
+            2002,
+            40,
+            reason="kling3_kie_refund",
+            ref_id="12345678-1234-4234-8234-123456789abc",
+            meta={
+                "origin": "tg_kling3_kie",
+                "stage": "provider_terminal_fail",
+                "error": "provider failed",
+            },
+        )
         self.send_message.assert_awaited_once()
 
     async def test_unknown_create_outcome_is_not_refunded(self):
