@@ -108,6 +108,14 @@ jobs:
           }));
           assert.equal(telegramFallbackStyle.color, 'rgb(49, 39, 27)', 'Telegram login fallback text must remain readable in light theme');
           assert.equal(telegramFallbackStyle.iconColor, 'rgb(20, 107, 145)', 'Telegram icon must use a readable blue in light theme');
+          const footerSocialStyle = await page.locator('.site-social-link').first().evaluate(el => ({
+            background: getComputedStyle(el).backgroundColor,
+            color: getComputedStyle(el.querySelector('strong')).color,
+            labelColor: getComputedStyle(el.querySelector('.site-social-link__label')).color
+          }));
+          assert.equal(footerSocialStyle.background, 'rgba(255, 254, 250, 0.96)', 'Footer social cards must use a light surface in light theme');
+          assert.equal(footerSocialStyle.color, 'rgb(43, 34, 23)', 'Footer social account text must remain readable in light theme');
+          assert.equal(footerSocialStyle.labelColor, 'rgb(112, 98, 79)', 'Footer social labels must remain readable in light theme');
           await page.screenshot({ path: 'artifacts/desktop-workspace-light.png', fullPage: true });
 
           const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
