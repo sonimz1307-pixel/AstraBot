@@ -89,3 +89,39 @@ class SyntheticReleaseLedger:
             return False
         self._released[release_id] = frozenset(contributor_ids)
         return True
+
+
+
+def is_dominant_fixture_cell(contributor_amounts, *, max_single_share_bps=5000,
+                            max_top_two_share_bps=8000):
+    """Diagnostic for synthetic fixtures only; never authorizes report release.
+
+    Amounts must be independently supplied per-contributor integer kopecks.
+    The provisional 50% / 80% thresholds are test parameters, not an approved
+    live disclosure policy. A live policy needs privacy-owner approval and
+    validation against the actual distribution before any reporting.
+    """
+    if not isinstance(contributor_amounts, dict):
+        raise ValueError("contributor amounts must be a mapping")
+    if type(max_single_share_bps) is not int or not 1 <= max_single_share_bps <= 10000:
+        raise ValueError("invalid single-contributor threshold")
+    if type(max_top_two_share_bps) is not int or not 1 <= max_top_two_share_bps <= 10000:
+        raise ValueError("invalid top-two threshold")
+    if max_top_two_share_bps < max_single_share_bps:
+        raise ValueError("top-two threshold cannot be lower than single threshold")
+    if any(not isinstance(key, str) or not key.startswith("fixture-")
+           for key in contributor_amounts):
+        raise ValueError("fixture contributor ids required")
+    values = list(contributor_amounts.values())
+    if any(type(value) is not int or value < 0 for value in values):
+        raise ValueError("contributor amounts must be non-negative integer kopecks")
+    positive = [value for value in values if value > 0]
+    if len(positive) < K:
+        return True
+    total = sum(positive)
+    if total <= 0:
+        return True
+    positive.sort(reverse=True)
+    # Integer arithmetic avoids floating-point disclosure-boundary drift.
+    return (positive[0] * 10000 > total * max_single_share_bps
+            or sum(positive[:2]) * 10000 > total * max_top_two_share_bps)
