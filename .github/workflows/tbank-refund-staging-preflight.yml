@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'sql/20261219_tbank_refund_staging_preflight.sql'
+      - 'sql/20261219_tbank_refund_transaction_lab.sql'
       - 'app/services/tbank_refund_policy.py'
       - 'tests/test_tbank_refund_policy.py'
       - 'docs/TBANK_REFUND_DESIGN.md'
@@ -29,6 +30,8 @@ jobs:
           sudo service postgresql start
           sudo -u postgres createdb nabex_preflight_test
           pg_isready -h 127.0.0.1 -U postgres -d nabex_preflight_test
+      - name: Run disposable refund transaction contract lab
+        run: sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -f sql/20261219_tbank_refund_transaction_lab.sql
       - name: Run metadata preflight against empty disposable database
         run: |
           sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -f sql/20261219_tbank_refund_staging_preflight.sql
