@@ -48,6 +48,21 @@ class Kling45TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
         sent = deps["tg_send_message"].await_args.args[1]
         self.assertIn("закрытую проверку", sent)
 
+    async def test_invalid_prompt_is_rejected_before_charge_or_enqueue(self):
+        deps = self._deps()
+        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "1", "KLING45_TG_BILLING_READY": "1"}), \
+             patch.object(handler, "normalize_kling45_prompt", side_effect=ValueError("prompt too long")), \
+             patch.object(handler, "charge_kling45_once") as charge, \
+             patch.object(handler, "enqueue_reliable_job", new=AsyncMock()) as enqueue:
+            handled = await handler.handle_kling45_wait_prompt(
+                chat_id=10, user_id=10, incoming_text="x" * 100, st=self._state(), deps=deps
+            )
+        self.assertTrue(handled)
+        charge.assert_not_called()
+        enqueue.assert_not_awaited()
+        sent = deps["tg_send_message"].await_args.args[1]
+        self.assertIn("Проверь prompt Kling 4.5", sent)
+
     async def test_success_uses_atomic_charge_and_reliable_queue(self):
         deps = self._deps()
         job_capture = {}
