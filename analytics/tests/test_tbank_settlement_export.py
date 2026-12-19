@@ -1,11 +1,22 @@
+import base64
+import hashlib
+import json
+import os
 import unittest
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from analytics.tbank_settlement_export import load_tbank_settlement_debits, parse_tbank_settlement_debits
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from analytics.tbank_settlement_export import (
+    load_authenticated_tbank_settlement_debits,
+    load_tbank_settlement_debits,
+    parse_tbank_settlement_debits,
+)
 
 
 class TBankSettlementExportTests(unittest.TestCase):
@@ -56,6 +67,67 @@ class TBankSettlementExportTests(unittest.TestCase):
             parse_tbank_settlement_debits(self.register(self.row(), self.row(operation="Credit")))
         with self.assertRaisesRegex(ValueError, "does not reconcile"):
             parse_tbank_settlement_debits(self.register(self.row(transfer="96.00")))
+
+    def test_signed_manifest_authenticates_exact_tbank_register_bytes(self):
+        private = Ed25519PrivateKey.generate()
+        public = private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        content = self.register(self.row())
+        documents = {"bank-december.csv": content}
+        manifest = {
+            "manifest_id": "tbank-december-2026", "version": 1,
+            "source_kind": "tbank_settlement", "source_system": "tbank-business-export",
+            "source_account_id": "nabex-settlement-account",
+            "period_start": "2026-06-01", "period_end_exclusive": "2026-07-01",
+            "issued_at": "2026-06-05T10:00:00Z", "signing_key_id": "tbank-export-key",
+            "documents": [{
+                "source_document": "bank-december.csv",
+                "content_sha256": hashlib.sha256(content).hexdigest(),
+                "entry_count": 1, "totals_by_currency": {"RUB": "100.01"},
+            }],
+        }
+        payload = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        manifest["signature"] = base64.b64encode(private.sign(payload)).decode("ascii")
+        registry = {"tbank-export-key": base64.b64encode(public).decode("ascii")}
+        connection = Mock()
+        connection.execute.return_value.fetchall.return_value = [(self.order_id, "41001", 10001)]
+        with patch.dict(os.environ, {"NABEX_FINANCIAL_MANIFEST_PUBLIC_KEYS_JSON": json.dumps(registry)}):
+            result = load_authenticated_tbank_settlement_debits(
+                connection, documents, manifest=manifest,
+                source_system="tbank-business-export", account_id="nabex-settlement-account",
+                period_start="2026-06-01", period_end="2026-07-01",
+            )
+        self.assertTrue(result["source_authenticity_verified"])
+        self.assertTrue(result["source_coverage_verified"])
+        self.assertEqual(result["verification_status"], "signed_manifest_verified")
+        self.assertEqual(result["payment_count"], 1)
+
+    def test_signed_tbank_manifest_hash_mismatch_blocks_billing_lookup(self):
+        private = Ed25519PrivateKey.generate()
+        public = private.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        content = self.register(self.row())
+        manifest = {
+            "manifest_id": "tbank-december-2026", "version": 1,
+            "source_kind": "tbank_settlement", "source_system": "tbank-business-export",
+            "source_account_id": "nabex-settlement-account",
+            "period_start": "2026-06-01", "period_end_exclusive": "2026-07-01",
+            "issued_at": "2026-06-05T10:00:00Z", "signing_key_id": "tbank-export-key",
+            "documents": [{
+                "source_document": "bank-december.csv",
+                "content_sha256": hashlib.sha256(b"tampered").hexdigest(),
+                "entry_count": 1, "totals_by_currency": {"RUB": "100.01"},
+            }],
+        }
+        payload = json.dumps(manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        manifest["signature"] = base64.b64encode(private.sign(payload)).decode("ascii")
+        registry = {"tbank-export-key": base64.b64encode(public).decode("ascii")}
+        connection = Mock()
+        with patch.dict(os.environ, {"NABEX_FINANCIAL_MANIFEST_PUBLIC_KEYS_JSON": json.dumps(registry)}), self.assertRaisesRegex(ValueError, "hash mismatch"):
+            load_authenticated_tbank_settlement_debits(
+                connection, {"bank-december.csv": content}, manifest=manifest,
+                source_system="tbank-business-export", account_id="nabex-settlement-account",
+                period_start="2026-06-01", period_end="2026-07-01",
+            )
+        connection.execute.assert_not_called()
 
     @patch("analytics.tbank_settlement_export._read_verified_tbank_orders")
     def test_import_verifies_nabex_order_and_rejects_overlapping_files(self, orders):
