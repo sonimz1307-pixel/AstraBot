@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from typing import Any, Dict, Optional
+from datetime import datetime, timezone
 from uuid import uuid4
 
 from billing_db import add_tokens, get_balance, ledger_ref_exists
@@ -96,7 +97,7 @@ async def handle_kling3_turbo_wait_prompt(
                     "resolution": resolution,
                     "aspect_ratio": aspect_ratio,
                     "wan3_recovery_open": True,
-                    "wan3_recovery_opened_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
+                    "wan3_recovery_opened_at": datetime.now(timezone.utc).isoformat(),
                 },
             )
         except TypeError:
