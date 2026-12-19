@@ -258,6 +258,31 @@ class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await delete_reliable_job_state(queue_name=queue_name, job_id=job_id)
 
+    async def test_missing_redis_task_state_recovers_from_billing_ledger(self):
+        job = {
+            "job_id": "kling-job-ledger-recovery",
+            "charge_ref_id": "12345678-1234-4234-8234-123456789abc",
+        }
+        with patch.object(worker, "get_wan3_charge_meta", return_value={"provider_task_id": "kie-task-durable"}) as read_ledger, \
+             patch.object(worker, "set_reliable_job_state", new=AsyncMock()) as restore_state:
+            task_id = await worker._kling3_kie_resolve_task_id(job=job, state={})
+        self.assertEqual(task_id, "kie-task-durable")
+        read_ledger.assert_called_once_with(
+            job["charge_ref_id"], charge_reason="kling3_kie_create"
+        )
+        restore_state.assert_awaited_once()
+        self.assertEqual(restore_state.await_args.kwargs["updates"]["task_id"], "kie-task-durable")
+        self.assertEqual(restore_state.await_args.kwargs["updates"]["recovered_from"], "billing_ledger")
+
+    async def test_redis_task_state_takes_precedence_over_billing_lookup(self):
+        with patch.object(worker, "get_wan3_charge_meta") as read_ledger:
+            task_id = await worker._kling3_kie_resolve_task_id(
+                job={"job_id": "kling-job-redis", "charge_ref_id": "12345678-1234-4234-8234-123456789abc"},
+                state={"task_id": "kie-task-redis"},
+            )
+        self.assertEqual(task_id, "kie-task-redis")
+        read_ledger.assert_not_called()
+
     async def test_recovery_uses_existing_task_without_create(self):
         normalized = {"status": "succeeded", "finished": True, "video_url": "https://cdn.example/video.mp4"}
         with patch.object(jobs, "create_kling3_kie_task", new=AsyncMock()) as create, \
