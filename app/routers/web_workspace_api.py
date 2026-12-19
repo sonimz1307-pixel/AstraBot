@@ -561,6 +561,9 @@ WORKSPACE_VEO_RELAX_QUEUE_NAME = (os.getenv("WORKSPACE_VEO_RELAX_QUEUE_NAME", "w
 SEEDANCE25_QUEUE_NAME = (os.getenv("SEEDANCE25_QUEUE_NAME", "seedance25") or "seedance25").strip() or "seedance25"
 
 SEEDANCE25_WORKSPACE_TARIFF_APPROVED = True
+
+# Workspace preview only: Kling 4.5 has no Workspace queue/settlement path yet.
+KLING45_WORKSPACE_GENERATION_ENABLED = False
 # Explicit production opt-in. All staging and unconfigured services stay locked.
 def _seedance25_workspace_generation_enabled() -> bool:
     return os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0").strip() == "1"
@@ -6603,6 +6606,11 @@ async def workspace_video_run(
     form = await request.form()
 
     provider = str(form.get("provider") or "").strip().lower()
+    if provider == "kling45" and not KLING45_WORKSPACE_GENERATION_ENABLED:
+        raise HTTPException(
+            status_code=503,
+            detail="Kling 4.5 Workspace preview is visible, but generation is disabled until the Workspace queue and billing settlement are verified. Tokens were not charged.",
+        )
     if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:
         raise HTTPException(
             status_code=503,
