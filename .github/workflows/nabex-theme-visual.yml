@@ -113,6 +113,16 @@ jobs:
           await mobile.addInitScript(() => localStorage.setItem('nabex:interfaceTheme', 'dark'));
           await mobile.goto('http://127.0.0.1:4173/index.html', { waitUntil: 'domcontentloaded' });
           await mobile.waitForFunction(
+            () => document.body.classList.contains('mobile-splash-gone')
+              || document.documentElement.classList.contains('mobile-splash-seen'),
+            { timeout: 20000 }
+          );
+          if (!await mobile.locator('body').evaluate(el => el.classList.contains('workspace-view'))) {
+            const mobileWorkspaceEntry = mobile.locator('[data-action="open-workspace"]:visible').first();
+            assert.equal(await mobileWorkspaceEntry.count(), 1, 'Mobile Workspace entry control should exist after splash');
+            await mobileWorkspaceEntry.click();
+          }
+          await mobile.waitForFunction(
             () => document.body.classList.contains('workspace-view')
               && Boolean(document.querySelector('.mobile-appbar'))
               && Boolean(document.querySelector('.workspace-shell')),
