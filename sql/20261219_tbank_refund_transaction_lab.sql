@@ -167,7 +167,7 @@ END;
 $$;
 
 -- Retry the same provider event after a rolled-back attempt: it must apply exactly once.
-DO $
+DO $$
 DECLARE v_delta bigint;
 BEGIN
   v_delta := refund_lab.apply_refund('order-B', 'evt-fail', 2000);
@@ -181,10 +181,10 @@ BEGIN
     RAISE EXCEPTION 'retry after rollback did not create exactly one ledger row';
   END IF;
 END;
-$;
+$$;
 
 -- Currency mismatch and over-refund attempts must leave the order unchanged.
-DO $
+DO $$
 DECLARE v_before bigint;
 BEGIN
   SELECT refunded_kopecks INTO v_before FROM refund_lab.orders WHERE order_id='order-B';
@@ -204,7 +204,7 @@ BEGIN
     RAISE EXCEPTION 'rejected refund attempt changed order watermark';
   END IF;
 END;
-$;
+$$;
 
 SELECT 'refund transaction lab: PASS' AS result;
 
