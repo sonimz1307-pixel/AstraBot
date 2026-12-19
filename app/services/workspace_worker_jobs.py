@@ -1245,6 +1245,7 @@ async def process_tg_kling3_kie_video_job(
 async def process_tg_kling3_turbo_video_job(
     job: Dict[str, Any],
     on_provider_task_id: Optional[Callable[[str], Any]] = None,
+    before_provider_submit: Optional[Callable[[], Any]] = None,
 ) -> bool:
     chat_id = int(job.get("chat_id") or 0)
     user_id = int(job.get("user_id") or 0)
@@ -1302,6 +1303,12 @@ async def process_tg_kling3_turbo_video_job(
     try:
         if mode == "image_to_video" and not start_frame_url:
             raise Kling3TurboKieError("Для Kling 3.0 Turbo Image → Video нужен start frame")
+        if not known_task_id:
+            if before_provider_submit is None:
+                raise RuntimeError("Kling Turbo reliable worker has no durable pre-submit marker callback")
+            marker_result = before_provider_submit()
+            if hasattr(marker_result, "__await__"):
+                await marker_result
         _task_id, _raw_task, video_url = await run_kling3_turbo_task_and_wait(
             prompt=prompt,
             duration=duration,
