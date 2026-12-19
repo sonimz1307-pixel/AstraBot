@@ -145,6 +145,32 @@ class PartnerProgramTests(unittest.TestCase):
         read_dashboard.assert_called_once_with(41)
         self.assertIs(result, expected)
 
+    def test_partner_dashboard_labels_do_not_expose_referred_user_ids(self):
+        sb = MagicMock()
+        sb.table.return_value.select.return_value.eq.return_value.not_.is_.return_value.execute.return_value = SimpleNamespace(count=1, data=[])
+        sb.table.return_value.select.return_value.eq.return_value.order.return_value.limit.return_value.execute.side_effect = [
+            SimpleNamespace(data=[
+                {"id": "r1", "referred_user_id": 123456789, "source": "site", "created_at": "2026-12-01", "first_paid_at": None},
+                {"id": "r2", "referred_user_id": 987654321, "source": "telegram", "created_at": "2026-12-02", "first_paid_at": "2026-12-03"},
+            ]),
+            SimpleNamespace(data=[
+                {"id": "c1", "referred_user_id": 987654321, "payment_provider": "tbank", "payment_amount_rub": 1000, "commission_percent": 10, "commission_amount_rub": 100, "created_at": "2026-12-03"},
+            ]),
+            SimpleNamespace(data=[]),
+        ]
+        profile = {"user_id": 41, "ref_code": "NAB41XYZ", "status": "active"}
+        balance = {"earned_total_rub": 100, "available_balance_rub": 100}
+        with patch.object(partner, "_require_supabase", return_value=sb), patch.object(
+            partner, "_select_one", side_effect=[profile, balance]
+        ), patch.object(partner, "_count", return_value=2):
+            result = partner.get_partner_dashboard_readonly(41)
+
+        self.assertEqual([row["label"] for row in result["referrals"]], ["Реферал №1", "Реферал №2"])
+        self.assertEqual(result["commissions"][0]["referral_label"], "Реферал №2")
+        serialized = str(result)
+        self.assertNotIn("123456789", serialized)
+        self.assertNotIn("987654321", serialized)
+
     def test_readonly_partner_dashboard_never_creates_profile_or_balance(self):
         sb = MagicMock()
         sb.table.return_value.select.return_value.eq.return_value.not_.is_.return_value.execute.return_value = SimpleNamespace(count=2, data=[])
