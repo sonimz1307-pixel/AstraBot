@@ -606,3 +606,85 @@ Do not infer a new refund amount from the difference between successive `GetStat
 
 Before implementation, capture a signed/verified sample notification for a real test-terminal refund with sensitive fields redacted, confirm whether `MerchRefundId` is present and how it is signed, verify the response contract for `GetState` / order history, and test two same-amount partial refunds with distinct merchant refund IDs on an isolated database. No real refund request should be sent during these tests.
 
+## 25. Safe token-entitlement correction for a cash refund
+
+This section defines the decision model for a T-Bank cash refund. It is not a production policy and does not authorize token debits, negative balances, or automatic refund initiation.
+
+### Separate the money amount from the token quantity
+
+A bank refund is denominated in kopecks; a token entitlement is an integer quantity. Do not assume a universal conversion between them. The original order may include a token top-up, a subscription term, a promotion, a discount, or bundled benefits. Before converting a partial cash refund into a token adjustment, resolve the exact original order composition and the documented refund policy.
+
+For a pure token-only order with a verified fixed unit price, the theoretical token-equivalent may be calculated from the original order ratio, but the rounding direction and minimum refundable unit must be explicitly specified by product/accounting policy. Do not choose floor/ceil behavior in code by intuition. For mixed token-plus-subscription orders, or orders with discounts/bonuses, require an explicit allocation of the paid amount to each entitlement; otherwise mark the token adjustment `review_required`.
+
+### Per-purchase lot accounting
+
+For each source purchase lot, preserve:
+- `purchased_qty`: original tokens credited by that payment;
+- `spent_qty`: tokens allocated to completed debits;
+- `generation_refunded_qty`: tokens restored because a generation failed, linked to the exact original debit allocation;
+- `cash_refund_reserved_qty`: unspent tokens reserved for a verified cash-refund adjustment but not yet removed;
+- `cash_refunded_qty`: tokens actually removed from this lot after the refund adjustment commits;
+- `remaining_qty`: currently spendable tokens in the lot.
+
+The invariant is:
+
+`remaining_qty = purchased_qty - allocated_spend_qty + generation_refunded_qty - cash_refunded_qty - other_explicit_adjustments`
+
+All quantities must be non-negative; `remaining_qty` cannot exceed the lot's permitted entitlement after adjustments. The aggregate user balance must reconcile to the sum of all eligible lot balances plus explicitly classified legacy/bonus/manual buckets.
+
+### Decision sequence for a verified cash refund
+
+1. Verify the bank refund operation identity, payment, amount, currency and final status.
+2. Resolve the original order and the exact entitlement components purchased by that payment.
+3. Compute the token-equivalent only when the order composition and approved rounding/refund policy make it unambiguous.
+4. Lock the source lot and the user's balance/provenance rows in one deterministic order.
+5. Calculate the unspent quantity available in that source lot. Never use tokens from a different payment, bonus, or unrelated subscription.
+6. Reserve only the verified unspent quantity for the refund adjustment. The reservation and refund operation must be idempotent and committed atomically with the refund ledger/outbox state.
+7. If the refund policy implies more token revocation than the source lot still has unspent, do not debit the aggregate balance and do not create a negative balance. Record the spent portion as `consumed_entitlement_review_required`; require an approved policy decision for consumed benefits.
+8. Commit the cash-refund accounting record independently from any unresolved entitlement correction, so the bank fact is not lost or falsely represented as fully reconciled.
+
+### Worked cases (illustrative, not policy)
+
+Assume one pure token purchase created a lot of 1,000 tokens. The values below demonstrate provenance arithmetic only; they do not prescribe how many tokens a particular ruble refund should revoke.
+
+| Situation | Purchased | Spent | Generation restore | Unspent before cash refund |
+|---|---:|---:|---:|---:|
+| No usage | 1,000 | 0 | 0 | 1,000 |
+| Partial usage | 1,000 | 300 | 0 | 700 |
+| Failed generation restored | 1,000 | 300 | 100 | 800 |
+| Fully consumed | 1,000 | 1,000 | 0 | 0 |
+
+If a verified refund maps to 400 tokens:
+- no usage: reserve/remove 400 from this lot;
+- partial usage: reserve/remove at most 400 from the 700 unspent;
+- restored generation: use the lot's restored balance, not a new unrelated credit;
+- fully consumed: remove zero automatically and flag the consumed entitlement for policy review.
+
+If the refund maps to more tokens than remain unspent, the excess is not taken from another lot. The system records an unresolved entitlement amount and does not fabricate a negative balance.
+
+### Atomicity, concurrency and audit requirements
+
+- The cash-refund event, unique refund-operation key, token reservation/removal, contra-revenue entry, and outbox event must be committed atomically where they share one database boundary.
+- A worker must not call a generic `add_tokens()` or debit helper outside the transaction to complete the same refund.
+- Concurrent partial refunds for one payment must serialize on the payment and lot rows; the sum of completed/reserved refund allocations cannot exceed the verified purchase entitlement or the bank-confirmed refund ceiling.
+- Replays with the same `MerchRefundId` return the existing result. A distinct refund ID is a new operation and must be checked against cumulative provider-confirmed refunded amount.
+- Generation refunds restore the original debit allocation and must not inflate the cash-refundable purchase lot beyond the original entitlement.
+- Every manual decision records actor, reason, source payment/refund ID, before/after quantities, and timestamp.
+
+### Required scenario matrix
+
+1. Two same-amount partial cash refunds with different refund IDs.
+2. Duplicate delivery of one refund ID.
+3. Two concurrent refunds that together approach/exceed the original purchase amount.
+4. Partial refund after some tokens were spent.
+5. Full refund after all tokens were spent.
+6. Generation refund followed by cash refund; no double restoration.
+7. Multiple purchase lots and bonus tokens; no cross-lot clawback.
+8. Token-only order versus subscription-only and mixed orders.
+9. Discounted order and fractional token-equivalent rounding boundaries.
+10. Legacy balance with incomplete lot history; no automatic clawback.
+11. Refund for an older payment while a newer subscription remains active.
+12. Failure between refund recording and outbox delivery; replay completes exactly once.
+
+No token policy, SQL migration, live balance adjustment, or payment behavior was changed by this design section.
+
