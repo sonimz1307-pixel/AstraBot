@@ -1,5 +1,6 @@
 from pathlib import Path
 import unittest
+import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +28,12 @@ class Kling3ChargeSqlCandidateTests(unittest.TestCase):
 
     def test_kling_idempotency_lookup_checks_exact_reason_user_amount_and_job_contract(self):
         source = SQL.read_text(encoding="utf-8")
-        self.assertIn("where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create')", source)
+        self.assertIn("where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create', 'workspace_topaz_photo')", source)
+        self.assertIn("if p_reason in ('kling3_kie_create', 'kling3_turbo_create', 'workspace_topaz_photo') then", source)
+        allowed = re.search(r"if p_reason is null or p_reason not in \\(([^)]*)\\) then", source)
+        self.assertIsNotNone(allowed)
+        reasons = re.findall(r"'([^']+)'", allowed.group(1))
+        self.assertEqual(len(reasons), len(set(reasons)), "charge reason allowlist must not contain duplicates")
         self.assertIn("v_existing_reason is distinct from p_reason", source)
         self.assertIn("v_existing_user <> p_telegram_user_id", source)
         self.assertIn("v_existing_delta <> -p_amount", source)
