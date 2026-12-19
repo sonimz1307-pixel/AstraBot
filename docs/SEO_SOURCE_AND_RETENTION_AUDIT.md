@@ -70,3 +70,46 @@ These periods apply to different data classes and must not be conflated. There i
 
 ## Decision
 Synthetic prototype only. No real-person collection, financial-row access, live report, merge, or production deployment is authorized by this audit.
+
+
+## Public NABEX blog review — 2026-12-19
+
+A public search-index review found several content and conversion patterns worth
+addressing before publishing more articles:
+
+- The indexed video how-to pages (prompt writing, image-to-video, video model
+  selection, product video) all show a three-minute reading estimate and the
+  same "Кратко" summary pattern. This is not proof of duplicate content by
+  itself, but it is a strong editorial signal to add distinct original examples,
+  screenshots, model-specific settings, limitations, and result comparisons.
+- Multiple articles repeat a near-identical generic NABEX/Workspace/Telegram
+  explanation and conclude with a generic workspace action. Replace this with
+  task-specific next steps: video articles should link to the video studio;
+  image articles to the image studio; prompt articles to the prompt library or
+  AI chat. Preserve a clear fallback to the main workspace.
+- The indexed pages inspected show "Обновлено: 15 июня 2026". Refresh dates only
+  after substantive factual edits; never change dates merely to look current.
+- Build topic clusters around (1) video workflows, (2) marketplace/product
+  creative, (3) image generation/editing, (4) prompt craft, and (5) access,
+  pricing and payment. Each cluster should have one primary guide and supporting
+  articles with non-competing search intent.
+- The page "Где пользоваться нейросетями без VPN и зарубежной карты" is a broad
+  category/solution page. Avoid publishing several near-synonyms targeting the
+  same intent; strengthen one canonical guide and link supporting task-specific
+  guides to it.
+- Article-to-studio links and CTA clicks must be instrumented through the
+  existing SEO attribution contract; do not introduce a parallel counter
+  namespace. Separate article views, CTA clicks, Telegram starts, studio
+  starts, and confirmed purchases as distinct events.
+
+Limitations: this is a search-indexed public-content review, not a crawl of the
+full origin HTML, analytics, Search Console, or deployed source. It cannot
+confirm actual impressions, rankings, click-through rate, bounce/engagement,
+indexability directives, canonical tags, sitemap coverage, or conversion rates.
+The public blog source tree was not present in the connected GitHub repositories
+reviewed, so no article HTML was changed or deployed.
+
+Immediate editorial priority: upgrade the existing product-video and
+image-to-video guides with original step-by-step examples, real NABEX UI
+screenshots, accurate model selection notes, and a direct relevant studio CTA.
+Then review prompt guides for intent overlap before creating new pages.
