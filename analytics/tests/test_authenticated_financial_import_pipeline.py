@@ -221,5 +221,120 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
         self.conn.execute.assert_not_called()
 
 
+    def test_signed_provider_cost_bundle_imports_all_documents_after_joint_validation(self):
+        first = (
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "cost-1,kie,Seedance 2.5,task-1,1.25,USD,2026-12-10,invoice-a.csv"
+        )
+        second = (
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "cost-2,kie,Seedance 2.5,task-2,1.75,USD,2026-12-11,invoice-b.csv"
+        )
+        documents = {"invoice-a.csv": first, "invoice-b.csv": second}
+        manifest = {
+            "manifest_id": "signed-provider-bundle-2026-12",
+            "version": 1,
+            "source_kind": "provider_cost",
+            "source_system": "kie-billing-export",
+            "source_account_id": "kie-account-main",
+            "period_start": "2026-12-01",
+            "period_end_exclusive": "2027-01-01",
+            "issued_at": "2026-12-19T02:00:00Z",
+            "signing_key_id": "trusted-export-key",
+            "documents": [
+                {
+                    "source_document": "invoice-a.csv",
+                    "content_sha256": hashlib.sha256(first.encode()).hexdigest(),
+                    "entry_count": 1,
+                    "totals_by_currency": {"USD": "1.25"},
+                },
+                {
+                    "source_document": "invoice-b.csv",
+                    "content_sha256": hashlib.sha256(second.encode()).hexdigest(),
+                    "entry_count": 1,
+                    "totals_by_currency": {"USD": "1.75"},
+                },
+            ],
+        }
+        payload = json.dumps(
+            manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+        manifest["signature"] = base64.b64encode(
+            self.private.sign(payload)
+        ).decode("ascii")
+
+        result = import_authenticated_provider_cost_documents_to_staging(
+            self.conn,
+            document_contents=documents,
+            manifest=manifest,
+            source_system="kie-billing-export",
+            account_id="kie-account-main",
+            period_start="2026-12-01",
+            period_end="2027-01-01",
+        )
+
+        self.assertTrue(result["authenticated"])
+        self.assertTrue(result["coverage"]["is_complete"])
+        self.assertFalse(result["release_eligible"])
+        self.assertEqual(result["document_count"], 2)
+        self.assertEqual(result["entry_count"], 2)
+        self.assertEqual(result["inserted_count"], 2)
+        self.assertEqual(result["source_documents"], ["invoice-a.csv", "invoice-b.csv"])
+        self.assertEqual(self.conn.execute.call_count, 2)
+
+    def test_signed_provider_bundle_rejects_missing_document_before_any_write(self):
+        first = (
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "cost-1,kie,Seedance 2.5,task-1,1.25,USD,2026-12-10,invoice-a.csv"
+        )
+        second = (
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "cost-2,kie,Seedance 2.5,task-2,1.75,USD,2026-12-11,invoice-b.csv"
+        )
+        manifest = {
+            "manifest_id": "signed-provider-bundle-2026-12",
+            "version": 1,
+            "source_kind": "provider_cost",
+            "source_system": "kie-billing-export",
+            "source_account_id": "kie-account-main",
+            "period_start": "2026-12-01",
+            "period_end_exclusive": "2027-01-01",
+            "issued_at": "2026-12-19T02:00:00Z",
+            "signing_key_id": "trusted-export-key",
+            "documents": [
+                {
+                    "source_document": "invoice-a.csv",
+                    "content_sha256": hashlib.sha256(first.encode()).hexdigest(),
+                    "entry_count": 1,
+                    "totals_by_currency": {"USD": "1.25"},
+                },
+                {
+                    "source_document": "invoice-b.csv",
+                    "content_sha256": hashlib.sha256(second.encode()).hexdigest(),
+                    "entry_count": 1,
+                    "totals_by_currency": {"USD": "1.75"},
+                },
+            ],
+        }
+        payload = json.dumps(
+            manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+        manifest["signature"] = base64.b64encode(
+            self.private.sign(payload)
+        ).decode("ascii")
+
+        with self.assertRaisesRegex(ValueError, "exactly match"):
+            import_authenticated_provider_cost_documents_to_staging(
+                self.conn,
+                document_contents={"invoice-a.csv": first},
+                manifest=manifest,
+                source_system="kie-billing-export",
+                account_id="kie-account-main",
+                period_start="2026-12-01",
+                period_end="2027-01-01",
+            )
+        self.conn.execute.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
