@@ -6,7 +6,8 @@ from typing import Any, Dict, Optional
 
 from billing_db import supabase as billing_supabase
 from wan3_billing import (
-    list_wan3_recovery_charges, mark_wan3_refund_reconciled, patch_wan3_charge_meta, refund_wan3_once, wan3_refund_exists,
+    get_wan3_charge_meta, list_wan3_recovery_charges, mark_wan3_refund_reconciled,
+    patch_wan3_charge_meta, refund_wan3_once, wan3_refund_exists,
 )
 from wan3_queue_guard import assert_wan3_queue_isolated, wan3_reserved_queues
 from kling3_turbo_kie import Kling3TurboSubmissionUnknownError
@@ -919,6 +920,27 @@ async def _kling3_kie_worker_slot(slot: int) -> None:
             resume_task_id = str(
                 (state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or ""
             ).strip()
+            if not resume_task_id:
+                # Redis state may be lost after the provider accepted the job.
+                # The source debit ledger is the durable recovery authority:
+                # if it already has a provider task ID, resume polling instead
+                # of issuing a second paid create request.
+                charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+                if not charge_ref_id:
+                    raise RuntimeError("Kling recovery requires charge_ref_id when Redis task state is absent")
+                ledger_meta = await asyncio.to_thread(
+                    get_wan3_charge_meta,
+                    charge_ref_id,
+                    charge_reason="kling3_kie_create",
+                )
+                resume_task_id = str((ledger_meta or {}).get("provider_task_id") or "").strip()
+                if resume_task_id:
+                    await set_reliable_job_state(
+                        queue_name=KLING3_KIE_QUEUE_NAME,
+                        job_id=job_id,
+                        updates={"task_id": resume_task_id, "phase": "provider_running", "recovered_from": "billing_ledger"},
+                        ttl_sec=30 * 24 * 3600,
+                    )
             if resume_task_id:
                 job["resume_task_id"] = resume_task_id
                 job["provider_task_id"] = resume_task_id
