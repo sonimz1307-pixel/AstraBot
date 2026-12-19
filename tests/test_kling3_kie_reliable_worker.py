@@ -10,6 +10,7 @@ os.environ.setdefault("REDIS_URL", os.environ.get("NABEX_TEST_REDIS_URL", "redis
 from app.services import workspace_worker_jobs as jobs
 import worker_workspace_media as worker
 from queue_redis import delete_reliable_job_state, get_reliable_job_state
+import wan3_billing
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -34,6 +35,45 @@ def _calls(node):
 
 
 class Kling3KieReliableWorkerTests(unittest.TestCase):
+    def test_atomic_charge_passes_kling_ledger_reason_to_existing_rpc(self):
+        class FakeResponse:
+            data = {
+                "ok": True,
+                "charged": True,
+                "already_charged": False,
+                "ledger_id": "ledger-1",
+                "balance_tokens": 60,
+                "telegram_user_id": 2002,
+            }
+
+        class FakeSupabase:
+            def __init__(self):
+                self.calls = []
+
+            def rpc(self, name, args):
+                self.calls.append((name, args))
+                return self
+
+            def execute(self):
+                return FakeResponse()
+
+        fake = FakeSupabase()
+        with patch.object(wan3_billing, "supabase", fake), \
+             patch.object(wan3_billing, "resolve_billing_user_id", return_value=2002):
+            result = wan3_billing.charge_wan3_once(
+                2002,
+                40,
+                reason="kling3_kie_create",
+                ref_id="12345678-1234-4234-8234-123456789abc",
+                meta={"model": "Kling 3.0 - New"},
+            )
+        self.assertTrue(result["charged"])
+        self.assertEqual(len(fake.calls), 1)
+        rpc_name, args = fake.calls[0]
+        self.assertEqual(rpc_name, "nabex_wan3_charge_once")
+        self.assertEqual(args["p_reason"], "kling3_kie_create")
+        self.assertEqual(args["p_amount"], 40)
+
     def test_existing_media_worker_starts_dedicated_kling_consumer(self):
         tree = _tree("worker_workspace_media.py")
         main = _function(tree, "main")
