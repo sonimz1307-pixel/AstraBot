@@ -65,7 +65,7 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
                     auth = payload.get("_nabex_source_authentication") if isinstance(payload, dict) else None
                     if not isinstance(auth, dict):
                         raise ValueError("Provider cost import has no persisted authenticated provenance")
-                    provenance.append(auth)
+                    provenance.append((document, auth))
             costs = _invoice_rows(entry_rows, provider)
             if expected is not None and {row["entry_id"] for row in costs} != expected:
                 raise ValueError("Imported provider costs do not match independently verified invoice entry IDs")
@@ -101,7 +101,7 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
     if provenance:
         if not expected_source_system or not expected_account_id or not period_start or not period_end:
             raise ValueError("Expected source system, account and reporting period are required for authenticated reconciliation")
-        manifests = [item.get("manifest") for item in provenance]
+        manifests = [item.get("manifest") for _, item in provenance]
         first_manifest = manifests[0]
         if not isinstance(first_manifest, dict) or any(item != first_manifest for item in manifests):
             raise ValueError("Provider cost rows do not share one consistent signed source manifest")
@@ -110,9 +110,10 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
             or item.get("source_account_id") != expected_account_id
             or item.get("period_start") != period_start
             or item.get("period_end_exclusive") != period_end
-            for item in provenance
+            or item.get("raw_document_sha256") != document_digests.get(document)
+            for document, item in provenance
         ):
-            raise ValueError("Persisted financial provenance does not match expected source scope")
+            raise ValueError("Persisted financial provenance does not match expected source scope or document digest")
         if set(document_digests) != {
             item.get("source_document") for item in first_manifest.get("documents", [])
         }:
