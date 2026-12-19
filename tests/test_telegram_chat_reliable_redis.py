@@ -100,6 +100,24 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
         self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
         self.assertEqual(await self.redis.xlen(self.stream), 0)
 
+    async def test_missing_stream_payload_is_preserved_in_dead_letter_stream(self):
+        await queue_redis._ensure_reliable_group(self.queue_name)
+        await self.redis.xadd(self.stream, {"unexpected_field": "synthetic"})
+        received = await queue_redis.dequeue_reliable_job(
+            queue_name=self.queue_name,
+            consumer_name="telegram-chat-missing-payload-test",
+            timeout_sec=1,
+            stale_after_sec=60,
+        )
+        self.assertIsNone(received)
+        dead_letter = await self.redis.xrange(f"{self.stream}:dead_letter")
+        self.assertEqual(len(dead_letter), 1)
+        fields = dead_letter[0][1]
+        self.assertEqual(fields["reason"], "missing_payload")
+        self.assertEqual(fields["raw_payload"], "")
+        self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
+        self.assertEqual(await self.redis.xlen(self.stream), 0)
+
     async def test_dead_letter_quarantine_is_idempotent_before_source_ack(self):
         await queue_redis._ensure_reliable_group(self.queue_name)
         message_id = await self.redis.xadd(self.stream, {"payload": "{bad"})
