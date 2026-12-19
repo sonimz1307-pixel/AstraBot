@@ -10041,6 +10041,22 @@ async def workspace_image_run(
         source_image_url = source_image_urls[0] if source_image_urls else (_upload_workspace_input_image(uid, source_image, filename=getattr(source_upload, "filename", None), slot="workspace_image_source") if source_image else None)
         base_image_url = _upload_workspace_input_image(uid, base_image, filename=getattr(base_upload, "filename", None), slot="workspace_image_base") if base_image else None
 
+        if provider == "topaz_photo":
+            if not source_image_url or supabase is None:
+                raise RuntimeError("Topaz recovery requires a durable Workspace source image")
+            _update_workspace_image_generation(generation_id, {"source_image_url": source_image_url})
+            persisted = (
+                supabase.table(_WORKSPACE_IMAGE_GENERATIONS_TABLE)
+                .select("source_image_url")
+                .eq("id", str(generation_id))
+                .eq("user_id", str(uid))
+                .limit(1)
+                .execute()
+            )
+            persisted_rows = list(getattr(persisted, "data", None) or [])
+            if not persisted_rows or str(persisted_rows[0].get("source_image_url") or "").strip() != source_image_url:
+                raise RuntimeError("Topaz source image URL was not durably persisted before queueing")
+
         await (enqueue_image26_job if provider == "gpt_image_26" else enqueue_job)(
             {
                 "job_id": generation_id if provider == "gpt_image_26" else uuid4().hex,
