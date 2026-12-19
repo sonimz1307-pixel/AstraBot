@@ -12,12 +12,16 @@ try {
   // through the same route handler, avoiding route-priority ambiguity.
   let voiceModuleRequests = 0;
   let failedVoiceModuleRequests = 0;
+  // Chromium may internally retry a failed module fetch. Fail the first two
+  // transport attempts so the application receives a deterministic rejected import;
+  // the next request must come only after the user activates the retry control.
+  const intentionalVoiceFailures = 2;
   await page.route('**/*', (route) => {
     const requestUrl = route.request().url();
     const url = new URL(requestUrl);
     if (url.pathname.endsWith('/nabex-voice-workspace.mjs')) {
       voiceModuleRequests += 1;
-      if (failedVoiceModuleRequests === 0) {
+      if (failedVoiceModuleRequests < intentionalVoiceFailures) {
         failedVoiceModuleRequests += 1;
         return route.fulfill({
           status: 503,
@@ -50,7 +54,7 @@ try {
     throw new Error('Voice failure UI did not render. Requests=' + voiceModuleRequests +
       ', failed=' + failedVoiceModuleRequests + ', body=' + diagnostics + '; ' + error.message);
   });
-  assert.equal(failedVoiceModuleRequests, 1, 'The first Voice module request must receive the intentional HTTP 503');
+  assert.equal(failedVoiceModuleRequests, intentionalVoiceFailures, 'The initial Voice import transport attempts must receive the intentional HTTP 503 responses');
   const requestsBeforeUserRetry = voiceModuleRequests;
   await page.locator('[data-action="switch-studio"][data-studio="voice"]').last().click();
   await page.locator('#voice_text').waitFor({ timeout: 10000 });
