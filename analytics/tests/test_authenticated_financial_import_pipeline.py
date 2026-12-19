@@ -75,6 +75,13 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
         self.assertTrue(result["coverage"]["manifest_authenticity_verified"])
         self.assertEqual(result["inserted_count"], 1)
         self.conn.execute.assert_called_once()
+        persisted_payload = json.loads(self.conn.execute.call_args.args[1][4])
+        stored_auth = persisted_payload["_nabex_source_authentication"]
+        self.assertEqual(stored_auth["manifest"], manifest)
+        self.assertEqual(stored_auth["source_account_id"], "kie-account-main")
+        self.assertEqual(stored_auth["raw_document_sha256"], manifest["documents"][0]["content_sha256"])
+        self.assertTrue(stored_auth["signature_verified_at_import"])
+        self.assertTrue(stored_auth["row_coverage_verified_at_import"])
 
     def test_signed_fee_import_uses_fee_ids_and_currency_controls(self):
         content = (
