@@ -85,6 +85,47 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
             for sql in billing.cursor_instance.statements
         ))
 
+    def test_includes_pre_period_topup_for_current_period_owner(self):
+        class SequencedCursor(FakeCursor):
+            def __init__(self, result_sets):
+                super().__init__([])
+                self.result_sets = list(result_sets)
+
+            def fetchall(self):
+                return self.result_sets.pop(0)
+
+        class SequencedConnection(FakeConnection):
+            def __init__(self, result_sets):
+                self.cursor_instance = SequencedCursor(result_sets)
+                self.transactions = 0
+
+        current_charge = (
+            "ledger-current-charge", 10, -5, "seedance25_video",
+            "charge-1", {}, self.start.replace(hour=1),
+        )
+        historical_topup = (
+            "ledger-old-topup", 10, 100, "yookassa_topup",
+            "payment-ref", {"payment_id": "pay-old"}, self.start.replace(day=1, month=10),
+        )
+        billing = SequencedConnection([[current_charge], [historical_topup, current_charge]])
+        staging = FakeConnection([
+            ("task-1", "Seedance 2.5", "charge-1", "seedance25_video", ["success"]),
+        ])
+
+        result = discover_token_revenue_scope(
+            billing, staging, period_start=self.start, period_end=self.end,
+        )
+
+        self.assertEqual(result["payment_ids"], ["pay-old"])
+        self.assertEqual(result["period_ledger_event_count"], 1)
+        self.assertEqual(result["history_ledger_event_count"], 2)
+        self.assertEqual(result["discovered_generation_charge_count"], 1)
+        self.assertEqual(billing.transactions, 1)
+        self.assertTrue(any(
+            "WHERE telegram_user_id = ANY(%s::bigint[])" in sql
+            for sql in billing.cursor_instance.statements
+        ))
+
     def test_duplicate_yookassa_payment_reference_blocks_discovery(self):
         billing = FakeConnection([
             ("ledger-1", 10, 100, "yookassa_topup", "payment-ref-1", {"payment_id": "pay-duplicate"}, self.start),
