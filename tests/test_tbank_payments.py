@@ -240,6 +240,13 @@ class Payments(unittest.IsolatedAsyncioTestCase):
             meta={"payment_type": "topup"},
         )
 
+    def test_partner_delivery_no_referral_is_successful_noop(self):
+        bank.apply_topup_event.reset_mock()
+        bank.apply_topup_event.return_value = {"ok": False, "reason": "no_referral"}
+        result = DELIVER_PARTNER(ORDER)
+        self.assertEqual(result, {"ok": False, "reason": "no_referral"})
+        bank.apply_topup_event.assert_called_once()
+
     def test_partner_delivery_rejection_raises_to_keep_outbox_retryable(self):
         bank.apply_topup_event.reset_mock()
         bank.apply_topup_event.return_value = {"ok": False, "reason": "partner_inactive"}
