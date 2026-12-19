@@ -44,6 +44,16 @@ class YooKassaPartnerDeliveryTests(unittest.IsolatedAsyncioTestCase):
             )
         enqueue.assert_awaited_once()
 
+    async def test_invalid_partner_event_identity_fails_closed_when_required(self):
+        enqueue = AsyncMock()
+        send = self.make_enqueue(enqueue)
+        with self.assertRaisesRegex(ValueError, "invalid partner top-up event identity"):
+            await send(
+                user_id=101, payment_id="", amount_rub=100,
+                tokens=50, provider="yookassa", raise_on_error=True,
+            )
+        enqueue.assert_not_awaited()
+
     async def test_legacy_best_effort_mode_still_suppresses_queue_failure(self):
         enqueue = AsyncMock(side_effect=RuntimeError("redis unavailable"))
         send = self.make_enqueue(enqueue)
@@ -53,23 +63,23 @@ class YooKassaPartnerDeliveryTests(unittest.IsolatedAsyncioTestCase):
         )
         enqueue.assert_awaited_once()
 
-    def test_yookassa_webhook_requires_partner_delivery_ack(self):
+    def test_yookassa_post_apply_requires_partner_queue_ack(self):
         tree = ast.parse(MAIN.read_text(encoding="utf-8"))
-        webhook = next(
+        side_effects = next(
             node for node in tree.body
             if isinstance(node, ast.AsyncFunctionDef)
-            and node.name == "yookassa_webhook"
+            and node.name == "_yookassa_post_apply_side_effects"
         )
         calls = [
-            node for node in ast.walk(webhook)
+            node for node in ast.walk(side_effects)
             if isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
-            and node.func.id == "_yookassa_post_apply_side_effects"
+            and node.func.id == "_enqueue_partner_topup_event"
         ]
         self.assertEqual(len(calls), 1)
         keywords = {kw.arg: kw.value for kw in calls[0].keywords}
-        self.assertIsInstance(keywords.get("require_partner_delivery"), ast.Constant)
-        self.assertIs(keywords["require_partner_delivery"].value, True)
+        self.assertIsInstance(keywords.get("raise_on_error"), ast.Constant)
+        self.assertIs(keywords["raise_on_error"].value, True)
 
 
 if __name__ == "__main__":
