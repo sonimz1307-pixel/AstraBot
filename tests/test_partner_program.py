@@ -122,6 +122,22 @@ class PartnerProgramTests(unittest.TestCase):
             [1250.0, 1250.0],
         )
 
+    def test_malformed_topup_rpc_response_is_not_reported_as_success(self):
+        for malformed in (None, True, [], "ok", 1):
+            with self.subTest(malformed=malformed):
+                sb = MagicMock()
+                sb.rpc.return_value.execute.return_value = SimpleNamespace(data=malformed)
+                with patch.object(partner, "_require_supabase", return_value=sb):
+                    result = partner.apply_topup_event(
+                        referred_user_id=99,
+                        source_payment_id="payment-malformed-rpc",
+                        payment_amount_rub=1250,
+                        purchased_tokens=125,
+                        payment_provider="yookassa",
+                    )
+                self.assertIs(result["ok"], False)
+                self.assertEqual(result["reason"], "invalid_partner_rpc_result")
+
     def test_invalid_topup_does_not_call_commission_rpc(self):
         sb = MagicMock()
         with patch.object(partner, "_require_supabase", return_value=sb):
