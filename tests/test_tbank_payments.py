@@ -168,6 +168,18 @@ class Payments(unittest.IsolatedAsyncioTestCase):
             await bank.handle_notice(body)
         self.apply.assert_not_called()
 
+    async def test_in_progress_refund_and_reversal_are_acknowledged_without_mutation(self):
+        with patch.object(bank, "reconcile", new=AsyncMock()) as reconcile:
+            for status in ("REFUNDING", "REVERSING"):
+                with self.subTest(status=status):
+                    body = proof(Status=status, Amount=2500)
+                    body["Token"] = bank.signature(body, "fake-secret")
+                    with self.assertLogs(bank.log, level="INFO") as captured:
+                        await bank.handle_notice(body)
+                    self.assertIn(status, captured.output[0])
+            self.lookup.assert_any_call(OID)
+            reconcile.assert_not_awaited()
+
     async def test_partial_refund_and_partial_reversal_are_not_acknowledged(self):
         with patch.object(bank, "reconcile", new=AsyncMock()) as reconcile:
             for status in ("PARTIAL_REFUNDED", "PARTIAL_REVERSED"):
