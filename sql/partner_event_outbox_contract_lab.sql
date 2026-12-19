@@ -66,6 +66,7 @@ SELECT
   CASE
     WHEN l.payment_id IS NULL THEN 'missing_ledger'
     WHEN p.partner_eligible AND o.event_id IS NULL THEN 'missing_outbox'
+    WHEN NOT p.partner_eligible AND o.event_id IS NOT NULL THEN 'unexpected_outbox'
     WHEN p.partner_eligible AND (
       o.payment_amount_kopecks <> p.amount_kopecks
       OR o.purchased_tokens <> p.tokens
@@ -76,7 +77,16 @@ FROM partner_outbox_lab.payments p
 LEFT JOIN partner_outbox_lab.balance_ledger l
   ON l.provider=p.provider AND l.payment_id=p.payment_id
 LEFT JOIN partner_outbox_lab.partner_event_outbox o
-  ON o.provider=p.provider AND o.source_payment_id=p.payment_id;
+  ON o.provider=p.provider AND o.source_payment_id=p.payment_id
+UNION ALL
+SELECT
+  o.provider,
+  o.source_payment_id AS payment_id,
+  'orphan_outbox'::text AS disposition
+FROM partner_outbox_lab.partner_event_outbox o
+LEFT JOIN partner_outbox_lab.payments p
+  ON p.provider=o.provider AND p.payment_id=o.source_payment_id
+WHERE p.payment_id IS NULL;
 
 CREATE TABLE partner_outbox_lab.partner_commissions (
   commission_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -286,6 +296,39 @@ BEGIN
   END IF;
 END;
 $reconciliation$;
+
+-- Reconciliation must also detect outbox rows without a source payment,
+-- and partner events attached to payments explicitly marked ineligible.
+INSERT INTO partner_outbox_lab.partner_event_outbox(
+  provider,source_payment_id,referred_user_id,payment_amount_kopecks,purchased_tokens
+) VALUES
+  ('yookassa','yk-orphan-outbox',909,11000,550),
+  ('yookassa','yk-ineligible-outbox',910,12000,600);
+INSERT INTO partner_outbox_lab.payments(
+  provider,payment_id,user_id,amount_kopecks,tokens,partner_eligible
+) VALUES ('yookassa','yk-ineligible-outbox',910,12000,600,false);
+INSERT INTO partner_outbox_lab.balance_ledger(provider,payment_id,user_id,token_delta)
+VALUES ('yookassa','yk-ineligible-outbox',910,600);
+
+DO $reverse_reconciliation$
+DECLARE v_orphan integer; v_unexpected integer;
+BEGIN
+  SELECT count(*) INTO v_orphan
+  FROM partner_outbox_lab.payment_event_reconciliation
+  WHERE disposition='orphan_outbox';
+  IF v_orphan <> 1 THEN
+    RAISE EXCEPTION 'orphan outbox event was not detected: %',v_orphan;
+  END IF;
+
+  SELECT count(*) INTO v_unexpected
+  FROM partner_outbox_lab.payment_event_reconciliation
+  WHERE provider='yookassa' AND payment_id='yk-ineligible-outbox'
+    AND disposition='unexpected_outbox';
+  IF v_unexpected <> 1 THEN
+    RAISE EXCEPTION 'outbox for ineligible payment was not detected';
+  END IF;
+END;
+$reverse_reconciliation$;
 
 -- Commission ledger is the final idempotency boundary, even if delivery repeats.
 DO $commission$
