@@ -35,7 +35,7 @@ class ModelProfitabilityReaderTests(unittest.TestCase):
         row = self.run_with_payment_fees(payment_fee_entries=[])
         self.assertIsNone(row["payment_fees_rub"])
         row = self.run_with_payment_fees(payment_fee_entries=[], expected_payment_fee_ids=[])
-        self.assertEqual(row["payment_fees_rub"], Decimal("0.00"))
+        self.assertIsNone(row["payment_fees_rub"])
         row = self.run_with_payment_fees(payment_fee_entries=[], expected_payment_fee_ids=[], history_verified=False)
         self.assertIsNone(row["payment_fees_rub"])
 
