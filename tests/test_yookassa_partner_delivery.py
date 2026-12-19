@@ -1,4 +1,5 @@
 import ast
+import math
 import pathlib
 import unittest
 from typing import Any, Dict, Optional
@@ -26,6 +27,7 @@ class YooKassaPartnerDeliveryTests(unittest.IsolatedAsyncioTestCase):
         namespace = {
             "Any": Any,
             "Dict": Dict,
+            "math": math,
             "Optional": Optional,
             "uuid4": uuid4,
             "PARTNER_EVENTS_QUEUE_NAME": "test_partner_events",
