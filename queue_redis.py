@@ -1256,19 +1256,19 @@ local pending = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[2], ARGV[2], 1)
 if (not pending) or (#pending == 0) then
     return 0
 end
--- Use the source stream ID as the DLQ ID so a retry is idempotent.
-local existing = redis.call('XRANGE', KEYS[2], ARGV[2], ARGV[2], 'COUNT', 1)
-if (not existing) or (#existing == 0) then
-    redis.call(
-        'XADD', KEYS[2], ARGV[2],
-        'source_stream', KEYS[1],
-        'source_message_id', ARGV[2],
-        'queue_name', ARGV[3],
-        'reason', ARGV[4],
-        'raw_payload', ARGV[5],
-        'quarantined_at', ARGV[6]
-    )
-end
+-- Preserve the raw entry before ACK. Use an auto-generated DLQ ID:
+-- source messages can be quarantined out of order, so their IDs are not
+-- necessarily monotonic in the destination stream. Consumers dedupe by
+-- source_stream + source_message_id if a retry ever creates a duplicate.
+redis.call(
+    'XADD', KEYS[2], '*',
+    'source_stream', KEYS[1],
+    'source_message_id', ARGV[2],
+    'queue_name', ARGV[3],
+    'reason', ARGV[4],
+    'raw_payload', ARGV[5],
+    'quarantined_at', ARGV[6]
+)
 -- Acknowledge only after the DLQ copy is present. If XADD fails, the
 -- original remains pending and can be retried by another consumer.
 local acked = redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
