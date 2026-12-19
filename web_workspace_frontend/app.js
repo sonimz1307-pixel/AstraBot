@@ -2782,7 +2782,8 @@ function syncVideoSelection() {
   if (provider === 'kling45') {
     const duration = Number(state.video.duration || 5);
     state.video.duration = String(Number.isInteger(duration) && duration >= 3 && duration <= 45 ? duration : 5);
-    if (!['480p', '1080p'].includes(String(state.video.resolution || '').toLowerCase())) state.video.resolution = '1080p';
+    const resolution = String(state.video.resolution || '').toLowerCase();
+    state.video.resolution = ['480p', '1080p'].includes(resolution) ? resolution : '1080p';
     if (!['auto', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(String(state.video.aspectRatio || '').toLowerCase())) state.video.aspectRatio = '16:9';
   }
   if (provider === 'pixverse_c1') {
