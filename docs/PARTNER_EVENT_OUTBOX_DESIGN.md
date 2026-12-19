@@ -194,38 +194,38 @@ being incorrectly translated into a blind balance debit or commission change.
 
 ## Subscription payment idempotency audit (static source review)
 
-The current `subscriptions_db.py` implementation is not sufficient to treat
-subscription activation/extension as idempotent by provider payment identity:
+### Clarification after tracing actual payment handlers
 
-- `set_user_subscription()` replaces active rows and inserts a new active row
-  on every invocation; it does not first claim or deduplicate `payment_id`.
-- `extend_user_subscription()` advances `expires_at` on every invocation
-  and overwrites `payment_id`; replaying the same paid notification can extend
-  the tariff more than once.
-- `_insert_subscription_event()` suppresses every exception. Subscription
-  state changes can therefore succeed while their audit event is absent.
+The preceding generic `subscriptions_db.py` review was too broad to describe
+the provider payment path. The paid YooKassa and T-Bank handlers do not call
+those generic `set_user_subscription()` / `extend_user_subscription()`
+helpers for payment application:
 
-These are source-level findings, not proof that a live provider webhook
-currently reaches the functions more than once. The database constraints and
-all provider callback call paths have not been independently verified here;
-no live subscription rows were read.
+- YooKassa uses `apply_yookassa_subscription_once()`, a dedicated database
+  RPC, plus a payment-level claim and a cross-provider per-user subscription
+  lease. The source documents the subscription mutation and idempotency marker
+  as one PostgreSQL transaction.
+- T-Bank uses `nabex_apply_tbank_order`, whose checked-in SQL locks the order
+  row, returns without applying again when the order is already applied, and
+  commits token credit, subscription mutation, subscription event, and order
+  marker in one transaction. The caller also shares the per-user subscription
+  lease with YooKassa.
+- The generic subscription helpers remain relevant to manual/admin flows and
+  their audit-event helper suppresses logging errors. That is not evidence that
+  paid webhook replays currently extend subscriptions twice.
 
-Required safe design before a production fix:
-1. Use immutable provider + provider payment/charge ID as the subscription
-   purchase identity; reject payload changes for a previously seen identity.
-2. In one database transaction, claim that identity, apply exactly one
-   activation or extension, and append its subscription event.
-3. For extension, record the payment identity in a durable purchase ledger;
-   do not rely on overwriting the single `payment_id` column on the active
-   subscription row as historical proof.
-4. Distinguish a replay from a new renewal; a replay must return the original
-   outcome and must not add tariff days again.
-5. Keep administrative/manual plan changes separate from paid provider
-   purchases, so manual actions do not fabricate payment evidence.
+Existing YooKassa tests include a partial-failure retry case asserting the
+subscription mutation occurs once, and T-Bank tests cover stable payment
+identity and retrying partner delivery without a second credit. These are
+offline tests/mocks; the YooKassa RPC implementation and its deployed database
+constraints were not independently inspected in this repository, and no live
+subscription rows were read.
 
-Until a reviewed atomic database RPC and its uniqueness constraints exist,
-do not patch this with a Python read-before-write check: concurrent deliveries
-can race. The current no-Supabase-change restriction remains in force.
+Therefore, do not report a confirmed duplicate-paid-subscription defect. The
+remaining verification gap is database-level contract coverage for the
+YooKassa subscription RPC and its uniqueness/payload-conflict semantics, plus
+an end-to-end T-Bank SQL test. No Python-only subscription patch is justified
+by the current evidence. The no-Supabase-change restriction remains in force.
 
 ## Required staging validation before any live reconciliation
 
