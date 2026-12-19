@@ -1,6 +1,9 @@
+import os
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock
+
+import redis.asyncio as redis_async
 
 import partner_campaign_counters as counters
 
@@ -39,6 +42,43 @@ class PartnerCampaignCounterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args[-3], int(datetime(2026, 12, 28, tzinfo=timezone.utc).timestamp()))
         self.assertEqual(args[-2], int(datetime(2027, 3, 20, tzinfo=timezone.utc).timestamp()))
         self.assertEqual(args[-1], counters.MAX_EVENTS_PER_SOURCE_PER_DAY)
+
+    @unittest.skipUnless(os.getenv("NABEX_TEST_REDIS_URL"), "isolated Redis URL not configured")
+    async def test_real_redis_atomic_dedup_and_daily_capacity(self):
+        client = redis_async.from_url(os.environ["NABEX_TEST_REDIS_URL"], decode_responses=True)
+        now = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
+        day = now.date().isoformat()
+        seen_key = f"{counters.PREFIX}:seen:NAB123:telegram:{day}"
+        counter_key = f"{counters.PREFIX}:day:NAB123:{day}"
+        try:
+            await client.delete(seen_key, counter_key)
+            event_id = "00000000-0000-0000-0000-000000000003"
+            self.assertTrue(await counters.record_campaign_visit(
+                "NAB123", "telegram", event_id,
+                redis_factory=lambda: _return_client(client), now=now,
+            ))
+            self.assertFalse(await counters.record_campaign_visit(
+                "NAB123", "telegram", event_id,
+                redis_factory=lambda: _return_client(client), now=now,
+            ))
+            self.assertEqual(await client.hget(counter_key, "telegram"), "1")
+            await client.delete(seen_key, counter_key)
+            await client.sadd(seen_key, *[f"seed-{i}" for i in range(counters.MAX_EVENTS_PER_SOURCE_PER_DAY)])
+            overflow_id = "00000000-0000-0000-0000-000000000004"
+            self.assertFalse(await counters.record_campaign_visit(
+                "NAB123", "telegram", overflow_id,
+                redis_factory=lambda: _return_client(client), now=now,
+            ))
+            self.assertIsNone(await client.hget(counter_key, "telegram"))
+            self.assertEqual(await client.scard(seen_key), counters.MAX_EVENTS_PER_SOURCE_PER_DAY)
+        finally:
+            await client.delete(seen_key, counter_key)
+            await client.aclose()
+
+
+async def _return_client(client):
+    return client
+
 
     async def test_duplicate_event_returns_false(self):
         redis = MagicMock()
