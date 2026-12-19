@@ -53,6 +53,29 @@ try {
   assert.equal(lightPageTokens.ink, '43, 34, 23', 'Dynamic neutral surfaces must use the light ink token.');
   assert.match(lightPageTokens.bodyBackground, /252, 250, 246/, 'The page background must switch, not just the header.');
   assert.match(lightPageTokens.heroBackground, /255, 254, 250/, 'The main landing hero must use the light surface.');
+
+  const showcaseCardColors = await page.evaluate(() => {
+    const title = document.querySelector('.showcase-card--history strong');
+    const card = document.querySelector('.showcase-card--history');
+    const trust = document.querySelector('.trust-strip span');
+    const footerLink = document.querySelector('.site-footer-panel .site-footer-link');
+    const footerHeading = document.querySelector('.site-footer-panel__group h3');
+    return {
+      cardText: getComputedStyle(card).color,
+      cardTitle: getComputedStyle(title).color,
+      trustText: getComputedStyle(trust).color,
+      footerLinkText: getComputedStyle(footerLink).color,
+      footerLinkBackground: getComputedStyle(footerLink).backgroundImage,
+      footerHeading: getComputedStyle(footerHeading).color
+    };
+  });
+  assert.equal(showcaseCardColors.cardText, 'rgb(247, 244, 239)', 'Dark showcase media cards must keep a light foreground in light theme.');
+  assert.equal(showcaseCardColors.cardTitle, 'rgb(247, 244, 239)', 'Showcase card titles must remain readable over dark media surfaces.');
+  assert.equal(showcaseCardColors.trustText, 'rgb(89, 75, 59)', 'Trust-strip labels must use a readable warm dark foreground.');
+  assert.equal(showcaseCardColors.footerLinkText, 'rgb(43, 34, 23)', 'Footer link text must be dark on the light footer surface.');
+  assert.match(showcaseCardColors.footerLinkBackground, /255, 254, 250/, 'Footer links must use the warm light surface, not legacy dark gradients.');
+  assert.equal(showcaseCardColors.footerHeading, 'rgb(43, 34, 23)', 'Footer group headings must use the light-theme foreground.');
+
   await page.screenshot({ path: 'test-results/premium-header-light-1440.png' });
 
   await header.locator('[data-header-action="set-language"][data-language="en"]').click();
