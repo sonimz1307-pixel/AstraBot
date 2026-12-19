@@ -88,7 +88,7 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
         )
         result = import_authenticated_payment_fee_csv_to_staging(
             self.conn, content=content, source_document="fees.csv",
-            manifest=manifest, trusted_public_keys=self.keys,
+            manifest=manifest,
             source_system="processor-settlement", account_id="shop-main",
             period_start="2026-12-01", period_end="2027-01-01",
         )
@@ -138,7 +138,7 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
 
     def test_operator_registry_is_used_when_no_keys_are_passed(self):
         content = (
-            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\n"
             "cost-1,kie,Seedance 2.5,task-1,1.25,USD,2026-12-10,invoice.csv"
         )
         manifest = self.signed_manifest(
@@ -160,7 +160,7 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
 
     def test_missing_operator_registry_blocks_import_before_database_write(self):
         content = (
-            "fee_id,payment_id,shop_account,amount,currency,charged_at,source_document\\n"
+            "fee_id,payment_id,shop_account,amount,currency,charged_at,source_document\n"
             "fee-1,payment-1,main,12.50,RUB,2026-12-10,fees.csv"
         )
         manifest = self.signed_manifest(
