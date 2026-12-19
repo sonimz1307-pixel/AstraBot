@@ -989,7 +989,13 @@ if receipt then
     end
     local entry = redis.call('XRANGE', KEYS[1], receipt, receipt, 'COUNT', 1)
     if entry and #entry > 0 then
-        return {'enqueued', '0'}
+        local fields = entry[1][2]
+        for i = 1, #fields, 2 do
+            if fields[i] == 'job_id' and fields[i+1] == ARGV[6] then
+                return {'enqueued', '0'}
+            end
+        end
+        return {'receipt_unverifiable', '0'}
     end
     -- The entry may have been ACKed and deleted, or lost. The receipt alone
     -- cannot distinguish those cases. Never re-XADD a possibly paid job.
