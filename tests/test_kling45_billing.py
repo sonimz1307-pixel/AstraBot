@@ -30,13 +30,14 @@ class Kling45BillingTests(unittest.TestCase):
         client = self._client_with_ledger([row])
         with patch.object(kling45_billing, "supabase", client), \
              patch.object(kling45_billing, "resolve_billing_user_id", return_value=7):
-            result = kling45_billing.charge_kling45_once(7, 20, ref_id=ref)
+            result = kling45_billing.charge_kling45_once(7, 20, ref_id=ref, meta={"provider_kind": "wrong-provider"})
         self.assertTrue(result["charged"])
         self.assertEqual(result["ledger_id"], "ledger-verified")
         args = client.rpc.call_args.args
         self.assertEqual(args[0], "nabex_wan3_charge_once")
         self.assertEqual(args[1]["p_reason"], "kling45_video")
         self.assertEqual(args[1]["p_ref_id"], ref)
+        self.assertEqual(args[1]["p_meta"]["provider_kind"], "kling45")
 
     def test_charge_fails_closed_when_rpc_success_has_no_matching_ledger_debit(self):
         ref = "00000000-0000-0000-0000-000000000123"
@@ -89,10 +90,11 @@ class Kling45BillingTests(unittest.TestCase):
         with patch.object(kling45_billing, "refund_seedance25_once", return_value=True) as refund:
             kling45_billing.refund_kling45_once(
                 7, 20, ref_id="00000000-0000-0000-0000-000000000123",
-                meta={"stage": "provider_terminal_fail"},
+                meta={"stage": "provider_terminal_fail", "provider_kind": "wrong-provider"},
             )
         self.assertNotIn("provider", refund.call_args.kwargs["meta"])
         self.assertEqual(refund.call_args.kwargs["meta"]["provider_kind"], "kling45")
+        self.assertEqual(refund.call_args.kwargs["meta"]["stage"], "provider_terminal_fail")
 
     def test_task_id_lookup_rejects_ambiguous_source_rows(self):
         response = MagicMock()
