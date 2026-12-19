@@ -192,3 +192,9 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 - Added regression coverage for both valid distinct-ID mappings and malformed identity mappings.
 - This is diagnostic visibility only: the system still does not merge separate ledgers or certify profitability when aliases are present. Full-history reconciliation must independently verify each ledger and balance before any alias can be cleared.
 - Code/test commits: `1f00572b74ec57709db43b44e3bbc3c122f4d603` and `6e846839117e3ebe001dd275cc9805a2ff24a8c2`. CI on the latest head is required.
+
+
+## Sequenced cursor regression fixture (2026-12-19)
+
+- Fixed the `test_period_ledger_event_missing_from_owner_history_blocks_discovery` cursor fixture to return an empty result for the additional read-only `workspace_accounts` lookup. The fixture now models the actual query sequence and preserves the intended missing-owner-history assertion.
+- No production code changed in this follow-up. Isolated analytics workflow was triggered for commit `bb1974f4f6bc28ab0d080a4a8bf0eef1ea0b3131`; result is pending and must be checked before declaring tests green.
