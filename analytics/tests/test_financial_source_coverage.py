@@ -160,6 +160,42 @@ class FinancialSourceCoverageTests(unittest.TestCase):
                         documents=self.manifest(),
                     )
 
+    def test_naive_source_timestamps_are_rejected(self):
+        manifest = self.manifest()
+        for invalid in (
+            "2026-12-10T12:00:00",
+            "2026-12-10T12:00:00garbage",
+        ):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                ValueError, "timezone-aware timestamp"
+            ):
+                verify_financial_source_coverage(
+                    [{**self.rows()[0], "incurred_at": invalid}],
+                    source_kind="provider_cost",
+                    period_start="2026-12-01", period_end="2027-01-01",
+                    documents=manifest,
+                )
+
+        from datetime import datetime
+        with self.assertRaisesRegex(ValueError, "timezone"):
+            verify_financial_source_coverage(
+                [{**self.rows()[0], "incurred_at": datetime(2026, 12, 10, 12, 0)}],
+                source_kind="provider_cost",
+                period_start="2026-12-01", period_end="2027-01-01",
+                documents=manifest,
+            )
+
+    def test_timezone_aware_source_timestamps_remain_supported(self):
+        from datetime import datetime, timezone
+        rows = self.rows()
+        rows[0] = {**rows[0], "incurred_at": datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc)}
+        result = verify_financial_source_coverage(
+            rows, source_kind="provider_cost",
+            period_start="2026-12-01", period_end="2027-01-01",
+            documents=self.manifest(),
+        )
+        self.assertTrue(result["is_complete"])
+
     def test_financial_source_identity_rejects_surrounding_whitespace(self):
         rows = self.rows()
         rows[0] = {**rows[0], "entry_id": " cost-1 "}
