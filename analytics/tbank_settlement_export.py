@@ -120,9 +120,18 @@ def load_tbank_settlement_debits(connection, export_paths):
         for field in totals:
             totals[field] += payment[field]
             subtotal[field] += payment[field]
-    return dict(payment_count=len(payments), **totals, by_transfer_date=[
-        dict(transfer_date=day.isoformat(), **by_day[day]) for day in sorted(by_day)
-    ])
+    return dict(
+        payment_count=len(payments),
+        **totals,
+        by_transfer_date=[
+            dict(transfer_date=day.isoformat(), **by_day[day]) for day in sorted(by_day)
+        ],
+        # A local CSV can be reconciled to NABEX orders, but that does not
+        # authenticate the bank's export or prove complete account coverage.
+        source_authenticity_verified=False,
+        source_coverage_verified=False,
+        verification_status="unsigned_original_register",
+    )
 
 
 def _rub(value, line_number, *, allow_whole=False):
