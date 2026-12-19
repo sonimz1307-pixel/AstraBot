@@ -20,7 +20,7 @@ from nano_banana_3_billing import (
 )
 from seedream_5_pro_kie import handle_seedream_5_pro_kie
 from billing_db import add_tokens, ledger_ref_exists
-from wan3_billing import refund_wan3_once, mark_wan3_refund_reconciled
+from wan3_billing import refund_wan3_once, mark_wan3_refund_reconciled, patch_wan3_charge_meta
 
 from wan3_kie import (
     Wan3KieError,
@@ -2209,6 +2209,14 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 topaz_row = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
                 if str(topaz_row.get("error_code") or "") != TOPAZ_SUBMISSION_MARKER:
                     raise RuntimeError("Topaz pre-submit marker was not durably confirmed")
+                ledger_marked = await asyncio.to_thread(
+                    patch_wan3_charge_meta,
+                    charge_ref_id,
+                    {"topaz_provider_submission_started": True, "topaz_submission_stage": "pre_submit"},
+                    charge_reason="workspace_topaz_photo",
+                )
+                if not ledger_marked:
+                    raise RuntimeError("Topaz billing-ledger pre-submit marker was not durably confirmed")
 
             async def _persist_topaz_task_id(task_id: str) -> None:
                 task = str(task_id or "").strip()
@@ -2222,6 +2230,15 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 saved = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
                 if str(saved.get("provider_task_id") or "").strip() != task:
                     raise RuntimeError("Topaz prediction ID persistence was not confirmed")
+                ledger_task_saved = await asyncio.to_thread(
+                    patch_wan3_charge_meta,
+                    charge_ref_id,
+                    {"provider_task_id": task, "topaz_provider_submission_started": True,
+                     "topaz_submission_stage": "provider_task_id_persisted"},
+                    charge_reason="workspace_topaz_photo",
+                )
+                if not ledger_task_saved:
+                    raise RuntimeError("Topaz prediction ID was not durably confirmed in billing ledger")
                 if on_provider_task_id is not None:
                     maybe = on_provider_task_id(task)
                     if hasattr(maybe, "__await__"):
@@ -2302,6 +2319,15 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
             row = await asyncio.to_thread(_image26_generation_row, generation_id, user_id)
             if row.get("status") != "completed" or not row.get("image_url"):
                 raise RuntimeError("Image26 completion not persisted")
+        if provider == "topaz_photo":
+            closed = await asyncio.to_thread(
+                mark_wan3_refund_reconciled,
+                charge_ref_id,
+                stage="topaz_workspace_completed",
+                charge_reason="workspace_topaz_photo",
+            )
+            if not closed:
+                raise RuntimeError("Topaz completed generation could not close its billing recovery row")
     except Exception as e:
         if is_trend:
             # The combined marketplace operation owns refunds. Keep raw provider
