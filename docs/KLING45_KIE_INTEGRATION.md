@@ -23,7 +23,7 @@ Before enabling customer surfaces, finish:
 2. Add durable taskId persistence/recovery and confirmed idempotent refund behavior.
 3. Add Workspace and Telegram UI/menu parity and tariff display.
 4. Add mock integration tests for provider task lifecycle and reliable queue recovery, including the ambiguous createTask response case.
-5. Prefer the documented KIE `callBackUrl` in production after implementing HMAC verification (`X-Webhook-Timestamp` and `X-Webhook-Signature`) and idempotent callback processing. Polling is currently the supported fallback.
+5. KIE documents `callBackUrl` and HMAC verification using `KIE_WEBHOOK_HMAC_KEY`, `X-Webhook-Timestamp` and `X-Webhook-Signature`. The signature verifier is isolated in `kling45_webhook.py` with unit tests, but no callback route is wired yet. Keep polling until the callback route, authoritative status lookup, idempotent completion handling and the secret are configured.
 6. Add the separate 480p draft-to-1080p promotion flow only after explicit tariff approval; every promotion is a separately billed KIE task and the draft expires for promotion after 14 days.
 7. Keep generation feature-flagged off until tariff and staging checks pass.
 
