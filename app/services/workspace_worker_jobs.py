@@ -1776,6 +1776,27 @@ def _image26_generation_row(generation_id, user_id):
     return rows[0]
 
 
+TOPAZ_SUBMISSION_MARKER = "topaz_provider_submission_started"
+
+
+def _topaz_generation_row(generation_id, user_id):
+    """Read the existing Workspace row used as the durable Topaz task receipt."""
+    if ww.supabase is None or not generation_id:
+        raise RuntimeError("Topaz generation storage unavailable")
+    response = (
+        ww.supabase.table(ww._WORKSPACE_IMAGE_GENERATIONS_TABLE)
+        .select("id,status,image_url,provider_task_id,error_code")
+        .eq("id", str(generation_id))
+        .eq("user_id", str(user_id))
+        .limit(1)
+        .execute()
+    )
+    rows = getattr(response, "data", None) or []
+    if not rows:
+        raise RuntimeError("Topaz generation row unavailable")
+    return rows[0]
+
+
 async def settle_image26_failure(job):
     return await _settle_reliable_image_failure(job, {"gpt_image_26_flare_refund", "gpt_image_26_sunburst_refund"})
 
@@ -1931,8 +1952,7 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
         generation_id,
         {
             "status": "processing",
-            "error_code": None,
-            "error_message": None,
+            **({"error_code": None, "error_message": None} if provider != "topaz_photo" else {}),
             "updated_at": ww._utc_now_iso(),
         },
     )
@@ -2162,17 +2182,60 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 filename=job.get("source_filename"),
                 slot=f"topaz_{preset_slug}_worker",
             )
-            topaz_result = await ww._run_workspace_topaz_with_retry(
-                ww.TopazImageParams(
-                    image_url=source_url,
-                    enhance_model=str(preset_settings.get("enhance_model") or "Standard V2"),
-                    upscale_factor=str(preset_settings.get("upscale_factor") or "2x"),
-                    output_format=str(preset_settings.get("output_format") or "jpg"),
-                    subject_detection=str(preset_settings.get("subject_detection") or "Foreground"),
-                    face_enhancement=bool(preset_settings.get("face_enhancement")),
-                    face_enhancement_creativity=float(preset_settings.get("face_enhancement_creativity") or 0.0),
-                    face_enhancement_strength=float(preset_settings.get("face_enhancement_strength") or 0.8),
+            topaz_params = ww.TopazImageParams(
+                image_url=source_url,
+                enhance_model=str(preset_settings.get("enhance_model") or "Standard V2"),
+                upscale_factor=str(preset_settings.get("upscale_factor") or "2x"),
+                output_format=str(preset_settings.get("output_format") or "jpg"),
+                subject_detection=str(preset_settings.get("subject_detection") or "Foreground"),
+                face_enhancement=bool(preset_settings.get("face_enhancement")),
+                face_enhancement_creativity=float(preset_settings.get("face_enhancement_creativity") or 0.0),
+                face_enhancement_strength=float(preset_settings.get("face_enhancement_strength") or 0.8),
+            )
+            topaz_row = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
+            if topaz_row.get("status") == "completed" and topaz_row.get("image_url"):
+                return
+            topaz_task_id = str(topaz_row.get("provider_task_id") or "").strip()
+            if not topaz_task_id:
+                if str(topaz_row.get("error_code") or "") == TOPAZ_SUBMISSION_MARKER:
+                    raise RuntimeError(
+                        "Topaz submission outcome is ambiguous; manual review required, refusing duplicate create"
+                    )
+                # Persist the pre-submit marker before the paid provider call. If
+                # create returns an ambiguous transport error, redelivery cannot
+                # submit a second prediction.
+                ww._update_workspace_image_generation(
+                    generation_id,
+                    {"status": "processing", "error_code": TOPAZ_SUBMISSION_MARKER,
+                     "error_message": "Проверяется статус отправки задания"},
                 )
+                topaz_row = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
+                if str(topaz_row.get("error_code") or "") != TOPAZ_SUBMISSION_MARKER:
+                    raise RuntimeError("Topaz pre-submit marker was not durably confirmed")
+
+            async def _persist_topaz_task_id(task_id: str) -> None:
+                task = str(task_id or "").strip()
+                if not task:
+                    raise RuntimeError("Topaz returned an empty prediction ID")
+                ww._update_workspace_image_generation(
+                    generation_id,
+                    {"provider_task_id": task, "status": "processing",
+                     "error_code": None, "error_message": None},
+                )
+                saved = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
+                if str(saved.get("provider_task_id") or "").strip() != task:
+                    raise RuntimeError("Topaz prediction ID persistence was not confirmed")
+                if on_provider_task_id is not None:
+                    maybe = on_provider_task_id(task)
+                    if hasattr(maybe, "__await__"):
+                        await maybe
+
+            if topaz_task_id:
+                await _persist_topaz_task_id(topaz_task_id)
+            topaz_result = await ww._run_workspace_topaz(
+                topaz_params,
+                prediction_id=topaz_task_id or None,
+                on_prediction_id=_persist_topaz_task_id,
             )
             out_bytes, ext = await ww._download_workspace_image_bytes(topaz_result.output_url)
             before_image_url = source_url
@@ -2254,6 +2317,10 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 "error_code": "provider_error" if terminal else "provider_pending",
                 "error_message": "Ошибка генерации" if terminal else "Проверяется статус генерации",
             })
+            raise
+        if provider == "topaz_photo":
+            # The pre-submit marker and/or persisted prediction ID are durable.
+            # Never auto-refund or re-create after an ambiguous create/poll failure.
             raise
         if provider in {"gpt_image_26", "nano_banana_3"} and before_provider_submit is not None:
             # The reliable queue owns settlement. Ambiguous failures never refund.
