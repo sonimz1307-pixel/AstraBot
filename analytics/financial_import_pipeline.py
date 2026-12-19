@@ -1,13 +1,16 @@
 """Parse and persist provider-cost and payment-fee CSV exports.
 
-This explicit staging pipeline composes the existing pure CSV parsers with the
-append-only evidence store. The caller supplies raw CSV text and a connection
-to the isolated analytics staging database; this module never opens connections
-or accesses provider/payment APIs.
+Legacy imports remain staging-only evidence and are not release-certified.
+Authenticated entry points require a trusted signed manifest, exact original
+document bytes, account/source/period binding and matching row controls before
+the first database write. The caller owns the database transaction.
 """
 from analytics.payment_fee_import import parse_payment_fee_csv
 from analytics.provider_cost_import import parse_provider_cost_csv
 from analytics.financial_import_store import persist_financial_import
+from analytics.authenticated_financial_source_coverage import (
+    verify_authenticated_financial_source_coverage,
+)
 
 
 def _validate_document_rows(entries, source_document):
@@ -17,6 +20,42 @@ def _validate_document_rows(entries, source_document):
         raise ValueError("Financial import contains no entries")
     if any(row.get("source_document") != source_document for row in entries):
         raise ValueError("CSV source_document values must match the import document")
+
+
+def _authenticated_import(
+    conn, *, content, source_document, source_kind, parser, manifest,
+    trusted_public_keys, source_system, account_id, period_start, period_end,
+):
+    entries = parser(content)
+    _validate_document_rows(entries, source_document)
+    coverage = verify_authenticated_financial_source_coverage(
+        entries,
+        manifest=manifest,
+        document_contents={source_document: content},
+        trusted_public_keys=trusted_public_keys,
+        source_kind=source_kind,
+        source_system=source_system,
+        account_id=account_id,
+        period_start=period_start,
+        period_end=period_end,
+    )
+    if not coverage["release_eligible"]:
+        raise ValueError(
+            "Authenticated financial import is incomplete; persistence is blocked"
+        )
+    persisted = persist_financial_import(
+        conn,
+        source_kind=source_kind,
+        source_document=source_document,
+        raw_content=content,
+        entries=entries,
+    )
+    return {
+        **persisted,
+        "coverage": coverage,
+        "authenticated": True,
+        "release_eligible": True,
+    }
 
 
 def import_provider_cost_csv_to_staging(conn, *, content, source_document):
@@ -36,4 +75,32 @@ def import_payment_fee_csv_to_staging(conn, *, content, source_document):
     return persist_financial_import(
         conn, source_kind="payment_fee", source_document=source_document,
         raw_content=content, entries=entries,
+    )
+
+
+def import_authenticated_provider_cost_csv_to_staging(
+    conn, *, content, source_document, manifest, trusted_public_keys,
+    source_system, account_id, period_start, period_end,
+):
+    """Verify signed provider invoice provenance and coverage before writing."""
+    return _authenticated_import(
+        conn, content=content, source_document=source_document,
+        source_kind="provider_cost", parser=parse_provider_cost_csv,
+        manifest=manifest, trusted_public_keys=trusted_public_keys,
+        source_system=source_system, account_id=account_id,
+        period_start=period_start, period_end=period_end,
+    )
+
+
+def import_authenticated_payment_fee_csv_to_staging(
+    conn, *, content, source_document, manifest, trusted_public_keys,
+    source_system, account_id, period_start, period_end,
+):
+    """Verify signed processor-fee provenance and coverage before writing."""
+    return _authenticated_import(
+        conn, content=content, source_document=source_document,
+        source_kind="payment_fee", parser=parse_payment_fee_csv,
+        manifest=manifest, trusted_public_keys=trusted_public_keys,
+        source_system=source_system, account_id=account_id,
+        period_start=period_start, period_end=period_end,
     )
