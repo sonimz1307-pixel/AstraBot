@@ -20,7 +20,7 @@ from nano_banana_3_billing import (
 )
 from seedream_5_pro_kie import handle_seedream_5_pro_kie
 from billing_db import add_tokens, ledger_ref_exists
-from wan3_billing import refund_wan3_once
+from wan3_billing import mark_wan3_refund_reconciled
 
 from wan3_kie import (
     Wan3KieError,
@@ -1292,13 +1292,26 @@ async def process_tg_kling3_turbo_video_job(
         if already_refunded:
             return
         await asyncio.to_thread(
-            refund_wan3_once,
+            add_tokens,
             user_id,
             charge_tokens,
             reason=refund_reason,
             ref_id=charge_ref_id,
             meta={"origin": "tg_kling3_turbo_video", "stage": stage, "error": str(error)[:300]},
         )
+        confirmed_refund = await asyncio.to_thread(
+            ledger_ref_exists, reason=refund_reason, ref_id=charge_ref_id
+        )
+        if not confirmed_refund:
+            raise RuntimeError("Kling Turbo refund ledger row was not confirmed")
+        reconciled = await asyncio.to_thread(
+            mark_wan3_refund_reconciled,
+            charge_ref_id,
+            stage="kling3_turbo_refund_ledger_confirmed",
+            charge_reason="kling3_turbo_create",
+        )
+        if not reconciled:
+            raise RuntimeError("Kling Turbo recovery ledger row could not be closed")
 
     try:
         if mode == "image_to_video" and not start_frame_url:
