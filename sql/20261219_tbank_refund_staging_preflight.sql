@@ -25,14 +25,18 @@ SELECT c.conrelid::regclass::text AS table_name, c.conname,
        c.convalidated
 FROM pg_catalog.pg_constraint c
 WHERE c.conrelid IN (
-  'public.nabex_tbank_orders'::regclass,
-  'public.bot_user_balance'::regclass,
-  'public.bot_balance_ledger'::regclass,
-  'public.user_subscriptions'::regclass,
-  'public.subscription_events'::regclass,
-  'public.partner_commissions'::regclass,
-  'public.partner_balances'::regclass,
-  'public.partner_referrals'::regclass
+  SELECT to_regclass(format('public.%I', table_name))
+  FROM (VALUES
+    ('nabex_tbank_orders'),
+    ('bot_user_balance'),
+    ('bot_balance_ledger'),
+    ('user_subscriptions'),
+    ('subscription_events'),
+    ('partner_commissions'),
+    ('partner_balances'),
+    ('partner_referrals')
+  ) AS wanted(table_name)
+  WHERE to_regclass(format('public.%I', table_name)) IS NOT NULL
 )
 ORDER BY table_name, c.conname;
 
