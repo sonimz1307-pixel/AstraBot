@@ -181,7 +181,11 @@ class Kling3KieReliableWorkerTests(unittest.TestCase):
         self.assertIn('"wan3_manual_review_required": True', unknown)
         self.assertIn('charge_reason="kling3_kie_create"', unknown)
         self.assertIn('meta.get("wan3_manual_review_required")', source)
-        self.assertIn('.in_("reason", [WAN3_CHARGE_REASON, "kling3_kie_create"])', (ROOT / "wan3_billing.py").read_text(encoding="utf-8"))
+        billing = (ROOT / "wan3_billing.py").read_text(encoding="utf-8")
+        self.assertIn('"kling3_kie_create"', billing)
+        self.assertIn('"kling3_turbo_create"', billing)
+        self.assertIn('"workspace_topaz_photo"', billing)
+        self.assertIn('.contains("meta", {"wan3_recovery_open": True})', billing)
 
     def test_existing_media_worker_starts_dedicated_kling_consumer(self):
         tree = _tree("worker_workspace_media.py")
@@ -437,9 +441,15 @@ class Kling3KieReconcilerSafetyTests(unittest.TestCase):
         start = source.index("async def _wan3_reconcile_refunds_once")
         end = source.index("async def _wan3_refund_reconciler_loop", start)
         reconciler = source[start:end]
-        guard = 'if bool(meta.get("wan3_manual_review_required")) or bool(meta.get("kling3_provider_submission_started")):'
-        self.assertIn(guard, reconciler)
-        self.assertLess(reconciler.index(guard), reconciler.index("refund_wan3_once"))
+        for marker in (
+            'meta.get("wan3_manual_review_required")',
+            'meta.get("kling3_provider_submission_started")',
+            'meta.get("kling3_turbo_submission_started")',
+            'meta.get("topaz_provider_submission_started")',
+            'meta.get("topaz_manual_review_required")',
+        ):
+            self.assertIn(marker, reconciler)
+        self.assertLess(reconciler.index("topaz_provider_submission_started"), reconciler.index("refund_wan3_once"))
         self.assertIn("provider acceptance is unknown", reconciler)
 
 
