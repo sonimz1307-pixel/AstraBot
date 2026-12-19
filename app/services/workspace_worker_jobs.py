@@ -1782,7 +1782,7 @@ def _topaz_generation_row(generation_id, user_id):
         raise RuntimeError("Topaz generation storage unavailable")
     response = (
         ww.supabase.table(ww._WORKSPACE_IMAGE_GENERATIONS_TABLE)
-        .select("id,status,image_url,provider_task_id,error_code")
+        .select("id,status,image_url,provider_task_id,error_code,source_image_url,preset_slug,model,mode,prompt,resolution,aspect_ratio")
         .eq("id", str(generation_id))
         .eq("user_id", str(user_id))
         .limit(1)
@@ -2172,13 +2172,20 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 **trend_provider_options,
             )
         elif provider == "topaz_photo":
-            preset_settings = ww.get_photo_preset_settings(preset_slug)
-            source_url = await ww._upload_workspace_topaz_input_image(
-                user_id,
-                source_image or b"",
-                filename=job.get("source_filename"),
-                slot=f"topaz_{preset_slug}_worker",
-            )
+            topaz_row = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
+            persisted_source_url = str(topaz_row.get("source_image_url") or "").strip()
+            source_url = persisted_source_url or str(job.get("source_image_url") or "").strip()
+            if not source_url:
+                source_url = await ww._upload_workspace_topaz_input_image(
+                    user_id,
+                    source_image or b"",
+                    filename=job.get("source_filename"),
+                    slot=f"topaz_{preset_slug}_worker",
+                )
+                ww._update_workspace_image_generation(generation_id, {"source_image_url": source_url})
+                topaz_row = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
+                if str(topaz_row.get("source_image_url") or "").strip() != source_url:
+                    raise RuntimeError("Topaz source image URL persistence was not confirmed")
             topaz_params = ww.TopazImageParams(
                 image_url=source_url,
                 enhance_model=str(preset_settings.get("enhance_model") or "Standard V2"),
@@ -2189,7 +2196,6 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 face_enhancement_creativity=float(preset_settings.get("face_enhancement_creativity") or 0.0),
                 face_enhancement_strength=float(preset_settings.get("face_enhancement_strength") or 0.8),
             )
-            topaz_row = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
             if topaz_row.get("status") == "completed" and topaz_row.get("image_url"):
                 return
             topaz_task_id = str(topaz_row.get("provider_task_id") or "").strip()
