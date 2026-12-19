@@ -42,18 +42,9 @@ def project_private_fixture(raw, support):
         out["observed_users"] = users if users >= K else None
         # Do not expose a small complementary group by subtraction.
         out["buyers"] = buyers if buyers >= K and users-buyers >= K else None
-        for field in ("gross_confirmed_kopecks", "observed_refund_kopecks", *COST_FIELDS):
-            if users >= K and field in row and evidence.get(field, 0) >= K:
-                out[field] = row[field]
-        # Never disclose a derived metric that reconstructs a hidden component.
-        dependencies = {
-            "net_after_observed_refunds_kopecks": ("gross_confirmed_kopecks", "observed_refund_kopecks"),
-            "observed_expenses_kopecks": COST_FIELDS,
-            "provisional_cash_contribution_kopecks": ("net_after_observed_refunds_kopecks", "observed_expenses_kopecks"),
-        }
-        for field, parts in dependencies.items():
-            if field in row and evidence.get(field, 0) >= K and all(out[p] is not None for p in parts):
-                out[field] = row[field]
+        # Monetary values stay suppressed until contributor-level dominance
+        # evidence and a reviewed release policy are available. k-anonymity
+        # alone does not prevent one or a few contributors dominating a cell.
         rows[source] = out
     return {"kind": "synthetic_seo_privacy_preview", "synthetic": True,
             "observed_from": report["observed_from"], "as_of": report["as_of"],
