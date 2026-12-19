@@ -498,3 +498,24 @@ historical credits. They must remain unapplied until their advisory-lock
 namespace is verified against the exact existing charge RPCs and the tests
 exercise concurrent charge/refund races. No Supabase or live database was
 queried or changed during this review.
+
+## New Stars failure-acknowledgement finding (read-only audit)
+
+The regular customer Stars successful-payment handler wraps token credit and
+partner enqueue in one broad exception handler. On any exception it notifies
+the user/admin where possible, then returns `{"ok": true}` from the update
+handler. Therefore an enqueue failure after a successful token credit is not
+signalled as retryable to the Telegram update transport. A credit failure is
+also converted to a handled response without a durable retry record.
+
+This is separate from the missing atomic `ref_id` issue. It means the current
+Stars path has no demonstrated durable recovery for either the token-credit
+step or the subsequent partner-event delivery. Do not merely change the return
+value to an error: that could cause Telegram to redeliver the update and
+duplicate a non-idempotent credit. First implement a durable payment-intent /
+settlement state machine keyed by Telegram's immutable charge ID, with atomic
+credit plus partner outbox persistence, then acknowledge the update only
+after the database confirms committed or safely replayed state. Missing charge
+IDs must be quarantined for reconciliation, never replaced by invoice payload.
+
+No Stars handler, live database, or Supabase object was changed in this audit.
