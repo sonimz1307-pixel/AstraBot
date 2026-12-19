@@ -99,9 +99,10 @@ class Kling45BillingTests(unittest.TestCase):
         response.execute.return_value.data = [{"meta": {}}, {"meta": {}}]
         client = MagicMock()
         client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value = response
-        with patch.object(kling45_billing, "supabase", client):
+        with patch.object(kling45_billing, "supabase", client), \
+             patch.object(kling45_billing, "resolve_billing_user_id", return_value=7):
             with self.assertRaises(RuntimeError):
-                kling45_billing.load_kling45_task_id("00000000-0000-0000-0000-000000000123")
+                kling45_billing.load_kling45_task_id(7, "00000000-0000-0000-0000-000000000123")
 
 
     def test_task_id_persistence_is_bound_to_canonical_user_and_exact_debit(self):
