@@ -31,6 +31,7 @@ declare
     v_existing_reason text;
     v_meta jsonb;
     v_existing_meta jsonb;
+    v_existing_count integer;
 begin
     if p_telegram_user_id is null or p_telegram_user_id <= 0 then
         raise exception 'WAN3_INVALID_USER_ID' using errcode = '22023';
@@ -86,6 +87,16 @@ begin
        and l.ref_id = p_ref_id
      order by l.created_at asc nulls last, l.id asc
      limit 1;
+
+    if p_reason = 'kling3_kie_create' then
+        select count(*) into v_existing_count
+          from public.bot_balance_ledger l
+         where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create')
+           and l.ref_id = p_ref_id;
+        if v_existing_count > 1 then
+            raise exception 'KLING3_IDEMPOTENCY_SOURCE_CONFLICT' using errcode = '23505';
+        end if;
+    end if;
 
     if found then
         if v_existing_reason is distinct from p_reason
