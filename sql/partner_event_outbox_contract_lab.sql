@@ -485,7 +485,8 @@ DECLARE v_orphan integer; v_unexpected integer;
 BEGIN
   SELECT count(*) INTO v_orphan
   FROM partner_outbox_lab.payment_event_reconciliation
-  WHERE disposition='orphan_outbox';
+  WHERE provider='yookassa' AND payment_id='yk-orphan-outbox'
+    AND disposition='orphan_outbox';
   IF v_orphan <> 1 THEN
     RAISE EXCEPTION 'orphan outbox event was not detected: %',v_orphan;
   END IF;
