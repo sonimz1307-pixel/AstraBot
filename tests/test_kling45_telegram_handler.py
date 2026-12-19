@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+import os
+import unittest
+from unittest.mock import AsyncMock, patch
+
+import kling45_telegram_handler as handler
+
+
+class Kling45TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
+    def _deps(self):
+        return {
+            "tg_send_message": AsyncMock(),
+            "_main_menu_for": lambda _uid: {"keyboard": []},
+            "_set_mode": lambda *_args: None,
+            "_now": lambda: 123,
+            "sb_clear_user_state": lambda _uid: None,
+            "_is_nav_or_menu_text": lambda _text: False,
+            "queue_name": "kling45-test",
+        }
+
+    def _state(self):
+        return {"mode": "kling45_wait_prompt", "kling45_settings": {"duration": 5, "resolution": "1080p"}}
+
+    async def test_disabled_flag_never_charges_or_enqueues(self):
+        deps = self._deps()
+        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "0"}), \
+             patch.object(handler, "charge_kling45_once") as charge, \
+             patch.object(handler, "enqueue_reliable_job", new=AsyncMock()) as enqueue:
+            handled = await handler.handle_kling45_wait_prompt(
+                chat_id=10, user_id=10, incoming_text="cinematic city", st=self._state(), deps=deps
+            )
+        self.assertTrue(handled)
+        charge.assert_not_called()
+        enqueue.assert_not_awaited()
+
+    async def test_success_uses_atomic_charge_and_reliable_queue(self):
+        deps = self._deps()
+        job_capture = {}
+
+        async def enqueue(job, *, queue_name, dedupe_ttl_sec):
+            job_capture.update(job)
+            self.assertEqual(queue_name, "kling45-test")
+            self.assertEqual(dedupe_ttl_sec, 0)
+            return job["job_id"]
+
+        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "1"}), \
+             patch.object(handler, "charge_kling45_once", return_value={"ok": True}) as charge, \
+             patch.object(handler, "enqueue_reliable_job", new=enqueue), \
+             patch.object(handler, "ensure_user_row") as ensure:
+            handled = await handler.handle_kling45_wait_prompt(
+                chat_id=10, user_id=10, incoming_text="cinematic city", st=self._state(), deps=deps
+            )
+        self.assertTrue(handled)
+        ensure.assert_called_once_with(10)
+        charge.assert_called_once()
+        self.assertEqual(job_capture["kind"], "tg_kling45_video_run")
+        self.assertEqual(job_capture["prompt"], "cinematic city")
+        self.assertEqual(job_capture["charge_tokens"], 20)
+
+    async def test_uncertain_enqueue_keeps_charge_and_warns_do_not_retry(self):
+        deps = self._deps()
+        state = self._state()
+        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "1"}), \
+             patch.object(handler, "charge_kling45_once", return_value={"ok": True}), \
+             patch.object(handler, "enqueue_reliable_job", new=AsyncMock(side_effect=RuntimeError("redis timeout"))), \
+             patch.object(handler, "reliable_job_was_enqueued", new=AsyncMock(return_value=None)), \
+             patch.object(handler, "refund_kling45_once") as refund:
+            handled = await handler.handle_kling45_wait_prompt(
+                chat_id=10, user_id=10, incoming_text="cinematic city", st=state, deps=deps
+            )
+        self.assertTrue(handled)
+        refund.assert_not_called()
+        sent = deps["tg_send_message"].await_args.args[1]
+        self.assertIn("повторно запускать", sent)
+
+    async def test_proven_enqueue_failure_refunds_once(self):
+        deps = self._deps()
+        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "1"}), \
+             patch.object(handler, "charge_kling45_once", return_value={"ok": True}), \
+             patch.object(handler, "enqueue_reliable_job", new=AsyncMock(side_effect=RuntimeError("redis down"))), \
+             patch.object(handler, "reliable_job_was_enqueued", new=AsyncMock(return_value=False)), \
+             patch.object(handler, "refund_kling45_once", return_value=True) as refund:
+            handled = await handler.handle_kling45_wait_prompt(
+                chat_id=10, user_id=10, incoming_text="cinematic city", st=self._state(), deps=deps
+            )
+        self.assertTrue(handled)
+        refund.assert_called_once()
+
+    async def test_charge_outcome_unknown_does_not_enqueue_or_suggest_retry(self):
+        deps = self._deps()
+        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "1"}), \
+             patch.object(handler, "charge_kling45_once", side_effect=RuntimeError("debit outcome is unconfirmed")), \
+             patch.object(handler, "enqueue_reliable_job", new=AsyncMock()) as enqueue:
+            handled = await handler.handle_kling45_wait_prompt(
+                chat_id=10, user_id=10, incoming_text="cinematic city", st=self._state(), deps=deps
+            )
+        self.assertTrue(handled)
+        enqueue.assert_not_awaited()
+        sent = deps["tg_send_message"].await_args.args[1]
+        self.assertIn("Не повторяй запуск", sent)
+
+
+if __name__ == "__main__":
+    unittest.main()
