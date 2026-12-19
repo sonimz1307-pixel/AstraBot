@@ -144,6 +144,31 @@ class FinancialReconciliationTests(unittest.TestCase):
         manifest.assert_not_called()
         register.assert_not_called()
 
+    def test_unsigned_provider_coverage_never_enters_financial_statement(self):
+        unsigned = dict(self.invoice, source_coverage_authenticity_verified=False,
+                        invoice_verified=False)
+        with patch("analytics.financial_reconciliation.reconcile_yookassa_cash",
+                   return_value=self.cash), patch(
+            "analytics.financial_reconciliation.reconcile_imported_provider_costs",
+            return_value=unsigned,
+        ):
+            result = reconcile_selected_cash_statement(
+                self.billing, self.staging,
+                payment_ids=["payment-1"], expected_refunds=[], expected_fee_ids=["fee-1"],
+                provider_invoices={"kie": {
+                    "source_documents": ["kie.csv"],
+                    "expected_entry_ids": ["kie-entry-1"],
+                    "expected_source_system": "kie-billing-export",
+                    "expected_account_id": "kie-account-main",
+                    "period_start": "2026-12-01",
+                    "period_end": "2027-01-01",
+                }},
+                operating_expense_entries=[], tax_entries=[],
+                verified_scope_ref="scope:december-2026",
+            )
+        self.assertIsNone(result["provider_costs"])
+        self.assertIsNone(result["cash_surplus_after_tax"])
+
     def test_unreconciled_provider_invoice_keeps_total_and_profit_unknown(self):
         with patch("analytics.financial_reconciliation.reconcile_yookassa_cash",
                    return_value=self.cash), patch(
