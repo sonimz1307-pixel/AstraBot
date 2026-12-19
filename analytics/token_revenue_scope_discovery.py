@@ -64,11 +64,21 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
     payment_ids = set()
     charge_refs = {}
     owners = set()
-    blockers = [
+    history_ids = [row[0] for row in rows]
+    period_ids = [row[0] for row in period_rows]
+    blockers = []
+    if len(history_ids) != len(set(history_ids)):
+        blockers.append({"reason": "duplicate_ledger_id_in_owner_history"})
+    if len(period_ids) != len(set(period_ids)):
+        blockers.append({"reason": "duplicate_ledger_id_in_reporting_period"})
+    if not set(period_ids).issubset(set(history_ids)):
+        blockers.append({"reason": "reporting_period_ledger_missing_from_owner_history"})
+    blockers.extend([
+
         {"ledger_id": row[0], "reason": "invalid_ledger_owner_in_reporting_period"}
         for row in period_rows
         if type(row[1]) is not int or row[1] <= 0
-    ]
+    ])
     tbank_required = False
     bonus_required = False
     seen_owner_timestamps = set()
