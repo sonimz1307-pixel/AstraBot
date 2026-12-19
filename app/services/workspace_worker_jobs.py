@@ -1122,6 +1122,7 @@ async def process_tg_veo_relax_video_job(
 async def process_tg_kling3_kie_video_job(
     job: Dict[str, Any],
     on_provider_task_id: Optional[Callable[[str], Any]] = None,
+    before_provider_submit: Optional[Callable[[], Any]] = None,
 ) -> bool:
     """Process Telegram Kling 3.0 - New with durable taskId-based recovery."""
     chat_id = int(job.get("chat_id") or 0)
@@ -1173,6 +1174,11 @@ async def process_tg_kling3_kie_video_job(
 
     try:
         if not known_task_id:
+            if before_provider_submit is None:
+                raise RuntimeError("Kling reliable worker has no durable pre-submit marker callback")
+            marker_result = before_provider_submit()
+            if hasattr(marker_result, "__await__"):
+                await marker_result
             try:
                 created = await create_kling3_kie_task(
                     prompt=str(job.get("prompt") or ""),
