@@ -30,16 +30,24 @@ These are reference calculations, not a live KIE account quote. They exclude FX 
 `kling45_billing.py` calls the shared `nabex_wan3_charge_once` RPC with the new `kling45_video` reason. The checked-in `docs/NANO_BANANA_3_CHARGE_CANDIDATE.sql` currently allowlists only `wan3_video`, `seedance25_video` and `nano_banana_3`; therefore the Kling 4.5 reason is not supported by that candidate. The generic atomic refund candidate also lacks `kling45_video_refund` and its source mapping. This PR adds two separate, manual-only proposals: `docs/KLING45_CHARGE_ALLOWLIST_CANDIDATE.sql` and `docs/KLING45_REFUND_ALLOWLIST_CANDIDATE.sql`, plus the application-level source/refund mapping. These files are not migrations and have not been applied. Supabase remains untouched. Before any customer activation, review both candidates against the exact live RPC definitions and grants, obtain explicit database-change approval, then verify an isolated staging debit, taskId persistence and idempotent refund. Until all of that is complete, the billing path is not production-ready and the feature must remain disabled.
 
 ## Safety and rollout
-The adapter is isolated in `kling45_kie.py`; `kling45_runner.py` creates a task once, persists the returned taskId through a callback before polling, resumes only by a known taskId, and uses bounded backoff. It does not activate generation, change existing tariffs, or submit provider requests during tests. A provisional retail pricing helper is isolated in `kling45_pricing.py`: 1 token/sec at 480p and 4 tokens/sec at 1080p. These are planning values only, not an approved customer tariff. The helper is not yet wired into customer billing or displayed in the UI; verify the live KIE account price and calculate margin before enabling paid traffic. No paid generation, top-up, Supabase change, production deployment, or secrets change is part of this work.
 
-Before enabling customer surfaces, finish:
-1. Add the model to authenticated Workspace API validation and server-side billing only after the Kling 4.5 charge/refund RPC allowlists have been explicitly migrated and staging-verified.
-2. Add durable taskId persistence/recovery and confirmed idempotent refund behavior.
-3. Add Workspace and Telegram UI/menu parity and tariff display.
-4. Add mock integration tests for provider task lifecycle and reliable queue recovery, including the ambiguous createTask response case.
-5. KIE documents `callBackUrl` and HMAC verification using `KIE_WEBHOOK_HMAC_KEY`, `X-Webhook-Timestamp` and `X-Webhook-Signature`. The signature verifier is isolated in `kling45_webhook.py` with unit tests, but no callback route is wired yet. Keep polling until the callback route, authoritative status lookup, idempotent completion handling and the secret are configured.
-6. Add the separate 480p draft-to-1080p promotion flow only after explicit tariff approval; every promotion is a separately billed KIE task and the draft expires for promotion after 14 days.
-7. Keep generation feature-flagged off until tariff and staging checks pass.
+The adapter is isolated in `kling45_kie.py`; `kling45_runner.py` creates a task once, persists the returned taskId through a callback before polling, resumes only by a known taskId, and uses bounded backoff. The Telegram worker uses a dedicated reliable Redis queue, verifies the queue is isolated from other model queues, persists taskId in the exact verified charge row, renews its lease, and does not refund ambiguous provider outcomes. These are code-level contracts covered by offline tests; they are not evidence of a live provider or staging run.
+
+The provisional pricing helper is wired into the locked Workspace preview: 480p — 1 token/sec, 1080p — 4 tokens/sec, duration 3–45 sec. This is a planning tariff, not an approved customer tariff. The current Workspace UI shows a Preview model and the API rejects Kling 4.5 before any charge because `KLING45_WORKSPACE_GENERATION_ENABLED = False`. Telegram has a gated `/kling45` prompt entry; its current flow uses default 1080p/5 sec unless settings are supplied by state. A complete Telegram settings/menu surface is not yet implemented.
+
+The Telegram charge and refund functions depend on allowlist extensions to shared database RPCs. The two `*_ALLOWLIST_CANDIDATE.sql` files are review-only proposals, not migrations. No Supabase RPC or schema has been changed. The worker is disabled unless `KLING45_WORKER_ENABLED=1`; Telegram generation is disabled unless `KLING45_TG_ENABLED=1`. Do not enable either flag until the database candidates are reviewed, explicitly approved, applied only to isolated staging, and verified there.
+
+The KIE webhook signature verifier is isolated and unit-tested, but no callback route is wired; polling remains the recovery mechanism. No live KIE account quote, live provider generation, paid traffic, production deployment, secret change, or database migration is confirmed by this PR.
+
+## Remaining release gates
+
+1. Obtain successful CI results for the current PR head, including the disposable PostgreSQL candidate tests and all Kling 4.5 unit/worker tests.
+2. Review the charge/refund candidate SQL against the exact staging RPC definitions, function owners and grants. Obtain explicit approval before applying any database change; do not touch Production or Supabase without that approval.
+3. Complete Telegram settings/menu controls for duration and resolution, or clearly limit the first release to documented defaults.
+4. Run an isolated staging debit, queue enqueue, taskId persistence, task resume, terminal failure and idempotent refund test using a fake provider or an explicitly approved non-billable test path.
+5. Verify the current KIE account price and all-in cost before approving the retail tariff; reference FX estimates are not a live quote.
+6. Decide separately whether to implement the callback route and the 480p draft-to-1080p promotion flow. Neither is required for the current polling-only locked preview.
+7. Keep Workspace API, Telegram and worker generation flags off until all relevant gates pass.
 
 Official KIE docs:
 - https://docs.kie.ai/market/kling/v4-5-preview-text-to-video
