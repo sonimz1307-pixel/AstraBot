@@ -8,8 +8,9 @@ KLING45_MODEL_SLUG = "kling-4.5-preview"
 
 # NABEX token face value is 9 RUB. KIE's currently published promotional
 # costs are approximately 3.67 RUB/sec at 480p and 14.77 RUB/sec at 1080p
-# using the 2026-12-19 USD/RUB reference rate. Retail rates below preserve
-# approximately the existing Kling 3.0 gross-margin profile.
+# using the 2026-12-19 USD/RUB reference rate. Against Kling's published
+# non-promotional prices ($0.049/$0.197 per second), the same retail rates
+# still preserve approximately a 54% gross-margin floor at that FX snapshot.
 KLING45_TOKENS_PER_SEC = {
     "480p": 1,
     "1080p": 4,
