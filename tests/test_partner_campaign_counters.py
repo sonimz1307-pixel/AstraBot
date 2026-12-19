@@ -105,7 +105,8 @@ class PartnerCampaignCounterTests(unittest.IsolatedAsyncioTestCase):
         minute = int(now.timestamp()) // 60
         seen_key = f"{counters.PREFIX}:seen:NAB123:telegram:{day}"
         counter_key = f"{counters.PREFIX}:day:NAB123:{day}"
-        rate_key = f"{counters.PREFIX}:validation-rate:{minute}"\n        ref_rate_key = f"{counters.PREFIX}:validation-ref-rate:NAB123:{minute}"
+        rate_key = f"{counters.PREFIX}:validation-rate:{minute}"
+        ref_rate_key = f"{counters.PREFIX}:validation-ref-rate:NAB123:{minute}"
         try:
             await client.delete(seen_key, counter_key, rate_key, ref_rate_key)
             event_id = "00000000-0000-0000-0000-000000000003"
