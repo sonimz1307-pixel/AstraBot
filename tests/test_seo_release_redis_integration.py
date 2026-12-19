@@ -39,6 +39,18 @@ class RedisReleaseIntegrationTests(unittest.TestCase):
         self.assertTrue(claim_fixture_release(self.client, self.secret,
                                               "fixture-release-c", disjoint))
 
+
+    def test_duplicate_release_id_blocked_across_disjoint_cohorts(self):
+        self.assertTrue(claim_fixture_release(self.client, self.secret,
+                                              "fixture-global-report-id", self.group))
+        disjoint = {f"fixture-disjoint-{i}" for i in range(5)}
+        self.assertFalse(claim_fixture_release(self.client, self.secret,
+                                               "fixture-global-report-id", disjoint))
+        active = list(self.client.scan_iter("nabex:seo:fixture:release-id:v1:*"))
+        history = list(self.client.scan_iter("nabex:seo:fixture:release-id-history:v1:*"))
+        self.assertEqual(len(active), 1)
+        self.assertEqual(len(history), 1)
+
     def test_claim_keys_have_expiry(self):
         self.assertTrue(claim_fixture_release(self.client, self.secret,
                                               "fixture-release-a", self.group,
