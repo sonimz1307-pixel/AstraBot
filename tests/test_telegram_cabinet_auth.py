@@ -108,6 +108,20 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await self.scope['_handle_account_entry_message'](self.message('/cabinet', private=False)))
         self.assertNotIn('reply_markup', self.send.call_args.kwargs)
 
+    def test_request_identity_requires_fresh_signed_init_data_and_ignores_client_uid(self):
+        resolve = self.scope['_tg_user_id_from_request']
+        self.assertEqual(resolve(self.request(signed_data(uid=42))), 42)
+        self.assertEqual(resolve(self.request('')), 0)
+        self.assertEqual(resolve(self.request(signed_data(age=90000))), 0)
+        self.assertEqual(resolve(self.request(signed_data().replace('offline-session', 'forged'))), 0)
+        self.assertEqual(resolve(self.request(signed_data(token='another-bot'))), 0)
+
+    def test_request_identity_never_falls_back_to_query_or_body_user_id(self):
+        resolve = self.scope['_tg_user_id_from_request']
+        request = self.request('')
+        self.assertEqual(request.query_params['uid'], '777')
+        self.assertEqual(resolve(request, {'uid': 888, 'user_id': 999}), 0)
+
     async def test_reply_keyboard_without_init_data_cannot_write_email_or_create_payment(self):
         for route in ['tg_topup_create', 'tg_subscription_create']:
             with self.subTest(route=route):
