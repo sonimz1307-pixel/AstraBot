@@ -92,6 +92,14 @@ class RedisReleaseIntegrationTests(unittest.TestCase):
         self.assertFalse(claim_fixture_release(self.client, self.secret,
                                                "fixture-persist-replay", self.group,
                                                ttl_seconds=3600))
+        disjoint = {f"fixture-after-restart-{i}" for i in range(5)}
+        self.assertFalse(claim_fixture_release(self.client, self.secret,
+                                               "fixture-persist-release", disjoint,
+                                               ttl_seconds=3600))
+        release_ids = list(self.client.scan_iter("nabex:seo:fixture:release-id:v1:*"))
+        release_history = list(self.client.scan_iter("nabex:seo:fixture:release-id-history:v1:*"))
+        self.assertEqual(len(release_ids), 1)
+        self.assertEqual(len(release_history), 1)
 
     def test_delete_leaves_tombstone_and_blocks_delayed_replay(self):
         self.assertTrue(claim_fixture_release(self.client, self.secret,
