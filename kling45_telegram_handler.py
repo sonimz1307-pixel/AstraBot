@@ -98,7 +98,10 @@ async def handle_kling45_wait_prompt(
         return True
     except Exception as exc:
         if charge is not None:
-            proof = await reliable_job_was_enqueued(queue_name=queue_name, job_id=job_id)
+            try:
+                proof = await reliable_job_was_enqueued(queue_name=queue_name, job_id=job_id)
+            except Exception:
+                proof = None
             if proof is not False:
                 await tg_send_message(
                     chat_id,
