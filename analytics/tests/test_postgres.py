@@ -821,7 +821,7 @@ class PostgresTests(unittest.TestCase):
                     (191006, '2026-06-02 09:30Z', 2, 'account_balance_merge', '{}', 'alias-transfer', 19101)
                 """)
             c.commit()
-            with self.assertRaisesRegex(ValueError, "missing or unclassified ledger entries"):
+            with self.assertRaisesRegex(ValueError, "canonical FIFO replay"):
                 reconcile_yookassa_token_revenue(c, **args)
 
     def test_yookassa_attribution_detects_generation_refunds_by_ref_and_original_tag(self):
