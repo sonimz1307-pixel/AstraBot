@@ -519,3 +519,66 @@ after the database confirms committed or safely replayed state. Missing charge
 IDs must be quarantined for reconciliation, never replaced by invoice payload.
 
 No Stars handler, live database, or Supabase object was changed in this audit.
+
+## Implementation blueprint — payment settlement boundary (review-only)
+
+The repository audit establishes three distinct boundaries; they must not be
+collapsed into a Python pre-check:
+
+1. **Buyer credit:** `billing_db.add_tokens()` forwards `p_ref_id` to
+   `nabex_balance_change`, but assigns a fresh ledger UUID per call and does
+   not itself enforce uniqueness. The deployed RPC and ledger constraints are
+   not present in this repository.
+2. **Partner commission:** YooKassa, T-Bank and Stars currently call the partner
+   RPC/Redis path after the buyer credit. These are separate effects today.
+3. **Transport acknowledgement:** webhook/update handlers can acknowledge
+   after the buyer credit even if partner delivery did not become durable.
+
+Required target contract for a future, explicitly approved database change:
+
+- A payment-intent row is keyed by a provider-scoped immutable identity:
+  `(provider, provider_charge_id)`. Keep provider namespaces distinct; do not
+  silently assume charge IDs are globally unique across providers.
+- Persist an immutable payload fingerprint over buyer identity, amount/currency,
+  token quantity, product/pack identifier, and referral/workspace identity.
+  A replay with a changed fingerprint is a hard conflict, not a duplicate.
+- One database RPC performs, in a single transaction: insert-or-validate the
+  payment intent; credit buyer balance once; append the ledger row; append the
+  partner outbox event (including explicit no-referral outcome); and mark the
+  intent settled. A transaction rollback must undo all these effects.
+- The RPC returns a typed result: `applied`, `duplicate_same_payload`,
+  `payload_conflict`, or `quarantined_missing_identity`. Only the first two
+  are safely acknowledgeable. Do not convert an unknown/malformed response
+  into success.
+- Outbox delivery uses a stable event ID and independent lease/attempt state.
+  Worker ACK occurs only after the commission RPC confirms either a committed
+  commission or an explicit successful no-referral no-op. Transport errors and
+  negative/malformed results remain retryable; terminal failures remain
+  inspectable and must not be silently discarded.
+- Refunds have their own provider-scoped immutable refund identity and source
+  payment reference. Partial refunds accumulate against the original paid
+  amount and token grant; cumulative refunds cannot exceed either. Replays
+  with identical payloads are no-ops; changed payloads conflict.
+
+Required disposable-PostgreSQL tests before requesting approval:
+- concurrent same-charge replay: exactly one buyer credit, ledger row and outbox row;
+- same charge ID with changed buyer, amount, currency, pack/tokens or referral: hard conflict and no balance mutation;
+- same raw charge ID under two providers: distinct identities;
+- missing Stars charge ID: quarantined, no credit, no invoice-payload fallback;
+- worker crash after DB commit but before queue ACK: one eventual commission;
+- no-referral explicit success versus unknown RPC response;
+- two concurrent partial refunds plus replay: cumulative caps remain enforced;
+- charge/refund race and refund of an already-refunded or ambiguous source.
+
+Deployment order after separate permission:
+1. inspect and snapshot exact staging RPC definitions, table constraints and
+   current ledger/refund rows (read-only);
+2. adapt migration to observed schema and prove rollback on disposable PostgreSQL;
+3. apply only to authorized staging, verify balances and outbox rows;
+4. run non-monetary contract tests and replay tests;
+5. only then request separate approval for production rollout.
+
+Until those prerequisites are met, keep the current payment handlers unchanged.
+This blueprint is not a migration and does not authorize any database access or
+deployment. No Production, `main`, Supabase, or paid generation changes were
+made while preparing it.
