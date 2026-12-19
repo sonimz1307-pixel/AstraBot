@@ -450,3 +450,24 @@ around `add_tokens`: concurrent webhook deliveries can race between the check
 and the credit. The required uniqueness/transaction contract must be verified
 against the actual deployed billing RPC and database schema first. This review
 did not query or change Supabase or any live database.
+
+## Refined Stars audit: deterministic helper exists but customer top-up does not use it
+
+A follow-up read-only inspection found `_payment_ledger_ref()` in `main.py`.
+It creates a stable UUIDv5 from provider plus charge ID (or payload fallback)
+because `bot_balance_ledger.ref_id` is UUID-typed. The admin-only Stars package
+uses this helper and passes the result as `ref_id`.
+
+The regular customer `stars_topup` path does not call the helper and does not
+pass `ref_id` to `billing_db.add_tokens()`. It therefore receives a fresh
+ledger UUID on each webhook invocation. The partner event also still falls
+back to invoice payload when Telegram Charge ID is empty.
+
+This narrows the finding: a deterministic identity helper is already present,
+but its existence alone does not establish atomic idempotency. Before wiring it
+into the customer path, verify the deployed `nabex_balance_change` function's
+behavior for repeated `p_ref_id` values and whether the ledger has an enforced
+unique constraint on the intended idempotency key. A Python-side existence
+check is not sufficient for concurrent deliveries.
+
+No live Supabase schema or function was queried or changed in this audit.
