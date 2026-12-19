@@ -64,6 +64,14 @@ When found in the billing ledger, the worker restores the Redis task state and r
 
 Regression tests cover ledger fallback and Redis precedence. This protects task-state loss when the reliable stream entry is redelivered. It does not reconstruct a completely lost stream entry or its original prompt payload; that separate disaster-recovery path remains open and must not be described as solved.
 
+## Provider-accepted / taskId-not-yet-persisted crash window
+
+A second replay audit found a narrower but serious crash window: KIE may accept `createTask`, then the worker may terminate before the returned taskId is written to Redis and the source debit. A redelivered stream entry would otherwise have no taskId and could call `createTask` again.
+
+The worker now writes `kling3_provider_submission_started=true` to the exact `kling3_kie_create` source debit before making the provider request. If a later delivery has no taskId but finds this marker (or the existing manual-review marker), it raises the ambiguous-submission path and is quarantined for manual review instead of creating another provider task. The pre-submit marker must be confirmed in the billing ledger; if that write fails, the provider call is not made.
+
+Regression coverage asserts that the marker callback runs before the provider create call and that both the submission-started and manual-review ledger markers block a second create. This deliberately favors a manual-review false positive over duplicate paid provider submissions.
+
 ## Full Redis stream-entry loss: recovery is not yet complete
 
 A follow-up repository audit checked for an existing independent durable job-payload store:
