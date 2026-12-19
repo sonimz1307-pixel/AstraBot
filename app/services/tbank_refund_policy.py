@@ -51,7 +51,7 @@ def calculate_verified_refund_delta(
     The verified amount must not be copied from an ambiguous Amount field.
     This helper is intentionally strict and has no provider/API access.
     """
-    if provider_status not in {"REFUNDED", "PARTIAL_REFUNDED"}:
+    if not isinstance(provider_status, str) or provider_status not in {"REFUNDED", "PARTIAL_REFUNDED"}:
         raise RefundSnapshotError("provider status is not a settled refund")
     values = (original_amount_kopecks, previous_cumulative_kopecks, verified_cumulative_kopecks)
     if any(type(value) is not int for value in values):
