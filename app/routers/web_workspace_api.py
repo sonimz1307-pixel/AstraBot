@@ -10007,10 +10007,30 @@ async def workspace_image_run(
 
     try:
         if cost > 0 and reason:
-            try:
-                add_tokens(uid, -cost, reason=reason, ref_id=ref_id, meta={"origin": "workspace_image", "provider": provider, "mode": mode})
-            except TypeError:
-                add_tokens(uid, -int(cost), reason=reason)
+            if provider == "topaz_photo":
+                charge_wan3_once(
+                    uid,
+                    int(cost),
+                    reason=reason,
+                    ref_id=ref_id,
+                    meta={
+                        "origin": "workspace_image",
+                        "provider": "topaz_photo",
+                        "model": str(model or "Topaz Photo Upscale"),
+                        "preset_slug": str(preset_slug or "standard"),
+                        "generation_id": str(generation_id),
+                        "wan3_recovery_open": True,
+                        "wan3_job_id": str(generation_id),
+                        "wan3_queue_name": WORKSPACE_IMAGE_QUEUE_NAME,
+                        "wan3_refund_reason": "workspace_topaz_photo_refund",
+                        "wan3_refund_tokens": int(cost),
+                    },
+                )
+            else:
+                try:
+                    add_tokens(uid, -cost, reason=reason, ref_id=ref_id, meta={"origin": "workspace_image", "provider": provider, "mode": mode})
+                except TypeError:
+                    add_tokens(uid, -int(cost), reason=reason)
             charged = True
 
         source_image_urls = []
@@ -10090,10 +10110,25 @@ async def workspace_image_run(
     except HTTPException:
         if charged:
             try:
-                try:
-                    add_tokens(uid, cost, reason=f"{reason}_refund", ref_id=ref_id or uuid4().hex, meta={"origin": "workspace_image", "stage": "route_http_exception"})
-                except TypeError:
-                    add_tokens(uid, int(cost), reason=f"{reason}_refund")
+                if provider == "topaz_photo":
+                    mark_wan3_refund_pending(
+                        ref_id,
+                        job_id=str(generation_id),
+                        queue_name=WORKSPACE_IMAGE_QUEUE_NAME,
+                        tokens=int(cost),
+                        refund_reason="workspace_topaz_photo_refund",
+                        stage="route_http_exception",
+                        charge_reason="workspace_topaz_photo",
+                    )
+                    refund_wan3_once(
+                        uid, int(cost), reason="workspace_topaz_photo_refund", ref_id=ref_id,
+                        meta={"origin": "workspace_image", "stage": "route_http_exception", "generation_id": str(generation_id)},
+                    )
+                else:
+                    try:
+                        add_tokens(uid, cost, reason=f"{reason}_refund", ref_id=ref_id or uuid4().hex, meta={"origin": "workspace_image", "stage": "route_http_exception"})
+                    except TypeError:
+                        add_tokens(uid, int(cost), reason=f"{reason}_refund")
             except Exception:
                 pass
         _mark_workspace_image_generation_failed(generation_id, "Queueing failed", error_code="queue_error")
@@ -10101,10 +10136,26 @@ async def workspace_image_run(
     except Exception as e:
         if charged:
             try:
-                try:
-                    add_tokens(uid, cost, reason=f"{reason}_refund", ref_id=ref_id or uuid4().hex, meta={"origin": "workspace_image", "error": str(e)})
-                except TypeError:
-                    add_tokens(uid, int(cost), reason=f"{reason}_refund")
+                if provider == "topaz_photo":
+                    mark_wan3_refund_pending(
+                        ref_id,
+                        job_id=str(generation_id),
+                        queue_name=WORKSPACE_IMAGE_QUEUE_NAME,
+                        tokens=int(cost),
+                        refund_reason="workspace_topaz_photo_refund",
+                        stage="queue_enqueue_failed",
+                        error=str(e),
+                        charge_reason="workspace_topaz_photo",
+                    )
+                    refund_wan3_once(
+                        uid, int(cost), reason="workspace_topaz_photo_refund", ref_id=ref_id,
+                        meta={"origin": "workspace_image", "stage": "queue_enqueue_failed", "error": str(e)[:300], "generation_id": str(generation_id)},
+                    )
+                else:
+                    try:
+                        add_tokens(uid, cost, reason=f"{reason}_refund", ref_id=ref_id or uuid4().hex, meta={"origin": "workspace_image", "error": str(e)})
+                    except TypeError:
+                        add_tokens(uid, int(cost), reason=f"{reason}_refund")
             except Exception:
                 pass
         _mark_workspace_image_generation_failed(generation_id, str(e), error_code="queue_error")
