@@ -8,24 +8,24 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(String(error?.message || error)));
+  // Keep the browser fully offline and inject one deterministic Voice module failure
+  // through the same route handler, avoiding route-priority ambiguity.
+  let voiceModuleRequests = 0;
   await page.route('**/*', (route) => {
-    const url = new URL(route.request().url());
+    const requestUrl = route.request().url();
+    const url = new URL(requestUrl);
+    if (url.pathname.endsWith('/nabex-voice-workspace.mjs')) {
+      voiceModuleRequests += 1;
+      if (voiceModuleRequests === 1) {
+        return route.fulfill({
+          status: 503,
+          contentType: 'text/javascript',
+          body: 'throw new Error("Intentional Voice module import failure for retry regression");',
+        });
+      }
+    }
     if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') return route.continue();
     return route.abort();
-  });
-
-  // Exercise the UI-level retry path, not only the registry's isolated retry contract.
-  let voiceModuleRequests = 0;
-  await page.route(/nabex-voice-workspace\.mjs(?:\?|$)/, (route) => {
-    voiceModuleRequests += 1;
-    if (voiceModuleRequests === 1) {
-      return route.fulfill({
-        status: 503,
-        contentType: 'text/javascript',
-        body: 'throw new Error("Intentional Voice module import failure for retry regression");',
-      });
-    }
-    return route.continue();
   });
 
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
