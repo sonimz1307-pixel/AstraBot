@@ -15,6 +15,22 @@ Therefore an applied payment whose partner enqueue fails can fall outside that
 recovery query. Webhook retry is a useful second chance, not a durable delivery
 record.
 
+## Additional verified queue acknowledgement gap
+
+The Redis Streams partner worker already has lease heartbeats, retry handling,
+terminal-state tracking and a dead-letter queue. However, the top-up dispatcher
+previously treated every normal return from `apply_topup_event` as successful.
+That service can return a structured `{ok: false, reason: ...}` response for
+rejected/invalid commission requests without raising an exception. The worker
+would then mark the event completed and ACK it.
+
+The separate worker change in this PR now requires an explicit
+`result.ok is True` for partner top-up events. A negative or malformed response
+raises, so the existing reliable queue retry/dead-letter path can handle it.
+Regression tests cover negative and malformed responses as well as RPC
+exceptions. This closes a queue-consumer acknowledgement bug, but does not
+replace a durable PostgreSQL outbox for the earlier payment-to-Redis gap.
+
 ## Required production architecture
 
 1. **Atomic source transaction.** The authoritative payment-application RPC must
