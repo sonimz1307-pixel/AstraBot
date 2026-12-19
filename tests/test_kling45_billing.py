@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import unittest
+from unittest.mock import MagicMock, patch
+
+import kling45_billing
+
+
+class Kling45BillingTests(unittest.TestCase):
+    def test_charge_uses_existing_generic_atomic_rpc_and_stable_ref(self):
+        ref = "00000000-0000-0000-0000-000000000123"
+        response = MagicMock()
+        response.execute.return_value.data = {
+            "ok": True, "charged": True, "already_charged": False,
+            "ledger_id": "ledger-1", "balance_tokens": 80, "telegram_user_id": 7,
+        }
+        client = MagicMock()
+        client.rpc.return_value = response
+        with patch.object(kling45_billing, "supabase", client), \
+             patch.object(kling45_billing, "resolve_billing_user_id", return_value=7):
+            result = kling45_billing.charge_kling45_once(7, 20, ref_id=ref)
+        self.assertTrue(result["charged"])
+        args = client.rpc.call_args.args
+        self.assertEqual(args[0], "nabex_wan3_charge_once")
+        self.assertEqual(args[1]["p_reason"], "kling45_video")
+        self.assertEqual(args[1]["p_ref_id"], ref)
+
+    def test_charge_rejects_non_uuid_reference_before_database_call(self):
+        client = MagicMock()
+        with patch.object(kling45_billing, "supabase", client):
+            with self.assertRaises(ValueError):
+                kling45_billing.charge_kling45_once(7, 20, ref_id="not-a-uuid")
+        client.rpc.assert_not_called()
+
+    def test_refund_delegates_to_exact_source_reason_guard(self):
+        with patch.object(kling45_billing, "refund_seedance25_once", return_value=True) as refund:
+            self.assertTrue(kling45_billing.refund_kling45_once(
+                7, 20, ref_id="00000000-0000-0000-0000-000000000123",
+            ))
+        self.assertEqual(refund.call_args.kwargs["reason"], "kling45_video_refund")
+
+    def test_task_id_lookup_rejects_ambiguous_source_rows(self):
+        response = MagicMock()
+        response.execute.return_value.data = [{"meta": {}}, {"meta": {}}]
+        client = MagicMock()
+        client.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value = response
+        with patch.object(kling45_billing, "supabase", client):
+            with self.assertRaises(RuntimeError):
+                kling45_billing.load_kling45_task_id("00000000-0000-0000-0000-000000000123")
+
+
+if __name__ == "__main__":
+    unittest.main()
