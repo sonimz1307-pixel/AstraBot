@@ -123,6 +123,19 @@ try {
   assert.equal(mobileOverflow, false, 'Mobile premium header must not overflow horizontally.');
   await mobile.screenshot({ path: 'test-results/premium-header-mobile-390.png' });
 
+  // The profile control lives in the public header. It must enter the
+  // workspace as well as select the profile studio; switch-studio alone
+  // changes the hidden workspace content while leaving the showcase visible.
+  const profileButton = page.locator('.site-profile-button');
+  assert.equal(await profileButton.getAttribute('data-action'), 'open-workspace');
+  assert.equal(await profileButton.getAttribute('data-studio'), 'profile');
+  await profileButton.click();
+  await page.waitForFunction(() => document.body.classList.contains('workspace-view'));
+  await page.waitForSelector('#workspaceBody .profile-card h4');
+  const profileHeading = await page.locator('#workspaceBody .profile-card h4').innerText();
+  assert.ok(['Вход и регистрация', 'Профиль'].includes(profileHeading), `Unexpected profile screen: ${profileHeading}`);
+
+
   await page.locator('.site-workspace-button').click();
   await page.waitForFunction(() => document.body.classList.contains('workspace-view'));
   const workspaceThemeToggle = page.locator('.workspace-theme-toggle');
@@ -141,19 +154,6 @@ try {
   }));
   assert.match(workspaceLight.bodyBackground, /252, 250, 246/, 'Workspace background must follow the global light theme.');
   await page.screenshot({ path: 'test-results/premium-workspace-light-1440.png' });
-
-  // The profile control lives in the public header. It must enter the
-  // workspace as well as select the profile studio; switch-studio alone
-  // changes the hidden workspace content while leaving the showcase visible.
-  const profileButton = page.locator('.site-profile-button');
-  assert.equal(await profileButton.getAttribute('data-action'), 'open-workspace');
-  assert.equal(await profileButton.getAttribute('data-studio'), 'profile');
-  await profileButton.click();
-  await page.waitForFunction(() => document.body.classList.contains('workspace-view'));
-  await page.waitForSelector('#workspaceBody .profile-card h4');
-  const profileHeading = await page.locator('#workspaceBody .profile-card h4').innerText();
-  assert.ok(['Вход и регистрация', 'Профиль'].includes(profileHeading), `Unexpected profile screen: ${profileHeading}`);
-
 
   await mobile.locator('.site-workspace-button').click();
   await mobile.waitForFunction(() => document.body.classList.contains('workspace-view'));
