@@ -9,7 +9,6 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from telegram_seo_attribution import SEO_SOURCES
-from seo_conversion_privacy_fixture import project_private_fixture
 
 BASE_FIELDS = (
     "observed_users", "verified_new_registrations", "known_existing_users",
@@ -124,6 +123,7 @@ def create_fixture_app(*, loader, support_loader=None, authorize=None):
         try:
             data = await asyncio.wait_for(loader(), timeout=2.0)
             support = {} if support_loader is None else await asyncio.wait_for(support_loader(), timeout=2.0)
+            from seo_conversion_privacy_fixture import project_private_fixture
             return JSONResponse(project_private_fixture(data, support))
         except Exception:
             return JSONResponse({"ok": False, "error": "fixture report unavailable"}, status_code=503)
