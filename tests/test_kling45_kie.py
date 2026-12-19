@@ -16,6 +16,16 @@ class _Response:
 
 
 class Kling45KieContractTests(unittest.TestCase):
+    def test_prompt_validation_enforces_documented_weighted_character_budget(self):
+        self.assertEqual(kling45_kie.normalize_kling45_prompt("A cinematic scene"), "A cinematic scene")
+        self.assertEqual(kling45_kie.normalize_kling45_prompt("Привет"), "Привет")
+        with self.assertRaises(kling45_kie.Kling45KieError):
+            kling45_kie.normalize_kling45_prompt("A" * 52001)
+        with self.assertRaises(kling45_kie.Kling45KieError):
+            kling45_kie.normalize_kling45_prompt("Ж" * 22001)
+        with self.assertRaises(kling45_kie.Kling45KieError):
+            kling45_kie.normalize_kling45_prompt("   ")
+
     def test_duration_and_resolution_validation(self):
         self.assertEqual(kling45_kie.normalize_kling45_duration(45), 45)
         self.assertEqual(kling45_kie.normalize_kling45_resolution("1080p"), "1080p")
