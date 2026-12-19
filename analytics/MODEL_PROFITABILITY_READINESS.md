@@ -166,3 +166,11 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 - Code/test commit: bebfa0a8cb41b56cfa6a58e76f4056c13c964068. The new head must pass the isolated analytics workflow and the other PR checks before being considered CI-verified.
 - The deployment environment still has no operator-approved signer key configured, and the sample environment value is intentionally empty. Real signed source exports are not yet available; this remains a fail-closed integration contract.
 - PR #80 remains Draft. No merge, deployment, Supabase change, live financial import or paid generation was performed.
+
+
+## Empty-period completeness guard (2026-12-19)
+
+- Period discovery no longer reports an empty token-ledger interval as complete. It now emits `empty_ledger_period_requires_independent_zero_activity_evidence` when no ledger rows exist, because an empty ledger query alone does not prove that the reporting scope had no payments, credits, refunds or provider activity.
+- Added a regression test confirming the period remains incomplete, returns no inferred payments/generations and does not query staging provider evidence.
+- Code/test commits: `b9251978554737c236f0acff236e511681eaba53` and `f2b99beaa9f6d1eab614df32253921c816bea249`. CI must pass on the current head before this is treated as verified.
+- This is a conservative completeness gate only. It does not create financial records or change any database, service or production configuration.
