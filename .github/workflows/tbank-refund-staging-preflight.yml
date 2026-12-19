@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'sql/20261219_tbank_refund_staging_preflight.sql'
+      - 'app/services/tbank_refund_policy.py'
+      - 'tests/test_tbank_refund_policy.py'
       - 'docs/TBANK_REFUND_DESIGN.md'
       - '.github/workflows/tbank-refund-staging-preflight.yml'
   workflow_dispatch:
@@ -15,6 +17,11 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test pure verified refund policy
+        run: python -m unittest discover -s tests -p 'test_tbank_refund_policy.py' -v
       - name: Install disposable PostgreSQL
         run: |
           sudo apt-get update
