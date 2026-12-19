@@ -22,6 +22,25 @@ BEGIN
         RAISE EXCEPTION 'partner top-up guard preflight failed: source_payment_id unique constraint is missing';
     END IF;
 
+    IF EXISTS (
+        SELECT required.column_name
+          FROM (VALUES
+                ('referred_user_id'),
+                ('payment_provider'),
+                ('payment_amount_rub'),
+                ('purchased_tokens')
+          ) AS required(column_name)
+         WHERE NOT EXISTS (
+             SELECT 1
+               FROM information_schema.columns c
+              WHERE c.table_schema = 'public'
+                AND c.table_name = 'partner_commissions'
+                AND c.column_name = required.column_name
+         )
+    ) THEN
+        RAISE EXCEPTION 'partner top-up guard preflight failed: immutable payment identity columns are missing from partner_commissions';
+    END IF;
+
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'service_role') THEN
         RAISE EXCEPTION 'partner top-up guard preflight failed: service_role is missing';
     END IF;
