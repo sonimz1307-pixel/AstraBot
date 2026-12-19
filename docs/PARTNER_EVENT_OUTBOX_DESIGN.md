@@ -683,3 +683,78 @@ disposable lab function is not sufficient evidence.
 The new PostgreSQL CI proves only the lab contract. It does not prove live
 Supabase RPC semantics or provider integration. Do not change payment handlers
 to rely on `ref_id` until this gate is closed.
+
+## Staging inspection checklist — prepared, not executed
+
+Because the live Supabase project is explicitly out of scope, the following
+queries are a review checklist only. Run them only after the owner separately
+authorizes read-only staging inspection and supplies/identifies the intended
+staging project. They are not migration statements.
+
+```sql
+-- 1) Locate the installed balance RPC and inspect its exact definition.
+SELECT n.nspname AS schema_name, p.proname,
+       pg_get_function_identity_arguments(p.oid) AS arguments,
+       pg_get_functiondef(p.oid) AS definition
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE p.proname = 'nabex_balance_change';
+
+-- 2) Inspect actual ledger columns and unique indexes/constraints.
+SELECT table_schema, column_name, data_type, is_nullable
+FROM information_schema.columns
+WHERE table_name = 'bot_balance_ledger'
+ORDER BY table_schema, ordinal_position;
+
+SELECT schemaname, tablename, indexname, indexdef
+FROM pg_indexes
+WHERE tablename = 'bot_balance_ledger'
+ORDER BY schemaname, indexname;
+
+SELECT tc.table_schema, tc.constraint_name, tc.constraint_type,
+       kcu.column_name, kcu.ordinal_position
+FROM information_schema.table_constraints tc
+LEFT JOIN information_schema.key_column_usage kcu
+  ON kcu.constraint_schema=tc.constraint_schema
+ AND kcu.constraint_name=tc.constraint_name
+ AND kcu.table_name=tc.table_name
+WHERE tc.table_name='bot_balance_ledger'
+ORDER BY tc.table_schema, tc.constraint_name, kcu.ordinal_position;
+
+-- 3) Inspect payment-intent and provider-specific settlement RPC contracts.
+SELECT n.nspname AS schema_name, p.proname,
+       pg_get_function_identity_arguments(p.oid) AS arguments,
+       pg_get_functiondef(p.oid) AS definition
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid=p.pronamespace
+WHERE p.proname ILIKE '%yookassa%'
+   OR p.proname ILIKE '%tbank%'
+   OR p.proname ILIKE '%payment%';
+```
+
+Before any test that mutates a balance, use a disposable database or an
+explicitly approved staging fixture with a dedicated test user and rollback /
+cleanup plan. Do not execute concurrency probes against production payment
+records or real customer balances.
+
+## Correct acceptance criterion for duplicate top-ups
+
+A provider event is idempotent only if the database transaction itself
+serializes and enforces the immutable identity, not merely because the Python
+caller checked for a prior ledger row. For two concurrent requests carrying
+the same `(provider, provider_payment_id)` and the same immutable payload:
+
+- exactly one token balance delta is committed;
+- exactly one authoritative ledger entry is committed;
+- exactly one payment intent is settled;
+- exactly one partner outbox event is committed when referral-eligible;
+- the other request receives a typed duplicate result and cannot mutate
+  balance, ledger or outbox.
+
+If the same identity arrives with a different user, amount, currency, token
+quantity, product, or referral identity, the transaction must return a
+conflict/quarantine result without changing any financial state.
+
+The disposable lab covers a synthetic transaction with these properties. It
+does not establish that the deployed `nabex_balance_change` RPC has them.
+No live database was inspected or modified for this checklist.
