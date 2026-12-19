@@ -32,6 +32,7 @@ declare
     v_meta jsonb;
     v_existing_meta jsonb;
     v_existing_count integer;
+    v_existing_found boolean;
 begin
     if p_telegram_user_id is null or p_telegram_user_id <= 0 then
         raise exception 'WAN3_INVALID_USER_ID' using errcode = '22023';
@@ -87,6 +88,7 @@ begin
        and l.ref_id = p_ref_id
      order by l.created_at asc nulls last, l.id asc
      limit 1;
+    v_existing_found := FOUND;
 
     if p_reason = 'kling3_kie_create' then
         select count(*) into v_existing_count
@@ -98,7 +100,7 @@ begin
         end if;
     end if;
 
-    if found then
+    if v_existing_found then
         if v_existing_reason is distinct from p_reason
            or v_existing_user <> p_telegram_user_id
            or v_existing_delta <> -p_amount
