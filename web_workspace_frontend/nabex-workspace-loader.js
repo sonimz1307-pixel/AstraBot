@@ -78,14 +78,20 @@
     if (!pendingClick || !loaded) return;
     var snapshot = pendingClick;
     pendingClick = null;
-    var candidates = Array.prototype.slice.call(document.querySelectorAll('[data-action]'));
-    var target = candidates.find(function (node) {
-      if (node.dataset.action !== snapshot.action) return false;
-      return Object.keys(snapshot.dataset).every(function (key) {
-        return node.dataset[key] === snapshot.dataset[key];
+
+    // Replay the exact element the user activated. Re-querying by data attributes
+    // can select a different duplicate control after the runtime has rendered.
+    var target = snapshot.target;
+    if (!target || !target.isConnected) {
+      var candidates = Array.prototype.slice.call(document.querySelectorAll('[data-action]'));
+      target = candidates.find(function (node) {
+        if (node.dataset.action !== snapshot.action) return false;
+        return Object.keys(snapshot.dataset).every(function (key) {
+          return node.dataset[key] === snapshot.dataset[key];
+        });
       });
-    });
-    if (target) target.click();
+    }
+    if (target && target.isConnected) target.click();
   }
 
   document.addEventListener('click', function (event) {
@@ -98,6 +104,7 @@
     event.stopImmediatePropagation();
     if (!pendingClick) {
       pendingClick = {
+        target: target,
         action: target.dataset.action || '',
         dataset: Object.assign({}, target.dataset),
       };

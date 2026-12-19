@@ -633,3 +633,118 @@ html[data-theme="light"] .site-footer-panel .site-footer-link:hover {
   background: linear-gradient(145deg, #fffefa 0%, #f1e4d1 100%) !important;
   border-color: var(--stroke-strong) !important;
 }
+
+
+/* NABEX_LIGHT_THEME_COMPLETENESS_V2
+   Cover dynamically-rendered Workspace cards without recoloring media canvases. */
+html[data-theme="light"] body.workspace-view .workspace-body
+:is(.profile-card, .settings-card, .account-card, .auth-card, .form-card,
+    .workspace-card, .studio-card, .tool-card, .tool-panel, .control-card,
+    .result-panel, .history-panel, .library-panel, .billing-panel,
+    .partner-card, .partner-panel, .empty-state, .empty-panel,
+    .video-editor-launch-card, .site-builder-card, .site-builder-hero-card) {
+  color: var(--text) !important;
+  background: linear-gradient(145deg, #fffefa 0%, #f5eee3 100%) !important;
+  border-color: var(--stroke) !important;
+  box-shadow: 0 10px 28px rgba(66, 45, 20, .055) !important;
+}
+
+html[data-theme="light"] body.workspace-view .workspace-body
+:is(.profile-card, .settings-card, .account-card, .auth-card,
+    .workspace-card, .studio-card, .tool-card, .tool-panel, .control-card,
+    .result-panel, .history-panel, .library-panel, .billing-panel,
+    .partner-card, .partner-panel) :is(h1, h2, h3, h4, h5, strong, legend) {
+  color: var(--text) !important;
+}
+
+html[data-theme="light"] body.workspace-view .workspace-body
+:is(.profile-card, .settings-card, .account-card, .auth-card,
+    .workspace-card, .studio-card, .tool-card, .tool-panel, .control-card,
+    .result-panel, .history-panel, .library-panel, .billing-panel,
+    .partner-card, .partner-panel) :is(p, small, .muted, .helper, .help-text, .description) {
+  color: var(--muted) !important;
+}
+
+html[data-theme="light"] body.workspace-view .workspace-body
+:is(.tableish, .table-row, .profile-card .table-row, .settings-row,
+    .account-row, .history-item, .run-item, .prompt-item) {
+  color: var(--text) !important;
+  background-color: rgba(255, 255, 255, .72) !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] body.workspace-view .workspace-body
+:is(button, .btn, .chip, .tab, .segmented-control, .toggle-row):not(.primary):not(.active) {
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] body.workspace-view .workspace-body
+:is(.workspace-main, .workspace-side, .workspace-grid, .scroll, .stage, .workspace-shell) {
+  color: var(--text);
+  background-color: transparent;
+}
+
+/* Explicitly preserve dark preview surfaces and their overlaid labels. */
+html[data-theme="light"] body.workspace-view .workspace-body
+:is(.preview-media, .image-compare, .video-stage-result, .video-scan-stage,
+    .music-stage, .asset-thumb, .media-surface, .video-surface) {
+  color: inherit;
+}
+
+
+/* Auth and secondary modal surfaces. */
+html[data-theme="light"] .auth-modal-card,
+html[data-theme="light"] .modal-card,
+html[data-theme="light"] .prompt-library-modal,
+html[data-theme="light"] .prompt-library-modal-card,
+html[data-theme="light"] .modal-content,
+html[data-theme="light"] [role="dialog"]:not(.preview-media):not(.video-scan-stage) {
+  color: #302315 !important;
+  background: linear-gradient(145deg, #fffefa 0%, #f3eadd 100%) !important;
+  border-color: rgba(142, 99, 48, .22) !important;
+  box-shadow: 0 24px 70px rgba(61, 43, 23, .20) !important;
+}
+html[data-theme="light"] :is(.auth-modal-title, .modal-title, .modal-card h1, .modal-card h2, .modal-card h3, .prompt-library-modal h1, .prompt-library-modal h2, .prompt-library-modal h3) {
+  color: #302315 !important;
+}
+html[data-theme="light"] :is(.auth-modal-subtitle, .modal-subtitle, .modal-card p, .modal-card small, .prompt-library-modal p, .prompt-library-modal small) {
+  color: #766958 !important;
+}
+html[data-theme="light"] :is(.auth-modal-card, .modal-card, .prompt-library-modal, .prompt-library-modal-card, .modal-content) :is(input, textarea, select, .form-control) {
+  color: #302315 !important;
+  background: #fffefa !important;
+  border-color: rgba(142, 99, 48, .25) !important;
+}
+html[data-theme="light"] .auth-modal-backdrop,
+html[data-theme="light"] .mobile-overlay-backdrop,
+html[data-theme="light"] .mobile-sheet-backdrop {
+  background: rgba(48, 35, 21, .30) !important;
+}
+html[data-theme="light"] body.workspace-view .mobile-nav-drawer,
+html[data-theme="light"] body.workspace-view .mobile-settings-sheet,
+html[data-theme="light"] body.workspace-view .mobile-sheet,
+html[data-theme="light"] body.workspace-view .mobile-history-sheet {
+  color: #302315 !important;
+  background: linear-gradient(180deg, #fffefa 0%, #f2e9dc 100%) !important;
+  border-color: rgba(142, 99, 48, .22) !important;
+}
+
+/* Selects and custom dropdown menus used inside the workspace inspector. */
+html[data-theme="light"] body.workspace-view .inspector :is(select, select:focus, select:active),
+html[data-theme="light"] body.workspace-view .inspector :is(.ab-select, .custom-select, [role="combobox"]) {
+  color: #302315 !important;
+  background-color: #fffefa !important;
+  background-image: none !important;
+  border-color: rgba(142, 99, 48, .25) !important;
+  box-shadow: 0 5px 16px rgba(71, 48, 21, .06) !important;
+}
+html[data-theme="light"] body.workspace-view .inspector :is(.ab-select__menu, .custom-select-menu, [role="listbox"], [role="option"]) {
+  color: #302315 !important;
+  background: #fffefa !important;
+  border-color: rgba(142, 99, 48, .22) !important;
+  box-shadow: 0 16px 36px rgba(61, 43, 23, .16) !important;
+}
+html[data-theme="light"] body.workspace-view .inspector :is(option, optgroup) {
+  color: #302315 !important;
+  background: #fffefa !important;
+}
