@@ -281,3 +281,15 @@ The disposable reporting lab now explicitly tests an over-refund snapshot. Repor
 The staging preflight is metadata-only in its SQL reads, but pg_get_functiondef can reveal hard-coded literals embedded in stored function bodies. Before sharing or storing its output, redact credentials, signing keys, tokens, private URLs, and any sensitive literals. Do not query environment variables or application secrets. Prefer a least-privilege read-only database role limited to catalog visibility and confirm the target database identity out-of-band before execution.
 
 No staging or production database was queried or changed as part of this documentation update.
+
+## 12. Main-branch payment-handler audit: refund lifecycle is not implemented
+
+Read-only source review of main at the audit checkpoint found that app/services/tbank_payments.py defines CANCELED with REVERSED and REFUNDED, but omits PARTIAL_REFUNDED. handle_notice accepts only CANCELED plus CONFIRMED, so PARTIAL_REFUNDED notifications are ignored before order lookup/reconciliation.
+
+More importantly, reconcile() treats the CANCELED statuses as cancellation of a pending order. For an order already in state=applied, the current flow does not create a refund record, reverse or compensate token credits, restore/adjust subscription entitlement, or correct partner commission. The already-applied branch is concerned with delivery retries, not post-settlement refunds. Existing tests/test_tbank_payments.py cover confirmation, pending cancellation, partner delivery retry and signature validation, but do not cover a post-applied full or partial refund lifecycle.
+
+Release blocker: do not claim end-to-end T-Bank refund support and do not merge or deploy a production refund handler based only on the isolated refund_lab. A separate implementation must first define an authenticated and verified provider refund event contract, distinguish authorization reversal from refund after settlement, persist immutable refund events and cumulative refund watermarks, compute only a verified positive delta, and atomically reconcile payment, token disposition, subscription entitlement and partner liability. Unknown, out-of-order, inconsistent, or already-paid partner cases must be review_required rather than auto-debited.
+
+Required regression tests on disposable fixtures: PARTIAL_REFUNDED after applied; REFUNDED after applied; duplicate event; stale cumulative snapshot; same event ID with changed payload; amount/currency/order mismatch; out-of-order notifications; refund concurrent with payment delivery; refund when tokens have already been spent; old subscription refund while a newer subscription exists; partner commission available/reserved/paid. No live database, real payment or production call is permitted for these tests.
+
+Evidence boundary: this finding is based on source code and offline tests on main, not a query against the real staging billing database or a live T-Bank terminal.
