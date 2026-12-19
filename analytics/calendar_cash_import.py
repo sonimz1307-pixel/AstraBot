@@ -45,7 +45,8 @@ def _load_calendar_sources(manifest_path):
             raise ValueError(f"Manifest category {category} requires at least one normalized CSV file")
         entries = []
         for filename in files:
-            entries.extend(_read_csv(manifest_path.parent / filename, _REQUIRED_COLUMNS, require_posting_date=True,
+            entries.extend(_read_csv(_source_path(manifest_path.parent, filename), _REQUIRED_COLUMNS,
+                                     require_posting_date=True,
                                      row_description="event ID, amount and one posting date"))
         sources[category] = dict(coverage_start=source["coverage_start"], coverage_end=source["coverage_end"],
                                  source_ref=source["source_ref"],
@@ -106,9 +107,22 @@ def _read_allocations(path):
 
 
 def _source_path(folder, filename):
-    if not isinstance(filename, str) or not filename.strip():
-        raise ValueError("YooKassa source paths must be nonempty")
-    return folder / filename
+    """Resolve a manifest path without allowing traversal or symlink escape."""
+    if (not isinstance(filename, str) or not filename.strip()
+            or filename != filename.strip()):
+        raise ValueError("Financial source paths must be canonical nonempty relative paths")
+    candidate = Path(filename)
+    if candidate.is_absolute():
+        raise ValueError("Absolute financial source paths are not allowed")
+    root = Path(folder).resolve()
+    resolved = (root / candidate).resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError:
+        raise ValueError("Financial source path escapes its manifest directory") from None
+    if resolved == root:
+        raise ValueError("Financial source path must identify a file")
+    return resolved
 
 
 def _read_csv(path, required, *, row_description, require_posting_date=False):
