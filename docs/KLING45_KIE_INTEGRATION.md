@@ -16,7 +16,7 @@
 - A 480p draft and its 1080p draft-to-video conversion are separately billable. Draft promotion is intentionally not implemented in this first adapter slice.
 
 ## Safety and rollout
-The adapter is isolated in `kling45_kie.py` and does not activate generation, change existing tariffs, or submit provider requests during tests. No token tariff is assigned until the current KIE credit rate, USD/RUB conversion, and NABEX margin are verified. No paid generation, top-up, Supabase change, production deployment, or secrets change is part of this work.
+The adapter is isolated in `kling45_kie.py` and does not activate generation, change existing tariffs, or submit provider requests during tests. A provisional retail pricing helper is isolated in `kling45_pricing.py`: 1 token/sec at 480p and 4 tokens/sec at 1080p. This is based on the 9 ₽ token face value and the KIE promotional prices observed on 2026-12-19 (8.8 and 35.4 credits/sec; approximately $0.044 and $0.177/sec). KIE labels these prices promotional and subject to change. The helper is not yet wired into customer billing or displayed in the UI; re-check the live provider rate before enabling paid traffic. No paid generation, top-up, Supabase change, production deployment, or secrets change is part of this work.
 
 Before enabling customer surfaces, finish:
 1. Add the model to authenticated Workspace API validation and server-side billing.
