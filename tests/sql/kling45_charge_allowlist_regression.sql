@@ -1,5 +1,5 @@
 -- Disposable CI fixture only. Run after KLING45_CHARGE_ALLOWLIST_CANDIDATE.sql.
-SET LOCAL plpgsql.check_asserts = on;
+SET plpgsql.check_asserts = on;
 DO $test$
 DECLARE
     uid bigint := 860381;
