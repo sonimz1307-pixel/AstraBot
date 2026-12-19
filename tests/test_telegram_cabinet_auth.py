@@ -150,7 +150,7 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
             'Request': object, 'PartnerProgramError': type('PartnerProgramError', (Exception,), {}),
             '_tg_user_id_from_request': lambda request: 0 if not request.headers.get('X-Telegram-Init-Data') else 42,
             '_resolve_partner_referred_user_id': lambda uid: uid + 1000,
-            'get_partner_dashboard': get_dashboard,
+            'get_partner_dashboard_readonly': get_dashboard,
             '_money_rub_for_tg': lambda value: round(float(value or 0), 2),
             'logging': logging,
         })
