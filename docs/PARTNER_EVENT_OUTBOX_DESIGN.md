@@ -31,6 +31,27 @@ Regression tests cover negative and malformed responses as well as RPC
 exceptions. This closes a queue-consumer acknowledgement bug, but does not
 replace a durable PostgreSQL outbox for the earlier payment-to-Redis gap.
 
+## Referral eligibility remains a release gate
+
+The payment dispatcher resolves a workspace account ID when a Telegram account
+is linked, but otherwise falls back to the original positive Telegram user ID.
+That resolver does **not** prove that the buyer has a partner referral.
+
+The worker now requires an explicit `{ok: true}` response before ACK. Before
+release, the actual `partner_apply_topup_commission_guarded` RPC contract must
+be verified for a legitimate payment by a buyer with no partner referral:
+- if the RPC returns an explicit successful no-op, the worker may ACK it;
+- if it returns a documented non-error `no_referral` outcome, the worker must
+  treat that specific outcome as a successful no-op;
+- transport errors, malformed responses and genuine commission failures must
+  remain retryable and eventually visible in dead-letter.
+
+Current offline worker tests cover successful commission application, negative
+RPC responses, malformed responses and raised RPC exceptions. They do not prove
+the live no-referral RPC response. Do not infer this behavior from the resolver
+or from the disposable SQL contract lab. Confirm it only against an approved
+staging billing schema/RPC, without querying or changing Production.
+
 ## Required production architecture
 
 1. **Atomic source transaction.** The authoritative payment-application RPC must
