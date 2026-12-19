@@ -566,3 +566,43 @@ The partner top-up guard in `sql/20261216_partner_topup_idempotency_guard.sql` s
 
 No candidate SQL was applied by this audit.
 
+## 24. Provider refund identity and payment-state contract
+
+The current T-Bank application model stores one order row and only the original `PaymentId`. It has no separate refund-operation table or persisted refund-operation identifier. A payment status is therefore not a sufficient event identity for accounting multiple partial refunds.
+
+The official T-Bank Cancel API documents `MerchRefundId` as a refund identifier that helps distinguish otherwise identical refund operations in notifications and may be supplied by the merchant. This is the preferred correlation key for a refund operation, subject to confirming the exact request/notification field behavior for the configured EACQ API version and terminal. Do not deduplicate all partial refunds by `PaymentId + status + Amount`: two legitimate partial refunds may have the same amount.
+
+Official status contract:
+- `PARTIAL_REFUNDED`: partial refund of a confirmed payment.
+- `REFUNDED`: full refund of a confirmed payment.
+- `PARTIAL_REVERSED`: partial cancellation/reversal of an authorized payment.
+- `REVERSED`: full cancellation/reversal of an authorized payment.
+- `REFUNDING` and `REVERSING`: intermediate states; they must not be booked as completed cash refunds.
+
+The current handler's allow-list omits `PARTIAL_REFUNDED` and `PARTIAL_REVERSED`, and the reconciliation function has no refund branch for `applied` orders. The existing `nabex_tbank_orders` table permits only `pending`, `applied`, and `canceled` states and stores no refund history. Do not overload the order state with refund state: an order may remain applied while having zero, one, or several completed refund operations.
+
+### Refund-operation ledger design (proposal, not executable SQL)
+
+Introduce an append-only refund-operation record keyed by:
+- terminal key and original bank payment ID;
+- merchant refund identifier (`MerchRefundId`) as the stable external operation key;
+- operation kind (`refund` for confirmed money or `reversal` for authorization cancellation);
+- requested/confirmed amount in kopecks, currency, verified provider status, timestamps, and a minimal redacted metadata envelope.
+
+Enforce a unique constraint on the provider refund identity within its payment/terminal scope. Persist the verified provider event before triggering downstream effects, using a transactional outbox or a single DB transaction to ensure that each accepted refund operation is applied exactly once. A repeated notification for the same `MerchRefundId` returns the previously recorded result; a different refund ID with the same amount is a distinct valid operation.
+
+Do not infer a new refund amount from the difference between successive `GetState.Amount` values. Treat payment-level state as a cumulative snapshot only if the official contract for the configured API version explicitly defines it that way; use the verified operation-level amount and stable refund ID for the accounting entry.
+
+### Separate accounting consequences
+
+- A completed `PARTIAL_REFUNDED` / `REFUNDED` operation creates a cash-refund record and a negative revenue/settlement entry. It does not automatically imply a proportional token clawback.
+- A completed `PARTIAL_REVERSED` / `REVERSED` operation cancels an authorization; it is not the same accounting event as refunding captured funds. For the current one-stage `PayType=O` flow, confirm whether these statuses are reachable before implementing their handling.
+- Token entitlement correction must be calculated from purchase lots and spend allocations, not by subtracting a percentage from the current aggregate balance. If provenance is unavailable, create a review-required adjustment rather than a negative balance.
+- Subscription correction must preserve separately paid terms and never revoke access attributable to a different payment.
+- Partner commission correction must distinguish pending, available, reserved-for-payout, and already-paid amounts. Already-paid amounts require a separate receivable/recovery workflow, never silent balance mutation.
+- Revenue reporting must preserve gross payment and record refunds as separate contra-revenue entries; never delete or rewrite the original payment.
+
+### Verification gates
+
+Before implementation, capture a signed/verified sample notification for a real test-terminal refund with sensitive fields redacted, confirm whether `MerchRefundId` is present and how it is signed, verify the response contract for `GetState` / order history, and test two same-amount partial refunds with distinct merchant refund IDs on an isolated database. No real refund request should be sent during these tests.
+
