@@ -344,6 +344,17 @@ html[data-theme="light"] .auth-social-btn {
   border-color: var(--stroke) !important;
 }
 
+/* Telegram's fallback label has inline white styling for dark mode.
+   Override that inline color in light mode to keep the login action readable. */
+html[data-theme="light"] body.workspace-view .auth-social-btn--telegram .auth-telegram-fallback {
+  color: #31271b !important;
+}
+
+html[data-theme="light"] body.workspace-view .auth-social-btn--telegram .auth-social-icon {
+  color: #146b91 !important;
+  background: rgba(34, 158, 217, .12) !important;
+}
+
 html[data-theme="light"] .auth-modal-close {
   color: var(--text) !important;
   background: rgba(80, 57, 29, 0.06) !important;
