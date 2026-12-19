@@ -615,6 +615,28 @@ html[data-theme="light"] .showcase-card--billing small {
   color: #f7f4ef !important;
 }
 
+/* Light canvas must continue behind every landing-page section, not only panels. */
+html[data-theme="light"] body.showcase-view .site-main,
+html[data-theme="light"] body.showcase-view #showcaseView,
+html[data-theme="light"] body.showcase-view .featured-strip,
+html[data-theme="light"] body.showcase-view .trust-strip {
+  color: var(--text) !important;
+  background: transparent !important;
+}
+
+/* Reserve space for the fixed mobile action bar so it cannot cover the composer. */
+@media (max-width: 900px) {
+  html[data-theme="light"] body.workspace-view .chat-composer {
+    position: relative !important;
+    margin-bottom: calc(78px + env(safe-area-inset-bottom)) !important;
+    z-index: 1;
+  }
+
+  html[data-theme="light"] body.workspace-view .chat-feed {
+    scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+}
+
 /* Keep the showcase canvas light between intentionally dark media cards. */
 html[data-theme="light"] body.showcase-view .showcase-shell,
 html[data-theme="light"] body.showcase-view .featured-strip,
