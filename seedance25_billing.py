@@ -178,6 +178,7 @@ REFUND_SOURCE_REASON_BY_REFUND_REASON = {
     "seedance25_video_refund": "seedance25_video",
     "wan3_video_refund": "wan3_video",
     "kling3_kie_refund": "kling3_kie_create",
+    "kling3_turbo_refund": "kling3_turbo_create",
     "gpt_image_26_flare_refund": "gpt_image_26_flare",
     "gpt_image_26_sunburst_refund": "gpt_image_26_sunburst",
     "happywan_video_refund": "happywan_video",
