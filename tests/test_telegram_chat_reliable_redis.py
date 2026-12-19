@@ -105,6 +105,18 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
         ))
         self.assertEqual(await self.redis.xlen(self.stream), 0)
 
+    async def test_receipt_for_another_job_is_inconclusive_and_blocks_retry(self):
+        receipt = await self.redis.xadd(self.stream, {"job_id": "other", "payload": "{}"})
+        key = queue_redis._reliable_dedupe_key(self.queue_name, self.job_id)
+        await self.redis.set(key, receipt)
+        self.assertIsNone(await queue_redis.reliable_job_was_enqueued(
+            queue_name=self.queue_name, job_id=self.job_id,
+        ))
+        with self.assertRaisesRegex(RuntimeError, "Stream entry cannot be verified"):
+            await queue_redis.enqueue_reliable_job({"job_id": self.job_id}, self.queue_name)
+        self.assertEqual(await self.redis.xlen(self.stream), 1)
+        self.assertEqual(await self.redis.get(key), receipt)
+
     async def test_legacy_dedupe_receipt_fails_closed(self):
         job = {
             "job_id": self.job_id,
