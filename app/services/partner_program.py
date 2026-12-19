@@ -284,8 +284,7 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
     uid = int(user_id)
     if uid <= 0:
         raise PartnerProgramError("Некорректный user_id партнёра.")
-    ensure_partner_profile(uid)
-    _ensure_partner_balance(uid)
+    ensure_partner_profile(uid)  # Legacy website path still ensures profile/balance.
     # Both website and Telegram read from the same aggregation implementation.
     return get_partner_dashboard_readonly(uid)
 
