@@ -31,7 +31,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install minimal offline payment test dependency
-        run: python -m pip install httpx
+        run: python -m pip install httpx supabase
       - name: Test pure verified refund policy
         run: python -m unittest discover -s tests -p 'test_tbank_refund_policy.py' -v
       - name: Test T-Bank payment and notification flow offline
