@@ -141,3 +141,9 @@ The Telegram handler now uses `charge_wan3_once` with reason `kling3_turbo_creat
 The Turbo worker's terminal-failure refund now calls the same atomic refund path instead of the previous check-then-`add_tokens` sequence. The refund reason map and review-only SQL candidates now pair `kling3_turbo_create` with `kling3_turbo_refund`, validate Turbo metadata, and include the Turbo source in refund identity checks. Static regression tests cover handler, worker, and SQL candidate wiring.
 
 These are source and test changes only. The SQL files remain review candidates; no database function has been changed or executed. The existing CI run must pass before this branch is considered verified.
+
+## Topaz Workspace billing follow-up
+
+Topaz is dispatched through the existing generic Workspace image queue and consumer, not through a dedicated Telegram Topaz consumer. The Workspace route now uses the atomic charge boundary for `workspace_topaz_photo`; it generates a canonical UUID reference for the RPC and, if enqueue/route rollback fails, records the refund obligation before invoking the atomic refund path. The Python refund-reason map and review-only SQL charge/refund candidates include the matching Topaz source/refund pair.
+
+This does not add a Telegram Topaz integration and does not change the worker's conservative behavior for ambiguous Replicate create/poll outcomes: those remain quarantined for reconciliation rather than automatically refunded or recreated. SQL remains a review candidate only; it has not been applied.
