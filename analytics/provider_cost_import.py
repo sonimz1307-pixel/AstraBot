@@ -59,6 +59,10 @@ def parse_provider_cost_csv(content):
     missing = [field for field in REQUIRED_COLUMNS if field not in headers]
     if missing:
         raise ValueError("Missing CSV columns: " + ", ".join(missing))
+    unexpected = [field for field in headers
+                  if field not in REQUIRED_COLUMNS and field not in OPTIONAL_FX_COLUMNS]
+    if unexpected:
+        raise ValueError("Unexpected provider cost CSV columns: " + ", ".join(unexpected))
     present_fx = [field for field in OPTIONAL_FX_COLUMNS if field in headers]
     if present_fx and len(present_fx) != len(OPTIONAL_FX_COLUMNS):
         raise ValueError("FX evidence columns must be supplied together")
