@@ -11,6 +11,9 @@ from app.services.tbank_refund_policy import (
 class RefundPolicyTests(unittest.TestCase):
     def test_provider_statuses_keep_authorization_and_settled_refunds_separate(self):
         expected = {
+            "CANCELED": "payment_not_settled",
+            "REJECTED": "payment_not_settled",
+            "DEADLINE_EXPIRED": "payment_not_settled",
             "CONFIRMED": "settled_payment",
             "REVERSED": "authorization_released",
             "PARTIAL_REVERSED": "authorization_partially_released",
@@ -22,7 +25,7 @@ class RefundPolicyTests(unittest.TestCase):
                 self.assertEqual(classify_provider_status(status), action)
 
     def test_unknown_or_malformed_status_requires_manual_review(self):
-        for status in ("CANCELED", "AUTHORIZED", "", None, 123):
+        for status in ("AUTHORIZED", "", None, 123):
             with self.subTest(status=status):
                 self.assertEqual(classify_provider_status(status), "manual_review")
 
