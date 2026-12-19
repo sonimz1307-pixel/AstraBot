@@ -76,6 +76,8 @@ Regression coverage asserts that the marker callback runs before the provider cr
 
 The Turbo consumer had an incorrect ambiguity branch: it wrote the quarantine state and ACK against the Grok queue rather than the Turbo queue. It also checked only transient Redis phase state, so a complete Redis state loss could miss an earlier provider submission. The branch now uses the Turbo queue consistently, resolves taskId from the exact `kling3_turbo_create` ledger row, persists taskId to that row before considering recovery complete, and writes a durable pre-submit marker before KIE createTask. An ambiguous retry is quarantined in the Turbo stream and marked in the source ledger.
 
+Turbo source debits are now marked with `wan3_recovery_open=true` and included in the existing bounded recovery scan. After a refund, the worker verifies the positive refund ledger row before closing the source recovery flag. This improves visibility and prevents an unverified close, but does **not** make the debit/refund atomic: Turbo still uses `billing_db.add_tokens`, and the live refund RPC contract is not verified. Do not describe Turbo billing as exactly-once until the SQL/RPC contract and concurrency tests are reviewed.
+
 Important remaining billing gap: Turbo still charges and refunds through `billing_db.add_tokens`, not a confirmed atomic debit/refund RPC. This code audit does not add SQL or change Supabase. Therefore Turbo billing atomicity is not release-certified and needs a separately approved database/RPC change before any claim of exactly-once billing.
 
 ## Topaz / Replicate reliability finding
