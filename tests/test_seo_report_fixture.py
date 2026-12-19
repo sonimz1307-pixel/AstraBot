@@ -187,4 +187,4 @@ class ReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(money(123456789), "1 234 567,89 ₽")
         self.assertEqual(money(-1), "−0,01 ₽")
         self.assertEqual(money(None), "Нет данных")
-        self.assertEqual(rate({"observed_users": 0, "buyers": 0}), "—")
+        self.assertEqual(rate({"observed_users": 0, "buyers": 0}), "Нет данных")
