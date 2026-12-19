@@ -19,7 +19,7 @@ try {
     '[data-header-action="toggle-theme"]',
     '[data-header-action="set-language"][data-language="ru"]',
     '[data-header-action="set-language"][data-language="en"]',
-    '.site-profile-button[data-action="switch-studio"]',
+    '.site-profile-button[data-action="open-workspace"][data-studio="profile"]',
     '.site-workspace-button[data-action="open-workspace"]'
   ]) {
     assert.equal(await header.locator(selector).count(), 1, `Missing header control: ${selector}`);
@@ -53,6 +53,29 @@ try {
   assert.equal(lightPageTokens.ink, '43, 34, 23', 'Dynamic neutral surfaces must use the light ink token.');
   assert.match(lightPageTokens.bodyBackground, /252, 250, 246/, 'The page background must switch, not just the header.');
   assert.match(lightPageTokens.heroBackground, /255, 254, 250/, 'The main landing hero must use the light surface.');
+
+  const showcaseCardColors = await page.evaluate(() => {
+    const title = document.querySelector('.showcase-card--history strong');
+    const card = document.querySelector('.showcase-card--history');
+    const trust = document.querySelector('.trust-strip span');
+    const footerLink = document.querySelector('.site-footer-panel .site-footer-link');
+    const footerHeading = document.querySelector('.site-footer-panel__group h3');
+    return {
+      cardText: getComputedStyle(card).color,
+      cardTitle: getComputedStyle(title).color,
+      trustText: getComputedStyle(trust).color,
+      footerLinkText: getComputedStyle(footerLink).color,
+      footerLinkBackground: getComputedStyle(footerLink).backgroundImage,
+      footerHeading: getComputedStyle(footerHeading).color
+    };
+  });
+  assert.equal(showcaseCardColors.cardText, 'rgb(247, 244, 239)', 'Dark showcase media cards must keep a light foreground in light theme.');
+  assert.equal(showcaseCardColors.cardTitle, 'rgb(247, 244, 239)', 'Showcase card titles must remain readable over dark media surfaces.');
+  assert.equal(showcaseCardColors.trustText, 'rgb(89, 75, 59)', 'Trust-strip labels must use a readable warm dark foreground.');
+  assert.equal(showcaseCardColors.footerLinkText, 'rgb(43, 34, 23)', 'Footer link text must be dark on the light footer surface.');
+  assert.match(showcaseCardColors.footerLinkBackground, /255, 254, 250/, 'Footer links must use the warm light surface, not legacy dark gradients.');
+  assert.equal(showcaseCardColors.footerHeading, 'rgb(43, 34, 23)', 'Footer group headings must use the light-theme foreground.');
+
   await page.screenshot({ path: 'test-results/premium-header-light-1440.png' });
 
   await header.locator('[data-header-action="set-language"][data-language="en"]').click();
@@ -100,8 +123,24 @@ try {
   assert.equal(mobileOverflow, false, 'Mobile premium header must not overflow horizontally.');
   await mobile.screenshot({ path: 'test-results/premium-header-mobile-390.png' });
 
-  await page.locator('.site-workspace-button').click();
+  // The profile control lives in the public header. It must enter the
+  // workspace as well as select the profile studio; switch-studio alone
+  // changes the hidden workspace content while leaving the showcase visible.
+  const profileButton = page.locator('.site-profile-button');
+  assert.equal(await profileButton.getAttribute('data-action'), 'open-workspace');
+  assert.equal(await profileButton.getAttribute('data-studio'), 'profile');
+  await profileButton.click();
   await page.waitForFunction(() => document.body.classList.contains('workspace-view'));
+  await page.waitForFunction(() => {
+    const heading = document.querySelector('#workspaceBody .profile-card h4');
+    return ['Вход и регистрация', 'Профиль', 'Sign in and registration', 'Profile'].includes((heading?.textContent || '').trim());
+  }, { timeout: 15000 });
+  const profileHeading = (await page.locator('#workspaceBody .profile-card h4').first().textContent()).trim();
+  assert.ok(['Вход и регистрация', 'Профиль', 'Sign in and registration', 'Profile'].includes(profileHeading), `Unexpected profile screen: ${profileHeading}`);
+
+
+  // Profile navigation above has already entered the workspace; continue
+  // with the workspace theme controls without clicking the now-hidden public CTA.
   const workspaceThemeToggle = page.locator('.workspace-theme-toggle');
   assert.equal(await workspaceThemeToggle.isVisible(), true, 'Desktop workspace must keep a global theme control.');
   await workspaceThemeToggle.click();

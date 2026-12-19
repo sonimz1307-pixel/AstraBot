@@ -585,3 +585,51 @@ html[data-theme="light"] :focus-visible {
     border-radius: 14px;
   }
 }
+
+/* Light-theme contrast for the dark showcase cards and footer links.
+   Keep the media-card surfaces dark; restore readable foregrounds and
+   give non-media footer links the same warm surface as the footer panel. */
+html[data-theme="light"] .showcase-studio-grid--media .showcase-card,
+html[data-theme="light"] .showcase-card--history,
+html[data-theme="light"] .showcase-card--billing {
+  color: #f7f4ef !important;
+  border-color: rgba(190, 119, 33, 0.24) !important;
+}
+
+html[data-theme="light"] .showcase-studio-grid--media .showcase-card strong,
+html[data-theme="light"] .showcase-studio-grid--media .showcase-card small,
+html[data-theme="light"] .showcase-card--history strong,
+html[data-theme="light"] .showcase-card--history small,
+html[data-theme="light"] .showcase-card--billing strong,
+html[data-theme="light"] .showcase-card--billing small {
+  color: #f7f4ef !important;
+}
+
+html[data-theme="light"] .trust-strip span {
+  color: #594b3b !important;
+  background: rgba(255, 253, 249, 0.82) !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] .site-footer-panel__group h3 {
+  color: var(--text) !important;
+}
+
+html[data-theme="light"] .site-footer-panel .site-footer-link {
+  color: var(--text) !important;
+  background: linear-gradient(145deg, #fffefa 0%, #f5eee2 100%) !important;
+  border-color: var(--stroke) !important;
+}
+
+html[data-theme="light"] .site-footer-panel .site-footer-link span {
+  color: var(--muted) !important;
+}
+
+html[data-theme="light"] .site-footer-panel .site-footer-link strong {
+  color: var(--text) !important;
+}
+
+html[data-theme="light"] .site-footer-panel .site-footer-link:hover {
+  background: linear-gradient(145deg, #fffefa 0%, #f1e4d1 100%) !important;
+  border-color: var(--stroke-strong) !important;
+}
