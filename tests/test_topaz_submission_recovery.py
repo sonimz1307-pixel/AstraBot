@@ -25,7 +25,7 @@ class TopazSubmissionRecoveryTests(unittest.TestCase):
         end = source.index('elif provider in {"two_images", "nano_banana_pro"}:', start)
         block = source[start:end]
         self.assertIn("TOPAZ_SUBMISSION_MARKER", block)
-        self.assertIn("Topaz submission outcome is ambiguous", block)
+        self.assertIn("Topaz prior submission outcome is ambiguous", block)
         self.assertIn('"provider_task_id": task', block)
         self.assertIn("prediction_id=topaz_task_id or None", block)
         self.assertLess(block.index("_persist_topaz_task_id(topaz_task_id)"), block.index("ww._run_workspace_topaz("))
