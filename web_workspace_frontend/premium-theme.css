@@ -1044,3 +1044,15 @@ html[data-theme="light"] body {
   }
 }
 
+/* Reserve a full navigation-height tail for scrollable mobile Workspace content.
+   The fixed bottom bar must not cover the last panel or tab content. */
+@media (max-width: 900px) {
+  html[data-theme] body.workspace-view .workspace-section {
+    padding-bottom: calc(104px + env(safe-area-inset-bottom)) !important;
+  }
+
+  html[data-theme] body.workspace-view .workspace-body {
+    padding-bottom: calc(24px + env(safe-area-inset-bottom));
+  }
+}
+
