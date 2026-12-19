@@ -862,3 +862,16 @@ operation amount, and an orphan ledger row. This is synthetic disposable
 PostgreSQL coverage only; it does not reconcile actual NABEX users or prove
 the live Supabase RPC/index contract. CI must pass before this lab is treated
 as verified.
+
+## Signed-ledger fixture correction after first CI run
+
+The first CI execution of the signed-ledger lab failed, correctly exposing a
+fixture interaction: duplicate-operation test rows were assigned to the same
+account used for the balanced opening/closing snapshot. Those intentionally
+duplicated rows therefore changed that account's signed delta total and made
+the balance assertion fail before the dedicated duplicate assertion ran.
+
+Moved the duplicate-operation fixture to a separate synthetic account (704),
+isolating the test dimensions. This is a test-fixture correction, not a change
+to balance logic. The corrected lab must pass a fresh PostgreSQL CI before
+being marked successful.
