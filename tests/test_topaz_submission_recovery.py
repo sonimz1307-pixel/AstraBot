@@ -167,6 +167,8 @@ class TopazSubmissionRecoveryTests(unittest.TestCase):
         self.assertIn("saved_task_id != e.prediction_id", jobs)
         self.assertIn('"topaz_provider_terminal_failure"', jobs)
         self.assertIn('"topaz_provider_terminal_failure_confirmed": True', jobs)
+        self.assertIn('"topaz_manual_review_required": False', jobs)
+        self.assertIn('"topaz_recovery_note": None', jobs)
         self.assertIn("topaz_terminal_failure_confirmed", scanner)
         self.assertIn('and not topaz_terminal_failure_confirmed', scanner)
         self.assertIn('and not bool(meta.get("topaz_provider_terminal_failure_confirmed"))', scanner)
