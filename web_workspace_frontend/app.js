@@ -13015,6 +13015,14 @@ async function init() {
     render();
     return;
   }
+  const requestedStudio = BOOT_QUERY.get('studio');
+  const bootStudioAllowlist = new Set(['chat', 'video', 'image', 'voice', 'music', 'library', 'history', 'profile', 'partner']);
+  if (bootStudioAllowlist.has(requestedStudio)) {
+    // Public article CTAs may open a specific existing studio without adding
+    // new routes or accepting arbitrary state values from the URL.
+    state.view = 'workspace';
+    activateStudio(requestedStudio, { skipRender: true, skipSave: true });
+  }
   if (BOOT_QUERY.get('auth') === 'login' && !state.authToken) {
     state.view = 'workspace';
     state.authUi.modalOpen = true;
