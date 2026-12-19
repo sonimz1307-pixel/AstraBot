@@ -405,10 +405,15 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
             billing, staging, period_start=self.start, period_end=self.end,
         )
 
-        self.assertTrue(result["is_discovery_complete"])
+        self.assertFalse(result["is_discovery_complete"])
         self.assertEqual(result["payment_ids"], ["pay-old"])
         self.assertEqual(result["discovered_generation_charge_count"], 1)
         self.assertEqual(result["linked_workspace_alias_history_enumerated_count"], 1)
+        self.assertIn({
+            "telegram_user_id": 10,
+            "alias_history_event_count": 1,
+            "reason": "linked_workspace_alias_history_requires_canonical_fifo_replay",
+        }, result["blockers"])
         self.assertEqual(result["linked_workspace_aliases"], [{
             "account_id": 99,
             "telegram_user_id": 10,
@@ -452,10 +457,15 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
             billing, staging, period_start=self.start, period_end=self.end,
         )
 
-        self.assertTrue(result["is_discovery_complete"])
+        self.assertFalse(result["is_discovery_complete"])
         self.assertEqual(result["payment_ids"], ["pay-account"])
         self.assertEqual(result["discovered_generation_charge_count"], 1)
         self.assertEqual(result["linked_workspace_alias_history_enumerated_count"], 1)
+        self.assertIn({
+            "telegram_user_id": 10,
+            "alias_history_event_count": 1,
+            "reason": "linked_workspace_alias_history_requires_canonical_fifo_replay",
+        }, result["blockers"])
 
     def test_nonzero_balance_alias_blocks_discovery(self):
         class AliasCursor(FakeCursor):
