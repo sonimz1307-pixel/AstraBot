@@ -767,6 +767,19 @@ const VIDEO_REGISTRY = {
       },
     },
   },
+  kling45: {
+    name: 'Kling 4.5 · Preview',
+    models: {
+      'kling-4.5-preview': {
+        name: 'Kling 4.5 Preview',
+        backend: 'preview',
+        modes: {
+          text_to_video: { name: 'Text → Video', fields: ['prompt', 'durationKling45', 'resolutionKling45', 'aspectRatioKling45'] },
+          image_to_video: { name: 'Image → Video', fields: ['startFrame', 'prompt', 'durationKling45', 'resolutionKling45'] },
+        },
+      },
+    },
+  },
   happywan: {
     name: 'HappyWan · Preview',
     models: {
@@ -2766,6 +2779,12 @@ function syncVideoSelection() {
     state.video.resolution = state.video.model === 'seedance25-480p' ? '480p' : '720p';
     state.video.enableAudio = true;
   }
+  if (provider === 'kling45') {
+    const duration = Number(state.video.duration || 5);
+    state.video.duration = String(Number.isInteger(duration) && duration >= 3 && duration <= 45 ? duration : 5);
+    if (!['480p', '1080p'].includes(String(state.video.resolution || '').toLowerCase())) state.video.resolution = '1080p';
+    if (!['auto', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(String(state.video.aspectRatio || '').toLowerCase())) state.video.aspectRatio = '16:9';
+  }
   if (provider === 'pixverse_c1') {
     state.video.duration = normalizePixVerseDurationValue(state.video.duration || '5');
     state.video.resolution = normalizePixVerseResolutionValue(state.video.resolution || '720p');
@@ -3208,6 +3227,18 @@ function getKling3NewElements() {
 
 function getVideoRunCost() {
   syncVideoSelection();
+  if (state.video.provider === 'kling45') {
+    const resolution = String(state.video.resolution || '1080p').toLowerCase();
+    const durationValue = Math.max(3, Math.min(45, Number(state.video.duration || 5)));
+    const rate = resolution === '480p' ? 1 : 4;
+    const tokens = Math.ceil(rate * durationValue);
+    return {
+      known: false,
+      tokens,
+      label: `🔒 ${tokens} ток.`,
+      helper: `Kling 4.5 Preview · ${resolution} · ${rate} ток./сек, ${durationValue} сек. Тариф предварительный; запуск заблокирован до подключения Workspace API и проверки биллинга.`,
+    };
+  }
   if (state.video.provider === 'happywan') {
     const resolution = String(state.video.resolution || '720P').toUpperCase();
     const rate = HAPPYWAN_NABEX_TOKENS_PER_SECOND[resolution] || HAPPYWAN_NABEX_TOKENS_PER_SECOND['720P'];
@@ -3340,10 +3371,11 @@ function getVideoRunCost() {
 
 function isVideoRunLocked() {
   const status = String(state.video.lastStatus || '').toLowerCase();
-  return !!state.video.isGenerating || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
+  return !!state.video.isGenerating || state.video.provider === 'kling45' || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
 }
 
 function videoRunButtonLabel() {
+  if (state.video.provider === 'kling45') return getVideoRunCost().label;
   if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) return getVideoRunCost().label;
   if (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) return getVideoRunCost().label;
   if (isVideoRunLocked()) return '⏳ Генерация...';
@@ -8033,6 +8065,23 @@ function renderVideoModeFields(model) {
     return parts.join('');
   }
 
+  if (state.video.provider === 'kling45') {
+    if (mode === 'image_to_video') {
+      addUpload('Start frame', 'video_startFrame', 'Необязательный первый кадр. Поддерживаются PNG/JPG.');
+    }
+    const durations = Array.from({ length: 43 }, (_, index) => {
+      const value = index + 3;
+      return [String(value), `${value} sec`];
+    });
+    addFields(
+      fieldSelect('Duration', 'video_durationKling45', state.video.duration || '5', durations) +
+      fieldSelect('Resolution', 'video_resolutionKling45', state.video.resolution || '1080p', [['480p', '480p'], ['1080p', '1080p']]) +
+      (mode === 'image_to_video' ? '' : fieldSelect('Aspect ratio', 'video_aspectRatioKling45', state.video.aspectRatio || '16:9', [['auto','Auto'],['21:9','21:9'],['16:9','16:9'],['4:3','4:3'],['1:1','1:1'],['3:4','3:4'],['9:16','9:16']]))
+    );
+    parts.push('<div class="inspector-card"><div class="help-text">Kling 4.5 Preview: 480p — 1 ток./сек, 1080p — 4 ток./сек; длительность 3–45 секунд. Предпросмотр доступен, платные генерации заблокированы до завершения интеграции и финансовых проверок.</div></div>');
+    return parts.join('');
+  }
+
   if (state.video.provider === 'happywan') {
     if (mode === 'image_to_video') {
       addUpload('First frame', 'video_startFrame', 'Первый кадр ролика. Второй кадр можно добавить как Last frame.');
@@ -11687,6 +11736,9 @@ function handleInputChange(target, eventType = 'change') {
       state.video.switchxAlphaMode = ['auto', 'fill'].includes(String(value || '').toLowerCase()) ? String(value).toLowerCase() : 'auto';
       resetSwitchxMaskEditor({ clearMaskFile: true });
       break;
+    case 'video_durationKling45': state.video.duration = value; break;
+    case 'video_resolutionKling45': state.video.resolution = value; break;
+    case 'video_aspectRatioKling45': state.video.aspectRatio = value; break;
     case 'video_duration':
     case 'video_durationLegacy':
     case 'video_durationVeo':
