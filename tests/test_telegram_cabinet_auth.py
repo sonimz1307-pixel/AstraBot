@@ -122,6 +122,55 @@ class CabinetAuthTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(request.query_params['uid'], '777')
         self.assertEqual(resolve(request, {'uid': 888, 'user_id': 999}), 0)
 
+    async def test_partner_dashboard_requires_signed_identity_and_scopes_to_telegram_user(self):
+        dashboard = {
+            'ok': True,
+            'stats': {
+                'total_referrals': 12, 'paid_referrals': 4,
+                'earned_total_rub': 1250, 'available_balance_rub': 900,
+                'pending_payout_balance_rub': 100, 'paid_total_rub': 250,
+                'min_payout_rub': 1000,
+            },
+            'referrals': [{'label': 'Реферал #123456', 'source': 'telegram',
+                           'created_at': '2026-12-01T10:00:00Z', 'first_paid_at': None,
+                           'paid': False, 'referred_user_id': 123456}],
+            'commissions': [{'referral_label': 'Реферал #123456',
+                             'payment_provider': 'tbank', 'payment_amount_rub': 500,
+                             'commission_percent': 10, 'commission_amount_rub': 50,
+                             'status': 'approved', 'created_at': '2026-12-02T10:00:00Z',
+                             'referred_user_id': 123456}],
+            'payouts': [{'amount_rub': 1000, 'status': 'paid',
+                         'created_at': '2026-12-03T10:00:00Z',
+                         'paid_at': '2026-12-04T10:00:00Z',
+                         'rejected_at': None, 'card_last4': '1234',
+                         'card_holder_name': 'Private Name', 'admin_note': 'private'}],
+        }
+        get_dashboard = Mock(return_value=dashboard)
+        scope = extract_functions({'tg_partner_dashboard'}, {
+            'Request': object, 'PartnerProgramError': type('PartnerProgramError', (Exception,), {}),
+            '_tg_user_id_from_request': lambda request: 0 if not request.headers.get('X-Telegram-Init-Data') else 42,
+            '_resolve_partner_referred_user_id': lambda uid: uid + 1000,
+            'get_partner_dashboard': get_dashboard,
+            '_money_rub_for_tg': lambda value: round(float(value or 0), 2),
+            'logging': logging,
+        })
+        denied = await scope['tg_partner_dashboard'](types.SimpleNamespace(headers={'X-Telegram-Init-Data': ''}))
+        self.assertFalse(denied['ok'])
+        get_dashboard.assert_not_called()
+
+        allowed = await scope['tg_partner_dashboard'](
+            types.SimpleNamespace(headers={'X-Telegram-Init-Data': signed_data()})
+        )
+        self.assertTrue(allowed['ok'])
+        get_dashboard.assert_called_once_with(1042)
+        self.assertEqual(allowed['stats']['total_referrals'], 12)
+        self.assertEqual(allowed['stats']['paid_referrals'], 4)
+        self.assertEqual(allowed['commissions'][0]['commission_amount_rub'], 50)
+        self.assertNotIn('referred_user_id', allowed['referrals'][0])
+        self.assertNotIn('card_last4', allowed['payouts'][0])
+        self.assertNotIn('card_holder_name', allowed['payouts'][0])
+        self.assertNotIn('admin_note', allowed['payouts'][0])
+
     async def test_reply_keyboard_without_init_data_cannot_write_email_or_create_payment(self):
         for route in ['tg_topup_create', 'tg_subscription_create']:
             with self.subTest(route=route):
