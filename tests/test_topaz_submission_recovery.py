@@ -6,6 +6,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class TopazSubmissionRecoveryTests(unittest.TestCase):
+    def test_terminal_failure_exception_preserves_prediction_identity(self):
+        from topaz_image_replicate import TopazImageResult, TopazPredictionFailedError
+
+        error = TopazPredictionFailedError("prediction-123", "failed", "provider failure")
+        self.assertEqual(error.prediction_id, "prediction-123")
+        self.assertEqual(error.status, "failed")
+        self.assertEqual(str(error), "provider failure")
+        result = TopazImageResult("prediction-123", "succeeded", "https://example.invalid/image.jpg", {})
+        self.assertEqual(result.prediction_id, "prediction-123")
+
     def test_create_and_poll_are_separate_and_prediction_id_is_handed_off_first(self):
         source = (ROOT / "app" / "routers" / "web_workspace_api.py").read_text(encoding="utf-8")
         start = source.index("async def _run_workspace_topaz(")
