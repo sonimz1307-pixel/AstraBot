@@ -387,7 +387,7 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
                     if ids == [99]:
                         return [
                             ("ledger-charge", 99, -5, "seedance25_video",
-                             "charge-1", {}, self.start.replace(hour=1)),
+                             "charge-1", {}, datetime(2026, 12, 1, 1, tzinfo=timezone.utc)),
                         ]
                     if ids == [10]:
                         return [
@@ -444,7 +444,7 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
                     if ids == [10]:
                         return [
                             ("ledger-period-charge", 10, -5, "seedance25_video",
-                             "charge-1", {}, self.start.replace(hour=1)),
+                             "charge-1", {}, datetime(2026, 12, 1, 1, tzinfo=timezone.utc)),
                         ]
                     if ids == [99]:
                         return [
