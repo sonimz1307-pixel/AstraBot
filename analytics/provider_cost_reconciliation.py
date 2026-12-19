@@ -9,6 +9,11 @@ from analytics.financial_manifest_authenticity import (
     load_trusted_financial_manifest_public_keys,
     verify_signed_financial_manifest,
 )
+from analytics.financial_scope_authority import (
+    FinancialScopeAuthorityVerificationError,
+    load_trusted_financial_scope_authority_public_keys,
+    verify_financial_scope_authority_attestation,
+)
 
 
 def _require_complete_authenticated_provenance(rows, provenance, document_digests):
@@ -146,6 +151,32 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
             costs, source_kind="provider_cost", period_start=period_start,
             period_end=period_end, documents=authenticated["documents"],
         )
+        scope_attestations = [item.get("scope_attestation") for _, item in provenance]
+        if (scope_attestations and isinstance(scope_attestations[0], dict)
+                and all(item == scope_attestations[0] for item in scope_attestations)):
+            try:
+                authority = verify_financial_scope_authority_attestation(
+                    scope_attestations[0],
+                    trusted_public_keys=load_trusted_financial_scope_authority_public_keys(),
+                    expected_manifest_id=authenticated["manifest_id"],
+                    expected_signing_key_id=authenticated["signing_key_id"],
+                    expected_source_kind="provider_cost",
+                    expected_source_system=expected_source_system,
+                    expected_account_id=expected_account_id,
+                    period_start=period_start,
+                    period_end_exclusive=period_end,
+                )
+                authenticated_coverage["source_scope_authority_verified"] = True
+                authenticated_coverage["scope_authority"] = authority
+                authenticated_coverage["release_eligible"] = bool(authenticated_coverage["is_complete"])
+            except FinancialScopeAuthorityVerificationError:
+                authenticated_coverage["source_scope_authority_verified"] = False
+                authenticated_coverage["scope_authority"] = None
+                authenticated_coverage["release_eligible"] = False
+        else:
+            authenticated_coverage["source_scope_authority_verified"] = False
+            authenticated_coverage["scope_authority"] = None
+            authenticated_coverage["release_eligible"] = False
     result["source_coverage_verified"] = bool(authenticated_coverage and authenticated_coverage["is_complete"])
     result["source_coverage_authenticity_verified"] = bool(authenticated_coverage and authenticated["signature_verified"])
     result["source_coverage"] = authenticated_coverage or coverage
