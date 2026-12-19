@@ -392,6 +392,21 @@ async def _wan3_reconcile_refunds_once() -> None:
 
                 generation_status = str(generation.get("status") or "").strip().lower()
                 generation_task_id = str(generation.get("provider_task_id") or "").strip()
+                generation_error_code = str(generation.get("error_code") or "").strip()
+                if generation_error_code == "topaz_provider_submission_started" and not generation_task_id:
+                    try:
+                        patch_wan3_charge_meta(
+                            ref_id,
+                            {
+                                "topaz_manual_review_required": True,
+                                "topaz_provider_submission_started": True,
+                                "topaz_recovery_note": "Workspace pre-submit marker exists without a provider task ID; provider acceptance is ambiguous.",
+                            },
+                            charge_reason=charge_reason,
+                        )
+                    except Exception as exc:
+                        print(f"[workspace_media/topaz] ambiguous-submit marker failed ref={ref_id}: {exc}", flush=True)
+                    continue
                 if generation_status == "completed" and generation.get("image_url"):
                     try:
                         patch_wan3_charge_meta(
