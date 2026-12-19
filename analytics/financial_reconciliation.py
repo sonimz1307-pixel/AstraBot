@@ -58,6 +58,9 @@ def reconcile_selected_cash_statement(
             "gross_receipts_rub": tbank_register["gross_receipts_rub"],
             "cash_refunds_rub": None,
             "payment_fees_rub": tbank_register["bank_fees_rub"] + tbank_register["fiscalization_agent_fees_rub"],
+            "source_authenticity_verified": False,
+            "source_coverage_verified": False,
+            "verification_status": "unsigned_original_register",
         }
 
     cash_fields = {"receipts": "gross_receipts_rub", "cash_refunds": "cash_refunds_rub",
