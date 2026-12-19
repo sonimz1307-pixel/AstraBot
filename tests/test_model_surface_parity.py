@@ -126,7 +126,9 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("Math.ceil(Math.max(4, Math.min(30, duration || 5)) * rate) + 1", frontend)
         self.assertIn('"seedance25-480p": 1.25', adapter)
         self.assertIn('"seedance25-720p": 2.75', adapter)
-        self.assertIn("ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск", frontend)
+        self.assertIn("максимум до \${maxAuthorizedTokens} ток. при входном видео до 30 сек", frontend)
+        self.assertIn("Math.ceil((30 + outputSeconds) * omniRate) + 1", frontend)
+        self.assertIn("form.append('max_tokens', String(authorizedCost.tokens))", frontend)
         self.assertIn("SEEDANCE25_WORKSPACE_GENERATION_ENABLED = _seedance25_workspace_generation_enabled()", workspace_api)
         self.assertIn('os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0").strip() == "1"', workspace_api)
         video_run = workspace_api.split('@router.post("/video/run")', 1)[1]
