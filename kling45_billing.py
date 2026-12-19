@@ -170,27 +170,59 @@ def refund_kling45_once(
     ))
 
 
-def persist_kling45_task_id(ref_id: str, task_id: str) -> bool:
-    """Persist the provider taskId into the original debit ledger row."""
+def _get_kling45_task_row(user_id: int, ref_id: str) -> Optional[Dict[str, Any]]:
+    """Load exactly one task row belonging to this canonical user and provider."""
     if supabase is None:
-        raise RuntimeError("Supabase billing client is unavailable; taskId persistence refused")
+        raise RuntimeError("Supabase billing client is unavailable; taskId lookup refused")
+    uid = int(resolve_billing_user_id(int(user_id)))
     ref = _uuid(ref_id)
-    task = str(task_id or "").strip()
-    if not task:
-        raise ValueError("Kling 4.5 provider taskId is required")
     response = (
         supabase.table("bot_balance_ledger")
-        .select("id,meta")
+        .select("id,telegram_user_id,delta_tokens,reason,ref_id,meta")
+        .eq("telegram_user_id", uid)
         .eq("reason", KLING45_CHARGE_REASON)
         .eq("ref_id", ref)
         .limit(2)
         .execute()
     )
     rows = getattr(response, "data", None)
-    if not isinstance(rows, list) or len(rows) != 1:
-        raise RuntimeError("Kling 4.5 source debit is missing or ambiguous; taskId not persisted")
+    if not isinstance(rows, list) or len(rows) > 1:
+        raise RuntimeError("Kling 4.5 source debit is missing, malformed or ambiguous")
+    if not rows:
+        return None
     row = rows[0]
-    meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+    if not isinstance(row, dict):
+        raise RuntimeError("Kling 4.5 source debit row is malformed")
+    try:
+        row_user = int(row.get("telegram_user_id"))
+        delta = int(row.get("delta_tokens"))
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("Kling 4.5 source debit identity or amount is malformed") from exc
+    meta = row.get("meta")
+    if (
+        row_user != uid
+        or row.get("reason") != KLING45_CHARGE_REASON
+        or str(row.get("ref_id") or "") != ref
+        or delta >= 0
+        or not isinstance(meta, dict)
+        or meta.get("provider_kind") != "kling45"
+        or not str(row.get("id") or "").strip()
+    ):
+        raise RuntimeError("Kling 4.5 source debit does not match the requested user/provider")
+    return row
+
+
+def persist_kling45_task_id(user_id: int, ref_id: str, task_id: str) -> bool:
+    """Persist the provider taskId only into the exact user's confirmed Kling 4.5 debit."""
+    if supabase is None:
+        raise RuntimeError("Supabase billing client is unavailable; taskId persistence refused")
+    task = str(task_id or "").strip()
+    if not task:
+        raise ValueError("Kling 4.5 provider taskId is required")
+    row = _get_kling45_task_row(user_id, ref_id)
+    if row is None:
+        raise RuntimeError("Kling 4.5 source debit is missing; taskId not persisted")
+    meta = row["meta"]
     existing = str(meta.get("provider_task_id") or "").strip()
     if existing and existing != task:
         raise RuntimeError("Kling 4.5 source debit already references a different provider task")
@@ -199,39 +231,29 @@ def persist_kling45_task_id(ref_id: str, task_id: str) -> bool:
         supabase.table("bot_balance_ledger")
         .update({"meta": merged})
         .eq("id", row["id"])
+        .eq("telegram_user_id", int(resolve_billing_user_id(int(user_id))))
         .execute()
     )
     if not getattr(updated, "data", None):
-        # A concurrent identical update may return no row; verify the durable value.
         check = (
             supabase.table("bot_balance_ledger")
             .select("meta")
             .eq("id", row["id"])
+            .eq("telegram_user_id", int(resolve_billing_user_id(int(user_id))))
             .limit(1)
             .execute()
         )
-        saved = (getattr(check, "data", None) or [{}])[0]
-        if str((saved.get("meta") or {}).get("provider_task_id") or "").strip() != task:
+        saved_rows = getattr(check, "data", None)
+        if not isinstance(saved_rows, list) or len(saved_rows) != 1:
+            raise RuntimeError("Kling 4.5 provider taskId persistence could not be verified")
+        saved_meta = saved_rows[0].get("meta") if isinstance(saved_rows[0].get("meta"), dict) else {}
+        if str(saved_meta.get("provider_task_id") or "").strip() != task:
             raise RuntimeError("Kling 4.5 provider taskId was not durably persisted")
     return True
 
 
-def load_kling45_task_id(ref_id: str) -> str:
-    if supabase is None:
-        raise RuntimeError("Supabase billing client is unavailable; taskId lookup refused")
-    ref = _uuid(ref_id)
-    response = (
-        supabase.table("bot_balance_ledger")
-        .select("meta")
-        .eq("reason", KLING45_CHARGE_REASON)
-        .eq("ref_id", ref)
-        .limit(2)
-        .execute()
-    )
-    rows = getattr(response, "data", None)
-    if not isinstance(rows, list) or len(rows) > 1:
-        raise RuntimeError("Kling 4.5 source debit is missing or ambiguous")
-    if not rows:
+def load_kling45_task_id(user_id: int, ref_id: str) -> str:
+    row = _get_kling45_task_row(user_id, ref_id)
+    if row is None:
         return ""
-    meta = rows[0].get("meta") if isinstance(rows[0].get("meta"), dict) else {}
-    return str(meta.get("provider_task_id") or "").strip()
+    return str(row["meta"].get("provider_task_id") or "").strip()
