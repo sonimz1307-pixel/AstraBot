@@ -16,7 +16,7 @@ const DEFAULT_MUSIC_HISTORY_STATE = JSON.parse(localStorage.getItem('astrabot:mu
 const DEFAULT_SITE_BUILDER_STATE = JSON.parse(localStorage.getItem('astrabot:siteBuilderState') || '{}');
 const DEFAULT_VIDEO_EDITOR_STATE = JSON.parse(localStorage.getItem('astrabot:videoEditorState') || 'null');
 const DEFAULT_AUTH_UI_STATE = JSON.parse(localStorage.getItem('astrabot:authUiState') || '{}');
-const DEFAULT_PARTNER_STATE = JSON.parse(localStorage.getItem('astrabot:partnerState') || '{}');
+try { localStorage.removeItem('astrabot:partnerState'); } catch {}
 const BOOT_QUERY = new URLSearchParams(window.location.search || '');
 // Local UI preview only; no generation or credential forwarding.
 const NB3_PREVIEW = (['localhost', '127.0.0.1', '[::1]', 'nabex-gpt-image26-staging-fqw8.onrender.com'].includes(window.location.hostname)
@@ -285,7 +285,7 @@ const state = {
     limit: 30,
   },
   partner: {
-    dashboard: DEFAULT_PARTNER_STATE.dashboard || null,
+    dashboard: null,
     loading: false,
     loaded: false,
     lastError: '',
@@ -568,7 +568,7 @@ const STUDIO_META = {
   history: { icon: 'site', title: 'Site Creator', subtitle: 'Создание сайта, версии, правки и скачивание ZIP в одном разделе.', eyebrow: 'Website builder' },
   billing: { icon: 'billing', title: 'Billing', subtitle: 'Баланс, токены и экономика генераций.', eyebrow: 'Token economy' },
   profile: { icon: 'profile', title: 'Profile', subtitle: 'Telegram-связка, базовые настройки и состояние системы.', eyebrow: 'Account and access' },
-  partner: { icon: 'partner', title: 'Партнёрка', subtitle: 'Реферальная ссылка, статистика, начисления и вывод средств.', eyebrow: 'Referral program' },
+  partner: { icon: 'partner', title: 'Партнёрка', subtitle: 'Реферальная ссылка, статистика и начисления.', eyebrow: 'Referral program' },
 };
 
 const STUDIO_ICON_SVG = {
@@ -7585,6 +7585,23 @@ function partnerDashboard() {
   return state.partner.dashboard || null;
 }
 
+function partnerCashAllowed(data) {
+  const amount = data?.stats?.available_balance_rub;
+  return data?.ok === true && (data.mode === 'rub' || data.mode === undefined)
+    && Number.isFinite(amount) && amount >= 0;
+}
+
+function partnerTokenSummary(data) {
+  const { earned_tokens: earned, credited_tokens: credited } = data?.stats || {};
+  const tokens = data?.mode === 'tokens';
+  const ready = tokens && data.status === 'ready' && [earned, credited].every(n => Number.isSafeInteger(n) && n >= 0) && earned >= credited;
+  const message = ready ? 'Начислено ' + earned.toLocaleString('ru-RU') + ' ток. · Зачислено на баланс ' + credited.toLocaleString('ru-RU') + ' ток.'
+    : tokens ? 'Сверяем начисления. Вывод на карту отключён.' : 'Данные о начислениях пока недоступны.';
+  return '<div class="profile-card" role="status"><h3>Партнёрская программа</h3>' +
+    (tokens ? '<p>Получайте 10% от оплаченных токенов друзей. Бонусы и возвраты не учитываются.</p>' : '') +
+    '<p class="muted">' + escapeHtml(message) + '</p></div>';
+}
+
 function renderPartnerWorkspace() {
   if (!state.authToken || !state.me) {
     return `
@@ -7592,7 +7609,7 @@ function renderPartnerWorkspace() {
         <div class="workspace-main scroll">
           <div class="profile-card">
             <h3>Партнёрская программа</h3>
-            <p class="muted">Войди в аккаунт, чтобы получить реферальную ссылку, видеть рефералов, начисления и заявки на вывод.</p>
+            <p class="muted">Войди в аккаунт, чтобы получить реферальную ссылку, видеть рефералов и начисления.</p>
             <button class="btn primary" data-action="switch-studio" data-studio="profile">Войти</button>
           </div>
         </div>
@@ -7620,6 +7637,29 @@ function renderPartnerWorkspace() {
   const canPayout = Number(stats.available_balance_rub || 0) >= Number(stats.min_payout_rub || 1000);
   const siteLink = partnerSiteLink(profile);
   const botLink = partnerBotLink(profile);
+  if (!partnerCashAllowed(data)) {
+    if (!data) return partnerTokenSummary(null);
+    return `<div class="workspace-grid single"><div class="workspace-main scroll">
+        ${partnerTokenSummary(data)}
+        <div class="metrics">
+          <div class="metric"><strong>${escapeHtml(String(stats.total_referrals ?? 0))}</strong><span>рефералов всего</span></div>
+          <div class="metric"><strong>${escapeHtml(String(stats.paid_referrals ?? 0))}</strong><span>оплативших</span></div>
+        </div>
+        <div class="profile-card" style="margin-top:16px;">
+          <h3>Твои партнёрские ссылки</h3>
+          <p class="muted">Один ref_code используется и для сайта, и для Telegram-бота. Ссылки разные.</p>
+          <div class="input-group"><label class="label">Ссылка на сайт</label><input id="partnerSiteLink" readonly value="${escapeHtml(siteLink)}"></div>
+          <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;">
+            <button class="btn primary" data-action="partner-copy-site-link">Скопировать ссылку на сайт</button>
+          </div>
+          <div class="input-group" style="margin-top:14px;"><label class="label">Ссылка на Telegram-бота</label><input id="partnerBotLink" readonly value="${escapeHtml(botLink)}"></div>
+          <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;">
+            <button class="btn primary" data-action="partner-copy-bot-link">Скопировать ссылку на бота</button>
+            <button class="btn ghost" data-action="partner-refresh">Обновить</button>
+          </div>
+        </div>
+      </div></div>`;
+  }
 
   return `
     <div class="workspace-grid">
@@ -7701,6 +7741,7 @@ function renderPartnerWorkspace() {
 
 function renderPartnerInspector() {
   const data = partnerDashboard();
+  if (!partnerCashAllowed(data)) return partnerTokenSummary(data);
   const stats = data?.stats || {};
   return `
     <div class="inspector-card">
@@ -9054,12 +9095,14 @@ async function loadPartnerDashboard(options = {}) {
   try {
     const res = await apiFetch('/api/partner/me');
     const data = await res.json();
+    if (!res.ok || data?.ok !== true) throw new Error('Не удалось проверить партнёрский баланс');
     state.partner.dashboard = data;
     state.partner.loaded = true;
-    try { localStorage.setItem('astrabot:partnerState', JSON.stringify({ dashboard: data })); } catch {}
+
     if (state.studio === 'partner') render();
     return true;
   } catch (e) {
+    state.partner.dashboard = null;
     state.partner.lastError = String(e.message || e);
     state.partner.loaded = false;
     if (!silent) toast('error', 'Партнёрка недоступна', state.partner.lastError);
@@ -9072,6 +9115,7 @@ async function loadPartnerDashboard(options = {}) {
 
 async function submitPartnerPayout() {
   if (!requireAuth()) return;
+  if (!partnerCashAllowed(partnerDashboard())) return;
   const amount = Number(document.getElementById('partnerPayoutAmount')?.value || '0');
   const card = (document.getElementById('partnerPayoutCard')?.value || '').trim();
   const name = (document.getElementById('partnerPayoutName')?.value || '').trim();
