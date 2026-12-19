@@ -38,9 +38,9 @@ jobs:
           test -s premium-header.css
           test -s premium-theme.css
           test -s premium-header.js
-          grep -Fq 'premium-theme.css?v=1' index.html
-          grep -Fq 'premium-header.css?v=1' index.html
-          grep -Fq 'premium-header.js?v=1' index.html
+          grep -Eq 'premium-theme\.css\?v=[^" ]+' index.html
+          grep -Eq 'premium-header\.css\?v=[^" ]+' index.html
+          grep -Eq 'premium-header\.js\?v=[^" ]+' index.html
           grep -Fq 'data-header-action="toggle-theme"' index.html
           grep -Fq 'data-header-action="set-language"' index.html
           echo "Candidate premium header bundle is present."
