@@ -310,8 +310,10 @@ async def handle_notice(body):
     # cannot durably reconcile. RuntimeError becomes HTTP 503 at the router,
     # allowing the bank to retry instead of treating a discarded event as delivered.
     if status in {"PARTIAL_REVERSED", "PARTIAL_REFUNDED"}:
+        log.warning("T-Bank %s notification requires refund/reversal reconciliation for order %s", status, oid)
         raise RuntimeError(f"Статус {status} пока требует отдельной сверки.")
     if status in {"REVERSED", "REFUNDED"} and order.get("state") == "applied":
+        log.warning("T-Bank %s notification requires compensation for applied order %s", status, oid)
         raise RuntimeError(f"Статус {status} для уже начисленного заказа требует компенсации.")
 
     if status == "CONFIRMED" and (body.get("Success") is not True or str(body.get("ErrorCode")) != "0"):
