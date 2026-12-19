@@ -19,10 +19,11 @@ def reconcile_yookassa_cash(connection, *, payment_ids, expected_refunds=None,
                             fee_period_start=None, fee_period_end=None):
     """Summarize cash for explicitly selected originating payments.
 
-    To establish completeness, supply all successful (shop_id, refund_id)
-    pairs for this payment selection from independently verified shop data.
-    An empty collection confirms no successful refunds. None reports recorded
-    refund evidence while leaving net receipts unavailable.
+    expected_refunds compares recorded identities with a caller-provided
+    expected set, but the set itself is not cryptographically authenticated.
+    Therefore identity agreement is diagnostic only: it never authenticates
+    refund completeness or unlocks net receipts. A signed, independently
+    trusted refund-scope manifest is still required.
 
     An optional fee connection reads normalized imports from analytics staging.
     Supply the independently verified complete set of fee IDs to finalize the
@@ -104,14 +105,19 @@ def reconcile_yookassa_cash(connection, *, payment_ids, expected_refunds=None,
         shops[shop]["recorded_cash_refunds_rub"] += amount
 
     if expected is not None and expected != recorded:
-        raise ValueError("Recorded cash refunds do not match independently verified refund IDs")
+        raise ValueError("Recorded cash refunds do not match supplied expected refund IDs")
+    refund_ids_match = expected is not None and expected == recorded
 
     by_shop = [dict(shop_account=account, shop_id=shop_id, **_cash_totals(summary, expected is not None))
                for (account, shop_id), summary in sorted(shops.items())]
     totals = dict(payment_count=len(payments), succeeded_refund_count=len(recorded),
                   gross_receipts_rub=sum((row["gross_receipts_rub"] for row in by_shop), _ZERO),
                   recorded_cash_refunds_rub=sum(refunded_by_payment.values(), _ZERO))
-    result = dict(**_cash_totals(totals, expected is not None), shops=by_shop)
+    result = dict(**_cash_totals(totals, False), shops=by_shop,
+                  refund_ids_match=refund_ids_match,
+                  refund_scope_authenticity_verified=False,
+                  refund_verification_status="expected_ids_match_untrusted_scope"
+                  if refund_ids_match else "refund_scope_not_authenticated")
     if fee_connection is not None:
         fees, authenticated_fee_coverage = _read_fee_entries(
             fee_connection, payments, expected_fees,
