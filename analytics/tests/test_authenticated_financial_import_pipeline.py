@@ -225,11 +225,11 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
 
     def test_signed_provider_cost_bundle_imports_all_documents_after_joint_validation(self):
         first = (
-            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\n"
             "cost-1,kie,Seedance 2.5,task-1,1.25,USD,2026-12-10,invoice-a.csv"
         )
         second = (
-            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\n"
             "cost-2,kie,Seedance 2.5,task-2,1.75,USD,2026-12-11,invoice-b.csv"
         )
         documents = {"invoice-a.csv": first, "invoice-b.csv": second}
@@ -286,11 +286,11 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
 
     def test_signed_bundle_rolls_back_all_documents_when_a_later_write_fails(self):
         first = (
-            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\n"
             "cost-1,kie,Seedance 2.5,task-1,1.25,USD,2026-12-10,invoice-a.csv"
         )
         second = (
-            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\n"
             "cost-2,kie,Seedance 2.5,task-2,1.75,USD,2026-12-11,invoice-b.csv"
         )
         first_result = Mock()
@@ -325,11 +325,11 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
 
     def test_signed_provider_bundle_rejects_missing_document_before_any_write(self):
         first = (
-            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\n"
             "cost-1,kie,Seedance 2.5,task-1,1.25,USD,2026-12-10,invoice-a.csv"
         )
         second = (
-            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\n"
             "cost-2,kie,Seedance 2.5,task-2,1.75,USD,2026-12-11,invoice-b.csv"
         )
         manifest = {
