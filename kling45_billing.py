@@ -130,7 +130,12 @@ def charge_kling45_once(
                 raise Kling45InsufficientBalanceError(int(match.group(1)), int(match.group(2))) from exc
             last_error = exc
             error_text = str(exc).lower()
-            if "charge reason" in error_text and any(word in error_text for word in ("unsupported", "invalid", "not allowed", "not permitted")):
+            if (
+                "wan3_invalid_reason" in error_text
+                or "kling45_invalid_reason" in error_text
+                or ("charge reason" in error_text and any(word in error_text for word in ("unsupported", "invalid", "not allowed", "not permitted")))
+                or "unsupported reason" in error_text
+            ):
                 raise RuntimeError("Kling 4.5 charge reason is not enabled in the database RPC; keep generation disabled") from exc
             # A lost RPC response is safe to reconcile only by the exact debit
             # row. Never treat a generic response or a reason/ref-only match as
