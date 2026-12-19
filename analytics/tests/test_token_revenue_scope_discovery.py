@@ -375,7 +375,12 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
         class AliasCursor(FakeCursor):
             def fetchall(self):
                 statement = self.statements[-1] if self.statements else ""
-                if "FROM public.workspace_accounts" in statement:
+                if "created_at >= %s AND created_at < %s" in statement:
+                    return [
+                        ("ledger-charge", 99, -5, "seedance25_video",
+                         "charge-1", {}, self.start.replace(hour=1)),
+                    ]
+                if "FROM public.workspace_accounts account" in statement:
                     return [(99, 10, False, False)]
                 if "WHERE telegram_user_id = ANY(%s::bigint[])" in statement:
                     ids = self.params[0]
@@ -427,7 +432,12 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
         class AliasCursor(FakeCursor):
             def fetchall(self):
                 statement = self.statements[-1] if self.statements else ""
-                if "FROM public.workspace_accounts" in statement:
+                if "created_at >= %s AND created_at < %s" in statement:
+                    return [
+                        ("ledger-period-charge", 10, -5, "seedance25_video",
+                         "charge-1", {}, self.start.replace(hour=1)),
+                    ]
+                if "FROM public.workspace_accounts account" in statement:
                     return [(99, 10, False, False)]
                 if "WHERE telegram_user_id = ANY(%s::bigint[])" in statement:
                     ids = self.params[0]
