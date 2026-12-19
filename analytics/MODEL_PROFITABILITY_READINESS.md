@@ -209,3 +209,11 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 - Updated PostgreSQL integration expectations to assert this fail-closed behavior, including the cash statement and model reader paths.
 - Next implementation step: thread the original signed manifest and raw source document bytes through the reconciliation API, load trusted public keys only from operator-managed environment configuration, and verify exact account/source/period before release.
 - No SQL migrations, production changes, Supabase access or provider actions performed.
+
+
+### Immutable provenance persistence follow-up (2026-12-19)
+
+- Authenticated imports now attach the verified signed manifest, source system/account, reporting period, original document SHA-256, and import-time signature/row-coverage flags to each immutable staged entry payload.
+- The raw document digest is taken from the signed document control, not the hash of the manifest JSON.
+- Added an integration assertion that the persisted payload contains the exact signed manifest and verified raw document digest.
+- Important: this is an audit-retention step, not yet a release certification step. Provider reconciliation deliberately remains fail-closed until it independently verifies the persisted manifest signature against the operator-managed key registry and matches the signed digest to the immutable document record.
