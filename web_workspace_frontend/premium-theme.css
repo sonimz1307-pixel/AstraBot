@@ -615,6 +615,19 @@ html[data-theme="light"] .showcase-card--billing small {
   color: #f7f4ef !important;
 }
 
+/* Keep the showcase canvas light between intentionally dark media cards. */
+html[data-theme="light"] body.showcase-view .showcase-shell,
+html[data-theme="light"] body.showcase-view .featured-strip,
+html[data-theme="light"] body.showcase-view .trust-strip,
+html[data-theme="light"] body.showcase-view .showcase-block {
+  background-color: transparent !important;
+}
+
+html[data-theme="light"] body.showcase-view .featured-strip {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
 html[data-theme="light"] .trust-strip span {
   color: #594b3b !important;
   background: rgba(255, 253, 249, 0.82) !important;
