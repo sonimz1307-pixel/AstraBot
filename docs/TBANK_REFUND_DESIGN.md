@@ -65,6 +65,21 @@ This table is a conservative application contract, not a claim that `GetState` e
 a particular amount field for every terminal/payment method. Exact provider amount semantics
 must be confirmed before implementing any delta calculation.
 
+The current EACQ GetState reference documents that the method returns a payment status,
+but its rendered response schema does not establish a cumulative-refunded-amount field.
+The Cancel reference documents Amount as the amount to cancel/refund in kopecks, and
+documents the separate PARTIAL_REVERSED / PARTIAL_REFUNDED status outcomes. Therefore,
+the requested Cancel amount must not be mistaken for a cumulative refund total, and the
+existing GetState Amount assumption in the application must remain untrusted until
+verified against the applicable terminal's sandbox response or a more specific official
+response schema.
+
+Official references checked:
+- https://developer.tbank.ru/eacq/api/get-state
+- https://developer.tbank.ru/eacq/api/cancel
+- https://developer.tbank.ru/eacq/scenarios/cancel_confirm/
+
+
 ## Refund amount and event identity contract
 
 - Preserve the original `Amount` and original `PaymentId` as immutable sale facts.
@@ -138,3 +153,19 @@ No merge or deployment until:
 - end-to-end bank notifications are tested with provider sandbox fixtures only.
 
 Production, `main`, real payment attempts, and paid generations remain untouched.
+
+## Pure policy prototype (no payment integration)
+
+The isolated module `app/services/tbank_refund_policy.py` defines only deterministic,
+side-effect-free rules:
+- authorization reversals are distinct from refunds after settlement;
+- only REFUNDED / PARTIAL_REFUNDED can enter refund-delta calculation;
+- the caller must provide an independently verified cumulative refund in integer kopecks;
+- duplicate cumulative snapshots produce a zero delta;
+- stale snapshots, amounts above the original payment, malformed amounts, and status /
+  amount contradictions are rejected.
+
+This prototype does not call T-Bank, read the database, mutate balances, update orders,
+or handle webhook notifications. It is not wired into the payment path. Its purpose is
+to prove the pure accounting boundary before the provider amount source and staging
+schema are established.
