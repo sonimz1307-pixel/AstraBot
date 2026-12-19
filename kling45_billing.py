@@ -125,7 +125,7 @@ def charge_kling45_once(
                 "telegram_user_id": uid,
             }
         except Exception as exc:
-            match = re.search(r"(?:WAN3|KLING45)_INSUFFICIENT_BALANCE\\s*:\\s*(\\d+)\\s*:\\s*(\\d+)", str(exc), re.I)
+            match = re.search(r"(?:WAN3|KLING45)_INSUFFICIENT_BALANCE\s*:\s*(\d+)\s*:\s*(\d+)", str(exc), re.I)
             if match:
                 raise Kling45InsufficientBalanceError(int(match.group(1)), int(match.group(2))) from exc
             last_error = exc
@@ -148,6 +148,7 @@ def charge_kling45_once(
             if attempt < max_attempts:
                 continue
     raise RuntimeError(f"Kling 4.5 atomic charge failed: {type(last_error).__name__}") from last_error
+
 
 def refund_kling45_once(
     user_id: int,
