@@ -1,11 +1,15 @@
 """Compose a staged cash statement from separately reconciled source records."""
 
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 from analytics.financial_statement import statement
 from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
 from analytics.tbank_cash_import import load_tbank_cash_statement
-from analytics.tbank_settlement_export import load_tbank_settlement_debits
+from analytics.tbank_settlement_export import (
+    load_authenticated_tbank_settlement_debits,
+    load_tbank_settlement_debits,
+)
 from analytics.yookassa_cash_reconciliation import reconcile_yookassa_cash
 
 
@@ -14,6 +18,8 @@ def reconcile_selected_cash_statement(
     expected_fee_source_system=None, expected_fee_account_id=None,
     fee_period_start=None, fee_period_end=None,
     tbank_manifest_path=None, tbank_settlement_paths=None,
+    tbank_signed_manifest=None, tbank_source_system=None, tbank_account_id=None,
+    tbank_period_start=None, tbank_period_end=None,
     provider_invoices=None, operating_expense_entries=None, tax_entries=None, verified_scope_ref=None,
 ):
     """Build a statement for an explicit selection on idle read-only connections.
@@ -34,6 +40,11 @@ def reconcile_selected_cash_statement(
         raise ValueError("YooKassa evidence requires a YooKassa payment selection")
     if tbank_manifest_path is not None and tbank_settlement_paths is not None:
         raise ValueError("Select either the T-Bank settlement manifest or original registers")
+    if tbank_signed_manifest is not None and tbank_settlement_paths is None:
+        raise ValueError("A signed T-Bank manifest requires original settlement register paths")
+    tbank_scope = (tbank_source_system, tbank_account_id, tbank_period_start, tbank_period_end)
+    if tbank_signed_manifest is not None and any(value is None for value in tbank_scope):
+        raise ValueError("Signed T-Bank import requires source system, account and reporting period")
     if payment_ids is None and tbank_manifest_path is None and tbank_settlement_paths is None:
         raise ValueError("Select YooKassa payments or a T-Bank settlement source")
 
@@ -53,14 +64,27 @@ def reconcile_selected_cash_statement(
     if tbank_manifest_path is not None:
         cash_reports["tbank"] = load_tbank_cash_statement(billing, tbank_manifest_path)
     elif tbank_settlement_paths is not None:
-        tbank_register = load_tbank_settlement_debits(billing, tbank_settlement_paths)
+        if tbank_signed_manifest is not None:
+            documents = {}
+            for path in tbank_settlement_paths:
+                name = Path(path).name
+                if name in documents:
+                    raise ValueError("Duplicate T-Bank source document name")
+                documents[name] = Path(path).read_bytes()
+            tbank_register = load_authenticated_tbank_settlement_debits(
+                billing, documents, manifest=tbank_signed_manifest,
+                source_system=tbank_source_system, account_id=tbank_account_id,
+                period_start=tbank_period_start, period_end=tbank_period_end,
+            )
+        else:
+            tbank_register = load_tbank_settlement_debits(billing, tbank_settlement_paths)
         cash_reports["tbank"] = {
             "gross_receipts_rub": tbank_register["gross_receipts_rub"],
             "cash_refunds_rub": None,
             "payment_fees_rub": tbank_register["bank_fees_rub"] + tbank_register["fiscalization_agent_fees_rub"],
-            "source_authenticity_verified": False,
-            "source_coverage_verified": False,
-            "verification_status": "unsigned_original_register",
+            "source_authenticity_verified": tbank_register.get("source_authenticity_verified") is True,
+            "source_coverage_verified": tbank_register.get("source_coverage_verified") is True,
+            "verification_status": tbank_register.get("verification_status", "unsigned_original_register"),
         }
 
     cash_fields = {"receipts": "gross_receipts_rub", "cash_refunds": "cash_refunds_rub",
