@@ -183,6 +183,18 @@ def _public_profile(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def is_active_partner_ref_code(ref_code: Any) -> bool:
+    """Read-only check used by public campaign analytics before writing Redis counters."""
+    code = normalize_ref_code(ref_code)
+    if not code:
+        return False
+    try:
+        row = _select_one("partner_profiles", ref_code=code)
+        return bool(row and str(row.get("status") or "active") == "active")
+    except Exception:
+        return False
+
+
 def bind_referral(*, referred_user_id: int, ref_code: Any, source: str = "unknown", meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     sb = _require_supabase()
     referred = int(referred_user_id)
