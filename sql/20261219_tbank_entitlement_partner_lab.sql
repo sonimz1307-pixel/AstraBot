@@ -47,25 +47,12 @@ CREATE OR REPLACE FUNCTION entitlement_partner_lab.apply_commission(
 ) RETURNS text
 LANGUAGE plpgsql
 AS $$
-DECLARE v_existing entitlement_partner_lab.commissions%ROWTYPE;
+DECLARE
+  v_existing entitlement_partner_lab.commissions%ROWTYPE;
+  v_inserted integer;
 BEGIN
-  SELECT * INTO v_existing
-  FROM entitlement_partner_lab.commissions
-  WHERE source_payment_id = p_source_payment_id
-  FOR UPDATE;
-
-  IF FOUND THEN
-    IF v_existing.partner_user_id = p_partner_user_id
-       AND v_existing.referred_user_id = p_referred_user_id
-       AND v_existing.payment_kopecks = p_payment_kopecks
-       AND v_existing.purchased_tokens = p_purchased_tokens
-       AND v_existing.provider = p_provider
-       AND v_existing.commission_kopecks = p_commission_kopecks THEN
-      RETURN 'duplicate';
-    END IF;
-    RAISE EXCEPTION 'commission identity conflict';
-  END IF;
-
+  -- INSERT .. ON CONFLICT waits for a concurrent creator of the same key.
+  -- Then lock and compare the committed immutable payload.
   INSERT INTO entitlement_partner_lab.commissions(
     source_payment_id, partner_user_id, referred_user_id,
     payment_kopecks, purchased_tokens, provider,
@@ -74,8 +61,29 @@ BEGIN
     p_source_payment_id, p_partner_user_id, p_referred_user_id,
     p_payment_kopecks, p_purchased_tokens, p_provider,
     p_commission_kopecks, p_payout_state
-  );
-  RETURN 'created';
+  )
+  ON CONFLICT (source_payment_id) DO NOTHING;
+
+  GET DIAGNOSTICS v_inserted = ROW_COUNT;
+  IF v_inserted = 1 THEN
+    RETURN 'created';
+  END IF;
+
+  SELECT * INTO STRICT v_existing
+  FROM entitlement_partner_lab.commissions
+  WHERE source_payment_id = p_source_payment_id
+  FOR UPDATE;
+
+  IF v_existing.partner_user_id = p_partner_user_id
+     AND v_existing.referred_user_id = p_referred_user_id
+     AND v_existing.payment_kopecks = p_payment_kopecks
+     AND v_existing.purchased_tokens = p_purchased_tokens
+     AND v_existing.provider = p_provider
+     AND v_existing.commission_kopecks = p_commission_kopecks THEN
+    RETURN 'duplicate';
+  END IF;
+
+  RAISE EXCEPTION 'commission identity conflict';
 END;
 $$;
 
