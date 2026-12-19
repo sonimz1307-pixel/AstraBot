@@ -1281,18 +1281,15 @@ async def process_tg_kling3_turbo_video_job(
         known_task_id = task
 
     async def _refund_once(stage: str, error: BaseException) -> None:
+        # Atomic RPC validates the exact Kling Turbo source debit and serializes
+        # concurrent retries. Never emulate this with ledger_ref_exists + add_tokens.
         original_exists = await asyncio.to_thread(
             ledger_ref_exists, reason="kling3_turbo_create", ref_id=charge_ref_id
         )
         if not original_exists:
             raise RuntimeError("Kling 3.0 Turbo refund cannot verify original charge")
-        already_refunded = await asyncio.to_thread(
-            ledger_ref_exists, reason=refund_reason, ref_id=charge_ref_id
-        )
-        if already_refunded:
-            return
         await asyncio.to_thread(
-            add_tokens,
+            refund_wan3_once,
             user_id,
             charge_tokens,
             reason=refund_reason,
@@ -1303,11 +1300,11 @@ async def process_tg_kling3_turbo_video_job(
             ledger_ref_exists, reason=refund_reason, ref_id=charge_ref_id
         )
         if not confirmed_refund:
-            raise RuntimeError("Kling Turbo refund ledger row was not confirmed")
+            raise RuntimeError("Kling Turbo atomic refund ledger row was not confirmed")
         reconciled = await asyncio.to_thread(
             mark_wan3_refund_reconciled,
             charge_ref_id,
-            stage="kling3_turbo_refund_ledger_confirmed",
+            stage="kling3_turbo_atomic_refund_confirmed",
             charge_reason="kling3_turbo_create",
         )
         if not reconciled:
