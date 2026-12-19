@@ -1021,3 +1021,13 @@ html[data-theme="light"] body.workspace-view {
   background-image: linear-gradient(180deg, #fcfaf6 0%, #f7f4ee 58%, #efe8dc 100%) !important;
 }
 
+/* The document canvas itself must follow the selected light theme.
+   Overriding body alone leaves the html canvas visible in full-page/mobile gutters. */
+html[data-theme="light"],
+html[data-theme="light"] body {
+  min-height: 100%;
+  color: var(--text);
+  background-color: #f7f4ee !important;
+  background-image: linear-gradient(180deg, #fcfaf6 0%, #f7f4ee 58%, #efe8dc 100%) !important;
+}
+
