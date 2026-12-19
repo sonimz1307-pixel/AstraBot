@@ -1031,3 +1031,16 @@ html[data-theme="light"] body {
   background-image: linear-gradient(180deg, #fcfaf6 0%, #f7f4ee 58%, #efe8dc 100%) !important;
 }
 
+/* Keep the fixed mobile navigation clear of the composer in BOTH themes. */
+@media (max-width: 900px) {
+  html[data-theme] body.workspace-view .chat-composer {
+    position: relative !important;
+    z-index: 1;
+    margin-bottom: calc(92px + env(safe-area-inset-bottom)) !important;
+  }
+
+  html[data-theme] body.workspace-view .chat-feed {
+    scroll-padding-bottom: calc(108px + env(safe-area-inset-bottom));
+  }
+}
+
