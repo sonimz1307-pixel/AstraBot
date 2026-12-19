@@ -305,7 +305,8 @@ BEGIN
       last_error_code=left(COALESCE(p_error_code,'unknown'),80),
       updated_at=clock_timestamp()
   WHERE event_id=p_event_id AND state='processing'
-    AND lease_owner=p_worker AND lease_token=p_lease_token;
+    AND lease_owner=p_worker AND lease_token=p_lease_token
+    AND lease_until > clock_timestamp();
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n=1;
 END;
