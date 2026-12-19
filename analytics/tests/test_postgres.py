@@ -754,7 +754,7 @@ class PostgresTests(unittest.TestCase):
                     c, payment_ids=[payment_id], generation_entries=[generation],
                 )
 
-    def test_yookassa_fifo_full_history_verifies_linked_alias(self):
+    def test_yookassa_fifo_blocks_linked_alias_history_until_canonical_replay(self):
         payment_id = "canonical-alias-history-payment"
         payment_ref = str(uuid5(NAMESPACE_URL, f"nabex:yookassa:{payment_id}"))
         generation = dict(status="success", charge_ref="canonical-alias-charge",
@@ -801,7 +801,7 @@ class PostgresTests(unittest.TestCase):
                     (191004, '2026-06-02 10:02Z', -2, 'seedance25_video', '{}', 'alias-debit', 29101)
                 """)
             c.commit()
-            with self.assertRaisesRegex(ValueError, "missing or unclassified ledger entries"):
+            with self.assertRaisesRegex(ValueError, "canonical FIFO replay"):
                 reconcile_yookassa_token_revenue(c, **args)
 
             alias_generation = dict(generation, charge_ref="alias-debit", model="Legacy Seedance")
@@ -810,13 +810,8 @@ class PostgresTests(unittest.TestCase):
                 "credited_at": datetime(2026, 6, 2, 9, tzinfo=timezone.utc),
             }
             args.update(generation_entries=[generation, alias_generation], verified_bonus_credits=[bonus])
-            result = reconcile_yookassa_token_revenue(c, **args)
-            self.assertTrue(result["full_history_verified"])
-            self.assertEqual(result["bonus_tokens_used"], 2)
-            self.assertEqual(result["allocations"], [{
-                "charge_id": generation["charge_ref"], "payment_id": payment_id, "model": "Seedance",
-                "tokens": 5, "attributed_revenue_rub": Decimal("25"),
-            }])
+            with self.assertRaisesRegex(ValueError, "canonical FIFO replay"):
+                reconcile_yookassa_token_revenue(c, **args)
 
             c.execute("""
                 INSERT INTO public.bot_balance_ledger
