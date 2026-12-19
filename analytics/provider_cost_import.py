@@ -20,9 +20,16 @@ OPTIONAL_FX_COLUMNS = ("rate_to_rub", "rate_date", "rate_source")
 
 
 def _required(row, field):
-    value = (row.get(field) or "").strip()
-    if not value:
+    value = row.get(field) or ""
+    if not value.strip():
         raise ValueError(f"Missing required provider cost field: {field}")
+    return value.strip()
+
+
+def _required_identifier(row, field):
+    value = _required(row, field)
+    if row.get(field) != value:
+        raise ValueError(f"Provider cost {field} must be a canonical identifier")
     return value
 
 
@@ -64,13 +71,13 @@ def parse_provider_cost_csv(content):
             raise ValueError(f"Too many CSV fields at line {line_number}")
         if all(not (value or "").strip() for value in row.values()):
             continue
-        entry_id = _required(row, "entry_id")
+        entry_id = _required_identifier(row, "entry_id")
         if entry_id in seen:
             raise ValueError(f"Duplicate provider cost entry_id at CSV line {line_number}")
         seen.add(entry_id)
         provider = _required(row, "provider").lower()
         model = _required(row, "model")
-        generation_ref = _required(row, "generation_ref")
+        generation_ref = _required_identifier(row, "generation_ref")
         amount = _amount(_required(row, "amount"))
         currency = _required(row, "currency").upper()
         if not re.fullmatch(r"[A-Z]{3}", currency):
@@ -83,7 +90,7 @@ def parse_provider_cost_csv(content):
                 incurred_at = date.fromisoformat(incurred_text)
             except ValueError:
                 raise ValueError(f"Invalid incurred_at at CSV line {line_number}") from None
-        source_document = _required(row, "source_document")
+        source_document = _required_identifier(row, "source_document")
 
         record = {
             "entry_id": entry_id,
