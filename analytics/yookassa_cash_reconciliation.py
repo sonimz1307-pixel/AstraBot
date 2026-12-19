@@ -156,14 +156,14 @@ def _read_fee_entries(connection, payments, expected_fees, *,
     fees = []
     document_digests = {}
     provenance = []
+    provenance_complete = True
     for fee_id, source_document, digest, payload in rows:
         if source_document in document_digests and document_digests[source_document] != digest:
             raise ValueError("Stored payment fee document digest is inconsistent")
         document_digests[source_document] = digest
         auth = payload.get("_nabex_source_authentication") if isinstance(payload, dict) else None
         if not isinstance(auth, dict):
-            if expected_fees is not None:
-                raise ValueError("Payment fee import has no persisted authenticated provenance")
+            provenance_complete = False
         else:
             provenance.append((source_document, auth))
         if (not isinstance(payload, dict) or not _canonical_id(fee_id)
@@ -188,7 +188,7 @@ def _read_fee_entries(connection, payments, expected_fees, *,
         fees.append(fee)
 
     authenticated = False
-    if provenance and expected_fees is not None:
+    if provenance and provenance_complete and expected_fees is not None:
         if not expected_source_system or not expected_account_id or not period_start or not period_end:
             raise ValueError("Expected payment fee source, account and reporting period are required")
         manifests = [auth.get("manifest") for _, auth in provenance]
