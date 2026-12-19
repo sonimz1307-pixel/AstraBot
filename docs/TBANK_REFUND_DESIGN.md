@@ -62,6 +62,30 @@ Do not fix these by simply adding the two partial statuses to `CANCELED`. That w
 still conflate authorization release with refund of a settled payment, and could mark a
 settled purchase as canceled without reversing its entitlement or partner accounting.
 
+## Partner referral eligibility is not yet verified
+
+Both payment paths pass a positive referred-user identifier to the partner
+commission RPC. The shared Telegram-to-workspace resolver falls back to the
+original positive Telegram user ID when no linked workspace account is found;
+it does not establish that a partner referral exists.
+
+The T-Bank delivery path and the YooKassa Redis worker now require an explicit
+successful RPC result before considering partner delivery complete. This is
+correct for genuine commission failures, but the live RPC's response for a
+legitimate buyer with no partner referral has not been verified from an
+approved staging billing database.
+
+Before release, verify the exact no-referral result:
+- successful no-op: acknowledge delivery without creating a commission;
+- documented benign no-referral result: explicitly classify it as a successful
+  no-op in both delivery paths;
+- transport failure, malformed response or genuine commission rejection:
+  retain retry state and eventually expose the event for manual review.
+
+Do not infer referral eligibility from the account resolver, synthetic SQL
+labs, or mocked unit tests. No Supabase or Production access is part of this
+preflight, so this remains an explicit staging verification gate.
+
 ## Provider status versus local financial state
 
 Keep the provider's raw status and the application's financial disposition separate.
