@@ -129,6 +129,49 @@ class YooKassaPartnerDeliveryTests(unittest.IsolatedAsyncioTestCase):
             }, event="payment.succeeded")
         enqueue.assert_awaited_once()
 
+    def test_required_partner_delivery_propagates_workspace_identity_lookup_failure(self):
+        class BrokenQuery:
+            def select(self, *_args):
+                return self
+            def eq(self, *_args):
+                return self
+            def limit(self, *_args):
+                return self
+            def execute(self):
+                raise RuntimeError("workspace lookup unavailable")
+
+        class BrokenSupabase:
+            def table(self, _name):
+                return BrokenQuery()
+
+        resolver = _extract_function(
+            "_resolve_partner_referred_user_id",
+            {"sb": BrokenSupabase(), "print": lambda *_args, **_kwargs: None},
+        )
+        with self.assertRaisesRegex(RuntimeError, "workspace lookup unavailable"):
+            resolver(101, raise_on_error=True)
+
+    def test_non_required_partner_identity_lookup_keeps_legacy_fallback(self):
+        class BrokenQuery:
+            def select(self, *_args):
+                return self
+            def eq(self, *_args):
+                return self
+            def limit(self, *_args):
+                return self
+            def execute(self):
+                raise RuntimeError("workspace lookup unavailable")
+
+        class BrokenSupabase:
+            def table(self, _name):
+                return BrokenQuery()
+
+        resolver = _extract_function(
+            "_resolve_partner_referred_user_id",
+            {"sb": BrokenSupabase(), "print": lambda *_args, **_kwargs: None},
+        )
+        self.assertEqual(resolver(101), 101)
+
     def test_yookassa_post_apply_requires_partner_queue_ack(self):
         tree = ast.parse(MAIN.read_text(encoding="utf-8"))
         side_effects = next(
