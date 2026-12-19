@@ -11,6 +11,8 @@ from analytics.yookassa_cash_reconciliation import reconcile_yookassa_cash
 
 def reconcile_selected_cash_statement(
     billing, staging, *, payment_ids=None, expected_refunds=None, expected_fee_ids=None,
+    expected_fee_source_system=None, expected_fee_account_id=None,
+    fee_period_start=None, fee_period_end=None,
     tbank_manifest_path=None, tbank_settlement_paths=None,
     provider_invoices=None, operating_expense_entries=None, tax_entries=None, verified_scope_ref=None,
 ):
@@ -44,6 +46,9 @@ def reconcile_selected_cash_statement(
         cash_reports["yookassa"] = reconcile_yookassa_cash(
             billing, payment_ids=payment_ids, expected_refunds=expected_refunds,
             fee_connection=staging, expected_fee_ids=expected_fee_ids,
+            expected_fee_source_system=expected_fee_source_system,
+            expected_fee_account_id=expected_fee_account_id,
+            fee_period_start=fee_period_start, fee_period_end=fee_period_end,
         )
     if tbank_manifest_path is not None:
         cash_reports["tbank"] = load_tbank_cash_statement(billing, tbank_manifest_path)
