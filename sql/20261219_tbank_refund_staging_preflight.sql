@@ -114,3 +114,21 @@ WHERE NOT t.tgisinternal
     'partner_commissions','partner_balances','partner_referrals','partner_payouts'
   )
 ORDER BY c.relname, t.tgname;
+
+-- 6) Discover candidate token provenance/consumption tables by name only.
+-- This is catalog metadata, not application/customer data.
+SELECT n.nspname AS schema_name, c.relname AS relation_name,
+       c.relkind AS relation_kind
+FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND n.nspname NOT LIKE 'pg_toast%'
+  AND c.relkind IN ('r', 'p', 'v', 'm')
+  AND (
+    c.relname ILIKE '%token%'
+    OR c.relname ILIKE '%debit%'
+    OR c.relname ILIKE '%consum%'
+    OR c.relname ILIKE '%balance%'
+    OR c.relname ILIKE '%generation%'
+  )
+ORDER BY n.nspname, c.relname;
