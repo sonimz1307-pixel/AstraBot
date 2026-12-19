@@ -919,3 +919,24 @@ html[data-theme="dark"] body.workspace-view .mobile-nav-drawer :is(
 ) {
   color: var(--modal-text);
 }
+
+/* Light-theme showcase section: keep the media cards dark, but give their
+   heading and section controls a warm readable canvas. */
+html[data-theme="light"] #showcaseStudios {
+  color: var(--text) !important;
+  padding: 22px;
+  border: 1px solid var(--stroke);
+  border-radius: 24px;
+  background: linear-gradient(145deg, #fffefa 0%, #f5eee2 100%) !important;
+  box-shadow: var(--shadow);
+}
+
+html[data-theme="light"] #showcaseStudios .section-head h2 {
+  color: var(--text) !important;
+}
+
+html[data-theme="light"] #showcaseStudios .section-kicker {
+  color: #8d510e !important;
+  background: rgba(255, 174, 62, 0.13) !important;
+  border-color: rgba(184, 116, 35, 0.22) !important;
+}
