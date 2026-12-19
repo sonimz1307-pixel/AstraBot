@@ -9,10 +9,10 @@ const html = fs.readFileSync(path.join(root, 'web_workspace_frontend/tariffs.htm
 const helper = fs.readFileSync(path.join(root, 'web_workspace_frontend/nabex-payments.js'), 'utf8');
 
 test('tariffs loads the payment chooser with defer', () => {
-  const tags = html.match(/<script\\b[^>]*src=["']\\.\\/nabex-payments\\.js(?:\\?[^"']*)?["'][^>]*>/gi) || [];
+  const tags = html.match(/<script\b[^>]*src=["']\.\/nabex-payments\.js(?:\?[^"']*)?["'][^>]*>/gi) || [];
   assert.equal(tags.length, 1, 'expected exactly one payment chooser script');
-  assert.match(tags[0], /\\bdefer(?:\\s|>|=)/i, 'payment chooser must not block HTML parsing');
-  assert.match(helper, /window\\.NabexPayments\\s*=\\s*Object\\.freeze\\(\\{\\s*choose\\s*\\}\\)/);
+  assert.match(tags[0], /\bdefer(?:\s|>|=)/i, 'payment chooser must not block HTML parsing');
+  assert.match(helper, /window\.NabexPayments\s*=\s*Object\.freeze\(\{\s*choose\s*\}\)/);
 });
 
 test('both tariff purchase flows resolve the deferred chooser on demand', () => {
@@ -21,9 +21,9 @@ test('both tariff purchase flows resolve the deferred chooser on demand', () => 
     assert.ok(start >= 0, name + ' exists');
     const end = html.indexOf('async function ', start + 1);
     const body = html.slice(start, end < 0 ? html.length : end);
-    assert.match(body, /window\\.NabexPayments\\.choose\\(/, name + ' uses the shared chooser');
+    assert.match(body, /window\.NabexPayments\.choose\(/, name + ' uses the shared chooser');
   }
-  assert.equal((html.match(/window\\.NabexPayments\\.choose\\(/g) || []).length, 2);
+  assert.equal((html.match(/window\.NabexPayments\.choose\(/g) || []).length, 2);
 });
 
 test('deferred chooser preserves single-method and unavailable-method fallbacks', async () => {
