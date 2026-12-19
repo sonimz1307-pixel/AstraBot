@@ -39,14 +39,14 @@ class PrivacyTests(unittest.TestCase):
     def test_refund_subgroup_independent(self):
         r = self.row(sample(refunds=1), {"gross_confirmed_kopecks": 5,
                       "observed_refund_kopecks": 1, "net_after_observed_refunds_kopecks": 5})
-        self.assertEqual(r["gross_confirmed_kopecks"], 50000)
+        self.assertIsNone(r["gross_confirmed_kopecks"])
         self.assertIsNone(r["observed_refund_kopecks"])
         self.assertIsNone(r["net_after_observed_refunds_kopecks"])
 
     def test_independently_supported_net(self):
         r = self.row(sample(), {"gross_confirmed_kopecks": 5,
                       "observed_refund_kopecks": 5, "net_after_observed_refunds_kopecks": 5})
-        self.assertEqual(r["net_after_observed_refunds_kopecks"], 49500)
+        self.assertIsNone(r["net_after_observed_refunds_kopecks"])
 
     def test_no_total_or_support_metadata(self):
         r = project_private_fixture(sample(), {"video": {"gross_confirmed_kopecks": 5}})
@@ -73,7 +73,7 @@ class PrivacyTests(unittest.TestCase):
         r = self.row(sample(), {"observed_generation_kopecks": 10,
                     "observed_expenses_kopecks": 10,
                     "provisional_cash_contribution_kopecks": 10})
-        self.assertEqual(r["observed_generation_kopecks"], 2000)
+        self.assertIsNone(r["observed_generation_kopecks"])
         self.assertIsNone(r["observed_expenses_kopecks"])
         self.assertIsNone(r["provisional_cash_contribution_kopecks"])
 
@@ -104,6 +104,9 @@ class PrivacyTests(unittest.TestCase):
         }})
         self.assertFalse(result["dominance_checked"])
         self.assertFalse(result["repeated_release_checked"])
+        self.assertTrue(all(value is None for source in result["sources"].values()
+                            for field, value in source.items()
+                            if field.endswith("_kopecks")))
         self.assertFalse(result["live_release_allowed"])
         self.assertEqual(result["release_scope"], "single_fixed_synthetic_snapshot")
 
