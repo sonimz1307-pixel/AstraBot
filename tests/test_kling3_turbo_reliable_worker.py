@@ -111,7 +111,7 @@ class Kling3TurboReliableWorkerTests(unittest.TestCase):
     def test_reconciler_quarantines_ambiguous_turbo_submissions(self):
         source = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
         start = source.index("async def _wan3_reconcile_refunds_once")
-        end = source.index("\\n\\nasync def ", start + 10)
+        end = source.index("\n\nasync def ", start + 10)
         scan = source[start:end]
         self.assertIn('meta.get("kling3_turbo_submission_started")', scan)
         self.assertIn('meta.get("kling3_turbo_manual_review_required")', scan)
@@ -135,9 +135,10 @@ class Kling3TurboReliableWorkerTests(unittest.TestCase):
         processor = _function(tree, "process_tg_kling3_turbo_video_job")
         refund = _function(processor, "_refund_once")
         calls = _calls(refund)
-        self.assertIn("add_tokens", calls)
+        self.assertIn("refund_wan3_once", calls)
         self.assertIn("ledger_ref_exists", calls)
         self.assertIn("mark_wan3_refund_reconciled", calls)
+        self.assertNotIn("add_tokens", calls)
 
     def test_legacy_dispatch_migrates_turbo_before_any_direct_processing(self):
         tree = _tree("worker_workspace_media.py")
@@ -242,11 +243,13 @@ class Kling3TurboProcessorTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(
             jobs, "run_kling3_turbo_task_and_wait",
             new=AsyncMock(side_effect=Kling3TurboTaskFailedError("provider terminal fail")),
-        ), patch.object(jobs, "ledger_ref_exists", side_effect=[True, False]), \
-             patch.object(jobs, "add_tokens") as refund:
+        ), patch.object(jobs, "ledger_ref_exists", side_effect=[True, True]), \
+             patch.object(jobs, "refund_wan3_once", return_value=True) as refund, \
+             patch.object(jobs, "mark_wan3_refund_reconciled", return_value=True) as reconciled:
             ok = await jobs.process_tg_kling3_turbo_video_job(self.job, before_provider_submit=AsyncMock())
         self.assertFalse(ok)
         refund.assert_called_once()
+        reconciled.assert_called_once()
         self.send_message.assert_awaited_once()
 
     async def test_redis_loss_recovers_turbo_task_id_from_billing_ledger(self):
