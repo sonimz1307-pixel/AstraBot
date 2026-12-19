@@ -48,22 +48,24 @@ class PartnerCampaignCounterTests(unittest.IsolatedAsyncioTestCase):
         redis.eval = AsyncMock(return_value=1)
         factory = AsyncMock(return_value=redis)
         now = datetime(2026, 12, 19, 12, 34, tzinfo=timezone.utc)
-        self.assertTrue(await counters.allow_campaign_validation(redis_factory=factory, now=now))
+        self.assertTrue(await counters.allow_campaign_validation("NAB123", redis_factory=factory, now=now))
         args = redis.eval.await_args.args
-        self.assertEqual(args[1], 1)
+        self.assertEqual(args[1], 2)
         self.assertIn(":validation-rate:", args[2])
-        self.assertEqual(args[3], counters.MAX_VALIDATION_REQUESTS_PER_MINUTE)
+        self.assertIn(":validation-ref-rate:NAB123:", args[3])
+        self.assertEqual(args[4], counters.MAX_VALIDATION_REQUESTS_PER_MINUTE)
+        self.assertEqual(args[5], counters.MAX_VALIDATION_REQUESTS_PER_REF_PER_MINUTE)
 
     async def test_public_validation_rate_limit_rejects_over_limit(self):
         redis = MagicMock()
         redis.eval = AsyncMock(return_value=0)
         factory = AsyncMock(return_value=redis)
-        self.assertFalse(await counters.allow_campaign_validation(redis_factory=factory))
+        self.assertFalse(await counters.allow_campaign_validation("NAB123", redis_factory=factory))
 
     async def test_public_validation_rate_limit_fails_closed_when_redis_unavailable(self):
         async def unavailable():
             raise RuntimeError("redis unavailable")
-        self.assertFalse(await counters.allow_campaign_validation(redis_factory=unavailable))
+        self.assertFalse(await counters.allow_campaign_validation("NAB123", redis_factory=unavailable))
 
     async def test_duplicate_event_returns_false(self):
         redis = MagicMock()
@@ -103,9 +105,9 @@ class PartnerCampaignCounterTests(unittest.IsolatedAsyncioTestCase):
         minute = int(now.timestamp()) // 60
         seen_key = f"{counters.PREFIX}:seen:NAB123:telegram:{day}"
         counter_key = f"{counters.PREFIX}:day:NAB123:{day}"
-        rate_key = f"{counters.PREFIX}:validation-rate:{minute}"
+        rate_key = f"{counters.PREFIX}:validation-rate:{minute}"\n        ref_rate_key = f"{counters.PREFIX}:validation-ref-rate:NAB123:{minute}"
         try:
-            await client.delete(seen_key, counter_key, rate_key)
+            await client.delete(seen_key, counter_key, rate_key, ref_rate_key)
             event_id = "00000000-0000-0000-0000-000000000003"
             self.assertTrue(await counters.record_campaign_visit(
                 "NAB123", "telegram", event_id,
@@ -127,10 +129,15 @@ class PartnerCampaignCounterTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await client.scard(seen_key), counters.MAX_EVENTS_PER_SOURCE_PER_DAY)
             await client.set(rate_key, counters.MAX_VALIDATION_REQUESTS_PER_MINUTE)
             self.assertFalse(await counters.allow_campaign_validation(
-                redis_factory=lambda: _return_client(client), now=now,
+                "NAB123", redis_factory=lambda: _return_client(client), now=now,
+            ))
+            await client.set(rate_key, 0)
+            await client.set(ref_rate_key, counters.MAX_VALIDATION_REQUESTS_PER_REF_PER_MINUTE)
+            self.assertFalse(await counters.allow_campaign_validation(
+                "NAB123", redis_factory=lambda: _return_client(client), now=now,
             ))
         finally:
-            await client.delete(seen_key, counter_key, rate_key)
+            await client.delete(seen_key, counter_key, rate_key, ref_rate_key)
             await client.aclose()
 
 
