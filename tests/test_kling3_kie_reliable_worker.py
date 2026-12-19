@@ -156,6 +156,31 @@ class Kling3KieReliableWorkerTests(unittest.TestCase):
                     ref_id="12345678-1234-4234-8234-123456789abc",
                 )
 
+    def test_kling_refund_closes_matching_kling_source_charge(self):
+        with patch.object(wan3_billing, "refund_seedance25_once", return_value=False) as refund, \
+             patch.object(wan3_billing, "mark_wan3_refund_reconciled") as close:
+            ok = wan3_billing.refund_wan3_once(
+                2002, 40, reason="kling3_kie_refund",
+                ref_id="12345678-1234-4234-8234-123456789abc",
+                meta={"stage":"retry"},
+            )
+        self.assertFalse(ok)
+        close.assert_called_once_with(
+            "12345678-1234-4234-8234-123456789abc",
+            stage="refund_rpc_confirmed",
+            charge_reason="kling3_kie_create",
+        )
+
+    def test_kling_task_id_and_unknown_submission_are_persisted_to_billing_ledger(self):
+        source = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
+        persist = source[source.index("async def _kling3_kie_persist_task_id"):source.index("async def _kling3_kie_lease_heartbeat")]
+        self.assertIn("patch_wan3_charge_meta", persist)
+        self.assertIn('"provider_task_id": task', persist)
+        self.assertIn('charge_reason="kling3_kie_create"', persist)
+        unknown = source[source.index("except Kling3KieSubmissionUnknownError"):source.index("except Exception as exc:", source.index("except Kling3KieSubmissionUnknownError"))]
+        self.assertIn('"wan3_manual_review_required": True', unknown)
+        self.assertIn('charge_reason="kling3_kie_create"', unknown)
+
     def test_existing_media_worker_starts_dedicated_kling_consumer(self):
         tree = _tree("worker_workspace_media.py")
         main = _function(tree, "main")
