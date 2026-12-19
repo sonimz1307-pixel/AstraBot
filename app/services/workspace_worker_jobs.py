@@ -444,7 +444,7 @@ async def process_tg_kling45_video_job(
 ) -> bool:
     """Process one Telegram Kling 4.5 job; ambiguous provider outcomes are never refunded."""
     from kling45_billing import refund_kling45_once
-    from kling45_kie import Kling45TaskFailedError, Kling45TaskPendingError
+    from kling45_kie import Kling45KieError, Kling45TaskFailedError, Kling45TaskPendingError
     from kling45_pricing import (
         normalize_kling45_price_duration,
         normalize_kling45_price_resolution,
@@ -512,6 +512,24 @@ async def process_tg_kling45_video_job(
     except Kling45TaskPendingError:
         # Keep the original debit and the same task. The reliable worker owns recovery.
         raise
+    except Kling45KieError as exc:
+        # A non-pending adapter error is a definite local validation/auth/HTTP rejection;
+        # no provider task was accepted, so refund the exact source debit.
+        refunded = await asyncio.to_thread(
+            refund_kling45_once,
+            user_id,
+            charge_tokens,
+            ref_id=charge_ref_id,
+            meta={"origin": "telegram_kling45", "job_id": job_id,
+                  "stage": "provider_rejected", "error": str(exc)[:300]},
+        )
+        if not refunded:
+            raise RuntimeError("Kling 4.5 provider rejection refund was not confirmed") from exc
+        try:
+            await _tg_send_message(chat_id, f"❌ Kling 4.5 отклонил запрос. Токены возвращены.\\n{str(exc)[:700]}")
+        except Exception:
+            pass
+        return False
 
 
 async def process_tg_happywan_video_job(
