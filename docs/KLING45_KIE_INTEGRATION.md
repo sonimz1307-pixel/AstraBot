@@ -41,13 +41,13 @@ The KIE webhook signature verifier is isolated and unit-tested, but no callback 
 
 ## Remaining release gates
 
-1. Obtain successful CI results for the current PR head, including the disposable PostgreSQL candidate tests and all Kling 4.5 unit/worker tests.
-2. Review the charge/refund candidate SQL against the exact staging RPC definitions, function owners and grants. Obtain explicit approval before applying any database change; do not touch Production or Supabase without that approval.
-3. Telegram first-release scope is explicitly limited to 1080p/5 sec (20 tokens); configurable duration/resolution controls remain deferred and must not be advertised.
-4. Run an isolated staging debit, queue enqueue, taskId persistence, task resume, terminal failure and idempotent refund test using a fake provider or an explicitly approved non-billable test path.
+1. The current PR head has passing offline CI, including disposable PostgreSQL charge/refund candidate regressions, Telegram worker contracts, Workspace lockout, and mobile/browser preflight. These are isolated tests, not live service validation.
+2. The charge/refund SQL remains review-only. Compare its baseline guards, function owner, SECURITY DEFINER settings, search_path and effective grants against the intended isolated staging RPC definitions before any application. This repository task does not authorize or perform Supabase changes.
+3. Telegram is limited to the documented default 1080p/5 sec (20 tokens); user-facing duration/resolution controls remain deferred.
+4. Run an isolated staging debit, reliable-queue enqueue, taskId persistence, worker restart/resume, terminal failure and idempotent refund test using a fake provider or an explicitly approved non-billable test path. This requires an explicitly authorized staging database change; Production remains out of scope.
 5. Verify the current KIE account price and all-in cost before approving the retail tariff; reference FX estimates are not a live quote.
-6. Decide separately whether to implement the callback route and the 480p draft-to-1080p promotion flow. Neither is required for the current polling-only locked preview.
-7. Keep Workspace API, Telegram and worker generation flags off until all relevant gates pass.
+6. The webhook verifier is implemented but no callback route is wired; polling is the current recovery path. Decide separately whether a callback route and 480p draft-to-1080p promotion are needed.
+7. Keep Workspace API, Telegram and worker generation flags off until all relevant gates pass and the required staging verification is explicitly authorized.
 
 Official KIE docs:
 - https://docs.kie.ai/market/kling/v4-5-preview-text-to-video
