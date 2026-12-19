@@ -57,6 +57,27 @@ jobs:
           END;
           $$;
           SQL
+      - name: Verify concurrent workers claim distinct events
+        run: |
+          set -e
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract <<'SQL'
+          INSERT INTO partner_outbox_lab.partner_event_outbox(
+            provider,source_payment_id,referred_user_id,payment_amount_kopecks,purchased_tokens
+          ) VALUES
+            ('yookassa','yk-concurrent-1',401,7000,350),
+            ('yookassa','yk-concurrent-2',402,8000,400);
+          SQL
+          sudo -u postgres psql -At -v ON_ERROR_STOP=1 -d partner_outbox_contract -c "SELECT event_id FROM partner_outbox_lab.claim_one('parallel-A',60)" > /tmp/claim-a.txt &
+          p1=$!
+          sudo -u postgres psql -At -v ON_ERROR_STOP=1 -d partner_outbox_contract -c "SELECT event_id FROM partner_outbox_lab.claim_one('parallel-B',60)" > /tmp/claim-b.txt &
+          p2=$!
+          wait "$p1"
+          wait "$p2"
+          a=$(cat /tmp/claim-a.txt)
+          b=$(cat /tmp/claim-b.txt)
+          test -n "$a"
+          test -n "$b"
+          test "$a" != "$b"
       - name: Verify expired lease can be reclaimed and old token is fenced
         run: |
           sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract <<'SQL'
