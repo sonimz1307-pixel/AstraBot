@@ -148,7 +148,9 @@ def _as_date(value, field):
         return value
     if isinstance(value, str):
         try:
-            return date.fromisoformat(value[:10])
+            # Coverage boundaries and manifest dates are calendar dates, not
+            # timestamps. Reject suffixes instead of silently truncating them.
+            return date.fromisoformat(value)
         except ValueError:
             pass
     raise ValueError(f"{field} must be a valid ISO calendar date")
