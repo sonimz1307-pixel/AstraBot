@@ -452,10 +452,23 @@ async def _enqueue_partner_topup_event(
     raise_on_error: bool = False,
 ) -> bool:
     raw_user_id = int(user_id or 0)
-    partner_referred_user_id = _resolve_partner_referred_user_id(raw_user_id)
-    if partner_referred_user_id <= 0 or not str(payment_id or "").strip() or float(amount_rub or 0) <= 0:
+    clean_payment_id = str(payment_id or "").strip()
+    try:
+        clean_amount = float(amount_rub or 0)
+        clean_tokens = int(tokens or 0)
+    except (TypeError, ValueError, OverflowError) as exc:
+        if raise_on_error:
+            raise ValueError("invalid partner top-up event identity") from exc
+        return False
+    if raw_user_id <= 0 or not clean_payment_id or not math.isfinite(clean_amount) or clean_amount <= 0 or clean_tokens <= 0:
         if raise_on_error:
             raise ValueError("invalid partner top-up event identity")
+        return False
+
+    partner_referred_user_id = _resolve_partner_referred_user_id(raw_user_id)
+    # A buyer without a referral is a normal business outcome, not a delivery
+    # failure. Strict mode applies to malformed payment identity and queue errors.
+    if partner_referred_user_id <= 0:
         return False
 
     meta_payload = dict(meta or {})
@@ -469,9 +482,9 @@ async def _enqueue_partner_topup_event(
                 "job_id": f"partner_topup_{uuid4().hex}",
                 "kind": "partner_topup",
                 "referred_user_id": partner_referred_user_id,
-                "source_payment_id": str(payment_id).strip(),
-                "payment_amount_rub": float(amount_rub or 0),
-                "purchased_tokens": int(tokens or 0),
+                "source_payment_id": clean_payment_id,
+                "payment_amount_rub": clean_amount,
+                "purchased_tokens": clean_tokens,
                 "payment_provider": str(provider or "unknown"),
                 "meta": meta_payload,
             },
