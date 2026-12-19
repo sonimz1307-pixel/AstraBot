@@ -141,7 +141,7 @@ async def partner_campaign_visit(payload: PartnerCampaignVisitPayload) -> Dict[s
         return {"ok": True, "recorded": False}
     # Apply a global Redis guard before any Supabase lookup so arbitrary public
     # ref_code values cannot turn this endpoint into an unbounded DB read path.
-    if not await allow_campaign_validation():
+    if not await allow_campaign_validation(payload.ref_code):
         return {"ok": True, "recorded": False, "reason": "temporarily_unavailable"}
     if not is_active_partner_ref_code(payload.ref_code):
         return {"ok": True, "recorded": False}
