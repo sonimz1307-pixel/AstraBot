@@ -8,6 +8,7 @@ from analytics.model_profitability import _money
 from analytics.model_profitability_reconciliation import reconcile_model_profitability
 from analytics.provider_cost_reconciliation import reconcile_imported_provider_costs
 from analytics.token_revenue_reconciliation import reconcile_token_revenue
+from analytics.token_revenue_attribution import _timestamp
 
 
 def read_selected_model_profitability(
@@ -45,17 +46,10 @@ def read_selected_model_profitability(
         if coverage_manifest is not None:
             if reporting_start_at is None or reporting_end_at is None:
                 raise ValueError("Provider source coverage requires explicit reporting period boundaries")
-            # Reuse the exact normalized calendar window produced by the
-            # revenue reader. Do not pass datetime timestamps into the
-            # document-coverage validator, whose boundaries are calendar dates.
-            if "period_start" not in fifo or "period_end_exclusive" not in fifo:
-                raise ValueError("Verified reporting window is unavailable for provider source coverage")
-            coverage_start = fifo["period_start"]
-            coverage_end = fifo["period_end_exclusive"]
-            # The revenue reader preserves timezone-aware timestamps; source
-            # document coverage is intentionally evaluated on calendar dates.
-            if not hasattr(coverage_start, "date") or not hasattr(coverage_end, "date"):
-                raise ValueError("Verified reporting window has invalid calendar boundaries")
+            # Normalize the same timezone-aware bounds used by FIFO, then
+            # pass their calendar dates to the document-coverage validator.
+            coverage_start = _timestamp(reporting_start_at, "reporting start")
+            coverage_end = _timestamp(reporting_end_at, "reporting end")
             coverage_kwargs = {
                 "coverage_manifest": coverage_manifest,
                 "period_start": coverage_start.date(),
