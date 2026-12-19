@@ -552,6 +552,71 @@
 
     .green-btn svg { width: 25px; height: 25px; }
 
+    .partner-details {
+      margin-top: 16px;
+      border: 1px solid var(--stroke);
+      border-radius: 14px;
+      background: rgba(255,255,255,0.025);
+      overflow: hidden;
+    }
+    .partner-details > summary {
+      cursor: pointer;
+      padding: 16px;
+      color: var(--text);
+      font-size: 16px;
+      font-weight: 850;
+      list-style-position: inside;
+    }
+    .partner-details-body { padding: 0 14px 14px; }
+    .partner-detail-stats {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+    }
+    .partner-detail-stat {
+      min-width: 0;
+      padding: 12px;
+      border: 1px solid var(--stroke);
+      border-radius: 12px;
+      background: rgba(255,255,255,0.035);
+    }
+    .partner-detail-stat span {
+      display: block;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.35;
+    }
+    .partner-detail-stat strong {
+      display: block;
+      margin-top: 6px;
+      color: var(--green);
+      font-size: 19px;
+      font-weight: 900;
+    }
+    .partner-detail-heading {
+      margin: 18px 0 8px;
+      color: var(--text);
+      font-size: 14px;
+      font-weight: 850;
+    }
+    .partner-detail-list { display: grid; gap: 7px; }
+    .partner-detail-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 11px;
+      border: 1px solid var(--stroke);
+      border-radius: 10px;
+      font-size: 13px;
+    }
+    .partner-detail-row span { color: var(--muted); min-width: 0; }
+    .partner-detail-row strong { color: var(--text); text-align: right; white-space: nowrap; }
+    .partner-detail-empty, .partner-detail-status {
+      color: var(--muted);
+      font-size: 12px;
+      padding: 8px 2px;
+    }
     .partner-payout-wrap {
       margin-top: 16px;
       padding: 16px;
@@ -2370,6 +2435,24 @@
           Ожидает выплаты: <strong id="refPendingPayout">0 ₽</strong>. Оформление продолжится в обычном чате с ботом.
         </div>
       </div>
+      <details class="partner-details" id="partnerDetails">
+        <summary>📊 Подробная статистика партнёра</summary>
+        <div class="partner-details-body">
+          <div class="partner-detail-stats">
+            <div class="partner-detail-stat"><span>Приглашено</span><strong id="partnerTotalReferrals">—</strong></div>
+            <div class="partner-detail-stat"><span>Совершили оплату</span><strong id="partnerPaidReferrals">—</strong></div>
+            <div class="partner-detail-stat"><span>Уже выплачено</span><strong id="partnerPaidTotal">—</strong></div>
+            <div class="partner-detail-stat"><span>Минимальный вывод</span><strong id="partnerMinPayout">—</strong></div>
+          </div>
+          <div class="partner-detail-heading">Последние начисления</div>
+          <div class="partner-detail-list" id="partnerCommissionList"><div class="partner-detail-empty">Загрузка начислений…</div></div>
+          <div class="partner-detail-heading">История выплат</div>
+          <div class="partner-detail-list" id="partnerPayoutList"><div class="partner-detail-empty">Загрузка выплат…</div></div>
+          <div class="partner-detail-heading">Последние приглашения</div>
+          <div class="partner-detail-list" id="partnerReferralList"><div class="partner-detail-empty">Загрузка приглашений…</div></div>
+          <div class="partner-detail-status" id="partnerDashboardStatus" aria-live="polite"></div>
+        </div>
+      </details>
     </section>
 
     <section class="card list-card">
@@ -3214,6 +3297,74 @@
     }
 
 
+    function renderPartnerDashboard(data) {
+      const byId = (id) => document.getElementById(id);
+      const money = (value) => {
+        const amount = Number(value || 0);
+        return Number.isFinite(amount) ? amount.toLocaleString("ru-RU", { maximumFractionDigits: 2 }) + " ₽" : "—";
+      };
+      const date = (value) => {
+        if (!value) return "Дата не указана";
+        const parsed = new Date(value);
+        return Number.isNaN(parsed.getTime()) ? String(value) : parsed.toLocaleDateString("ru-RU");
+      };
+      const set = (id, value) => { const el = byId(id); if (el) el.textContent = value; };
+      const fillList = (id, rows, label, amount) => {
+        const root = byId(id);
+        if (!root) return;
+        root.replaceChildren();
+        if (!Array.isArray(rows) || !rows.length) {
+          const empty = document.createElement("div");
+          empty.className = "partner-detail-empty";
+          empty.textContent = "Пока нет записей";
+          root.appendChild(empty);
+          return;
+        }
+        rows.slice(0, 8).forEach((row) => {
+          const item = document.createElement("div");
+          item.className = "partner-detail-row";
+          const left = document.createElement("span");
+          left.textContent = label(row);
+          const right = document.createElement("strong");
+          right.textContent = amount(row);
+          item.append(left, right);
+          root.appendChild(item);
+        });
+      };
+
+      if (!data || !data.ok) {
+        set("partnerDashboardStatus", "Подробная статистика временно недоступна.");
+        ["partnerTotalReferrals", "partnerPaidReferrals", "partnerPaidTotal", "partnerMinPayout"].forEach((id) => set(id, "—"));
+        ["partnerCommissionList", "partnerPayoutList", "partnerReferralList"].forEach((id) => {
+          const root = byId(id);
+          if (root) root.textContent = "Не удалось загрузить данные.";
+        });
+        return;
+      }
+
+      const stats = data.stats || {};
+      set("partnerTotalReferrals", String(stats.total_referrals ?? 0));
+      set("partnerPaidReferrals", String(stats.paid_referrals ?? 0));
+      set("partnerPaidTotal", money(stats.paid_total_rub));
+      set("partnerMinPayout", money(stats.min_payout_rub));
+      set("partnerDashboardStatus", "Данные обновлены " + new Date().toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }));
+      fillList("partnerCommissionList", data.commissions, (row) => (row.referral_label || "Реферал") + " · " + date(row.created_at), (row) => "+" + money(row.commission_amount_rub));
+      fillList("partnerPayoutList", data.payouts, (row) => "Выплата · " + date(row.created_at) + " · " + String(row.status || "pending"), (row) => money(row.amount_rub));
+      fillList("partnerReferralList", data.referrals, (row) => (row.label || "Реферал") + " · " + date(row.created_at), (row) => row.paid ? "Оплатил" : "Без оплаты");
+    }
+
+    async function loadPartnerDashboard() {
+      try {
+        const response = await fetch("/api/tg/partner/dashboard", {
+          headers: { "X-Telegram-Init-Data": tg && tg.initData ? tg.initData : "" }
+        });
+        const data = await response.json().catch(() => ({}));
+        renderPartnerDashboard(data);
+      } catch (error) {
+        renderPartnerDashboard(null);
+      }
+    }
+
     async function loadAccount() {
       const params = new URLSearchParams();
       const uid = query.get("uid") || query.get("tg_user_id") || query.get("user_id") || "";
@@ -3247,6 +3398,7 @@
         showToast("Не удалось загрузить аккаунт");
       } finally {
         renderAccount();
+        loadPartnerDashboard();
       }
     }
 
