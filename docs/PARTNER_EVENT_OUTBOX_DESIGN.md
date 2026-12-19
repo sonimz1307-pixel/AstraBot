@@ -602,3 +602,23 @@ migration must inspect historical rows, preserve current duplicate protection,
 and deliberately migrate to provider-scoped identity (including collision
 detection/backfill) before relying on the composite key. This lab correction
 does not alter the real schema or current payment handlers.
+
+## Refund concurrency boundary — verified in code, not yet concurrency-tested
+
+The disposable lab's `apply_refund()` locks the source payment row with
+`SELECT ... FOR UPDATE` before checking/inserting refund identity and
+calculating the cumulative refunded amount. This serializes refund attempts
+for one payment and prevents two different partial refunds from both observing
+the same stale remaining balance, provided every refund writer uses this same
+transactional boundary.
+
+The current SQL regression covers sequential partial refunds, exact replay,
+changed-payload replay, over-refund rejection, and missing source payment. It
+does **not** yet prove concurrent behavior with separate database sessions.
+Add a two-session race test where two distinct partial refunds individually
+fit but together exceed the captured amount; exactly one must commit and the
+other must fail, with no over-refund persisted. Also test concurrent identical
+refund replay and provider-scoped reuse of a raw refund ID.
+
+This is a contract-lab property only. Do not treat it as evidence that current
+YooKassa/T-Bank production refund handlers use this locking/RPC boundary.
