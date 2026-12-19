@@ -142,8 +142,10 @@ def verify_financial_source_coverage(entries, *, source_kind, period_start,
 
 
 def _as_date(value, field):
+    # datetime subclasses date; reject it explicitly so callers cannot
+    # silently shift a timestamp into a calendar-day reporting boundary.
     if isinstance(value, datetime):
-        return value.date()
+        raise ValueError(f"{field} must be a valid ISO calendar date")
     if isinstance(value, date):
         return value
     if isinstance(value, str):
