@@ -183,6 +183,18 @@ def _public_profile(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def is_active_partner_ref_code(ref_code: Any) -> bool:
+    """Read-only check used by public campaign analytics before writing Redis counters."""
+    code = normalize_ref_code(ref_code)
+    if not code:
+        return False
+    try:
+        row = _select_one("partner_profiles", ref_code=code)
+        return bool(row and str(row.get("status") or "active") == "active")
+    except Exception:
+        return False
+
+
 def bind_referral(*, referred_user_id: int, ref_code: Any, source: str = "unknown", meta: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     sb = _require_supabase()
     referred = int(referred_user_id)
@@ -280,10 +292,23 @@ def _count(table: str, **filters: Any) -> int:
 
 
 def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
+    """Return the canonical partner dashboard, preserving legacy profile creation."""
+    uid = int(user_id)
+    if uid <= 0:
+        raise PartnerProgramError("Некорректный user_id партнёра.")
+    ensure_partner_profile(uid)  # Legacy website path still ensures profile/balance.
+    # Both website and Telegram read from the same aggregation implementation.
+    return get_partner_dashboard_readonly(uid)
+
+
+def get_partner_dashboard_readonly(user_id: int) -> Dict[str, Any]:
     sb = _require_supabase()
     uid = int(user_id)
-    profile = ensure_partner_profile(uid)
-    balance = _ensure_partner_balance(uid)
+    if uid <= 0:
+        raise PartnerProgramError("Некорректный user_id партнёра.")
+    # Strictly read-only: never create a profile or balance as a side effect of GET.
+    profile = _select_one("partner_profiles", user_id=uid)
+    balance = _select_one("partner_balances", partner_user_id=uid) or {}
 
     total_referrals = _count("partner_referrals", partner_user_id=uid)
     paid_res = (
@@ -321,11 +346,16 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
     )
 
     referrals = []
-    for row in getattr(referrals_rows, "data", None) or []:
+    referral_labels = {}
+    for index, row in enumerate(getattr(referrals_rows, "data", None) or [], start=1):
+        referred_user_id = row.get("referred_user_id")
+        label = f"Реферал №{index}"
+        if referred_user_id is not None:
+            referral_labels[str(referred_user_id)] = label
         referrals.append(
             {
                 "id": row.get("id"),
-                "label": f"Реферал #{str(row.get('referred_user_id') or '')[-6:]}",
+                "label": label,
                 "source": row.get("source") or "unknown",
                 "created_at": row.get("created_at"),
                 "first_paid_at": row.get("first_paid_at"),
@@ -338,7 +368,7 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
         commissions.append(
             {
                 "id": row.get("id"),
-                "referral_label": f"Реферал #{str(row.get('referred_user_id') or '')[-6:]}",
+                "referral_label": referral_labels.get(str(row.get("referred_user_id")), "Реферал"),
                 "payment_provider": row.get("payment_provider") or "unknown",
                 "payment_amount_rub": _money(row.get("payment_amount_rub")),
                 "purchased_tokens": row.get("purchased_tokens"),
@@ -369,7 +399,7 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
 
     return {
         "ok": True,
-        "profile": _public_profile(profile),
+        "profile": _public_profile(profile) if profile else {"user_id": uid, "ref_code": "", "status": "inactive", "site_link": "", "bot_link": "", "universal_link": "", "created_at": None},
         "stats": {
             "total_referrals": total_referrals,
             "paid_referrals": paid_referrals,

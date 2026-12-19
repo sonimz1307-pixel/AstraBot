@@ -45,6 +45,34 @@ DECLARE
     v_constraint_name text;
     v_existing record;
 BEGIN
+    -- Check existing identity before invoking the legacy RPC: its own
+    -- sequential duplicate path returns early and would bypass the race guard.
+    SELECT id, partner_user_id, referred_user_id, payment_amount_rub,
+           purchased_tokens, payment_provider, commission_amount_rub
+      INTO v_existing
+      FROM public.partner_commissions
+     WHERE source_payment_id = btrim(p_source_payment_id)
+     LIMIT 1;
+
+    IF FOUND THEN
+        IF v_existing.referred_user_id IS DISTINCT FROM p_referred_user_id
+           OR v_existing.payment_amount_rub IS DISTINCT FROM round(p_payment_amount_rub, 2)
+           OR v_existing.purchased_tokens IS DISTINCT FROM p_purchased_tokens
+           OR lower(coalesce(v_existing.payment_provider, '')) IS DISTINCT FROM
+              lower(coalesce(btrim(p_payment_provider), 'unknown')) THEN
+            RAISE EXCEPTION 'partner commission payment identity collision'
+                USING ERRCODE = '23505';
+        END IF;
+
+        RETURN jsonb_build_object(
+            'ok', true,
+            'duplicate', true,
+            'commission_id', v_existing.id,
+            'partner_user_id', v_existing.partner_user_id,
+            'commission_amount_rub', v_existing.commission_amount_rub
+        );
+    END IF;
+
     BEGIN
         v_result := public.partner_apply_topup_commission(
             p_referred_user_id,
@@ -61,7 +89,8 @@ BEGIN
             RAISE;
         END IF;
 
-        SELECT id, partner_user_id, commission_amount_rub
+        SELECT id, partner_user_id, referred_user_id, payment_amount_rub,
+               purchased_tokens, payment_provider, commission_amount_rub
           INTO v_existing
           FROM public.partner_commissions
          WHERE source_payment_id = btrim(p_source_payment_id)
@@ -69,6 +98,17 @@ BEGIN
 
         IF NOT FOUND THEN
             RAISE;
+        END IF;
+
+        -- A duplicate is successful only when the stable payment identity
+        -- refers to the same economic event. Never silently accept a key collision.
+        IF v_existing.referred_user_id IS DISTINCT FROM p_referred_user_id
+           OR v_existing.payment_amount_rub IS DISTINCT FROM round(p_payment_amount_rub, 2)
+           OR v_existing.purchased_tokens IS DISTINCT FROM p_purchased_tokens
+           OR lower(coalesce(v_existing.payment_provider, '')) IS DISTINCT FROM
+              lower(coalesce(btrim(p_payment_provider), 'unknown')) THEN
+            RAISE EXCEPTION 'partner commission payment identity collision'
+                USING ERRCODE = '23505';
         END IF;
 
         RETURN jsonb_build_object(

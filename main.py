@@ -295,6 +295,7 @@ from app.services.partner_program import (
     create_partner_payout,
     ensure_partner_profile,
     get_partner_dashboard,
+    get_partner_dashboard_readonly,
 )
 from app.services.legnext_midjourney import (
     MIDJOURNEY_ALLOWED_ASPECT_RATIOS,
@@ -1934,37 +1935,23 @@ def _tg_partner_balance_for(user_id: int) -> Dict[str, Any]:
 
 
 def _tg_user_id_from_request(request: Request, payload: Optional[Dict[str, Any]] = None) -> int:
-    """Resolve Telegram user_id from verified WebApp initData, then fallback query/body uid."""
+    """Resolve identity only from fresh, signed Telegram WebApp initData.
+
+    Client-controlled query/body user IDs are deliberately ignored. The optional
+    payload argument remains for call-site compatibility, but is never trusted.
+    """
     init_data = request.headers.get("X-Telegram-Init-Data", "")
     tg_user = _verify_telegram_webapp_init_data(init_data)
+    if not tg_user:
+        return 0
 
-    user_id = 0
-    if tg_user and tg_user.get("id"):
-        try:
-            user_id = int(tg_user.get("id") or 0)
-        except Exception:
-            user_id = 0
-
-    if user_id > 0:
-        return user_id
-
-    payload = payload if isinstance(payload, dict) else {}
-    for value in (
-        payload.get("uid"),
-        payload.get("tg_user_id"),
-        payload.get("user_id"),
-        request.query_params.get("uid"),
-        request.query_params.get("tg_user_id"),
-        request.query_params.get("user_id"),
-    ):
-        try:
-            user_id = int(value or 0)
-        except Exception:
-            user_id = 0
-        if user_id > 0:
-            return user_id
-
-    return 0
+    try:
+        user_id = int(tg_user.get("id") or 0)
+        auth_date = int(dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True)).get("auth_date") or 0)
+        age = time.time() - auth_date
+        return user_id if user_id > 0 and -60 <= age <= 86400 else 0
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def _subscription_public_payload_for_tg(user_id: int) -> Dict[str, Any]:
@@ -2118,25 +2105,10 @@ def _veo31_fast_relax_queue_note(delay_sec: int) -> str:
 
 @app.get("/api/tg/account")
 async def tg_account_info(request: Request):
-    init_data = request.headers.get("X-Telegram-Init-Data", "")
-    tg_user = _verify_telegram_webapp_init_data(init_data)
-
-    user_id = 0
-    if tg_user and tg_user.get("id"):
-        try:
-            user_id = int(tg_user.get("id") or 0)
-        except Exception:
-            user_id = 0
-
-    # Fallback for testing in browser and for old Telegram clients.
-    if user_id <= 0:
-        for key in ("uid", "tg_user_id", "user_id"):
-            try:
-                user_id = int(request.query_params.get(key) or 0)
-            except Exception:
-                user_id = 0
-            if user_id > 0:
-                break
+    # This response includes private balance, subscription, email and partner
+    # payout data. Only a fresh signed Telegram WebApp identity may select it.
+    # A query-string uid is client-controlled and must never authenticate a user.
+    user_id = _tg_user_id_from_request(request)
 
     if user_id <= 0:
         return {
@@ -2197,6 +2169,71 @@ async def tg_account_info(request: Request):
         "subscription": _subscription_public_payload_for_tg(user_id),
         "partner_balance": partner_balance,
     }
+
+
+@app.get("/api/tg/partner/dashboard")
+async def tg_partner_dashboard(request: Request):
+    """Return only the authenticated Telegram user's own partner dashboard."""
+    user_id = _tg_user_id_from_request(request)
+    if user_id <= 0:
+        return {"ok": False, "error": "user_id_required"}
+
+    try:
+        partner_user_id = _resolve_partner_referred_user_id(user_id)
+        dashboard = get_partner_dashboard_readonly(partner_user_id)
+        stats = dashboard.get("stats") if isinstance(dashboard.get("stats"), dict) else {}
+        referrals = dashboard.get("referrals") if isinstance(dashboard.get("referrals"), list) else []
+        commissions = dashboard.get("commissions") if isinstance(dashboard.get("commissions"), list) else []
+        payouts = dashboard.get("payouts") if isinstance(dashboard.get("payouts"), list) else []
+        return {
+            "ok": True,
+            "stats": {
+                "total_referrals": int(stats.get("total_referrals") or 0),
+                "paid_referrals": int(stats.get("paid_referrals") or 0),
+                "earned_total_rub": _money_rub_for_tg(stats.get("earned_total_rub")),
+                "available_balance_rub": _money_rub_for_tg(stats.get("available_balance_rub")),
+                "pending_payout_balance_rub": _money_rub_for_tg(stats.get("pending_payout_balance_rub")),
+                "paid_total_rub": _money_rub_for_tg(stats.get("paid_total_rub")),
+                "min_payout_rub": _money_rub_for_tg(stats.get("min_payout_rub")),
+            },
+            "referrals": [
+                {
+                    "label": str(row.get("label") or "Реферал"),
+                    "source": str(row.get("source") or "unknown"),
+                    "created_at": row.get("created_at"),
+                    "first_paid_at": row.get("first_paid_at"),
+                    "paid": bool(row.get("paid")),
+                }
+                for row in referrals[:30] if isinstance(row, dict)
+            ],
+            "commissions": [
+                {
+                    "referral_label": str(row.get("referral_label") or "Реферал"),
+                    "payment_provider": str(row.get("payment_provider") or "unknown"),
+                    "payment_amount_rub": _money_rub_for_tg(row.get("payment_amount_rub")),
+                    "commission_percent": _money_rub_for_tg(row.get("commission_percent")),
+                    "commission_amount_rub": _money_rub_for_tg(row.get("commission_amount_rub")),
+                    "status": str(row.get("status") or "approved"),
+                    "created_at": row.get("created_at"),
+                }
+                for row in commissions[:30] if isinstance(row, dict)
+            ],
+            "payouts": [
+                {
+                    "amount_rub": _money_rub_for_tg(row.get("amount_rub")),
+                    "status": str(row.get("status") or "pending"),
+                    "created_at": row.get("created_at"),
+                    "paid_at": row.get("paid_at"),
+                    "rejected_at": row.get("rejected_at"),
+                }
+                for row in payouts[:30] if isinstance(row, dict)
+            ],
+        }
+    except PartnerProgramError:
+        return {"ok": False, "error": "partner_dashboard_unavailable"}
+    except Exception as exc:
+        logging.warning("[telegram_partner] dashboard unavailable: %s", type(exc).__name__)
+        return {"ok": False, "error": "partner_dashboard_unavailable"}
 
 
 @app.get("/api/tg/balance/history")

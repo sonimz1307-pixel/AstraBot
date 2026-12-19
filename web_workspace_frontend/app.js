@@ -26,6 +26,7 @@ const SEEDANCE25_UI_PREVIEW = ['localhost', '127.0.0.1', 'nabex-gpt-image26-stag
 const SEEDANCE25_WORKSPACE_TARIFF_APPROVED = true;
 let nb3LiveAvailable = false;
 const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
+const PARTNER_REF_SOURCE_KEY = 'astrabot:partnerRefSource';
 const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
 const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
 const PENDING_TOPUP_RETURN_KEY = 'astrabot:pendingTopupReturnUrl';
@@ -164,9 +165,28 @@ function normalizePartnerRefCode(value) {
   return code.length >= 3 && code.length <= 32 ? code : '';
 }
 
+function normalizePartnerRefSource(value) {
+  const source = String(value || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
+  return source || 'site';
+}
+
 function partnerSiteLink(profile = {}) {
   const code = normalizePartnerRefCode(profile.ref_code || '');
   return String(profile.site_link || profile.universal_link || (code ? `https://nabex.ru/?ref=${code}` : '') || '');
+}
+
+function partnerCampaignLink(profile = {}, source = '') {
+  const allowed = ['telegram', 'vk', 'blog', 'youtube'];
+  if (!allowed.includes(String(source))) return '';
+  const base = partnerSiteLink(profile);
+  if (!base) return '';
+  try {
+    const url = new URL(base, window.location.origin);
+    url.searchParams.set('ref_source', source);
+    return url.toString();
+  } catch {
+    return '';
+  }
 }
 
 function partnerBotLink(profile = {}) {
@@ -177,11 +197,39 @@ function partnerBotLink(profile = {}) {
 function capturePartnerRefFromUrl() {
   const code = normalizePartnerRefCode(BOOT_QUERY.get('ref') || BOOT_QUERY.get('partner') || BOOT_QUERY.get('ref_code'));
   if (!code) return '';
-  try { localStorage.setItem(PARTNER_REF_KEY, code); } catch {}
+  const source = normalizePartnerRefSource(BOOT_QUERY.get('ref_source') || BOOT_QUERY.get('utm_source') || 'site');
+  try {
+    localStorage.setItem(PARTNER_REF_KEY, code);
+    localStorage.setItem(PARTNER_REF_SOURCE_KEY, source);
+  } catch {}
   return code;
 }
 
 capturePartnerRefFromUrl();
+
+function recordPartnerCampaignLanding() {
+  const code = normalizePartnerRefCode(BOOT_QUERY.get('ref') || BOOT_QUERY.get('partner') || BOOT_QUERY.get('ref_code'));
+  const source = normalizePartnerRefSource(BOOT_QUERY.get('ref_source') || BOOT_QUERY.get('utm_source') || 'site');
+  if (!code || !['telegram', 'vk', 'blog', 'youtube'].includes(source)) return;
+  try {
+    const key = 'nabex:partnerCampaignEvent:' + code + ':' + source;
+    let eventId = sessionStorage.getItem(key);
+    if (!eventId) {
+      if (!globalThis.crypto || typeof globalThis.crypto.randomUUID !== 'function') return;
+      eventId = globalThis.crypto.randomUUID();
+      sessionStorage.setItem(key, eventId);
+    }
+    fetch('/api/partner/campaign/visit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref_code: code, source, event_id: eventId }),
+      keepalive: true,
+      credentials: 'same-origin',
+    }).catch(() => {});
+  } catch {}
+}
+
+recordPartnerCampaignLanding();
 
 const runtime = {
   files: {},
@@ -286,6 +334,7 @@ const state = {
   },
   partner: {
     dashboard: DEFAULT_PARTNER_STATE.dashboard || null,
+    campaignStats: null,
     loading: false,
     loaded: false,
     lastError: '',
@@ -7608,6 +7657,13 @@ function renderPartnerWorkspace() {
   const canPayout = Number(stats.available_balance_rub || 0) >= Number(stats.min_payout_rub || 1000);
   const siteLink = partnerSiteLink(profile);
   const botLink = partnerBotLink(profile);
+  const campaignStats = state.partner.campaignStats || {};
+  const campaignSources = [
+    { key: 'telegram', label: 'Telegram' },
+    { key: 'vk', label: 'ВКонтакте' },
+    { key: 'blog', label: 'Блог' },
+    { key: 'youtube', label: 'YouTube' },
+  ];
 
   return `
     <div class="workspace-grid">
@@ -7630,6 +7686,22 @@ function renderPartnerWorkspace() {
             <button class="btn primary" data-action="partner-copy-bot-link">Скопировать ссылку на бота</button>
             <button class="btn ghost" data-action="partner-refresh">Обновить</button>
           </div>
+        </div>
+
+        <div class="profile-card" style="margin-top:16px;">
+          <h3>Ссылки для рекламных каналов</h3>
+          <p class="muted">У каждой ссылки своя метка. Переходы считаются как уникальные сессии браузера, а не как уникальные люди.</p>
+          <div class="upload-grid two">
+            ${campaignSources.map((item) => {
+              const link = partnerCampaignLink(profile, item.key);
+              const count = Number(campaignStats.sources?.[item.key] || 0);
+              return `<div class="input-group">
+                <label class="label">${item.label} · ${count} сессий за 30 дней</label>
+                <div class="actions compact-gap"><input readonly value="${escapeHtml(link)}"><button class="btn ghost" data-action="partner-copy-campaign-link" data-source="${item.key}">Копировать</button></div>
+              </div>`;
+            }).join('')}
+          </div>
+          <p class="muted">Всего переходов-сессий за 30 дней: <strong>${escapeHtml(String(campaignStats.total ?? '—'))}</strong>. Оплаты и комиссии учитываются отдельно в финансовой статистике.</p>
         </div>
 
         <div class="profile-card" style="margin-top:16px;">
@@ -9012,15 +9084,20 @@ async function loadBalanceHistory(options = {}) {
 async function bindPendingPartnerRef() {
   if (!state.authToken || !state.me) return false;
   let code = '';
-  try { code = normalizePartnerRefCode(localStorage.getItem(PARTNER_REF_KEY) || ''); } catch {}
+  let source = 'site';
+  try {
+    code = normalizePartnerRefCode(localStorage.getItem(PARTNER_REF_KEY) || '');
+    source = normalizePartnerRefSource(localStorage.getItem(PARTNER_REF_SOURCE_KEY) || 'site');
+  } catch {}
   if (!code) return false;
   try {
     await apiFetch('/api/partner/referral/bind', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ref_code: code, source: 'site' }),
+      body: JSON.stringify({ ref_code: code, source }),
     });
     localStorage.removeItem(PARTNER_REF_KEY);
+    localStorage.removeItem(PARTNER_REF_SOURCE_KEY);
     return true;
   } catch (e) {
     console.warn('partner referral bind failed', e);
@@ -9043,6 +9120,12 @@ async function loadPartnerDashboard(options = {}) {
     const res = await apiFetch('/api/partner/me');
     const data = await res.json();
     state.partner.dashboard = data;
+    try {
+      const campaignRes = await apiFetch('/api/partner/campaign/stats');
+      state.partner.campaignStats = await campaignRes.json();
+    } catch {
+      state.partner.campaignStats = null;
+    }
     state.partner.loaded = true;
     try { localStorage.setItem('astrabot:partnerState', JSON.stringify({ dashboard: data })); } catch {}
     if (state.studio === 'partner') render();
@@ -12577,6 +12660,11 @@ function handleAction(action, dataset = {}) {
     case 'partner-copy-bot-link': {
       const link = partnerBotLink(partnerDashboard()?.profile || {});
       if (link) navigator.clipboard?.writeText(link).then(() => toast('success', 'Ссылка на бота скопирована', link)).catch(() => toast('info', 'Ссылка на бота', link));
+      break;
+    }
+    case 'partner-copy-campaign-link': {
+      const link = partnerCampaignLink(partnerDashboard()?.profile || {}, dataset.source || '');
+      if (link) navigator.clipboard?.writeText(link).then(() => toast('success', 'Ссылка кампании скопирована', link)).catch(() => toast('info', 'Ссылка кампании', link));
       break;
     }
 
