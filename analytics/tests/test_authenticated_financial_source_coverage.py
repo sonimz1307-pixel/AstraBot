@@ -9,7 +9,7 @@ from analytics.authenticated_financial_source_coverage import (
 
 
 class AuthenticatedFinancialSourceCoverageTests(unittest.TestCase):
-    def test_complete_signed_manifest_and_matching_rows_are_release_eligible(self):
+    def test_complete_signed_manifest_is_not_release_eligible_without_scope_authority(self):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
         private = Ed25519PrivateKey.generate()
