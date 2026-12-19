@@ -2350,8 +2350,44 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
             })
             raise
         if provider == "topaz_photo":
-            # The pre-submit marker and/or persisted prediction ID are durable.
-            # Never auto-refund or re-create after an ambiguous create/poll failure.
+            from topaz_image_replicate import TopazPredictionFailedError
+            if isinstance(e, TopazPredictionFailedError):
+                failed_row = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
+                saved_task_id = str(failed_row.get("provider_task_id") or "").strip()
+                if not saved_task_id or saved_task_id != e.prediction_id:
+                    raise RuntimeError("Topaz terminal failure does not match the durable Workspace prediction ID") from e
+                ww._update_workspace_image_generation(
+                    generation_id,
+                    {
+                        "status": "failed",
+                        "error_code": "topaz_provider_terminal_failure",
+                        "error_message": "Провайдер подтвердил ошибку генерации",
+                        "updated_at": ww._utc_now_iso(),
+                        "completed_at": ww._utc_now_iso(),
+                    },
+                )
+                failed_saved = await asyncio.to_thread(_topaz_generation_row, generation_id, user_id)
+                if (
+                    str(failed_saved.get("status") or "").strip().lower() != "failed"
+                    or str(failed_saved.get("error_code") or "").strip() != "topaz_provider_terminal_failure"
+                    or str(failed_saved.get("provider_task_id") or "").strip() != e.prediction_id
+                ):
+                    raise RuntimeError("Topaz terminal failure state was not durably confirmed") from e
+                ledger_marked = await asyncio.to_thread(
+                    patch_wan3_charge_meta,
+                    charge_ref_id,
+                    {
+                        "topaz_provider_terminal_failure_confirmed": True,
+                        "topaz_provider_terminal_status": e.status,
+                        "topaz_provider_terminal_failure_at": ww._utc_now_iso(),
+                    },
+                    charge_reason="workspace_topaz_photo",
+                )
+                if not ledger_marked:
+                    raise RuntimeError("Topaz terminal failure was not confirmed in the source billing ledger") from e
+                raise
+            # A timeout, transport failure or unknown response is not a terminal
+            # provider failure. Preserve the debit and require resume/manual review.
             raise
         if provider in {"gpt_image_26", "nano_banana_3"} and before_provider_submit is not None:
             # The reliable queue owns settlement. Ambiguous failures never refund.
