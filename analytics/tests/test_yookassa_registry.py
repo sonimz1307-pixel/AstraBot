@@ -49,8 +49,9 @@ class _ReadOnlyCursor:
     def __exit__(self, *_args):
         return False
 
-    def execute(self, *_args):
-        self.rows = next(self.result_sets)
+    def execute(self, query, *_args):
+        if str(query).lstrip().upper().startswith("SELECT"):
+            self.rows = next(self.result_sets)
 
     def fetchall(self):
         return self.rows
