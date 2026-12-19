@@ -151,6 +151,14 @@ class YooKassaPartnerDeliveryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "workspace lookup unavailable"):
             resolver(101, raise_on_error=True)
 
+    def test_required_partner_delivery_fails_when_workspace_database_client_missing(self):
+        resolver = _extract_function(
+            "_resolve_partner_referred_user_id",
+            {"sb": None, "print": lambda *_args, **_kwargs: None},
+        )
+        with self.assertRaisesRegex(RuntimeError, "workspace identity lookup is unavailable"):
+            resolver(101, raise_on_error=True)
+
     def test_non_required_partner_identity_lookup_keeps_legacy_fallback(self):
         class BrokenQuery:
             def select(self, *_args):
