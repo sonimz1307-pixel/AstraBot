@@ -131,15 +131,32 @@ jobs:
           assert.equal(await mobile.locator('.mobile-appbar').isVisible(), true, 'Mobile app bar should be visible');
           assert.equal(await mobile.evaluate(() => document.documentElement.dataset.theme), 'dark');
           const assertComposerClearOfNavigation = async (theme) => {
-            const overlap = await mobile.evaluate(() => {
-              const composer = document.querySelector('.chat-composer');
-              const navigation = document.querySelector('.mobile-bottom-bar');
-              if (!composer || !navigation) return true;
-              const composerRect = composer.getBoundingClientRect();
-              const navigationRect = navigation.getBoundingClientRect();
-              return composerRect.bottom > navigationRect.top + 1;
+            const sendButton = mobile.locator('[data-action="send-chat"]');
+            const chatInput = mobile.locator('#chatInput');
+            const navigation = mobile.locator('.mobile-bottom-bar');
+            assert.equal(await sendButton.count(), 1, 'Chat send button must exist');
+            assert.equal(await chatInput.count(), 1, 'Chat input must exist');
+            assert.equal(await navigation.count(), 1, 'Mobile bottom navigation must exist');
+            await sendButton.scrollIntoViewIfNeeded();
+            const geometry = await mobile.evaluate(() => {
+              const send = document.querySelector('[data-action="send-chat"]');
+              const input = document.querySelector('#chatInput');
+              const nav = document.querySelector('.mobile-bottom-bar');
+              if (!send || !input || !nav) return null;
+              const rect = element => {
+                const r = element.getBoundingClientRect();
+                return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+              };
+              return { send: rect(send), input: rect(input), nav: rect(nav) };
             });
-            assert.equal(overlap, false, `Mobile bottom navigation must not cover the chat composer in ${theme} theme`);
+            assert.ok(geometry, 'Composer and navigation geometry must be measurable');
+            const overlaps = element =>
+              element.bottom > geometry.nav.top + 1
+              && element.top < geometry.nav.bottom - 1
+              && element.right > geometry.nav.left + 1
+              && element.left < geometry.nav.right - 1;
+            assert.equal(overlaps(geometry.send), false, `Mobile navigation must not cover the send button in ${theme} theme`);
+            assert.equal(overlaps(geometry.input), false, `Mobile navigation must not cover the chat input in ${theme} theme`);
           };
           await assertComposerClearOfNavigation('dark');
           await mobile.screenshot({ path: 'artifacts/mobile-dark.png', fullPage: true });
