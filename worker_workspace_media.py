@@ -373,6 +373,8 @@ async def _wan3_reconcile_refunds_once() -> None:
                 or bool(meta.get("kling3_provider_submission_started"))
                 or bool(meta.get("kling3_turbo_manual_review_required"))
                 or bool(meta.get("kling3_turbo_submission_started"))
+                or bool(meta.get("topaz_provider_submission_started"))
+                or bool(meta.get("topaz_manual_review_required"))
             ):
                 # An ambiguous provider submission must never be auto-refunded.
                 # The pre-submit marker is durable before createTask; if the worker
