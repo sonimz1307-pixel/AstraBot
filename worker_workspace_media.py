@@ -424,7 +424,12 @@ async def _wan3_reconcile_refunds_once() -> None:
                     except Exception as exc:
                         print(f"[workspace_media/topaz] completion ledger close failed ref={ref_id}: {exc}", flush=True)
                     continue
-                if generation_task_id:
+                topaz_terminal_failure_confirmed = (
+                    generation_task_id
+                    and generation_status in {"failed", "cancelled"}
+                    and generation_error_code == "topaz_provider_terminal_failure"
+                )
+                if generation_task_id and not topaz_terminal_failure_confirmed:
                     # The original list-queue item is destructive (BLPOP). If
                     # its worker died after saving the provider ID, safely enqueue
                     # a resume job for that exact prediction after the normal
@@ -481,7 +486,7 @@ async def _wan3_reconcile_refunds_once() -> None:
                             print(f"[workspace_media/topaz] stale prediction requeue failed ref={ref_id}: {exc}", flush=True)
                     # A known prediction ID is always resumed, never orphan-refunded.
                     continue
-                if generation_status not in {"failed", "cancelled"}:
+                if generation_status not in {"failed", "cancelled"} and not topaz_terminal_failure_confirmed:
                     try:
                         patch_wan3_charge_meta(
                             ref_id,
@@ -500,7 +505,10 @@ async def _wan3_reconcile_refunds_once() -> None:
                 or bool(meta.get("kling3_provider_submission_started"))
                 or bool(meta.get("kling3_turbo_manual_review_required"))
                 or bool(meta.get("kling3_turbo_submission_started"))
-                or bool(meta.get("topaz_provider_submission_started"))
+                or (
+                    bool(meta.get("topaz_provider_submission_started"))
+                    and not bool(meta.get("topaz_provider_terminal_failure_confirmed"))
+                )
                 or bool(meta.get("topaz_manual_review_required"))
             ):
                 # An ambiguous provider submission must never be auto-refunded.
