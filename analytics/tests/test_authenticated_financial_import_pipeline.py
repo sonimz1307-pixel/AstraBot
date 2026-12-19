@@ -1,8 +1,9 @@
 import base64
 import hashlib
 import json
+import os
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -127,6 +128,49 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
                 source_system="kie-billing-export", account_id="kie-account-main",
                 period_start="2026-12-01", period_end="2027-01-01",
             )
+        self.conn.execute.assert_not_called()
+
+
+    def test_operator_registry_is_used_when_no_keys_are_passed(self):
+        content = (
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "cost-1,kie,Seedance 2.5,task-1,1.25,USD,2026-12-10,invoice.csv"
+        )
+        manifest = self.signed_manifest(
+            content=content, source_kind="provider_cost",
+            source_system="kie-billing-export", account_id="kie-account-main",
+            document="invoice.csv", count=1, currency="USD", total="1.25",
+        )
+        with patch.dict(os.environ, {
+            "NABEX_FINANCIAL_MANIFEST_PUBLIC_KEYS_JSON": json.dumps(self.keys),
+        }):
+            result = import_authenticated_provider_cost_csv_to_staging(
+                self.conn, content=content, source_document="invoice.csv",
+                manifest=manifest, source_system="kie-billing-export",
+                account_id="kie-account-main", period_start="2026-12-01",
+                period_end="2027-01-01",
+            )
+        self.assertTrue(result["authenticated"])
+        self.conn.execute.assert_called_once()
+
+    def test_missing_operator_registry_blocks_import_before_database_write(self):
+        content = (
+            "fee_id,payment_id,shop_account,amount,currency,charged_at,source_document\\n"
+            "fee-1,payment-1,main,12.50,RUB,2026-12-10,fees.csv"
+        )
+        manifest = self.signed_manifest(
+            content=content, source_kind="payment_fee",
+            source_system="processor-settlement", account_id="shop-main",
+            document="fees.csv", count=1, currency="RUB", total="12.50",
+        )
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(ValueError, "not configured"):
+                import_authenticated_payment_fee_csv_to_staging(
+                    self.conn, content=content, source_document="fees.csv",
+                    manifest=manifest, source_system="processor-settlement",
+                    account_id="shop-main", period_start="2026-12-01",
+                    period_end="2027-01-01",
+                )
         self.conn.execute.assert_not_called()
 
 
