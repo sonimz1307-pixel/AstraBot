@@ -1038,6 +1038,23 @@ async def _kling3_kie_persist_task_id(*, job: Dict[str, Any], task_id: str) -> N
     while True:
         attempt += 1
         try:
+            # The source billing ledger is the durable recovery anchor. Save
+            # the provider taskId there before touching Redis: Redis may be lost,
+            # but a ledger-confirmed taskId prevents duplicate provider submission.
+            ledger_saved = await asyncio.to_thread(
+                patch_wan3_charge_meta,
+                charge_ref_id,
+                {
+                    "provider_task_id": task,
+                    "wan3_recovery_open": False,
+                    "wan3_refund_pending": False,
+                    "wan3_recovery_closed_at": datetime.now(timezone.utc).isoformat(),
+                    "wan3_recovery_closed_reason": "provider_task_id_saved",
+                },
+                charge_reason="kling3_kie_create",
+            )
+            if not ledger_saved:
+                raise RuntimeError("Kling taskId was not confirmed in the source billing ledger")
             await set_reliable_job_state(
                 queue_name=KLING3_KIE_QUEUE_NAME,
                 job_id=job_id,
@@ -1046,21 +1063,8 @@ async def _kling3_kie_persist_task_id(*, job: Dict[str, Any], task_id: str) -> N
             )
             state = await get_reliable_job_state(queue_name=KLING3_KIE_QUEUE_NAME, job_id=job_id)
             if str((state or {}).get("task_id") or "").strip() == task:
-                ledger_saved = await asyncio.to_thread(
-                    patch_wan3_charge_meta,
-                    charge_ref_id,
-                    {
-                        "provider_task_id": task,
-                        "wan3_recovery_open": False,
-                        "wan3_refund_pending": False,
-                        "wan3_recovery_closed_at": datetime.now(timezone.utc).isoformat(),
-                        "wan3_recovery_closed_reason": "provider_task_id_saved",
-                    },
-                    charge_reason="kling3_kie_create",
-                )
-                if ledger_saved:
-                    return
-                raise RuntimeError("Kling taskId persisted in Redis but not in the source billing ledger")
+                return
+            raise RuntimeError("Kling taskId is in the billing ledger but Redis confirmation is pending")
         except Exception as exc:
             if attempt == 1 or attempt % 12 == 0:
                 print(f"[workspace_media/kling3_kie] taskId persistence retry job={job_id}: {exc}", flush=True)
