@@ -39,7 +39,27 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
                 """,
                 (start, end),
             )
-            rows = cursor.fetchall()
+            period_rows = cursor.fetchall()
+            # FIFO attribution for this period needs the owners' entire token
+            # history: older top-ups can fund current-period generations.
+            period_owners = {
+                row[1] for row in period_rows
+                if type(row[1]) is int and row[1] > 0
+            }
+            if period_owners:
+                cursor.execute(
+                    """
+                    SELECT id::text, telegram_user_id, delta_tokens, reason,
+                           ref_id::text, meta, created_at
+                      FROM public.bot_balance_ledger
+                     WHERE telegram_user_id = ANY(%s::bigint[])
+                     ORDER BY created_at, id
+                    """,
+                    (sorted(period_owners),),
+                )
+                rows = cursor.fetchall()
+            else:
+                rows = []
 
     payment_ids = set()
     charge_refs = {}
@@ -174,6 +194,8 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
     return {
         "period_start": start,
         "period_end_exclusive": end,
+        "period_ledger_event_count": len(period_rows),
+        "history_ledger_event_count": len(rows),
         "ledger_event_count": len(rows),
         "billing_owner_count": len(owners),
         "payment_ids": sorted(payment_ids),
@@ -184,9 +206,11 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
         "blockers": blockers,
         "is_discovery_complete": not blockers,
         "note": (
-            "Discovery covers ledger events in the requested period only. "
-            "It does not prove source-manifest authenticity or full lifetime "
-            "history for FIFO replay; all blockers must be resolved separately."
+            "Discovery starts from owners active in the requested period and "
+            "enumerates their full available ledger history for FIFO inputs. "
+            "It does not prove completeness of linked workspace aliases, source "
+            "manifest authenticity or external provider exports; all blockers "
+            "must be resolved separately."
         ),
     }
 
