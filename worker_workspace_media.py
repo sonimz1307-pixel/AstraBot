@@ -1015,6 +1015,23 @@ async def _kling3_kie_worker_slot(slot: int) -> None:
                             },
                             ttl_sec=30 * 24 * 3600,
                         )
+                        charge_ref_id = str((job or {}).get("charge_ref_id") or "").strip()
+                        if not charge_ref_id:
+                            raise RuntimeError("Kling manual review settlement has no charge_ref_id")
+                        ledger_saved = await asyncio.to_thread(
+                            patch_wan3_charge_meta,
+                            charge_ref_id,
+                            {
+                                "wan3_manual_review_required": True,
+                                "wan3_recovery_open": False,
+                                "wan3_refund_pending": False,
+                                "wan3_manual_review_reason": "provider_submission_unknown",
+                                "wan3_manual_review_at": datetime.now(timezone.utc).isoformat(),
+                            },
+                            charge_reason="kling3_kie_create",
+                        )
+                        if not ledger_saved:
+                            raise RuntimeError("Kling manual review state was not confirmed in billing ledger")
                         await ack_reliable_job(queue_name=KLING3_KIE_QUEUE_NAME, job=job)
                         break
                     except Exception as state_exc:
