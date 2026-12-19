@@ -7,6 +7,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from uuid import uuid4
 
 from billing_db import add_tokens, ensure_user_row, get_balance, ledger_ref_exists
+from wan3_billing import refund_wan3_once
 from kling3_kie_flow import Kling3KieError, normalize_kling3_kie_elements, upload_kling3_kie_input_bytes
 from kling3_kie_pricing import (
     calculate_kling3_kie_price,
@@ -207,14 +208,15 @@ async def handle_kling3_kie_wait_prompt(
         await enqueue_reliable_job(job, queue_name=queue_name)
     except Exception as exc:
         try:
-            if not ledger_ref_exists(reason="kling3_kie_refund", ref_id=ref_id):
-                add_tokens(
-                    user_id,
-                    int(tokens_required),
-                    reason="kling3_kie_refund",
-                    ref_id=ref_id,
-                    meta={"stage": "queue_enqueue_failed", "error": str(exc)[:300]},
-                )
+            refunded = refund_wan3_once(
+                user_id,
+                int(tokens_required),
+                reason="kling3_kie_refund",
+                ref_id=ref_id,
+                meta={"stage": "queue_enqueue_failed", "error": str(exc)[:300]},
+            )
+            if not refunded and not ledger_ref_exists(reason="kling3_kie_refund", ref_id=ref_id):
+                raise RuntimeError("Atomic Kling 3.0 - New enqueue refund was not confirmed")
         except Exception as refund_exc:
             await tg_send_message(
                 chat_id,
