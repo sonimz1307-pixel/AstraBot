@@ -79,6 +79,15 @@ class TopazImageParams:
 
 
 @dataclass(slots=True)
+class TopazPredictionFailedError(ReplicateError):
+    """A provider-confirmed terminal failure for one known prediction."""
+
+    def __init__(self, prediction_id: str, status: str, message: str = ""):
+        self.prediction_id = str(prediction_id or "").strip()
+        self.status = str(status or "").strip().lower()
+        super().__init__(message or f"Topaz prediction {self.prediction_id} finished with status={self.status}")
+
+
 class TopazImageResult:
     prediction_id: str
     status: str
@@ -132,8 +141,10 @@ async def wait_topaz_image_prediction(
     sleep_sec: float = TOPAZ_IMAGE_POLL_SEC,
 ) -> TopazImageResult:
     done = await poll_prediction(prediction_id, timeout_sec=timeout_sec, sleep_sec=sleep_sec)
+    if done.status in {"failed", "canceled", "aborted"}:
+        raise TopazPredictionFailedError(done.id, done.status, done.error or "")
     if done.status != "succeeded":
-        raise ReplicateError(done.error or f"Topaz Image prediction failed with status={done.status}")
+        raise ReplicateError(done.error or f"Topaz Image prediction finished with unexpected status={done.status}")
     output_url = extract_output_url(done)
     if not output_url:
         raise ReplicateError("Topaz Image finished but output URL is empty")
