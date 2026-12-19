@@ -57,7 +57,7 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
 
     def test_persisted_manifest_can_be_reverified_against_immutable_digest(self):
         content = (
-            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\\n"
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\n"
             "cost-1,kie,Seedance 2.5,task-1,1.25,USD,2026-12-10,invoice.csv"
         )
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
