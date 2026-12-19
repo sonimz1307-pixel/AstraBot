@@ -758,3 +758,37 @@ conflict/quarantine result without changing any financial state.
 The disposable lab covers a synthetic transaction with these properties. It
 does not establish that the deployed `nabex_balance_change` RPC has them.
 No live database was inspected or modified for this checklist.
+
+## Source-line revalidation — customer Stars settlement remains unsafe to retry
+
+Re-read the current branch source rather than relying on earlier summaries.
+The current customer Stars success path in `main.py`:
+
+- Parses the product and buyer from `invoice_payload`.
+- Returns `{"ok": true}` for unrecognized or malformed payloads and for
+  buyer-ID mismatch, after notifying the user/admin.
+- Calls `add_tokens(..., reason="stars_topup")` without a `ref_id`.
+- Stores `telegram_payment_charge_id` only in metadata.
+- Enqueues the partner event using `stars:{charge_id or payload}`, so a missing
+  immutable charge ID falls back to the reusable invoice payload.
+- Catches credit/enqueue exceptions and still returns `{"ok": true}`.
+
+The current `billing_db.add_tokens()` creates a fresh `p_ledger_id=uuid4()`
+for each invocation and passes caller `ref_id` separately as `p_ref_id`.
+It only normalizes UUID-shaped references; non-UUID references are moved to
+metadata and replaced with another fresh UUID. This confirms that Stars is not
+currently passing a stable reference into the balance RPC at all.
+
+Do not solve this by simply passing a deterministic `ref_id` and returning an
+HTTP error on enqueue failure. That still leaves a non-atomic gap between
+balance credit and partner-event persistence, and Telegram retries could
+duplicate credit unless the database enforces the immutable payment identity.
+
+Release blocker: Stars must first validate a non-empty
+`telegram_payment_charge_id`, resolve and verify the invoice identity against
+the paid product and buyer, then call a database settlement contract that
+atomically records the payment, balance delta, ledger row and partner outbox.
+Malformed payloads, buyer mismatch, missing charge ID and immutable-payload
+conflicts must be quarantined for reconciliation rather than silently ACKed as
+successful settlement. Only a committed or safely replayed settlement may be
+acknowledged. No handler code was changed by this audit.
