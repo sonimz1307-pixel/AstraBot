@@ -59,7 +59,8 @@ CREATE INDEX partner_outbox_lab_due_idx
 -- partner outbox are committed together or rolled back together.
 CREATE OR REPLACE FUNCTION partner_outbox_lab.apply_payment(
   p_provider text, p_payment_id text, p_user_id bigint,
-  p_amount_kopecks bigint, p_tokens bigint, p_referred_user_id bigint
+  p_amount_kopecks bigint, p_tokens bigint, p_referred_user_id bigint,
+  p_fail_after_outbox boolean DEFAULT false
 ) RETURNS boolean LANGUAGE plpgsql AS $$
 DECLARE v_existing partner_outbox_lab.payments%ROWTYPE;
 BEGIN
@@ -86,6 +87,9 @@ BEGIN
     INSERT INTO partner_outbox_lab.partner_event_outbox(
       provider,source_payment_id,referred_user_id,payment_amount_kopecks,purchased_tokens
     ) VALUES (p_provider,p_payment_id,p_referred_user_id,p_amount_kopecks,p_tokens);
+    IF p_fail_after_outbox THEN
+      RAISE EXCEPTION 'injected transaction failure';
+    END IF;
   END IF;
   RETURN true;
 END;
@@ -181,17 +185,20 @@ BEGIN
 END;
 $$;
 
--- A failure after the outbox insert rolls the entire transaction back.
-DO $$
+-- A failure after the outbox insert rolls the entire function transaction back.
+DO $
 BEGIN
   BEGIN
-    PERFORM partner_outbox_lab.apply_payment('tbank','tb-rollback',102,20000,900,203);
-    RAISE EXCEPTION 'injected transaction failure';
+    PERFORM partner_outbox_lab.apply_payment('tbank','tb-rollback',102,20000,900,203,true);
+    RAISE EXCEPTION 'fault injection was not raised';
   EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM='injected transaction failure' THEN
-      DELETE FROM partner_outbox_lab.payments WHERE provider='tbank' AND payment_id='tb-rollback';
-      RAISE;
-    END IF;
+    IF SQLERRM='fault injection was not raised' THEN RAISE; END IF;
+    IF SQLERRM <> 'injected transaction failure' THEN RAISE; END IF;
   END;
+  IF EXISTS (SELECT 1 FROM partner_outbox_lab.payments WHERE provider='tbank' AND payment_id='tb-rollback')
+     OR EXISTS (SELECT 1 FROM partner_outbox_lab.balance_ledger WHERE provider='tbank' AND payment_id='tb-rollback')
+     OR EXISTS (SELECT 1 FROM partner_outbox_lab.partner_event_outbox WHERE provider='tbank' AND source_payment_id='tb-rollback') THEN
+    RAISE EXCEPTION 'payment transaction did not roll back all three effects';
+  END IF;
 END;
-$$;
+$;
