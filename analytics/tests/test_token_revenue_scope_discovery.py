@@ -126,6 +126,24 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
             for sql in billing.cursor_instance.statements
         ))
 
+    def test_invalid_period_owner_is_not_silently_excluded(self):
+        billing = FakeConnection([
+            ("ledger-invalid", None, -5, "seedance25_video", "charge-invalid", {}, self.start),
+        ])
+        staging = FakeConnection([])
+
+        result = discover_token_revenue_scope(
+            billing, staging, period_start=self.start, period_end=self.end,
+        )
+
+        self.assertFalse(result["is_discovery_complete"])
+        self.assertIn(
+            {"ledger_id": "ledger-invalid", "reason": "invalid_ledger_owner_in_reporting_period"},
+            result["blockers"],
+        )
+        self.assertEqual(result["period_ledger_event_count"], 1)
+        self.assertEqual(result["history_ledger_event_count"], 0)
+
     def test_duplicate_yookassa_payment_reference_blocks_discovery(self):
         billing = FakeConnection([
             ("ledger-1", 10, 100, "yookassa_topup", "payment-ref-1", {"payment_id": "pay-duplicate"}, self.start),
