@@ -17,6 +17,8 @@ class FakeCursor:
             self.params = params
 
     def fetchall(self):
+        if self.statements and "FROM public.workspace_accounts" in self.statements[-1]:
+            return []
         return self.rows
 
 
@@ -87,6 +89,8 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
                 self.result_sets = list(result_sets)
 
             def fetchall(self):
+                if self.statements and "FROM public.workspace_accounts" in self.statements[-1]:
+                    return []
                 return self.result_sets.pop(0)
 
         class SequencedConnection(FakeConnection):
@@ -362,6 +366,37 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
         )
         self.assertEqual(result["payment_ids"], [])
         self.assertEqual(result["generation_entries"], [])
+        self.assertEqual(staging.transactions, 0)
+
+
+    def test_linked_workspace_alias_blocks_completeness_until_alias_history_is_replayed(self):
+        class AliasCursor(FakeCursor):
+            def fetchall(self):
+                if self.statements and "FROM public.workspace_accounts" in self.statements[-1]:
+                    return [(99, 10)]
+                return self.rows
+
+        class AliasConnection(FakeConnection):
+            def __init__(self, rows):
+                self.cursor_instance = AliasCursor(rows)
+                self.transactions = 0
+
+        billing = AliasConnection([
+            ("ledger-1", 10, 100, "yookassa_topup", "payment-ref",
+             {"payment_id": "pay-1"}, self.start),
+        ])
+        staging = FakeConnection([])
+
+        result = discover_token_revenue_scope(
+            billing, staging, period_start=self.start, period_end=self.end,
+        )
+
+        self.assertFalse(result["is_discovery_complete"])
+        self.assertIn({
+            "account_id": 99,
+            "telegram_user_id": 10,
+            "reason": "linked_workspace_alias_history_not_enumerated",
+        }, result["blockers"])
         self.assertEqual(staging.transactions, 0)
 
 
