@@ -20,6 +20,16 @@ class Kling45PricingTests(unittest.TestCase):
         self.assertEqual(calculate_kling45_price("1080p", 3), 12)
         self.assertEqual(calculate_kling45_price("1080p", 45), 180)
 
+    def test_retail_rates_keep_margin_at_non_promotional_reference_prices(self):
+        # Snapshot economics: 9 RUB face value/token and CBR 2026-12-19 USD/RUB.
+        fx_rub_per_usd = 83.4458
+        official_usd_per_sec = {"480p": 0.049, "1080p": 0.197}
+        for resolution, rate in KLING45_TOKENS_PER_SEC.items():
+            retail_rub_per_sec = rate * 9.0
+            provider_rub_per_sec = official_usd_per_sec[resolution] * fx_rub_per_usd
+            gross_margin = (retail_rub_per_sec - provider_rub_per_sec) / retail_rub_per_sec
+            self.assertGreaterEqual(gross_margin, 0.54, resolution)
+
     def test_resolution_and_duration_are_strict(self):
         self.assertEqual(normalize_kling45_price_resolution("1080p"), "1080p")
         self.assertEqual(normalize_kling45_price_duration(45), 45)
