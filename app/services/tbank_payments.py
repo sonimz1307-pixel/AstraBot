@@ -159,8 +159,8 @@ def matches_order(data, order):
     expected = order["amount_kopecks"]
     # GetState may report the remaining amount after a reversal or refund.
     amount_ok = int(amount) == expected
-    if data.get("Status") in {"REVERSED", "REFUNDED", "PARTIAL_REFUNDED"}:
-        amount_ok = int(amount) <= expected
+    if data.get("Status") in {"REFUNDING", "REVERSING", "REVERSED", "REFUNDED", "PARTIAL_REVERSED", "PARTIAL_REFUNDED"}:
+        amount_ok = 0 < int(amount) <= expected
     return (data.get("TerminalKey") == order["terminal_key"]
             and data.get("OrderId") == bank_order_id(order)
             and str(data.get("PaymentId")) == order["bank_payment_id"]
@@ -309,18 +309,29 @@ async def handle_notice(body):
         raise PermissionError("Неверная подпись.")
     order_ref = str(body.get("OrderId", ""))
     status = body.get("Status")
-    if not order_ref.startswith("nbx-"):
-        return
-    if status in {"REFUNDING", "REVERSING", "REVERSED", "PARTIAL_REVERSED", "REFUNDED", "PARTIAL_REFUNDED"}:
-        # Never acknowledge refund/reversal evidence until durable reconciliation
-        # exists. The webhook boundary maps this failure to a retryable response.
-        raise RuntimeError(f"Unsupported T-Bank refund/reversal status requires reconciliation: {status}")
-    if status not in CANCELED | {"CONFIRMED"}:
+    supported_statuses = CANCELED | {"CONFIRMED", "REFUNDING", "REVERSING", "PARTIAL_REVERSED", "PARTIAL_REFUNDED"}
+    if not order_ref.startswith("nbx-") or status not in supported_statuses:
         return
     oid = str(UUID(order_ref[4:]))
     order = await asyncio.to_thread(lookup, oid)
     if not order or not matches_order(body, order):
         raise RuntimeError("Уведомление не совпадает с заказом.")
+
+    # Intermediate bank states are informational. Verify the signed order,
+    # then acknowledge them without mutating financial state.
+    if status in {"REFUNDING", "REVERSING"}:
+        log.info("T-Bank %s notification received for order %s; awaiting final status", status, oid)
+        return
+
+    # Final refund/reversal events remain retryable until a durable compensation
+    # transaction exists. Never turn evidence of a settled refund into a false ACK.
+    if status in {"PARTIAL_REVERSED", "PARTIAL_REFUNDED"}:
+        log.warning("T-Bank %s notification requires refund/reversal reconciliation for order %s", status, oid)
+        raise RuntimeError(f"Статус {status} пока требует отдельной сверки.")
+    if status in {"REVERSED", "REFUNDED"} and order.get("state") == "applied":
+        log.warning("T-Bank %s notification requires compensation for applied order %s", status, oid)
+        raise RuntimeError(f"Статус {status} для уже начисленного заказа требует компенсации.")
+
     if status == "CONFIRMED" and (body.get("Success") is not True or str(body.get("ErrorCode")) != "0"):
         raise ValueError("Некорректное подтверждение.")
     await reconcile(order, confirmed_notice=status == "CONFIRMED")
