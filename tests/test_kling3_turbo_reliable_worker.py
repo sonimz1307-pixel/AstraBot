@@ -191,7 +191,7 @@ class Kling3TurboProcessorTests(unittest.IsolatedAsyncioTestCase):
             "job_id": "turbo-ledger-recovery",
             "charge_ref_id": "12345678-1234-4234-8234-123456789abc",
         }
-        with patch.object(worker, "get_wan3_charge_meta", return_value={"provider_task_id": "kie-task-durable"}) as read_ledger, \\
+        with patch.object(worker, "get_wan3_charge_meta", return_value={"provider_task_id": "kie-task-durable"}) as read_ledger, \
              patch.object(worker, "set_reliable_job_state", new=AsyncMock()) as restore:
             task_id = await worker._kling3_turbo_resolve_task_id(job=job, state={})
         self.assertEqual(task_id, "kie-task-durable")
@@ -215,7 +215,7 @@ class Kling3TurboProcessorTests(unittest.IsolatedAsyncioTestCase):
         task_id = f"kie_{uuid4().hex}"
         job = {"job_id": job_id, "charge_ref_id": "12345678-1234-4234-8234-123456789abc"}
         try:
-            with patch.object(worker, "KLING3_TURBO_QUEUE_NAME", queue_name), \\
+            with patch.object(worker, "KLING3_TURBO_QUEUE_NAME", queue_name), \
                  patch.object(worker, "patch_wan3_charge_meta", return_value=True) as ledger_patch:
                 await worker._kling3_turbo_persist_task_id(job=job, task_id=task_id)
                 ledger_patch.assert_called_once()
