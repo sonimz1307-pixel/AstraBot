@@ -39,7 +39,9 @@ class CalendarCashStatementTests(unittest.TestCase):
         march = calendar_cash_statement(start="2026-03-01", end="2026-04-01", sources=sources)
         self.assertEqual(march["receipts"], Decimal("100.00"))
         self.assertEqual(march["cash_refunds"], Decimal("0.00"))
-        self.assertEqual(march["cash_surplus_after_tax"], Decimal("100.00"))
+        self.assertIsNone(march["cash_surplus_after_tax"])
+        self.assertIsNone(march["cash_margin_pct"])
+        self.assertEqual(march["profit_verification_status"], "not_authenticated")
 
         april = calendar_cash_statement(start="2026-04-01", end="2026-05-01", sources=sources)
         self.assertEqual(april["timezone"], "Europe/Moscow")
@@ -47,8 +49,26 @@ class CalendarCashStatementTests(unittest.TestCase):
         self.assertEqual(april["cash_refunds"], Decimal("25.00"))
         self.assertEqual(april["net_receipts"], Decimal("-25.00"))
         self.assertEqual(april["provider_costs"], Decimal("20.00"))
-        self.assertEqual(april["cash_surplus_after_tax"], Decimal("-50.00"))
+        self.assertIsNone(april["cash_surplus_after_tax"])
+        self.assertEqual(april["profit_verification_status"], "not_authenticated")
         self.assertIsNone(april["cash_margin_pct"])
+
+    def test_caller_supplied_source_reference_and_control_totals_do_not_authenticate_profit(self):
+        sources = {
+            "receipts": _source(dict(event_id="bank:receipt:1", amount_rub="100",
+                                     posted_date_msk="2026-04-05"),
+                                source_ref="pretend-signed-source"),
+            "cash_refunds": _source(source_ref="pretend-refund-source"),
+            "payment_fees": _source(source_ref="pretend-fee-source"),
+            "provider_costs": _source(source_ref="pretend-provider-source"),
+            "operating_expenses": _source(source_ref="pretend-expense-source"),
+            "taxes": _source(source_ref="pretend-tax-source"),
+        }
+        result = calendar_cash_statement(start="2026-04-01", end="2026-05-01", sources=sources)
+        self.assertEqual(result["receipts"], Decimal("100.00"))
+        self.assertIsNone(result["cash_surplus_after_tax"])
+        self.assertIsNone(result["cash_margin_pct"])
+        self.assertEqual(result["profit_verification_status"], "not_authenticated")
 
     def test_partial_or_missing_coverage_cannot_be_used_as_zero(self):
         result = calendar_cash_statement(start="2026-04-01", end="2026-05-01", sources={
