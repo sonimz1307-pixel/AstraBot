@@ -53,6 +53,25 @@ RPC exceptions. They do not prove the live no-referral RPC response. Do not infe
 or from the disposable SQL contract lab. Confirm it only against an approved
 staging billing schema/RPC, without querying or changing Production.
 
+## Strict workspace-account identity resolution for YooKassa events
+
+A further caller audit found that `_resolve_partner_referred_user_id()`
+logged and suppressed workspace-account lookup failures, then fell back to the
+raw Telegram user ID. That fallback is retained for legacy best-effort callers,
+but is unsafe for a required paid-event enqueue: if the buyer's referral is
+keyed by `workspace_accounts.id`, a transient lookup outage could enqueue the
+wrong identity and later be misclassified as `no_referral`.
+
+The resolver now accepts `raise_on_error`. Required YooKassa partner delivery
+uses strict mode: a missing database client or lookup exception propagates and
+the webhook can request provider retry. Non-required legacy callers retain
+the prior fallback. Added offline tests for strict lookup failure, missing
+client, and legacy fallback.
+
+This does not prove that the live referral RPC emits `no_referral`; that
+contract still requires approved staging verification. It also does not
+replace a durable PostgreSQL outbox.
+
 ## T-Bank partner acknowledgement gap found during recovery audit
 
 The T-Bank `deliver_partner()` caller previously ignored the return value from
