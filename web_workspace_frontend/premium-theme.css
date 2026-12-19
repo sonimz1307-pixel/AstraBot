@@ -748,3 +748,174 @@ html[data-theme="light"] body.workspace-view .inspector :is(option, optgroup) {
   color: #302315 !important;
   background: #fffefa !important;
 }
+
+
+/* NABEX dark theme: unified modal, sheet and dropdown surfaces. */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --modal-surface: #171719;
+  --modal-surface-raised: #202024;
+  --modal-border: rgba(255, 179, 71, .18);
+  --modal-text: #f7f4ef;
+  --modal-muted: #b6aca0;
+}
+
+html[data-theme="dark"] :is(
+  .auth-modal-card,
+  .modal-card,
+  .prompt-library-modal,
+  .prompt-library-modal-card,
+  .modal-content,
+  [role="dialog"]:not(.preview-media):not(.video-scan-stage)
+) {
+  color: var(--modal-text) !important;
+  background:
+    radial-gradient(circle at 0% 0%, rgba(255, 170, 43, .075), transparent 38%),
+    linear-gradient(145deg, #1d1d20 0%, #141416 100%) !important;
+  border-color: var(--modal-border) !important;
+  box-shadow: 0 26px 72px rgba(0, 0, 0, .48), inset 0 1px 0 rgba(255, 255, 255, .025) !important;
+}
+
+html[data-theme="dark"] :is(
+  .auth-modal-title,
+  .modal-title,
+  .modal-card h1,
+  .modal-card h2,
+  .modal-card h3,
+  .prompt-library-modal h1,
+  .prompt-library-modal h2,
+  .prompt-library-modal h3,
+  [role="dialog"] h1,
+  [role="dialog"] h2,
+  [role="dialog"] h3
+) {
+  color: var(--modal-text) !important;
+}
+
+html[data-theme="dark"] :is(
+  .auth-modal-subtitle,
+  .modal-subtitle,
+  .modal-card p,
+  .modal-card small,
+  .prompt-library-modal p,
+  .prompt-library-modal small,
+  [role="dialog"] p,
+  [role="dialog"] small
+) {
+  color: var(--modal-muted) !important;
+}
+
+html[data-theme="dark"] :is(
+  .auth-modal-card,
+  .modal-card,
+  .prompt-library-modal,
+  .prompt-library-modal-card,
+  .modal-content,
+  [role="dialog"]:not(.preview-media):not(.video-scan-stage)
+) :is(input, textarea, select, .form-control) {
+  color: var(--modal-text) !important;
+  caret-color: #ffb347;
+  background: #101012 !important;
+  border-color: rgba(255, 255, 255, .12) !important;
+}
+
+html[data-theme="dark"] :is(
+  .auth-modal-card,
+  .modal-card,
+  .prompt-library-modal,
+  .prompt-library-modal-card,
+  .modal-content
+) :is(input, textarea, select)::placeholder {
+  color: #8f877e !important;
+}
+
+html[data-theme="dark"] :is(.auth-modal-backdrop, .mobile-overlay-backdrop, .mobile-sheet-backdrop) {
+  background: rgba(0, 0, 0, .68) !important;
+  backdrop-filter: blur(12px);
+}
+
+html[data-theme="dark"] body.workspace-view :is(
+  .mobile-nav-drawer,
+  .mobile-settings-sheet,
+  .mobile-sheet,
+  .mobile-history-sheet
+) {
+  color: var(--modal-text) !important;
+  background: linear-gradient(180deg, #1b1b1e 0%, #101012 100%) !important;
+  border-color: var(--modal-border) !important;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, .46) !important;
+}
+
+html[data-theme="dark"] body.workspace-view .inspector :is(
+  .ab-select__menu,
+  .custom-select-menu,
+  [role="listbox"]
+) {
+  color: var(--modal-text) !important;
+  background: #19191c !important;
+  border: 1px solid var(--modal-border) !important;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, .52) !important;
+}
+
+html[data-theme="dark"] body.workspace-view .inspector [role="option"] {
+  color: var(--modal-text) !important;
+  background: transparent !important;
+}
+
+html[data-theme="dark"] body.workspace-view .inspector [role="option"]:is(:hover, [aria-selected="true"]) {
+  background: rgba(255, 170, 43, .12) !important;
+  color: #ffd08a !important;
+}
+
+html[data-theme="dark"] :is(.auth-modal-close, .mobile-sheet-close) {
+  color: var(--modal-text);
+  background: rgba(255, 255, 255, .055);
+  border-color: rgba(255, 255, 255, .12);
+}
+
+
+/* Mobile Workspace uses the inspector itself as the bottom sheet. */
+html[data-theme="dark"] body.workspace-view.mobile-sheet-open .inspector {
+  color: var(--modal-text) !important;
+  background: linear-gradient(180deg, #1b1b1e 0%, #101012 100%) !important;
+  border-color: var(--modal-border) !important;
+  box-shadow: 0 -24px 70px rgba(0, 0, 0, .52) !important;
+}
+
+html[data-theme="dark"] body.workspace-view .inspector :is(
+  select,
+  select:focus,
+  select:active,
+  .ab-select,
+  .custom-select,
+  [role="combobox"]
+) {
+  color: var(--modal-text) !important;
+  background-color: #171719 !important;
+  background-image: none !important;
+  border-color: rgba(255, 179, 71, .18) !important;
+  box-shadow: 0 5px 16px rgba(0, 0, 0, .20) !important;
+}
+
+html[data-theme="dark"] body.workspace-view .inspector :is(option, optgroup),
+html[data-theme="dark"] select option,
+html[data-theme="dark"] select optgroup {
+  color: #f7f4ef !important;
+  background: #171719 !important;
+}
+
+html[data-theme="dark"] body.workspace-view .inspector :is(
+  .inspector-head,
+  .inspector-card,
+  .mobile-settings-save-card
+) {
+  color: var(--modal-text);
+}
+
+html[data-theme="dark"] body.workspace-view .mobile-nav-drawer :is(
+  .mobile-drawer-head,
+  .mobile-studio-menu,
+  .mobile-drawer-actions
+) {
+  color: var(--modal-text);
+}
