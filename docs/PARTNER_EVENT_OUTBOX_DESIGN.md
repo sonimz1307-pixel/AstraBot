@@ -53,6 +53,28 @@ RPC exceptions. They do not prove the live no-referral RPC response. Do not infe
 or from the disposable SQL contract lab. Confirm it only against an approved
 staging billing schema/RPC, without querying or changing Production.
 
+## T-Bank partner acknowledgement gap found during recovery audit
+
+The T-Bank `deliver_partner()` caller previously ignored the return value from
+`apply_topup_event()`. A transport exception already prevented the delivery
+acknowledgement, but a structured negative or malformed RPC response could
+return normally. The caller could then be treated as delivered and
+`next_check_at` cleared, losing the retry signal.
+
+The caller now accepts only:
+- `{"ok": true, ...}` as confirmed commission handling; or
+- the exact documented business no-op `{"ok": false, "reason": "no_referral"}`.
+
+Any other negative/malformed result raises, so `reconcile()` leaves the order
+eligible for its scheduled recovery. Added offline tests for accepted
+no-referral, negative/malformed response, and transport exception.
+
+The live partner RPC's no-referral response remains unverified because its
+deployed definition is not present in this repository and no staging database
+was queried. The worker and T-Bank caller support that exact result, but do not
+assume the RPC emits it until checked against an approved staging schema.
+No Supabase or Production changes were made.
+
 ## Source payment identity constraint
 
 The current partner commission table preflight requires a global unique
