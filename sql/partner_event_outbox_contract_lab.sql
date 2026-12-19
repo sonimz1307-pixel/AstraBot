@@ -662,4 +662,130 @@ END;
 $provider_scope$;
 
 
+-- Signed token ledger reconciliation lab. Synthetic data only; no live balances.
+CREATE TABLE partner_outbox_lab.account_balance_snapshots (
+  user_id bigint PRIMARY KEY CHECK (user_id > 0),
+  opening_balance bigint NOT NULL,
+  closing_balance bigint NOT NULL
+);
 
+CREATE TABLE partner_outbox_lab.expected_balance_operations (
+  operation_key text PRIMARY KEY,
+  user_id bigint NOT NULL CHECK (user_id > 0),
+  category text NOT NULL CHECK (category IN (
+    'topup','generation_debit','generation_refund',
+    'welcome_bonus','balance_merge','manual_adjustment'
+  )),
+  expected_delta bigint NOT NULL CHECK (expected_delta <> 0)
+);
+
+-- Deliberately no unique operation_key constraint in this disposable evidence
+-- table: the reconciliation must be able to detect historical duplicate rows.
+CREATE TABLE partner_outbox_lab.signed_balance_ledger (
+  ledger_row_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  operation_key text NOT NULL,
+  user_id bigint NOT NULL CHECK (user_id > 0),
+  category text NOT NULL,
+  delta_tokens bigint NOT NULL CHECK (delta_tokens <> 0),
+  source_ref text,
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+
+CREATE INDEX signed_balance_ledger_operation_idx
+  ON partner_outbox_lab.signed_balance_ledger(operation_key);
+CREATE INDEX signed_balance_ledger_user_idx
+  ON partner_outbox_lab.signed_balance_ledger(user_id);
+
+CREATE VIEW partner_outbox_lab.signed_operation_reconciliation AS
+WITH ledger_rollup AS (
+  SELECT operation_key, count(*) AS row_count,
+         min(user_id) AS user_id,
+         min(category) AS category,
+         min(delta_tokens) AS delta_tokens,
+         min(source_ref) AS source_ref
+  FROM partner_outbox_lab.signed_balance_ledger
+  GROUP BY operation_key
+)
+SELECT
+  e.operation_key,
+  e.user_id,
+  e.category,
+  e.expected_delta,
+  coalesce(l.row_count,0) AS ledger_rows,
+  CASE
+    WHEN l.operation_key IS NULL THEN 'missing_ledger_operation'
+    WHEN l.row_count > 1 THEN 'duplicate_ledger_operation'
+    WHEN l.user_id <> e.user_id OR l.category <> e.category
+      OR l.delta_tokens <> e.expected_delta THEN 'ledger_operation_mismatch'
+    ELSE 'matched'
+  END AS disposition
+FROM partner_outbox_lab.expected_balance_operations e
+LEFT JOIN ledger_rollup l USING (operation_key)
+UNION ALL
+SELECT
+  l.operation_key,
+  l.user_id,
+  l.category,
+  NULL::bigint AS expected_delta,
+  l.row_count AS ledger_rows,
+  'orphan_ledger_operation'::text AS disposition
+FROM ledger_rollup l
+LEFT JOIN partner_outbox_lab.expected_balance_operations e USING (operation_key)
+WHERE e.operation_key IS NULL;
+
+CREATE VIEW partner_outbox_lab.account_balance_reconciliation AS
+SELECT
+  s.user_id,
+  s.opening_balance,
+  coalesce(sum(l.delta_tokens),0)::bigint AS signed_delta_total,
+  s.closing_balance,
+  (s.opening_balance + coalesce(sum(l.delta_tokens),0))::bigint AS calculated_closing_balance,
+  CASE
+    WHEN s.opening_balance + coalesce(sum(l.delta_tokens),0) = s.closing_balance
+      THEN 'balanced'
+    ELSE 'balance_snapshot_mismatch'
+  END AS disposition
+FROM partner_outbox_lab.account_balance_snapshots s
+LEFT JOIN partner_outbox_lab.signed_balance_ledger l ON l.user_id=s.user_id
+GROUP BY s.user_id,s.opening_balance,s.closing_balance;
+
+INSERT INTO partner_outbox_lab.account_balance_snapshots(user_id,opening_balance,closing_balance)
+VALUES (701,10,17),(702,0,10);
+
+INSERT INTO partner_outbox_lab.expected_balance_operations(operation_key,user_id,category,expected_delta)
+VALUES
+  ('op-701-topup',701,'topup',5),
+  ('op-701-generation',701,'generation_debit',-2),
+  ('op-701-refund',701,'generation_refund',4),
+  ('op-702-topup',702,'topup',10),
+  ('op-duplicate',701,'manual_adjustment',1);
+
+INSERT INTO partner_outbox_lab.signed_balance_ledger(operation_key,user_id,category,delta_tokens,source_ref)
+VALUES
+  ('op-701-topup',701,'topup',5,'payment-701'),
+  ('op-701-generation',701,'generation_debit',-2,'generation-701'),
+  ('op-701-refund',701,'generation_refund',4,'generation-701'),
+  ('op-702-topup',702,'topup',8,'payment-702'),
+  ('op-duplicate',701,'manual_adjustment',1,'adjustment-1'),
+  ('op-duplicate',701,'manual_adjustment',1,'adjustment-1'),
+  ('op-orphan',703,'manual_adjustment',-3,'unknown-source');
+
+DO $signed_ledger_reconciliation$
+BEGIN
+  IF (SELECT disposition FROM partner_outbox_lab.account_balance_reconciliation WHERE user_id=701) <> 'balanced' THEN
+    RAISE EXCEPTION 'signed ledger did not reconcile valid opening/debit/refund/closing sequence';
+  END IF;
+  IF (SELECT disposition FROM partner_outbox_lab.account_balance_reconciliation WHERE user_id=702) <> 'balance_snapshot_mismatch' THEN
+    RAISE EXCEPTION 'closing balance mismatch was not detected';
+  END IF;
+  IF (SELECT disposition FROM partner_outbox_lab.signed_operation_reconciliation WHERE operation_key='op-duplicate') <> 'duplicate_ledger_operation' THEN
+    RAISE EXCEPTION 'duplicate signed ledger operation was not detected';
+  END IF;
+  IF (SELECT disposition FROM partner_outbox_lab.signed_operation_reconciliation WHERE operation_key='op-orphan') <> 'orphan_ledger_operation' THEN
+    RAISE EXCEPTION 'orphan signed ledger operation was not detected';
+  END IF;
+  IF (SELECT disposition FROM partner_outbox_lab.signed_operation_reconciliation WHERE operation_key='op-702-topup') <> 'ledger_operation_mismatch' THEN
+    RAISE EXCEPTION 'signed ledger amount mismatch was not detected';
+  END IF;
+END;
+$signed_ledger_reconciliation$;
