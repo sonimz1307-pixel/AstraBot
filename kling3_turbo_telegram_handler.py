@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import os
 from typing import Any, Dict, Optional
-from datetime import datetime, timezone
 from uuid import uuid4
 
-from billing_db import add_tokens, get_balance, ledger_ref_exists
+from billing_db import get_balance
+from wan3_billing import charge_wan3_once, refund_wan3_once, mark_wan3_refund_pending, ledger_ref_exists
 from queue_redis import enqueue_reliable_job
 from kling3_turbo_kie import (
     KLING3_TURBO_DISPLAY_NAME,
@@ -81,33 +81,31 @@ async def handle_kling3_turbo_wait_prompt(
 
     ref_id = str(uuid4())
     job_id = uuid4().hex
+    charge_meta = {
+        "origin": "telegram",
+        "model": KLING3_TURBO_DISPLAY_NAME,
+        "provider": "kie",
+        "provider_model": "kling-3.0-turbo",
+        "mode": gen_mode,
+        "duration": int(duration),
+        "resolution": resolution,
+        "aspect_ratio": aspect_ratio,
+        "wan3_recovery_open": True,
+        "wan3_job_id": job_id,
+        "wan3_queue_name": queue_name,
+        "wan3_refund_reason": "kling3_turbo_refund",
+        "wan3_refund_tokens": int(tokens_required),
+    }
     try:
-        try:
-            add_tokens(
-                user_id,
-                -tokens_required,
-                reason="kling3_turbo_create",
-                ref_id=ref_id,
-                meta={
-                    "origin": "telegram",
-                    "model": KLING3_TURBO_DISPLAY_NAME,
-                    "provider_model": "kling-3.0-turbo",
-                    "generation_mode": gen_mode,
-                    "duration": duration,
-                    "resolution": resolution,
-                    "aspect_ratio": aspect_ratio,
-                    "wan3_recovery_open": True,
-                    "wan3_recovery_opened_at": datetime.now(timezone.utc).isoformat(),
-                    "wan3_job_id": job_id,
-                    "wan3_queue_name": queue_name,
-                    "wan3_refund_reason": "kling3_turbo_refund",
-                    "wan3_refund_tokens": int(tokens_required),
-                },
-            )
-        except TypeError:
-            add_tokens(user_id, -tokens_required, reason="kling3_turbo_create")
+        charge_wan3_once(
+            user_id,
+            tokens_required,
+            reason="kling3_turbo_create",
+            ref_id=ref_id,
+            meta=charge_meta,
+        )
     except Exception as exc:
-        await tg_send_message(chat_id, f"❌ Не удалось списать токены: {exc}", reply_markup=_main_menu_for(user_id))
+        await tg_send_message(chat_id, f"❌ Не удалось безопасно списать токены: {exc}", reply_markup=_main_menu_for(user_id))
         return True
 
     job = {
@@ -134,22 +132,27 @@ async def handle_kling3_turbo_wait_prompt(
     except Exception as exc:
         refunded = False
         try:
-            original_exists = ledger_ref_exists(reason="kling3_turbo_create", ref_id=ref_id)
-            already_refunded = ledger_ref_exists(reason="kling3_turbo_refund", ref_id=ref_id)
-            if original_exists and not already_refunded:
-                add_tokens(
-                    user_id,
-                    tokens_required,
-                    reason="kling3_turbo_refund",
-                    ref_id=ref_id,
-                    meta={"stage": "enqueue_failed", "error": str(exc)[:300]},
-                )
-            refunded = bool(
-                original_exists
-                and ledger_ref_exists(reason="kling3_turbo_refund", ref_id=ref_id)
+            marked = mark_wan3_refund_pending(
+                ref_id,
+                job_id=job_id,
+                queue_name=queue_name,
+                tokens=int(tokens_required),
+                refund_reason="kling3_turbo_refund",
+                stage="queue_enqueue_failed",
+                error=str(exc),
+                charge_reason="kling3_turbo_create",
             )
-            if original_exists and not refunded:
-                raise RuntimeError("Kling Turbo enqueue refund ledger row was not confirmed")
+            if not marked:
+                raise RuntimeError("Could not persist Kling Turbo refund recovery marker")
+            refunded = refund_wan3_once(
+                user_id,
+                int(tokens_required),
+                reason="kling3_turbo_refund",
+                ref_id=ref_id,
+                meta={"stage": "enqueue_failed", "error": str(exc)[:300]},
+            )
+            if not refunded and not ledger_ref_exists(reason="kling3_turbo_refund", ref_id=ref_id):
+                raise RuntimeError("Kling Turbo atomic enqueue refund was not confirmed")
         except Exception as refund_exc:
             print(f"[kling3_turbo] enqueue refund pending ref={ref_id}: {refund_exc}", flush=True)
         suffix = "Токены возвращены." if refunded else f"Возврат требует проверки. Код обращения: {ref_id[-8:]}."
