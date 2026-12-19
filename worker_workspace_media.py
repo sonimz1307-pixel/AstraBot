@@ -1557,6 +1557,7 @@ async def _kling3_turbo_worker_slot(slot: int) -> None:
             if job_id:
                 while True:
                     try:
+                        charge_ref_id = str((job or {}).get("charge_ref_id") or "").strip()
                         await set_reliable_job_state(
                             queue_name=KLING3_TURBO_QUEUE_NAME,
                             job_id=job_id,
@@ -1564,12 +1565,23 @@ async def _kling3_turbo_worker_slot(slot: int) -> None:
                                 "terminal": "review_required",
                                 "phase": "review_required",
                                 "error_code": "provider_submission_unknown",
-                                "charge_ref_id": str((job or {}).get("charge_ref_id") or ""),
+                                "charge_ref_id": charge_ref_id,
                                 "user_id": int((job or {}).get("user_id") or 0),
                                 "chat_id": int((job or {}).get("chat_id") or 0),
                             },
                             ttl_sec=30 * 24 * 3600,
                         )
+                        ledger_saved = await asyncio.to_thread(
+                            patch_wan3_charge_meta,
+                            charge_ref_id,
+                            {
+                                "kling3_turbo_manual_review_required": True,
+                                "kling3_turbo_manual_review_at": datetime.now(timezone.utc).isoformat(),
+                            },
+                            charge_reason="kling3_turbo_create",
+                        )
+                        if not ledger_saved:
+                            raise RuntimeError("Kling Turbo manual-review state was not confirmed in billing ledger")
                         await ack_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job)
                         break
                     except Exception as state_exc:
