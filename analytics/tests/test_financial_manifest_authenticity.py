@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from analytics.financial_manifest_authenticity import (
     FinancialManifestVerificationError,
+    load_trusted_financial_manifest_public_keys,
     verify_signed_financial_manifest,
 )
 
@@ -95,6 +96,33 @@ class FinancialManifestAuthenticityTests(unittest.TestCase):
         self.manifest["signature"] = base64.b64encode(b"x" * 64).decode("ascii")
         with self.assertRaisesRegex(FinancialManifestVerificationError, "signature is invalid"):
             self.verify()
+
+
+    def test_operator_key_registry_loads_canonical_public_keys(self):
+        raw = json.dumps(self.keys)
+        loaded = load_trusted_financial_manifest_public_keys({
+            "NABEX_FINANCIAL_MANIFEST_PUBLIC_KEYS_JSON": raw,
+        })
+        self.assertEqual(loaded, self.keys)
+
+    def test_operator_key_registry_rejects_duplicate_key_ids(self):
+        encoded = next(iter(self.keys.values()))
+        raw = '{"provider-key-2026":"' + encoded + '","provider-key-2026":"' + encoded + '"}'
+        with self.assertRaisesRegex(FinancialManifestVerificationError, "duplicate"):
+            load_trusted_financial_manifest_public_keys({
+                "NABEX_FINANCIAL_MANIFEST_PUBLIC_KEYS_JSON": raw,
+            })
+
+    def test_operator_key_registry_rejects_invalid_key_length(self):
+        raw = json.dumps({"provider-key-2026": base64.b64encode(b"short").decode("ascii")})
+        with self.assertRaisesRegex(FinancialManifestVerificationError, "32 bytes"):
+            load_trusted_financial_manifest_public_keys({
+                "NABEX_FINANCIAL_MANIFEST_PUBLIC_KEYS_JSON": raw,
+            })
+
+    def test_operator_key_registry_fails_closed_when_unconfigured(self):
+        with self.assertRaisesRegex(FinancialManifestVerificationError, "not configured"):
+            load_trusted_financial_manifest_public_keys({})
 
 
 if __name__ == "__main__":
