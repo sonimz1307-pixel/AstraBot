@@ -118,6 +118,19 @@ class TopazSubmissionRecoveryTests(unittest.TestCase):
         self.assertIn('stage="topaz_workspace_completed"', jobs)
         self.assertIn('charge_reason="workspace_topaz_photo"', jobs)
 
+    def test_confirmed_terminal_topaz_failure_is_refundable_but_ambiguous_failure_is_not(self):
+        adapter = (ROOT / "topaz_image_replicate.py").read_text(encoding="utf-8")
+        jobs = (ROOT / "app" / "services" / "workspace_worker_jobs.py").read_text(encoding="utf-8")
+        scanner = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
+        self.assertIn("class TopazPredictionFailedError", adapter)
+        self.assertIn('done.status in {"failed", "canceled", "aborted"}', adapter)
+        self.assertIn("saved_task_id != e.prediction_id", jobs)
+        self.assertIn('"topaz_provider_terminal_failure"', jobs)
+        self.assertIn('"topaz_provider_terminal_failure_confirmed": True', jobs)
+        self.assertIn("topaz_terminal_failure_confirmed", scanner)
+        self.assertIn('and not topaz_terminal_failure_confirmed', scanner)
+        self.assertIn('and not bool(meta.get("topaz_provider_terminal_failure_confirmed"))', scanner)
+
     def test_ambiguous_topaz_failures_are_not_auto_refunded(self):
         source = (ROOT / "app" / "services" / "workspace_worker_jobs.py").read_text(encoding="utf-8")
         start = source.index("    except Exception as e:", source.index('elif provider == "topaz_photo":'))
