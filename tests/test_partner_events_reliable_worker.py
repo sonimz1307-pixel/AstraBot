@@ -183,6 +183,20 @@ class PartnerEventsBehaviorTests(unittest.IsolatedAsyncioTestCase):
         env["ack_reliable_job"].assert_awaited_once()
         self.assertEqual(env["set_reliable_job_state"].call_args.kwargs["updates"]["terminal"], "dead_lettered")
 
+    async def test_dead_letter_is_not_written_or_acked_without_confirmed_lease(self):
+        import asyncio
+        from unittest.mock import AsyncMock
+        job = {"job_id": "test-dead-letter-lease", "_partner_event_attempts": 4}
+        env = self.make_worker([job], AsyncMock(side_effect=TimeoutError()))
+        env["touch_reliable_job"] = AsyncMock(return_value=False)
+
+        with self.assertRaises(asyncio.CancelledError):
+            await env["_partner_events_worker_slot"](0)
+
+        env["enqueue_reliable_job"].assert_not_awaited()
+        env["set_reliable_job_state"].assert_not_awaited()
+        env["ack_reliable_job"].assert_not_awaited()
+
     async def test_completed_replay_does_not_invoke_handler(self):
         import asyncio
         from unittest.mock import AsyncMock
