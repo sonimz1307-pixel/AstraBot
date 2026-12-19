@@ -58,6 +58,24 @@ class Kling3TurboReliableWorkerTests(unittest.TestCase):
         self.assertIn("get_reliable_job_state", _calls(persist))
         self.assertIn("touch_reliable_job", _calls(_function(tree, "_kling3_turbo_lease_heartbeat")))
 
+    def test_turbo_ambiguous_submission_uses_turbo_queue_not_grok(self):
+        source = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
+        start = source.index("async def _kling3_turbo_worker_slot")
+        end = source.index("async def _grok_persist_task_id", start)
+        slot = source[start:end]
+        self.assertIn('queue_name=KLING3_TURBO_QUEUE_NAME, job_id=job_id', slot)
+        self.assertIn('ack_reliable_job(queue_name=KLING3_TURBO_QUEUE_NAME, job=job)', slot)
+        self.assertNotIn("queue_name=GROK_RELIABLE_QUEUE_NAME", slot)
+
+    def test_turbo_task_id_is_written_to_billing_ledger_before_redis_ack(self):
+        source = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
+        start = source.index("async def _kling3_turbo_persist_task_id")
+        end = source.index("async def _kling3_turbo_resolve_task_id", start)
+        persist = source[start:end]
+        self.assertIn("patch_wan3_charge_meta", persist)
+        self.assertIn('charge_reason="kling3_turbo_create"', persist)
+        self.assertLess(persist.index("patch_wan3_charge_meta"), persist.index("set_reliable_job_state"))
+
     def test_legacy_dispatch_migrates_turbo_before_any_direct_processing(self):
         tree = _tree("worker_workspace_media.py")
         handler = _function(tree, "_handle")
@@ -127,7 +145,7 @@ class Kling3TurboProcessorTests(unittest.IsolatedAsyncioTestCase):
             new=AsyncMock(side_effect=Kling3TurboSubmissionUnknownError("network timeout")),
         ), patch.object(jobs, "add_tokens") as refund:
             with self.assertRaises(Kling3TurboSubmissionUnknownError):
-                await jobs.process_tg_kling3_turbo_video_job(self.job)
+                await jobs.process_tg_kling3_turbo_video_job(self.job, before_provider_submit=AsyncMock())
         refund.assert_not_called()
         self.send_message.assert_awaited_once()
 
@@ -149,19 +167,44 @@ class Kling3TurboProcessorTests(unittest.IsolatedAsyncioTestCase):
             new=AsyncMock(side_effect=Kling3TurboTaskFailedError("provider terminal fail")),
         ), patch.object(jobs, "ledger_ref_exists", side_effect=[True, False]), \
              patch.object(jobs, "add_tokens") as refund:
-            ok = await jobs.process_tg_kling3_turbo_video_job(self.job)
+            ok = await jobs.process_tg_kling3_turbo_video_job(self.job, before_provider_submit=AsyncMock())
         self.assertFalse(ok)
         refund.assert_called_once()
         self.send_message.assert_awaited_once()
+
+    async def test_redis_loss_recovers_turbo_task_id_from_billing_ledger(self):
+        job = {
+            "job_id": "turbo-ledger-recovery",
+            "charge_ref_id": "12345678-1234-4234-8234-123456789abc",
+        }
+        with patch.object(worker, "get_wan3_charge_meta", return_value={"provider_task_id": "kie-task-durable"}) as read_ledger, \\
+             patch.object(worker, "set_reliable_job_state", new=AsyncMock()) as restore:
+            task_id = await worker._kling3_turbo_resolve_task_id(job=job, state={})
+        self.assertEqual(task_id, "kie-task-durable")
+        read_ledger.assert_called_once_with(job["charge_ref_id"], charge_reason="kling3_turbo_create")
+        restore.assert_awaited_once()
+
+    async def test_ambiguous_turbo_submission_blocks_second_create(self):
+        job = {
+            "job_id": "turbo-ambiguous",
+            "charge_ref_id": "12345678-1234-4234-8234-123456789abc",
+        }
+        with patch.object(worker, "get_wan3_charge_meta", return_value={
+            "kling3_turbo_submission_started": True,
+        }):
+            with self.assertRaises(Kling3TurboSubmissionUnknownError):
+                await worker._kling3_turbo_resolve_task_id(job=job, state={})
 
     async def test_redis_persists_turbo_task_id(self):
         queue_name = f"kling3_turbo_test_{uuid4().hex}"
         job_id = f"job_{uuid4().hex}"
         task_id = f"kie_{uuid4().hex}"
-        job = {"job_id": job_id}
+        job = {"job_id": job_id, "charge_ref_id": "12345678-1234-4234-8234-123456789abc"}
         try:
-            with patch.object(worker, "KLING3_TURBO_QUEUE_NAME", queue_name):
+            with patch.object(worker, "KLING3_TURBO_QUEUE_NAME", queue_name), \\
+                 patch.object(worker, "patch_wan3_charge_meta", return_value=True) as ledger_patch:
                 await worker._kling3_turbo_persist_task_id(job=job, task_id=task_id)
+                ledger_patch.assert_called_once()
                 state = await get_reliable_job_state(queue_name=queue_name, job_id=job_id)
             self.assertEqual(state.get("task_id"), task_id)
             self.assertEqual(job.get("resume_task_id"), task_id)
