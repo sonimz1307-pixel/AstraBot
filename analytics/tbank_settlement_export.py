@@ -102,7 +102,7 @@ def load_tbank_settlement_debits(connection, export_paths):
     for path in export_paths:
         name = Path(path).name
         if name in documents:
-            raise ValueError("Duplicate T-Bank source document name")
+            raise ValueError("Duplicate NABEX order across T-Bank registers: duplicate source document name")
         documents[name] = Path(path).read_bytes()
     return load_tbank_settlement_debits_from_contents(connection, documents)
 
@@ -173,14 +173,15 @@ def load_authenticated_tbank_settlement_debits(
         source_kind="tbank_settlement", source_system=source_system,
         account_id=account_id, period_start=period_start, period_end=period_end,
     )
-    if not coverage["release_eligible"]:
-        raise ValueError("Authenticated T-Bank settlement coverage is incomplete")
+    if not coverage["manifest_authenticity_verified"] or not coverage["is_complete"]:
+        raise ValueError("Authenticated T-Bank settlement authenticity or coverage is incomplete")
     result = load_tbank_settlement_debits_from_contents(connection, documents)
     return {
         **result,
         "source_authenticity_verified": True,
         "source_coverage_verified": True,
-        "verification_status": "signed_manifest_verified",
+        "release_eligible": bool(coverage["release_eligible"]),
+        "verification_status": "signed_manifest_verified_staging_only",
         "manifest_id": coverage["manifest_id"],
         "signing_key_id": coverage["signing_key_id"],
         "source_account_id": coverage["source_account_id"],
