@@ -273,3 +273,11 @@ The existing guarded commission RPC's duplicate branch must be tightened before 
 - Crash before commit — no persisted event, watermark, ledger or disposition changes.
 
 No runtime code, SQL migration, payout, balance, subscription, database, or deployment was changed by this design update.
+
+## 11. Reporting anomaly visibility and staging-output handling
+
+The disposable reporting lab now explicitly tests an over-refund snapshot. Reporting must not silently cap the provider-reported cumulative refund to the original payment amount: doing so would hide a provider/accounting discrepancy. Preserve the verified raw cumulative amount, calculate and expose the overage as a separate anomaly, and route the payment to review. A negative net-cash result for the affected aggregate is preferable to silently understating refunds; production reporting policy may separately suppress the affected payment from settled totals only if it also exposes the full anomaly and reason.
+
+The staging preflight is metadata-only in its SQL reads, but pg_get_functiondef can reveal hard-coded literals embedded in stored function bodies. Before sharing or storing its output, redact credentials, signing keys, tokens, private URLs, and any sensitive literals. Do not query environment variables or application secrets. Prefer a least-privilege read-only database role limited to catalog visibility and confirm the target database identity out-of-band before execution.
+
+No staging or production database was queried or changed as part of this documentation update.
