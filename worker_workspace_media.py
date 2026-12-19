@@ -35,6 +35,10 @@ TG_TTS_QUEUE_NAME = (os.getenv("TG_TTS_QUEUE_NAME", "workspace_tg_tts") or "work
 SEEDANCE25_QUEUE_NAME = (os.getenv("SEEDANCE25_QUEUE_NAME", "seedance25") or "seedance25").strip() or "seedance25"
 WAN3_QUEUE_NAME = (os.getenv("WAN3_QUEUE_NAME", "wan3") or "wan3").strip() or "wan3"
 KLING3_KIE_QUEUE_NAME = (os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
+KLING45_QUEUE_NAME = (os.getenv("KLING45_QUEUE_NAME", "kling45") or "kling45").strip() or "kling45"
+KLING45_CONCURRENCY = max(1, int(os.getenv("KLING45_CONCURRENCY", "1") or "1"))
+KLING45_RELIABLE_STALE_SEC = max(120, int(os.getenv("KLING45_RELIABLE_STALE_SEC", "300") or "300"))
+KLING45_RELIABLE_TOUCH_SEC = max(15, int(os.getenv("KLING45_RELIABLE_TOUCH_SEC", "60") or "60"))
 VIDEO_CONCURRENCY = int(os.getenv("WORKSPACE_VIDEO_CONCURRENCY", "3"))
 OMNI_CONCURRENCY = int(os.getenv("WORKSPACE_OMNI_CONCURRENCY", "3"))
 MUSIC_CONCURRENCY = int(os.getenv("WORKSPACE_MUSIC_CONCURRENCY", "2"))
@@ -540,6 +544,115 @@ async def _wan3_worker_slot(slot: int) -> None:
             await asyncio.sleep(2.0)
 
 
+class _Kling45LeaseLost(RuntimeError):
+    pass
+
+
+async def _kling45_lease_heartbeat(job: Dict[str, Any]) -> None:
+    while True:
+        await asyncio.sleep(float(KLING45_RELIABLE_TOUCH_SEC))
+        owned = await touch_reliable_job(queue_name=KLING45_QUEUE_NAME, job=job)
+        if owned is False:
+            raise _Kling45LeaseLost(f"Kling 4.5 reliable lease lost for job={job.get('job_id')}")
+
+
+async def _kling45_worker_slot(slot: int) -> None:
+    from kling45_billing import load_kling45_task_id, persist_kling45_task_id
+    from app.services.workspace_worker_jobs import process_tg_kling45_video_job
+    consumer = f"workspace_media:kling45:{os.getpid()}:{slot}"
+    print(f"[workspace_media] kling45 reliable slot={slot} queue={KLING45_QUEUE_NAME}", flush=True)
+    while True:
+        job: Optional[Dict[str, Any]] = None
+        heartbeat: Optional[asyncio.Task] = None
+        handler_task: Optional[asyncio.Task] = None
+        try:
+            job = await dequeue_reliable_job(queue_name=KLING45_QUEUE_NAME, consumer_name=consumer, timeout_sec=10, stale_after_sec=KLING45_RELIABLE_STALE_SEC)
+            if not job:
+                continue
+            if _job_kind(job) != "tg_kling45_video_run":
+                print(f"[workspace_media/kling45] unsupported job kind={_job_kind(job)}; leaving pending", flush=True)
+                continue
+            job_id = str(job.get("job_id") or "").strip()
+            state = await get_reliable_job_state(queue_name=KLING45_QUEUE_NAME, job_id=job_id) if job_id else {}
+            terminal = str((state or {}).get("terminal") or "").strip().lower()
+            if terminal in {"completed", "failed"}:
+                acked = await ack_reliable_job(queue_name=KLING45_QUEUE_NAME, job=job)
+                if acked and job_id:
+                    await delete_reliable_job_state(queue_name=KLING45_QUEUE_NAME, job_id=job_id)
+                continue
+            phase = str((state or {}).get("phase") or "").strip().lower()
+            resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+            user_id = int(job.get("user_id") or 0)
+            charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+            if not resume_task_id and phase == "submission_uncertain":
+                print(f"[workspace_media/kling45] needs review job={job_id}: ambiguous createTask without taskId", flush=True)
+                continue
+            if not resume_task_id and user_id and charge_ref_id:
+                resume_task_id = await asyncio.to_thread(load_kling45_task_id, user_id, charge_ref_id)
+                if resume_task_id:
+                    await set_reliable_job_state(queue_name=KLING45_QUEUE_NAME, job_id=job_id, updates={"task_id": resume_task_id, "phase": "provider_running"})
+            if resume_task_id:
+                job["resume_task_id"] = resume_task_id
+                job["provider_task_id"] = resume_task_id
+            async def _persist_task_id(task_id: str) -> None:
+                task = str(task_id or "").strip()
+                if not task:
+                    raise RuntimeError("Kling 4.5 returned an empty provider taskId")
+                await asyncio.to_thread(persist_kling45_task_id, user_id, charge_ref_id, task)
+                await set_reliable_job_state(queue_name=KLING45_QUEUE_NAME, job_id=job_id, updates={"task_id": task, "phase": "provider_running"})
+                job["resume_task_id"] = task
+                job["provider_task_id"] = task
+            async def _run() -> bool:
+                return bool(await process_tg_kling45_video_job(job, on_provider_task_id=_persist_task_id))
+            heartbeat = asyncio.create_task(_kling45_lease_heartbeat(job))
+            handler_task = asyncio.create_task(_run())
+            done, _pending = await asyncio.wait({heartbeat, handler_task}, return_when=asyncio.FIRST_COMPLETED)
+            if heartbeat in done:
+                lease_exc = heartbeat.exception()
+                if isinstance(lease_exc, _Kling45LeaseLost):
+                    handler_task.cancel()
+                    await asyncio.gather(handler_task, return_exceptions=True)
+                    handler_task = None
+                    raise lease_exc
+                if lease_exc:
+                    raise lease_exc
+            ok = bool(await handler_task)
+            handler_task = None
+            await set_reliable_job_state(queue_name=KLING45_QUEUE_NAME, job_id=job_id, updates={"terminal": "completed" if ok else "failed", "phase": "settled"})
+            acked = await ack_reliable_job(queue_name=KLING45_QUEUE_NAME, job=job)
+            if acked and job_id:
+                await delete_reliable_job_state(queue_name=KLING45_QUEUE_NAME, job_id=job_id)
+            print(f"[workspace_media] kling45 {'completed' if ok else 'terminal-failed'} job={job_id}", flush=True)
+            job = None
+        except asyncio.CancelledError:
+            if job and handler_task and not handler_task.done():
+                handler_task.cancel()
+                await asyncio.gather(handler_task, return_exceptions=True)
+            if job:
+                try:
+                    await asyncio.shield(requeue_reliable_job(queue_name=KLING45_QUEUE_NAME, job=job))
+                except Exception as exc:
+                    print(f"[workspace_media/kling45] shutdown requeue failed: {exc}", flush=True)
+            raise
+        except Exception as exc:
+            if job:
+                job_id = str(job.get("job_id") or "").strip()
+                state = await get_reliable_job_state(queue_name=KLING45_QUEUE_NAME, job_id=job_id) if job_id else {}
+                task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or "").strip()
+                try:
+                    await set_reliable_job_state(queue_name=KLING45_QUEUE_NAME, job_id=job_id, updates={"phase": "provider_running" if task_id else "submission_uncertain", "last_error": str(exc)[:300]})
+                except Exception:
+                    pass
+            print(f"[workspace_media/kling45] retry/review job={job.get('job_id') if job else None}: {exc}", flush=True)
+            await asyncio.sleep(2.0)
+        finally:
+            if heartbeat and not heartbeat.done():
+                heartbeat.cancel()
+                await asyncio.gather(heartbeat, return_exceptions=True)
+            if handler_task and not handler_task.done():
+                handler_task.cancel()
+                await asyncio.gather(handler_task, return_exceptions=True)
+
 async def main() -> None:
     assert_wan3_queue_isolated(WAN3_QUEUE_NAME)
     print(
@@ -596,6 +709,9 @@ async def main() -> None:
     # this existing worker process. It never consumes regular video/Seedance slots.
     for slot in range(1, WAN3_CONCURRENCY + 1):
         consumers.append(asyncio.create_task(_wan3_worker_slot(slot)))
+    # Kling 4.5 uses a dedicated reliable Redis Stream in this existing worker process.
+    for slot in range(1, KLING45_CONCURRENCY + 1):
+        consumers.append(asyncio.create_task(_kling45_worker_slot(slot)))
     # Reconcile the only cross-system uncertainty: charge committed in Supabase
     # while the Redis enqueue response was lost/unavailable. No extra worker is
     # created; this lightweight loop runs inside the existing media process.
