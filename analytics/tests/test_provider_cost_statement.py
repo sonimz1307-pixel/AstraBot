@@ -63,6 +63,20 @@ class ProviderCostStatementIntegrationTests(unittest.TestCase):
         self.assertEqual(result["provider_costs"], Decimal("112.50"))
         self.assertEqual(result["cash_surplus_after_tax"], Decimal("617.15"))
 
+    def test_empty_payment_fee_rows_do_not_prove_zero_fees_or_profit(self):
+        from analytics.financial_statement import statement_with_evidence_entries
+        result = statement_with_evidence_entries(
+            receipts="1000", cash_refunds="100", payment_fee_entries=[],
+            provider_cost_entries=[
+                dict(entry_id="kie-1", amount="1", currency="RUB",
+                     rate_to_rub="1", rate_date=__import__("datetime").date(2026, 12, 5),
+                     rate_source="invoice", provider="kie", model="Seedance")
+            ],
+            operating_expenses="100", taxes="70",
+        )
+        self.assertIsNone(result["payment_fees"])
+        self.assertIsNone(result["cash_surplus_after_tax"])
+
     def test_unverified_payment_fee_keeps_profit_unknown(self):
         from analytics.financial_statement import statement_with_evidence_entries
         from analytics.payment_fee_import import parse_payment_fee_csv
