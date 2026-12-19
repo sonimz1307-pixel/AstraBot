@@ -80,8 +80,8 @@ def verify_financial_source_coverage(entries, *, source_kind, period_start,
         entry_id = row.get(id_field)
         document = row.get("source_document")
         currency = row.get("currency")
-        if not isinstance(entry_id, str) or not entry_id.strip():
-            raise ValueError(f"Each financial source entry requires {id_field}")
+        if not isinstance(entry_id, str) or not entry_id.strip() or entry_id != entry_id.strip():
+            raise ValueError(f"Each financial source entry requires a canonical {id_field}")
         if entry_id in seen_ids:
             raise ValueError(f"Duplicate financial source {id_field}")
         seen_ids.add(entry_id)
