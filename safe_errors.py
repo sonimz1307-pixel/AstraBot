@@ -26,6 +26,12 @@ _NAMED_SECRET = re.compile(
     r"client[_-]?secret|password)\b[\"']?\s*[:=]\s*[\"']?)([^\s\"'&,;}<>]+)", re.I
 )
 _URL_PASSWORD = re.compile(r"(\b[a-z][a-z0-9+.-]*://[^\s/@:]+:)[^\s/@]+(@)", re.I)
+_QUERY_SENSITIVE = re.compile(
+    r"([?&](?:telegram[_-]?user[_-]?id|telegram[_-]?id|user[_-]?id|chat[_-]?id|"
+    r"customer[_-]?id|account[_-]?id|session[_-]?id|email(?:[_-]?address)?|"
+    r"phone(?:[_-]?number)?|id|access[_-]?token|refresh[_-]?token|token|"
+    r"api[_-]?key|authorization|client[_-]?secret|password)=)([^&#\s]*)", re.I
+)
 
 
 def redact_secrets(value: object) -> str:
@@ -41,6 +47,9 @@ def redact_secrets(value: object) -> str:
     # Patterns also cover old bot tokens no longer present in the environment.
     text = _TELEGRAM_URL.sub(lambda m: m[1] + REDACTED, text)
     text = _BOT_TOKEN.sub(REDACTED, text)
+    # HTTP request URLs can contain personal identifiers in PostgREST filters.
+    # Keep parameter names and non-sensitive query values for useful diagnostics.
+    text = _QUERY_SENSITIVE.sub(lambda m: m[1] + REDACTED, text)
     text = _AUTH.sub(lambda m: m[1] + " " + REDACTED, text)
     text = _NAMED_SECRET.sub(lambda m: m[1] + REDACTED, text)
     return _URL_PASSWORD.sub(lambda m: m[1] + REDACTED + m[2], text)
