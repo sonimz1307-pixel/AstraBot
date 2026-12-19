@@ -182,7 +182,7 @@ def _read_fee_entries(connection, payments, expected_fees, *,
         fees.append(fee)
 
     authenticated = False
-    if provenance:
+    if provenance and expected_fees is not None:
         if not expected_source_system or not expected_account_id or not period_start or not period_end:
             raise ValueError("Expected payment fee source, account and reporting period are required")
         manifests = [auth.get("manifest") for _, auth in provenance]
