@@ -1292,7 +1292,7 @@ async def process_tg_kling3_turbo_video_job(
         if already_refunded:
             return
         await asyncio.to_thread(
-            add_tokens,
+            refund_wan3_once,
             user_id,
             charge_tokens,
             reason=refund_reason,
