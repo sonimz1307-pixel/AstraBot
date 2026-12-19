@@ -119,7 +119,7 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
         self.assertFalse(second)
         dead_letter = await self.redis.xrange(f"{self.stream}:dead_letter")
         self.assertEqual(len(dead_letter), 1)
-        self.assertEqual(str(dead_letter[0][0]), str(message_id))
+        self.assertEqual(dead_letter[0][1]["source_message_id"], str(message_id))
         self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
         self.assertEqual(await self.redis.xlen(self.stream), 0)
 
