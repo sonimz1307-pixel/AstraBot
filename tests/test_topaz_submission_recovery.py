@@ -30,6 +30,19 @@ class TopazSubmissionRecoveryTests(unittest.TestCase):
         self.assertIn("prediction_id=topaz_task_id or None", block)
         self.assertLess(block.index("_persist_topaz_task_id(topaz_task_id)"), block.index("ww._run_workspace_topaz("))
 
+    def test_topaz_workspace_billing_uses_atomic_charge_and_refund(self):
+        source = (ROOT / "app" / "routers" / "web_workspace_api.py").read_text(encoding="utf-8")
+        start = source.index("    charged = False", source.index("async def workspace_image_run"))
+        end = source.index("\n\n@router.post(\"/image/action\")", start)
+        block = source[start:end]
+        self.assertIn('if provider == "topaz_photo":', block)
+        self.assertIn("charge_wan3_once(", block)
+        self.assertIn("mark_wan3_refund_pending(", block)
+        self.assertIn("refund_wan3_once(", block)
+        self.assertIn('"workspace_topaz_photo_refund"', block)
+        self.assertIn('"workspace_topaz_photo"', block)
+
+
     def test_workspace_image_consumer_dispatches_topaz_via_generic_workspace_job(self):
         worker = (ROOT / "worker_workspace_image.py").read_text(encoding="utf-8")
         jobs = (ROOT / "app" / "services" / "workspace_worker_jobs.py").read_text(encoding="utf-8")
