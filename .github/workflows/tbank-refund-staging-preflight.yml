@@ -32,6 +32,57 @@ jobs:
           pg_isready -h 127.0.0.1 -U postgres -d nabex_preflight_test
       - name: Run disposable refund transaction contract lab
         run: sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -f sql/20261219_tbank_refund_transaction_lab.sql
+      - name: Exercise concurrent refund sessions in disposable PostgreSQL
+        run: |
+          set +e
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -c "SELECT refund_lab.apply_refund('order-C', 'evt-c-2500', 2500)" > /tmp/refund-c1.log 2>&1 &
+          p1=$!
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -c "SELECT refund_lab.apply_refund('order-C', 'evt-c-6000', 6000)" > /tmp/refund-c2.log 2>&1 &
+          p2=$!
+          wait "$p1"; s1=$?
+          wait "$p2"; s2=$?
+          set -e
+          cat /tmp/refund-c1.log /tmp/refund-c2.log
+          if [ "$s1" -ne 0 ] && [ "$s2" -ne 0 ]; then
+            echo "Both distinct cumulative snapshots failed"
+            exit 1
+          fi
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test <<'SQL'
+          DO $
+          DECLARE v_refunded bigint; v_ledger bigint;
+          BEGIN
+            SELECT refunded_kopecks INTO v_refunded FROM refund_lab.orders WHERE order_id='order-C';
+            SELECT COALESCE(SUM(delta_kopecks), 0) INTO v_ledger FROM refund_lab.ledger WHERE order_id='order-C';
+            IF v_refunded <> 6000 OR v_ledger <> 6000 THEN
+              RAISE EXCEPTION 'concurrent cumulative refund invariant failed: watermark %, ledger %', v_refunded, v_ledger;
+            END IF;
+          END;
+          $;
+          SQL
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -c "SELECT refund_lab.apply_refund('order-D', 'evt-d-3000', 3000)" > /tmp/refund-d1.log 2>&1 &
+          p1=$!
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -c "SELECT refund_lab.apply_refund('order-D', 'evt-d-3000', 3000)" > /tmp/refund-d2.log 2>&1 &
+          p2=$!
+          wait "$p1"
+          wait "$p2"
+          cat /tmp/refund-d1.log /tmp/refund-d2.log
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test <<'SQL'
+          DO $
+          BEGIN
+            IF (SELECT COUNT(*) FROM refund_lab.events WHERE provider_event_id='evt-d-3000') <> 1 THEN
+              RAISE EXCEPTION 'concurrent duplicate event created more than one event';
+            END IF;
+            IF (SELECT COUNT(*) FROM refund_lab.ledger WHERE provider_event_id='evt-d-3000') <> 1 THEN
+              RAISE EXCEPTION 'concurrent duplicate event created more than one ledger row';
+            END IF;
+            IF (SELECT refunded_kopecks FROM refund_lab.orders WHERE order_id='order-D') <> 3000 THEN
+              RAISE EXCEPTION 'concurrent duplicate event changed watermark incorrectly';
+            END IF;
+          END;
+          $;
+          SQL
+      - name: Remove disposable refund transaction lab
+        run: sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -c "DROP SCHEMA refund_lab CASCADE"
       - name: Run metadata preflight against empty disposable database
         run: |
           sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -f sql/20261219_tbank_refund_staging_preflight.sql
