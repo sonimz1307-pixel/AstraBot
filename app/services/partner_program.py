@@ -283,7 +283,7 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
     sb = _require_supabase()
     uid = int(user_id)
     profile = ensure_partner_profile(uid)
-    balance = _ensure_partner_balance(uid)
+    mode = partner_rewards_mode()
 
     total_referrals = _count("partner_referrals", partner_user_id=uid)
     paid_res = (
@@ -295,6 +295,13 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
     )
     paid_referrals = int(getattr(paid_res, "count", None) or 0)
 
+    if mode != "rub":
+        return {
+            "ok": True, "mode": mode, "status": "review",
+            "profile": _public_profile(profile),
+            "stats": {"total_referrals": total_referrals, "paid_referrals": paid_referrals},
+        }
+    balance = _ensure_partner_balance(uid)
     referrals_rows = (
         sb.table("partner_referrals")
         .select("id,referred_user_id,source,first_paid_at,created_at")
@@ -369,6 +376,7 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
 
     return {
         "ok": True,
+        "mode": "rub",
         "profile": _public_profile(profile),
         "stats": {
             "total_referrals": total_referrals,
@@ -489,18 +497,26 @@ def get_partner_payout_by_id(payout_id: str, *, include_sensitive: bool = False)
     return serialize_payout(row, include_sensitive=include_sensitive) if row else None
 
 
+def admin_payout_columns(mode: str) -> str:
+    return "*" if mode == "rub" else "id,partner_user_id,amount_rub,status,created_at,updated_at,paid_at,rejected_at"
+
+
 def admin_list_payouts(status: str = "pending", limit: int = 100) -> Dict[str, Any]:
     sb = _require_supabase()
     status_text = str(status or "pending").strip().lower()
     lim = max(1, min(int(limit or 100), 300))
-    q = sb.table("partner_payouts").select("*").order("created_at", desc=True).limit(lim)
+    mode = partner_rewards_mode()
+    columns = admin_payout_columns(mode)
+    q = sb.table("partner_payouts").select(columns).order("created_at", desc=True).limit(lim)
     if status_text and status_text != "all":
         q = q.eq("status", status_text)
     res = q.execute()
-    return {"ok": True, "items": [serialize_payout(row, include_sensitive=True) for row in (getattr(res, "data", None) or [])]}
+    return {"ok": True, "mode": mode, "read_only": mode != "rub", "items": [serialize_payout(row, include_sensitive=mode == "rub") for row in (getattr(res, "data", None) or [])]}
 
 
 def admin_mark_payout_paid(*, payout_id: str, admin_user_id: Optional[int] = None, admin_note: str = "") -> Dict[str, Any]:
+    if partner_rewards_mode() != "rub":
+        raise PartnerProgramError("На время сверки рублёвые заявки доступны только для просмотра.")
     sb = _require_supabase()
     res = sb.rpc(
         "partner_mark_payout_paid",
@@ -514,6 +530,8 @@ def admin_mark_payout_paid(*, payout_id: str, admin_user_id: Optional[int] = Non
 
 
 def admin_reject_payout(*, payout_id: str, admin_user_id: Optional[int] = None, admin_note: str = "") -> Dict[str, Any]:
+    if partner_rewards_mode() != "rub":
+        raise PartnerProgramError("На время сверки рублёвые заявки доступны только для просмотра.")
     sb = _require_supabase()
     res = sb.rpc(
         "partner_reject_payout",
