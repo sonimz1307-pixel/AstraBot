@@ -328,11 +328,7 @@ class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
             return {"data": {"taskId": "kie-task-order"}}
         async def poll_task(task_id):
             return {"state": "success"}
-        with patch.object(jobs, "create_kling3_kie_task", new=AsyncMock(side_effect=create_task)), \\
-             patch.object(jobs, "get_kling3_kie_task", new=AsyncMock(side_effect=poll_task)), \\
-             patch.object(jobs, "normalize_kling3_kie_task", return_value={
-                 "status": "succeeded", "finished": True, "video_url": "https://cdn.example/video.mp4"
-             }):
+        with patch.object(jobs, "create_kling3_kie_task", new=AsyncMock(side_effect=create_task)), patch.object(jobs, "get_kling3_kie_task", new=AsyncMock(side_effect=poll_task)), patch.object(jobs, "normalize_kling3_kie_task", return_value={"status": "succeeded", "finished": True, "video_url": "https://cdn.example/video.mp4"}):
             ok = await jobs.process_tg_kling3_kie_video_job(
                 self.job,
                 on_provider_task_id=AsyncMock(),
