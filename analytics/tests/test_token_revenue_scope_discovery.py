@@ -121,6 +121,52 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
             for sql in billing.cursor_instance.statements
         ))
 
+    def test_refund_with_wrong_charge_reference_blocks_discovery(self):
+        billing = FakeConnection([
+            ("ledger-charge", 10, -5, "seedance25_video", "charge-1", {}, self.start),
+            ("ledger-refund", 10, 5, "seedance25_video_refund", "charge-other", {}, self.start.replace(minute=1)),
+        ])
+        staging = FakeConnection([
+            ("task-1", "Seedance 2.5", "charge-1", "seedance25_video", ["success"]),
+        ])
+
+        result = discover_token_revenue_scope(
+            billing, staging, period_start=self.start, period_end=self.end,
+        )
+
+        self.assertFalse(result["is_discovery_complete"])
+        self.assertIn(
+            {
+                "ledger_id": "ledger-refund",
+                "charge_ref": "charge-other",
+                "reason": "unlinked_or_mismatched_generation_token_refund",
+            },
+            result["blockers"],
+        )
+
+    def test_refund_with_wrong_generation_reason_blocks_discovery(self):
+        billing = FakeConnection([
+            ("ledger-charge", 10, -5, "seedance25_video", "charge-1", {}, self.start),
+            ("ledger-refund", 10, 5, "kling_rollback", "charge-1", {}, self.start.replace(minute=1)),
+        ])
+        staging = FakeConnection([
+            ("task-1", "Seedance 2.5", "charge-1", "seedance25_video", ["success"]),
+        ])
+
+        result = discover_token_revenue_scope(
+            billing, staging, period_start=self.start, period_end=self.end,
+        )
+
+        self.assertFalse(result["is_discovery_complete"])
+        self.assertIn(
+            {
+                "ledger_id": "ledger-refund",
+                "charge_ref": "charge-1",
+                "reason": "unlinked_or_mismatched_generation_token_refund",
+            },
+            result["blockers"],
+        )
+
     def test_invalid_period_owner_is_not_silently_excluded(self):
         billing = FakeConnection([
             ("ledger-invalid", None, -5, "seedance25_video", "charge-invalid", {}, self.start),
