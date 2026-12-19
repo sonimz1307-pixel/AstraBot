@@ -193,6 +193,30 @@ function capturePartnerRefFromUrl() {
 
 capturePartnerRefFromUrl();
 
+function recordPartnerCampaignLanding() {
+  const code = normalizePartnerRefCode(BOOT_QUERY.get('ref') || BOOT_QUERY.get('partner') || BOOT_QUERY.get('ref_code'));
+  const source = normalizePartnerRefSource(BOOT_QUERY.get('ref_source') || BOOT_QUERY.get('utm_source') || 'site');
+  if (!code || !['telegram', 'vk', 'blog', 'youtube'].includes(source)) return;
+  try {
+    const key = 'nabex:partnerCampaignEvent:' + code + ':' + source;
+    let eventId = sessionStorage.getItem(key);
+    if (!eventId) {
+      if (!globalThis.crypto || typeof globalThis.crypto.randomUUID !== 'function') return;
+      eventId = globalThis.crypto.randomUUID();
+      sessionStorage.setItem(key, eventId);
+    }
+    fetch('/api/partner/campaign/visit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref_code: code, source, event_id: eventId }),
+      keepalive: true,
+      credentials: 'same-origin',
+    }).catch(() => {});
+  } catch {}
+}
+
+recordPartnerCampaignLanding();
+
 const runtime = {
   files: {},
   workspaceModuleRegistryPromise: null,
