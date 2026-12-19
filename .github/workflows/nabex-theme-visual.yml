@@ -165,6 +165,18 @@ jobs:
             clientHeight: el.clientHeight
           }));
           assert.ok(workspaceBottomSpace.paddingBottom >= 80, 'Mobile Workspace must reserve enough scroll space below fixed navigation');
+
+          const settingsTab = mobile.locator('[data-action="mobile-open-settings"]');
+          assert.equal(await settingsTab.isEnabled(), true, 'Settings tab should be available in chat Workspace');
+          await settingsTab.click();
+          await mobile.waitForFunction(() => document.body.classList.contains('mobile-sheet-open'));
+          assert.equal(await mobile.locator('.mobile-sheet-backdrop').isVisible(), true, 'Settings sheet backdrop should open');
+          const closeSheet = mobile.locator('[data-action="mobile-close-sheet"]:visible').first();
+          assert.equal(await closeSheet.count(), 1, 'Settings sheet should expose a close control');
+          await closeSheet.click();
+          await mobile.waitForFunction(() => !document.body.classList.contains('mobile-sheet-open'));
+          assert.equal(await mobile.locator('.mobile-sheet-backdrop').isVisible(), false, 'Settings sheet should close cleanly');
+
           await mobile.screenshot({ path: 'artifacts/mobile-dark.png', fullPage: true });
           await mobile.locator('[data-header-action="toggle-theme"]:visible').first().click();
           await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light');
