@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import MagicMock
 
-from app.services.partner_statement import checks, read_page, render
+from app.services.partner_statement import checks, read_page, render, reconcile
 
 
 class PartnerStatementTests(unittest.TestCase):
@@ -40,3 +40,47 @@ class PartnerStatementTests(unittest.TestCase):
         result.range.return_value.execute.return_value = MagicMock(data=[], count=51)
         with self.assertRaises(ValueError):
             read_page(db, 8, 2)
+
+    def audit(self, provider="tbank", count=1, **overrides):
+        db = MagicMock()
+        key = "12345678-1234-1234-1234-123456789012"
+        source = ("tb-" if provider == "tbank" else "") + key
+        self.row.update(source_payment_id=source, payment_provider=provider)
+        hits = db.table.return_value.select.return_value.eq.return_value.in_.return_value
+        hits.execute.return_value = MagicMock(data=[dict(source_payment_id=source)] * count, count=count)
+        order = dict(id=key, payment_id=key, user_id=7, state="applied",
+                     amount_kopecks=1505, amount_rub="15.05")
+        order.update(overrides)
+        query = db.table.return_value.select.return_value.in_.return_value
+        query.execute.return_value = MagicMock(data=[order], count=1)
+        reconcile(db, 8, [self.row])
+        db.table.return_value.select.return_value.eq.assert_called_once_with("partner_user_id", 8)
+        return self.row["_audit"]
+
+    def test_tbank(self):
+        self.assertIn("совпали", self.audit())
+
+    def test_yookassa(self):
+        self.assertIn("совпали", self.audit("yookassa"))
+
+    def test_repeat_outside_page(self):
+        self.assertIn("Повтор ID: 2", self.audit(count=2))
+
+    def test_owner(self):
+        self.assertIn("плательщика", self.audit(user_id=99))
+
+    def test_amount(self):
+        self.assertIn("сумму", self.audit(amount_kopecks=1506))
+
+    def test_refund_state(self):
+        self.assertIn("Нет статуса", self.audit(state="refunded"))
+
+    def test_unavailable(self):
+        self.assertIn("недоступна", self.audit(count=0))
+
+    def test_untrusted_id(self):
+        db = MagicMock()
+        self.row.update(payment_provider="tbank")
+        reconcile(db, 8, [self.row])
+        db.table.assert_not_called()
+        self.assertIn("формат", self.row["_audit"])
