@@ -688,3 +688,59 @@ If the refund maps to more tokens than remain unspent, the excess is not taken f
 
 No token policy, SQL migration, live balance adjustment, or payment behavior was changed by this design section.
 
+## 26. Subscription and partner payout consequences of refunding an older payment
+
+### T-Bank paid subscription purchase behavior (verified in repository SQL)
+
+The current `nabex_apply_tbank_order` transaction:
+- locks the T-Bank order row and validates terminal, payment ID and exact amount;
+- credits tokens and marks the order applied in the same SQL transaction;
+- for a subscription purchase, finds the latest `expires_at` only among active rows with the same `plan_code`;
+- marks every active subscription row for the user as `replaced`;
+- creates a new active row whose expiry is `greatest(now, previous_end_for_same_plan) + duration`;
+- writes the subscription event and order state in the same transaction.
+
+This means repeated purchases of the same plan preserve the previous same-plan paid end date. A purchase of a different plan replaces the previous active row and does not carry its remaining time into the new plan. That may be the intended plan-change policy, but it must be made explicit before refund reversal is designed.
+
+**Refund rule:** never reactivate or cancel subscriptions based only on "the refunded order was old" or "the user currently has an active subscription". Resolve the exact subscription row(s) whose `payment_id` references the refunded order. A refund for an older replaced subscription must not alter a newer active subscription created by a different payment. If the refunded purchase was the source of the current active term, calculate the remaining paid entitlement from that exact row and approved refund policy. If the row has since been superseded, preserve the newer row and route any consumed/overlapping entitlement question to review.
+
+### General subscription helper risk (application code)
+
+The general `set_user_subscription()` helper marks active rows as `replaced`, inserts a new active row, and writes the event through separate PostgREST operations. `cancel_user_subscription()` similarly updates rows and then writes an event separately. `extend_user_subscription()` updates the expiry and writes its event separately. A failure can therefore leave subscription state and audit events out of sync. These helpers are not equivalent to the atomic T-Bank SQL path.
+
+Account subscription merge is also multi-step: it moves the winning row, replaces losing rows, then writes events. It has retry-aware ordering but is not a single all-or-nothing transaction. A cash refund must not be coupled to this best-effort merge path.
+
+### Partner commission and payout states (verified application code)
+
+- Top-up commissions are keyed to the source payment through `apply_topup_event()`; the guarded SQL wrapper relies on the unique `partner_commissions.source_payment_id` constraint to prevent duplicate commission rows under a race.
+- A partner payout request is only routed through `partner_create_payout_idempotent` when the caller supplies an idempotency key. Without a key, the application deliberately falls back to `partner_create_payout`; do not assume every client retry is idempotent.
+- Admin transitions use separate RPCs `partner_mark_payout_paid` and `partner_reject_payout`. Their deployed function bodies and state-transition constraints are not present in the repository snapshot, so atomicity, legal transition graph, and duplicate-transition behavior remain unverified.
+- A commission may already be included in a payout request or paid to a partner. A payment refund must not blindly subtract from `partner_balances.available_balance_rub` or `paid_total_rub`.
+
+### Required commission reversal model
+
+Tie each commission to the original source payment and keep the original commission row immutable. On a verified cash refund, create a separate commission-adjustment record linked to the exact refund operation and commission row. Its policy decision must account for:
+1. commission still pending/unavailable;
+2. commission available but not reserved;
+3. commission reserved in a pending payout;
+4. payout rejected and funds returned to availability;
+5. payout already marked paid;
+6. multiple partial refunds against one source payment.
+
+For pending/available commission, a transactional adjustment may reduce the eligible amount only after locking the commission and partner balance. For a commission reserved in a payout, coordinate the adjustment with that exact payout; do not mutate a payout amount after submission without an explicit state transition. For an already-paid payout, record a partner receivable/recovery case for manual handling; do not create a negative partner balance or silently rewrite paid history.
+
+### Required scenario tests
+
+1. Refund an older replaced subscription while a newer different-payment subscription is active; the newer subscription remains unchanged.
+2. Refund the payment that created the current active subscription; only the linked entitlement is considered.
+3. Two same-plan purchases extend the term; refund one source payment and verify the exact policy for the remaining term.
+4. Different-plan purchase supersedes an old plan; test and document whether remaining old-plan time is forfeited or credited.
+5. Failure between subscription row update and event insertion is detectable and recoverable.
+6. Merge source and target subscriptions, then refund either source payment; preserve exact payment provenance.
+7. Refund a payment whose partner commission is pending, available, reserved, rejected from payout, or already paid.
+8. Duplicate/out-of-order refund notifications cannot create duplicate commission adjustments.
+9. Payout request replay with the same idempotency key returns the same payout; clients without a key are not assumed retry-safe.
+10. Concurrent paid/rejected admin transitions cannot both succeed; verify actual RPC locking and state guards on isolated PostgreSQL.
+
+No subscription, commission, payout, payment, token balance, SQL migration, or deployed RPC was changed by this audit.
+
