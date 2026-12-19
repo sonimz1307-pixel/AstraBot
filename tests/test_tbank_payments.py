@@ -174,8 +174,10 @@ class Payments(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(status=status):
                     body = proof(Status=status)
                     body["Token"] = bank.signature(body, "fake-secret")
-                    with self.assertRaisesRegex(RuntimeError, "требует отдельной сверки"):
-                        await bank.handle_notice(body)
+                    with self.assertLogs(bank.log, level="WARNING") as captured:
+                        with self.assertRaisesRegex(RuntimeError, "требует отдельной сверки"):
+                            await bank.handle_notice(body)
+                    self.assertIn(status, captured.output[0])
             reconcile.assert_not_awaited()
 
     async def test_full_refund_or_reversal_after_applied_order_is_not_acknowledged(self):
@@ -185,8 +187,10 @@ class Payments(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(status=status):
                     body = proof(Status=status)
                     body["Token"] = bank.signature(body, "fake-secret")
-                    with self.assertRaisesRegex(RuntimeError, "уже начисленного заказа требует компенсации"):
-                        await bank.handle_notice(body)
+                    with self.assertLogs(bank.log, level="WARNING") as captured:
+                        with self.assertRaisesRegex(RuntimeError, "уже начисленного заказа требует компенсации"):
+                            await bank.handle_notice(body)
+                    self.assertIn(status, captured.output[0])
             reconcile.assert_not_awaited()
 
     async def test_customer_ownership_and_cancellation(self):
