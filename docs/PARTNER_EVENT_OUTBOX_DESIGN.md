@@ -160,6 +160,13 @@ credit risk is fixed and do not deploy a Python-only workaround. The disposable
 PostgreSQL contract lab remains the place to validate the transaction contract
 until explicit database-change approval is given.
 
+
+The disposable contract lab also fences lease expiry itself: an owner/token pair
+cannot ACK or schedule a retry after `lease_until`, even if no replacement
+worker has claimed the row yet. Partner-eligible payment fixtures require a
+non-NULL positive referred-user identity; SQL CHECK expressions that evaluate
+to NULL are not sufficient to enforce this invariant in PostgreSQL.
+
 ## Required staging validation before any live reconciliation
 
 The repository's application billing paths use Supabase tables and RPCs
