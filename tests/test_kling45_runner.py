@@ -43,6 +43,19 @@ class Kling45RunnerTests(unittest.TestCase):
         self.assertEqual(calls[0][0], "create")
         self.assertEqual(calls[1], ("status", "k45-task-1"))
 
+
+    def test_new_task_requires_durable_persistence_before_provider_submission(self):
+        creates = []
+        async def fake_create(**kwargs):
+            creates.append(kwargs)
+            return {"code": 200, "data": {"taskId": "must-not-submit"}}
+        with patch("kling45_runner.create_kling45_task", new=fake_create):
+            with self.assertRaisesRegex(Exception, "durable taskId persistence callback"):
+                asyncio.run(kling45_runner.run_kling45_task_and_wait(
+                    prompt="A scene", duration=5,
+                ))
+        self.assertEqual(creates, [])
+
     def test_resume_never_creates_a_second_provider_task(self):
         create_calls = []
         async def fake_create(**kwargs):
