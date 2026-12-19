@@ -582,3 +582,23 @@ Until those prerequisites are met, keep the current payment handlers unchanged.
 This blueprint is not a migration and does not authorize any database access or
 deployment. No Production, `main`, Supabase, or paid generation changes were
 made while preparing it.
+
+## Provider-scoped identity consistency finding (2026-12-19)
+
+A deeper review found an inconsistency in the disposable contract lab: payment
+and outbox tables used `(provider, payment_id)`, but the commission table used
+a globally unique `source_payment_id`. That would incorrectly reject two
+different providers that happen to issue the same opaque charge string.
+
+Corrected the lab to use `UNIQUE(provider, source_payment_id)`, with matching
+conflict handling and a regression proving that the same raw ID under
+YooKassa and T-Bank creates two independent commissions while replay within
+one provider remains a no-op.
+
+Important: the current guarded commission migration still targets the
+existing global `partner_commissions_source_payment_id_key` constraint.
+Do not apply it unchanged as the final multi-provider design. A production
+migration must inspect historical rows, preserve current duplicate protection,
+and deliberately migrate to provider-scoped identity (including collision
+detection/backfill) before relying on the composite key. This lab correction
+does not alter the real schema or current payment handlers.
