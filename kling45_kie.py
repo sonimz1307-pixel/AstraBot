@@ -154,13 +154,26 @@ async def create_kling45_task(
     except Exception as exc:
         # A transport exception is ambiguous: KIE may have accepted the task.
         raise Kling45TaskPendingError(f"Kling 4.5 submission outcome is unknown: {redact_secrets(exc)}") from exc
+    if response.status_code >= 500:
+        # A gateway/server error can happen after the provider accepted the job.
+        # Preserve the debit and reconcile; never blindly resubmit or refund.
+        raise Kling45TaskPendingError(f"KIE createTask HTTP {response.status_code}; submission outcome is ambiguous")
     if not 200 <= response.status_code < 300:
         raise Kling45KieError(f"KIE createTask HTTP {response.status_code}: {redact_secrets(response.text)[:1000]}")
     try:
         data = response.json()
     except Exception as exc:
         raise Kling45TaskPendingError("KIE returned an unreadable createTask response; submission outcome is unknown") from exc
-    if not isinstance(data, dict) or data.get("code") not in (None, 0, 200, "0", "200"):
+    if not isinstance(data, dict):
+        raise Kling45TaskPendingError("KIE returned an unexpected createTask payload; submission outcome is ambiguous")
+    provider_code = data.get("code")
+    if provider_code not in (None, 0, 200, "0", "200"):
+        try:
+            code_number = int(provider_code)
+        except (TypeError, ValueError):
+            code_number = 0
+        if code_number >= 500 or code_number == 0:
+            raise Kling45TaskPendingError(f"KIE createTask returned an ambiguous provider code: {redact_secrets(data)}")
         raise Kling45KieError(f"KIE createTask rejected request: {redact_secrets(data)}")
     if not extract_kie_task_id(data):
         raise Kling45TaskPendingError("KIE accepted the request without a taskId; reconcile before retrying")
