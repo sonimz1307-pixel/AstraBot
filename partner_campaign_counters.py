@@ -15,6 +15,7 @@ PREFIX = "nabex:partner:campaign:v1"
 REPORT_DAYS = 30
 DEDUP_DAYS = 9
 COUNTER_DAYS = 91
+MAX_EVENTS_PER_SOURCE_PER_DAY = 5000
 TIMEOUT = 1.0
 ALLOWED_SOURCES = frozenset({"telegram", "vk", "blog", "youtube"})
 
@@ -24,6 +25,7 @@ local counter_type = redis.call('TYPE', KEYS[2]).ok
 if seen_type ~= 'none' and seen_type ~= 'set' then return redis.error_reply('bad dedup type') end
 if counter_type ~= 'none' and counter_type ~= 'hash' then return redis.error_reply('bad counter type') end
 if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then return 0 end
+if redis.call('SCARD', KEYS[1]) >= tonumber(ARGV[5]) then return 0 end
 redis.call('HINCRBY', KEYS[2], ARGV[2], 1)
 redis.call('SADD', KEYS[1], ARGV[1])
 redis.call('EXPIREAT', KEYS[1], ARGV[3])
@@ -61,6 +63,7 @@ async def _record(ref_code, source, event_digest, redis_factory, now):
         event_digest, source,
         int((day + timedelta(days=DEDUP_DAYS)).timestamp()),
         int((day + timedelta(days=COUNTER_DAYS)).timestamp()),
+        MAX_EVENTS_PER_SOURCE_PER_DAY,
     ))
 
 
