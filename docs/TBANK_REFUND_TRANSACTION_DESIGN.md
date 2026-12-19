@@ -388,3 +388,19 @@ The current handler's visible notification fields include PaymentId, OrderId, St
 
 A payload digest alone cannot distinguish two legitimate partial refunds with identical fields. Never silently collapse those operations into one event.
 
+## 18. Intermediate refund/reversal status handling
+
+The current EACQ documentation distinguishes final refund/reversal outcomes from intermediate processing states. The ecosystem payment scenario documents that a payment can temporarily enter `REFUNDING` or `REVERSING` while the bank/payment system completes the operation, before moving to `REFUNDED` or `REVERSED`. These intermediate statuses are not proof that money has been returned or authorization released.
+
+PR #96 now:
+- accepts `REFUNDING` and `REVERSING` only after signature validation and matching the notification to the stored order;
+- records an informational log and returns normally, allowing HTTP 200 / `OK`;
+- does not call reconciliation, mutate the order, change token balances, alter subscriptions, or adjust partner commissions;
+- waits for a final provider status before any financial decision.
+
+The PR also allows a positive notification amount up to the original payment amount for these in-progress states solely for order correlation. It is not treated as a refund delta or cumulative refund watermark.
+
+Final `REFUNDED`, `PARTIAL_REFUNDED`, `REVERSED`, and `PARTIAL_REVERSED` states remain blocked from automatic financial handling until a durable inbox and authoritative refund reconciliation are implemented.
+
+Official reference: https://developer.tbank.ru/ecosystembundle/scenarios/payments/b-side/cancel_confirm/
+
