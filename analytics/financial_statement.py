@@ -48,8 +48,9 @@ def statement_with_provider_entries(*, receipts, cash_refunds, payment_fees,
                                     provider_cost_entries, operating_expenses, taxes):
     """Build a RUB cash statement from individually evidenced provider costs.
 
-    None means the provider-cost source was not supplied; an empty list means
-    the source was checked and confirmed to contain no entries.
+    None and an empty list are both insufficient to prove that the provider
+    cost register is complete. An authenticated source manifest is required
+    before a zero-cost result can be used in a profit statement.
     """
     from analytics.fx import sum_provider_costs_rub
 
@@ -58,7 +59,8 @@ def statement_with_provider_entries(*, receipts, cash_refunds, payment_fees,
         else sum_provider_costs_rub(provider_cost_entries)
     )
     provider_costs = (
-        None if reconciliation is None else reconciliation["total_rub"]
+        None if reconciliation is None or not provider_cost_entries
+        else reconciliation["total_rub"]
     )
     result = statement(
         receipts=receipts,
@@ -76,8 +78,9 @@ def statement_with_evidence_entries(*, receipts, cash_refunds, payment_fee_entri
                                     provider_cost_entries, operating_expenses, taxes):
     """Build a statement only from complete, individually evidenced fee/cost rows.
 
-    None means a source was not supplied; [] means it was checked and verified
-    empty. Incomplete FX evidence makes that entire component unavailable.
+    None or [] means source completeness is not established. An authenticated
+    source manifest is required to prove a zero-cost register. Incomplete FX
+    evidence makes the entire component unavailable.
     """
     from analytics.payment_fee_import import summarize_payment_fees
     from analytics.fx import sum_provider_costs_rub
@@ -94,7 +97,8 @@ def statement_with_evidence_entries(*, receipts, cash_refunds, payment_fee_entri
         receipts=receipts,
         cash_refunds=cash_refunds,
         payment_fees=None if fee_reconciliation is None else fee_reconciliation["total_rub"],
-        provider_costs=None if provider_reconciliation is None else provider_reconciliation["total_rub"],
+        provider_costs=(None if provider_reconciliation is None or not provider_cost_entries
+                        else provider_reconciliation["total_rub"]),
         operating_expenses=operating_expenses,
         taxes=taxes,
     )
