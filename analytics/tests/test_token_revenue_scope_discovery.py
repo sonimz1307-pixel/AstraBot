@@ -371,11 +371,58 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
         self.assertEqual(staging.transactions, 0)
 
 
-    def test_linked_workspace_alias_blocks_completeness_until_alias_history_is_replayed(self):
+    def test_safe_zero_balance_alias_history_is_enumerated(self):
+        class AliasCursor(FakeCursor):
+            def fetchall(self):
+                statement = self.statements[-1] if self.statements else ""
+                if "FROM public.workspace_accounts" in statement:
+                    return [(99, 10, False, False)]
+                if "WHERE telegram_user_id = ANY(%s::bigint[])" in statement:
+                    ids = self.params[0]
+                    if ids == [99]:
+                        return [
+                            ("ledger-charge", 99, -5, "seedance25_video",
+                             "charge-1", {}, self.start.replace(hour=1)),
+                        ]
+                    if ids == [10]:
+                        return [
+                            ("ledger-topup", 10, 100, "yookassa_topup",
+                             "payment-ref", {"payment_id": "pay-old"},
+                             self.start.replace(day=1, month=10)),
+                        ]
+                return []
+
+        class AliasConnection(FakeConnection):
+            def __init__(self):
+                self.cursor_instance = AliasCursor([])
+                self.transactions = 0
+
+        billing = AliasConnection()
+        staging = FakeConnection([
+            ("task-1", "Seedance 2.5", "charge-1", "seedance25_video", ["success"]),
+        ])
+        result = discover_token_revenue_scope(
+            billing, staging, period_start=self.start, period_end=self.end,
+        )
+
+        self.assertTrue(result["is_discovery_complete"])
+        self.assertEqual(result["payment_ids"], ["pay-old"])
+        self.assertEqual(result["discovered_generation_charge_count"], 1)
+        self.assertEqual(result["linked_workspace_alias_history_enumerated_count"], 1)
+        self.assertEqual(result["linked_workspace_aliases"], [{
+            "account_id": 99,
+            "telegram_user_id": 10,
+        }])
+        self.assertTrue(any(
+            "WHERE telegram_user_id = ANY(%s::bigint[])" in sql
+            for sql in billing.cursor_instance.statements
+        ))
+
+    def test_nonzero_balance_alias_blocks_discovery(self):
         class AliasCursor(FakeCursor):
             def fetchall(self):
                 if self.statements and "FROM public.workspace_accounts" in self.statements[-1]:
-                    return [(99, 10)]
+                    return [(99, 10, False, True)]
                 return self.rows
 
         class AliasConnection(FakeConnection):
@@ -384,33 +431,26 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
                 self.transactions = 0
 
         billing = AliasConnection([
-            ("ledger-1", 10, 100, "yookassa_topup", "payment-ref",
+            ("ledger-1", 99, 100, "yookassa_topup", "payment-ref",
              {"payment_id": "pay-1"}, self.start),
         ])
-        staging = FakeConnection([])
-
         result = discover_token_revenue_scope(
-            billing, staging, period_start=self.start, period_end=self.end,
+            billing, FakeConnection([]), period_start=self.start, period_end=self.end,
         )
 
         self.assertFalse(result["is_discovery_complete"])
         self.assertIn({
             "account_id": 99,
             "telegram_user_id": 10,
-            "reason": "linked_workspace_alias_history_not_enumerated",
+            "reason": "linked_workspace_alias_has_nonzero_balance",
         }, result["blockers"])
-        self.assertEqual(staging.transactions, 0)
-        self.assertEqual(result["linked_workspace_alias_count"], 1)
-        self.assertEqual(result["linked_workspace_aliases"], [{
-            "account_id": 99,
-            "telegram_user_id": 10,
-        }])
+        self.assertEqual(result["linked_workspace_alias_history_enumerated_count"], 0)
 
     def test_invalid_workspace_identity_mapping_blocks_discovery(self):
         class InvalidAliasCursor(FakeCursor):
             def fetchall(self):
                 if self.statements and "FROM public.workspace_accounts" in self.statements[-1]:
-                    return [(None, 10)]
+                    return [(None, 10, False, False)]
                 return self.rows
 
         class InvalidAliasConnection(FakeConnection):
