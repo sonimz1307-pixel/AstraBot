@@ -2563,3 +2563,113 @@ class PostgresTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(count, 1)
 
+    def test_financial_import_serializes_concurrent_replays(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from uuid import uuid4
+        from analytics.financial_import_store import persist_financial_import
+
+        suffix = uuid4().hex
+        document = f"concurrent-provider-{suffix}.csv"
+        raw = f"concurrent-provider-content:{suffix}"
+        entry = {
+            "entry_id": f"concurrent-entry-{suffix}",
+            "provider": "kie",
+            "model": "Seedance 2.5",
+            "generation_ref": f"concurrent-task-{suffix}",
+            "amount": "1.25",
+            "currency": "USD",
+            "source_document": document,
+        }
+
+        def import_once(_):
+            with self.connect() as c:
+                return persist_financial_import(
+                    c,
+                    source_kind="provider_cost",
+                    source_document=document,
+                    raw_content=raw,
+                    entries=[entry],
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(import_once, range(2)))
+
+        self.assertEqual(sum(row["inserted_count"] for row in results), 1)
+        self.assertEqual(sum(row["replayed_count"] for row in results), 1)
+        with self.connect() as c:
+            counts = c.execute(
+                """
+                SELECT
+                    (SELECT count(*) FROM nabex_analytics.financial_import_documents
+                     WHERE source_kind='provider_cost' AND source_document=%s),
+                    (SELECT count(*) FROM nabex_analytics.financial_import_entries e
+                     JOIN nabex_analytics.financial_import_documents d USING(document_id)
+                     WHERE d.source_kind='provider_cost' AND d.source_document=%s)
+                """,
+                (document, document),
+            ).fetchone()
+        self.assertEqual(counts, (1, 1))
+
+    def test_financial_import_rolls_back_entire_batch_after_mid_batch_failure(self):
+        from uuid import uuid4
+        from analytics.financial_import_store import persist_financial_import
+
+        suffix = uuid4().hex
+        document = f"rollback-provider-{suffix}.csv"
+        raw = f"rollback-provider-content:{suffix}"
+        entries = [
+            {
+                "entry_id": f"rollback-entry-a-{suffix}",
+                "provider": "kie",
+                "model": "Seedance 2.5",
+                "generation_ref": f"rollback-task-a-{suffix}",
+                "amount": "1.25",
+                "currency": "USD",
+                "source_document": document,
+            },
+            {
+                "entry_id": f"rollback-entry-b-{suffix}",
+                "provider": "kie",
+                "model": "Seedance 2.5",
+                "generation_ref": f"rollback-task-b-{suffix}",
+                "amount": "2.50",
+                "currency": "USD",
+                "source_document": document,
+            },
+        ]
+
+        class InterruptAfterFirstWrite:
+            def __init__(self, connection):
+                self.connection = connection
+                self.calls = 0
+
+            def execute(self, *args, **kwargs):
+                self.calls += 1
+                if self.calls == 2:
+                    raise RuntimeError("simulated interruption after first persisted row")
+                return self.connection.execute(*args, **kwargs)
+
+        with self.assertRaisesRegex(RuntimeError, "simulated interruption"):
+            with self.connect() as c:
+                persist_financial_import(
+                    InterruptAfterFirstWrite(c),
+                    source_kind="provider_cost",
+                    source_document=document,
+                    raw_content=raw,
+                    entries=entries,
+                )
+
+        with self.connect() as c:
+            counts = c.execute(
+                """
+                SELECT
+                    (SELECT count(*) FROM nabex_analytics.financial_import_documents
+                     WHERE source_kind='provider_cost' AND source_document=%s),
+                    (SELECT count(*) FROM nabex_analytics.financial_import_entries e
+                     JOIN nabex_analytics.financial_import_documents d USING(document_id)
+                     WHERE d.source_kind='provider_cost' AND d.source_document=%s)
+                """,
+                (document, document),
+            ).fetchone()
+        self.assertEqual(counts, (0, 0))
+
