@@ -111,5 +111,46 @@ class RefundPolicyTests(unittest.TestCase):
                 )
 
 
+    def test_non_positive_original_amount_is_rejected(self):
+        for original in (0, -1):
+            with self.subTest(original=original), self.assertRaises(RefundSnapshotError):
+                calculate_verified_refund_delta(
+                    provider_status="PARTIAL_REFUNDED",
+                    original_amount_kopecks=original,
+                    previous_cumulative_kopecks=0,
+                    verified_cumulative_kopecks=1,
+                )
+
+    def test_previous_cumulative_outside_payment_bounds_is_rejected(self):
+        for previous in (-1, 10_001):
+            with self.subTest(previous=previous), self.assertRaises(RefundSnapshotError):
+                calculate_verified_refund_delta(
+                    provider_status="PARTIAL_REFUNDED",
+                    original_amount_kopecks=10_000,
+                    previous_cumulative_kopecks=previous,
+                    verified_cumulative_kopecks=5_000,
+                )
+
+    def test_boolean_and_float_original_or_previous_amounts_are_rejected(self):
+        invalid_pairs = ((True, 0), (10_000, False), (10_000.0, 0), (10_000, 0.0))
+        for original, previous in invalid_pairs:
+            with self.subTest(original=original, previous=previous), self.assertRaises(RefundSnapshotError):
+                calculate_verified_refund_delta(
+                    provider_status="PARTIAL_REFUNDED",
+                    original_amount_kopecks=original,
+                    previous_cumulative_kopecks=previous,
+                    verified_cumulative_kopecks=2_500,
+                )
+
+    def test_zero_cumulative_amount_conflicts_with_partial_refund_status(self):
+        with self.assertRaises(RefundSnapshotError):
+            calculate_verified_refund_delta(
+                provider_status="PARTIAL_REFUNDED",
+                original_amount_kopecks=10_000,
+                previous_cumulative_kopecks=0,
+                verified_cumulative_kopecks=0,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
