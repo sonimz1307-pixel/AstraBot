@@ -202,6 +202,10 @@ jobs:
           assert.equal(await closeSheet.count(), 1, 'Settings sheet should expose exactly one visible close button');
           await closeSheet.click();
           await mobile.waitForFunction(() => !document.body.classList.contains('mobile-sheet-open'));
+          await mobile.waitForFunction(() => {
+            const inspector = document.querySelector('.inspector');
+            return inspector && inspector.getBoundingClientRect().top >= window.innerHeight - 1;
+          }, { timeout: 5000 });
           assert.equal(await mobile.locator('.mobile-sheet-backdrop').isVisible(), false, 'Settings sheet should close cleanly');
           const closedSheetState = await mobile.evaluate(() => ({
             inspectorTop: document.querySelector('.inspector').getBoundingClientRect().top,
