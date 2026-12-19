@@ -8,8 +8,28 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(String(error?.message || error)));
+  // Keep the browser fully offline and inject one deterministic Voice module failure
+  // through the same route handler, avoiding route-priority ambiguity.
+  let voiceModuleRequests = 0;
+  let failedVoiceModuleRequests = 0;
+  // Chromium may internally retry a failed module fetch. Fail the first two
+  // transport attempts so the application receives a deterministic rejected import;
+  // the next request must come only after the user activates the retry control.
+  const intentionalVoiceFailures = 2;
   await page.route('**/*', (route) => {
-    const url = new URL(route.request().url());
+    const requestUrl = route.request().url();
+    const url = new URL(requestUrl);
+    if (url.pathname.endsWith('/nabex-voice-workspace.mjs')) {
+      voiceModuleRequests += 1;
+      if (failedVoiceModuleRequests < intentionalVoiceFailures) {
+        failedVoiceModuleRequests += 1;
+        return route.fulfill({
+          status: 503,
+          contentType: 'text/javascript',
+          body: 'throw new Error("Intentional Voice module import failure for retry regression");',
+        });
+      }
+    }
     if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') return route.continue();
     return route.abort();
   });
@@ -18,6 +38,29 @@ try {
   await page.locator('[data-action="open-workspace"][data-studio="chat"]').first().click();
   await page.waitForFunction(() => document.body.classList.contains('workspace-view'));
   await page.locator('#studioNav [data-action="switch-studio"][data-studio="chat"]').waitFor();
+
+  const voiceRequestObserved = page.waitForRequest(
+    (request) => request.url().includes('nabex-voice-workspace.mjs'),
+    { timeout: 10000 },
+  );
+  await page.locator('#studioNav [data-action="switch-studio"][data-studio="voice"]').click();
+  const firstVoiceRequest = await voiceRequestObserved;
+  console.log('Voice lazy-module request observed:', firstVoiceRequest.url());
+  await page.waitForFunction(() => {
+    const message = document.querySelector('#workspaceBody .voice-result-empty strong');
+    return message?.textContent?.trim() === 'Voice Studio временно недоступна';
+  }, { timeout: 10000 }).catch(async (error) => {
+    const diagnostics = await page.locator('#workspaceBody').innerText().catch(() => '<workspaceBody missing>');
+    throw new Error('Voice failure UI did not render. Requests=' + voiceModuleRequests +
+      ', failed=' + failedVoiceModuleRequests + ', body=' + diagnostics + '; ' + error.message);
+  });
+  assert.equal(failedVoiceModuleRequests, intentionalVoiceFailures, 'The initial Voice import transport attempts must receive the intentional HTTP 503 responses');
+  const requestsBeforeUserRetry = voiceModuleRequests;
+  await page.locator('[data-action="switch-studio"][data-studio="voice"]').last().click();
+  await page.locator('#voice_text').waitFor({ timeout: 10000 });
+  assert.ok(voiceModuleRequests > requestsBeforeUserRetry, 'Retry button must issue a new Voice module request');
+  assert.deepEqual(pageErrors, [], 'A handled lazy-module failure and retry must not produce uncaught browser errors');
+  console.log('Workspace module UI retry passed: first Voice import failed, explicit retry loaded the module.');
 
   const studios = ['chat', 'image', 'video', 'voice', 'music', 'library', 'history', 'profile', 'partner'];
   const samples = new Map();
