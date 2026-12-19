@@ -1251,10 +1251,16 @@ async def _quarantine_reliable_message(
     stream, group = await _ensure_reliable_group(queue_name)
     dead_letter_stream = f"{stream}:dead_letter"
     script = """
-local acked = redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
-if acked > 0 then
+-- Confirm that the source entry is still pending before changing either stream.
+local pending = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[2], ARGV[2], 1)
+if (not pending) or (#pending == 0) then
+    return 0
+end
+-- Use the source stream ID as the DLQ ID so a retry is idempotent.
+local existing = redis.call('XRANGE', KEYS[2], ARGV[2], ARGV[2], 'COUNT', 1)
+if (not existing) or (#existing == 0) then
     redis.call(
-        'XADD', KEYS[2], '*',
+        'XADD', KEYS[2], ARGV[2],
         'source_stream', KEYS[1],
         'source_message_id', ARGV[2],
         'queue_name', ARGV[3],
@@ -1262,6 +1268,11 @@ if acked > 0 then
         'raw_payload', ARGV[5],
         'quarantined_at', ARGV[6]
     )
+end
+-- Acknowledge only after the DLQ copy is present. If XADD fails, the
+-- original remains pending and can be retried by another consumer.
+local acked = redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+if acked > 0 then
     redis.call('XDEL', KEYS[1], ARGV[2])
 end
 return acked
