@@ -64,7 +64,7 @@ jobs:
           assert.equal(dark.stylesheet, true, 'New dark theme stylesheet should be loaded');
           await page.screenshot({ path: 'artifacts/desktop-dark.png', fullPage: true });
 
-          await page.locator('[data-header-action="toggle-theme"]').first().click();
+          await page.locator('[data-header-action="toggle-theme"]:visible').first().click();
           await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
           assert.equal(await page.evaluate(() => localStorage.getItem('nabex:interfaceTheme')), 'light');
           assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), '#f7f4ee');
@@ -88,7 +88,7 @@ jobs:
           await mobile.waitForTimeout(1200);
           assert.equal(await mobile.evaluate(() => document.documentElement.dataset.theme), 'dark');
           await mobile.screenshot({ path: 'artifacts/mobile-dark.png', fullPage: true });
-          await mobile.locator('[data-header-action="toggle-theme"]').first().click();
+          await mobile.locator('[data-header-action="toggle-theme"]:visible').first().click();
           await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light');
           await mobile.screenshot({ path: 'artifacts/mobile-light.png', fullPage: true });
 
