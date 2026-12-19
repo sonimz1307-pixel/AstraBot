@@ -130,19 +130,6 @@ def verify_signed_financial_manifest(
         value = manifest[field]
         if not isinstance(value, str) or not value.strip() or value != value.strip():
             raise FinancialManifestVerificationError(f"Manifest {field} must be a canonical non-empty string")
-    for field, expected in (
-        ("source_kind", expected_source_kind),
-        ("source_system", expected_source_system),
-        ("source_account_id", expected_account_id),
-    ):
-        if not isinstance(manifest[field], str) or manifest[field] != expected:
-            raise FinancialManifestVerificationError(f"Manifest {field} does not match expected scope")
-    start = _calendar_date(manifest["period_start"], "period_start")
-    end = _calendar_date(manifest["period_end_exclusive"], "period_end_exclusive")
-    expected_start = _calendar_date(period_start, "expected period_start")
-    expected_end = _calendar_date(period_end_exclusive, "expected period_end_exclusive")
-    if start >= end or (start, end) != (expected_start, expected_end):
-        raise FinancialManifestVerificationError("Manifest reporting period does not match requested period")
     issued_at = manifest["issued_at"]
     if not isinstance(issued_at, str):
         raise FinancialManifestVerificationError("Manifest issued_at is required")
@@ -180,6 +167,20 @@ def verify_signed_financial_manifest(
         raise FinancialManifestVerificationError("Ed25519 verification dependency is unavailable") from None
     except Exception:
         raise FinancialManifestVerificationError("Financial source manifest signature is invalid") from None
+
+    for field, expected in (
+        ("source_kind", expected_source_kind),
+        ("source_system", expected_source_system),
+        ("source_account_id", expected_account_id),
+    ):
+        if not isinstance(manifest[field], str) or manifest[field] != expected:
+            raise FinancialManifestVerificationError(f"Manifest {field} does not match expected scope")
+    start = _calendar_date(manifest["period_start"], "period_start")
+    end = _calendar_date(manifest["period_end_exclusive"], "period_end_exclusive")
+    expected_start = _calendar_date(period_start, "expected period_start")
+    expected_end = _calendar_date(period_end_exclusive, "expected period_end_exclusive")
+    if start >= end or (start, end) != (expected_start, expected_end):
+        raise FinancialManifestVerificationError("Manifest reporting period does not match requested period")
 
     docs = manifest["documents"]
     if not isinstance(docs, list) or not docs:
