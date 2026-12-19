@@ -96,7 +96,7 @@ END;
 $$;
 
 INSERT INTO refund_lab.orders(order_id, original_kopecks)
-VALUES ('order-A', 10000), ('order-B', 5000);
+VALUES ('order-A', 10000), ('order-B', 5000), ('order-C', 10000), ('order-D', 10000);
 
 DO $$
 DECLARE v_delta bigint;
@@ -167,4 +167,4 @@ END;
 $$;
 
 SELECT 'refund transaction lab: PASS' AS result;
-DROP SCHEMA refund_lab CASCADE;
+
