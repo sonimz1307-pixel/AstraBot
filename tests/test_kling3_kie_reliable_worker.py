@@ -240,11 +240,17 @@ class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
         queue_name = f"kling3_kie_test_{uuid4().hex}"
         job_id = f"kling_job_{uuid4().hex}"
         task_id = f"kie_{uuid4().hex}"
-        job = {"job_id": job_id}
+        job = {
+            "job_id": job_id,
+            "charge_ref_id": "12345678-1234-4234-8234-123456789abc",
+        }
         try:
-            with patch.object(worker, "KLING3_KIE_QUEUE_NAME", queue_name):
+            with patch.object(worker, "KLING3_KIE_QUEUE_NAME", queue_name), \
+                 patch.object(worker, "patch_wan3_charge_meta", return_value=True) as ledger_patch:
                 await worker._kling3_kie_persist_task_id(job=job, task_id=task_id)
                 state = await get_reliable_job_state(queue_name=queue_name, job_id=job_id)
+                ledger_patch.assert_called_once()
+                self.assertEqual(ledger_patch.call_args.kwargs["charge_reason"], "kling3_kie_create")
             self.assertEqual(state.get("task_id"), task_id)
             self.assertEqual(state.get("phase"), "provider_running")
             self.assertEqual(job.get("resume_task_id"), task_id)
