@@ -50,6 +50,20 @@ These are review-candidate files, not proof of the live database function defini
    - charge/refund metadata and recovery marker consistency.
 6. Only after independent review and explicit database-change authorization, prepare a migration candidate with a baseline guard matching the actual deployed RPC definition. Do not execute it as part of this PR.
 
+## Redis task-state loss recovery
+
+A further failure-mode review identified that a reliable stream redelivery could arrive after Redis job state was lost even though the provider task ID had already been durably written to the source billing debit.
+
+The worker now resolves the provider task ID in this order:
+
+1. Redis reliable job state.
+2. Task ID already carried by the re-delivered job payload.
+3. Exact source billing debit metadata for `kling3_kie_create`.
+
+When found in the billing ledger, the worker restores the Redis task state and resumes polling instead of calling the provider create endpoint again. The lookup is read-only. If the billing lookup fails, processing fails closed and retries; it does not create a new provider task or refund.
+
+Regression tests cover ledger fallback and Redis precedence. This protects task-state loss when the reliable stream entry is redelivered. It does not reconstruct a completely lost stream entry or its original prompt payload; that separate disaster-recovery path remains open and must not be described as solved.
+
 ## Safety boundary
 
 - This note changes repository documentation only.
