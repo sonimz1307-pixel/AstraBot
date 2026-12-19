@@ -168,6 +168,7 @@ from subscriptions_db import get_current_subscription, get_subscription_plan, se
 from kling3_pricing import calculate_kling3_price
 from kling3_telegram_handler import handle_kling3_wait_prompt
 from kling3_kie_telegram_handler import handle_kling3_kie_wait_prompt
+from kling45_telegram_handler import handle_kling45_wait_prompt, kling45_telegram_enabled
 from kling3_turbo_telegram_handler import handle_kling3_turbo_wait_prompt
 from kling3_turbo_kie import (
     calculate_kling3_turbo_price,
@@ -5204,6 +5205,33 @@ async def _handle_account_entry_message(message: Dict[str, Any]) -> bool:
             "text": "👤 Открыть кабинет",
             "web_app": {"url": _with_uid(WEBAPP_ACCOUNT_URL, user_id)},
         }]]},
+    )
+    return True
+
+
+async def _handle_kling45_entry_message(message: Dict[str, Any]) -> bool:
+    """Open the Kling 4.5 prompt flow only when its guarded Telegram flag is enabled."""
+    text = _telegram_message_text(message).strip().lower()
+    parts = text.split(maxsplit=1)
+    command = parts[0].split("@", 1)[0] if parts else ""
+    requested = command == "/kling45" or text in {"kling 4.5", "🎬 kling 4.5"}
+    requested = requested or (command == "/start" and len(parts) == 2 and parts[1] == "kling45")
+    if not requested:
+        return False
+    chat, sender = message.get("chat") or {}, message.get("from") or {}
+    chat_id, user_id = int(chat.get("id") or 0), int(sender.get("id") or 0)
+    if chat.get("type") != "private" or user_id <= 0 or chat_id != user_id:
+        if chat_id:
+            await tg_send_message(chat_id, "Kling 4.5 доступен только в личном чате с ботом: /kling45")
+        return True
+    if not kling45_telegram_enabled():
+        await tg_send_message(chat_id, "Kling 4.5 проходит закрытую проверку. Генерации пока выключены.")
+        return True
+    _set_mode(chat_id, user_id, "kling45_wait_prompt")
+    await tg_send_message(
+        chat_id,
+        "🎬 Kling 4.5 Preview\nПришли текстовый prompt. Стоимость будет рассчитана по выбранному режиму перед запуском.",
+        reply_markup=_main_menu_for(user_id),
     )
     return True
 
@@ -12657,6 +12685,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         await tg_send_message(chat_id, "✅ Сброс выполнен. Возвращаю в главное меню.", reply_markup=_main_menu_for(user_id))
         return {"ok": True}
 
+    if await _handle_kling45_entry_message(message):
+        return {"ok": True}
+
     if await _handle_kling4_entry_message(message):
         return {"ok": True}
 
@@ -14798,6 +14829,24 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
     handled = False
 
     if incoming_text:
+
+        handled = await handle_kling45_wait_prompt(
+            chat_id=chat_id,
+            user_id=user_id,
+            incoming_text=incoming_text,
+            st=st,
+            deps={
+                "tg_send_message": tg_send_message,
+                "_main_menu_for": _main_menu_for,
+                "_is_nav_or_menu_text": _is_nav_or_menu_text,
+                "_set_mode": _set_mode,
+                "_now": _now,
+                "sb_clear_user_state": sb_clear_user_state,
+                "queue_name": os.getenv("KLING45_QUEUE_NAME", "kling45"),
+            },
+        )
+        if handled:
+            return {"ok": True}
 
         handled = await handle_kling3_turbo_wait_prompt(
             chat_id=chat_id,
