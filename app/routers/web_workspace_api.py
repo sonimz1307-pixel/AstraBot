@@ -17,7 +17,7 @@ import asyncio
 import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import quote, urlparse
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
