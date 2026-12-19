@@ -61,6 +61,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_model_surface_parity.py' -v
       - name: Test Kling 4.5 KIE adapter contract
         run: python -m unittest discover -s tests -p 'test_kling45_kie.py' -v
+      - name: Test Kling 4.5 pricing contract
+        run: python -m unittest discover -s tests -p 'test_kling45_pricing.py' -v
       - name: Test Seedance 2.5 Workspace refund confirmation without Supabase
         run: python -m unittest discover -s tests -p 'test_seedance25_refund_safety.py' -v
       - name: Test refund SQL candidate in disposable PostgreSQL
