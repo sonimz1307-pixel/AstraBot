@@ -10,6 +10,8 @@ on:
       - 'sql/20261219_tbank_financial_reporting_lab.sql'
       - 'app/services/tbank_refund_policy.py'
       - 'app/services/tbank_payments.py'
+      - 'app/services/partner_program.py'
+      - 'tests/test_partner_program.py'
       - 'tests/test_tbank_payments.py'
       - 'tests/test_tbank_refund_policy.py'
       - 'docs/TBANK_REFUND_DESIGN.md'
@@ -31,6 +33,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_tbank_refund_policy.py' -v
       - name: Test T-Bank payment and notification flow offline
         run: python -m unittest discover -s tests -p 'test_tbank_payments.py' -v
+      - name: Test shared partner commission RPC contract offline
+        run: python -m unittest discover -s tests -p 'test_partner_program.py' -v
       - name: Install disposable PostgreSQL
         run: |
           sudo apt-get update
