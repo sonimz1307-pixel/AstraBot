@@ -16,14 +16,16 @@
 - A 480p draft and its 1080p draft-to-video conversion are separately billable. Draft promotion is intentionally not implemented in this first adapter slice.
 
 ## Safety and rollout
-The adapter is isolated in `kling45_kie.py` and does not activate generation, change existing tariffs, or submit provider requests during tests. A provisional retail pricing helper is isolated in `kling45_pricing.py`: 1 token/sec at 480p and 4 tokens/sec at 1080p. This is based on the 9 ₽ token face value and the KIE promotional prices observed on 2026-12-19 (8.8 and 35.4 credits/sec; approximately $0.044 and $0.177/sec). KIE labels these prices promotional and subject to change. The helper is not yet wired into customer billing or displayed in the UI; re-check the live provider rate before enabling paid traffic. No paid generation, top-up, Supabase change, production deployment, or secrets change is part of this work.
+The adapter is isolated in `kling45_kie.py`; `kling45_runner.py` creates a task once, persists the returned taskId through a callback before polling, resumes only by a known taskId, and uses bounded backoff. It does not activate generation, change existing tariffs, or submit provider requests during tests. A provisional retail pricing helper is isolated in `kling45_pricing.py`: 1 token/sec at 480p and 4 tokens/sec at 1080p. These are planning values only, not an approved customer tariff. The helper is not yet wired into customer billing or displayed in the UI; verify the live KIE account price and calculate margin before enabling paid traffic. No paid generation, top-up, Supabase change, production deployment, or secrets change is part of this work.
 
 Before enabling customer surfaces, finish:
 1. Add the model to authenticated Workspace API validation and server-side billing.
 2. Add durable taskId persistence/recovery and confirmed idempotent refund behavior.
 3. Add Workspace and Telegram UI/menu parity and tariff display.
-4. Add mock integration tests for provider task lifecycle and queue recovery.
-5. Keep generation feature-flagged off until tariff and staging checks pass.
+4. Add mock integration tests for provider task lifecycle and reliable queue recovery, including the ambiguous createTask response case.
+5. Prefer the documented KIE `callBackUrl` in production after implementing HMAC verification (`X-Webhook-Timestamp` and `X-Webhook-Signature`) and idempotent callback processing. Polling is currently the supported fallback.
+6. Add the separate 480p draft-to-1080p promotion flow only after explicit tariff approval; every promotion is a separately billed KIE task and the draft expires for promotion after 14 days.
+7. Keep generation feature-flagged off until tariff and staging checks pass.
 
 Official KIE docs:
 - https://docs.kie.ai/market/kling/v4-5-preview-text-to-video
