@@ -133,3 +133,11 @@ No already-approved independent payload store was confirmed in the inspected rep
 - This note records review findings; PR #101 also contains application-code and regression-test changes.
 - No Supabase connection, SQL execution, schema change, Production deployment, customer balance mutation or paid generation was performed.
 - PR #101 must remain draft and must not be merged or deployed until the database contract and CI are independently verified.
+
+## Kling 3.0 Turbo atomic billing follow-up
+
+The Telegram handler now uses `charge_wan3_once` with reason `kling3_turbo_create`; the previous `add_tokens` debit and TypeError fallback were removed. Queue-enqueue failure first persists the refund obligation against the exact Turbo source debit, then calls `refund_wan3_once`.
+
+The Turbo worker's terminal-failure refund now calls the same atomic refund path instead of the previous check-then-`add_tokens` sequence. The refund reason map and review-only SQL candidates now pair `kling3_turbo_create` with `kling3_turbo_refund`, validate Turbo metadata, and include the Turbo source in refund identity checks. Static regression tests cover handler, worker, and SQL candidate wiring.
+
+These are source and test changes only. The SQL files remain review candidates; no database function has been changed or executed. The existing CI run must pass before this branch is considered verified.
