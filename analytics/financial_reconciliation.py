@@ -85,6 +85,7 @@ def reconcile_selected_cash_statement(
             "source_authenticity_verified": tbank_register.get("source_authenticity_verified") is True,
             "source_coverage_verified": tbank_register.get("source_coverage_verified") is True,
             "verification_status": tbank_register.get("verification_status", "unsigned_original_register"),
+            "release_eligible": tbank_register.get("release_eligible") is True,
         }
 
     cash_fields = {"receipts": "gross_receipts_rub", "cash_refunds": "cash_refunds_rub",
@@ -98,6 +99,7 @@ def reconcile_selected_cash_statement(
             values if processor != "tbank" or (
                 cash_reports[processor].get("source_authenticity_verified") is True
                 and cash_reports[processor].get("source_coverage_verified") is True
+                and cash_reports[processor].get("release_eligible") is True
             ) else {component: None for component in cash_fields}
         )
         for processor, values in recorded_cash_by_processor.items()
