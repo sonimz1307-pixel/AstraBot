@@ -42,6 +42,20 @@ def normalize_kling45_resolution(value: Any) -> str:
     return normalized
 
 
+def normalize_kling45_prompt(value: Any) -> str:
+    prompt = str(value or "").strip()
+    if not prompt:
+        raise Kling45KieError("Kling 4.5 prompt is required")
+    english_chars = sum(1 for char in prompt if ord(char) < 128)
+    other_chars = len(prompt) - english_chars
+    weighted_budget = english_chars / 52000.0 + other_chars / 22000.0
+    if weighted_budget > 1.0:
+        raise Kling45KieError(
+            "Kling 4.5 prompt exceeds the documented weighted character limit"
+        )
+    return prompt
+
+
 def normalize_kling45_duration(value: Any) -> int:
     try:
         duration = int(value)
@@ -113,9 +127,7 @@ async def create_kling45_task(
     end_frame_url: Optional[str] = None,
     request_id: Optional[str] = None,
 ) -> Dict[str, Any]:
-    prompt_text = str(prompt or "").strip()
-    if not prompt_text:
-        raise Kling45KieError("Kling 4.5 prompt is required")
+    prompt_text = normalize_kling45_prompt(prompt)
     duration_value = normalize_kling45_duration(duration)
     resolution_value = normalize_kling45_resolution(resolution)
     aspect_value = normalize_kling45_aspect_ratio(aspect_ratio)
