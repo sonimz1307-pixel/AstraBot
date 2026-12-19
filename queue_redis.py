@@ -992,7 +992,6 @@ redis.call('EXPIRE', KEYS[3], ARGV[4])
 return {'enqueued', '1'}
 """
     last_exc: Optional[BaseException] = None
-    last_exc: Optional[BaseException] = None
     for attempt in range(1, _REDIS_ENQUEUE_ATTEMPTS + 1):
         try:
             r = await get_redis(queue_name)
