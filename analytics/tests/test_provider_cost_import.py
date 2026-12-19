@@ -20,6 +20,24 @@ class ProviderCostImportTests(unittest.TestCase):
         self.assertEqual(rows[0]["fx_status"], "pending")
         self.assertIsNone(rows[0]["amount_rub"])
 
+    def test_date_only_incured_at_remains_calendar_date(self):
+        from datetime import date
+        content = (
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\n"
+            "cost-1,kie,Seedance 2.5,task-1,2,USD,2026-09-01,invoice.csv\n"
+        )
+        result = parse_provider_cost_csv(content)
+        self.assertIs(type(result[0]["incurred_at"]), date)
+        self.assertEqual(result[0]["incurred_at"], date(2026, 9, 1))
+
+    def test_timestamp_incured_at_requires_timezone(self):
+        content = (
+            "entry_id,provider,model,generation_ref,amount,currency,incurred_at,source_document\n"
+            "cost-1,kie,Seedance 2.5,task-1,2,USD,2026-09-01T12:00:00,invoice.csv\n"
+        )
+        with self.assertRaisesRegex(ValueError, "timestamps require a timezone"):
+            parse_provider_cost_csv(content)
+
     def test_converts_only_with_complete_fx_evidence(self):
         csv_text = HEADER + ",rate_to_rub,rate_date,rate_source\n" + "kie-001,kie,Seedance 2.5,task-123,1.25,USD,2026-12-05T12:00:00Z,invoice-2026-12.csv,90,2026-12-05,invoice FX"
         row = parse_provider_cost_csv(csv_text)[0]
