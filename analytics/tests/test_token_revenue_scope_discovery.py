@@ -167,6 +167,39 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
             result["blockers"],
         )
 
+    def test_period_ledger_event_missing_from_owner_history_blocks_discovery(self):
+        class SequencedCursor(FakeCursor):
+            def __init__(self, result_sets):
+                super().__init__([])
+                self.result_sets = list(result_sets)
+
+            def fetchall(self):
+                return self.result_sets.pop(0)
+
+        class SequencedConnection(FakeConnection):
+            def __init__(self, result_sets):
+                self.cursor_instance = SequencedCursor(result_sets)
+                self.transactions = 0
+
+        current_charge = (
+            "ledger-period", 10, -5, "seedance25_video",
+            "charge-1", {}, self.start.replace(hour=1),
+        )
+        billing = SequencedConnection([[current_charge], []])
+        staging = FakeConnection([])
+
+        result = discover_token_revenue_scope(
+            billing, staging, period_start=self.start, period_end=self.end,
+        )
+
+        self.assertFalse(result["is_discovery_complete"])
+        self.assertIn(
+            {"reason": "reporting_period_ledger_missing_from_owner_history"},
+            result["blockers"],
+        )
+        self.assertEqual(result["period_ledger_event_count"], 1)
+        self.assertEqual(result["history_ledger_event_count"], 0)
+
     def test_invalid_period_owner_is_not_silently_excluded(self):
         billing = FakeConnection([
             ("ledger-invalid", None, -5, "seedance25_video", "charge-invalid", {}, self.start),
