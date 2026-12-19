@@ -1467,35 +1467,6 @@ async def delete_reliable_job_state(*, queue_name: str, job_id: str) -> None:
         await r.delete(_reliable_state_key(queue_name, job_id))
     except Exception:
         pass
-    last_exc: Optional[BaseException] = None
-    for attempt in range(1, _REDIS_ENQUEUE_ATTEMPTS + 1):
-        try:
-            r = await get_redis(queue_name)
-            result = await r.eval(
-                script,
-                3,
-                stream,
-                dedupe_key,
-                submission_key,
-                payload,
-                nonce,
-                owner,
-                max(3600, int(dedupe_ttl_sec or 259200)),
-                time.time(),
-                job_id,
-                max(0, int(dedupe_ttl_sec or 0)),
-            )
-            status = str((result or ["unavailable"])[0] or "unavailable")
-            inserted = str((result or ["", "0"])[1] or "0") == "1"
-            return {"status": status, "enqueued": status == "enqueued", "inserted": inserted}
-        except (RedisTimeoutError, RedisConnectionError) as exc:
-            last_exc = exc
-            await _reset_redis_client(queue_name)
-            if attempt < _REDIS_ENQUEUE_ATTEMPTS:
-                await asyncio.sleep(_REDIS_RECONNECT_SLEEP_SEC)
-    raise RuntimeError(
-        f"Redis fenced reliable enqueue failed after {_REDIS_ENQUEUE_ATTEMPTS} attempts: {last_exc}"
-    )
 
 
 async def claim_reliable_user_settlement_reconciliation(
