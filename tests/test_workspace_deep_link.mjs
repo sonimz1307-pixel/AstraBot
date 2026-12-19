@@ -17,8 +17,8 @@ try {
       return route.abort();
     });
 
-    await page.goto(new URL('/?studio=' + encodeURIComponent(studio), baseUrl).toString(), { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => document.body.classList.contains('workspace-view'), { timeout: 15000 });
+    await page.goto(new URL('/?studio=' + encodeURIComponent(studio) + '#workspace', baseUrl).toString(), { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.body.classList.contains('workspace-view'), null, { timeout: 15000 });
     await page.locator('#studioNav [data-action="switch-studio"]').first().waitFor({ timeout: 15000 });
     await page.waitForFunction((expected) => {
       const active = document.querySelector('#studioNav [data-action="switch-studio"].active');
@@ -35,8 +35,8 @@ try {
     if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') return route.continue();
     return route.abort();
   });
-  await page.goto(new URL('/?studio=not-a-studio', baseUrl).toString(), { waitUntil: 'domcontentloaded' });
-  await page.waitForFunction(() => document.body.classList.contains('showcase-view') || document.body.classList.contains('workspace-view'), { timeout: 15000 });
+  await page.goto(new URL('/?studio=not-a-studio#workspace', baseUrl).toString(), { waitUntil: 'domcontentloaded' });
+  await page.waitForFunction(() => document.body.classList.contains('showcase-view') || document.body.classList.contains('workspace-view'), null, { timeout: 15000 });
   await page.locator('#studioNav [data-action="switch-studio"]').first().waitFor({ timeout: 15000 });
   const active = await page.locator('#studioNav [data-action="switch-studio"].active').getAttribute('data-studio');
   assert.equal(active, 'chat', 'unknown studio query values must not select arbitrary or unexpected state');
