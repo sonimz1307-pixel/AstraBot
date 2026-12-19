@@ -80,11 +80,19 @@ Turbo source debits are now marked with `wan3_recovery_open=true` and included i
 
 Important remaining billing gap: Turbo still charges and refunds through `billing_db.add_tokens`, not a confirmed atomic debit/refund RPC. This code audit does not add SQL or change Supabase. Therefore Turbo billing atomicity is not release-certified and needs a separately approved database/RPC change before any claim of exactly-once billing.
 
-## Topaz / Replicate reliability finding
+## Topaz / Replicate reliability finding and mitigation
 
-The Workspace Topaz image path wraps `run_topaz_image_upscale` in a retry loop. That helper internally performs both prediction creation and polling. A transient transport failure during creation or polling can therefore cause the wrapper to create a second Replicate prediction, because the first prediction ID is not durably captured by the Workspace job before retry. The API route queues ordinary Workspace image jobs, not a dedicated durable Topaz prediction-recovery stream.
+The Workspace Topaz path previously wrapped a combined create-and-poll call in a retry loop, allowing a polling or ambiguous transport failure to trigger a second paid prediction.
 
-Do not treat transport retries around the combined create-and-poll operation as safe. A correct fix requires splitting create from poll, durably storing the Replicate prediction ID against the existing generation record before polling, and resuming polling by ID after worker restart. This is recorded as a release blocker; no paid Replicate request was made and no live service was changed.
+The current PR branch mitigates this replay hazard without a schema migration:
+
+1. Split prediction creation from polling. The create endpoint is called once; polling always uses the returned prediction ID.
+2. Before create, persist a pre-submit marker in the existing Workspace generation row's `error_code` field. The worker verifies that marker by reading the row back before calling Replicate.
+3. Immediately after create returns, persist `provider_task_id` to that same existing generation row and verify it before polling.
+4. On redelivery, resume polling from the persisted prediction ID. If there is no ID but any prior error marker exists, quarantine the job for manual review instead of issuing another create.
+5. Topaz failures are excluded from the generic automatic refund path because an ambiguous create outcome must not be treated as a confirmed provider failure.
+
+This is a fail-closed duplicate-submission mitigation, not a complete automated recovery workflow: if Replicate accepted a create request but the response/ID was lost before it could be persisted, the job requires manual review. Staging fault-injection and CI verification are still pending. No schema change, paid provider request or live service change was performed.
 
 ## Full Redis stream-entry loss: recovery is not yet complete
 
