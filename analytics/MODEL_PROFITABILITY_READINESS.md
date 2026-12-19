@@ -174,3 +174,12 @@ Otherwise revenue, cost, contribution and margin remain `null` with machine-read
 - Added a regression test confirming the period remains incomplete, returns no inferred payments/generations and does not query staging provider evidence.
 - Code/test commits: `b9251978554737c236f0acff236e511681eaba53` and `f2b99beaa9f6d1eab614df32253921c816bea249`. CI must pass on the current head before this is treated as verified.
 - This is a conservative completeness gate only. It does not create financial records or change any database, service or production configuration.
+
+
+## Workspace alias scope guard (2026-12-19)
+
+- Period discovery now inspects `public.workspace_accounts` for linked `(id, telegram_user_id)` pairs touching owners active in the reporting period.
+- If a linked account has distinct Workspace and Telegram identifiers, discovery emits `linked_workspace_alias_history_not_enumerated` and refuses to certify completeness. This deliberately blocks rather than silently omitting ledger history associated with the alias.
+- Added regression coverage for a linked Workspace account. The implementation does not yet merge or replay alias ledgers; that remains a separate task requiring a verified account-identity and balance-history strategy.
+- Code/test commits: `01835ce76f32814123a619329410d42f98a9247e` and `96998c1d3cb0a3f99a77697cec53d81cc325e989`. CI for the latest head must pass before this guard is considered verified.
+- Read-only scope discovery only; no database writes, migrations, deployment, production changes or Supabase access.
