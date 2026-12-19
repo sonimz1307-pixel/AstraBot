@@ -6,9 +6,6 @@ on:
     paths:
       - 'web_workspace_frontend/**'
       - '.github/workflows/nabex-premium-header-integration.yml'
-  push:
-    branches:
-      - fix/nabex-global-dark-theme-20261219
   workflow_dispatch:
 permissions:
   contents: read
