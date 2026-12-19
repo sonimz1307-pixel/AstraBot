@@ -78,6 +78,28 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
         self.assertTrue(any("READ ONLY" in sql for sql in staging.cursor_instance.statements))
         self.assertIn("created_at >= %s AND created_at < %s", billing.cursor_instance.statements[-1])
 
+    def test_duplicate_yookassa_payment_reference_blocks_discovery(self):
+        billing = FakeConnection([
+            ("ledger-1", 10, 100, "yookassa_topup", "payment-ref-1", {"payment_id": "pay-duplicate"}, self.start),
+            ("ledger-2", 11, 100, "yookassa_topup", "payment-ref-2", {"payment_id": "pay-duplicate"}, self.start.replace(minute=1)),
+        ])
+        staging = FakeConnection([])
+
+        result = discover_token_revenue_scope(
+            billing, staging, period_start=self.start, period_end=self.end,
+        )
+
+        self.assertEqual(result["payment_ids"], ["pay-duplicate"])
+        self.assertFalse(result["is_discovery_complete"])
+        self.assertIn(
+            {
+                "ledger_id": "ledger-2",
+                "reason": "duplicate_yookassa_payment_reference",
+            },
+            result["blockers"],
+        )
+        self.assertEqual(staging.transactions, 0)
+
     def test_unclassified_credit_debit_and_tbank_requirements_fail_closed(self):
         billing = FakeConnection([
             ("ledger-1", 10, 20, "welcome_bonus", "bonus-ref", {}, self.start),
