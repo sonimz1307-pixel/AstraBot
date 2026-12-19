@@ -16,9 +16,15 @@ try {
 
   // Exercise the UI-level retry path, not only the registry's isolated retry contract.
   let voiceModuleRequests = 0;
-  await page.route('**/nabex-voice-workspace.mjs*', (route) => {
+  await page.route(/nabex-voice-workspace\\.mjs(?:\\?|$)/, (route) => {
     voiceModuleRequests += 1;
-    if (voiceModuleRequests === 1) return route.abort('failed');
+    if (voiceModuleRequests === 1) {
+      return route.fulfill({
+        status: 503,
+        contentType: 'text/javascript',
+        body: 'throw new Error("Intentional Voice module import failure for retry regression");',
+      });
+    }
     return route.continue();
   });
 
@@ -28,7 +34,10 @@ try {
   await page.locator('#studioNav [data-action="switch-studio"][data-studio="chat"]').waitFor();
 
   await page.locator('#studioNav [data-action="switch-studio"][data-studio="voice"]').click();
-  await page.getByText('Voice Studio временно недоступна').waitFor();
+  await page.waitForFunction(() => {
+    const message = document.querySelector('.voice-result-empty strong');
+    return message?.textContent?.trim() === 'Voice Studio временно недоступна';
+  }, { timeout: 10000 });
   assert.equal(voiceModuleRequests, 1, 'First Voice module request must be intentionally failed');
   await page.locator('[data-action="switch-studio"][data-studio="voice"]').last().click();
   await page.locator('#voice_text').waitFor({ timeout: 10000 });
