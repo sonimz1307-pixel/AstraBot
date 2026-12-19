@@ -792,3 +792,22 @@ Malformed payloads, buyer mismatch, missing charge ID and immutable-payload
 conflicts must be quarantined for reconciliation rather than silently ACKed as
 successful settlement. Only a committed or safely replayed settlement may be
 acknowledged. No handler code was changed by this audit.
+
+## Reconciliation coverage correction (2026-12-19)
+
+The reconciliation view previously detected a missing balance-ledger row but did
+not compare an existing ledger row's `user_id` and `token_delta` to the source
+payment. A ledger row could therefore exist with the wrong beneficiary or token
+quantity and be classified as `matched` (provided the partner outbox also
+matched).
+
+Corrected the disposable contract view to emit
+`ledger_payload_mismatch` when either field differs, and added a regression
+fixture with a wrong ledger beneficiary and token delta. This is a read-only
+classification: it must never auto-adjust a balance or rewrite the ledger.
+
+The reconciliation acceptance matrix now includes missing ledger, wrong
+ledger beneficiary, wrong token delta, missing outbox, unexpected outbox,
+orphan outbox, and immutable outbox payload mismatch. CI for the new commit
+must pass before treating the lab correction as verified. This remains a
+synthetic lab, not a check of live historical NABEX records.
