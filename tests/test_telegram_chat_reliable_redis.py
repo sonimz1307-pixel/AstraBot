@@ -83,6 +83,47 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
         ))
         self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
 
+    async def test_stale_dedupe_receipt_does_not_report_missing_stream_job_as_enqueued(self):
+        job = {
+            "job_id": self.job_id,
+            "kind": "tg_ai_chat",
+            "chat_id": 70004,
+            "user_id": 70004,
+            "text": "synthetic stale receipt test",
+        }
+        await queue_redis.enqueue_reliable_job(job, queue_name=self.queue_name)
+        receipt_key = queue_redis._reliable_dedupe_key(self.queue_name, self.job_id)
+        receipt = await self.redis.get(receipt_key)
+        self.assertRegex(str(receipt), r"^[0-9]+-[0-9]+$")
+        await self.redis.xdel(self.stream, receipt)
+
+        with self.assertRaisesRegex(RuntimeError, "Stream entry cannot be verified"):
+            await queue_redis.enqueue_reliable_job(job, queue_name=self.queue_name)
+
+        self.assertIsNone(await queue_redis.reliable_job_was_enqueued(
+            queue_name=self.queue_name, job_id=self.job_id,
+        ))
+        self.assertEqual(await self.redis.xlen(self.stream), 0)
+
+    async def test_legacy_dedupe_receipt_fails_closed(self):
+        job = {
+            "job_id": self.job_id,
+            "kind": "tg_ai_chat",
+            "chat_id": 70005,
+            "user_id": 70005,
+            "text": "synthetic legacy receipt test",
+        }
+        receipt_key = queue_redis._reliable_dedupe_key(self.queue_name, self.job_id)
+        await self.redis.set(receipt_key, "1", ex=3600)
+
+        with self.assertRaisesRegex(RuntimeError, "Stream entry cannot be verified"):
+            await queue_redis.enqueue_reliable_job(job, queue_name=self.queue_name)
+
+        self.assertIsNone(await queue_redis.reliable_job_was_enqueued(
+            queue_name=self.queue_name, job_id=self.job_id,
+        ))
+        self.assertEqual(await self.redis.xlen(self.stream), 0)
+
     async def test_invalid_stream_payload_is_preserved_in_dead_letter_stream(self):
         await queue_redis._ensure_reliable_group(self.queue_name)
         await self.redis.xadd(self.stream, {"payload": "{not-json"})
