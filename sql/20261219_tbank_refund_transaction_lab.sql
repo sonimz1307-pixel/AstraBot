@@ -166,5 +166,45 @@ BEGIN
 END;
 $$;
 
+-- Retry the same provider event after a rolled-back attempt: it must apply exactly once.
+DO $
+DECLARE v_delta bigint;
+BEGIN
+  v_delta := refund_lab.apply_refund('order-B', 'evt-fail', 2000);
+  IF v_delta <> 2000 THEN
+    RAISE EXCEPTION 'retry after rollback did not apply expected delta';
+  END IF;
+  IF (SELECT COUNT(*) FROM refund_lab.events WHERE provider_event_id='evt-fail') <> 1 THEN
+    RAISE EXCEPTION 'retry after rollback did not create exactly one event';
+  END IF;
+  IF (SELECT COUNT(*) FROM refund_lab.ledger WHERE provider_event_id='evt-fail') <> 1 THEN
+    RAISE EXCEPTION 'retry after rollback did not create exactly one ledger row';
+  END IF;
+END;
+$;
+
+-- Currency mismatch and over-refund attempts must leave the order unchanged.
+DO $
+DECLARE v_before bigint;
+BEGIN
+  SELECT refunded_kopecks INTO v_before FROM refund_lab.orders WHERE order_id='order-B';
+  BEGIN
+    PERFORM refund_lab.apply_refund('order-B', 'evt-eur', 3000, 'EUR');
+    RAISE EXCEPTION 'currency mismatch unexpectedly accepted';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM = 'currency mismatch unexpectedly accepted' THEN RAISE; END IF;
+  END;
+  BEGIN
+    PERFORM refund_lab.apply_refund('order-B', 'evt-over', 6000, 'RUB');
+    RAISE EXCEPTION 'over-refund unexpectedly accepted';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM = 'over-refund unexpectedly accepted' THEN RAISE; END IF;
+  END;
+  IF (SELECT refunded_kopecks FROM refund_lab.orders WHERE order_id='order-B') <> v_before THEN
+    RAISE EXCEPTION 'rejected refund attempt changed order watermark';
+  END IF;
+END;
+$;
+
 SELECT 'refund transaction lab: PASS' AS result;
 
