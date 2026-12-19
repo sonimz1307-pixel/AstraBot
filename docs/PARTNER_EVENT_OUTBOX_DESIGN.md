@@ -909,3 +909,23 @@ costs must not be summed until a dated, sourced FX rate and conversion policy
 are available. Customer token revenue is also not a proxy for provider cost.
 The lab uses synthetic fixtures only and does not read actual provider invoices
 or generation histories. CI must pass before treating this model as verified.
+
+## Currency-safe model profitability lab added
+
+Added synthetic revenue facts per generation request: gross customer revenue,
+cash refunds, partner commission and currency. Added model-level aggregation
+that groups provider attempts by the same currency and includes all attempts,
+including failed retries with billable provider cost.
+
+The view exposes actual and estimated provider cost separately, counts
+unknown/estimated attempts, and reports a provisional contribution:
+gross revenue - refunds - partner commission - actual provider cost.
+It deliberately does not subtract estimated/unknown amounts as if they were
+actual, and does not combine currencies or infer FX rates. The result is not
+final net profit: payment processing fees, taxes, fixed operating costs and
+unreconciled provider invoices are outside this lab.
+
+Synthetic assertions cover retry cost aggregation, commission deduction,
+and refund deduction. No real revenue, provider invoice, FX rate, or customer
+record was accessed. The new CI run must pass before this model is considered
+verified.
