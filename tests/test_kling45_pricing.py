@@ -39,6 +39,10 @@ class Kling45PricingTests(unittest.TestCase):
             normalize_kling45_price_duration(46)
         with self.assertRaises(ValueError):
             normalize_kling45_price_duration(2)
+        for invalid in (5.5, "5.5", float("nan"), float("inf")):
+            with self.subTest(duration=invalid):
+                with self.assertRaises(ValueError):
+                    normalize_kling45_price_duration(invalid)
 
 
 if __name__ == "__main__":
