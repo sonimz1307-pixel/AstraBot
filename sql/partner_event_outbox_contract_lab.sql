@@ -148,6 +148,8 @@ CREATE TABLE partner_outbox_lab.partner_commissions (
   provider text NOT NULL,
   source_payment_id text NOT NULL,
   referred_user_id bigint NOT NULL CHECK (referred_user_id > 0),
+  payment_amount_kopecks bigint NOT NULL CHECK (payment_amount_kopecks > 0),
+  purchased_tokens bigint NOT NULL CHECK (purchased_tokens > 0),
   commission_amount_kopecks bigint NOT NULL CHECK (commission_amount_kopecks > 0),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   UNIQUE (provider, source_payment_id)
@@ -155,20 +157,27 @@ CREATE TABLE partner_outbox_lab.partner_commissions (
 
 CREATE OR REPLACE FUNCTION partner_outbox_lab.apply_commission(
   p_provider text, p_source_payment_id text, p_referred_user_id bigint,
+  p_payment_amount_kopecks bigint, p_purchased_tokens bigint,
   p_commission_amount_kopecks bigint
 ) RETURNS boolean LANGUAGE plpgsql AS $commission$
 DECLARE v_existing partner_outbox_lab.partner_commissions%ROWTYPE;
 BEGIN
   INSERT INTO partner_outbox_lab.partner_commissions(
-    provider,source_payment_id,referred_user_id,commission_amount_kopecks
-  ) VALUES (p_provider,p_source_payment_id,p_referred_user_id,p_commission_amount_kopecks)
+    provider,source_payment_id,referred_user_id,payment_amount_kopecks,
+    purchased_tokens,commission_amount_kopecks
+  ) VALUES (
+    p_provider,p_source_payment_id,p_referred_user_id,p_payment_amount_kopecks,
+    p_purchased_tokens,p_commission_amount_kopecks
+  )
   ON CONFLICT (provider,source_payment_id) DO NOTHING;
   IF FOUND THEN RETURN true; END IF;
 
   SELECT * INTO v_existing FROM partner_outbox_lab.partner_commissions
   WHERE provider=p_provider AND source_payment_id=p_source_payment_id;
-  IF v_existing.referred_user_id <> p_referred_user_id
-     OR v_existing.commission_amount_kopecks <> p_commission_amount_kopecks THEN
+  IF v_existing.referred_user_id IS DISTINCT FROM p_referred_user_id
+     OR v_existing.payment_amount_kopecks IS DISTINCT FROM p_payment_amount_kopecks
+     OR v_existing.purchased_tokens IS DISTINCT FROM p_purchased_tokens
+     OR v_existing.commission_amount_kopecks IS DISTINCT FROM p_commission_amount_kopecks THEN
     RAISE EXCEPTION 'commission identity payload conflict';
   END IF;
   RETURN false;
@@ -584,7 +593,7 @@ $refund_followup$;
 -- Commission ledger is the final idempotency boundary, even if delivery repeats.
 DO $commission$
 BEGIN
-  IF NOT partner_outbox_lab.apply_commission('yookassa','yk-1',202,1500) THEN
+  IF NOT partner_outbox_lab.apply_commission('yookassa','yk-1',202,10000,500,1500) THEN
     RAISE EXCEPTION 'first commission was not applied';
   END IF;
   IF partner_outbox_lab.apply_commission('yookassa','yk-1',202,1500) THEN
@@ -595,10 +604,31 @@ BEGIN
     RAISE EXCEPTION 'commission idempotency invariant failed';
   END IF;
   BEGIN
-    PERFORM partner_outbox_lab.apply_commission('yookassa','yk-1',202,1501);
+    PERFORM partner_outbox_lab.apply_commission('yookassa','yk-1',202,10000,500,1501);
     RAISE EXCEPTION 'conflicting commission payload was accepted';
   EXCEPTION WHEN OTHERS THEN
     IF SQLERRM='conflicting commission payload was accepted' THEN RAISE; END IF;
+    IF SQLERRM <> 'commission identity payload conflict' THEN RAISE; END IF;
+  END;
+  BEGIN
+    PERFORM partner_outbox_lab.apply_commission('yookassa','yk-1',999,10000,500,1500);
+    RAISE EXCEPTION 'conflicting referred user was accepted';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='conflicting referred user was accepted' THEN RAISE; END IF;
+    IF SQLERRM <> 'commission identity payload conflict' THEN RAISE; END IF;
+  END;
+  BEGIN
+    PERFORM partner_outbox_lab.apply_commission('yookassa','yk-1',202,11000,500,1500);
+    RAISE EXCEPTION 'conflicting payment amount was accepted';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='conflicting payment amount was accepted' THEN RAISE; END IF;
+    IF SQLERRM <> 'commission identity payload conflict' THEN RAISE; END IF;
+  END;
+  BEGIN
+    PERFORM partner_outbox_lab.apply_commission('yookassa','yk-1',202,10000,501,1500);
+    RAISE EXCEPTION 'conflicting token quantity was accepted';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='conflicting token quantity was accepted' THEN RAISE; END IF;
     IF SQLERRM <> 'commission identity payload conflict' THEN RAISE; END IF;
   END;
 END;
