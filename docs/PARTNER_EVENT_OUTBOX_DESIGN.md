@@ -192,6 +192,41 @@ the authoritative partner commission calculation/reversal rules have not
 been validated against live billing data. This prevents a cash refund from
 being incorrectly translated into a blind balance debit or commission change.
 
+## Subscription payment idempotency audit (static source review)
+
+The current `subscriptions_db.py` implementation is not sufficient to treat
+subscription activation/extension as idempotent by provider payment identity:
+
+- `set_user_subscription()` replaces active rows and inserts a new active row
+  on every invocation; it does not first claim or deduplicate `payment_id`.
+- `extend_user_subscription()` advances `expires_at` on every invocation
+  and overwrites `payment_id`; replaying the same paid notification can extend
+  the tariff more than once.
+- `_insert_subscription_event()` suppresses every exception. Subscription
+  state changes can therefore succeed while their audit event is absent.
+
+These are source-level findings, not proof that a live provider webhook
+currently reaches the functions more than once. The database constraints and
+all provider callback call paths have not been independently verified here;
+no live subscription rows were read.
+
+Required safe design before a production fix:
+1. Use immutable provider + provider payment/charge ID as the subscription
+   purchase identity; reject payload changes for a previously seen identity.
+2. In one database transaction, claim that identity, apply exactly one
+   activation or extension, and append its subscription event.
+3. For extension, record the payment identity in a durable purchase ledger;
+   do not rely on overwriting the single `payment_id` column on the active
+   subscription row as historical proof.
+4. Distinguish a replay from a new renewal; a replay must return the original
+   outcome and must not add tariff days again.
+5. Keep administrative/manual plan changes separate from paid provider
+   purchases, so manual actions do not fabricate payment evidence.
+
+Until a reviewed atomic database RPC and its uniqueness constraints exist,
+do not patch this with a Python read-before-write check: concurrent deliveries
+can race. The current no-Supabase-change restriction remains in force.
+
 ## Required staging validation before any live reconciliation
 
 The repository's application billing paths use Supabase tables and RPCs
