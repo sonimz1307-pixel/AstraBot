@@ -38,6 +38,19 @@ refund-a;payment-a;25.00;RUB;31.03.2026 23:59:00
 
 
 class YooKassaRegistryTests(unittest.TestCase):
+    def test_refund_id_agreement_alone_does_not_authenticate_cash_completeness(self):
+        from analytics.yookassa_cash_reconciliation import _cash_totals
+        totals = dict(
+            payment_count=1, succeeded_refund_count=0,
+            gross_receipts_rub=Decimal("100.00"),
+            recorded_cash_refunds_rub=Decimal("0.00"),
+        )
+        result = _cash_totals(totals, False)
+        self.assertIsNone(result["cash_refunds_rub"])
+        self.assertIsNone(result["net_receipts_rub"])
+        self.assertFalse(result["refunds_verified"])
+
+
     def test_payments_and_refunds_keep_operation_dates_separate_from_postings(self):
         payments = parse_yookassa_registry("\ufeff" + _PAYMENTS, shop_id="123456", kind="payments")
         refunds = parse_yookassa_registry(_REFUNDS, shop_id="123456", kind="refunds")
