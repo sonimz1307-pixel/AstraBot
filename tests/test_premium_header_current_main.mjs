@@ -218,8 +218,8 @@ try {
     color: getComputedStyle(node).color,
     background: getComputedStyle(node).backgroundColor
   }));
-  assert.equal(darkOptionStyle.color, 'rgb(247, 244, 239)');
-  assert.equal(darkOptionStyle.background, 'rgba(0, 0, 0, 0)', 'Unselected dropdown options must remain visually neutral.');
+  assert.equal(darkOptionStyle.color, 'rgb(255, 208, 138)', 'Selected dropdown option must use the NABEX amber text accent.');
+  assert.equal(darkOptionStyle.background, 'rgba(255, 170, 43, 0.12)', 'Selected dropdown option must use a subtle amber surface.');
   const mobileInspectorStyle = await darkFixture.locator('.inspector').evaluate((node) => ({
     color: getComputedStyle(node).color,
     backgroundImage: getComputedStyle(node).backgroundImage
