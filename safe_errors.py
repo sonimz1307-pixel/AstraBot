@@ -30,7 +30,7 @@ _QUERY_SENSITIVE = re.compile(
     r"([?&](?:telegram[_-]?user[_-]?id|telegram[_-]?id|user[_-]?id|chat[_-]?id|"
     r"customer[_-]?id|account[_-]?id|session[_-]?id|email(?:[_-]?address)?|"
     r"phone(?:[_-]?number)?|id|access[_-]?token|refresh[_-]?token|token|"
-    r"api[_-]?key|authorization|client[_-]?secret|password)=)([^&#\\s]*)", re.I
+    r"api[_-]?key|authorization|client[_-]?secret|password)=)([^&#\s]*)", re.I
 )
 
 
