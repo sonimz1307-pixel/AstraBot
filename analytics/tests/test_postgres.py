@@ -1361,8 +1361,11 @@ class PostgresTests(unittest.TestCase):
                 verified_scope_ref="verified-test-scope",
             )
             result = reconcile_selected_cash_statement(c, c, **inputs)
-            self.assertEqual(result["net_receipts"], Decimal("90.00"))
-            self.assertEqual(result["payment_fees"], Decimal("3.00"))
+            self.assertIsNone(result["net_receipts"])
+            self.assertIsNone(result["payment_fees"])
+            self.assertEqual(result["recorded_cash_by_processor"]["yookassa"]["receipts"], Decimal("100.00"))
+            self.assertEqual(result["recorded_cash_by_processor"]["yookassa"]["cash_refunds"], Decimal("10.00"))
+            self.assertEqual(result["recorded_cash_by_processor"]["yookassa"]["payment_fees"], Decimal("3.00"))
             self.assertEqual(result["provider_costs_by_provider"], {"kie": None})
             self.assertIsNone(result["cash_surplus_after_tax"])
             self.assertIsNone(result["cash_margin_pct"])
@@ -1378,7 +1381,7 @@ class PostgresTests(unittest.TestCase):
                     self.assertIn(missing, incomplete["missing"])
                     self.assertIsNone(incomplete["cash_surplus_after_tax"])
             unverified = reconcile_selected_cash_statement(c, c, **{**inputs, "verified_scope_ref": None})
-            self.assertEqual(unverified["net_receipts"], Decimal("90.00"))
+            self.assertIsNone(unverified["net_receipts"])
             self.assertIsNone(unverified["cash_surplus_after_tax"])
             self.assertIsNone(unverified["cash_margin_pct"])
             with self.assertRaisesRegex(ValueError, "Duplicate verified expense or tax entry"):
