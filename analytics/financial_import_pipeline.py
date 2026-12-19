@@ -82,6 +82,7 @@ def _authenticated_import(
                 entries=entries,
                 authentication={
                     "manifest": manifest,
+                    "scope_attestation": scope_attestation,
                     "source_system": source_system,
                     "source_account_id": account_id,
                     "period_start": period_start,
