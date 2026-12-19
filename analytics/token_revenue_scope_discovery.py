@@ -82,15 +82,15 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
                     (sorted(period_owners), sorted(period_owners)),
                 )
                 linked_accounts = cursor.fetchall()
-                safe_alias_ids = set()
+                linked_history_ids = set()
                 for account_id, telegram_id, ambiguous, has_balance in linked_accounts:
                     if (type(account_id) is int and account_id > 0
                             and type(telegram_id) is int and telegram_id > 0
                             and account_id != telegram_id
-                            and not ambiguous and not has_balance
-                            and telegram_id not in period_owners):
-                        safe_alias_ids.add(telegram_id)
-                if safe_alias_ids:
+                            and not ambiguous and not has_balance):
+                        linked_history_ids.update((account_id, telegram_id))
+                linked_history_ids.difference_update(period_owners)
+                if linked_history_ids:
                     cursor.execute(
                         """
                         SELECT id::text, telegram_user_id, delta_tokens, reason,
@@ -99,7 +99,7 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
                          WHERE telegram_user_id = ANY(%s::bigint[])
                          ORDER BY created_at, id
                         """,
-                        (sorted(safe_alias_ids),),
+                        (sorted(linked_history_ids),),
                     )
                     rows.extend(cursor.fetchall())
             else:
@@ -142,12 +142,6 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
                     "account_id": account_id,
                     "telegram_user_id": telegram_id,
                     "reason": "linked_workspace_alias_has_nonzero_balance",
-                })
-            elif telegram_id in period_owners:
-                blockers.append({
-                    "account_id": account_id,
-                    "telegram_user_id": telegram_id,
-                    "reason": "linked_workspace_alias_is_already_a_period_owner",
                 })
     linked_workspace_aliases.sort(
         key=lambda item: (item["account_id"], item["telegram_user_id"])
