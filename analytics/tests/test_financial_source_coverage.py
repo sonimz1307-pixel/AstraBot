@@ -107,6 +107,16 @@ class FinancialSourceCoverageTests(unittest.TestCase):
         self.assertTrue(result["is_complete"])
         self.assertEqual(result["totals_by_currency"]["RUB"], Decimal("12.50"))
 
+    def test_period_dates_reject_timestamp_and_trailing_text_suffixes(self):
+        for invalid in ("2026-12-01T00:00:00Z", "2026-12-01garbage", "2026-12-01 "):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "valid ISO calendar date"):
+                    verify_financial_source_coverage(
+                        self.rows(), source_kind="provider_cost",
+                        period_start=invalid, period_end="2027-01-01",
+                        documents=self.manifest(),
+                    )
+
     def test_duplicate_rows_and_invalid_periods_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             verify_financial_source_coverage(
