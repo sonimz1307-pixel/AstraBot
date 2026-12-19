@@ -134,7 +134,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("KLING45_ALLOWED_DURATIONS = range(3, 46)", pricing)
         self.assertIn("durationKling45", frontend)
         self.assertIn("resolutionKling45", frontend)
-        self.assertIn("Токены не были списаны.", api)
+        self.assertIn("Tokens were not charged.", api)
 
     def test_seedance25_workspace_tariff_is_approved_and_generation_is_opt_in(self):
         frontend = _read("web_workspace_frontend/app.js")
