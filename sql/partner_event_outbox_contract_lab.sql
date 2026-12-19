@@ -118,6 +118,31 @@ CREATE TABLE partner_outbox_lab.payment_refunds (
 CREATE INDEX payment_refunds_by_payment_idx
   ON partner_outbox_lab.payment_refunds(provider,payment_id);
 
+-- Read-only follow-up: money refunds do not imply a safe token clawback or
+-- commission reversal. The lab intentionally reports review requirements.
+CREATE VIEW partner_outbox_lab.refund_followup_reconciliation AS
+SELECT
+  p.provider,
+  p.payment_id,
+  p.user_id,
+  p.partner_eligible,
+  p.amount_kopecks AS captured_amount_kopecks,
+  sum(r.amount_kopecks) AS refunded_amount_kopecks,
+  CASE
+    WHEN sum(r.amount_kopecks) > p.amount_kopecks THEN 'over_refund_detected'
+    WHEN sum(r.amount_kopecks) = p.amount_kopecks THEN 'fully_refunded'
+    ELSE 'partially_refunded'
+  END AS refund_disposition,
+  'manual_token_review_required'::text AS token_disposition,
+  CASE WHEN p.partner_eligible
+       THEN 'partner_commission_review_required'
+       ELSE 'not_applicable'
+  END AS partner_commission_disposition
+FROM partner_outbox_lab.payments p
+JOIN partner_outbox_lab.payment_refunds r
+  ON r.provider=p.provider AND r.payment_id=p.payment_id
+GROUP BY p.provider,p.payment_id,p.user_id,p.partner_eligible,p.amount_kopecks;
+
 CREATE TABLE partner_outbox_lab.partner_commissions (
   commission_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   provider text NOT NULL,
@@ -532,6 +557,28 @@ BEGIN
   END;
 END;
 $refund_contract$;
+
+-- Refund follow-up never guesses token or commission reversals.
+DO $refund_followup$
+DECLARE v record;
+BEGIN
+  SELECT * INTO v
+  FROM partner_outbox_lab.refund_followup_reconciliation
+  WHERE provider='yookassa' AND payment_id='yk-1';
+  IF v.refunded_amount_kopecks <> 5500
+     OR v.refund_disposition <> 'partially_refunded'
+     OR v.token_disposition <> 'manual_token_review_required'
+     OR v.partner_commission_disposition <> 'partner_commission_review_required' THEN
+    RAISE EXCEPTION 'refund follow-up classification is incorrect: %',row_to_json(v);
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM partner_outbox_lab.balance_ledger
+    WHERE provider='yookassa' AND payment_id='yk-1' AND token_delta <> 500
+  ) THEN
+    RAISE EXCEPTION 'refund follow-up unexpectedly modified original token credit';
+  END IF;
+END;
+$refund_followup$;
 
 -- Commission ledger is the final idempotency boundary, even if delivery repeats.
 DO $commission$
