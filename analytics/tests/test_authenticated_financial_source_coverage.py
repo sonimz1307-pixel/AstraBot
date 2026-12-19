@@ -52,7 +52,9 @@ class AuthenticatedFinancialSourceCoverageTests(unittest.TestCase):
         )
         self.assertTrue(result["manifest_authenticity_verified"])
         self.assertTrue(result["is_complete"])
-        self.assertTrue(result["release_eligible"])
+        self.assertFalse(result["release_eligible"])
+        self.assertFalse(result["source_scope_authority_verified"])
+        self.assertIn("authoritative source enumeration", result["release_block_reason"])
 
     def test_valid_signature_but_missing_rows_is_not_release_eligible(self):
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
