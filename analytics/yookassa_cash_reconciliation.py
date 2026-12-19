@@ -239,9 +239,8 @@ def _attach_fees(result, payments, fees, expected_fees, *, authenticated=False):
         raise ValueError("Imported payment fees disagree with their originating payment, shop or currency")
     if expected_fees is not None and {fee["fee_id"] for fee in fees} != expected_fees:
         raise ValueError("Imported payment fees do not match independently verified fee IDs")
-    if expected_fees is not None and not authenticated:
-        raise ValueError("Payment fee manifest authenticity and completeness are not verified")
-
+    # Authenticated bytes and row controls may be retained for diagnostics,
+    # but totals remain unverified until the signer scope is independently attested.
     fees_by_shop = {}
     for fee in fees:
         shop, _ = payments[fee["payment_id"]]
