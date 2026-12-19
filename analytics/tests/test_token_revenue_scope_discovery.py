@@ -398,6 +398,38 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
             "reason": "linked_workspace_alias_history_not_enumerated",
         }, result["blockers"])
         self.assertEqual(staging.transactions, 0)
+        self.assertEqual(result["linked_workspace_alias_count"], 1)
+        self.assertEqual(result["linked_workspace_aliases"], [{
+            "account_id": 99,
+            "telegram_user_id": 10,
+        }])
+
+    def test_invalid_workspace_identity_mapping_blocks_discovery(self):
+        class InvalidAliasCursor(FakeCursor):
+            def fetchall(self):
+                if self.statements and "FROM public.workspace_accounts" in self.statements[-1]:
+                    return [(None, 10)]
+                return self.rows
+
+        class InvalidAliasConnection(FakeConnection):
+            def __init__(self, rows):
+                self.cursor_instance = InvalidAliasCursor(rows)
+                self.transactions = 0
+
+        billing = InvalidAliasConnection([
+            ("ledger-1", 10, 100, "yookassa_topup", "payment-ref",
+             {"payment_id": "pay-1"}, self.start),
+        ])
+        result = discover_token_revenue_scope(
+            billing, FakeConnection([]), period_start=self.start, period_end=self.end,
+        )
+        self.assertFalse(result["is_discovery_complete"])
+        self.assertIn(
+            {"reason": "invalid_workspace_account_identity_mapping"},
+            result["blockers"],
+        )
+        self.assertEqual(result["linked_workspace_aliases"], [])
+        self.assertEqual(result["linked_workspace_alias_count"], 0)
 
 
 if __name__ == "__main__":
