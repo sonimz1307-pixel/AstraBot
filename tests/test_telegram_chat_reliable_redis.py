@@ -285,5 +285,33 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
         self.assertEqual(await self.redis.hget(submission_key, "status"), "enqueued")
 
 
+    async def test_enqueue_receipt_requires_live_stream_entry_for_confirmation(self):
+        job = {
+            "job_id": self.job_id,
+            "kind": "tg_ai_chat",
+            "chat_id": 70005,
+            "user_id": 70005,
+            "text": "synthetic receipt test",
+        }
+        await queue_redis.enqueue_reliable_job(job, queue_name=self.queue_name)
+        self.assertIs(await queue_redis.reliable_job_was_enqueued(
+            queue_name=self.queue_name, job_id=self.job_id,
+        ), True)
+
+        received = await queue_redis.dequeue_reliable_job(
+            queue_name=self.queue_name,
+            consumer_name="telegram-chat-receipt-test",
+            timeout_sec=1,
+            stale_after_sec=60,
+        )
+        self.assertIsNotNone(received)
+        self.assertTrue(await queue_redis.ack_reliable_job(
+            queue_name=self.queue_name, job=received,
+        ))
+        self.assertIsNone(await queue_redis.reliable_job_was_enqueued(
+            queue_name=self.queue_name, job_id=self.job_id,
+        ))
+
+
 if __name__ == "__main__":
     unittest.main()

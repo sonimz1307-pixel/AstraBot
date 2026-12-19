@@ -654,12 +654,12 @@ async def enqueue_reliable_job(
 if redis.call('EXISTS', KEYS[2]) == 1 then
     return 0
 end
-redis.call('XADD', KEYS[1], '*', 'payload', ARGV[1], 'job_id', ARGV[2])
+local stream_id = redis.call('XADD', KEYS[1], '*', 'payload', ARGV[1], 'job_id', ARGV[2])
 local ttl = tonumber(ARGV[3]) or 0
 if ttl > 0 then
-    redis.call('SET', KEYS[2], '1', 'EX', ttl)
+    redis.call('SET', KEYS[2], stream_id, 'EX', ttl)
 else
-    redis.call('SET', KEYS[2], '1')
+    redis.call('SET', KEYS[2], stream_id)
 end
 return 1
 """
@@ -684,10 +684,20 @@ async def reliable_job_was_enqueued(*, queue_name: str, job_id: str) -> Optional
     if not str(job_id or "").strip():
         return False
     dedupe_key = _reliable_dedupe_key(queue_name, job_id)
+    stream = _reliable_stream_key(queue_name)
     for attempt in range(1, _REDIS_ENQUEUE_ATTEMPTS + 1):
         try:
             r = await get_redis(queue_name)
-            return bool(await r.exists(dedupe_key))
+            receipt = await r.get(dedupe_key)
+            if receipt is None:
+                return False
+            # Legacy receipts stored only "1"; they prove an earlier enqueue
+            # attempt but cannot prove that its stream entry is still present.
+            stream_id = str(receipt).strip()
+            if not re.fullmatch(r"[0-9]+-[0-9]+", stream_id):
+                return None
+            entry = await r.xrange(stream, min=stream_id, max=stream_id, count=1)
+            return True if entry else None
         except (RedisTimeoutError, RedisConnectionError) as exc:
             print(
                 f"[queue_redis] Redis enqueue proof error attempt={attempt}/{_REDIS_ENQUEUE_ATTEMPTS} "
