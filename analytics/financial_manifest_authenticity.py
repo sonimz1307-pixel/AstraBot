@@ -13,6 +13,7 @@ manifest's account/period declarations.
 import base64
 import hashlib
 import json
+import os
 import re
 from datetime import date, datetime
 
@@ -43,6 +44,64 @@ def _calendar_date(value, field):
         raise FinancialManifestVerificationError(f"{field} must be canonical YYYY-MM-DD")
     return parsed
 
+
+
+def load_trusted_financial_manifest_public_keys(environ=None):
+    """Load operator-managed Ed25519 public keys from deployment environment.
+
+    NABEX_FINANCIAL_MANIFEST_PUBLIC_KEYS_JSON must be a JSON object mapping
+    canonical key IDs to base64-encoded 32-byte public keys. This setting must
+    be controlled by deployment operators, never by an import request.
+    """
+    env = os.environ if environ is None else environ
+    raw = env.get("NABEX_FINANCIAL_MANIFEST_PUBLIC_KEYS_JSON")
+    if not isinstance(raw, str) or not raw.strip():
+        raise FinancialManifestVerificationError(
+            "Trusted financial manifest public-key registry is not configured"
+        )
+
+    def reject_duplicate_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise FinancialManifestVerificationError(
+                    "Trusted public-key registry contains duplicate key IDs"
+                )
+            result[key] = value
+        return result
+
+    try:
+        registry = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
+    except FinancialManifestVerificationError:
+        raise
+    except (ValueError, TypeError):
+        raise FinancialManifestVerificationError(
+            "Trusted public-key registry is not valid JSON"
+        ) from None
+    if not isinstance(registry, dict) or not registry:
+        raise FinancialManifestVerificationError(
+            "Trusted public-key registry must be a non-empty JSON object"
+        )
+    validated = {}
+    for key_id, encoded_key in registry.items():
+        if (not isinstance(key_id, str) or not key_id
+                or key_id != key_id.strip()
+                or not isinstance(encoded_key, str)):
+            raise FinancialManifestVerificationError(
+                "Trusted public-key registry contains an invalid entry"
+            )
+        try:
+            public_key = base64.b64decode(encoded_key, validate=True)
+        except (ValueError, TypeError):
+            raise FinancialManifestVerificationError(
+                "Trusted public-key registry contains invalid base64"
+            ) from None
+        if len(public_key) != 32:
+            raise FinancialManifestVerificationError(
+                "Trusted Ed25519 public keys must be exactly 32 bytes"
+            )
+        validated[key_id] = encoded_key
+    return validated
 
 def verify_signed_financial_manifest(
     manifest, *, document_contents, trusted_public_keys,
