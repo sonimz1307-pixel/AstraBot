@@ -215,6 +215,22 @@ class Kling3KieReliableWorkerTests(unittest.TestCase):
         self.assertNotIn("add_tokens(", source)
         self.assertNotIn("enqueue_job(job, queue_name=queue_name)", source)
 
+    def test_charge_metadata_matches_kling_sql_candidate_contract(self):
+        handler = (ROOT / "kling3_kie_telegram_handler.py").read_text(encoding="utf-8")
+        billing = (ROOT / "wan3_billing.py").read_text(encoding="utf-8")
+        candidate = (ROOT / "docs" / "NANO_BANANA_3_CHARGE_CANDIDATE.sql").read_text(encoding="utf-8")
+        for field in (
+            "provider", "model", "origin", "mode", "kie_mode", "duration",
+            "wan3_job_id", "wan3_queue_name", "wan3_refund_reason", "wan3_refund_tokens",
+        ):
+            self.assertIn(f'"{field}"', handler)
+            self.assertIn(f"p_meta->>'{field}'", candidate)
+        self.assertIn('reason="kling3_kie_create"', handler)
+        self.assertIn('"kling3_kie_create"', billing)
+        self.assertIn("KLING3_KIE_QUEUE_NAME", handler)
+        self.assertIn('os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie")', handler)
+        self.assertIn('os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie")', (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8"))
+
 
 class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
