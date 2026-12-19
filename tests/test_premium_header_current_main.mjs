@@ -146,7 +146,7 @@ try {
   await workspaceThemeToggle.click();
   await page.waitForTimeout(220);
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark', 'Workspace theme control must switch the entire app to dark.');
-  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--text').trim()), '#f7f4ef');
+  assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--text').trim()), '#f5f0e8');
   await workspaceThemeToggle.click();
   await page.waitForTimeout(220);
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light', 'Workspace theme control must switch the entire app to light.');
