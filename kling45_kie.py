@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from typing import Any, Dict, Optional
 
@@ -58,8 +59,11 @@ def normalize_kling45_prompt(value: Any) -> str:
 
 def normalize_kling45_duration(value: Any) -> int:
     try:
-        duration = int(value)
-    except (TypeError, ValueError):
+        numeric_duration = float(value)
+        if not math.isfinite(numeric_duration) or not numeric_duration.is_integer():
+            raise ValueError("duration is not an integer")
+        duration = int(numeric_duration)
+    except (TypeError, ValueError, OverflowError):
         raise Kling45KieError("Kling 4.5 duration must be an integer from 3 to 45 seconds")
     if duration < 3 or duration > 45:
         raise Kling45KieError("Kling 4.5 duration must be from 3 to 45 seconds")
