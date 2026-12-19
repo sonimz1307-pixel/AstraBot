@@ -84,12 +84,19 @@ def parse_provider_cost_csv(content):
             raise ValueError(f"Invalid currency at CSV line {line_number}")
         incurred_text = _required(row, "incurred_at")
         try:
-            incurred_at = datetime.fromisoformat(incurred_text.replace("Z", "+00:00"))
+            # Preserve calendar dates as dates. datetime.fromisoformat also
+            # accepts YYYY-MM-DD and turns it into a naive midnight datetime,
+            # which loses the distinction needed by downstream coverage checks.
+            incurred_at = date.fromisoformat(incurred_text)
         except ValueError:
             try:
-                incurred_at = date.fromisoformat(incurred_text)
+                incurred_at = datetime.fromisoformat(incurred_text.replace("Z", "+00:00"))
+                if incurred_at.tzinfo is None or incurred_at.utcoffset() is None:
+                    raise ValueError
             except ValueError:
-                raise ValueError(f"Invalid incurred_at at CSV line {line_number}") from None
+                raise ValueError(
+                    f"Invalid incurred_at at CSV line {line_number}; timestamps require a timezone"
+                ) from None
         source_document = _required_identifier(row, "source_document")
 
         record = {
