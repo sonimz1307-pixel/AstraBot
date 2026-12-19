@@ -49,13 +49,14 @@ def charge_wan3_once(
     tokens: int,
     *,
     ref_id: str,
+    reason: str = WAN3_CHARGE_REASON,
     meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Atomically debit Wan 3.0 tokens and write the charge ledger row.
 
     This RPC is the V5 money boundary. PostgreSQL locks the canonical balance row,
     checks funds, debits it and inserts ``bot_balance_ledger`` in one transaction.
-    The operation is idempotent for ``(reason='wan3_video', ref_id)``.
+    The operation is idempotent for the supplied ``(reason, ref_id)`` pair.
 
     There is intentionally no fallback to ``billing_db.add_tokens``: deploying V5
     application code without the V5 SQL must fail closed rather than re-introduce
@@ -70,6 +71,9 @@ def charge_wan3_once(
     ref_uuid = _wan3_charge_uuid(ref_id)
     uid = int(resolve_billing_user_id(int(user_id)))
     ledger_id = str(uuid4())
+    charge_reason = str(reason or WAN3_CHARGE_REASON).strip()
+    if not charge_reason:
+        raise ValueError("Wan 3.0 atomic charge requires a ledger reason")
     charge_meta = dict(meta or {})
     charge_meta.setdefault("wan3_recovery_open", True)
     charge_meta.setdefault("wan3_recovery_opened_at", _now_iso())
@@ -80,7 +84,7 @@ def charge_wan3_once(
             {
                 "p_telegram_user_id": uid,
                 "p_amount": amount,
-                "p_reason": WAN3_CHARGE_REASON,
+                "p_reason": charge_reason,
                 "p_ref_id": ref_uuid,
                 "p_meta": charge_meta,
                 "p_ledger_id": ledger_id,
