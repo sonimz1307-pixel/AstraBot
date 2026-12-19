@@ -40,6 +40,38 @@ def _calls(node):
 
 
 class Kling3TurboReliableWorkerTests(unittest.TestCase):
+    def test_telegram_handler_uses_atomic_charge_and_refund_not_add_tokens(self):
+        source = (ROOT / "kling3_turbo_telegram_handler.py").read_text(encoding="utf-8")
+        self.assertIn("charge_wan3_once(", source)
+        self.assertIn("refund_wan3_once(", source)
+        self.assertIn("mark_wan3_refund_pending(", source)
+        self.assertIn('reason="kling3_turbo_create"', source)
+        self.assertNotIn("add_tokens(", source)
+        self.assertNotIn("add_tokens,", source)
+
+    def test_worker_refund_uses_atomic_rpc_not_check_then_add(self):
+        tree = _tree("app/services/workspace_worker_jobs.py")
+        processor = _function(tree, "process_tg_kling3_turbo_video_job")
+        refund = next(
+            node for node in ast.walk(processor)
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "_refund_once"
+        )
+        calls = _calls(refund)
+        self.assertIn("refund_wan3_once", calls)
+        self.assertIn("mark_wan3_refund_reconciled", calls)
+        self.assertNotIn("add_tokens", calls)
+
+    def test_charge_and_refund_sql_candidates_allow_turbo_source_pair(self):
+        charge = (ROOT / "docs" / "NANO_BANANA_3_CHARGE_CANDIDATE.sql").read_text(encoding="utf-8")
+        refund = (ROOT / "docs" / "KLING3_ATOMIC_REFUND_CANDIDATE.sql").read_text(encoding="utf-8")
+        billing = (ROOT / "seedance25_billing.py").read_text(encoding="utf-8")
+        self.assertIn("'kling3_turbo_create'", charge)
+        self.assertIn("KLING3_TURBO_INVALID_METADATA", charge)
+        self.assertIn("'kling3_turbo_refund' THEN 'kling3_turbo_create'", refund)
+        self.assertIn("'kling3_turbo_create'", refund)
+        self.assertIn('"kling3_turbo_refund": "kling3_turbo_create"', billing)
+
+
     def test_existing_worker_starts_dedicated_turbo_consumer(self):
         tree = _tree("worker_workspace_media.py")
         main = _function(tree, "main")
