@@ -11,6 +11,40 @@ Status: read-only design review. No live data was read and no production behavio
 - Missing input is represented as unavailable (`None`), not a verified zero-row result.
 - The adapter does not prove complete coverage of live bank statements, provider invoices, refunds, partner reversals, or operating expenses.
 
+## Existing Telegram tagged-start counters (main branch source review)
+
+The existing `main` branch already contains a separate, non-financial Telegram
+start counter. Source review of `main.py`, `telegram_seo_attribution.py`,
+`telegram_seo_counters.py`, `app/routers/admin_top.py`, and the related
+unit tests found:
+
+- The bot calls the aggregate counter only after `record_seo_start` accepts
+  the event. Therefore both `NABEX_SEO_START_LOGGING=1` and
+  `NABEX_SEO_COUNTERS_ENABLED=1` are required for Redis counter writes.
+- The accepted event is a private-chat `/start seo_<allowlisted-source>`
+  message; edited messages and ordinary referral payloads are excluded.
+- The Redis deduplication key stores SHA-256 of Telegram `update_id`, not a
+  customer/chat identifier. This digest is still deterministic pseudonymous
+  event metadata and must be included in privacy/retention review.
+- Deduplication keys expire 9 days after the event's UTC day; daily aggregate
+  hashes expire 91 days after that day. The admin endpoint reads a rolling
+  30-day window and calls the existing admin authorization guard.
+- These are source-code facts. Runtime environment values, actual Redis
+  activation, live counts, and Production behavior were not inspected.
+
+The existing `nabex_seo_links.py` is a dry-run preview utility, not a publisher.
+Its current allowlist maps ten non-blog entry pages and one blog article
+(`video_calc`). It rewrites only existing plain bot links; it does not add
+missing article CTAs or write files. The current connected GitHub repositories
+do not contain the NABEX public blog source tree, so complete article-by-article
+CTA coverage cannot be verified or changed from this repository review.
+
+Integration rule: do not create a second counter or duplicate Redis namespace.
+Any future blog attribution should extend the existing allowlisted source
+contract and retain the current separation between non-financial start counts
+and the synthetic financial conversion prototype. Do not enable either
+feature flag or alter live settings as part of this offline work.
+
 ## Retention policy discrepancy — release blocker
 The repository currently contains multiple different retention concepts:
 - Source contract proposes up to 60 days for prospective touch records.
