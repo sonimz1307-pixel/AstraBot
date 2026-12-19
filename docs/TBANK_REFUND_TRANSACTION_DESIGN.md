@@ -158,3 +158,36 @@ Therefore do not implement a simplistic `current_balance -= purchased_tokens` re
 A future design could introduce `token_lots` keyed by source ledger entry and `token_lot_consumptions` keyed by debit ledger entry, with integer token quantities, unique source/debit references, and a deterministic consumption order. A refund would then know remaining unconsumed units per purchase. Historical rows without trustworthy allocation remain `unknown_provenance` and require manual policy; no guessed backfill.
 
 No schema or runtime changes are authorized by this design note.
+## 8. Additional direct audit of the current T-Bank application handler
+
+Read-only inspection of `app/services/tbank_payments.py` on `main` confirms these concrete release blockers:
+
+1. `CANCELED` currently includes `REVERSED` and `REFUNDED` alongside pre-settlement statuses. `reconcile()` sends all of them to `cancel_pending()`, which only updates orders whose local state is `pending`. An already-applied sale is therefore not compensated.
+2. `PARTIAL_REVERSED` is not in the notification allowlist. `PARTIAL_REFUNDED` is allowed by `matches_order()` but is not in the `CANCELED` status set, so the handler can accept the notice and then fail to reconcile it.
+3. `matches_order()` assumes `GetState.Amount` can be less than or equal to the original amount for `REVERSED`, `REFUNDED`, and `PARTIAL_REFUNDED`. This is not established by the documented response schema. The original amount must remain immutable and refund amounts must come from an independently verified provider field/event.
+4. `reconcile()` only enters the provider `GetState` path for `pending` orders, or a confirmed notice against a locally canceled order. An already `applied` order does not enter refund reconciliation at all.
+5. The partner commission is delivered after purchase through a separate idempotent RPC keyed by the original payment. The inspected path has no refund-aware commission reversal or payout-state policy.
+
+### Required status handling
+
+- `CANCELED`, `REJECTED`, `DEADLINE_EXPIRED`: pending sale did not settle; cancel only a still-pending local order after verifying provider identity.
+- `REVERSED`, `PARTIAL_REVERSED`: authorization reversal path; do not treat as a refund of a settled sale. Confirm the payment never settled before closing a pending order.
+- `REFUNDED`, `PARTIAL_REFUNDED`: settled-payment refund reconciliation. This must be a separate path that can locate an already-applied order and apply only a verified cumulative refund delta exactly once.
+- Unknown, contradictory, stale, or incomplete provider evidence: retain accounting and entitlement state, mark reconciliation for review, and retry only when a new authoritative snapshot/event is available.
+
+### Subscription entitlement policy
+
+The existing purchase RPC creates a new active subscription row and marks all currently active rows for that user as `replaced`. The new row's expiry may be extended from the latest prior expiry for the same plan. A refund must therefore target the subscription row linked to the refunded T-Bank order (`source='tbank'`, `payment_id=order.id`), not cancel whichever row is currently active. If later purchases extended a term, remove only the refunded purchase's attributable entitlement where the underlying term model can prove it; otherwise route to review. Never shorten or cancel a later independently paid entitlement.
+
+### Partner commission and payout policy
+
+- A refund must be linked to the original `source_payment_id` and the exact commission row.
+- If commission is still unpaid and available, a compensating adjustment may be designed against that commission only, with an immutable reason and idempotency key.
+- If commission has moved to pending payout, paid, or a payout is in-flight, do not silently make the partner balance negative or rewrite historical payout rows. Create a review/receivable workflow and require a separately authorized settlement policy.
+- Before implementation, inspect the installed `partner_mark_payout_paid`, `partner_reject_payout`, and payout-creation RPC definitions and their constraints in the correct staging database. Repository SQL alone is not proof of what is installed.
+
+### Next implementation gate
+
+Before wiring any refund path, require: (a) provider-supported authoritative cumulative refund evidence; (b) a persisted immutable refund-event identity and cumulative watermark; (c) a single transaction that locks the original order and writes the refund event/watermark/compensation together; (d) explicit subscription, token, and partner disposition states; (e) tests for duplicate, concurrent, stale, out-of-order, partial-to-full, post-payout, and later-subscription scenarios.
+
+No runtime code, production code, schema, or database was changed by this audit.
