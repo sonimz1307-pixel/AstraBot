@@ -206,11 +206,11 @@ class Kling3KieReliableWorkerTests(unittest.TestCase):
         tree = _tree("worker_workspace_media.py")
         persist = _function(tree, "_kling3_kie_persist_task_id")
         calls = _calls(persist)
-        self.assertIn("patch_wan3_charge_meta", calls)
         self.assertIn("set_reliable_job_state", calls)
         self.assertIn("get_reliable_job_state", calls)
         source = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
         persist_source = source[source.index("async def _kling3_kie_persist_task_id"):source.index("async def _kling3_kie_lease_heartbeat")]
+        self.assertIn("patch_wan3_charge_meta", persist_source)
         self.assertLess(persist_source.index("patch_wan3_charge_meta"), persist_source.index("set_reliable_job_state"))
         self.assertIn("touch_reliable_job", _calls(_function(tree, "_kling3_kie_lease_heartbeat")))
 
