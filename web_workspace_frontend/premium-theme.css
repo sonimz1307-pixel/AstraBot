@@ -985,3 +985,24 @@ html[data-theme="light"] #showcaseStudios .section-kicker {
   background: rgba(255, 174, 62, 0.13) !important;
   border-color: rgba(184, 116, 35, 0.22) !important;
 }
+
+/* Give the media showcase rows their own warm canvas in light mode.
+   Individual video/media cards remain intentionally graphite. */
+html[data-theme="light"] body.showcase-view .featured-strip,
+html[data-theme="light"] body.showcase-view .trust-strip {
+  box-sizing: border-box;
+  padding: 14px;
+  border: 1px solid var(--stroke) !important;
+  border-radius: 24px;
+  background: linear-gradient(145deg, #fffefa 0%, #f5eee2 100%) !important;
+  box-shadow: var(--shadow);
+}
+
+@media (max-width: 900px) {
+  html[data-theme="light"] body.showcase-view .featured-strip,
+  html[data-theme="light"] body.showcase-view .trust-strip {
+    padding: 10px;
+    border-radius: 18px;
+  }
+}
+
