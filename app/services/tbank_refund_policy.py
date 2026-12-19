@@ -13,6 +13,8 @@ STATUS_ACTIONS = {
     "REJECTED": "payment_not_settled",
     "DEADLINE_EXPIRED": "payment_not_settled",
     "CONFIRMED": "settled_payment",
+    "REFUNDING": "refund_in_progress",
+    "REVERSING": "reversal_in_progress",
     "REVERSED": "authorization_released",
     "PARTIAL_REVERSED": "authorization_partially_released",
     "REFUNDED": "refund_reconciliation",
