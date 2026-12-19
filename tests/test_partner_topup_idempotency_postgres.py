@@ -139,7 +139,7 @@ class PartnerTopupIdempotencyPostgresTests(unittest.TestCase):
                 conn.execute(FIXTURE, prepare=False)
                 conn.execute(MIGRATION.read_text(encoding="utf-8"), prepare=False)
 
-            def call(payment_id, referred_user_id):
+            def call(payment_id, referred_user_id, amount="100.00", tokens=100, provider="yookassa"):
                 with psycopg.connect(test_dsn, autocommit=True) as conn:
                     return conn.execute(
                         """
@@ -147,7 +147,7 @@ class PartnerTopupIdempotencyPostgresTests(unittest.TestCase):
                             %s, %s, %s, %s, %s, %s::jsonb
                         )
                         """,
-                        (referred_user_id, payment_id, "100.00", 100, "yookassa", "{}"),
+                        (referred_user_id, payment_id, amount, tokens, provider, "{}"),
                     ).fetchone()[0]
 
             # Sequential retry: the existing pre-check returns duplicate successfully.
@@ -192,9 +192,13 @@ class PartnerTopupIdempotencyPostgresTests(unittest.TestCase):
             # Existing payment ID with a changed immutable payload must fail closed.
             conflicts = [
                 call("sequential-payment", 999),
+                call("sequential-payment", 1, amount="101.00"),
+                call("sequential-payment", 1, tokens=101),
+                call("sequential-payment", 1, provider="tbank"),
             ]
-            self.assertFalse(conflicts[0]["ok"])
-            self.assertEqual(conflicts[0]["reason"], "payment_identity_payload_conflict")
+            for conflict in conflicts:
+                self.assertFalse(conflict["ok"])
+                self.assertEqual(conflict["reason"], "payment_identity_payload_conflict")
 
             with psycopg.connect(test_dsn) as conn:
                 unchanged = conn.execute(
