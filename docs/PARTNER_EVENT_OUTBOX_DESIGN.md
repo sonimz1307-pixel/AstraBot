@@ -52,6 +52,25 @@ the live no-referral RPC response. Do not infer this behavior from the resolver
 or from the disposable SQL contract lab. Confirm it only against an approved
 staging billing schema/RPC, without querying or changing Production.
 
+## Source payment identity constraint
+
+The current partner commission table preflight requires a global unique
+constraint on `source_payment_id`, not a composite unique constraint on
+(`payment_provider`, `source_payment_id`). Existing payment paths currently
+namespace some identities (for example T-Bank uses a `tb-` prefix and Telegram
+Stars uses `stars:`), while YooKassa uses its provider payment ID directly.
+This reduces practical collisions but is not equivalent to a database-enforced
+provider-scoped identity.
+
+Before a production schema change, choose and verify one canonical strategy:
+1. migrate the commission uniqueness constraint to
+   (`payment_provider`, `source_payment_id`) after auditing existing rows and
+   all RPCs; or
+2. formally guarantee a provider-prefixed canonical source ID in every caller
+   and test that contract across YooKassa, T-Bank and Telegram Stars.
+
+Do not claim provider-scoped uniqueness from the current global constraint.
+
 ## Required production architecture
 
 1. **Atomic source transaction.** The authoritative payment-application RPC must
