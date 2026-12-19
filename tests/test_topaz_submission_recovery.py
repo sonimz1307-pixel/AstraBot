@@ -27,6 +27,7 @@ class TopazSubmissionRecoveryTests(unittest.TestCase):
         self.assertIn("TOPAZ_SUBMISSION_MARKER", block)
         self.assertIn("Topaz prior submission outcome is ambiguous", block)
         self.assertIn('"provider_task_id": task', block)
+        self.assertIn('"updated_at": ww._utc_now_iso()', block)
         self.assertIn("prediction_id=topaz_task_id or None", block)
         self.assertLess(block.index("_persist_topaz_task_id(topaz_task_id)"), block.index("ww._run_workspace_topaz("))
 
