@@ -393,5 +393,26 @@ class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
         self.send_message.assert_awaited_once()
 
 
+    async def test_video_delivery_failure_after_provider_success_never_refunds(self):
+        self.send_video.side_effect = RuntimeError("Telegram delivery timeout")
+        with patch.object(
+            jobs, "create_kling3_kie_task",
+            new=AsyncMock(return_value={"data": {"taskId": "kie-task-delivery"}}),
+        ), patch.object(
+            jobs, "get_kling3_kie_task", new=AsyncMock(return_value={"state": "success"})
+        ), patch.object(
+            jobs, "normalize_kling3_kie_task",
+            return_value={"status": "succeeded", "finished": True, "video_url": "https://cdn.example/video.mp4"},
+        ), patch.object(jobs, "refund_wan3_once") as refund:
+            with self.assertRaisesRegex(RuntimeError, "requires retry without refund"):
+                await jobs.process_tg_kling3_kie_video_job(
+                    self.job,
+                    on_provider_task_id=AsyncMock(),
+                    before_provider_submit=AsyncMock(),
+                )
+        refund.assert_not_called()
+        self.send_video.assert_awaited_once()
+
+
 if __name__ == "__main__":
     unittest.main()
