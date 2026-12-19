@@ -116,11 +116,6 @@ async def create_kling45_task(
     prompt_text = str(prompt or "").strip()
     if not prompt_text:
         raise Kling45KieError("Kling 4.5 prompt is required")
-    english_chars = sum(1 for char in prompt_text if ord(char) < 128)
-    other_chars = len(prompt_text) - english_chars
-    weighted_prompt_budget = (english_chars / 52000.0) + (other_chars / 22000.0)
-    if weighted_prompt_budget > 1.0:
-        raise Kling45KieError("Kling 4.5 prompt exceeds the documented weighted text limit")
     duration_value = normalize_kling45_duration(duration)
     resolution_value = normalize_kling45_resolution(resolution)
     aspect_value = normalize_kling45_aspect_ratio(aspect_ratio)
