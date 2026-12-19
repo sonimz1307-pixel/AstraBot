@@ -30,6 +30,24 @@ class TopazSubmissionRecoveryTests(unittest.TestCase):
         self.assertIn("prediction_id=topaz_task_id or None", block)
         self.assertLess(block.index("_persist_topaz_task_id(topaz_task_id)"), block.index("ww._run_workspace_topaz("))
 
+    def test_topaz_source_image_is_persisted_before_enqueue_and_reused_on_recovery(self):
+        router = (ROOT / "app" / "routers" / "web_workspace_api.py").read_text(encoding="utf-8")
+        start = router.index("async def workspace_image_run")
+        end = router.index('@router.post("/image/action")', start)
+        route = router[start:end]
+        persist = route.index('{"source_image_url": source_image_url}')
+        verify = route.index('.select("source_image_url")', persist)
+        enqueue = route.index('await (enqueue_image26_job if provider == "gpt_image_26" else enqueue_job)', verify)
+        self.assertLess(persist, verify)
+        self.assertLess(verify, enqueue)
+
+        jobs = (ROOT / "app" / "services" / "workspace_worker_jobs.py").read_text(encoding="utf-8")
+        start = jobs.index('elif provider == "topaz_photo":')
+        end = jobs.index('elif provider in {"two_images", "nano_banana_pro"}:', start)
+        block = jobs[start:end]
+        self.assertIn('topaz_row.get("source_image_url")', block)
+        self.assertIn('prediction_id=topaz_task_id or None', block)
+
     def test_topaz_workspace_billing_uses_atomic_charge_and_refund(self):
         source = (ROOT / "app" / "routers" / "web_workspace_api.py").read_text(encoding="utf-8")
         start = source.index("    charged = False", source.index("async def workspace_image_run"))
