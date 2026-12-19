@@ -86,6 +86,21 @@ class Kling45BillingTests(unittest.TestCase):
             ))
         self.assertEqual(refund.call_args.kwargs["reason"], "kling45_video_refund")
 
+    def test_refund_idempotent_replay_is_confirmed_after_source_guard_verification(self):
+        with patch.object(kling45_billing, "refund_seedance25_once", return_value=False) as refund:
+            self.assertTrue(kling45_billing.refund_kling45_once(
+                7, 20, ref_id="00000000-0000-0000-0000-000000000123",
+            ))
+        refund.assert_called_once()
+
+    def test_refund_rejects_non_positive_amount(self):
+        with patch.object(kling45_billing, "refund_seedance25_once") as refund:
+            with self.assertRaisesRegex(ValueError, "must be positive"):
+                kling45_billing.refund_kling45_once(
+                    7, 0, ref_id="00000000-0000-0000-0000-000000000123",
+                )
+        refund.assert_not_called()
+
     def test_refund_metadata_does_not_invent_provider_field(self):
         with patch.object(kling45_billing, "refund_seedance25_once", return_value=True) as refund:
             kling45_billing.refund_kling45_once(
