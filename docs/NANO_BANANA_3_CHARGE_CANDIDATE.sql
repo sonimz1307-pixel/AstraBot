@@ -191,7 +191,7 @@ COMMIT;
         or p_meta->>'model' is distinct from 'Kling 3.0 - New'
         or p_meta->>'origin' is distinct from 'telegram'
         or coalesce(p_meta->>'mode', '') not in ('text_to_video', 'image_to_video', 'multi_shot')
-        or coalesce(p_meta->>'kie_mode', '') not in ('standard', 'pro')
+        or coalesce(p_meta->>'kie_mode', '') not in ('std', 'pro', '4K')
         or coalesce(p_meta->>'duration', '') !~ '^[1-9][0-9]*
     -- Keep the original advisory-lock namespace so calls already deployed for
     -- Wan 3.0 and new Seedance 2.5 calls serialize on the same ref boundary.
