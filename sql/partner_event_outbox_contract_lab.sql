@@ -10,6 +10,7 @@ CREATE TABLE partner_outbox_lab.payments (
   user_id bigint NOT NULL CHECK (user_id > 0),
   amount_kopecks bigint NOT NULL CHECK (amount_kopecks > 0),
   tokens bigint NOT NULL CHECK (tokens > 0),
+  partner_eligible boolean NOT NULL DEFAULT false,
   applied_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   PRIMARY KEY (provider, payment_id)
 );
@@ -55,6 +56,28 @@ CREATE INDEX partner_outbox_lab_due_idx
   ON partner_outbox_lab.partner_event_outbox (next_attempt_at, event_id)
   WHERE state IN ('pending', 'processing');
 
+-- Reconciliation must also find legacy applied payments created before
+-- the outbox existed. Atomic writes protect new transactions; they do not
+-- retroactively create events for historical rows.
+CREATE VIEW partner_outbox_lab.payment_event_reconciliation AS
+SELECT
+  p.provider,
+  p.payment_id,
+  CASE
+    WHEN l.payment_id IS NULL THEN 'missing_ledger'
+    WHEN p.partner_eligible AND o.event_id IS NULL THEN 'missing_outbox'
+    WHEN p.partner_eligible AND (
+      o.payment_amount_kopecks <> p.amount_kopecks
+      OR o.purchased_tokens <> p.tokens
+    ) THEN 'outbox_payload_mismatch'
+    ELSE 'matched'
+  END AS disposition
+FROM partner_outbox_lab.payments p
+LEFT JOIN partner_outbox_lab.balance_ledger l
+  ON l.provider=p.provider AND l.payment_id=p.payment_id
+LEFT JOIN partner_outbox_lab.partner_event_outbox o
+  ON o.provider=p.provider AND o.source_payment_id=p.payment_id;
+
 CREATE TABLE partner_outbox_lab.partner_commissions (
   commission_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   provider text NOT NULL,
@@ -96,8 +119,12 @@ CREATE OR REPLACE FUNCTION partner_outbox_lab.apply_payment(
 ) RETURNS boolean LANGUAGE plpgsql AS $$
 DECLARE v_existing partner_outbox_lab.payments%ROWTYPE;
 BEGIN
-  INSERT INTO partner_outbox_lab.payments(provider,payment_id,user_id,amount_kopecks,tokens)
-  VALUES (p_provider,p_payment_id,p_user_id,p_amount_kopecks,p_tokens)
+  INSERT INTO partner_outbox_lab.payments(
+    provider,payment_id,user_id,amount_kopecks,tokens,partner_eligible
+  )
+  VALUES (
+    p_provider,p_payment_id,p_user_id,p_amount_kopecks,p_tokens,p_referred_user_id > 0
+  )
   ON CONFLICT (provider,payment_id) DO NOTHING;
 
   IF NOT FOUND THEN
@@ -234,6 +261,31 @@ BEGIN
   END IF;
 END;
 $rollback$;
+
+-- Historical applied payments from before outbox rollout are not repaired
+-- by replaying the already-applied payment. Reconciliation must surface them.
+INSERT INTO partner_outbox_lab.payments(
+  provider,payment_id,user_id,amount_kopecks,tokens,partner_eligible
+) VALUES ('yookassa','yk-legacy-no-outbox',808,9000,450,true);
+INSERT INTO partner_outbox_lab.balance_ledger(provider,payment_id,user_id,token_delta)
+VALUES ('yookassa','yk-legacy-no-outbox',808,450);
+
+DO $reconciliation$
+DECLARE v_disposition text;
+BEGIN
+  SELECT disposition INTO v_disposition
+  FROM partner_outbox_lab.payment_event_reconciliation
+  WHERE provider='yookassa' AND payment_id='yk-legacy-no-outbox';
+  IF v_disposition <> 'missing_outbox' THEN
+    RAISE EXCEPTION 'legacy missing outbox was not detected: %',v_disposition;
+  END IF;
+
+  IF (SELECT count(*) FROM partner_outbox_lab.payment_event_reconciliation
+      WHERE disposition='missing_outbox') <> 1 THEN
+    RAISE EXCEPTION 'unexpected missing outbox reconciliation count';
+  END IF;
+END;
+$reconciliation$;
 
 -- Commission ledger is the final idempotency boundary, even if delivery repeats.
 DO $commission$
