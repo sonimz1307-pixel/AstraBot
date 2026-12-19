@@ -6,6 +6,7 @@ on:
     paths:
       - 'sql/20261219_tbank_refund_staging_preflight.sql'
       - 'sql/20261219_tbank_refund_transaction_lab.sql'
+      - 'sql/20261219_tbank_entitlement_partner_lab.sql'
       - 'app/services/tbank_refund_policy.py'
       - 'tests/test_tbank_refund_policy.py'
       - 'docs/TBANK_REFUND_DESIGN.md'
@@ -85,6 +86,10 @@ jobs:
           SQL
       - name: Remove disposable refund transaction lab
         run: sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -c "DROP SCHEMA refund_lab CASCADE"
+      - name: Run disposable subscription and partner refund contract lab
+        run: |
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -f sql/20261219_tbank_entitlement_partner_lab.sql
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -c "DROP SCHEMA entitlement_partner_lab CASCADE"
       - name: Run metadata preflight against empty disposable database
         run: |
           sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -f sql/20261219_tbank_refund_staging_preflight.sql
