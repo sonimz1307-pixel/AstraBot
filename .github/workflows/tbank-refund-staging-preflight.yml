@@ -9,6 +9,8 @@ on:
       - 'sql/20261219_tbank_entitlement_partner_lab.sql'
       - 'sql/20261219_tbank_financial_reporting_lab.sql'
       - 'app/services/tbank_refund_policy.py'
+      - 'app/services/tbank_payments.py'
+      - 'tests/test_tbank_payments.py'
       - 'tests/test_tbank_refund_policy.py'
       - 'docs/TBANK_REFUND_DESIGN.md'
       - 'docs/TBANK_REFUND_TRANSACTION_DESIGN.md'
@@ -27,6 +29,8 @@ jobs:
           python-version: '3.12'
       - name: Test pure verified refund policy
         run: python -m unittest discover -s tests -p 'test_tbank_refund_policy.py' -v
+      - name: Test T-Bank payment and notification flow offline
+        run: python -m unittest discover -s tests -p 'test_tbank_payments.py' -v
       - name: Install disposable PostgreSQL
         run: |
           sudo apt-get update
