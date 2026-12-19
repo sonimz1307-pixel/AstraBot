@@ -85,6 +85,8 @@ class TopazSubmissionRecoveryTests(unittest.TestCase):
         self.assertIn('billing_supabase.table("workspace_image_generations")', block[topaz_guard:stream_check])
         self.assertIn('generation_status not in {"failed", "cancelled"}', block[topaz_guard:stream_check])
         self.assertIn('"topaz_manual_review_required": True', block[topaz_guard:stream_check])
+        self.assertIn('generation_error_code == "topaz_provider_submission_started"', block[topaz_guard:stream_check])
+        self.assertIn('"topaz_provider_submission_started": True', block[topaz_guard:stream_check])
         self.assertLess(topaz_guard, stream_check)
 
     def test_topaz_recovery_is_scanned_and_submission_evidence_is_in_billing_ledger(self):
