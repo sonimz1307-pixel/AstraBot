@@ -8,37 +8,54 @@ from seedance25_billing import REFUND_SOURCE_REASON_BY_REFUND_REASON
 
 
 class Kling45BillingTests(unittest.TestCase):
-    def test_charge_uses_existing_generic_atomic_rpc_and_stable_ref(self):
-        ref = "00000000-0000-0000-0000-000000000123"
+    def _client_with_ledger(self, rows):
         response = MagicMock()
         response.execute.return_value.data = {
             "ok": True, "charged": True, "already_charged": False,
-            "ledger_id": "ledger-1", "balance_tokens": 80, "telegram_user_id": 7,
+            "ledger_id": "rpc-ledger", "balance_tokens": 80, "telegram_user_id": 7,
         }
+        ledger_response = MagicMock()
+        ledger_response.execute.return_value.data = rows
         client = MagicMock()
         client.rpc.return_value = response
+        client.table.return_value.select.return_value.eq.return_value.eq.return_value.eq.return_value.limit.return_value = ledger_response
+        return client
+
+    def test_charge_requires_exact_ledger_debit_after_atomic_rpc(self):
+        ref = "00000000-0000-0000-0000-000000000123"
+        row = {
+            "id": "ledger-verified", "telegram_user_id": 7, "delta_tokens": -20,
+            "reason": "kling45_video", "ref_id": ref, "meta": {"provider_kind": "kling45"},
+        }
+        client = self._client_with_ledger([row])
         with patch.object(kling45_billing, "supabase", client), \
              patch.object(kling45_billing, "resolve_billing_user_id", return_value=7):
             result = kling45_billing.charge_kling45_once(7, 20, ref_id=ref)
         self.assertTrue(result["charged"])
+        self.assertEqual(result["ledger_id"], "ledger-verified")
         args = client.rpc.call_args.args
         self.assertEqual(args[0], "nabex_wan3_charge_once")
         self.assertEqual(args[1]["p_reason"], "kling45_video")
         self.assertEqual(args[1]["p_ref_id"], ref)
-        self.assertEqual(result["ledger_id"], "ledger-verified")
 
     def test_charge_fails_closed_when_rpc_success_has_no_matching_ledger_debit(self):
         ref = "00000000-0000-0000-0000-000000000123"
-        response = MagicMock()
-        response.execute.return_value.data = {"ok": True, "charged": True}
-        client = MagicMock()
-        client.rpc.return_value = response
-        ledger_response = MagicMock()
-        ledger_response.execute.return_value.data = []
-        client.table.return_value.select.return_value.eq.return_value.eq.return_value.eq.return_value.limit.return_value = ledger_response
-        with patch.object(kling45_billing, "supabase", client), \\
+        client = self._client_with_ledger([])
+        with patch.object(kling45_billing, "supabase", client), \
              patch.object(kling45_billing, "resolve_billing_user_id", return_value=7):
             with self.assertRaisesRegex(RuntimeError, "unconfirmed"):
+                kling45_billing.charge_kling45_once(7, 20, ref_id=ref, attempts=1)
+
+    def test_charge_rejects_mismatched_user_amount_or_provider_metadata(self):
+        ref = "00000000-0000-0000-0000-000000000123"
+        row = {
+            "id": "ledger-verified", "telegram_user_id": 8, "delta_tokens": -20,
+            "reason": "kling45_video", "ref_id": ref, "meta": {"provider_kind": "kling45"},
+        }
+        client = self._client_with_ledger([row])
+        with patch.object(kling45_billing, "supabase", client), \
+             patch.object(kling45_billing, "resolve_billing_user_id", return_value=7):
+            with self.assertRaisesRegex(RuntimeError, "does not match"):
                 kling45_billing.charge_kling45_once(7, 20, ref_id=ref, attempts=1)
 
     def test_refund_reason_is_bound_to_exact_kling45_source_debit(self):
