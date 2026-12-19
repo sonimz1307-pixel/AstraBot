@@ -50,6 +50,24 @@ class TokenRevenueHistoryVerificationTests(unittest.TestCase):
         )
         return result, cursor
 
+    def test_exact_workspace_id_collision_with_another_telegram_id_is_rejected(self):
+        from analytics.token_revenue_reconciliation import _resolve_workspace_owner
+        with self.assertRaisesRegex(ValueError, "collides with another workspace account"):
+            _resolve_workspace_owner(10, {10}, {10: {20}})
+
+    def test_unambiguous_exact_workspace_id_is_preserved(self):
+        from analytics.token_revenue_reconciliation import _resolve_workspace_owner
+        self.assertEqual(_resolve_workspace_owner(10, {10}, {10: {10}}), 10)
+
+    def test_single_telegram_alias_resolves_to_workspace_account(self):
+        from analytics.token_revenue_reconciliation import _resolve_workspace_owner
+        self.assertEqual(_resolve_workspace_owner(10, set(), {10: {20}}), 20)
+
+    def test_multiple_telegram_aliases_are_rejected(self):
+        from analytics.token_revenue_reconciliation import _resolve_workspace_owner
+        with self.assertRaisesRegex(ValueError, "multiple workspace accounts"):
+            _resolve_workspace_owner(10, set(), {10: {20, 30}})
+
     def test_complete_history_must_match_classified_ids_and_current_balance(self):
         (refunds, bonuses), cursor = self.run_verification()
         self.assertEqual(len(cursor.statements), 2)
