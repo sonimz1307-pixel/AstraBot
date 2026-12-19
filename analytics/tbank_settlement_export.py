@@ -151,7 +151,7 @@ def load_tbank_settlement_debits_from_contents(connection, documents):
 
 def load_authenticated_tbank_settlement_debits(
     connection, documents, *, manifest, source_system, account_id,
-    period_start, period_end,
+    period_start, period_end, scope_attestation=None,
 ):
     """Verify signed provenance and coverage over the exact bytes being reconciled."""
     if not isinstance(documents, dict) or not documents:
@@ -172,6 +172,7 @@ def load_authenticated_tbank_settlement_debits(
         trusted_public_keys=load_trusted_financial_manifest_public_keys(),
         source_kind="tbank_settlement", source_system=source_system,
         account_id=account_id, period_start=period_start, period_end=period_end,
+        scope_attestation=scope_attestation,
     )
     if not coverage["manifest_authenticity_verified"] or not coverage["is_complete"]:
         raise ValueError("Authenticated T-Bank settlement authenticity or coverage is incomplete")
@@ -181,7 +182,10 @@ def load_authenticated_tbank_settlement_debits(
         "source_authenticity_verified": True,
         "source_coverage_verified": True,
         "release_eligible": bool(coverage["release_eligible"]),
-        "verification_status": "signed_manifest_verified_staging_only",
+        "verification_status": (
+            "signed_manifest_and_scope_authority_verified"
+            if coverage["release_eligible"] else "signed_manifest_verified_staging_only"
+        ),
         "manifest_id": coverage["manifest_id"],
         "signing_key_id": coverage["signing_key_id"],
         "source_account_id": coverage["source_account_id"],

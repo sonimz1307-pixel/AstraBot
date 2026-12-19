@@ -14,31 +14,42 @@ def reconcile_tbank_cash(connection, *, order_ids, refund_entries=(), fee_entrie
     a bank_payment_id, currency RUB and an integer amount_kopecks. Source
     references are unique across the selected refund and fee exports, preventing
     the same bank operation from being counted twice or classified twice.
-    Expected IDs attest completeness for the selection. An empty refund ID list
-    verifies absence. Each order also needs a fee entry, including explicitly
-    verified zero fees. This is reconciliation by original order, not a calendar
-    settlement report.
+    Expected IDs are caller-supplied selection controls only; they do not prove
+    that the selected export is complete. Without a signed, trusted source-scope
+    attestation for the refund and fee exports, all cash-outflow totals remain
+    diagnostic and net cash is blocked. This is reconciliation by original
+    order, not a calendar settlement report.
     """
     orders = _read_verified_tbank_orders(connection, order_ids)
     cash = _receipt_totals(orders)
     seen_source_refs = set()
-    refunds, refunds_complete = _reconcile_outflows(
+    refunds, refund_selection_matches = _reconcile_outflows(
         refund_entries, expected_refund_ids, orders, kind="refund",
         seen_source_refs=seen_source_refs,
     )
-    fees, fees_complete = _reconcile_outflows(
+    fees, fee_selection_matches = _reconcile_outflows(
         fee_entries, expected_fee_ids, orders, kind="fee",
         seen_source_refs=seen_source_refs,
     )
     recorded_refunds = Decimal(sum(refunds.values())).scaleb(-2)
     recorded_fees = Decimal(sum(fees.values())).scaleb(-2)
-    cash_refunds = recorded_refunds if refunds_complete else None
-    payment_fees = recorded_fees if fees_complete else None
-    after_refunds = cash["gross_receipts_rub"] - cash_refunds if cash_refunds is not None else None
-    net = after_refunds - payment_fees if after_refunds is not None and payment_fees is not None else None
-    return dict(**cash, recorded_cash_refunds_rub=recorded_refunds, recorded_payment_fees_rub=recorded_fees,
-                cash_refunds_rub=cash_refunds, payment_fees_rub=payment_fees,
-                receipts_after_refunds_rub=after_refunds, net_after_fees_rub=net)
+    # Caller-provided ID lists can confirm a selected subset, but cannot prove
+    # that the provider export enumerated every refund/fee for the account-period.
+    # Keep raw totals for diagnostics and fail closed for cash reporting.
+    return dict(
+        **cash,
+        recorded_cash_refunds_rub=recorded_refunds,
+        recorded_payment_fees_rub=recorded_fees,
+        refund_selection_matches=refund_selection_matches,
+        fee_selection_matches=fee_selection_matches,
+        cash_refunds_rub=None,
+        payment_fees_rub=None,
+        receipts_after_refunds_rub=None,
+        net_after_fees_rub=None,
+        cash_scope_authenticated=False,
+        release_eligible=False,
+        release_block_reason="T-Bank refund and fee exports lack signed authoritative source-scope attestations",
+    )
 
 
 def _reconcile_outflows(entries, expected_ids, orders, *, kind, seen_source_refs):

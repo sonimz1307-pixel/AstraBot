@@ -28,13 +28,19 @@ class TBankCashReconciliationTests(unittest.TestCase):
         self.assertEqual(result["recorded_payment_fees_rub"], Decimal("1.00"))
         self.assertIsNone(result["net_after_fees_rub"])
 
-    def test_known_zero_refunds_and_verified_zero_fee_finalize_total(self):
+    def test_caller_supplied_expected_ids_never_certify_cash_outflow_scope(self):
         result = self.reconcile(expected_refund_ids=[], expected_fee_ids=[])
-        self.assertEqual(result["cash_refunds_rub"], Decimal("0.00"))
+        self.assertTrue(result["refund_selection_matches"])
+        self.assertTrue(result["fee_selection_matches"])
+        self.assertIsNone(result["cash_refunds_rub"])
+        self.assertIsNone(result["payment_fees_rub"])
         self.assertIsNone(result["net_after_fees_rub"])
+        self.assertFalse(result["cash_scope_authenticated"])
+        self.assertFalse(result["release_eligible"])
         fee = dict(self.entry, entry_id="operation-1", source_ref="verified-fee-operation", amount_kopecks=0)
         result = self.reconcile(expected_refund_ids=[], expected_fee_ids=["operation-1"], fee_entries=[fee])
-        self.assertEqual(result["net_after_fees_rub"], Decimal("100.00"))
+        self.assertTrue(result["fee_selection_matches"])
+        self.assertIsNone(result["net_after_fees_rub"])
 
     def test_rejects_mismatched_bank_identity_and_non_integer_money(self):
         for update in ({"bank_payment_id": "100002"}, {"amount_kopecks": True}, {"currency": "USD"}):
