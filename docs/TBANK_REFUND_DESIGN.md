@@ -5,9 +5,27 @@
 The current T-Bank integration credits tokens and/or activates a subscription through
 `nabex_apply_tbank_order` when the bank reports `CONFIRMED`. The order schema currently
 allows only `pending`, `applied`, and `canceled`. The notification handler treats
-`REVERSED` as a cancellation-like terminal status and does not create a compensating
-ledger entry, reverse a subscription, or reconcile a partner commission. Partial refunds
-are not accepted by the webhook status filter.
+`REVERSED` and `REFUNDED` as cancellation-like terminal statuses and does not create a
+compensating ledger entry, reverse a subscription, or reconcile a partner commission.
+It does not accept the partial states `PARTIAL_REVERSED` or `PARTIAL_REFUNDED`.
+
+The official T-Bank EACQ documentation distinguishes:
+- `REVERSED`: full cancellation of an authorized, not yet confirmed payment;
+- `PARTIAL_REVERSED`: partial cancellation of an authorized payment;
+- `REFUNDED`: full refund after a confirmed payment;
+- `PARTIAL_REFUNDED`: partial refund after a confirmed payment.
+
+A partial operation is initiated through the EACQ `Cancel` method with an explicit
+`Amount`; when fiscal receipts are enabled, partial refunds also require the relevant
+receipt positions and amounts. These are different business events and must not be
+collapsed into one generic cancellation path. The current `matches_order` allowance for
+amounts less than or equal to the original amount is not sufficient proof of the bank's
+cumulative-refund semantics and must not be used to calculate a refund delta.
+
+Official references:
+- [T-Bank: Cancel and refund payment](https://developer.tbank.ru/eacq/scenarios/cancel_confirm/)
+- [T-Bank: Get payment state](https://developer.tbank.ru/eacq/api/get-state)
+- [T-Bank: payment status reference](https://developer.tbank.ru/funding/intro/developer/operation-statuses)
 
 This is a release blocker for refund/reversal correctness.
 
