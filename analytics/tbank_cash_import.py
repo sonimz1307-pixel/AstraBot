@@ -25,6 +25,12 @@ def load_tbank_cash_statement(connection, manifest_path):
     result = reconcile_tbank_cash(connection, **_load_tbank_cash_inputs(manifest_path))
     return {
         **result,
+        # Keep parsed amounts for diagnostics, but never expose computed cash
+        # totals as verified while the local manifest and source files are unsigned.
+        "cash_refunds_rub": None,
+        "payment_fees_rub": None,
+        "receipts_after_refunds_rub": None,
+        "net_after_fees_rub": None,
         "source_authenticity_verified": False,
         "source_coverage_verified": False,
         "verification_status": "unsigned_local_selection_manifest",
