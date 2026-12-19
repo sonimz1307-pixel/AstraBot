@@ -43,42 +43,27 @@ class PartnerCampaignCounterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args[-2], int(datetime(2027, 3, 20, tzinfo=timezone.utc).timestamp()))
         self.assertEqual(args[-1], counters.MAX_EVENTS_PER_SOURCE_PER_DAY)
 
-    @unittest.skipUnless(os.getenv("NABEX_TEST_REDIS_URL"), "isolated Redis URL not configured")
-    async def test_real_redis_atomic_dedup_and_daily_capacity(self):
-        client = redis_async.from_url(os.environ["NABEX_TEST_REDIS_URL"], decode_responses=True)
-        now = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
-        day = now.date().isoformat()
-        seen_key = f"{counters.PREFIX}:seen:NAB123:telegram:{day}"
-        counter_key = f"{counters.PREFIX}:day:NAB123:{day}"
-        try:
-            await client.delete(seen_key, counter_key)
-            event_id = "00000000-0000-0000-0000-000000000003"
-            self.assertTrue(await counters.record_campaign_visit(
-                "NAB123", "telegram", event_id,
-                redis_factory=lambda: _return_client(client), now=now,
-            ))
-            self.assertFalse(await counters.record_campaign_visit(
-                "NAB123", "telegram", event_id,
-                redis_factory=lambda: _return_client(client), now=now,
-            ))
-            self.assertEqual(await client.hget(counter_key, "telegram"), "1")
-            await client.delete(seen_key, counter_key)
-            await client.sadd(seen_key, *[f"seed-{i}" for i in range(counters.MAX_EVENTS_PER_SOURCE_PER_DAY)])
-            overflow_id = "00000000-0000-0000-0000-000000000004"
-            self.assertFalse(await counters.record_campaign_visit(
-                "NAB123", "telegram", overflow_id,
-                redis_factory=lambda: _return_client(client), now=now,
-            ))
-            self.assertIsNone(await client.hget(counter_key, "telegram"))
-            self.assertEqual(await client.scard(seen_key), counters.MAX_EVENTS_PER_SOURCE_PER_DAY)
-        finally:
-            await client.delete(seen_key, counter_key)
-            await client.aclose()
+    async def test_public_validation_rate_limit_allows_under_limit(self):
+        redis = MagicMock()
+        redis.eval = AsyncMock(return_value=1)
+        factory = AsyncMock(return_value=redis)
+        now = datetime(2026, 12, 19, 12, 34, tzinfo=timezone.utc)
+        self.assertTrue(await counters.allow_campaign_validation(redis_factory=factory, now=now))
+        args = redis.eval.await_args.args
+        self.assertEqual(args[1], 1)
+        self.assertIn(":validation-rate:", args[2])
+        self.assertEqual(args[3], counters.MAX_VALIDATION_REQUESTS_PER_MINUTE)
 
+    async def test_public_validation_rate_limit_rejects_over_limit(self):
+        redis = MagicMock()
+        redis.eval = AsyncMock(return_value=0)
+        factory = AsyncMock(return_value=redis)
+        self.assertFalse(await counters.allow_campaign_validation(redis_factory=factory))
 
-async def _return_client(client):
-    return client
-
+    async def test_public_validation_rate_limit_fails_closed_when_redis_unavailable(self):
+        async def unavailable():
+            raise RuntimeError("redis unavailable")
+        self.assertFalse(await counters.allow_campaign_validation(redis_factory=unavailable))
 
     async def test_duplicate_event_returns_false(self):
         redis = MagicMock()
@@ -109,6 +94,48 @@ async def _return_client(client):
         self.assertNotIn("unexpected", result["sources"])
         self.assertEqual(len(result["daily"]), 30)
         self.assertIn("not unique people", result["unique_definition"])
+
+    @unittest.skipUnless(os.getenv("NABEX_TEST_REDIS_URL"), "isolated Redis URL not configured")
+    async def test_real_redis_atomic_dedup_capacity_and_validation_rate_limit(self):
+        client = redis_async.from_url(os.environ["NABEX_TEST_REDIS_URL"], decode_responses=True)
+        now = datetime.now(timezone.utc)
+        day = now.date().isoformat()
+        minute = int(now.timestamp()) // 60
+        seen_key = f"{counters.PREFIX}:seen:NAB123:telegram:{day}"
+        counter_key = f"{counters.PREFIX}:day:NAB123:{day}"
+        rate_key = f"{counters.PREFIX}:validation-rate:{minute}"
+        try:
+            await client.delete(seen_key, counter_key, rate_key)
+            event_id = "00000000-0000-0000-0000-000000000003"
+            self.assertTrue(await counters.record_campaign_visit(
+                "NAB123", "telegram", event_id,
+                redis_factory=lambda: _return_client(client), now=now,
+            ))
+            self.assertFalse(await counters.record_campaign_visit(
+                "NAB123", "telegram", event_id,
+                redis_factory=lambda: _return_client(client), now=now,
+            ))
+            self.assertEqual(await client.hget(counter_key, "telegram"), "1")
+            await client.delete(seen_key, counter_key)
+            await client.sadd(seen_key, *[f"seed-{i}" for i in range(counters.MAX_EVENTS_PER_SOURCE_PER_DAY)])
+            overflow_id = "00000000-0000-0000-0000-000000000004"
+            self.assertFalse(await counters.record_campaign_visit(
+                "NAB123", "telegram", overflow_id,
+                redis_factory=lambda: _return_client(client), now=now,
+            ))
+            self.assertIsNone(await client.hget(counter_key, "telegram"))
+            self.assertEqual(await client.scard(seen_key), counters.MAX_EVENTS_PER_SOURCE_PER_DAY)
+            await client.set(rate_key, counters.MAX_VALIDATION_REQUESTS_PER_MINUTE)
+            self.assertFalse(await counters.allow_campaign_validation(
+                redis_factory=lambda: _return_client(client), now=now,
+            ))
+        finally:
+            await client.delete(seen_key, counter_key, rate_key)
+            await client.aclose()
+
+
+async def _return_client(client):
+    return client
 
 
 if __name__ == "__main__":
