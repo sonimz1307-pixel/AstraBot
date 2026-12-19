@@ -100,6 +100,14 @@ jobs:
           assert.equal(await openWorkspace.count(), 1, 'Workspace entry control should exist');
           await openWorkspace.click();
           await page.waitForFunction(() => document.body.classList.contains('workspace-view'));
+          const telegramFallback = page.locator('.auth-social-btn--telegram .auth-telegram-fallback').first();
+          await telegramFallback.waitFor({ state: 'visible' });
+          const telegramFallbackStyle = await telegramFallback.evaluate(el => ({
+            color: getComputedStyle(el).color,
+            iconColor: getComputedStyle(el.querySelector('.auth-social-icon')).color
+          }));
+          assert.equal(telegramFallbackStyle.color, 'rgb(49, 39, 27)', 'Telegram login fallback text must remain readable in light theme');
+          assert.equal(telegramFallbackStyle.iconColor, 'rgb(20, 107, 145)', 'Telegram icon must use a readable blue in light theme');
           await page.screenshot({ path: 'artifacts/desktop-workspace-light.png', fullPage: true });
 
           const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
@@ -195,6 +203,13 @@ jobs:
           await closeSheet.click();
           await mobile.waitForFunction(() => !document.body.classList.contains('mobile-sheet-open'));
           assert.equal(await mobile.locator('.mobile-sheet-backdrop').isVisible(), false, 'Settings sheet should close cleanly');
+          const closedSheetState = await mobile.evaluate(() => ({
+            inspectorTop: document.querySelector('.inspector').getBoundingClientRect().top,
+            viewportHeight: window.innerHeight,
+            bottomNavigationDisplay: getComputedStyle(document.querySelector('.mobile-bottom-bar')).display
+          }));
+          assert.ok(closedSheetState.inspectorTop >= closedSheetState.viewportHeight - 1, 'Closed inspector sheet must be translated below the mobile viewport');
+          assert.notEqual(closedSheetState.bottomNavigationDisplay, 'none', 'Bottom navigation must return after closing the settings sheet');
 
           await mobile.screenshot({ path: 'artifacts/mobile-dark.png', fullPage: true });
           await mobile.locator('[data-header-action="toggle-theme"]:visible').first().click();
