@@ -368,8 +368,12 @@ async def _wan3_reconcile_refunds_once() -> None:
             tokens = int(meta.get("wan3_refund_tokens") or abs(delta) or 0)
             if not ref_id or not user_id or not job_id or tokens <= 0:
                 continue
-            if bool(meta.get("wan3_manual_review_required")):
+            if bool(meta.get("wan3_manual_review_required")) or bool(meta.get("kling3_provider_submission_started")):
                 # An ambiguous provider submission must never be auto-refunded.
+                # The pre-submit marker is durable before createTask; if the worker
+                # dies before taskId persistence, provider acceptance is unknown.
+                # Keep the debit open for manual reconciliation even after the
+                # Redis enqueue receipt expires or the Stream entry is lost.
                 continue
 
             charge_reason = str(row.get("reason") or "wan3_video").strip()

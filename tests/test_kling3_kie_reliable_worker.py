@@ -430,5 +430,18 @@ class Kling3KieProcessorTests(unittest.IsolatedAsyncioTestCase):
         self.send_video.assert_awaited_once()
 
 
+
+class Kling3KieReconcilerSafetyTests(unittest.TestCase):
+    def test_pre_submit_marker_blocks_automatic_orphan_refund(self):
+        source = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
+        start = source.index("async def _wan3_reconcile_refunds_once")
+        end = source.index("async def _wan3_refund_reconciler_loop", start)
+        reconciler = source[start:end]
+        guard = 'if bool(meta.get("wan3_manual_review_required")) or bool(meta.get("kling3_provider_submission_started")):'
+        self.assertIn(guard, reconciler)
+        self.assertLess(reconciler.index(guard), reconciler.index("refund_wan3_once"))
+        self.assertIn("provider acceptance is unknown", reconciler)
+
+
 if __name__ == "__main__":
     unittest.main()
