@@ -13,7 +13,7 @@ from wan3_queue_guard import assert_wan3_queue_isolated, wan3_reserved_queues
 from kling3_turbo_kie import Kling3TurboSubmissionUnknownError
 from wan3_reliable import wan3_reliable_enqueue_known, wan3_release_enqueue_marker
 from queue_redis import (
-    ack_reliable_job, delete_reliable_job_state, dequeue_job, dequeue_reliable_job, enqueue_reliable_job,
+    ack_reliable_job, delete_reliable_job_state, dequeue_job, dequeue_reliable_job, enqueue_job, enqueue_reliable_job,
     get_reliable_job_state, promote_due_delayed_jobs, requeue_reliable_job,
     set_reliable_job_state, touch_reliable_job,
 )
@@ -44,6 +44,9 @@ TG_TTS_QUEUE_NAME = (os.getenv("TG_TTS_QUEUE_NAME", "workspace_tg_tts") or "work
 SEEDANCE25_QUEUE_NAME = (os.getenv("SEEDANCE25_QUEUE_NAME", "seedance25") or "seedance25").strip() or "seedance25"
 WORKSPACE_MUSIC_QUEUE_NAME = (os.getenv("WORKSPACE_MUSIC_QUEUE_NAME", "workspace_music") or "workspace_music").strip() or "workspace_music"
 WAN3_QUEUE_NAME = (os.getenv("WAN3_QUEUE_NAME", "wan3") or "wan3").strip() or "wan3"
+WORKSPACE_IMAGE_QUEUE_NAME = (os.getenv("WORKSPACE_IMAGE_QUEUE_NAME", "workspace_image") or "workspace_image").strip() or "workspace_image"
+TOPAZ_STALE_RECOVERY_SEC = max(2400, int(os.getenv("TOPAZ_STALE_RECOVERY_SEC", "2700") or "2700"))
+TOPAZ_RECOVERY_ENQUEUE_TTL_SEC = max(3600, int(os.getenv("TOPAZ_RECOVERY_ENQUEUE_TTL_SEC", "3600") or "3600"))
 KLING3_KIE_QUEUE_NAME = (os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
 KLING3_TURBO_QUEUE_NAME = (os.getenv("KLING3_TURBO_QUEUE_NAME", "kling3_turbo") or "kling3_turbo").strip() or "kling3_turbo"
 GROK_RELIABLE_QUEUE_NAME = (os.getenv("GROK_RELIABLE_QUEUE_NAME", "grok_reliable") or "grok_reliable").strip() or "grok_reliable"
@@ -378,7 +381,7 @@ async def _wan3_reconcile_refunds_once() -> None:
                 try:
                     response = (
                         billing_supabase.table("workspace_image_generations")
-                        .select("id,status,image_url,provider_task_id,error_code")
+                        .select("id,status,image_url,provider_task_id,error_code,updated_at,source_image_url,preset_slug,model,mode,prompt,resolution,aspect_ratio")
                         .eq("id", str(meta.get("generation_id") or job_id))
                         .eq("user_id", str(user_id))
                         .limit(1)
@@ -422,8 +425,61 @@ async def _wan3_reconcile_refunds_once() -> None:
                         print(f"[workspace_media/topaz] completion ledger close failed ref={ref_id}: {exc}", flush=True)
                     continue
                 if generation_task_id:
-                    # A provider task exists; this is a resume/reconcile case,
-                    # never an orphan debit to refund.
+                    # The original list-queue item is destructive (BLPOP). If
+                    # its worker died after saving the provider ID, safely enqueue
+                    # a resume job for that exact prediction after the normal
+                    # Topaz polling window has elapsed. The provider ID is reused;
+                    # this path must never create a second paid prediction.
+                    stale_age = _wan3_charge_age_seconds(generation.get("updated_at"))
+                    if (
+                        generation_status == "processing"
+                        and stale_age is not None
+                        and stale_age >= TOPAZ_STALE_RECOVERY_SEC
+                    ):
+                        generation_id = str(generation.get("id") or meta.get("generation_id") or job_id).strip()
+                        source_url = str(generation.get("source_image_url") or "").strip()
+                        if not generation_id or not source_url:
+                            print(f"[workspace_media/topaz] stale task lacks durable source ref={ref_id}", flush=True)
+                            continue
+                        resume_job = {
+                            "job_id": generation_id,
+                            "kind": "workspace_image_run",
+                            "generation_id": generation_id,
+                            "user_id": user_id,
+                            "provider": "topaz_photo",
+                            "model": generation.get("model"),
+                            "mode": generation.get("mode"),
+                            "prompt": generation.get("prompt") or "",
+                            "resolution": generation.get("resolution"),
+                            "aspect_ratio": generation.get("aspect_ratio"),
+                            "preset_slug": generation.get("preset_slug"),
+                            "source_image_url": source_url,
+                            "resume_task_id": generation_task_id,
+                            "provider_task_id": generation_task_id,
+                            "charge_tokens": tokens,
+                            "charge_ref_id": ref_id,
+                            "refund_reason": refund_reason,
+                            "origin": "workspace_image",
+                        }
+                        try:
+                            await enqueue_job(
+                                resume_job,
+                                queue_name=WORKSPACE_IMAGE_QUEUE_NAME,
+                                dedupe_ttl_sec=TOPAZ_RECOVERY_ENQUEUE_TTL_SEC,
+                            )
+                            patch_wan3_charge_meta(
+                                ref_id,
+                                {
+                                    "topaz_recovery_requeued_at": datetime.now(timezone.utc).isoformat(),
+                                    "topaz_recovery_queue": WORKSPACE_IMAGE_QUEUE_NAME,
+                                    "topaz_recovery_task_id": generation_task_id,
+                                },
+                                charge_reason=charge_reason,
+                            )
+                            print(f"[workspace_media/topaz] stale prediction requeued generation={generation_id}", flush=True)
+                        except Exception as exc:
+                            print(f"[workspace_media/topaz] stale prediction requeue failed ref={ref_id}: {exc}", flush=True)
+                    # A known prediction ID is always resumed, never orphan-refunded.
                     continue
                 if generation_status not in {"failed", "cancelled"}:
                     try:
