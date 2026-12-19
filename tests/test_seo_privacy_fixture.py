@@ -193,3 +193,21 @@ class DominanceDiagnosticTests(unittest.TestCase):
             is_dominant_fixture_cell({f"fixture-user-{i}": 1 for i in range(5)},
                                      max_single_share_bps=8000,
                                      max_top_two_share_bps=7000)
+
+
+
+    def test_top_three_contributors_over_ninety_percent_are_dominant(self):
+        from seo_conversion_privacy_fixture import is_dominant_fixture_cell
+        amounts = {
+            "fixture-user-0": 3100, "fixture-user-1": 3100,
+            "fixture-user-2": 3100, "fixture-user-3": 400,
+            "fixture-user-4": 300,
+        }
+        self.assertTrue(is_dominant_fixture_cell(amounts))
+
+    def test_invalid_top_three_threshold_order_rejected(self):
+        from seo_conversion_privacy_fixture import is_dominant_fixture_cell
+        amounts = {f"fixture-user-{i}": 1000 for i in range(5)}
+        with self.assertRaises(ValueError):
+            is_dominant_fixture_cell(amounts, max_top_two_share_bps=8000,
+                                     max_top_three_share_bps=7000)
