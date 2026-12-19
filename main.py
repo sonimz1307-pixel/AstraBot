@@ -291,6 +291,7 @@ from app.routers.site_builder_api import router as site_builder_router
 from app.routers.partner_program_api import router as partner_program_router
 from app.services.partner_program import (
     PARTNER_MIN_PAYOUT_RUB,
+    partner_rewards_mode,
     PartnerProgramError,
     create_partner_payout,
     ensure_partner_profile,
@@ -738,6 +739,9 @@ async def _partner_payout_history_text(user_id: int) -> str:
 
 
 async def _start_partner_payout_flow(chat_id: int, user_id: int) -> None:
+    if partner_rewards_mode() != "rub":
+        await tg_send_message(chat_id, "Вывод на карту отключён. Не отправляйте реквизиты. Откройте партнёрскую программу в личном кабинете.")
+        return
     try:
         partner_user_id = await _partner_payout_resolve_user_id(int(user_id))
         dashboard = await asyncio.wait_for(asyncio.to_thread(get_partner_dashboard, partner_user_id), timeout=20)
@@ -834,6 +838,9 @@ async def _partner_payout_show_review(chat_id: int, user_id: int, payload: Dict[
 
 
 async def _partner_payout_handle_callback(chat_id: int, user_id: int, data: str) -> None:
+    if partner_rewards_mode() != "rub":
+        await tg_send_message(chat_id, "Вывод на карту отключён. Не отправляйте реквизиты. Откройте партнёрскую программу в личном кабинете.")
+        return
     action = str(data or "").split(":", 1)[1] if ":" in str(data or "") else ""
     if action == "start":
         await _start_partner_payout_flow(chat_id, user_id)
@@ -920,6 +927,12 @@ async def _partner_payout_handle_text_state(
         await _partner_payout_clear_state(user_id)
         _set_mode(chat_id, user_id, "chat")
         return False
+
+    if partner_rewards_mode() != "rub":
+        await _partner_payout_clear_state(user_id)
+        _set_mode(chat_id, user_id, "chat")
+        await tg_send_message(chat_id, "Вывод на карту отключён. Не отправляйте реквизиты. Откройте партнёрскую программу в личном кабинете.")
+        return True
 
     text = str(incoming_text or "").strip()
     if not text or text.startswith("/"):
@@ -1925,7 +1938,12 @@ def _tg_partner_balance_for(user_id: int) -> Dict[str, Any]:
     response used to expose only ref links, so the WebApp showed 0 ₽ even when
     partner_balances had available/earned amounts.
     """
+    mode = partner_rewards_mode()
+    if mode != "rub":
+        # No amounts until the reconciled token ledger is connected.
+        return {"mode": mode, "status": "review"}
     empty = {
+        "mode": "rub",
         "available_balance_rub": 0.0,
         "earned_total_rub": 0.0,
         "pending_payout_balance_rub": 0.0,
@@ -1946,6 +1964,7 @@ def _tg_partner_balance_for(user_id: int) -> Dict[str, Any]:
         if not row:
             return empty
         return {
+            "mode": "rub",
             "partner_user_id": int(row.get("partner_user_id") or partner_user_id),
             "available_balance_rub": _money_rub_for_tg(row.get("available_balance_rub")),
             "earned_total_rub": _money_rub_for_tg(row.get("earned_total_rub")),
@@ -2174,7 +2193,7 @@ async def tg_account_info(request: Request):
             "balance": 0,
             "site_ref": "",
             "bot_ref": "",
-            "payout_bot_url": _partner_payout_bot_url(),
+            "payout_bot_url": _partner_payout_bot_url() if partner_rewards_mode() == "rub" else "",
             "site_url": NABEX_PUBLIC_SITE_URL,
             "ref_cabinet_url": f"{NABEX_PUBLIC_SITE_URL}/#workspace",
             "topup_url": f"{NABEX_PUBLIC_SITE_URL}/tariffs.html?v=20261208-tbank",
@@ -2213,7 +2232,7 @@ async def tg_account_info(request: Request):
         "ref_code": ref_code,
         "site_ref": site_ref,
         "bot_ref": bot_ref,
-        "payout_bot_url": _partner_payout_bot_url(),
+        "payout_bot_url": _partner_payout_bot_url() if partner_rewards_mode() == "rub" else "",
         "site_url": NABEX_PUBLIC_SITE_URL,
         "ref_cabinet_url": f"{NABEX_PUBLIC_SITE_URL}/#workspace",
         "topup_url": f"{NABEX_PUBLIC_SITE_URL}/tariffs.html?v=20261208-tbank",
