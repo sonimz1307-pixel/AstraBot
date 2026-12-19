@@ -522,7 +522,7 @@ async def _wan3_reconcile_refunds_once() -> None:
             # crossed the provider boundary and must be resumed, never orphan-refunded.
             # If a prior worker failed to bound the persistent enqueue marker after
             # saving taskId, cleanup it here without refreshing an existing TTL.
-            if str(meta.get("provider_task_id") or "").strip():
+            if str(meta.get("provider_task_id") or "").strip() and not topaz_terminal_failure_confirmed:
                 try:
                     await wan3_release_enqueue_marker(queue_name=queue_name, job_id=job_id)
                 except Exception:
