@@ -962,8 +962,36 @@ if receipt then
     -- New receipts store the exact XADD ID. Legacy "1" receipts cannot prove
     -- that the stream entry still exists, so fail closed rather than claiming
     -- the paid job is queued or silently submitting it again.
-    if not string.match(receipt, '^%d+%-%d+
+    local stream_id = string.match(receipt, '^[0-9]+%-[0-9]+')
+    if not stream_id or string.len(stream_id) ~= string.len(receipt) then
+        return {'receipt_unverifiable', '0'}
+    end
+    local entry = redis.call('XRANGE', KEYS[1], receipt, receipt, 'COUNT', 1)
+    if entry and #entry > 0 then
+        return {'enqueued', '0'}
+    end
+    -- The entry may have been ACKed and deleted, or lost. The receipt alone
+    -- cannot distinguish those cases. Never re-XADD a possibly paid job.
+    return {'entry_missing', '0'}
+end
+if redis.call('HGET', KEYS[3], 'nonce') ~= ARGV[2]
+        or redis.call('HGET', KEYS[3], 'owner_token') ~= ARGV[3]
+        or redis.call('HGET', KEYS[3], 'status') ~= 'charged' then
+    return {'owner_lost', '0'}
+end
+local stream_id = redis.call('XADD', KEYS[1], '*', 'payload', ARGV[1], 'job_id', ARGV[6])
+local dedupe_ttl = tonumber(ARGV[7]) or 0
+if dedupe_ttl > 0 then
+    redis.call('SET', KEYS[2], stream_id, 'EX', dedupe_ttl)
+else
+    redis.call('SET', KEYS[2], stream_id)
+end
+redis.call('HSET', KEYS[3], 'status', 'enqueued', 'updated_at', ARGV[5])
+redis.call('HDEL', KEYS[3], 'owner_token')
+redis.call('EXPIRE', KEYS[3], ARGV[4])
+return {'enqueued', '1'}
 """
+    last_exc: Optional[BaseException] = None
     last_exc: Optional[BaseException] = None
     for attempt in range(1, _REDIS_ENQUEUE_ATTEMPTS + 1):
         try:
