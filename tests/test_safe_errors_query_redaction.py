@@ -25,6 +25,16 @@ class SensitiveQueryRedactionTests(unittest.TestCase):
             self.assertNotIn(secret, result)
         self.assertIn("limit=5", result)
 
+    def test_redacts_camel_case_and_hyphenated_identity_keys(self):
+        value = (
+            "https://example.test/events?telegramUserId=987654"
+            "&phoneNumber=%2B79990000000&session-id=abc123&limit=2"
+        )
+        result = redact_secrets(value)
+        for secret in ("987654", "%2B79990000000", "abc123"):
+            self.assertNotIn(secret, result)
+        self.assertIn("limit=2", result)
+
     def test_preserves_non_sensitive_query_values(self):
         value = "https://example.test/items?select=id&limit=10&order=created_at.desc"
         self.assertEqual(redact_secrets(value), value)
