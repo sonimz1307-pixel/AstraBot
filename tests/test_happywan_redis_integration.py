@@ -131,11 +131,12 @@ class HappyWanRedisIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(await self.redis.xlen(stream), 0)
 
-        # The permanent receipt survives ACK, so an old callback cannot
-        # resurrect a completed request.
+        # The receipt survives ACK to prevent an old callback from
+        # resurrecting the completed request, but it is not proof that a live
+        # stream entry still exists. The result must therefore be ambiguous.
         await queue_redis.enqueue_reliable_job(job, self.queue_name, dedupe_ttl_sec=0)
         self.assertEqual(await self.redis.xlen(stream), 0)
-        self.assertTrue(
+        self.assertIsNone(
             await queue_redis.reliable_job_was_enqueued(
                 queue_name=self.queue_name, job_id=self.job_id
             )
