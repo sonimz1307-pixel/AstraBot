@@ -104,7 +104,7 @@ def refund_kling45_once(
         int(tokens),
         reason=KLING45_REFUND_REASON,
         ref_id=_uuid(ref_id),
-        meta={"provider": "kling45", "provider_kind": "kling45", **dict(meta or {})},
+        meta={"provider_kind": "kling45", **dict(meta or {})},
     ))
 
 
