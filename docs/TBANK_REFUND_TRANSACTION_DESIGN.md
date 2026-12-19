@@ -74,13 +74,13 @@ The existing PR preflight queries the columns, constraints, indexes, RPC definit
 - `nabex_tbank_orders`;
 - `bot_user_balance`, `bot_balance_ledger`;
 - `user_subscriptions`, `subscription_events`;
-- `partner_commissions`, `partner_balances`, `partner_referrals`.
+- `partner_commissions`, `partner_balances`, `partner_referrals`, `partner_payouts`.
 
-The next preflight must additionally inspect:
-- `partner_payouts` and every payout-related RPC definition/ACL;
-- `nabex_balance_change` exact definition/ACL and uniqueness/idempotency behavior;
+It also inspects `nabex_balance_change` and the listed partner payout RPC definitions/ACLs, and performs a catalog-only name scan for candidate token/debit/consumption/balance/generation relations. This scan discovers candidates; it does not establish their semantics or read application rows.
+
+Remaining staging-only checks:
+- inspect any discovered token-consumption tables and their constraints/triggers to establish whether purchase-level token provenance exists;
 - all triggers and constraints that enforce token non-negativity or ledger immutability;
-- any token debit/consumption tables that may provide purchase-level provenance;
 - exact unique constraints and status transitions for commission and payout rows.
 
 Run only with a read-only role against a positively identified staging database. Do not query payment/customer rows. If staging identity cannot be established, stop.
