@@ -35,6 +35,47 @@ def _uuid(value: str) -> str:
         raise ValueError("Kling 4.5 billing reference must be a UUID") from exc
 
 
+def _verified_charge_row(user_id: int, tokens: int, ref_id: str) -> Optional[Dict[str, Any]]:
+    """Confirm exactly one matching debit before treating a charge as settled."""
+    if supabase is None:
+        raise RuntimeError("Kling 4.5 ledger verification is unavailable")
+    response = (
+        supabase.table("bot_balance_ledger")
+        .select("id,telegram_user_id,delta_tokens,reason,ref_id,meta")
+        .eq("telegram_user_id", int(user_id))
+        .eq("reason", KLING45_CHARGE_REASON)
+        .eq("ref_id", str(ref_id))
+        .limit(2)
+        .execute()
+    )
+    rows = getattr(response, "data", None)
+    if not isinstance(rows, list) or len(rows) > 1:
+        raise RuntimeError("Kling 4.5 charge ledger result is missing, malformed or ambiguous")
+    if not rows:
+        return None
+    row = rows[0]
+    if not isinstance(row, dict):
+        raise RuntimeError("Kling 4.5 charge ledger row is malformed")
+    try:
+        row_user = int(row.get("telegram_user_id"))
+        delta = int(row.get("delta_tokens"))
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("Kling 4.5 charge ledger identity or amount is malformed") from exc
+    meta = row.get("meta")
+    if (
+        row_user != int(user_id)
+        or row.get("reason") != KLING45_CHARGE_REASON
+        or str(row.get("ref_id") or "") != str(ref_id)
+        or delta != -int(tokens)
+        or not isinstance(meta, dict)
+        or meta.get("provider_kind") != "kling45"
+    ):
+        raise RuntimeError("Kling 4.5 charge ledger does not match the requested debit")
+    if not str(row.get("id") or "").strip():
+        raise RuntimeError("Kling 4.5 charge ledger row has no id")
+    return row
+
+
 def charge_kling45_once(
     user_id: int,
     tokens: int,
@@ -72,24 +113,41 @@ def charge_kling45_once(
             data = _payload(getattr(response, "data", response))
             if not data or data.get("ok") is not True:
                 raise RuntimeError("Kling 4.5 atomic charge returned an invalid response")
+            row = _verified_charge_row(uid, amount, ref)
+            if row is None:
+                raise RuntimeError("Kling 4.5 RPC returned success without a confirmed ledger debit")
             return {
                 "ok": True,
                 "charged": bool(data.get("charged")),
                 "already_charged": bool(data.get("already_charged")),
-                "ledger_id": str(data.get("ledger_id") or ""),
+                "ledger_id": str(row["id"]),
                 "balance_tokens": int(data.get("balance_tokens") or 0),
-                "telegram_user_id": int(data.get("telegram_user_id") or uid),
+                "telegram_user_id": uid,
             }
         except Exception as exc:
-            match = re.search(r"(?:WAN3|KLING45)_INSUFFICIENT_BALANCE\s*:\s*(\d+)\s*:\s*(\d+)", str(exc), re.I)
+            match = re.search(r"(?:WAN3|KLING45)_INSUFFICIENT_BALANCE\\s*:\\s*(\\d+)\\s*:\\s*(\\d+)", str(exc), re.I)
             if match:
                 raise Kling45InsufficientBalanceError(int(match.group(1)), int(match.group(2))) from exc
             last_error = exc
+            # A lost RPC response is safe to reconcile only by the exact debit
+            # row. Never treat a generic response or a reason/ref-only match as
+            # proof that the user's balance was changed correctly.
+            try:
+                row = _verified_charge_row(uid, amount, ref)
+            except Exception as verify_exc:
+                raise RuntimeError("Kling 4.5 debit outcome is unconfirmed; block retry and reconcile") from verify_exc
+            if row is not None:
+                return {
+                    "ok": True,
+                    "charged": False,
+                    "already_charged": True,
+                    "ledger_id": str(row["id"]),
+                    "balance_tokens": 0,
+                    "telegram_user_id": uid,
+                }
             if attempt < max_attempts:
-                # The same (reason, ref_id) makes an ambiguous retry idempotent.
                 continue
     raise RuntimeError(f"Kling 4.5 atomic charge failed: {type(last_error).__name__}") from last_error
-
 
 def refund_kling45_once(
     user_id: int,
