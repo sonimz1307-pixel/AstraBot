@@ -95,6 +95,8 @@ async def handle_kling3_turbo_wait_prompt(
                     "duration": duration,
                     "resolution": resolution,
                     "aspect_ratio": aspect_ratio,
+                    "wan3_recovery_open": True,
+                    "wan3_recovery_opened_at": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
                 },
             )
         except TypeError:
