@@ -24,6 +24,7 @@ on:
       - 'tests/test_music_workspace_module.mjs'
 
       - 'tests/test_workspace_on_demand_module_loading.mjs'
+      - 'tests/test_workspace_deep_link.mjs'
       - 'tests/test_workspace_module_registry.mjs'
       - 'web_workspace_frontend/nabex-workspace-module-registry.mjs'
       - 'tests/test_workspace_module_registry.mjs'
@@ -167,6 +168,8 @@ jobs:
         run: node --test tests/test_music_workspace_module.mjs
       - name: Run on-demand Workspace module browser regression
         run: node tests/test_workspace_on_demand_module_loading.mjs
+      - name: Run direct Workspace studio deep-link browser regression
+        run: node tests/test_workspace_deep_link.mjs
       - name: Run prompt request deduplication regression tests
         run: node --test tests/workspace-prompt-request-dedup.test.cjs
       - name: Run music history auth-isolation regression
