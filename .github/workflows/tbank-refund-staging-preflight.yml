@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'sql/20261219_tbank_refund_staging_preflight.sql'
+      - 'docs/TBANK_REFUND_DESIGN.md'
       - '.github/workflows/tbank-refund-staging-preflight.yml'
   workflow_dispatch:
 permissions:
