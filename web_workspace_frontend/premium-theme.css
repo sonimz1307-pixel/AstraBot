@@ -1067,3 +1067,9 @@ html[data-theme="light"] body {
   }
 }
 
+
+/* Light-theme footer social cards: align actual markup classes with the theme. */
+html[data-theme="light"] .site-social-link { color: var(--text) !important; background: rgba(255,254,250,.96) !important; border-color: var(--stroke) !important; box-shadow: 0 8px 20px rgba(67,48,23,.08) !important; }
+html[data-theme="light"] .site-social-link__label { color: var(--muted) !important; }
+html[data-theme="light"] .site-social-link strong { color: var(--text) !important; }
+html[data-theme="light"] .site-social-link__icon { color: #8d510e !important; background: rgba(255,174,62,.18) !important; }
