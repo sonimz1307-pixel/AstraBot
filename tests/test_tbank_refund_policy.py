@@ -1,0 +1,112 @@
+"""Unit tests for pure T-Bank refund policy helpers; no DB or network access."""
+import unittest
+
+from app.services.tbank_refund_policy import (
+    RefundSnapshotError,
+    calculate_verified_refund_delta,
+    classify_provider_status,
+)
+
+
+class RefundPolicyTests(unittest.TestCase):
+    def test_provider_statuses_keep_authorization_and_settled_refunds_separate(self):
+        expected = {
+            "CONFIRMED": "settled_payment",
+            "REVERSED": "authorization_released",
+            "PARTIAL_REVERSED": "authorization_partially_released",
+            "REFUNDED": "refund_reconciliation",
+            "PARTIAL_REFUNDED": "refund_reconciliation",
+        }
+        for status, action in expected.items():
+            with self.subTest(status=status):
+                self.assertEqual(classify_provider_status(status), action)
+
+    def test_unknown_or_malformed_status_requires_manual_review(self):
+        for status in ("CANCELED", "AUTHORIZED", "", None, 123):
+            with self.subTest(status=status):
+                self.assertEqual(classify_provider_status(status), "manual_review")
+
+    def test_first_partial_refund_delta_uses_verified_cumulative_amount(self):
+        result = calculate_verified_refund_delta(
+            provider_status="PARTIAL_REFUNDED",
+            original_amount_kopecks=10_000,
+            previous_cumulative_kopecks=0,
+            verified_cumulative_kopecks=2_500,
+        )
+        self.assertEqual(result.delta_kopecks, 2_500)
+
+    def test_multiple_partial_refunds_calculate_only_new_delta(self):
+        result = calculate_verified_refund_delta(
+            provider_status="PARTIAL_REFUNDED",
+            original_amount_kopecks=10_000,
+            previous_cumulative_kopecks=2_500,
+            verified_cumulative_kopecks=6_000,
+        )
+        self.assertEqual(result.delta_kopecks, 3_500)
+
+    def test_duplicate_snapshot_is_zero_delta(self):
+        result = calculate_verified_refund_delta(
+            provider_status="PARTIAL_REFUNDED",
+            original_amount_kopecks=10_000,
+            previous_cumulative_kopecks=6_000,
+            verified_cumulative_kopecks=6_000,
+        )
+        self.assertEqual(result.delta_kopecks, 0)
+
+    def test_full_refund_requires_full_cumulative_amount(self):
+        result = calculate_verified_refund_delta(
+            provider_status="REFUNDED",
+            original_amount_kopecks=10_000,
+            previous_cumulative_kopecks=6_000,
+            verified_cumulative_kopecks=10_000,
+        )
+        self.assertEqual(result.delta_kopecks, 4_000)
+        with self.assertRaises(RefundSnapshotError):
+            calculate_verified_refund_delta(
+                provider_status="REFUNDED",
+                original_amount_kopecks=10_000,
+                previous_cumulative_kopecks=0,
+                verified_cumulative_kopecks=9_999,
+            )
+
+    def test_stale_snapshot_cannot_reduce_cumulative_refund(self):
+        with self.assertRaisesRegex(RefundSnapshotError, "stale"):
+            calculate_verified_refund_delta(
+                provider_status="PARTIAL_REFUNDED",
+                original_amount_kopecks=10_000,
+                previous_cumulative_kopecks=6_000,
+                verified_cumulative_kopecks=2_500,
+            )
+
+    def test_amount_over_original_payment_is_rejected(self):
+        with self.assertRaises(RefundSnapshotError):
+            calculate_verified_refund_delta(
+                provider_status="REFUNDED",
+                original_amount_kopecks=10_000,
+                previous_cumulative_kopecks=0,
+                verified_cumulative_kopecks=10_001,
+            )
+
+    def test_authorization_reversal_never_creates_refund_delta(self):
+        for status in ("REVERSED", "PARTIAL_REVERSED", "CONFIRMED"):
+            with self.subTest(status=status), self.assertRaises(RefundSnapshotError):
+                calculate_verified_refund_delta(
+                    provider_status=status,
+                    original_amount_kopecks=10_000,
+                    previous_cumulative_kopecks=0,
+                    verified_cumulative_kopecks=10_000,
+                )
+
+    def test_ambiguous_or_non_integer_amount_is_rejected(self):
+        for value in (None, "2500", 2_500.0, True):
+            with self.subTest(value=value), self.assertRaises(RefundSnapshotError):
+                calculate_verified_refund_delta(
+                    provider_status="PARTIAL_REFUNDED",
+                    original_amount_kopecks=10_000,
+                    previous_cumulative_kopecks=0,
+                    verified_cumulative_kopecks=value,
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
