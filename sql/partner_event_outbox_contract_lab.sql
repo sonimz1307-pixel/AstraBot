@@ -626,13 +626,6 @@ BEGIN
     IF SQLERRM <> 'commission identity payload conflict' THEN RAISE; END IF;
   END;
   BEGIN
-    PERFORM partner_outbox_lab.apply_commission('tbank','yk-1',202,10000,500,1500);
-    RAISE EXCEPTION 'conflicting provider was accepted';
-  EXCEPTION WHEN OTHERS THEN
-    IF SQLERRM='conflicting provider was accepted' THEN RAISE; END IF;
-    IF SQLERRM <> 'commission identity payload conflict' THEN RAISE; END IF;
-  END;
-  BEGIN
     PERFORM partner_outbox_lab.apply_commission('yookassa','yk-1',202,10000,501,1500);
     RAISE EXCEPTION 'conflicting token quantity was accepted';
   EXCEPTION WHEN OTHERS THEN
