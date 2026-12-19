@@ -297,6 +297,39 @@ BEGIN
 END;
 $reconciliation$;
 
+-- Reconciliation also checks missing ledger effects and immutable outbox payloads.
+INSERT INTO partner_outbox_lab.payments(
+  provider,payment_id,user_id,amount_kopecks,tokens,partner_eligible
+) VALUES
+  ('tbank','tb-missing-ledger',911,13000,650,false),
+  ('yookassa','yk-payload-mismatch',912,14000,700,true);
+INSERT INTO partner_outbox_lab.balance_ledger(provider,payment_id,user_id,token_delta)
+VALUES ('yookassa','yk-payload-mismatch',912,700);
+INSERT INTO partner_outbox_lab.partner_event_outbox(
+  provider,source_payment_id,referred_user_id,payment_amount_kopecks,purchased_tokens
+) VALUES ('yookassa','yk-payload-mismatch',912,13900,700);
+
+DO $payload_reconciliation$
+DECLARE v_missing_ledger integer; v_mismatch integer;
+BEGIN
+  SELECT count(*) INTO v_missing_ledger
+  FROM partner_outbox_lab.payment_event_reconciliation
+  WHERE provider='tbank' AND payment_id='tb-missing-ledger'
+    AND disposition='missing_ledger';
+  IF v_missing_ledger <> 1 THEN
+    RAISE EXCEPTION 'missing token ledger row was not detected';
+  END IF;
+
+  SELECT count(*) INTO v_mismatch
+  FROM partner_outbox_lab.payment_event_reconciliation
+  WHERE provider='yookassa' AND payment_id='yk-payload-mismatch'
+    AND disposition='outbox_payload_mismatch';
+  IF v_mismatch <> 1 THEN
+    RAISE EXCEPTION 'immutable outbox payload mismatch was not detected';
+  END IF;
+END;
+$payload_reconciliation$;
+
 -- Reconciliation must also detect outbox rows without a source payment,
 -- and partner events attached to payments explicitly marked ineligible.
 INSERT INTO partner_outbox_lab.partner_event_outbox(
