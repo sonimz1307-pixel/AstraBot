@@ -141,6 +141,7 @@ REFUND_SOURCE_REASON_BY_REFUND_REASON = {
     "gpt_image_26_sunburst_refund": "gpt_image_26_sunburst",
     "happywan_video_refund": "happywan_video",
     "nano_banana_3_refund": "nano_banana_3",
+    "kling45_video_refund": "kling45_video",
 }
 
 
