@@ -8,6 +8,7 @@ on:
       - 'app/services/tbank_refund_policy.py'
       - 'tests/test_tbank_refund_policy.py'
       - 'docs/TBANK_REFUND_DESIGN.md'
+      - 'docs/TBANK_REFUND_TRANSACTION_DESIGN.md'
       - '.github/workflows/tbank-refund-staging-preflight.yml'
   workflow_dispatch:
 permissions:
