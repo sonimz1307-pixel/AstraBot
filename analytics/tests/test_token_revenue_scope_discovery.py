@@ -393,7 +393,7 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
                         return [
                             ("ledger-topup", 10, 100, "yookassa_topup",
                              "payment-ref", {"payment_id": "pay-old"},
-                             self.start.replace(day=1, month=10)),
+                             datetime(2026, 10, 1, tzinfo=timezone.utc)),
                         ]
                 return []
 
@@ -450,7 +450,7 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
                         return [
                             ("ledger-account-topup", 99, 100, "yookassa_topup",
                              "payment-ref", {"payment_id": "pay-account"},
-                             self.start.replace(day=1, month=10)),
+                             datetime(2026, 10, 1, tzinfo=timezone.utc)),
                         ]
                 return []
 
