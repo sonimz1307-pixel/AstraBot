@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 
 const previewUrl = 'http://127.0.0.1:4173/?seedance25_preview=1#workspace';
+
+const appSource = readFileSync(new URL('../web_workspace_frontend/app.js', import.meta.url), 'utf8');
+assert.match(appSource, /form\\.append\\('max_tokens', String\\(authorizedCost\\.tokens\\)\\)/,
+  'Seedance Workspace requests must send the cost authorization ceiling.');
+assert.match(appSource, /Math\\.ceil\\(\\(30 \\+ outputSeconds\\) \\* omniRate\\) \\+ 1/,
+  'Seedance 2.5 Omni video references must authorize the worst-case 30-second input.');
 const viewports = [
   { width: 1440, height: 900 },
   { width: 390, height: 844 },
