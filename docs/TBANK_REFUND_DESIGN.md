@@ -30,6 +30,21 @@ Official references:
 
 This is a release blocker for refund/reversal correctness.
 
+## Webhook acknowledgement and retry policy
+
+The current notification route returns `200 OK` only when `handle_notice()` completes; unexpected processing failures become HTTP `503`. PR #96 deliberately keeps unsupported refund/reversal notifications unacknowledged instead of returning a false success.
+
+This is a temporary fail-safe, not a durable event-processing architecture. T-Bank's official EACQ notification documentation states that when it does not receive HTTP 200 with body `OK`, it retries hourly for 24 hours, then daily for a month; undelivered notifications are moved to an archive and retained for 90 days. Therefore, a persistent 503 can create a prolonged retry stream and eventually requires manual replay from the bank archive.
+
+Required next step before production-grade refund handling:
+1. Introduce a durable, idempotent notification inbox with verified event payload metadata.
+2. Persist an event successfully before acknowledging it with HTTP 200 / `OK`.
+3. Process accepted events asynchronously with bounded retries, dead-letter/manual-review state, and alerting.
+4. Never acknowledge a refund event before it is durably recorded; never keep returning 503 indefinitely as the only recovery mechanism.
+5. Keep the existing 503 behavior until durable acceptance exists; changing it to unconditional 200 would risk permanently discarding refund evidence.
+
+Official notification retry semantics: https://developer.tbank.ru/eacq/intro/developer/notification/
+
 ## Confirmed application-level failure paths
 
 The current `app/services/tbank_payments.py` implementation has three separate gaps:
