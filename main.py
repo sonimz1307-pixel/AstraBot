@@ -389,6 +389,8 @@ def _resolve_partner_referred_user_id(user_id: int, *, raise_on_error: bool = Fa
 
     try:
         if sb is None:
+            if raise_on_error:
+                raise RuntimeError("workspace identity lookup is unavailable")
             return raw_user_id
         res = (
             sb.table("workspace_accounts")
