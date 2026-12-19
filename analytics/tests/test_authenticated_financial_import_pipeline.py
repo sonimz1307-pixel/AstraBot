@@ -179,5 +179,23 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
         self.conn.execute.assert_not_called()
 
 
+    def test_public_import_entry_points_reject_caller_supplied_trust_registry(self):
+        with self.assertRaises(TypeError):
+            import_authenticated_provider_cost_csv_to_staging(
+                self.conn, content="", source_document="invoice.csv", manifest={},
+                trusted_public_keys=self.keys, source_system="kie-billing-export",
+                account_id="kie-account-main", period_start="2026-12-01",
+                period_end="2027-01-01",
+            )
+        with self.assertRaises(TypeError):
+            import_authenticated_payment_fee_csv_to_staging(
+                self.conn, content="", source_document="fees.csv", manifest={},
+                trusted_public_keys=self.keys, source_system="processor-settlement",
+                account_id="shop-main", period_start="2026-12-01",
+                period_end="2027-01-01",
+            )
+        self.conn.execute.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
