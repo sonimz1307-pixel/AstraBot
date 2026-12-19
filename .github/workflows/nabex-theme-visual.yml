@@ -130,18 +130,22 @@ jobs:
           assert.equal(await mobile.locator('.workspace-shell').isVisible(), true, 'Mobile Workspace shell should be visible');
           assert.equal(await mobile.locator('.mobile-appbar').isVisible(), true, 'Mobile app bar should be visible');
           assert.equal(await mobile.evaluate(() => document.documentElement.dataset.theme), 'dark');
+          const assertComposerClearOfNavigation = async (theme) => {
+            const overlap = await mobile.evaluate(() => {
+              const composer = document.querySelector('.chat-composer');
+              const navigation = document.querySelector('.mobile-bottom-bar');
+              if (!composer || !navigation) return true;
+              const composerRect = composer.getBoundingClientRect();
+              const navigationRect = navigation.getBoundingClientRect();
+              return composerRect.bottom > navigationRect.top + 1;
+            });
+            assert.equal(overlap, false, `Mobile bottom navigation must not cover the chat composer in ${theme} theme`);
+          };
+          await assertComposerClearOfNavigation('dark');
           await mobile.screenshot({ path: 'artifacts/mobile-dark.png', fullPage: true });
           await mobile.locator('[data-header-action="toggle-theme"]:visible').first().click();
           await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light');
-          const composerNavigationOverlap = await mobile.evaluate(() => {
-            const composer = document.querySelector('.chat-composer');
-            const navigation = document.querySelector('.mobile-bottom-bar');
-            if (!composer || !navigation) return true;
-            const composerRect = composer.getBoundingClientRect();
-            const navigationRect = navigation.getBoundingClientRect();
-            return composerRect.bottom > navigationRect.top + 1;
-          });
-          assert.equal(composerNavigationOverlap, false, 'Mobile bottom navigation must not cover the chat composer');
+          await assertComposerClearOfNavigation('light');
           await mobile.screenshot({ path: 'artifacts/mobile-light.png', fullPage: true });
           const mobileOverflow = await mobile.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
           assert.equal(mobileOverflow, false, 'Mobile page should not overflow horizontally');
