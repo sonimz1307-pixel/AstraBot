@@ -385,6 +385,11 @@ def _verify_full_history(cursor, owners, aliases, debit_and_credit_ids, refunds_
         (list(history_owners),),
     )
     history = cursor.fetchall()
+    alias_history = [row for row in history if row[1] in aliases]
+    if alias_history:
+        raise ValueError(
+            "Linked account alias history requires canonical FIFO replay"
+        )
     if {row[0] for row in history} != ordinary_ids | bonus_by_id.keys():
         raise ValueError("Full balance history has missing or unclassified ledger entries")
 
