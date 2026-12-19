@@ -150,6 +150,8 @@ class ModelSurfaceParityTests(unittest.TestCase):
         frontend = _read("web_workspace_frontend/app.js")
         kie = _read("seedance_kie.py")
         workspace_api = _read("app/routers/web_workspace_api.py")
+        self.assertIn("стоимость рассчитывается по фактической суммарной длительности входного и выходного видео", frontend)
+        self.assertNotIn("к запуску прибавляется +${surcharge} ток.", frontend)
         self.assertIn("const basePriceMap = isFast", frontend)
         self.assertIn("const maxProviderTokens = Math.ceil((outputSeconds + 16) * providerUsdPerSecond * 100 / 8)", frontend)
         self.assertIn("Math.max(baseWithoutRetailExtra, maxProviderTokens) + 1", frontend)
