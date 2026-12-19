@@ -99,7 +99,7 @@ jobs:
           wait "$p2"
           cat /tmp/commission-c1.log /tmp/commission-c2.log
           sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test <<'SQL'
-          DO $
+          DO $commission_test$
           BEGIN
             IF (SELECT COUNT(*) FROM entitlement_partner_lab.commissions
                 WHERE source_payment_id='pay-concurrent') <> 1 THEN
@@ -116,7 +116,7 @@ jobs:
               RAISE EXCEPTION 'concurrent commission payload mismatch';
             END IF;
           END;
-          $;
+          $commission_test$;
           SQL
       - name: Remove disposable subscription and partner refund contract lab
         run: sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -c "DROP SCHEMA entitlement_partner_lab CASCADE"
