@@ -75,6 +75,14 @@ class TokenRevenueHistoryVerificationTests(unittest.TestCase):
         self.assertEqual(bonuses[0]["bonus_id"], "bonus-1")
         self.assertEqual(bonuses[0]["tokens"], 5)
 
+    def test_linked_alias_history_blocks_separate_fifo_replay(self):
+        history = self.history + [
+            ("alias-charge-1", 20, -5, self.times[0].replace(minute=4),
+             "image_generation", None),
+        ]
+        with self.assertRaisesRegex(ValueError, "canonical FIFO replay"):
+            self.run_verification(history=history, balances=[(10, 105), (20, -5)])
+
     def test_unclassified_ledger_entry_blocks_full_history(self):
         history = self.history + [
             ("unknown-1", 10, 1, self.at.replace(minute=4), "manual_adjustment", None),
