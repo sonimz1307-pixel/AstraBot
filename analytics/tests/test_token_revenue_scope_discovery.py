@@ -418,6 +418,45 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
             for sql in billing.cursor_instance.statements
         ))
 
+    def test_telegram_period_owner_also_enumerates_canonical_workspace_history(self):
+        class AliasCursor(FakeCursor):
+            def fetchall(self):
+                statement = self.statements[-1] if self.statements else ""
+                if "FROM public.workspace_accounts" in statement:
+                    return [(99, 10, False, False)]
+                if "WHERE telegram_user_id = ANY(%s::bigint[])" in statement:
+                    ids = self.params[0]
+                    if ids == [10]:
+                        return [
+                            ("ledger-period-charge", 10, -5, "seedance25_video",
+                             "charge-1", {}, self.start.replace(hour=1)),
+                        ]
+                    if ids == [99]:
+                        return [
+                            ("ledger-account-topup", 99, 100, "yookassa_topup",
+                             "payment-ref", {"payment_id": "pay-account"},
+                             self.start.replace(day=1, month=10)),
+                        ]
+                return []
+
+        class AliasConnection(FakeConnection):
+            def __init__(self):
+                self.cursor_instance = AliasCursor([])
+                self.transactions = 0
+
+        billing = AliasConnection()
+        staging = FakeConnection([
+            ("task-1", "Seedance 2.5", "charge-1", "seedance25_video", ["success"]),
+        ])
+        result = discover_token_revenue_scope(
+            billing, staging, period_start=self.start, period_end=self.end,
+        )
+
+        self.assertTrue(result["is_discovery_complete"])
+        self.assertEqual(result["payment_ids"], ["pay-account"])
+        self.assertEqual(result["discovered_generation_charge_count"], 1)
+        self.assertEqual(result["linked_workspace_alias_history_enumerated_count"], 1)
+
     def test_nonzero_balance_alias_blocks_discovery(self):
         class AliasCursor(FakeCursor):
             def fetchall(self):
