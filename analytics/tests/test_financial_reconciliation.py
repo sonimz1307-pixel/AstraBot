@@ -71,9 +71,15 @@ class FinancialReconciliationTests(unittest.TestCase):
         result = self.run_statement(verified_scope_ref="scope:december-2026")
         self.assertEqual(result["net_receipts"], Decimal("900.00"))
         self.assertEqual(result["provider_costs"], Decimal("250.00"))
-        self.assertEqual(result["cash_surplus_after_tax"], Decimal("450.00"))
-        self.assertEqual(result["cash_margin_pct"], Decimal("50.0"))
+        self.assertIsNone(result["cash_surplus_after_tax"])
+        self.assertIsNone(result["cash_margin_pct"])
         self.assertEqual(result["verified_scope_ref"], "scope:december-2026")
+
+    def test_arbitrary_scope_reference_cannot_unlock_profit_or_margin(self):
+        result = self.run_statement(verified_scope_ref="verified-by-caller")
+        self.assertEqual(result["verified_scope_ref"], "verified-by-caller")
+        self.assertIsNone(result["cash_surplus_after_tax"])
+        self.assertIsNone(result["cash_margin_pct"])
 
     def test_without_scope_attestation_profit_and_margin_remain_unknown(self):
         result = self.run_statement()
