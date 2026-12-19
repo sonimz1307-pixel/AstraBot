@@ -171,6 +171,19 @@ jobs:
           await settingsTab.click();
           await mobile.waitForFunction(() => document.body.classList.contains('mobile-sheet-open'));
           assert.equal(await mobile.locator('.mobile-sheet-backdrop').isVisible(), true, 'Settings sheet backdrop should open');
+          const sheetGeometry = await mobile.locator('.inspector').evaluate(el => {
+            const rect = el.getBoundingClientRect();
+            return {
+              top: rect.top,
+              bottom: rect.bottom,
+              viewportHeight: window.innerHeight,
+              visible: getComputedStyle(el).display !== 'none' && rect.height > 0,
+              navDisplay: getComputedStyle(document.querySelector('.mobile-bottom-bar')).display
+            };
+          });
+          assert.equal(sheetGeometry.visible, true, 'Settings sheet must be visible when opened');
+          assert.ok(sheetGeometry.top >= 0 && sheetGeometry.bottom <= sheetGeometry.viewportHeight + 1, 'Settings sheet must fit inside the mobile viewport');
+          assert.equal(sheetGeometry.navDisplay, 'none', 'Bottom navigation must hide while the settings sheet is open');
           const closeSheet = mobile.locator('[data-action="mobile-close-sheet"]:visible').first();
           assert.equal(await closeSheet.count(), 1, 'Settings sheet should expose a close control');
           await closeSheet.click();
