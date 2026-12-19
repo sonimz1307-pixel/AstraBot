@@ -129,3 +129,32 @@ These scenarios must run against a disposable PostgreSQL instance using the fina
 - Record an explicit review_required outcome for unresolved token, subscription or partner-payout lineage; do not silently approximate.
 
 These are release gates. No migration or handler integration is authorized by this design update.
+## 7. Token provenance assessment from current repository code
+
+Read-only inspection of `main` files `sql/20261206_tbank_payments.sql` and `billing_db.py` confirms:
+
+- The T-Bank purchase RPC credits tokens through `nabex_balance_change` with `p_ref_id = sale.id` and reason `tbank_topup` or `tbank_subscription`.
+- The balance API exposes an aggregate `bot_user_balance` balance and a `bot_balance_ledger` history with `delta_tokens`, `reason`, `ref_id`, `meta`, and timestamps.
+- `billing_db.add_tokens` records balance mutations through the same RPC, but the inspected API does not associate each later debit with a specific original purchase lot.
+- The T-Bank order row is locked and marked `applied` in the same SQL transaction as the original token credit and subscription activation. This protects initial purchase application, not refund compensation.
+
+### Conclusion
+
+The existing ledger can identify the original T-Bank credit by its reason and order `ref_id`, and can reconstruct aggregate credits/debits if the full ledger is retained. It does not, by itself, prove which purchase's tokens were consumed when multiple purchases, bonuses, transfers/merges, and generation debits share one fungible balance.
+
+Therefore do not implement a simplistic `current_balance -= purchased_tokens` refund. It could remove tokens from unrelated purchases or bonuses and could create an unintended negative balance.
+
+### Safe compensation policy until provenance is proven
+
+1. Record the verified cash refund as its own immutable financial event.
+2. Preserve the original T-Bank credit ledger row.
+3. Do not claw back fungible tokens automatically.
+4. Set token disposition to `review_required` unless the product owner approves a deterministic, auditable policy.
+5. If purchase-lot accounting is later introduced, use immutable token lots and explicit consumption allocations; do not retroactively pretend historical debits have provenance they never stored.
+6. Keep cash refund accounting independent from token disposition, subscription disposition, and partner commission disposition, while recording their linked review states.
+
+### Future token-lot model — proposal only
+
+A future design could introduce `token_lots` keyed by source ledger entry and `token_lot_consumptions` keyed by debit ledger entry, with integer token quantities, unique source/debit references, and a deterministic consumption order. A refund would then know remaining unconsumed units per purchase. Historical rows without trustworthy allocation remain `unknown_provenance` and require manual policy; no guessed backfill.
+
+No schema or runtime changes are authorized by this design note.
