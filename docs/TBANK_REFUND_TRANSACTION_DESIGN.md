@@ -475,3 +475,33 @@ Current model adapters (including HappyWan, Nano Banana 3, Seedance 2.5 and Wan 
 
 This is a source audit and design update only. The deployed definitions of the shared charge/refund/merge RPCs and the full set of callers still need confirmation from the positively identified staging database before a migration can be safely specified.
 
+## 21. Audit of legacy balance mutation and retry safety
+
+A further read-only review of `billing_db.py` found legacy balance paths that must be included in the eventual provenance migration. These findings are based on application code on `main`; the installed SQL definitions of the RPCs and indexes are not present in the repository snapshot, so database-level protections remain unverified.
+
+### Confirmed application-level behaviors
+
+- `add_tokens()` creates a fresh random `p_ledger_id` for every invocation, even when the caller supplies the same `reason` and `ref_id`. The code comment explicitly says legacy reason/ref semantics are preserved and only Marketplace uses unique operation keys.
+- `charge_suno_generation()` and `refund_suno_generation()` both call `add_tokens()` directly. The refund wrapper has no application-level prior-refund check.
+- `charge_photosession_generation()` and `refund_photosession_generation()` perform a read-before-write `ledger_ref_exists(reason, ref_id)` check, then call `add_tokens()`. This check and the credit/debit are separate requests, so concurrent callbacks can race unless the database RPC/schema enforces a unique operation key.
+- `rollback_kling_job()` reads the job, updates its status to `failed`, then credits the original cost through `add_tokens()`. The visible code does not condition the state transition on the previous state or verify an existing rollback ledger row before crediting.
+- `_maybe_merge_linked_balance()` is explicitly best-effort and suppresses merge failures so the primary billing action can continue. This means provenance/account-merge reconciliation cannot assume every alias merge succeeded.
+- `grant_welcome_bonus_once()` uses a dedicated RPC against the raw Telegram ID, then attempts a best-effort merge to the canonical workspace account.
+
+### Risk classification — requires DB contract verification
+
+These application patterns create duplicate-credit / incomplete-provenance risks if the deployed `nabex_balance_change` RPC does not enforce a stable idempotency key or if the relevant unique constraints are absent. Do not claim that duplicate credits are currently exploitable until the installed function bodies, constraints, and concurrent behavior are inspected. Conversely, do not treat the application-level read-before-write checks as sufficient concurrency protection.
+
+### Required remediation design
+
+1. Introduce a stable operation UUID for each logical debit/refund/rollback, generated once at the job/payment boundary and reused on every retry.
+2. Enforce idempotency in PostgreSQL under a unique constraint/index, not by a client-side existence check.
+3. For Kling rollback, atomically transition `hold -> failed` only once and create the matching credit in the same transaction; repeated rollback calls must return the already-applied result without another credit.
+4. For Suno and Photosession, pair each refund with one verified original debit and a one-time refund operation key. Do not credit solely because a provider callback says the task failed.
+5. For linked-account merges, lock source and target balance/provenance rows in deterministic ID order and move ledger-lot ownership consistently; a failed merge must remain visibly pending rather than silently treated as complete.
+6. Include all legacy paths (Suno, Photosession, Kling, welcome bonus, generic `add_tokens`, model-specific RPC adapters, and T-Bank top-ups) in the source-lot inventory and regression suite.
+
+### Gate before implementation
+
+Obtain and inspect the deployed definitions for `nabex_balance_change`, `nabex_balance_merge`, `grant_welcome_bonus`, `nabex_wan3_charge_once`, and `nabex_seedance25_refund_once`, plus unique indexes/constraints on `bot_balance_ledger`. Then run concurrent duplicate-operation tests on a positively identified isolated staging database. No SQL or runtime changes are authorized by this design update.
+
