@@ -63,7 +63,7 @@ class Kling45BillingTests(unittest.TestCase):
         ref = "00000000-0000-0000-0000-000000000123"
         client = MagicMock()
         client.rpc.side_effect = RuntimeError("WAN3_INVALID_REASON:kling45_video")
-        with patch.object(kling45_billing, "supabase", client), \\
+        with patch.object(kling45_billing, "supabase", client), \
              patch.object(kling45_billing, "resolve_billing_user_id", return_value=7):
             with self.assertRaisesRegex(RuntimeError, "not enabled"):
                 kling45_billing.charge_kling45_once(7, 20, ref_id=ref, attempts=3)
