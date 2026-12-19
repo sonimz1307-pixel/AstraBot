@@ -485,6 +485,20 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
         }, result["blockers"])
         self.assertEqual(result["linked_workspace_alias_history_enumerated_count"], 0)
 
+    def test_workspace_account_without_telegram_link_is_not_an_alias_blocker(self):
+        billing = FakeConnection([
+            ("ledger-1", 99, 100, "yookassa_topup", "payment-ref",
+             {"payment_id": "pay-1"}, self.start),
+        ])
+        result = discover_token_revenue_scope(
+            billing, FakeConnection([]), period_start=self.start, period_end=self.end,
+        )
+        self.assertNotIn(
+            "invalid_workspace_account_identity_mapping",
+            {item["reason"] for item in result["blockers"]},
+        )
+        self.assertEqual(result["linked_workspace_alias_count"], 0)
+
     def test_invalid_workspace_identity_mapping_blocks_discovery(self):
         class InvalidAliasCursor(FakeCursor):
             def fetchall(self):
