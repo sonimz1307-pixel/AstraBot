@@ -8,6 +8,16 @@ SQL = ROOT / "docs" / "NANO_BANANA_3_CHARGE_CANDIDATE.sql"
 
 
 class Kling3ChargeSqlCandidateTests(unittest.TestCase):
+    def test_candidate_has_one_complete_transaction_and_intact_numeric_patterns(self):
+        source = SQL.read_text(encoding="utf-8").strip()
+        for marker in ("BEGIN;", "COMMIT;", "$function$;"):
+            self.assertEqual(source.splitlines().count(marker), 1, marker)
+        self.assertTrue(source.endswith("$function$;\nCOMMIT;"))
+        patterns = [line.split("!~", 1)[1].strip() for line in source.splitlines() if "!~" in line]
+        self.assertEqual(patterns.count("'^[1-9][0-9]*$'"), 5)
+        for pattern in patterns:
+            self.assertTrue(pattern.endswith("$'"), pattern)
+
     def test_candidate_accepts_kling_reason_and_validates_runtime_metadata(self):
         source = SQL.read_text(encoding="utf-8")
         self.assertIn("'kling3_kie_create'", source)
