@@ -167,6 +167,28 @@ worker has claimed the row yet. Partner-eligible payment fixtures require a
 non-NULL positive referred-user identity; SQL CHECK expressions that evaluate
 to NULL are not sufficient to enforce this invariant in PostgreSQL.
 
+## YooKassa webhook partner-enqueue acknowledgement
+
+A cross-check of the open PR #93 and the PR #100 branch found that PR #93
+contains the intended `raise_on_error` behavior, but it is still Draft and
+has not been merged into `main`. The PR #100 branch was based on `main` and
+did not contain that behavior: its queue helper suppressed Redis errors and
+the post-apply side-effect wrapper suppressed them again. Thus a successful
+financial application could still be followed by an HTTP success response
+without a partner event being accepted by the queue.
+
+PR #100 now carries the same fail-closed enqueue contract: invalid event
+identity is rejected when delivery is required; enqueue success returns
+explicit success; queue errors propagate through the YooKassa post-apply
+handler so the webhook can return a retryable failure. Existing non-required
+callers retain best-effort behavior. Added offline tests cover queue failure,
+invalid identity, and the required propagation setting.
+
+This improves retry signaling but is not a permanent event journal. It still
+depends on YooKassa retry behavior and the partner worker's payment-ID
+idempotency; a PostgreSQL outbox remains the stronger delivery guarantee and
+is still a separate future database change.
+
 ## Refund reconciliation contract (disposable lab only)
 
 The PostgreSQL contract lab now models provider-scoped refund identities and
