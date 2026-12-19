@@ -43,7 +43,7 @@ class PaymentFeeImportTests(unittest.TestCase):
 
     def test_date_only_charged_at_remains_calendar_date(self):
         rows = parse_payment_fee_csv(
-            HEADER + "\\n" + ROW.replace("2026-12-05T12:00:00Z", "2026-12-05")
+            HEADER + "\n" + ROW.replace("2026-12-05T12:00:00Z", "2026-12-05")
         )
         self.assertIs(type(rows[0]["charged_at"]), date)
         self.assertEqual(rows[0]["charged_at"], date(2026, 12, 5))
@@ -51,7 +51,7 @@ class PaymentFeeImportTests(unittest.TestCase):
     def test_timestamp_charged_at_requires_timezone(self):
         row = ROW.replace("2026-12-05T12:00:00Z", "2026-12-05T12:00:00")
         with self.assertRaisesRegex(ValueError, "timestamps require a timezone"):
-            parse_payment_fee_csv(HEADER + "\\n" + row)
+            parse_payment_fee_csv(HEADER + "\n" + row)
 
     def test_rejects_missing_payment_and_document_references(self):
         for row in (
