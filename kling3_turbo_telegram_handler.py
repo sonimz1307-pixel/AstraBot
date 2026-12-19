@@ -186,7 +186,8 @@ async def handle_kling3_turbo_wait_prompt(
                 reply_markup=_main_menu_for(user_id),
             )
             return True
-        print(f"[kling3_turbo] enqueue confirmed after transient error job={job_id}", flush=True)
+        if enqueue_proof is True:
+            print(f"[kling3_turbo] enqueue confirmed after transient error job={job_id}", flush=True)
 
     st.pop("kling3_turbo_settings", None)
     _set_mode(chat_id, user_id, "chat")
