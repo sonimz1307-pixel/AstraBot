@@ -70,12 +70,18 @@ def parse_payment_fee_csv(content):
             raise ValueError(f"Invalid currency at CSV line {line_number}")
         charged_text = _required(row, "charged_at")
         try:
-            charged_at = datetime.fromisoformat(charged_text.replace("Z", "+00:00"))
+            # Keep date-only exports as dates. datetime.fromisoformat accepts
+            # YYYY-MM-DD too, but would turn it into a naive midnight timestamp.
+            charged_at = date.fromisoformat(charged_text)
         except ValueError:
             try:
-                charged_at = date.fromisoformat(charged_text)
+                charged_at = datetime.fromisoformat(charged_text.replace("Z", "+00:00"))
+                if charged_at.tzinfo is None or charged_at.utcoffset() is None:
+                    raise ValueError
             except ValueError:
-                raise ValueError(f"Invalid charged_at at CSV line {line_number}") from None
+                raise ValueError(
+                    f"Invalid charged_at at CSV line {line_number}; timestamps require a timezone"
+                ) from None
         source_document = _required(row, "source_document")
         record = {
             "fee_id": fee_id, "payment_id": payment_id,
