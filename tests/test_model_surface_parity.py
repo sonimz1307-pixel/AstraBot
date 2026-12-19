@@ -146,6 +146,19 @@ class ModelSurfaceParityTests(unittest.TestCase):
         )
 
 
+    def test_seedance20_workspace_price_authorization_matches_backend(self):
+        frontend = _read("web_workspace_frontend/app.js")
+        kie = _read("seedance_kie.py")
+        workspace_api = _read("app/routers/web_workspace_api.py")
+        self.assertIn("const basePriceMap = isFast", frontend)
+        self.assertIn("const maxProviderTokens = Math.ceil((outputSeconds + 16) * providerUsdPerSecond * 100 / 8)", frontend)
+        self.assertIn("Math.max(baseWithoutRetailExtra, maxProviderTokens) + 1", frontend)
+        self.assertIn('SEEDANCE_KIE_USD_RUB = float(os.getenv("SEEDANCE_KIE_USD_RUB", "100")', kie)
+        self.assertIn('SEEDANCE_KIE_TOKEN_RUB = float(os.getenv("SEEDANCE_KIE_TOKEN_RUB", "8")', kie)
+        self.assertIn("SEEDANCE_VIDEO_TOTAL_MAX_DURATION_SEC = 15.4", workspace_api)
+        self.assertIn("if reference_video_total_duration_sec > SEEDANCE_VIDEO_TOTAL_MAX_DURATION_SEC", workspace_api)
+        self.assertIn("seedance_kie_pricing_breakdown(normalized_model, normalized_duration, input_video_duration_sec=input_video_sec)", workspace_api)
+
     def test_seedance25_workspace_enqueue_and_refund_fail_closed(self):
         workspace_api = _read("app/routers/web_workspace_api.py")
         billing = _read("seedance25_billing.py")
