@@ -159,6 +159,12 @@ jobs:
             assert.equal(overlaps(geometry.input), false, `Mobile navigation must not cover the chat input in ${theme} theme`);
           };
           await assertComposerClearOfNavigation('dark');
+          const workspaceBottomSpace = await mobile.locator('.workspace-section').evaluate(el => ({
+            paddingBottom: parseFloat(getComputedStyle(el).paddingBottom),
+            scrollHeight: el.scrollHeight,
+            clientHeight: el.clientHeight
+          }));
+          assert.ok(workspaceBottomSpace.paddingBottom >= 80, 'Mobile Workspace must reserve enough scroll space below fixed navigation');
           await mobile.screenshot({ path: 'artifacts/mobile-dark.png', fullPage: true });
           await mobile.locator('[data-header-action="toggle-theme"]:visible').first().click();
           await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light');
