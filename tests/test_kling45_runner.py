@@ -82,11 +82,15 @@ class Kling45RunnerTests(unittest.TestCase):
             return {"code": 200, "data": {"taskId": task_id, "state": "fail", "failMsg": "provider rejected"}}
         async def fake_sleep(_seconds):
             return None
+        async def persist(_task_id):
+            return None
         with patch("kling45_runner.create_kling45_task", new=fake_create), \
              patch("kling45_runner.get_kling45_task", new=fake_status), \
              patch("kling45_runner.asyncio.sleep", new=fake_sleep):
             with self.assertRaises(Kling45TaskFailedError):
-                asyncio.run(kling45_runner.run_kling45_task_and_wait(prompt="A scene", duration=5))
+                asyncio.run(kling45_runner.run_kling45_task_and_wait(
+                    prompt="A scene", duration=5, on_task_id=persist,
+                ))
 
     def test_task_id_persistence_failure_does_not_poll_or_resubmit(self):
         creates = []
