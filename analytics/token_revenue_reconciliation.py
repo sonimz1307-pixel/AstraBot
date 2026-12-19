@@ -252,11 +252,12 @@ def _resolve_billing_owners(cursor, payment_rows, charge_rows, bonus_by_id, tban
 
 def _resolve_workspace_owner(raw_id, exact_ids, linked):
     """Resolve a Telegram/account identifier only when its mapping is unique."""
-    candidates = linked.get(raw_id, set())
+    # Match the established billing_db rule: a real workspace account ID
+    # wins over an equal numeric Telegram ID. Only non-exact IDs are resolved
+    # through Telegram links, where ambiguity must fail closed.
     if raw_id in exact_ids:
-        if any(candidate != raw_id for candidate in candidates):
-            raise ValueError("Billing owner ID collides with another workspace account's Telegram ID")
         return raw_id
+    candidates = linked.get(raw_id, set())
     if len(candidates) > 1:
         raise ValueError("Telegram billing owner maps to multiple workspace accounts")
     return next(iter(candidates)) if candidates else raw_id
