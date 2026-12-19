@@ -317,6 +317,24 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
             result["blockers"],
         )
 
+    def test_naive_ledger_timestamp_blocks_discovery(self):
+        billing = FakeConnection([
+            ("ledger-naive", 10, 100, "yookassa_topup", "payment-ref",
+             {"payment_id": "pay-1"}, datetime(2026, 12, 1, 10, 0)),
+        ])
+        staging = FakeConnection([])
+
+        result = discover_token_revenue_scope(
+            billing, staging, period_start=self.start, period_end=self.end,
+        )
+
+        self.assertFalse(result["is_discovery_complete"])
+        self.assertIn(
+            {"ledger_id": "ledger-naive", "reason": "invalid_ledger_timestamp"},
+            result["blockers"],
+        )
+        self.assertEqual(result["payment_ids"], [])
+
     def test_naive_reporting_timestamps_are_rejected(self):
         billing = FakeConnection([])
         staging = FakeConnection([])
