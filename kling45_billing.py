@@ -93,7 +93,7 @@ def charge_kling45_once(
     ref = _uuid(ref_id)
     uid = int(resolve_billing_user_id(int(user_id)))
     details = dict(meta or {})
-    details.setdefault("provider_kind", "kling45")
+    details["provider_kind"] = "kling45"
     max_attempts = max(1, min(int(attempts or 3), 5))
     last_error: Exception | None = None
 
@@ -166,7 +166,7 @@ def refund_kling45_once(
         int(tokens),
         reason=KLING45_REFUND_REASON,
         ref_id=_uuid(ref_id),
-        meta={"provider_kind": "kling45", **dict(meta or {})},
+        meta={**dict(meta or {}), "provider_kind": "kling45"},
     ))
 
 
