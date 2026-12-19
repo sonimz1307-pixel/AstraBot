@@ -222,7 +222,12 @@ def _read_fee_entries(connection, payments, expected_fees, *,
             period_start=period_start, period_end=period_end,
             documents=verified_manifest["documents"],
         )
-        authenticated = bool(verified_manifest["signature_verified"] and coverage["is_complete"])
+        authenticated = bool(
+            verified_manifest["signature_verified"]
+            and coverage["is_complete"]
+            and coverage.get("source_scope_authority_verified") is True
+            and coverage.get("release_eligible") is True
+        )
     return fees, authenticated
 
 
