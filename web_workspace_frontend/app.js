@@ -3235,10 +3235,15 @@ function getVideoRunCost() {
     if (hasVideoReference) {
       const omniRate = model === 'seedance25-480p' ? 1.25 : 2.75;
       const resolutionLabel = model === 'seedance25-480p' ? '480p' : '720p';
+      const outputSeconds = Math.max(4, Math.min(30, Math.trunc(duration || 5)));
+      // The backend measures input-video duration after upload (maximum 30s).
+      // Authorize a safe upper bound; the backend still charges the exact measured cost.
+      const maxAuthorizedTokens = Math.ceil((30 + outputSeconds) * omniRate) + 1;
       return {
-        known: false,
-        label: `${SEEDANCE25_PREVIEW ? '🔒 ' : ''}${omniRate} ток./сек`,
-        helper: `Seedance 2.5 Omni Reference · ${resolutionLabel} · ${omniRate} ток./сек за суммарную длительность входного и выходного видео + 1 токен за запуск. Точное списание рассчитывается Backend после определения длительности входного видео.${SEEDANCE25_PREVIEW ? ' Предпросмотр: генерации отключены.' : ''}`,
+        known: true,
+        tokens: maxAuthorizedTokens,
+        label: `${SEEDANCE25_PREVIEW ? '🔒 ' : ''}до ${maxAuthorizedTokens} ток.`,
+        helper: `Seedance 2.5 Omni Reference · ${resolutionLabel} · максимум до ${maxAuthorizedTokens} ток. при входном видео до 30 сек; фактическое списание рассчитывается Backend по измеренной длительности + 1 токен за запуск.${SEEDANCE25_PREVIEW ? ' Предпросмотр: генерации отключены.' : ''}`,
       };
     }
     const tokens = Math.ceil(Math.max(4, Math.min(30, duration || 5)) * rate) + 1;
@@ -9911,6 +9916,13 @@ async function runVideo() {
     form.append('client_request_id', state.video.clientRequestId);
   }
   form.append('quality', String(state.video.quality || ''));
+  if (['seedance', 'seedance_kie', 'seedance25'].includes(state.video.provider)) {
+    const authorizedCost = getVideoRunCost();
+    if (authorizedCost.known && Number.isSafeInteger(Number(authorizedCost.tokens)) && Number(authorizedCost.tokens) > 0) {
+      // The server compares its measured charge against this user-visible authorization ceiling.
+      form.append('max_tokens', String(authorizedCost.tokens));
+    }
+  }
   if (state.video.provider === 'grok') form.append('provider_mode', String(state.video.providerMode || 'normal'));
 
   if (state.video.model === 'kling-3.0-new') {
