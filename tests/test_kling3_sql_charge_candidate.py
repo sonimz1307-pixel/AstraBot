@@ -30,7 +30,7 @@ class Kling3ChargeSqlCandidateTests(unittest.TestCase):
         source = SQL.read_text(encoding="utf-8")
         self.assertIn("where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create', 'workspace_topaz_photo')", source)
         self.assertIn("if p_reason in ('kling3_kie_create', 'kling3_turbo_create', 'workspace_topaz_photo') then", source)
-        allowed = re.search(r"if p_reason is null or p_reason not in \\(([^)]*)\\) then", source)
+        allowed = re.search(r"if p_reason is null or p_reason not in \(([^)]*)\) then", source)
         self.assertIsNotNone(allowed)
         reasons = re.findall(r"'([^']+)'", allowed.group(1))
         self.assertEqual(len(reasons), len(set(reasons)), "charge reason allowlist must not contain duplicates")
