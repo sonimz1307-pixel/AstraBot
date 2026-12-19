@@ -76,6 +76,14 @@ jobs:
           await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
           assert.equal(await page.evaluate(() => localStorage.getItem('nabex:interfaceTheme')), 'light');
           assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), '#f7f4ee');
+          const lightShowcase = await page.locator('#showcaseStudios').evaluate(el => ({
+            backgroundImage: getComputedStyle(el).backgroundImage,
+            headingColor: getComputedStyle(el.querySelector('.section-head h2')).color,
+            backgroundRadius: getComputedStyle(el).borderRadius
+          }));
+          console.log('LIGHT_SHOWCASE_DIAGNOSTIC:', JSON.stringify(lightShowcase));
+          assert.match(lightShowcase.backgroundImage, /linear-gradient/, 'Light showcase should have its own warm surface');
+          assert.equal(lightShowcase.headingColor, 'rgb(43, 34, 23)', 'Light showcase heading should use readable dark text');
           await page.screenshot({ path: 'artifacts/desktop-light.png', fullPage: true });
 
           await page.reload({ waitUntil: 'networkidle' });
@@ -104,7 +112,10 @@ jobs:
           const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
           await mobile.addInitScript(() => localStorage.setItem('nabex:interfaceTheme', 'dark'));
           await mobile.goto('http://127.0.0.1:4173/index.html', { waitUntil: 'domcontentloaded' });
-          await mobile.waitForTimeout(1200);
+          await mobile.waitForFunction(
+            () => document.body.classList.contains('workspace-view') && Boolean(document.querySelector('.mobile-appbar')),
+            { timeout: 20000 }
+          );
           assert.equal(await mobile.evaluate(() => document.documentElement.dataset.theme), 'dark');
           await mobile.screenshot({ path: 'artifacts/mobile-dark.png', fullPage: true });
           await mobile.locator('[data-header-action="toggle-theme"]:visible').first().click();
