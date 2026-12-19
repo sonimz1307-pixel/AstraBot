@@ -1,0 +1,197 @@
+-- DISPOSABLE CONTRACT LAB ONLY.
+-- This schema is never installed in NABEX or Supabase. It models the invariants
+-- required before a production outbox migration can be designed.
+DROP SCHEMA IF EXISTS partner_outbox_lab CASCADE;
+CREATE SCHEMA partner_outbox_lab;
+
+CREATE TABLE partner_outbox_lab.payments (
+  provider text NOT NULL,
+  payment_id text NOT NULL,
+  user_id bigint NOT NULL CHECK (user_id > 0),
+  amount_kopecks bigint NOT NULL CHECK (amount_kopecks > 0),
+  tokens bigint NOT NULL CHECK (tokens > 0),
+  applied_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (provider, payment_id)
+);
+
+CREATE TABLE partner_outbox_lab.balance_ledger (
+  provider text NOT NULL,
+  payment_id text NOT NULL,
+  user_id bigint NOT NULL,
+  token_delta bigint NOT NULL CHECK (token_delta > 0),
+  PRIMARY KEY (provider, payment_id),
+  FOREIGN KEY (provider, payment_id)
+    REFERENCES partner_outbox_lab.payments(provider, payment_id)
+);
+
+CREATE TABLE partner_outbox_lab.partner_event_outbox (
+  event_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  provider text NOT NULL,
+  source_payment_id text NOT NULL,
+  referred_user_id bigint NOT NULL CHECK (referred_user_id > 0),
+  payment_amount_kopecks bigint NOT NULL CHECK (payment_amount_kopecks > 0),
+  purchased_tokens bigint NOT NULL CHECK (purchased_tokens > 0),
+  payload_version integer NOT NULL DEFAULT 1 CHECK (payload_version > 0),
+  state text NOT NULL DEFAULT 'pending'
+    CHECK (state IN ('pending', 'processing', 'delivered', 'dead_letter')),
+  attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  next_attempt_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  lease_owner text,
+  lease_token uuid,
+  lease_until timestamptz,
+  delivered_at timestamptz,
+  last_error_code text,
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  UNIQUE (provider, source_payment_id),
+  CHECK (
+    (state = 'processing' AND lease_owner IS NOT NULL AND lease_token IS NOT NULL AND lease_until IS NOT NULL)
+    OR state <> 'processing'
+  ),
+  CHECK ((state = 'delivered') = (delivered_at IS NOT NULL))
+);
+
+CREATE INDEX partner_outbox_lab_due_idx
+  ON partner_outbox_lab.partner_event_outbox (next_attempt_at, event_id)
+  WHERE state IN ('pending', 'processing');
+
+-- Simulates one payment-application transaction: payment, balance ledger and
+-- partner outbox are committed together or rolled back together.
+CREATE OR REPLACE FUNCTION partner_outbox_lab.apply_payment(
+  p_provider text, p_payment_id text, p_user_id bigint,
+  p_amount_kopecks bigint, p_tokens bigint, p_referred_user_id bigint
+) RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE v_existing partner_outbox_lab.payments%ROWTYPE;
+BEGIN
+  INSERT INTO partner_outbox_lab.payments(provider,payment_id,user_id,amount_kopecks,tokens)
+  VALUES (p_provider,p_payment_id,p_user_id,p_amount_kopecks,p_tokens)
+  ON CONFLICT (provider,payment_id) DO NOTHING;
+
+  IF NOT FOUND THEN
+    SELECT * INTO v_existing FROM partner_outbox_lab.payments
+      WHERE provider=p_provider AND payment_id=p_payment_id;
+    IF v_existing.user_id <> p_user_id
+       OR v_existing.amount_kopecks <> p_amount_kopecks
+       OR v_existing.tokens <> p_tokens THEN
+      RAISE EXCEPTION 'payment identity payload conflict';
+    END IF;
+    -- A replay is not a second payment application or commission event.
+    RETURN false;
+  END IF;
+
+  INSERT INTO partner_outbox_lab.balance_ledger(provider,payment_id,user_id,token_delta)
+  VALUES (p_provider,p_payment_id,p_user_id,p_tokens);
+
+  IF p_referred_user_id > 0 THEN
+    INSERT INTO partner_outbox_lab.partner_event_outbox(
+      provider,source_payment_id,referred_user_id,payment_amount_kopecks,purchased_tokens
+    ) VALUES (p_provider,p_payment_id,p_referred_user_id,p_amount_kopecks,p_tokens);
+  END IF;
+  RETURN true;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION partner_outbox_lab.claim_one(
+  p_worker text, p_lease_seconds integer DEFAULT 60
+) RETURNS TABLE(event_id bigint, provider text, source_payment_id text,
+                referred_user_id bigint, payment_amount_kopecks bigint,
+                purchased_tokens bigint, lease_token uuid)
+LANGUAGE plpgsql AS $$
+BEGIN
+  RETURN QUERY
+  WITH candidate AS (
+    SELECT o.event_id
+    FROM partner_outbox_lab.partner_event_outbox o
+    WHERE (
+      (o.state='pending' AND o.next_attempt_at <= clock_timestamp())
+      OR (o.state='processing' AND o.lease_until <= clock_timestamp())
+    )
+    ORDER BY o.next_attempt_at, o.event_id
+    FOR UPDATE SKIP LOCKED
+    LIMIT 1
+  ), claimed AS (
+    UPDATE partner_outbox_lab.partner_event_outbox o
+    SET state='processing', attempts=o.attempts+1,
+        lease_owner=p_worker, lease_token=gen_random_uuid(),
+        lease_until=clock_timestamp()+make_interval(secs=>GREATEST(5,LEAST(p_lease_seconds,900))),
+        updated_at=clock_timestamp()
+    FROM candidate c WHERE o.event_id=c.event_id
+    RETURNING o.event_id,o.provider,o.source_payment_id,o.referred_user_id,
+              o.payment_amount_kopecks,o.purchased_tokens,o.lease_token
+  )
+  SELECT * FROM claimed;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION partner_outbox_lab.ack_delivered(
+  p_event_id bigint, p_worker text, p_lease_token uuid
+) RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE n integer;
+BEGIN
+  UPDATE partner_outbox_lab.partner_event_outbox
+  SET state='delivered', delivered_at=clock_timestamp(),
+      lease_owner=NULL, lease_token=NULL, lease_until=NULL,
+      last_error_code=NULL, updated_at=clock_timestamp()
+  WHERE event_id=p_event_id AND state='processing'
+    AND lease_owner=p_worker AND lease_token=p_lease_token;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n=1;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION partner_outbox_lab.schedule_retry(
+  p_event_id bigint, p_worker text, p_lease_token uuid, p_error_code text
+) RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE n integer;
+BEGIN
+  UPDATE partner_outbox_lab.partner_event_outbox
+  SET state=CASE WHEN attempts >= 8 THEN 'dead_letter' ELSE 'pending' END,
+      next_attempt_at=clock_timestamp()+make_interval(secs=>LEAST(3600, power(2,LEAST(attempts,10))::integer)),
+      lease_owner=NULL, lease_token=NULL, lease_until=NULL,
+      last_error_code=left(COALESCE(p_error_code,'unknown'),80),
+      updated_at=clock_timestamp()
+  WHERE event_id=p_event_id AND state='processing'
+    AND lease_owner=p_worker AND lease_token=p_lease_token;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n=1;
+END;
+$$;
+
+-- Exactly-once source registration and atomic payment/outbox creation.
+DO $$
+BEGIN
+  IF NOT partner_outbox_lab.apply_payment('yookassa','yk-1',101,10000,500,202) THEN
+    RAISE EXCEPTION 'first payment was not applied';
+  END IF;
+  IF partner_outbox_lab.apply_payment('yookassa','yk-1',101,10000,500,202) THEN
+    RAISE EXCEPTION 'duplicate payment was applied twice';
+  END IF;
+  IF (SELECT count(*) FROM partner_outbox_lab.payments WHERE provider='yookassa' AND payment_id='yk-1') <> 1
+     OR (SELECT count(*) FROM partner_outbox_lab.balance_ledger WHERE provider='yookassa' AND payment_id='yk-1') <> 1
+     OR (SELECT count(*) FROM partner_outbox_lab.partner_event_outbox WHERE provider='yookassa' AND source_payment_id='yk-1') <> 1 THEN
+    RAISE EXCEPTION 'payment, ledger and outbox uniqueness invariant failed';
+  END IF;
+
+  BEGIN
+    PERFORM partner_outbox_lab.apply_payment('yookassa','yk-1',101,10001,500,202);
+    RAISE EXCEPTION 'conflicting payment identity was accepted';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='conflicting payment identity was accepted' THEN RAISE; END IF;
+  END;
+END;
+$$;
+
+-- A failure after the outbox insert rolls the entire transaction back.
+DO $$
+BEGIN
+  BEGIN
+    PERFORM partner_outbox_lab.apply_payment('tbank','tb-rollback',102,20000,900,203);
+    RAISE EXCEPTION 'injected transaction failure';
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM='injected transaction failure' THEN
+      DELETE FROM partner_outbox_lab.payments WHERE provider='tbank' AND payment_id='tb-rollback';
+      RAISE;
+    END IF;
+  END;
+END;
+$$;
