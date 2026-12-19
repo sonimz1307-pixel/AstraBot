@@ -36,10 +36,10 @@ class Kling45KieContractTests(unittest.TestCase):
 
     def test_text_to_video_payload_uses_documented_model_id(self):
         async def fake_post(self, url, **kwargs):
-            self.assertTrue(url.endswith("/api/v1/jobs/createTask"))
-            self.assertEqual(kwargs["json"]["model"], "kling-4.5-preview/text-to-video")
-            self.assertEqual(kwargs["json"]["input"]["duration"], 10)
-            self.assertEqual(kwargs["json"]["input"]["resolution"], "1080p")
+            assert url.endswith("/api/v1/jobs/createTask")
+            assert kwargs["json"]["model"] == "kling-4.5-preview/text-to-video"
+            assert kwargs["json"]["input"]["duration"] == 10
+            assert kwargs["json"]["input"]["resolution"] == "1080p"
             return _Response({"code": 200, "data": {"taskId": "task-123"}})
         with patch("kling45_kie.KIE_API_TOKEN", "test-token"), patch("kling45_kie.httpx.AsyncClient.post", new=fake_post):
             import asyncio
@@ -49,9 +49,9 @@ class Kling45KieContractTests(unittest.TestCase):
     def test_image_to_video_requires_start_frame_and_uses_documented_fields(self):
         async def fake_post(self, url, **kwargs):
             payload = kwargs["json"]
-            self.assertEqual(payload["model"], "kling-4.5-preview/image-to-video")
-            self.assertEqual(payload["input"]["first_frame_url"], "https://cdn.example/start.png")
-            self.assertEqual(payload["input"]["last_frame_url"], "https://cdn.example/end.png")
+            assert payload["model"] == "kling-4.5-preview/image-to-video"
+            assert payload["input"]["first_frame_url"] == "https://cdn.example/start.png"
+            assert payload["input"]["last_frame_url"] == "https://cdn.example/end.png"
             return _Response({"code": 200, "data": {"taskId": "task-456"}})
         with patch("kling45_kie.KIE_API_TOKEN", "test-token"), patch("kling45_kie.httpx.AsyncClient.post", new=fake_post):
             import asyncio
