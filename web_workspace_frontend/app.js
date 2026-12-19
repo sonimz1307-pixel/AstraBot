@@ -26,6 +26,7 @@ const SEEDANCE25_UI_PREVIEW = ['localhost', '127.0.0.1', 'nabex-gpt-image26-stag
 const SEEDANCE25_WORKSPACE_TARIFF_APPROVED = true;
 let nb3LiveAvailable = false;
 const PARTNER_REF_KEY = 'astrabot:partnerRefCode';
+const PARTNER_REF_SOURCE_KEY = 'astrabot:partnerRefSource';
 const PARTNER_BOT_USERNAME = 'NeiroAstraBot';
 const PENDING_TOPUP_KEY = 'astrabot:pendingTopupTokens';
 const PENDING_TOPUP_RETURN_KEY = 'astrabot:pendingTopupReturnUrl';
@@ -164,6 +165,11 @@ function normalizePartnerRefCode(value) {
   return code.length >= 3 && code.length <= 32 ? code : '';
 }
 
+function normalizePartnerRefSource(value) {
+  const source = String(value || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
+  return source || 'site';
+}
+
 function partnerSiteLink(profile = {}) {
   const code = normalizePartnerRefCode(profile.ref_code || '');
   return String(profile.site_link || profile.universal_link || (code ? `https://nabex.ru/?ref=${code}` : '') || '');
@@ -177,7 +183,11 @@ function partnerBotLink(profile = {}) {
 function capturePartnerRefFromUrl() {
   const code = normalizePartnerRefCode(BOOT_QUERY.get('ref') || BOOT_QUERY.get('partner') || BOOT_QUERY.get('ref_code'));
   if (!code) return '';
-  try { localStorage.setItem(PARTNER_REF_KEY, code); } catch {}
+  const source = normalizePartnerRefSource(BOOT_QUERY.get('ref_source') || BOOT_QUERY.get('utm_source') || 'site');
+  try {
+    localStorage.setItem(PARTNER_REF_KEY, code);
+    localStorage.setItem(PARTNER_REF_SOURCE_KEY, source);
+  } catch {}
   return code;
 }
 
@@ -9012,15 +9022,20 @@ async function loadBalanceHistory(options = {}) {
 async function bindPendingPartnerRef() {
   if (!state.authToken || !state.me) return false;
   let code = '';
-  try { code = normalizePartnerRefCode(localStorage.getItem(PARTNER_REF_KEY) || ''); } catch {}
+  let source = 'site';
+  try {
+    code = normalizePartnerRefCode(localStorage.getItem(PARTNER_REF_KEY) || '');
+    source = normalizePartnerRefSource(localStorage.getItem(PARTNER_REF_SOURCE_KEY) || 'site');
+  } catch {}
   if (!code) return false;
   try {
     await apiFetch('/api/partner/referral/bind', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ref_code: code, source: 'site' }),
+      body: JSON.stringify({ ref_code: code, source }),
     });
     localStorage.removeItem(PARTNER_REF_KEY);
+    localStorage.removeItem(PARTNER_REF_SOURCE_KEY);
     return true;
   } catch (e) {
     console.warn('partner referral bind failed', e);
