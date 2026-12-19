@@ -329,6 +329,15 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
         self.assertEqual(duplicate, {"status": "enqueued", "enqueued": True, "inserted": False})
         self.assertEqual(await self.redis.xlen(self.stream), 1)
 
+        other = await self.redis.xadd(self.stream, {"job_id": "unrelated", "payload": "{}"})
+        await self.redis.set(dedupe_key, other)
+        mismatch = await queue_redis.enqueue_reliable_submission_job(
+            job, self.queue_name, submission_nonce=nonce, owner_token="retry-owner",
+        )
+        self.assertEqual(mismatch, {"status": "receipt_unverifiable", "enqueued": False, "inserted": False})
+        self.assertEqual(await self.redis.xlen(self.stream), 2)
+        await self.redis.set(dedupe_key, stream_id)
+        await self.redis.xdel(self.stream, other)
         await self.redis.xdel(self.stream, stream_id)
         missing = await queue_redis.enqueue_reliable_submission_job(
             job, self.queue_name, submission_nonce=nonce, owner_token="retry-owner",
