@@ -25,6 +25,46 @@ jobs:
       - name: Run isolated outbox contract lab
         run: |
           sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract -f sql/partner_event_outbox_contract_lab.sql
+      - name: Verify concurrent refund replay and cumulative cap
+        run: |
+          set -euo pipefail
+          # Identical concurrent refund deliveries must persist one row only.
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract \
+            -c "SELECT partner_outbox_lab.apply_refund('yookassa','yk-refund-concurrent-same','yk-1',1000)" \
+            > /tmp/refund-same-a.txt &
+          p1=$!
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract \
+            -c "SELECT partner_outbox_lab.apply_refund('yookassa','yk-refund-concurrent-same','yk-1',1000)" \
+            > /tmp/refund-same-b.txt &
+          p2=$!
+          wait "$p1"
+          wait "$p2"
+          same_count=$(sudo -u postgres psql -At -v ON_ERROR_STOP=1 -d partner_outbox_contract \
+            -c "SELECT count(*) FROM partner_outbox_lab.payment_refunds WHERE provider='yookassa' AND refund_id='yk-refund-concurrent-same'")
+          test "$same_count" = "1"
+
+          # Existing refunds total 6,500; two concurrent 2,000 refunds cannot
+          # both commit against a 10,000 captured payment.
+          set +e
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract \
+            -c "SELECT partner_outbox_lab.apply_refund('yookassa','yk-refund-race-a','yk-1',2000)" \
+            > /tmp/refund-race-a.txt 2>&1 &
+          p1=$!
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d partner_outbox_contract \
+            -c "SELECT partner_outbox_lab.apply_refund('yookassa','yk-refund-race-b','yk-1',2000)" \
+            > /tmp/refund-race-b.txt 2>&1 &
+          p2=$!
+          wait "$p1"; s1=$?
+          wait "$p2"; s2=$?
+          set -e
+          if { test "$s1" -eq 0 && test "$s2" -eq 0; } || { test "$s1" -ne 0 && test "$s2" -ne 0; }; then
+            echo "expected exactly one concurrent partial refund to commit; got statuses $s1/$s2"
+            cat /tmp/refund-race-a.txt /tmp/refund-race-b.txt
+            exit 1
+          fi
+          total=$(sudo -u postgres psql -At -v ON_ERROR_STOP=1 -d partner_outbox_contract \
+            -c "SELECT sum(amount_kopecks) FROM partner_outbox_lab.payment_refunds WHERE provider='yookassa' AND payment_id='yk-1'")
+          test "$total" = "8500"
       - name: Verify claim and fenced acknowledgement
         run: |
           set -e
