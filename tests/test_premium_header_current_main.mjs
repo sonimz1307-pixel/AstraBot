@@ -69,8 +69,8 @@ try {
       footerHeading: getComputedStyle(footerHeading).color
     };
   });
-  assert.equal(showcaseCardColors.cardText, 'rgb(245, 240, 232)', 'Dark showcase media cards must keep a light foreground in light theme.');
-  assert.equal(showcaseCardColors.cardTitle, 'rgb(245, 240, 232)', 'Showcase card titles must remain readable over dark media surfaces.');
+  assert.equal(showcaseCardColors.cardText, 'rgb(247, 244, 239)', 'Dark showcase media cards must keep a light foreground in light theme.');
+  assert.equal(showcaseCardColors.cardTitle, 'rgb(247, 244, 239)', 'Showcase card titles must remain readable over dark media surfaces.');
   assert.equal(showcaseCardColors.trustText, 'rgb(89, 75, 59)', 'Trust-strip labels must use a readable warm dark foreground.');
   assert.equal(showcaseCardColors.footerLinkText, 'rgb(43, 34, 23)', 'Footer link text must be dark on the light footer surface.');
   assert.match(showcaseCardColors.footerLinkBackground, /255, 254, 250/, 'Footer links must use the warm light surface, not legacy dark gradients.');
