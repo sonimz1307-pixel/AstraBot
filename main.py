@@ -295,6 +295,7 @@ from app.services.partner_program import (
     create_partner_payout,
     ensure_partner_profile,
     get_partner_dashboard,
+    get_partner_dashboard_readonly,
 )
 from app.services.legnext_midjourney import (
     MIDJOURNEY_ALLOWED_ASPECT_RATIOS,
@@ -2179,7 +2180,7 @@ async def tg_partner_dashboard(request: Request):
 
     try:
         partner_user_id = _resolve_partner_referred_user_id(user_id)
-        dashboard = get_partner_dashboard(partner_user_id)
+        dashboard = get_partner_dashboard_readonly(partner_user_id)
         stats = dashboard.get("stats") if isinstance(dashboard.get("stats"), dict) else {}
         referrals = dashboard.get("referrals") if isinstance(dashboard.get("referrals"), list) else []
         commissions = dashboard.get("commissions") if isinstance(dashboard.get("commissions"), list) else []
