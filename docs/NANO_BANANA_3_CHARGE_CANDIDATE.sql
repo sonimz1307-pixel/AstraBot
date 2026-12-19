@@ -40,7 +40,7 @@ begin
     if p_amount is null or p_amount <= 0 then
         raise exception 'WAN3_INVALID_AMOUNT' using errcode = '22023';
     end if;
-    if p_reason is null or p_reason not in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create') then
+    if p_reason is null or p_reason not in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create', 'kling3_turbo_create') then
         raise exception 'WAN3_INVALID_REASON:%', coalesce(p_reason, '<null>') using errcode = '22023';
     end if;
     if p_ref_id is null then
@@ -89,7 +89,7 @@ begin
     select l.id, l.telegram_user_id, l.delta_tokens, l.reason, l.meta
       into v_existing_id, v_existing_user, v_existing_delta, v_existing_reason, v_existing_meta
       from public.bot_balance_ledger l
-     where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create')
+     where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create')
        and l.ref_id = p_ref_id
      order by l.created_at asc nulls last, l.id asc
      limit 1;
@@ -98,7 +98,7 @@ begin
     if p_reason in ('kling3_kie_create', 'kling3_turbo_create') then
         select count(*) into v_existing_count
           from public.bot_balance_ledger l
-         where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create')
+         where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create')
            and l.ref_id = p_ref_id;
         if v_existing_count > 1 then
             raise exception 'KLING3_IDEMPOTENCY_SOURCE_CONFLICT' using errcode = '23505';
@@ -244,7 +244,7 @@ COMMIT;
     select l.id, l.telegram_user_id, l.delta_tokens, l.reason, l.meta
       into v_existing_id, v_existing_user, v_existing_delta, v_existing_reason, v_existing_meta
       from public.bot_balance_ledger l
-     where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create')
+     where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create')
        and l.ref_id = p_ref_id
      order by l.created_at asc nulls last, l.id asc
      limit 1;
@@ -253,7 +253,7 @@ COMMIT;
     if p_reason = 'kling3_kie_create' then
         select count(*) into v_existing_count
           from public.bot_balance_ledger l
-         where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create')
+         where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create')
            and l.ref_id = p_ref_id;
         if v_existing_count > 1 then
             raise exception 'KLING3_IDEMPOTENCY_SOURCE_CONFLICT' using errcode = '23505';
@@ -387,7 +387,7 @@ COMMIT;
     select l.id, l.telegram_user_id, l.delta_tokens, l.reason, l.meta
       into v_existing_id, v_existing_user, v_existing_delta, v_existing_reason, v_existing_meta
       from public.bot_balance_ledger l
-     where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create')
+     where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create')
        and l.ref_id = p_ref_id
      order by l.created_at asc nulls last, l.id asc
      limit 1;
@@ -396,7 +396,7 @@ COMMIT;
     if p_reason = 'kling3_kie_create' then
         select count(*) into v_existing_count
           from public.bot_balance_ledger l
-         where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create')
+         where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create')
            and l.ref_id = p_ref_id;
         if v_existing_count > 1 then
             raise exception 'KLING3_IDEMPOTENCY_SOURCE_CONFLICT' using errcode = '23505';
