@@ -125,6 +125,29 @@ class CalendarCashImportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate settlement event"):
             load_calendar_cash_statement(self.manifest_path, **self.period)
 
+    def test_calendar_manifest_cannot_reuse_one_file_for_multiple_entries(self):
+        (self.folder / "receipts.csv").write_text(
+            "event_id,amount_rub,posted_date_msk\\nreceipt:1,10.00,2026-04-03\\n",
+            encoding="utf-8",
+        )
+        self.write_manifest({
+            "receipts": dict(
+                coverage_start="2026-03-01", coverage_end="2026-05-01",
+                source_ref="test", files=["receipts.csv", "./receipts.csv"],
+                control_entry_count=1, control_total_rub="10.00",
+            )
+        })
+        with self.assertRaisesRegex(ValueError, "cannot be reused"):
+            load_calendar_cash_statement(self.manifest_path, **self.period)
+
+    def test_yookassa_manifest_cannot_reuse_registry_as_another_source(self):
+        payouts = self.write_payout_bundle()
+        manifest = json.loads(payouts.read_text(encoding="utf-8"))
+        manifest["registries"].append(dict(file="payments.csv", kind="payments", shop_id="123456"))
+        payouts.write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "cannot be reused"):
+            load_calendar_cash_statement(**self.period, yookassa_manifest_path=payouts)
+
     def test_calendar_manifest_cannot_read_files_outside_its_directory(self):
         outside = self.folder.parent / (self.folder.name + "-outside.csv")
         outside.write_text(
