@@ -36,6 +36,15 @@ class ProviderCostImportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             parse_provider_cost_csv(BASE + "\n" + BASE.split("\n", 1)[1])
 
+    def test_rejects_noncanonical_provider_cost_identifiers(self):
+        for row in (
+            " kie-001,kie,Seedance 2.5,task-123,1.25,USD,2026-12-05,invoice.csv",
+            "kie-001,kie,Seedance 2.5, task-123,1.25,USD,2026-12-05,invoice.csv",
+            "kie-001,kie,Seedance 2.5,task-123,1.25,USD,2026-12-05,invoice.csv ",
+        ):
+            with self.subTest(row=row), self.assertRaisesRegex(ValueError, "canonical identifier"):
+                parse_provider_cost_csv(HEADER + "\\n" + row)
+
     def test_rejects_missing_document_or_generation_reference(self):
         for row in (
             "kie-001,kie,Seedance 2.5,task-123,1.25,USD,2026-12-05,",
