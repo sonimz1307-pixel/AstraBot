@@ -1934,37 +1934,23 @@ def _tg_partner_balance_for(user_id: int) -> Dict[str, Any]:
 
 
 def _tg_user_id_from_request(request: Request, payload: Optional[Dict[str, Any]] = None) -> int:
-    """Resolve Telegram user_id from verified WebApp initData, then fallback query/body uid."""
+    """Resolve identity only from fresh, signed Telegram WebApp initData.
+
+    Client-controlled query/body user IDs are deliberately ignored. The optional
+    payload argument remains for call-site compatibility, but is never trusted.
+    """
     init_data = request.headers.get("X-Telegram-Init-Data", "")
     tg_user = _verify_telegram_webapp_init_data(init_data)
+    if not tg_user:
+        return 0
 
-    user_id = 0
-    if tg_user and tg_user.get("id"):
-        try:
-            user_id = int(tg_user.get("id") or 0)
-        except Exception:
-            user_id = 0
-
-    if user_id > 0:
-        return user_id
-
-    payload = payload if isinstance(payload, dict) else {}
-    for value in (
-        payload.get("uid"),
-        payload.get("tg_user_id"),
-        payload.get("user_id"),
-        request.query_params.get("uid"),
-        request.query_params.get("tg_user_id"),
-        request.query_params.get("user_id"),
-    ):
-        try:
-            user_id = int(value or 0)
-        except Exception:
-            user_id = 0
-        if user_id > 0:
-            return user_id
-
-    return 0
+    try:
+        user_id = int(tg_user.get("id") or 0)
+        auth_date = int(dict(urllib.parse.parse_qsl(init_data, keep_blank_values=True)).get("auth_date") or 0)
+        age = time.time() - auth_date
+        return user_id if user_id > 0 and -60 <= age <= 86400 else 0
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def _subscription_public_payload_for_tg(user_id: int) -> Dict[str, Any]:
@@ -2118,25 +2104,10 @@ def _veo31_fast_relax_queue_note(delay_sec: int) -> str:
 
 @app.get("/api/tg/account")
 async def tg_account_info(request: Request):
-    init_data = request.headers.get("X-Telegram-Init-Data", "")
-    tg_user = _verify_telegram_webapp_init_data(init_data)
-
-    user_id = 0
-    if tg_user and tg_user.get("id"):
-        try:
-            user_id = int(tg_user.get("id") or 0)
-        except Exception:
-            user_id = 0
-
-    # Fallback for testing in browser and for old Telegram clients.
-    if user_id <= 0:
-        for key in ("uid", "tg_user_id", "user_id"):
-            try:
-                user_id = int(request.query_params.get(key) or 0)
-            except Exception:
-                user_id = 0
-            if user_id > 0:
-                break
+    # The cabinet returns private balance, subscription, email and partner
+    # payout data. Only a fresh signed Telegram WebApp identity may select it.
+    # A query-string uid is client-controlled and must never authenticate a user.
+    user_id = _tg_user_id_from_request(request)
 
     if user_id <= 0:
         return {
