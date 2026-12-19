@@ -172,6 +172,43 @@ def get_seedance25_charge_amount(user_id: int, *, ref_id: str) -> Optional[int]:
     return abs(delta)
 
 
+# Refund reasons are paired with the exact source debit reason. Never allow
+# a generic refund call to credit tokens without a matching, confirmed debit.
+REFUND_SOURCE_REASON_BY_REFUND_REASON = {
+    "seedance25_video_refund": "seedance25_video",
+    "wan3_video_refund": "wan3_video",
+    "kling3_kie_refund": "kling3_kie_create",
+    "gpt_image_26_flare_refund": "gpt_image_26_flare",
+    "gpt_image_26_sunburst_refund": "gpt_image_26_sunburst",
+    "happywan_video_refund": "happywan_video",
+    "nano_banana_3_refund": "nano_banana_3",
+}
+
+
+def _get_exact_ledger_row(user_id: int, reason: str, ref_uuid: str) -> Optional[Dict[str, Any]]:
+    if supabase is None:
+        raise RuntimeError("Supabase disabled: cannot verify billing ledger")
+    response = (
+        supabase.table("bot_balance_ledger")
+        .select("id,telegram_user_id,delta_tokens,reason,ref_id,meta")
+        .eq("telegram_user_id", int(user_id))
+        .eq("reason", str(reason))
+        .eq("ref_id", str(ref_uuid))
+        .limit(2)
+        .execute()
+    )
+    rows = getattr(response, "data", None)
+    if not isinstance(rows, list):
+        raise RuntimeError(f"Billing ledger lookup returned invalid result for ref_id={ref_uuid}")
+    if len(rows) > 1:
+        raise RuntimeError(f"Multiple billing ledger rows found for reason={reason}, ref_id={ref_uuid}")
+    if not rows:
+        return None
+    if not isinstance(rows[0], dict):
+        raise RuntimeError(f"Billing ledger row is malformed for ref_id={ref_uuid}")
+    return rows[0]
+
+
 def refund_seedance25_once(
     user_id: int,
     amount_tokens: int,
@@ -180,37 +217,78 @@ def refund_seedance25_once(
     ref_id: str,
     meta: Dict[str, Any] | None = None,
 ) -> bool:
-    """Atomically refund Seedance 2.5 tokens exactly once via Postgres RPC.
-
-    The SQL function updates bot_user_balance and writes bot_balance_ledger in the
-    same DB transaction and serializes concurrent calls for (user, reason, ref_id).
-    Apply sql/NABEX_SEEDANCE25_REFUND_ONCE.sql before deploying this patch.
-    """
+    """Atomically refund only an exact, confirmed source debit through Postgres RPC."""
     amount = int(amount_tokens or 0)
     if amount <= 0:
         return False
     if supabase is None:
-        raise RuntimeError("Supabase disabled: cannot execute Seedance 2.5 atomic refund")
+        raise RuntimeError("Supabase disabled: cannot execute atomic refund")
 
     ref_text = str(ref_id or "").strip()
     if not ref_text:
-        raise ValueError("Seedance 2.5 atomic refund requires ref_id")
+        raise ValueError("Atomic refund requires ref_id")
     try:
         ref_uuid = str(uuid.UUID(ref_text))
     except Exception as exc:
-        raise ValueError(f"Seedance 2.5 refund ref_id must be UUID: {ref_text}") from exc
+        raise ValueError(f"Atomic refund ref_id must be UUID: {ref_text}") from exc
+
+    refund_reason = str(reason or "seedance25_video_refund").strip()
+    charge_reason = REFUND_SOURCE_REASON_BY_REFUND_REASON.get(refund_reason)
+    if not charge_reason:
+        raise ValueError(f"Unsupported atomic refund reason: {refund_reason!r}")
 
     uid = int(resolve_billing_user_id(int(user_id)))
-    ledger_id = str(uuid4())
+    refund_meta = dict(meta or {})
+    charge_row = _get_exact_ledger_row(uid, charge_reason, ref_uuid)
+    if charge_row is None:
+        raise RuntimeError(f"Original charge {charge_reason} is not confirmed for ref_id={ref_uuid}; refund refused")
+    try:
+        charge_delta = int(charge_row.get("delta_tokens"))
+        charge_uid = int(charge_row.get("telegram_user_id"))
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(f"Original charge ledger is malformed for ref_id={ref_uuid}") from exc
+    if charge_uid != uid or charge_row.get("reason") != charge_reason or str(charge_row.get("ref_id") or "") != ref_uuid:
+        raise RuntimeError(f"Original charge identity does not match refund for ref_id={ref_uuid}")
+    if charge_delta >= 0 or abs(charge_delta) != amount:
+        raise RuntimeError(
+            f"Refund amount does not match original debit for ref_id={ref_uuid}: "
+            f"requested={amount}, charged={abs(charge_delta) if charge_delta < 0 else 0}"
+        )
+
+    charge_meta = charge_row.get("meta") if isinstance(charge_row.get("meta"), dict) else {}
+    for key in ("provider", "provider_kind", "model", "resolution", "request_fingerprint"):
+        if key in refund_meta and key in charge_meta and refund_meta[key] != charge_meta[key]:
+            raise RuntimeError(f"Refund metadata field {key!r} does not match original charge for ref_id={ref_uuid}")
+
     response = supabase.rpc(
         SEEDANCE25_REFUND_RPC,
         {
             "p_telegram_user_id": uid,
             "p_amount": amount,
-            "p_reason": str(reason or "seedance25_video_refund"),
+            "p_reason": refund_reason,
             "p_ref_id": ref_uuid,
-            "p_meta": dict(meta or {}),
-            "p_ledger_id": ledger_id,
+            "p_meta": refund_meta,
+            "p_ledger_id": str(uuid4()),
         },
     ).execute()
-    return _rpc_bool(getattr(response, "data", response))
+    rpc_result = _rpc_bool(getattr(response, "data", response))
+
+    refund_row = _get_exact_ledger_row(uid, refund_reason, ref_uuid)
+    if refund_row is None:
+        raise RuntimeError(f"Atomic refund RPC did not confirm a ledger row for ref_id={ref_uuid}")
+    try:
+        refund_uid = int(refund_row.get("telegram_user_id"))
+        refund_delta = int(refund_row.get("delta_tokens"))
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(f"Refund ledger row is malformed for ref_id={ref_uuid}") from exc
+    if refund_uid != uid or refund_row.get("reason") != refund_reason or str(refund_row.get("ref_id") or "") != ref_uuid:
+        raise RuntimeError(f"Refund ledger identity does not match request for ref_id={ref_uuid}")
+    if refund_delta != amount:
+        raise RuntimeError(f"Refund ledger amount does not match request for ref_id={ref_uuid}")
+    stored_meta = refund_row.get("meta")
+    if not isinstance(stored_meta, dict):
+        raise RuntimeError(f"Refund ledger metadata is malformed for ref_id={ref_uuid}")
+    for key in ("provider", "provider_kind", "model", "resolution", "request_fingerprint"):
+        if key in refund_meta and key in stored_meta and refund_meta[key] != stored_meta[key]:
+            raise RuntimeError(f"Refund ledger metadata field {key!r} does not match request for ref_id={ref_uuid}")
+    return rpc_result
