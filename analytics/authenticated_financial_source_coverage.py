@@ -1,11 +1,17 @@
 """Fail-closed bridge from cryptographic manifest verification to coverage."""
 from analytics.financial_manifest_authenticity import verify_signed_financial_manifest
 from analytics.financial_source_coverage import verify_financial_source_coverage
+from analytics.financial_scope_authority import (
+    FinancialScopeAuthorityVerificationError,
+    load_trusted_financial_scope_authority_public_keys,
+    verify_financial_scope_authority_attestation,
+)
 
 
 def verify_authenticated_financial_source_coverage(
     entries, *, manifest, document_contents, trusted_public_keys,
     source_kind, source_system, account_id, period_start, period_end,
+    scope_attestation=None,
 ):
     """Authenticate the signed document set before comparing parsed rows.
 
@@ -34,18 +40,37 @@ def verify_authenticated_financial_source_coverage(
     result["manifest_id"] = verified["manifest_id"]
     result["signing_key_id"] = verified["signing_key_id"]
     result["source_account_id"] = verified["source_account_id"]
-    # Cryptographic integrity and row-level coverage do not prove that the
-    # signer enumerated every account/export in the provider's system. Until
-    # operator-governed signer scope and authoritative enumeration are
-    # independently attested, this evidence is diagnostic/staging-only.
-    result["source_scope_authority_verified"] = False
-    result["release_eligible"] = False
-    result["release_block_reason"] = (
-        "trusted signer scope and authoritative source enumeration are not independently attested"
-    )
+    # Require a separate operator signature for the provider's complete
+    # account-period enumeration. Provider manifest signature alone is not
+    # enough to certify completeness across all source exports.
+    authority_verified = False
+    authority_details = None
+    authority_error = "signed source-scope authority attestation is missing"
+    try:
+        authority_keys = load_trusted_financial_scope_authority_public_keys()
+        authority_details = verify_financial_scope_authority_attestation(
+            scope_attestation,
+            trusted_public_keys=authority_keys,
+            expected_manifest_id=verified["manifest_id"],
+            expected_signing_key_id=verified["signing_key_id"],
+            expected_source_kind=source_kind,
+            expected_source_system=source_system,
+            expected_account_id=account_id,
+            period_start=period_start,
+            period_end_exclusive=period_end,
+        )
+        authority_verified = True
+    except FinancialScopeAuthorityVerificationError as exc:
+        authority_error = str(exc)
+    result["source_scope_authority_verified"] = authority_verified
+    result["scope_authority"] = authority_details
+    result["release_eligible"] = bool(result["is_complete"] and authority_verified)
+    result["release_block_reason"] = None if authority_verified else authority_error
     result["completeness_note"] = (
-        "Signature and document hashes verified; row counts and original-currency "
-        "totals checked. Full source scope is not independently attested; "
-        "this evidence is not release-eligible."
+        "Provider signature, document hashes, row controls and operator source-scope "
+        "authority verified."
+        if authority_verified else
+        "Provider signature and row controls verified; complete source scope is "
+        "not independently attested. Evidence remains staging-only."
     )
     return result

@@ -31,7 +31,7 @@ def _validate_document_rows(entries, source_document):
 
 def _authenticated_import(
     conn, *, document_contents, source_kind, parser, manifest,
-    source_system, account_id, period_start, period_end,
+    source_system, account_id, period_start, period_end, scope_attestation=None,
 ):
     if not isinstance(document_contents, dict) or not document_contents:
         raise ValueError("Authenticated import requires a non-empty document mapping")
@@ -62,6 +62,7 @@ def _authenticated_import(
         account_id=account_id,
         period_start=period_start,
         period_end=period_end,
+        scope_attestation=scope_attestation,
     )
     if not coverage["manifest_authenticity_verified"] or not coverage["is_complete"]:
         raise ValueError(
@@ -141,7 +142,7 @@ def import_payment_fee_csv_to_staging(conn, *, content, source_document):
 
 def import_authenticated_provider_cost_documents_to_staging(
     conn, *, document_contents, manifest,
-    source_system, account_id, period_start, period_end,
+    source_system, account_id, period_start, period_end, scope_attestation=None,
 ):
     """Verify one signed manifest covering one or more provider invoice files."""
     return _authenticated_import(
@@ -150,12 +151,13 @@ def import_authenticated_provider_cost_documents_to_staging(
         manifest=manifest,
         source_system=source_system, account_id=account_id,
         period_start=period_start, period_end=period_end,
+        scope_attestation=scope_attestation,
     )
 
 
 def import_authenticated_payment_fee_documents_to_staging(
     conn, *, document_contents, manifest,
-    source_system, account_id, period_start, period_end,
+    source_system, account_id, period_start, period_end, scope_attestation=None,
 ):
     """Verify one signed manifest covering one or more processor-fee files."""
     return _authenticated_import(
@@ -164,28 +166,31 @@ def import_authenticated_payment_fee_documents_to_staging(
         manifest=manifest,
         source_system=source_system, account_id=account_id,
         period_start=period_start, period_end=period_end,
+        scope_attestation=scope_attestation,
     )
 
 
 def import_authenticated_provider_cost_csv_to_staging(
     conn, *, content, source_document, manifest,
-    source_system, account_id, period_start, period_end,
+    source_system, account_id, period_start, period_end, scope_attestation=None,
 ):
     """Compatibility wrapper for a signed manifest containing one invoice file."""
     return import_authenticated_provider_cost_documents_to_staging(
         conn, document_contents={source_document: content}, manifest=manifest,
         source_system=source_system, account_id=account_id,
         period_start=period_start, period_end=period_end,
+        scope_attestation=scope_attestation,
     )
 
 
 def import_authenticated_payment_fee_csv_to_staging(
     conn, *, content, source_document, manifest,
-    source_system, account_id, period_start, period_end,
+    source_system, account_id, period_start, period_end, scope_attestation=None,
 ):
     """Compatibility wrapper for a signed manifest containing one fee file."""
     return import_authenticated_payment_fee_documents_to_staging(
         conn, document_contents={source_document: content}, manifest=manifest,
         source_system=source_system, account_id=account_id,
         period_start=period_start, period_end=period_end,
+        scope_attestation=scope_attestation,
     )
