@@ -126,6 +126,32 @@ class FinancialReconciliationTests(unittest.TestCase):
             self.assertIsNone(result[component])
             self.assertIsNone(result["cash_surplus_after_tax"])
 
+    def test_signed_yookassa_and_tbank_totals_are_not_added_without_cross_processor_identity_proof(self):
+        authenticated = dict(
+            self.tbank_cash,
+            source_authenticity_verified=True,
+            source_coverage_verified=True,
+            verification_status="signed_manifest_verified",
+        )
+        with patch("analytics.financial_reconciliation.load_authenticated_tbank_settlement_debits",
+                   return_value=authenticated):
+            result = self.run_statement(
+                tbank_settlement_paths=["bank.csv"],
+                tbank_signed_manifest={"signed": "manifest"},
+                tbank_source_system="tbank-business-export",
+                tbank_account_id="settlement-main",
+                tbank_period_start="2026-06-01",
+                tbank_period_end="2026-07-01",
+            )
+        self.assertTrue(result["cash_by_processor"]["tbank"]["receipts"] is not None)
+        self.assertEqual(result["cash_by_processor"]["yookassa"]["receipts"], Decimal("1000.00"))
+        self.assertFalse(result["cross_processor_identity_verified"])
+        self.assertEqual(result["cross_processor_status"], "cross_processor_identity_unverified")
+        self.assertIsNone(result["receipts"])
+        self.assertIsNone(result["cash_refunds"])
+        self.assertIsNone(result["payment_fees"])
+        self.assertIsNone(result["net_receipts"])
+
     def test_requires_an_explicit_processor_selection(self):
         with self.assertRaisesRegex(ValueError, "Select YooKassa payments or a T-Bank settlement source"):
             reconcile_selected_cash_statement(self.billing, self.staging)
