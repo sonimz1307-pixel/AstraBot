@@ -51,6 +51,14 @@ class RedisReleaseGuardTests(unittest.TestCase):
         other = {f"fixture-other-{i}" for i in range(5)}
         self.assertTrue(claim_fixture_release(self.redis, self.secret, "fixture-r2", other))
 
+
+    def test_duplicate_release_id_blocked_for_disjoint_contributors(self):
+        self.assertTrue(claim_fixture_release(self.redis, self.secret,
+                                              "fixture-same-report", self.members))
+        other = {f"fixture-other-{i}" for i in range(5)}
+        self.assertFalse(claim_fixture_release(self.redis, self.secret,
+                                               "fixture-same-report", other))
+
     def test_ttl_is_bounded_to_sixty_days(self):
         self.assertTrue(claim_fixture_release(self.redis, self.secret, "fixture-r1",
                                               self.members, ttl_seconds=MAX_TTL_SECONDS))
