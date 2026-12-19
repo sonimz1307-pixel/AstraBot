@@ -564,7 +564,7 @@ async def _wan3_reconcile_refunds_once() -> None:
                         "stage": "provider_terminal_failure",
                         "generation_id": str(generation.get("id") or job_id),
                         "provider_task_id": generation_task_id,
-                        "provider_status": generation.get("error_code"),
+                        "provider_status": meta.get("topaz_provider_terminal_status"),
                     },
                 )
                 if not refunded:
