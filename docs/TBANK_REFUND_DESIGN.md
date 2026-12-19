@@ -1,3 +1,14 @@
+## Fail-closed Telegram/workspace referral identity resolution
+
+The Telegram-to-workspace resolver may use the raw Telegram ID only after a
+successful lookup proves that no linked workspace account row exists. If the
+Supabase client is unavailable or the lookup raises, the canonical identity is
+unknown; return the unresolved sentinel and do not enqueue/acknowledge a
+partner top-up. This prevents a transient lookup outage from being mistaken for
+a legitimate `no_referral` result. Unit tests cover no client, successful
+unlinked lookup, successful linked lookup, and lookup failure. No live database
+was queried or modified.
+
 ## Partner commission no-referral outcome
 
 A successfully paid T-Bank order may belong to a buyer who has no referral.
