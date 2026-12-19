@@ -123,7 +123,7 @@ def charge_kling45_once(
                 raise Kling45ChargeVerificationError(str(verify_exc)) from verify_exc
             if row is None:
                 raise Kling45ChargeVerificationError(
-                    "Kling 4.5 RPC returned success without a confirmed ledger debit"
+                    "Kling 4.5 RPC returned success without a confirmed ledger debit; outcome is unconfirmed"
                 )
             return {
                 "ok": True,
