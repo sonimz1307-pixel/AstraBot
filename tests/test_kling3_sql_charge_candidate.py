@@ -27,6 +27,8 @@ class Kling3ChargeSqlCandidateTests(unittest.TestCase):
         self.assertIn("v_existing_reason is distinct from p_reason", source)
         self.assertIn("v_existing_user <> p_telegram_user_id", source)
         self.assertIn("v_existing_delta <> -p_amount", source)
+        self.assertIn("KLING3_IDEMPOTENCY_SOURCE_CONFLICT", source)
+        self.assertIn("if v_existing_count > 1 then", source)
         self.assertIn("v_existing_meta->>'wan3_job_id' is distinct from p_meta->>'wan3_job_id'", source)
         self.assertIn("v_existing_meta->>'wan3_refund_tokens' is distinct from p_meta->>'wan3_refund_tokens'", source)
 
