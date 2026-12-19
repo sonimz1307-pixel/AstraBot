@@ -13,9 +13,22 @@ CREATE TABLE partner_outbox_lab.payments (
   partner_eligible boolean NOT NULL DEFAULT false,
   referred_user_id bigint,
   applied_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  CHECK ((partner_eligible AND referred_user_id > 0) OR (NOT partner_eligible AND referred_user_id IS NULL)),
+  CHECK ((partner_eligible AND referred_user_id IS NOT NULL AND referred_user_id > 0) OR (NOT partner_eligible AND referred_user_id IS NULL)),
   PRIMARY KEY (provider, payment_id)
 );
+
+DO $referral_constraint$
+BEGIN
+  BEGIN
+    INSERT INTO partner_outbox_lab.payments(
+      provider,payment_id,user_id,amount_kopecks,tokens,partner_eligible,referred_user_id
+    ) VALUES ('yookassa','yk-invalid-null-referral',123,1000,50,true,NULL);
+    RAISE EXCEPTION 'partner-eligible payment accepted NULL referral id';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+END;
+$referral_constraint$;
 
 CREATE TABLE partner_outbox_lab.balance_ledger (
   provider text NOT NULL,
