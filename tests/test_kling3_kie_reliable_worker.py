@@ -74,6 +74,25 @@ class Kling3KieReliableWorkerTests(unittest.TestCase):
         self.assertEqual(args["p_reason"], "kling3_kie_create")
         self.assertEqual(args["p_amount"], 40)
 
+    def test_atomic_refund_forwards_kling_reason_and_stable_reference(self):
+        with patch.object(wan3_billing, "refund_seedance25_once", return_value=True) as refund, \
+             patch.object(wan3_billing, "mark_wan3_refund_reconciled"):
+            ok = wan3_billing.refund_wan3_once(
+                2002,
+                40,
+                reason="kling3_kie_refund",
+                ref_id="12345678-1234-4234-8234-123456789abc",
+                meta={"origin": "telegram"},
+            )
+        self.assertTrue(ok)
+        refund.assert_called_once_with(
+            2002,
+            40,
+            reason="kling3_kie_refund",
+            ref_id="12345678-1234-4234-8234-123456789abc",
+            meta={"origin": "telegram"},
+        )
+
     def test_existing_media_worker_starts_dedicated_kling_consumer(self):
         tree = _tree("worker_workspace_media.py")
         main = _function(tree, "main")
