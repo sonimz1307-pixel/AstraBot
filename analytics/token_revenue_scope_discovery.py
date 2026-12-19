@@ -329,6 +329,9 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
                        and blocker.get("telegram_user_id") == item["telegram_user_id"]
                        for blocker in blockers)
         ),
+        "linked_workspace_alias_history_event_count": sum(
+            1 for row in rows if row[1] in eligible_alias_ids
+        ),
         "payment_ids": sorted(payment_ids),
         "generation_entries": sorted(generations, key=lambda row: row["charge_ref"]),
         "discovered_generation_charge_count": len(charge_refs),
