@@ -25,6 +25,10 @@ For a conservative non-promotional comparison, Kling's own published prices are 
 
 These are reference calculations, not a live KIE account quote. They exclude FX spread, payment/top-up fees, VAT/tax, infrastructure and storage. Recheck the effective credit acquisition cost and current provider tariff before enabling paid traffic. The 480p draft-to-1080p conversion is a separate paid task and must be charged separately if added later.
 
+## Database billing prerequisite
+
+`kling45_billing.py` calls the shared `nabex_wan3_charge_once` RPC with the new `kling45_video` reason. HappyWan previously required a staging SQL migration to add its own charge reason to that RPC, so support for `kling45_video` cannot be assumed. The live RPC allowlist has not been inspected or changed; Supabase remains untouched. Before any customer activation, the exact charge reason must be explicitly permitted by an approved database migration and verified with an isolated staging debit/refund test. Until then, the billing path is not production-ready and the feature must remain disabled.
+
 ## Safety and rollout
 The adapter is isolated in `kling45_kie.py`; `kling45_runner.py` creates a task once, persists the returned taskId through a callback before polling, resumes only by a known taskId, and uses bounded backoff. It does not activate generation, change existing tariffs, or submit provider requests during tests. A provisional retail pricing helper is isolated in `kling45_pricing.py`: 1 token/sec at 480p and 4 tokens/sec at 1080p. These are planning values only, not an approved customer tariff. The helper is not yet wired into customer billing or displayed in the UI; verify the live KIE account price and calculate margin before enabling paid traffic. No paid generation, top-up, Supabase change, production deployment, or secrets change is part of this work.
 
