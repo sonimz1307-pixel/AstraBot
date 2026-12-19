@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import kling45_billing
+from seedance25_billing import REFUND_SOURCE_REASON_BY_REFUND_REASON
 
 
 class Kling45BillingTests(unittest.TestCase):
@@ -24,6 +25,24 @@ class Kling45BillingTests(unittest.TestCase):
         self.assertEqual(args[0], "nabex_wan3_charge_once")
         self.assertEqual(args[1]["p_reason"], "kling45_video")
         self.assertEqual(args[1]["p_ref_id"], ref)
+        self.assertEqual(result["ledger_id"], "ledger-verified")
+
+    def test_charge_fails_closed_when_rpc_success_has_no_matching_ledger_debit(self):
+        ref = "00000000-0000-0000-0000-000000000123"
+        response = MagicMock()
+        response.execute.return_value.data = {"ok": True, "charged": True}
+        client = MagicMock()
+        client.rpc.return_value = response
+        ledger_response = MagicMock()
+        ledger_response.execute.return_value.data = []
+        client.table.return_value.select.return_value.eq.return_value.eq.return_value.eq.return_value.limit.return_value = ledger_response
+        with patch.object(kling45_billing, "supabase", client), \\
+             patch.object(kling45_billing, "resolve_billing_user_id", return_value=7):
+            with self.assertRaisesRegex(RuntimeError, "unconfirmed"):
+                kling45_billing.charge_kling45_once(7, 20, ref_id=ref, attempts=1)
+
+    def test_refund_reason_is_bound_to_exact_kling45_source_debit(self):
+        self.assertEqual(REFUND_SOURCE_REASON_BY_REFUND_REASON["kling45_video_refund"], "kling45_video")
 
     def test_charge_rejects_non_uuid_reference_before_database_call(self):
         client = MagicMock()
