@@ -765,3 +765,26 @@ A regression test covers both the accepted result and a business-level rejection
 - Verify that the deployed partner RPC returns a stable `ok: true` shape for both newly created and duplicate commission events.
 - Keep reconciliation pending when the partner RPC response is missing, malformed, or rejected.
 
+## 28. YooKassa partner outbox enqueue failures must reach the webhook boundary
+
+A cross-provider review found a second partner-delivery acknowledgement gap in the YooKassa path:
+
+- `_yookassa_post_apply_side_effects()` attempted to enqueue the partner top-up event but swallowed all exceptions.
+- `_enqueue_partner_topup_event()` also swallowed Redis/queue exceptions and returned no delivery result.
+- YooKassa payment intent is already marked `applied` before post-apply partner enqueue. The periodic payment recovery query selects only `pending` and `processing` intents, so an applied intent is not independently revisited by that recovery loop.
+- As a result, a transient queue failure after successful credit could be acknowledged to YooKassa with HTTP 200 and never retried by our own payment recovery path.
+
+### Remediation implemented in this PR branch
+
+- `_enqueue_partner_topup_event()` now returns a boolean delivery result and supports an explicit `raise_on_error=True` mode.
+- Existing non-YooKassa callers retain best-effort behavior by default, avoiding a behavior change to Telegram Stars checkout.
+- YooKassa post-apply explicitly opts into error propagation. A queue failure therefore escapes the webhook handler, producing a non-2xx response so YooKassa can retry the notification.
+- The queue worker remains responsible for idempotent commission application using the stable source payment ID.
+- Added offline tests proving queue errors propagate for YooKassa and legacy best-effort callers keep their previous non-raising contract.
+
+### Remaining operational limitation
+
+This improves provider-triggered retry signaling but is not a substitute for a database-backed partner outbox. If the provider exhausts webhook retries, or the webhook is not delivered again, an already-applied payment is not currently selected by the YooKassa payment recovery query. A future durable outbox should persist partner-delivery state independently of payment state and be drained by a worker. Do not mark the partner side effect complete solely because token credit is complete.
+
+No payment, token, commission, subscription, database schema, or production setting was changed by this source update.
+
