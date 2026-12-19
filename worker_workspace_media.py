@@ -372,6 +372,7 @@ async def _wan3_reconcile_refunds_once() -> None:
             if not ref_id or not user_id or not job_id or tokens <= 0:
                 continue
             charge_reason = str(row.get("reason") or "wan3_video").strip()
+            topaz_terminal_failure_confirmed = False
 
             # Topaz Workspace jobs use the legacy workspace_image list queue,
             # not the Wan3 reliable Stream. A missing Stream receipt therefore
