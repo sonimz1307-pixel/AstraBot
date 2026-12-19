@@ -178,6 +178,8 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
                 self.result_sets = list(result_sets)
 
             def fetchall(self):
+                if self.statements and "FROM public.workspace_accounts" in self.statements[-1]:
+                    return []
                 return self.result_sets.pop(0)
 
         class SequencedConnection(FakeConnection):
