@@ -45,7 +45,10 @@ def verify_authenticated_financial_source_coverage(
     # enough to certify completeness across all source exports.
     authority_verified = False
     authority_details = None
-    authority_error = "signed source-scope authority attestation is missing"
+    authority_error = (
+        "authoritative source enumeration is not independently attested: "
+        "signed source-scope authority attestation is missing"
+    )
     try:
         authority_keys = load_trusted_financial_scope_authority_public_keys()
         authority_details = verify_financial_scope_authority_attestation(
@@ -61,7 +64,9 @@ def verify_authenticated_financial_source_coverage(
         )
         authority_verified = True
     except FinancialScopeAuthorityVerificationError as exc:
-        authority_error = str(exc)
+        authority_error = (
+            "authoritative source enumeration is not independently attested: " + str(exc)
+        )
     result["source_scope_authority_verified"] = authority_verified
     result["scope_authority"] = authority_details
     result["release_eligible"] = bool(result["is_complete"] and authority_verified)
