@@ -53,6 +53,16 @@ def _authenticated_import(
         source_document=source_document,
         raw_content=content,
         entries=entries,
+        authentication={
+            "manifest": manifest,
+            "source_system": source_system,
+            "source_account_id": account_id,
+            "period_start": period_start,
+            "period_end_exclusive": period_end,
+            "raw_document_sha256": coverage["documents"][0]["manifest_content_sha256"],
+            "signature_verified_at_import": True,
+            "row_coverage_verified_at_import": True,
+        },
     )
     return {
         **persisted,
