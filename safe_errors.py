@@ -41,6 +41,9 @@ def redact_secrets(value: object) -> str:
     # Patterns also cover old bot tokens no longer present in the environment.
     text = _TELEGRAM_URL.sub(lambda m: m[1] + REDACTED, text)
     text = _BOT_TOKEN.sub(REDACTED, text)
+    # HTTP request URLs can contain personal identifiers in PostgREST filters.
+    # Keep parameter names and non-sensitive query values for useful diagnostics.
+    text = _QUERY_SENSITIVE.sub(lambda m: m[1] + REDACTED, text)
     text = _AUTH.sub(lambda m: m[1] + " " + REDACTED, text)
     text = _NAMED_SECRET.sub(lambda m: m[1] + REDACTED, text)
     return _URL_PASSWORD.sub(lambda m: m[1] + REDACTED + m[2], text)
