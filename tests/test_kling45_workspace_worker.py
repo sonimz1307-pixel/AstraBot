@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 from app.services import workspace_worker_jobs
 import worker_workspace_media
-from kling45_kie import Kling45TaskFailedError, Kling45TaskPendingError
+from kling45_kie import Kling45KieError, Kling45TaskFailedError, Kling45TaskPendingError
 
 
 class Kling45WorkspaceWorkerTests(unittest.IsolatedAsyncioTestCase):
@@ -74,7 +74,7 @@ class Kling45WorkspaceWorkerTests(unittest.IsolatedAsyncioTestCase):
         callback = AsyncMock()
         send = AsyncMock()
         with patch("kling45_runner.run_kling45_task_and_wait", new=AsyncMock(
-            side_effect=__import__("kling45_kie").Kling45KieError("KIE rejected request: HTTP 400")
+            side_effect=Kling45KieError("KIE rejected request: HTTP 400")
         )), patch("kling45_billing.refund_kling45_once", return_value=True) as refund, \
              patch.object(workspace_worker_jobs, "_tg_send_message", new=send):
             result = await workspace_worker_jobs.process_tg_kling45_video_job(
