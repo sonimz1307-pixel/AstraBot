@@ -98,6 +98,15 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
             period_end=period_end, documents=coverage_manifest,
         )
     if provenance:
+        # A signed manifest for one row/document must never authenticate
+        # neighboring legacy rows that were imported without the same proof.
+        persisted_entry_count = sum(1 for _, _, entry_id, _ in rows if entry_id is not None)
+        provenance_documents = {document for document, _ in provenance}
+        if (len(provenance) != persisted_entry_count
+                or provenance_documents != set(document_digests)):
+            raise ValueError(
+                "Every selected provider cost entry and document must carry authenticated provenance"
+            )
         if not expected_source_system or not expected_account_id or not period_start or not period_end:
             raise ValueError("Expected source system, account and reporting period are required for authenticated reconciliation")
         manifests = [item.get("manifest") for _, item in provenance]
