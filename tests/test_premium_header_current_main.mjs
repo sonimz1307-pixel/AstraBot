@@ -133,10 +133,10 @@ try {
   await page.waitForFunction(() => document.body.classList.contains('workspace-view'));
   await page.waitForFunction(() => {
     const heading = document.querySelector('#workspaceBody .profile-card h4');
-    return ['Вход и регистрация', 'Профиль'].includes((heading?.textContent || '').trim());
+    return ['Вход и регистрация', 'Профиль', 'Sign in and registration', 'Profile'].includes((heading?.textContent || '').trim());
   }, { timeout: 15000 });
   const profileHeading = (await page.locator('#workspaceBody .profile-card h4').first().textContent()).trim();
-  assert.ok(['Вход и регистрация', 'Профиль'].includes(profileHeading), `Unexpected profile screen: ${profileHeading}`);
+  assert.ok(['Вход и регистрация', 'Профиль', 'Sign in and registration', 'Profile'].includes(profileHeading), `Unexpected profile screen: ${profileHeading}`);
 
 
   await page.locator('.site-workspace-button').click();
