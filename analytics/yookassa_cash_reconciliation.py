@@ -156,8 +156,10 @@ def _read_fee_entries(connection, payments, expected_fees, *,
         document_digests[source_document] = digest
         auth = payload.get("_nabex_source_authentication") if isinstance(payload, dict) else None
         if not isinstance(auth, dict):
-            raise ValueError("Payment fee import has no persisted authenticated provenance")
-        provenance.append((source_document, auth))
+            if expected_fees is not None:
+                raise ValueError("Payment fee import has no persisted authenticated provenance")
+        else:
+            provenance.append((source_document, auth))
         if (not isinstance(payload, dict) or not _canonical_id(fee_id)
                 or not _canonical_id(payload.get("payment_id")) or payload.get("fee_id") != fee_id
                 or payload.get("source_document") != source_document):
