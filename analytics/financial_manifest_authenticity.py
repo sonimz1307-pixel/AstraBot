@@ -231,6 +231,7 @@ def verify_signed_financial_manifest(
             )
         controls.append({
             "source_document": name,
+            "content_sha256": digest,
             "control_entry_count": count,
             "control_totals_by_currency": totals,
             "manifest_source": manifest["source_system"],
