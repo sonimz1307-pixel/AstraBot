@@ -117,6 +117,7 @@ BEGIN
         WHEN 'gpt_image_26_flare_refund' THEN 'gpt_image_26_flare'
         WHEN 'gpt_image_26_sunburst_refund' THEN 'gpt_image_26_sunburst'
         WHEN 'kling3_kie_refund' THEN 'kling3_kie_create'
+        WHEN 'kling3_turbo_refund' THEN 'kling3_turbo_create'
         ELSE NULL END;
     IF v_charge_reason IS NULL THEN
         RAISE EXCEPTION 'REFUND_UNSUPPORTED_REASON' USING ERRCODE = '22023';
