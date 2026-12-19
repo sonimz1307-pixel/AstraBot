@@ -100,6 +100,29 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
         self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
         self.assertEqual(await self.redis.xlen(self.stream), 0)
 
+    async def test_dead_letter_quarantine_is_idempotent_before_source_ack(self):
+        await queue_redis._ensure_reliable_group(self.queue_name)
+        message_id = await self.redis.xadd(self.stream, {"payload": "{bad"})
+        rows = await self.redis.xreadgroup(
+            self.group, "poison-retry-test", streams={self.stream: ">"}, count=1,
+        )
+        self.assertEqual(str(rows[0][1][0][0]), str(message_id))
+        first = await queue_redis._quarantine_reliable_message(
+            queue_name=self.queue_name, message_id=str(message_id),
+            payload="{bad", reason="invalid_json",
+        )
+        second = await queue_redis._quarantine_reliable_message(
+            queue_name=self.queue_name, message_id=str(message_id),
+            payload="{bad", reason="invalid_json",
+        )
+        self.assertTrue(first)
+        self.assertFalse(second)
+        dead_letter = await self.redis.xrange(f"{self.stream}:dead_letter")
+        self.assertEqual(len(dead_letter), 1)
+        self.assertEqual(str(dead_letter[0][0]), str(message_id))
+        self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
+        self.assertEqual(await self.redis.xlen(self.stream), 0)
+
     async def test_legacy_list_job_is_promoted_without_losing_payload(self):
         job = {
             "job_id": self.job_id,
