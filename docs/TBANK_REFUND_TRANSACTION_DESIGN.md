@@ -98,3 +98,34 @@ No executable migration or payment-handler integration until all are true:
 - provider sandbox end-to-end tests pass.
 
 No Production, main, Supabase changes, real payment attempts, paid generations, or additional paid infrastructure are part of this work.
+## 6. Transaction test matrix — acceptance criteria, not yet executed
+
+These scenarios must run against a disposable PostgreSQL instance using the final candidate schema/RPC. Pure policy unit tests and catalog preflight do not prove transaction isolation or rollback.
+
+| Scenario | Concurrent/intermediate sequence | Required persisted result |
+|---|---|---|
+| Duplicate operation | Submit the same verified provider operation twice | One refund event and one compensation; second call is idempotent |
+| Concurrent cumulative snapshots | Two workers observe the same prior cumulative amount and submit different verified snapshots | Per-order serialization; final cumulative amount is the greatest valid verified amount; each delta applied once |
+| Out-of-order snapshot | Apply cumulative 6,000, then receive 2,500 | Reject or mark stale; no ledger/balance/entitlement changes |
+| Conflicting operation identity | Reuse a provider operation ID with different payment, currency or amount | Reject and flag for manual review; no financial mutation |
+| Failure after refund-event insert | Inject failure before ledger write | Entire transaction rolls back; no partially applied event |
+| Failure after token-ledger write | Inject failure before subscription/commission decision | Entire transaction rolls back; no partial compensation |
+| Failure after commission adjustment | Inject failure before final reconciliation state | Entire transaction rolls back; no partial payout/commission mutation |
+| Full after partial | Apply partial cumulative 2,500, then full cumulative 10,000 | Apply only 7,500 additional; original payment remains immutable |
+| Subscription replaced | Refund old order after a newer independent plan is active | New entitlement remains active; old source entitlement is adjusted only if lineage is proven |
+| Partner payout pending | Refund source payment while commission is reserved in a pending payout | Preserve payout history; apply only a schema-proven, auditable offset or route to manual review |
+| Partner payout paid | Refund source payment after payout is paid | Never rewrite paid payout; create a separately auditable receivable/offset only under approved policy |
+| Unknown token provenance | Refund after fungible token spend with no purchase-lot lineage | No automatic token clawback or negative balance; manual review/policy path |
+
+### Isolation and implementation requirements
+
+- Lock the original payment/order row before reading/updating its refund watermark.
+- Enforce operation idempotency with database uniqueness, not an application-only pre-check.
+- Use integer kopecks for all monetary values.
+- Keep provider notification receipt separate from verified refund evidence.
+- Make the transaction retry-safe under serialization/deadlock retries.
+- Use fault injection to prove rollback after each write boundary.
+- Verify that outbox/notification delivery occurs after commit and can be retried independently.
+- Record an explicit review_required outcome for unresolved token, subscription or partner-payout lineage; do not silently approximate.
+
+These are release gates. No migration or handler integration is authorized by this design update.
