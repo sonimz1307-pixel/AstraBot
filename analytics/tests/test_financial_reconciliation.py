@@ -134,8 +134,10 @@ class FinancialReconciliationTests(unittest.TestCase):
             release_eligible=True,
             verification_status="signed_manifest_verified",
         )
-        with patch("analytics.financial_reconciliation.load_authenticated_tbank_settlement_debits",
-                   return_value=authenticated):
+        with patch("pathlib.Path.read_bytes", return_value=b"fixture"), patch(
+            "analytics.financial_reconciliation.load_authenticated_tbank_settlement_debits",
+            return_value=authenticated,
+        ):
             result = self.run_statement(
                 tbank_settlement_paths=["bank.csv"],
                 tbank_signed_manifest={"signed": "manifest"},
@@ -168,8 +170,10 @@ class FinancialReconciliationTests(unittest.TestCase):
             release_eligible=True,
             verification_status="signed_manifest_verified",
         )
-        with patch("analytics.financial_reconciliation.load_authenticated_tbank_settlement_debits",
-                   return_value=authenticated) as load:
+        with patch("pathlib.Path.read_bytes", return_value=b"fixture"), patch(
+            "analytics.financial_reconciliation.load_authenticated_tbank_settlement_debits",
+            return_value=authenticated,
+        ) as load:
             result = self.run_statement(
                 tbank_settlement_paths=["bank.csv"],
                 tbank_signed_manifest={"signed": "manifest"},
