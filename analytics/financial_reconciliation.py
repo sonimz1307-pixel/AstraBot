@@ -81,7 +81,7 @@ def reconcile_selected_cash_statement(
         cash_reports["tbank"] = {
             "gross_receipts_rub": tbank_register["gross_receipts_rub"],
             "cash_refunds_rub": None,
-            "payment_fees_rub": (tbank_register["payment_fees_rub"] if "payment_fees_rub" in tbank_register\n                                else tbank_register["bank_fees_rub"] + tbank_register["fiscalization_agent_fees_rub"]),
+            "payment_fees_rub": tbank_register.get("payment_fees_rub", tbank_register.get("bank_fees_rub", Decimal("0.00")) + tbank_register.get("fiscalization_agent_fees_rub", Decimal("0.00"))),
             "source_authenticity_verified": tbank_register.get("source_authenticity_verified") is True,
             "source_coverage_verified": tbank_register.get("source_coverage_verified") is True,
             "verification_status": tbank_register.get("verification_status", "unsigned_original_register"),
