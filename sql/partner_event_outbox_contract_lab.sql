@@ -169,7 +169,7 @@ BEGIN
     p_provider,p_source_payment_id,p_referred_user_id,p_payment_amount_kopecks,
     p_purchased_tokens,p_commission_amount_kopecks
   )
-  ON CONFLICT (provider,source_payment_id) DO NOTHING;
+  ON CONFLICT (source_payment_id) DO NOTHING;
   IF FOUND THEN RETURN true; END IF;
 
   SELECT * INTO v_existing FROM partner_outbox_lab.partner_commissions
