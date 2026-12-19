@@ -228,9 +228,22 @@ def apply_confirmed(order):
 def deliver_partner(order):
     # The partner RPC is idempotent on source_payment_id. next_check_at acts as
     # a durable outbox if either the RPC or its acknowledgement is interrupted.
-    apply_topup_event(referred_user_id=order["user_id"], source_payment_id="tb-" + order["id"],
-                      payment_amount_rub=order["amount_kopecks"] / 100, purchased_tokens=order["tokens"],
-                      payment_provider="tbank", meta={"payment_type": "subscription" if order["plan_code"] else "topup"})
+    result = apply_topup_event(
+        referred_user_id=order["user_id"],
+        source_payment_id="tb-" + order["id"],
+        payment_amount_rub=order["amount_kopecks"] / 100,
+        purchased_tokens=order["tokens"],
+        payment_provider="tbank",
+        meta={"payment_type": "subscription" if order["plan_code"] else "topup"},
+    )
+    if isinstance(result, dict) and result.get("ok") is True:
+        return
+    # A buyer without a referral is a documented no-op; every other negative
+    # or malformed response must leave next_check_at intact for recovery.
+    if isinstance(result, dict) and result.get("ok") is False and result.get("reason") == "no_referral":
+        return
+    reason = str(result.get("reason") or "invalid_partner_rpc_result") if isinstance(result, dict) else "invalid_partner_rpc_result"
+    raise RuntimeError(f"T-Bank partner commission was not confirmed: {reason}")
 
 
 def finish_delivery(order):

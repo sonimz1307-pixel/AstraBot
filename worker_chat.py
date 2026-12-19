@@ -1473,7 +1473,16 @@ async def process_partner_event(job: Dict[str, Any]) -> None:
             )
         )
         print(f"[partner_worker] topup result={result}", flush=True)
-        return
+        if isinstance(result, dict) and result.get("ok") is True:
+            return
+        # A buyer without a referral is a legitimate no-op, not a failed
+        # commission. Accept only this exact, documented business outcome;
+        # every other negative/malformed result remains retryable.
+        if isinstance(result, dict) and result.get("ok") is False and result.get("reason") == "no_referral":
+            print("[partner_worker] topup skipped: no_referral", flush=True)
+            return
+        reason = str(result.get("reason") or "invalid_partner_rpc_result") if isinstance(result, dict) else "invalid_partner_rpc_result"
+        raise RuntimeError(f"partner top-up commission was not confirmed: {reason}")
 
     if kind == "partner_payout_created":
         payout = job.get("payout") if isinstance(job.get("payout"), dict) else {}
@@ -1863,6 +1872,29 @@ async def _partner_events_worker_slot(slot: int) -> None:
                             flush=True,
                         )
                 else:
+                    # Do not persist a terminal DLQ state or ACK after the
+                    # processing lease may have been reclaimed by another worker.
+                    try:
+                        owned = await touch_reliable_job(
+                            queue_name=PARTNER_EVENTS_QUEUE_NAME,
+                            job=job,
+                        )
+                    except Exception as lease_exc:
+                        print(
+                            f"[partner_worker] dead-letter lease check failed job={job_id} "
+                            f"error={type(lease_exc).__name__}; entry remains pending",
+                            flush=True,
+                        )
+                        job = None
+                        continue
+                    if owned is not True:
+                        print(
+                            f"[partner_worker] dead-letter skipped; lease not confirmed job={job_id}",
+                            flush=True,
+                        )
+                        job = None
+                        continue
+
                     original_job = {
                         key: value for key, value in job.items()
                         if not str(key).startswith("_reliable_")

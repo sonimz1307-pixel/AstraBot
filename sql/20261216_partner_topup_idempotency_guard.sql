@@ -22,6 +22,25 @@ BEGIN
         RAISE EXCEPTION 'partner top-up guard preflight failed: source_payment_id unique constraint is missing';
     END IF;
 
+    IF EXISTS (
+        SELECT required.column_name
+          FROM (VALUES
+                ('referred_user_id'),
+                ('payment_provider'),
+                ('payment_amount_rub'),
+                ('purchased_tokens')
+          ) AS required(column_name)
+         WHERE NOT EXISTS (
+             SELECT 1
+               FROM information_schema.columns c
+              WHERE c.table_schema = 'public'
+                AND c.table_name = 'partner_commissions'
+                AND c.column_name = required.column_name
+         )
+    ) THEN
+        RAISE EXCEPTION 'partner top-up guard preflight failed: immutable payment identity columns are missing from partner_commissions';
+    END IF;
+
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'service_role') THEN
         RAISE EXCEPTION 'partner top-up guard preflight failed: service_role is missing';
     END IF;
@@ -54,6 +73,32 @@ BEGIN
             p_payment_provider,
             coalesce(p_meta, '{}'::jsonb)
         );
+
+        -- The legacy RPC can return duplicate=true from its own pre-check
+        -- without raising unique_violation. Validate that path too.
+        IF coalesce((v_result->>'duplicate')::boolean, false) THEN
+            SELECT id, partner_user_id, referred_user_id, payment_provider,
+                   payment_amount_rub, purchased_tokens, commission_amount_rub
+              INTO v_existing
+              FROM public.partner_commissions
+             WHERE source_payment_id = btrim(p_source_payment_id)
+             LIMIT 1;
+
+            IF NOT FOUND THEN
+                RAISE EXCEPTION 'duplicate commission result has no persisted payment row';
+            END IF;
+
+            IF v_existing.referred_user_id IS DISTINCT FROM p_referred_user_id
+               OR v_existing.payment_provider IS DISTINCT FROM p_payment_provider
+               OR v_existing.payment_amount_rub IS DISTINCT FROM p_payment_amount_rub
+               OR v_existing.purchased_tokens IS DISTINCT FROM p_purchased_tokens THEN
+                RETURN jsonb_build_object(
+                    'ok', false,
+                    'duplicate', false,
+                    'reason', 'payment_identity_payload_conflict'
+                );
+            END IF;
+        END IF;
     EXCEPTION WHEN unique_violation THEN
         GET STACKED DIAGNOSTICS v_constraint_name = CONSTRAINT_NAME;
 
@@ -61,7 +106,8 @@ BEGIN
             RAISE;
         END IF;
 
-        SELECT id, partner_user_id, commission_amount_rub
+        SELECT id, partner_user_id, referred_user_id, payment_provider,
+               payment_amount_rub, purchased_tokens, commission_amount_rub
           INTO v_existing
           FROM public.partner_commissions
          WHERE source_payment_id = btrim(p_source_payment_id)
@@ -69,6 +115,19 @@ BEGIN
 
         IF NOT FOUND THEN
             RAISE;
+        END IF;
+
+        -- A globally unique payment ID is not sufficient proof that a retry
+        -- has the same immutable financial payload. Fail closed on any mismatch.
+        IF v_existing.referred_user_id IS DISTINCT FROM p_referred_user_id
+           OR v_existing.payment_provider IS DISTINCT FROM p_payment_provider
+           OR v_existing.payment_amount_rub IS DISTINCT FROM p_payment_amount_rub
+           OR v_existing.purchased_tokens IS DISTINCT FROM p_purchased_tokens THEN
+            RETURN jsonb_build_object(
+                'ok', false,
+                'duplicate', false,
+                'reason', 'payment_identity_payload_conflict'
+            );
         END IF;
 
         RETURN jsonb_build_object(
