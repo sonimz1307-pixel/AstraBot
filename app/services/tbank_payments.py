@@ -237,7 +237,10 @@ def deliver_partner(order):
         meta={"payment_type": "subscription" if order["plan_code"] else "topup"},
     )
     # A transport-successful RPC can still return a business-level rejection.
-    # Treat it as undelivered so reconcile() retains the durable retry marker.
+    # No referral is a legitimate no-op; all other negative/malformed results
+    # remain undelivered so reconcile() retains the durable retry marker.
+    if isinstance(result, dict) and result.get("ok") is False and result.get("reason") == "no_referral":
+        return result
     if not isinstance(result, dict) or result.get("ok") is not True:
         reason = result.get("reason", "invalid_partner_rpc_result") if isinstance(result, dict) else "invalid_partner_rpc_result"
         raise RuntimeError(f"T-Bank partner commission delivery was not accepted: {reason}")
