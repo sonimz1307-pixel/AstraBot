@@ -889,3 +889,23 @@ policy; an Outbox delivery or an existing commission row alone is not proof
 that a commission was owed. The lab does not connect to live partner balances,
 reverse commissions, or inspect actual historical NABEX records. CI is
 required before considering this contract verified.
+
+## Generation cost attribution lab added
+
+Added synthetic generation-cost evidence tables separating:
+- customer token debit/refund ledger;
+- generation request and model identity;
+- each individual provider attempt, including retries;
+- provider cost amount, currency and evidence basis (actual, estimated,
+  unknown).
+
+The reconciliation classifies missing provider attempts, unknown provider
+outcomes, unknown/estimated costs, missing customer token debits and missing
+refund credits. Retries remain separate attempts so a failed provider call
+that incurred cost is not silently discarded.
+
+No conversion across currencies is performed. USD, RUB and other provider
+costs must not be summed until a dated, sourced FX rate and conversion policy
+are available. Customer token revenue is also not a proxy for provider cost.
+The lab uses synthetic fixtures only and does not read actual provider invoices
+or generation histories. CI must pass before treating this model as verified.
