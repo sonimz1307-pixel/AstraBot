@@ -67,6 +67,10 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
     history_ids = [row[0] for row in rows]
     period_ids = [row[0] for row in period_rows]
     blockers = []
+    if not period_rows:
+        blockers.append({
+            "reason": "empty_ledger_period_requires_independent_zero_activity_evidence",
+        })
     if len(history_ids) != len(set(history_ids)):
         blockers.append({"reason": "duplicate_ledger_id_in_owner_history"})
     if len(period_ids) != len(set(period_ids)):
