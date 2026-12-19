@@ -62,9 +62,18 @@ def reconcile_selected_cash_statement(
 
     cash_fields = {"receipts": "gross_receipts_rub", "cash_refunds": "cash_refunds_rub",
                    "payment_fees": "payment_fees_rub"}
-    cash_by_processor = {
+    recorded_cash_by_processor = {
         processor: {component: report.get(field) for component, field in cash_fields.items()}
         for processor, report in cash_reports.items()
+    }
+    cash_by_processor = {
+        processor: (
+            values if processor != "tbank" or (
+                cash_reports[processor].get("source_authenticity_verified") is True
+                and cash_reports[processor].get("source_coverage_verified") is True
+            ) else {component: None for component in cash_fields}
+        )
+        for processor, values in recorded_cash_by_processor.items()
     }
     cash_totals = {}
     for component in cash_fields:
@@ -104,7 +113,7 @@ def reconcile_selected_cash_statement(
     if tbank_register is not None:
         result["tbank_register"] = tbank_register
     return dict(**result, verified_scope_ref=verified_scope_ref, provider_costs_by_provider=costs_by_provider,
-                cash_by_processor=cash_by_processor)
+                cash_by_processor=cash_by_processor, recorded_cash_by_processor=recorded_cash_by_processor)
 
 
 def _verified_outflow_total(entries, seen):
