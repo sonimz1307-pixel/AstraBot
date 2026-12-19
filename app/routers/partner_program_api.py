@@ -674,6 +674,32 @@ async def partner_admin_user_search(
     return {"ok": True, "items": _dedupe_candidates(candidates)}
 
 
+
+@router.get("/admin/users/{user_id}/commission-report", include_in_schema=False)
+def partner_commission_report(
+    request: Request,
+    user_id: int,
+    page: int = Query(1, ge=1, le=1000000),
+    x_admin_token: Optional[str] = Header(None),
+):
+    from fastapi.responses import HTMLResponse
+    from app.services.partner_statement import read_page, render
+
+    _require_admin(request, x_admin_token)
+    if user_id <= 0:
+        raise HTTPException(400, "Invalid partner ID")
+    headers = {
+        "Cache-Control": "private, no-store",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+        "Referrer-Policy": "no-referrer",
+    }
+    try:
+        rows, total = read_page(_admin_sb(), user_id, page)
+    except Exception:
+        return HTMLResponse("Не удалось прочитать комиссии. Данные не проверены.",
+                            status_code=503, headers=headers)
+    return HTMLResponse(render(user_id, rows, total, page), headers=headers)
+
 @router.get("/admin/users/{user_id}/overview")
 async def partner_admin_user_overview(
     request: Request,
