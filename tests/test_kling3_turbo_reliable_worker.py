@@ -33,10 +33,17 @@ def _function(tree, name):
 
 
 def _calls(node):
-    return {
-        item.func.id for item in ast.walk(node)
-        if isinstance(item, ast.Call) and isinstance(item.func, ast.Name)
-    }
+    # Include callable references passed to asyncio.to_thread as positional
+    # arguments, not only direct Call.func names.
+    names = set()
+    for call in (item for item in ast.walk(node) if isinstance(item, ast.Call)):
+        if isinstance(call.func, ast.Name):
+            names.add(call.func.id)
+        names.update(
+            item.id for arg in call.args for item in ast.walk(arg)
+            if isinstance(item, ast.Name)
+        )
+    return names
 
 
 class Kling3TurboReliableWorkerTests(unittest.TestCase):
