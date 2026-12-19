@@ -240,12 +240,12 @@ def wan3_refund_exists(ref_id: str, *, reason: str = WAN3_DEFAULT_REFUND_REASON)
 
 
 def list_wan3_recovery_charges(*, batch_size: int = 250) -> List[Dict[str, Any]]:
-    """Return *all* currently-open V5/V4 Wan recovery charges, in bounded pages.
+    """Return *all* currently-open Wan/Kling recovery charges, in bounded pages.
 
     V4 scanned only the newest N charge rows, so an old unresolved charge could
     fall out of the window. V5 marks unresolved charge rows with
     ``meta.wan3_recovery_open=true`` and keyset-pages every such row by UUID.
-    There is no global "last 500" cap. The V5 SQL backfills eligible V4 rows.
+    There is no global "last 500" cap. The query includes Wan 3.0, Kling 3.0 New, and Kling Turbo source debit reasons.
     """
     if supabase is None:
         return []
