@@ -9,6 +9,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 STATUS_ACTIONS = {
+    "CANCELED": "payment_not_settled",
+    "REJECTED": "payment_not_settled",
+    "DEADLINE_EXPIRED": "payment_not_settled",
     "CONFIRMED": "settled_payment",
     "REVERSED": "authorization_released",
     "PARTIAL_REVERSED": "authorization_partially_released",
