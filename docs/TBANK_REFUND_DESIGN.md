@@ -10,6 +10,7 @@ compensating ledger entry, reverse a subscription, or reconcile a partner commis
 It does not accept the partial states `PARTIAL_REVERSED` or `PARTIAL_REFUNDED`.
 
 The official T-Bank EACQ documentation distinguishes:
+- `REFUNDING` and `REVERSING`: in-progress operations; do not treat them as completed financial outcomes.
 - `REVERSED`: full cancellation of an authorized, not yet confirmed payment;
 - `PARTIAL_REVERSED`: partial cancellation of an authorized payment;
 - `REFUNDED`: full refund after a confirmed payment;
