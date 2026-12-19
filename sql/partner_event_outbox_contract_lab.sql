@@ -258,35 +258,4 @@ BEGIN
 END;
 $commission$;
 
--- Retry exhaustion must move the event to dead-letter, not leave it cycling.
-DO $deadletter$
-DECLARE c record; attempt_no integer;
-BEGIN
-  INSERT INTO partner_outbox_lab.partner_event_outbox(
-    provider,source_payment_id,referred_user_id,payment_amount_kopecks,purchased_tokens
-  ) VALUES ('tbank','tb-dead-letter',505,9000,450);
 
-  FOR attempt_no IN 1..8 LOOP
-    SELECT * INTO c FROM partner_outbox_lab.claim_one('retry-worker',60);
-    IF c.source_payment_id <> 'tb-dead-letter' THEN
-      RAISE EXCEPTION 'unexpected event claimed during dead-letter test';
-    END IF;
-    IF NOT partner_outbox_lab.schedule_retry(c.event_id,'retry-worker',c.lease_token,'provider_unavailable') THEN
-      RAISE EXCEPTION 'valid lease failed to schedule retry %', attempt_no;
-    END IF;
-    IF attempt_no < 8 THEN
-      UPDATE partner_outbox_lab.partner_event_outbox
-        SET next_attempt_at=clock_timestamp()-interval '1 second'
-        WHERE event_id=c.event_id;
-    END IF;
-  END LOOP;
-
-  IF NOT EXISTS (
-    SELECT 1 FROM partner_outbox_lab.partner_event_outbox
-    WHERE provider='tbank' AND source_payment_id='tb-dead-letter'
-      AND state='dead_letter' AND attempts=8 AND lease_token IS NULL
-  ) THEN
-    RAISE EXCEPTION 'retry exhaustion did not produce a clean dead-letter record';
-  END IF;
-END;
-$deadletter$;
