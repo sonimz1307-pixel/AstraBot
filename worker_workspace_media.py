@@ -592,6 +592,9 @@ async def main() -> None:
             "[workspace_media] HappyWan worker disabled; requires explicit staging or Production mode, confirmation, and exact Supabase/Redis host allowlists.",
             flush=True,
         )
+    # Seedance 2.5 uses its own reliable Redis Stream and bounded consumer slots.
+    from seedance25_reliable_worker import run_seedance25_worker
+    consumers.append(asyncio.create_task(run_seedance25_worker()))
     # Wan 3.0 has a separate reliable queue and semaphore, but stays inside
     # this existing worker process. It never consumes regular video/Seedance slots.
     for slot in range(1, WAN3_CONCURRENCY + 1):
