@@ -2197,9 +2197,9 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 return
             topaz_task_id = str(topaz_row.get("provider_task_id") or "").strip()
             if not topaz_task_id:
-                if str(topaz_row.get("error_code") or "") == TOPAZ_SUBMISSION_MARKER:
+                if str(topaz_row.get("error_code") or "").strip():
                     raise RuntimeError(
-                        "Topaz submission outcome is ambiguous; manual review required, refusing duplicate create"
+                        "Topaz prior submission outcome is ambiguous; manual review required, refusing duplicate create"
                     )
                 # Persist the pre-submit marker before the paid provider call. If
                 # create returns an ambiguous transport error, redelivery cannot
