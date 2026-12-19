@@ -128,7 +128,7 @@ class CalendarCashImportTests(unittest.TestCase):
 
     def test_calendar_manifest_cannot_reuse_one_file_for_multiple_entries(self):
         (self.folder / "receipts.csv").write_text(
-            "event_id,amount_rub,posted_date_msk\\nreceipt:1,10.00,2026-04-03\\n",
+            "event_id,amount_rub,posted_date_msk\nreceipt:1,10.00,2026-04-03\n",
             encoding="utf-8",
         )
         self.write_manifest({
