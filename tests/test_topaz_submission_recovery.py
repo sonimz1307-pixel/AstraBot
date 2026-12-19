@@ -144,6 +144,20 @@ class TopazSubmissionRecoveryTests(unittest.TestCase):
         self.assertIn("dedupe_ttl_sec=TOPAZ_RECOVERY_ENQUEUE_TTL_SEC", recovery)
         self.assertLess(task_guard, stream_check)
 
+    def test_confirmed_topaz_terminal_failure_refunds_before_wan3_stream_lookup(self):
+        scanner = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
+        start = scanner.index("async def _wan3_reconcile_refunds_once")
+        end = scanner.index("async def _wan3_refund_reconciler_loop", start)
+        block = scanner[start:end]
+        terminal = block.index("if topaz_terminal_failure_confirmed:")
+        refund = block.index("refund_wan3_once", terminal)
+        stream = block.index("wan3_reliable_enqueue_known", terminal)
+        self.assertLess(terminal, refund)
+        self.assertLess(refund, stream)
+        self.assertIn('"stage": "provider_terminal_failure"', block[terminal:stream])
+        self.assertIn('"provider_task_id": generation_task_id', block[terminal:stream])
+        self.assertIn('stage="topaz_provider_terminal_failure"', block[terminal:stream])
+
     def test_topaz_legacy_queue_is_not_mistaken_for_missing_wan3_stream_job(self):
         scanner = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
         start = scanner.index("async def _wan3_reconcile_refunds_once")
