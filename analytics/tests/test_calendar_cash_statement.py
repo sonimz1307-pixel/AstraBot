@@ -70,6 +70,23 @@ class CalendarCashStatementTests(unittest.TestCase):
         self.assertIsNone(result["cash_margin_pct"])
         self.assertEqual(result["profit_verification_status"], "not_authenticated")
 
+    def test_matching_caller_control_totals_are_not_reported_as_verified_coverage(self):
+        source = _source(
+            dict(event_id="bank:receipt:1", amount_rub="12.50", posted_date_msk="2026-04-05"),
+        )
+        result = calendar_cash_statement(
+            start="2026-04-01", end="2026-05-01", sources={"receipts": source},
+        )
+        coverage = result["coverage"]["receipts"]
+        self.assertTrue(coverage["controls_match"])
+        self.assertFalse(coverage["complete"])
+        self.assertFalse(coverage["source_authenticity_verified"])
+        self.assertFalse(coverage["source_coverage_verified"])
+        self.assertEqual(coverage["verification_status"], "unsigned_control_totals_only")
+        # Component amounts remain visible for diagnostics, not authenticated reporting.
+        self.assertEqual(result["receipts"], Decimal("12.50"))
+        self.assertIsNone(result["cash_surplus_after_tax"])
+
     def test_partial_or_missing_coverage_cannot_be_used_as_zero(self):
         result = calendar_cash_statement(start="2026-04-01", end="2026-05-01", sources={
             "receipts": _source(),
@@ -79,7 +96,12 @@ class CalendarCashStatementTests(unittest.TestCase):
         self.assertIsNone(result["cash_refunds"])
         self.assertIsNone(result["payment_fees"])
         self.assertFalse(result["coverage"]["cash_refunds"]["complete"])
-        self.assertTrue(result["coverage"]["receipts"]["controls_verified"])
+        self.assertTrue(result["coverage"]["receipts"]["controls_match"])
+        self.assertFalse(result["coverage"]["receipts"]["complete"])
+        self.assertFalse(result["coverage"]["receipts"]["source_authenticity_verified"])
+        self.assertFalse(result["coverage"]["receipts"]["source_coverage_verified"])
+        self.assertEqual(result["coverage"]["receipts"]["verification_status"],
+                         "unsigned_control_totals_only")
         self.assertIsNone(result["cash_surplus_after_tax"])
 
     def test_duplicate_settlement_event_across_categories_is_rejected(self):
