@@ -100,7 +100,9 @@ class TBankSettlementExportTests(unittest.TestCase):
             )
         self.assertTrue(result["source_authenticity_verified"])
         self.assertTrue(result["source_coverage_verified"])
-        self.assertEqual(result["verification_status"], "signed_manifest_verified")
+        self.assertEqual(result["verification_status"], "signed_manifest_verified_staging_only")
+        self.assertFalse(result["release_eligible"])
+        self.assertFalse(result["coverage"]["source_scope_authority_verified"])
         self.assertEqual(result["payment_count"], 1)
 
     def test_signed_tbank_manifest_hash_mismatch_blocks_billing_lookup(self):
