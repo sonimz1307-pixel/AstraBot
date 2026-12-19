@@ -89,8 +89,10 @@ class TBankSettlementExportTests(unittest.TestCase):
         manifest["signature"] = base64.b64encode(private.sign(payload)).decode("ascii")
         registry = {"tbank-export-key": base64.b64encode(public).decode("ascii")}
         connection = Mock()
-        connection.execute.return_value.fetchall.return_value = [(self.order_id, "41001", 10001)]
-        with patch.dict(os.environ, {"NABEX_FINANCIAL_MANIFEST_PUBLIC_KEYS_JSON": json.dumps(registry)}):
+        with patch.dict(os.environ, {"NABEX_FINANCIAL_MANIFEST_PUBLIC_KEYS_JSON": json.dumps(registry)}), patch(
+            "analytics.tbank_settlement_export._read_verified_tbank_orders",
+            return_value={self.order_id: {"bank_payment_id": "41001", "amount_kopecks": 10001}},
+        ):
             result = load_authenticated_tbank_settlement_debits(
                 connection, documents, manifest=manifest,
                 source_system="tbank-business-export", account_id="nabex-settlement-account",
