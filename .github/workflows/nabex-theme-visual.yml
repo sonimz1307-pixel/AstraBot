@@ -70,9 +70,18 @@ jobs:
           assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), '#f7f4ee');
           await page.screenshot({ path: 'artifacts/desktop-light.png', fullPage: true });
 
-          await page.reload({ waitUntil: 'domcontentloaded' });
-          await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
-          assert.equal(await page.evaluate(() => localStorage.getItem('nabex:interfaceTheme')), 'light', 'Theme preference should persist after reload');
+          await page.reload({ waitUntil: 'networkidle' });
+          await page.waitForTimeout(500);
+          const reloadState = await page.evaluate(() => ({
+            theme: document.documentElement.dataset.theme || null,
+            savedTheme: localStorage.getItem('nabex:interfaceTheme'),
+            premiumHeaderLoaded: [...document.scripts].some(script => script.src.includes('premium-header.js')),
+            headerPresent: Boolean(document.querySelector('.site-topbar--premium')),
+            themeControls: document.querySelectorAll('[data-header-action="toggle-theme"]').length
+          }));
+          console.log('THEME_RELOAD_DIAGNOSTIC:', JSON.stringify(reloadState));
+          assert.equal(reloadState.savedTheme, 'light', 'Theme preference should persist in localStorage after reload');
+          assert.equal(reloadState.theme, 'light', 'Light theme should be restored after reload');
 
           const openWorkspace = page.locator('[data-action="open-workspace"]').first();
           if (await openWorkspace.count()) {
