@@ -692,30 +692,6 @@ html[data-theme="light"] body.workspace-view .workspace-body
 }
 
 
-/* NABEX_LIGHT_THEME_OVERLAYS_AND_CARDS_V3
-   Bring remaining legacy dark surfaces into the warm light palette. */
-html[data-theme="light"] body.showcase-view .showcase-studio-grid--media .showcase-card,
-html[data-theme="light"] body.showcase-view .showcase-card--history,
-html[data-theme="light"] body.showcase-view .showcase-card--billing {
-  color: #302315 !important;
-  background: linear-gradient(145deg, #fffefa 0%, #f3e8d7 100%) !important;
-  border-color: rgba(142, 99, 48, .22) !important;
-  box-shadow: 0 12px 30px rgba(71, 48, 21, .08) !important;
-}
-html[data-theme="light"] body.showcase-view .showcase-studio-grid--media .showcase-card :is(strong, small),
-html[data-theme="light"] body.showcase-view .showcase-card--history :is(strong, small),
-html[data-theme="light"] body.showcase-view .showcase-card--billing :is(strong, small) {
-  color: #302315 !important;
-}
-html[data-theme="light"] body.showcase-view .showcase-studio-grid--media .showcase-card::before {
-  opacity: .24;
-}
-html[data-theme="light"] body.showcase-view .showcase-studio-grid--media .showcase-card .showcase-card__tag {
-  color: #76501f !important;
-  background: rgba(255,255,255,.72) !important;
-  border-color: rgba(142,99,48,.20) !important;
-}
-
 /* Auth and secondary modal surfaces. */
 html[data-theme="light"] .auth-modal-card,
 html[data-theme="light"] .modal-card,
