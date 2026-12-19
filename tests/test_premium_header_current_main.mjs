@@ -139,8 +139,8 @@ try {
   assert.ok(['Вход и регистрация', 'Профиль', 'Sign in and registration', 'Profile'].includes(profileHeading), `Unexpected profile screen: ${profileHeading}`);
 
 
-  await page.locator('.site-workspace-button').click();
-  await page.waitForFunction(() => document.body.classList.contains('workspace-view'));
+  // Profile navigation above has already entered the workspace; continue
+  // with the workspace theme controls without clicking the now-hidden public CTA.
   const workspaceThemeToggle = page.locator('.workspace-theme-toggle');
   assert.equal(await workspaceThemeToggle.isVisible(), true, 'Desktop workspace must keep a global theme control.');
   await workspaceThemeToggle.click();
