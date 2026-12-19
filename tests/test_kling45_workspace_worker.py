@@ -93,12 +93,12 @@ class Kling45WorkspaceWorkerTests(unittest.IsolatedAsyncioTestCase):
         )
         send.assert_awaited_once()
 
-    async def test_refund_unconfirmed_keeps_job_retryable(self):
+    async def test_refund_verification_error_keeps_job_retryable(self):
         callback = AsyncMock()
         with patch("kling45_runner.run_kling45_task_and_wait", new=AsyncMock(
             side_effect=Kling45TaskFailedError("provider terminal failure")
-        )), patch("kling45_billing.refund_kling45_once", return_value=False):
-            with self.assertRaisesRegex(RuntimeError, "refund was not confirmed"):
+        )), patch("kling45_billing.refund_kling45_once", side_effect=RuntimeError("refund ledger unavailable")):
+            with self.assertRaisesRegex(RuntimeError, "refund ledger unavailable"):
                 await workspace_worker_jobs.process_tg_kling45_video_job(
                     self._job(), on_provider_task_id=callback
                 )
