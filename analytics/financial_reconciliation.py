@@ -27,10 +27,10 @@ def reconcile_selected_cash_statement(
     Select YooKassa payment IDs, a T-Bank source, or both processors.
     Original T-Bank registers provide debit receipts and fees; refund coverage
     comes from the normalized settlement manifest.
-    A scope reference attests that the caller independently verified coverage
-    and timing for the same cash reporting scope, including settlement of the
-    selected provider invoices. Without it, components are visible but the
-    cash surplus and margin are unavailable. This is a staging reconciliation.
+    A caller-supplied scope reference is retained for audit traceability only;
+    it is not proof of completeness. Until an independently verifiable,
+    cryptographically authenticated scope attestation is implemented, the
+    final cash surplus and margin remain unavailable. This is staging-only.
     """
     if verified_scope_ref is not None and not _canonical_id(verified_scope_ref):
         raise ValueError("A verified scope reference must be nonempty")
@@ -135,8 +135,9 @@ def reconcile_selected_cash_statement(
     provider_costs = sum(costs_by_provider.values(), Decimal("0.00")) if complete_costs else None
     result = statement(**cash_totals, provider_costs=provider_costs,
                        operating_expenses=operating_expenses, taxes=taxes)
-    if verified_scope_ref is None:
-        result.update(cash_surplus_after_tax=None, cash_margin_pct=None)
+    # A nonempty caller-supplied string is not an authenticated scope proof.
+    # Never publish profit or margin based on that assertion alone.
+    result.update(cash_surplus_after_tax=None, cash_margin_pct=None)
     if tbank_register is not None:
         result["tbank_register"] = tbank_register
     return dict(**result, verified_scope_ref=verified_scope_ref, provider_costs_by_provider=costs_by_provider,
