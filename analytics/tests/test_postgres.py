@@ -1009,7 +1009,7 @@ class PostgresTests(unittest.TestCase):
             self.assertIsNone(no_refund["net_receipts_rub"])
             self.assertEqual(no_refund["recorded_cash_refunds_rub"], Decimal("0.00"))
 
-            with self.assertRaisesRegex(ValueError, "do not match independently verified refund IDs"):
+            with self.assertRaisesRegex(ValueError, "do not match supplied expected refund IDs"):
                 reconcile_yookassa_cash(c, payment_ids=payments, expected_refunds=refund_ids[:1])
 
             c.execute("""
