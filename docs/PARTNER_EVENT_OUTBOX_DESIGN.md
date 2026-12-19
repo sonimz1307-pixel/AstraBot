@@ -654,3 +654,32 @@ The new workflow concurrency test exercises only the disposable PostgreSQL
 contract. It is not evidence that YooKassa/T-Bank handlers are connected to
 that contract. No provider API, live payment, Supabase or Production state was
 queried or changed in this audit.
+
+## Balance-ledger idempotency clarification — critical integration blocker
+
+A fresh source review of `billing_db.add_tokens()` confirms:
+
+- Each invocation creates a new `ledger_id = uuid4()`.
+- A caller-provided `ref_id` is passed separately as `p_ref_id` to
+  `nabex_balance_change`.
+- If a non-UUID reference is supplied, it is moved to metadata as `ref_tag`
+  and a fresh UUID is generated.
+- The Python helper `ledger_ref_exists(reason, ref_id)` is a read-before-write
+  check, not a concurrency-safe idempotency boundary.
+
+Therefore, the caller-provided `ref_id` must not be described as the ledger
+primary identity, and a stable reference alone does not prove that repeated
+credits are rejected. The deployed `nabex_balance_change` implementation and
+the actual unique constraints/indexes on `bot_balance_ledger` are absent from
+this repository snapshot and remain unverified.
+
+Release gate for all top-ups (including YooKassa, T-Bank and Stars): inspect
+the exact installed RPC definition and ledger constraints read-only in the
+authorized staging environment. Then prove, with two independent concurrent
+sessions, that the same provider-scoped payment identity creates exactly one
+balance mutation and one ledger row. A Python-side existence check or a
+disposable lab function is not sufficient evidence.
+
+The new PostgreSQL CI proves only the lab contract. It does not prove live
+Supabase RPC semantics or provider integration. Do not change payment handlers
+to rely on `ref_id` until this gate is closed.
