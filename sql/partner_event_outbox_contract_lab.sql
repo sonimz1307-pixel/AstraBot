@@ -186,7 +186,7 @@ END;
 $$;
 
 -- A failure after the outbox insert rolls the entire function transaction back.
-DO $
+DO $rollback$
 BEGIN
   BEGIN
     PERFORM partner_outbox_lab.apply_payment('tbank','tb-rollback',102,20000,900,203,true);
@@ -201,4 +201,4 @@ BEGIN
     RAISE EXCEPTION 'payment transaction did not roll back all three effects';
   END IF;
 END;
-$;
+$rollback$;
