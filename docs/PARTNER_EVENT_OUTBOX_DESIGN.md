@@ -99,6 +99,37 @@ shared durable outbox:
 These are static code-path findings, not observations from live transactions.
 No provider credentials, payment data, or billing database were accessed.
 
+### Telegram Stars: duplicate-credit risk is separate from lost partner events
+
+The current successful-payment handler calls `add_tokens(..., reason="stars_topup")`
+without passing a stable `ref_id`. The balance RPC therefore receives a newly
+generated ledger identity for each invocation. The in-memory message duplicate
+cache is reached after the successful-payment branch, and the update-ID cache
+is not used as a durable payment idempotency boundary. Consequently, a repeated
+delivery or concurrent processing of the same Stars charge is not proven
+idempotent and can potentially credit the same purchase more than once.
+
+The handler then attempts the partner enqueue without `raise_on_error=True`,
+so a Redis enqueue failure can also leave the token credit committed while the
+partner event is absent. These are two distinct failure modes:
+1. duplicate provider charge delivery can cause duplicate token credit;
+2. a successful single credit can outlive a failed partner-event enqueue.
+
+Do not fix this by merely returning a webhook error after credit: Telegram may
+redeliver the update and the current credit path has no stable deduplication
+key. The correct fix is to use the immutable
+`telegram_payment_charge_id` as a provider-scoped payment identity and make
+the balance/ledger effect plus the partner outbox row atomic and idempotent
+inside one authoritative database transaction. A replay with the same charge
+ID and identical amount/tokens must be a no-op; a changed payload under the
+same charge ID must be a hard conflict. If the charge ID is missing, fail
+closed for financial processing and raise an operator-visible reconciliation
+case rather than falling back to a non-unique payload string.
+
+The disposable SQL contract lab already models provider-scoped payment
+identity and duplicate-application no-ops, but this is not yet integrated with
+the live Stars handler or its Supabase RPC. No database changes have been made.
+
 ## Required staging validation before any live reconciliation
 
 The repository's application billing paths use Supabase tables and RPCs
