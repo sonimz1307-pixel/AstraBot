@@ -40,6 +40,7 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
     async def asyncTearDown(self):
         keys = [
             self.stream,
+            f"{self.stream}:dead_letter",
             self.legacy_list,
             queue_redis._reliable_dedupe_key(self.queue_name, self.job_id),
             queue_redis._reliable_state_key(self.queue_name, self.job_id),
@@ -80,6 +81,24 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
             queue_name=self.queue_name, job=received,
         ))
         self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
+
+    async def test_invalid_stream_payload_is_preserved_in_dead_letter_stream(self):
+        await queue_redis._ensure_reliable_group(self.queue_name)
+        await self.redis.xadd(self.stream, {"payload": "{not-json"})
+        received = await queue_redis.dequeue_reliable_job(
+            queue_name=self.queue_name,
+            consumer_name="telegram-chat-poison-test",
+            timeout_sec=1,
+            stale_after_sec=60,
+        )
+        self.assertIsNone(received)
+        dead_letter = await self.redis.xrange(f"{self.stream}:dead_letter")
+        self.assertEqual(len(dead_letter), 1)
+        fields = dead_letter[0][1]
+        self.assertEqual(fields["reason"], "invalid_json")
+        self.assertEqual(fields["raw_payload"], "{not-json")
+        self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
+        self.assertEqual(await self.redis.xlen(self.stream), 0)
 
     async def test_legacy_list_job_is_promoted_without_losing_payload(self):
         job = {
