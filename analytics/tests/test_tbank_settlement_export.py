@@ -66,6 +66,9 @@ class TBankSettlementExportTests(unittest.TestCase):
             result = load_tbank_settlement_debits(None, [path])
             self.assertEqual(result["listed_transfer_rub"], Decimal("96.01"))
             self.assertEqual(result["by_transfer_date"][0]["transfer_date"], "2026-06-04")
+            self.assertFalse(result["source_authenticity_verified"])
+            self.assertFalse(result["source_coverage_verified"])
+            self.assertEqual(result["verification_status"], "unsigned_original_register")
             orders.assert_called_once_with(None, [self.order_id])
             with self.assertRaisesRegex(ValueError, "Duplicate NABEX order across"):
                 load_tbank_settlement_debits(None, [path, path])
