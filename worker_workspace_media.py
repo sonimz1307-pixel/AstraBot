@@ -368,6 +368,62 @@ async def _wan3_reconcile_refunds_once() -> None:
             tokens = int(meta.get("wan3_refund_tokens") or abs(delta) or 0)
             if not ref_id or not user_id or not job_id or tokens <= 0:
                 continue
+            charge_reason = str(row.get("reason") or "wan3_video").strip()
+
+            # Topaz Workspace jobs use the legacy workspace_image list queue,
+            # not the Wan3 reliable Stream. A missing Stream receipt therefore
+            # says nothing about whether a Topaz job is still queued. Inspect its
+            # durable Workspace row before considering any orphan refund.
+            if charge_reason == "workspace_topaz_photo":
+                try:
+                    response = (
+                        billing_supabase.table("workspace_image_generations")
+                        .select("id,status,image_url,provider_task_id,error_code")
+                        .eq("id", str(meta.get("generation_id") or job_id))
+                        .eq("user_id", str(user_id))
+                        .limit(1)
+                        .execute()
+                    )
+                    generation_rows = list(getattr(response, "data", None) or [])
+                    generation = generation_rows[0] if generation_rows and isinstance(generation_rows[0], dict) else {}
+                except Exception as exc:
+                    print(f"[workspace_media/topaz] generation lookup failed ref={ref_id}: {exc}", flush=True)
+                    continue
+
+                generation_status = str(generation.get("status") or "").strip().lower()
+                generation_task_id = str(generation.get("provider_task_id") or "").strip()
+                if generation_status == "completed" and generation.get("image_url"):
+                    try:
+                        patch_wan3_charge_meta(
+                            ref_id,
+                            {
+                                "wan3_recovery_open": False,
+                                "wan3_recovery_closed_reason": "topaz_workspace_completed",
+                                "wan3_recovery_closed_at": datetime.now(timezone.utc).isoformat(),
+                            },
+                            charge_reason=charge_reason,
+                        )
+                    except Exception as exc:
+                        print(f"[workspace_media/topaz] completion ledger close failed ref={ref_id}: {exc}", flush=True)
+                    continue
+                if generation_task_id:
+                    # A provider task exists; this is a resume/reconcile case,
+                    # never an orphan debit to refund.
+                    continue
+                if generation_status not in {"failed", "cancelled"}:
+                    try:
+                        patch_wan3_charge_meta(
+                            ref_id,
+                            {
+                                "topaz_manual_review_required": True,
+                                "topaz_recovery_note": "Workspace job is not terminal; legacy queue state cannot be inferred from Wan3 Stream receipts.",
+                            },
+                            charge_reason=charge_reason,
+                        )
+                    except Exception as exc:
+                        print(f"[workspace_media/topaz] manual-review marker failed ref={ref_id}: {exc}", flush=True)
+                    continue
+
             if (
                 bool(meta.get("wan3_manual_review_required"))
                 or bool(meta.get("kling3_provider_submission_started"))
@@ -382,8 +438,6 @@ async def _wan3_reconcile_refunds_once() -> None:
                 # Keep the debit open for manual reconciliation even after the
                 # Redis enqueue receipt expires or the Stream entry is lost.
                 continue
-
-            charge_reason = str(row.get("reason") or "wan3_video").strip()
 
             # A provider taskId is stronger evidence than Redis: this charge already
             # crossed the provider boundary and must be resumed, never orphan-refunded.
