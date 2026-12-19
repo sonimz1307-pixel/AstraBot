@@ -114,7 +114,8 @@ class CalendarCashImportTests(unittest.TestCase):
         result = json.loads(completed.stdout)
         self.assertEqual(result["receipts"], "120.15")
         self.assertEqual(result["cash_refunds"], "25.00")
-        self.assertEqual(result["cash_surplus_after_tax"], "95.15")
+        self.assertIsNone(result["cash_surplus_after_tax"])
+        self.assertEqual(result["profit_verification_status"], "not_authenticated")
         self.assertEqual(result["missing"], [])
 
     def test_duplicate_rows_across_files_reach_calendar_duplicate_check(self):
@@ -213,7 +214,8 @@ class CalendarCashImportTests(unittest.TestCase):
         self.assertEqual(result["receipts"], "100.00")
         self.assertEqual(result["cash_refunds"], "25.00")
         self.assertEqual(result["payment_fees"], "2.50")
-        self.assertEqual(result["cash_surplus_after_tax"], "59.50")
+        self.assertIsNone(result["cash_surplus_after_tax"])
+        self.assertEqual(result["profit_verification_status"], "not_authenticated")
         self.assertEqual(result["missing"], [])
 
     def test_yookassa_coverage_requires_independent_control_totals(self):
