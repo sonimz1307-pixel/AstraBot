@@ -23,6 +23,10 @@ CREATE TABLE public.partner_commissions (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     partner_user_id bigint NOT NULL,
     source_payment_id text NOT NULL,
+    referred_user_id bigint NOT NULL,
+    payment_amount_rub numeric(18,2) NOT NULL,
+    purchased_tokens integer,
+    payment_provider text NOT NULL,
     commission_amount_rub numeric(18,2) NOT NULL,
     CONSTRAINT partner_commissions_source_payment_id_key UNIQUE (source_payment_id)
 );
@@ -82,9 +86,11 @@ BEGIN
     ON CONFLICT (partner_user_id) DO NOTHING;
 
     INSERT INTO public.partner_commissions (
-        partner_user_id, source_payment_id, commission_amount_rub
+        partner_user_id, source_payment_id, referred_user_id, payment_amount_rub,
+        purchased_tokens, payment_provider, commission_amount_rub
     ) VALUES (
-        v_partner_user_id, btrim(p_source_payment_id), v_commission
+        v_partner_user_id, btrim(p_source_payment_id), p_referred_user_id,
+        round(p_payment_amount_rub, 2), p_purchased_tokens, p_payment_provider, v_commission
     )
     RETURNING id INTO v_commission_id;
 
@@ -182,6 +188,11 @@ class PartnerTopupIdempotencyPostgresTests(unittest.TestCase):
             self.assertEqual(concurrent_count, 1)
             self.assertEqual(tuple(map(str, sequential_balance)), ("10.00", "10.00"))
             self.assertEqual(tuple(map(str, concurrent_balance)), ("10.00", "10.00"))
+
+            # A reused source identity with different economics is a hard error,
+            # not a successful duplicate that could hide a misrouted payment.
+            with self.assertRaises(psycopg.errors.UniqueViolation):
+                call("sequential-payment", 1)
         finally:
             with psycopg.connect(admin_dsn, autocommit=True) as admin:
                 admin.execute(
