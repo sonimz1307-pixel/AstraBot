@@ -1,0 +1,46 @@
+name: T-Bank refund staging preflight SQL
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'sql/20261219_tbank_refund_staging_preflight.sql'
+      - '.github/workflows/tbank-refund-staging-preflight.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-read-only-preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install disposable PostgreSQL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql
+          sudo service postgresql start
+          sudo -u postgres createdb nabex_preflight_test
+          pg_isready -h 127.0.0.1 -U postgres -d nabex_preflight_test
+      - name: Run metadata preflight against empty disposable database
+        run: |
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -f sql/20261219_tbank_refund_staging_preflight.sql
+      - name: Create representative partial schema
+        run: |
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test <<'SQL'
+          CREATE TABLE public.nabex_tbank_orders (
+            id uuid PRIMARY KEY,
+            status text NOT NULL CHECK (status IN ('pending', 'applied', 'canceled'))
+          );
+          CREATE TABLE public.partner_commissions (
+            id uuid PRIMARY KEY,
+            source_payment_id text NOT NULL UNIQUE,
+            commission_amount_rub numeric(18,2) NOT NULL
+          );
+          CREATE INDEX partner_commissions_amount_idx ON public.partner_commissions (commission_amount_rub);
+          ALTER TABLE public.partner_commissions ENABLE ROW LEVEL SECURITY;
+          CREATE POLICY partner_commissions_service_read ON public.partner_commissions
+            FOR SELECT TO PUBLIC USING (true);
+          SQL
+      - name: Run metadata preflight against partial disposable schema
+        run: |
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d nabex_preflight_test -f sql/20261219_tbank_refund_staging_preflight.sql
