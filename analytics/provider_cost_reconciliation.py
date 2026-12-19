@@ -78,14 +78,21 @@ def reconcile_imported_provider_costs(staging, ledger, *, provider, source_docum
             costs, source_kind="provider_cost", period_start=period_start,
             period_end=period_end, documents=coverage_manifest,
         )
-    result["source_coverage_verified"] = bool(coverage and coverage["is_complete"])
+    # This legacy coverage manifest is caller-supplied diagnostic evidence,
+    # not a cryptographically authenticated source assertion. It may help
+    # explain count/amount mismatches, but must never certify invoice scope.
+    result["source_coverage_verified"] = False
+    result["source_coverage_authenticity_verified"] = False
     result["source_coverage"] = coverage
     ambiguous_tasks = {job["generation_ref"] for job in generations if job["charge_ref"] in ambiguous_refs}
     for issue in result["issues"]:
         if issue["reason"] == "charge_not_found" and issue["generation_ref"] in ambiguous_tasks:
             issue["reason"] = "charge_ambiguous"
     matched_ids = set(result["matched_entry_ids"])
-    result["invoice_verified"] = expected is not None and result["source_coverage_verified"]
+    # No signed source manifest + raw document bytes are verified at this
+    # reconciliation boundary yet. Keep this release gate closed even when
+    # caller-provided counts and totals happen to match.
+    result["invoice_verified"] = False
     # Internal staging evidence only; never expose these identifiers over MCP.
     result["matched_charge_refs"] = sorted({
         job["charge_ref"] for job in generations
