@@ -19,6 +19,14 @@ assert.match(accountLoader, /X-Telegram-Init-Data/);
 assert.match(workspace, /PARTNER_REF_SOURCE_KEY/);
 assert.match(workspace, /BOOT_QUERY\.get\(['"]ref_source['"]\)/);
 assert.match(workspace, /body: JSON\.stringify\(\{ ref_code: code, source \}\)/);
+
+// Campaign links must use the existing partner code and an allowlisted source.
+assert.match(account, /function partnerCampaignLink\(source\)/);
+assert.match(account, /new Set\(\["telegram", "vk", "blog", "youtube"\]\)/);
+assert.match(account, /url\.searchParams\.set\("ref_source", source\)/);
+for (const source of ['telegram', 'vk', 'blog', 'youtube']) {
+  assert.match(account, new RegExp('data-copy-campaign="' + source + '"'));
+}
 let checks = 0;
 let checks = 0;
 
