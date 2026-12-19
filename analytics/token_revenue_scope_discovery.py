@@ -76,8 +76,11 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
                                   AND balance.balance_tokens IS DISTINCT FROM 0
                            ) AS alias_has_nonzero_balance
                       FROM public.workspace_accounts account
-                     WHERE account.id = ANY(%s::bigint[])
-                        OR account.telegram_user_id = ANY(%s::bigint[])
+                     WHERE (account.id = ANY(%s::bigint[])
+                            OR account.telegram_user_id = ANY(%s::bigint[]))
+                       AND account.telegram_user_id IS NOT NULL
+                       AND account.telegram_user_id > 0
+                       AND account.telegram_user_id <> account.id
                     """,
                     (sorted(period_owners), sorted(period_owners)),
                 )
