@@ -66,6 +66,12 @@ BEGIN
         );
     END IF;
 
+    -- Serialize guarded calls for the same payment. The unique constraint below
+    -- remains the final backstop for legacy callers that bypass this wrapper.
+    PERFORM pg_advisory_xact_lock(
+        hashtextextended('partner-commission:' || btrim(p_source_payment_id), 0)
+    );
+
     -- Fast replay path. Do not trust a payment ID alone: all immutable payment
     -- identity fields must match before the existing commission is returned.
     SELECT id, partner_user_id, referred_user_id, payment_provider,
@@ -139,6 +145,38 @@ BEGIN
             'commission_amount_rub', v_existing.commission_amount_rub
         );
     END;
+
+    -- The legacy RPC can itself return duplicate=true after observing a row
+    -- inserted by a caller that bypassed the guarded wrapper. Validate that
+    -- replay too; never accept a payment-ID-only match.
+    IF coalesce(v_result->>'duplicate', 'false') = 'true' THEN
+        SELECT id, partner_user_id, referred_user_id, payment_provider,
+               payment_amount_rub, purchased_tokens, commission_amount_rub
+          INTO v_existing
+          FROM public.partner_commissions
+         WHERE source_payment_id = btrim(p_source_payment_id)
+         LIMIT 1;
+
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Partner commission replay row disappeared';
+        END IF;
+        IF v_existing.referred_user_id IS DISTINCT FROM p_referred_user_id
+           OR lower(btrim(coalesce(v_existing.payment_provider, '')))
+                IS DISTINCT FROM lower(btrim(coalesce(p_payment_provider, '')))
+           OR v_existing.payment_amount_rub IS DISTINCT FROM p_payment_amount_rub
+           OR v_existing.purchased_tokens IS DISTINCT FROM p_purchased_tokens
+        THEN
+            RAISE EXCEPTION 'Conflicting partner commission replay for source payment ID';
+        END IF;
+
+        RETURN jsonb_build_object(
+            'ok', true,
+            'duplicate', true,
+            'commission_id', v_existing.id,
+            'partner_user_id', v_existing.partner_user_id,
+            'commission_amount_rub', v_existing.commission_amount_rub
+        );
+    END IF;
 
     RETURN v_result;
 END;
