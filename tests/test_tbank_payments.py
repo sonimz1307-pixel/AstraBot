@@ -211,13 +211,22 @@ class Payments(unittest.IsolatedAsyncioTestCase):
             DELIVER_PARTNER(ORDER)
         bank.apply_topup_event.assert_called_once()
 
-    async def test_paid_order_retries_partner_without_new_credit(self):
-        with patch.object(bank, "bank_call", new=AsyncMock()) as call:
+    async def test_paid_order_revalidates_provider_then_retries_partner_without_new_credit(self):
+        with patch.object(bank, "bank_call", new=AsyncMock(return_value=proof())) as call:
             result = await bank.reconcile(dict(ORDER, state="applied"))
             self.assertEqual(result["status"], "applied")
             self.partner.assert_called_once()
             self.apply.assert_not_called()
-            call.assert_not_awaited()
+            call.assert_awaited_once_with("GetState", {"PaymentId": ORDER["bank_payment_id"]})
+
+    async def test_paid_order_with_provider_refund_fails_closed_without_recredit(self):
+        refunded = proof(Status="REFUNDED", Success=True)
+        with patch.object(bank, "bank_call", new=AsyncMock(return_value=refunded)) as call:
+            with self.assertRaisesRegex(RuntimeError, "требуется отдельная сверка возврата"):
+                await bank.reconcile(dict(ORDER, state="applied"))
+            self.partner.assert_not_called()
+            self.apply.assert_not_called()
+            call.assert_awaited_once_with("GetState", {"PaymentId": ORDER["bank_payment_id"]})
 
     async def test_failed_telegram_edit_preserves_retry_and_partner_processing(self):
         order = dict(ORDER, state="applied")
