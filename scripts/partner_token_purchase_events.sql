@@ -180,7 +180,21 @@ BEGIN
     VALUES
         (v_provider,v_payment_id,v_order_id,v_partner,v_buyer,v_account,
          v_amount_kop,v_tokens,'topup')
+    ON CONFLICT (provider,payment_id) DO NOTHING
     RETURNING * INTO v_event;
+
+    IF NOT FOUND THEN
+        SELECT * INTO v_existing FROM partner_rewards_private.token_purchase_events
+         WHERE provider=v_provider AND payment_id=v_payment_id;
+        IF FOUND AND v_existing.partner_id=v_partner AND v_existing.buyer_id=v_buyer
+           AND v_existing.account_id=v_account AND v_existing.amount_kop=v_amount_kop
+           AND v_existing.paid_tokens=v_tokens
+           AND v_existing.order_id IS NOT DISTINCT FROM v_order_id
+           AND v_existing.purchase_type='topup' THEN
+            RETURN jsonb_build_object('status','already_prepared','event_id',v_existing.event_id);
+        END IF;
+        RETURN jsonb_build_object('status','review_required','reason','conflicting_token_purchase_event');
+    END IF;
 
     RETURN jsonb_build_object('status','prepared','event_id',v_event.event_id,
                               'provider',v_provider,'payment_id',v_payment_id,
