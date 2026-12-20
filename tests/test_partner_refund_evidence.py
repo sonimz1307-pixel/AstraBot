@@ -52,7 +52,7 @@ class ProviderRefreshTests(unittest.IsolatedAsyncioTestCase):
             result = await evidence.refresh_tbank_evidence("order-uuid")
         return result, write
 
-    async def test_tbank_partial_refund_is_recorded_as_refunded_difference(self):
+    async def test_tbank_partial_refund_is_detected_without_inventing_exact_amount(self):
         proof = {"Status": "PARTIAL_REFUNDED", "Amount": 10000, "Currency": 643}
         _, write = await self._tbank(proof)
         self.assertEqual(write.call_args.kwargs["gross_kop"], 12345)
