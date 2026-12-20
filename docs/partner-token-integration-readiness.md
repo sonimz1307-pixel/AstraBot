@@ -73,6 +73,8 @@ Then the existing verified-credit principles can be reused:
 
 ## Recurring refund audit candidate now implemented
 
+The provider evidence model was hardened after a further contract review: a partial T-Bank refund is now recorded with an explicit monotonic `refund_detected` flag. The pipeline does not infer an exact refund amount from the GetState status response. Once any refund/reversal is observed, a later clean response cannot erase that flag; the reward remains in review. This avoids fabricating a monetary amount while still failing closed.
+
 The branch now also contains:
 - `public.nabex_list_partner_token_payments_for_refund_audit()`: bounded service-role-only queue that selects token purchase events with missing or older-than-two-minute provider evidence.
 - `refresh_due_partner_token_evidence()`: refreshes T-Bank GetState and YooKassa payment/refund state; one failed provider lookup does not prevent other rows from being checked.
