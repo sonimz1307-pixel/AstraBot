@@ -242,6 +242,22 @@ def check_settlement_prepare(db):
         replay = db.execute("SELECT public.nabex_prepare_partner_token_settlement(%s)", (cid,)).fetchone()[0]
         assert replay == {"status": "already_prepared", "commission_id": str(cid)}
 
+        # Exercise the same public service-role bridge used by the runtime adapter.
+        # Evidence was refreshed by the fixture immediately before this call.
+        credited = db.execute(
+            "SELECT public.nabex_credit_verified_partner_reward(%s)", (cid,)
+        ).fetchone()[0]
+        assert credited["ok"] is True and credited["commission_id"] == str(cid), credited
+        assert type(credited["credited_tokens"]) is int and credited["credited_tokens"] >= 0
+        credited_replay = db.execute(
+            "SELECT public.nabex_credit_verified_partner_reward(%s)", (cid,)
+        ).fetchone()[0]
+        assert credited_replay == credited, credited_replay
+        assert db.execute(
+            "SELECT count(*) FROM partner_rewards_private.receipts WHERE commission_id=%s",
+            (cid,),
+        ).fetchone()[0] == 1
+
     # Existing payout history cannot be allocated to a specific commission in
     # the legacy schema; fail closed rather than guessing.
     payout_id, _, _ = stage("yookassa", payout=True)
