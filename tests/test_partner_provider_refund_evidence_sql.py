@@ -33,6 +33,12 @@ class ProviderRefundEvidenceSql(unittest.TestCase):
         self.assertIn("proof.verified_at < now() - interval '5 minutes'", SQL)
         self.assertIn("proof.verified_at > now() + interval '30 seconds'", SQL)
 
+    def test_refund_detection_flag_is_independent_of_exact_refund_amount(self):
+        self.assertIn("refund_detected boolean NOT NULL DEFAULT false", SQL)
+        self.assertIn("p_refund_detected boolean DEFAULT NULL", SQL)
+        self.assertIn("refund_detected = current_evidence.refund_detected OR EXCLUDED.refund_detected", SQL)
+        self.assertIn("proof.refund_detected IS TRUE", SQL)
+
     def test_refund_evidence_is_monotonic_and_amount_mismatch_fails_closed(self):
         self.assertIn("GREATEST(current_evidence.refunded_amount_kop", SQL)
         self.assertIn("current_evidence.refunded_amount_kop > EXCLUDED.refunded_amount_kop", SQL)
