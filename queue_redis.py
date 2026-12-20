@@ -651,8 +651,16 @@ async def enqueue_reliable_job(
             r = await get_redis(queue_name)
             dedupe_key = _reliable_dedupe_key(queue_name, job_id)
             script = """
-if redis.call('EXISTS', KEYS[2]) == 1 then
-    return 0
+local receipt = redis.call('GET', KEYS[2])
+if receipt then
+    if not string.match(receipt, '^[0-9]+%-[0-9]+$') then return -1 end
+    local rows = redis.call('XRANGE', KEYS[1], receipt, receipt, 'COUNT', 1)
+    if #rows == 0 then return -1 end
+    local fields = rows[1][2]
+    for i = 1, #fields, 2 do
+        if fields[i] == 'job_id' and fields[i+1] == ARGV[2] then return 0 end
+    end
+    return -1
 end
 local stream_id = redis.call('XADD', KEYS[1], '*', 'payload', ARGV[1], 'job_id', ARGV[2])
 local ttl = tonumber(ARGV[3]) or 0
@@ -663,7 +671,9 @@ else
 end
 return 1
 """
-            await r.eval(script, 2, stream, dedupe_key, payload, job_id, max(0, int(dedupe_ttl_sec or 0)))
+            accepted = await r.eval(script, 2, stream, dedupe_key, payload, job_id, max(0, int(dedupe_ttl_sec or 0)))
+            if accepted not in (0, 1):
+                raise RuntimeError("Stream entry cannot be verified")
             return job_id
         except (RedisTimeoutError, RedisConnectionError) as exc:
             last_exc = exc
@@ -676,10 +686,9 @@ return 1
 async def reliable_job_was_enqueued(*, queue_name: str, job_id: str) -> Optional[bool]:
     """Return Redis' durable proof for an uncertain reliable enqueue.
 
-    ``True`` means the Lua transaction created the dedupe key together with
-    XADD. ``False`` means Redis answered and the job was not committed. ``None``
-    means Redis itself is unavailable, so the caller must not guess whether it
-    is safe to refund a charge.
+    True requires a live entry matching the job. False means no receipt
+    was found. None means unavailable or unverifiable evidence, including
+    a receipt retained after ACK. Never infer a refund from None.
     """
     if not str(job_id or "").strip():
         return False
@@ -697,7 +706,9 @@ async def reliable_job_was_enqueued(*, queue_name: str, job_id: str) -> Optional
             if not re.fullmatch(r"[0-9]+-[0-9]+", stream_id):
                 return None
             entry = await r.xrange(stream, min=stream_id, max=stream_id, count=1)
-            return True if entry else None
+            if not entry or entry[0][1].get("job_id") != str(job_id).strip():
+                return None
+            return True
         except (RedisTimeoutError, RedisConnectionError) as exc:
             print(
                 f"[queue_redis] Redis enqueue proof error attempt={attempt}/{_REDIS_ENQUEUE_ATTEMPTS} "
@@ -978,7 +989,13 @@ if receipt then
     end
     local entry = redis.call('XRANGE', KEYS[1], receipt, receipt, 'COUNT', 1)
     if entry and #entry > 0 then
-        return {'enqueued', '0'}
+        local fields = entry[1][2]
+        for i = 1, #fields, 2 do
+            if fields[i] == 'job_id' and fields[i+1] == ARGV[6] then
+                return {'enqueued', '0'}
+            end
+        end
+        return {'receipt_unverifiable', '0'}
     end
     -- The entry may have been ACKed and deleted, or lost. The receipt alone
     -- cannot distinguish those cases. Never re-XADD a possibly paid job.
