@@ -60,8 +60,22 @@ def check_verified(db):
                 (%s,42,'applied','succeeded','topup',NULL,123.45,155)""", (str(pid),))
             changes = ["UPDATE yookassa_payment_intents SET payment_type='subscription'",
                        "UPDATE yookassa_payment_intents SET provider_status='refunded'"]
+        db.execute(
+            """INSERT INTO partner_rewards_private.provider_refund_evidence
+               (provider,payment_id,provider_status,currency,gross_amount_kop,
+                refunded_amount_kop,verified_at,provider_updated_at)
+               VALUES (%s,%s,%s,'RUB',12345,0,now(),now())""",
+            (provider, pid, "CONFIRMED" if provider == "tbank" else "succeeded"),
+        )
+        evidence_changes = [
+            "UPDATE partner_rewards_private.provider_refund_evidence SET provider_status='refunded'",
+            "UPDATE partner_rewards_private.provider_refund_evidence SET refunded_amount_kop=1",
+            "UPDATE partner_rewards_private.provider_refund_evidence SET gross_amount_kop=12344",
+            "UPDATE partner_rewards_private.provider_refund_evidence SET verified_at=now()-interval '6 minutes'",
+            "UPDATE partner_rewards_private.provider_refund_evidence SET verified_at=now()+interval '1 minute'",
+        ]
         query = "SELECT * FROM partner_rewards_private.credit_verified(%s)"
-        for mutation in changes + [
+        for mutation in changes + evidence_changes + [
             "UPDATE partner_rewards_private.settlement SET cash_excluded=false",
             "UPDATE partner_rewards_private.settlement SET refund_kop=1",
             "UPDATE partner_referrals SET partner_user_id=40",
