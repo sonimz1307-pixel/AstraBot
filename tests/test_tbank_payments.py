@@ -219,6 +219,16 @@ class Payments(unittest.IsolatedAsyncioTestCase):
             self.apply.assert_not_called()
             call.assert_awaited_once_with("GetState", {"PaymentId": ORDER["bank_payment_id"]})
 
+    async def test_pending_order_with_partial_refund_is_canceled_for_review(self):
+        partial = proof(Status="PARTIAL_REFUNDED", Amount=9000)
+        with patch.object(bank, "bank_call", new=AsyncMock(return_value=partial)):
+            with patch.object(bank, "cancel_pending") as canceled:
+                result = await bank.reconcile(dict(ORDER, state="pending"))
+        self.assertEqual(result["status"], "canceled")
+        canceled.assert_called_once()
+        self.apply.assert_not_called()
+        self.partner.assert_not_called()
+
     async def test_paid_order_with_provider_refund_fails_closed_without_recredit(self):
         refunded = proof(Status="REFUNDED", Success=True)
         with patch.object(bank, "bank_call", new=AsyncMock(return_value=refunded)) as call:
