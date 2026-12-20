@@ -6676,6 +6676,19 @@ async def workspace_video_run(
     if not prompt and not (provider == "happywan" and mode in {"video_edit", "video_extend"}):
         raise HTTPException(status_code=400, detail="Missing prompt")
 
+    if provider == "kling" and model == "kling-3.0-new":
+        # Workspace currently builds a Kling-specific reliable job, but the
+        # reliable consumer only has the Telegram handler. Fail closed before
+        # uploads, debits, generation rows, or queue writes until the dedicated
+        # Workspace processor and atomic idempotent billing path are complete.
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Kling 3.0 - New is temporarily unavailable in Workspace while "
+                "reliable processing is being completed. Tokens were not charged."
+            ),
+        )
+
     supported = {"kling", "veo", "grok", "google", "seedance", "seedance_kie", "seedance25", "wan3", "happywan", "sora", "switchx", "pixverse_c1"}
     if provider not in supported:
         raise HTTPException(status_code=400, detail=f"Provider {provider} is not supported in /video/run yet")
