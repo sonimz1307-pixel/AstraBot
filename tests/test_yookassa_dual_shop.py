@@ -242,6 +242,12 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             meta={'payment_type': 'topup', 'reconcile_source': 'reconcile', 'payment_id': 'payment-1'},
         )
 
+    async def test_no_referral_is_successful_and_payment_can_be_applied(self):
+        self.partner_event.return_value = {'ok': True, 'skipped': True, 'reason': 'no_referral'}
+        result = await self.run_payment()
+        self.assertEqual(result['status'], 'applied')
+        self.partner_event.assert_called_once()
+
     async def test_partner_failure_retries_without_double_token_credit(self):
         self.partner_event.side_effect = [RuntimeError('partner RPC unavailable'), {'ok': True}]
         with self.assertRaisesRegex(RuntimeError, 'partner RPC unavailable'):
