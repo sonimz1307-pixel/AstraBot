@@ -636,6 +636,35 @@ def check_token_purchase_events(db):
     ).fetchone()[0]
     assert blocked == {"status":"review_required","reason":"cash_liability_not_cleared"}, blocked
 
+    with db.transaction(force_rollback=True):
+        db.execute("ALTER TABLE public.partner_payouts ADD COLUMN amount_rub numeric")
+        db.execute(Path(__file__).with_name("partner_legacy_reserve.sql").read_text())
+        db.execute("""INSERT INTO partner_rewards_private.legacy_reserve
+            VALUES (145,100,90,10,0,'2025-12-31 23:59Z')""")
+        db.execute("UPDATE public.partner_balances SET available_balance_rub=6,pending_payout_balance_rub=4 WHERE partner_user_id=145")
+        db.execute("INSERT INTO public.partner_payouts VALUES (145,'pending',4)")
+        assert db.execute("SELECT partner_rewards_private.reserve_matches(145)").fetchone()==(True,)
+        prepared = db.execute("SELECT public.nabex_prepare_partner_token_purchase('yookassa',%s)", (pid,)).fetchone()[0]
+        assert prepared["status"]=="prepared", prepared
+        try:
+            with db.transaction(force_rollback=True):
+                db.execute("UPDATE public.partner_payouts SET amount_rub=5 WHERE partner_user_id=145")
+                db.execute("SELECT public.nabex_credit_verified_partner_purchase('yookassa',%s)", (pid,))
+        except psycopg.errors.RaiseException as exc:
+            assert "reserve reconciliation" in str(exc), exc
+        else:
+            raise AssertionError("Mismatched pending amount accepted")
+        for _ in range(2):
+            receipt = db.execute("SELECT public.nabex_credit_verified_partner_purchase('yookassa',%s)", (pid,)).fetchone()[0]
+            assert receipt["credited_tokens"]==6
+        assert db.execute("SELECT available_balance_rub,pending_payout_balance_rub,paid_total_rub FROM public.partner_balances WHERE partner_user_id=145").fetchone()==(6,4,90)
+        assert db.execute("SELECT public.nabex_partner_reward_summary('workspace',145)").fetchone()[0]==expected_summary
+        db.execute("UPDATE public.partner_payouts SET status='paid' WHERE partner_user_id=145")
+        db.execute("UPDATE public.partner_balances SET pending_payout_balance_rub=0,paid_total_rub=94 WHERE partner_user_id=145")
+        assert db.execute("SELECT partner_rewards_private.reserve_matches(145)").fetchone()==(True,)
+        db.execute("UPDATE public.partner_balances SET earned_total_rub=101,available_balance_rub=7 WHERE partner_user_id=145")
+        assert db.execute("SELECT partner_rewards_private.reserve_matches(145)").fetchone()==(False,)
+
     # Synthetic orphan records below deliberately have no payment source.
     db.execute("DROP TRIGGER reward_event_epoch ON partner_rewards_private.token_purchase_events")
     # Disposable fixture only. Exercise each missing-record combination
