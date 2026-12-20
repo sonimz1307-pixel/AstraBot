@@ -191,7 +191,7 @@ def check_settlement_prepare(db):
     def stage(provider, *, reviewed=True, refund=0, payout=False, cash_balance=0):
         cid = uuid4()
         order_id = uuid4() if provider == "tbank" else None
-        payment_id = f"tb-{uuid4().hex}" if provider == "tbank" else f"yk-{uuid4().hex}"
+        payment_id = f"tb-{uuid4()}" if provider == "tbank" else f"yk-{uuid4().hex}"
         external_id = str(100000000 + (uuid4().int % 899999999)) if provider == "tbank" else payment_id
         source = payment_id if provider == "yookassa" else payment_id
         db.execute("""INSERT INTO public.partner_commissions
