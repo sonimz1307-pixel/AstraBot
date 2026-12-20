@@ -113,3 +113,38 @@ for (const fail of [false, true]) {
   assert.deepEqual(calls, []);
   assert.deepEqual(model.partner, {loaded: true, payoutSending: true});
 }
+
+const confirmed = {ok: true, created: true, idempotent_replay: false, payout_id: 'p1',
+  payout: {id: 'p1', amount_rub: 1234, status: 'pending'}};
+for (const [body, expected] of [
+  [confirmed, 'success'],
+  [{...confirmed, created: false, idempotent_replay: true}, 'info'],
+  [{...confirmed, ok: false}, 'error'],
+  [{...confirmed, payout_id: 'None', payout: null}, 'error'],
+  [{...confirmed, payout_id: 'p2'}, 'error'],
+  [{...confirmed, payout: {...confirmed.payout, amount_rub: 9999}}, 'error'],
+  [{...confirmed, payout: {...confirmed.payout, status: 'rejected'}}, 'error'],
+  [null, 'error'], [new SyntaxError(), 'error'], [new Error('timeout'), 'error'],
+  [Object.assign(new Error('rejected'), {status: 400}), 'error']
+]) {
+  const request = deferred(), notices = [];
+  let sent = 0, refreshed = 0;
+  const model = {authToken: 'test', partner: {}};
+  const submit = runInNewContext(extract(site, 'async function submitPartnerPayout(',
+    'async function loadVoices(') + 'submitPartnerPayout', {
+    state: model, requireAuth: () => true, partnerCashAllowed: () => true,
+    partnerDashboard: () => ({}), render() {}, apiFetch: () => {sent++; return request.promise;},
+    document: {getElementById: () => ({value: '0000000000001234'})},
+    toast: type => notices.push(type), loadPartnerDashboard: () => refreshed++
+  });
+  const first = submit(), second = submit();
+  assert.equal(sent, 1);
+  if (body instanceof SyntaxError) request.resolve({json: async () => {throw body;}});
+  else if (body instanceof Error) request.reject(body);
+  else request.resolve({json: async () => body});
+  await Promise.all([first, second]);
+  assert.deepEqual(notices, [expected]);
+  assert.equal(refreshed, body?.status === 400 ? 0 : 1);
+  assert.equal(sent, 1);
+  assert.equal(model.partner.payoutSending, false);
+}

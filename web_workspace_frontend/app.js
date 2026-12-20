@@ -7636,7 +7636,7 @@ function renderPartnerWorkspace() {
   const referrals = Array.isArray(data?.referrals) ? data.referrals : [];
   const commissions = Array.isArray(data?.commissions) ? data.commissions : [];
   const payouts = Array.isArray(data?.payouts) ? data.payouts : [];
-  const canPayout = Number(stats.available_balance_rub || 0) >= Number(stats.min_payout_rub || 1000);
+  const canPayout = !state.partner.payoutSending && Number(stats.available_balance_rub || 0) >= Number(stats.min_payout_rub || 1000);
   const siteLink = partnerSiteLink(profile);
   const botLink = partnerBotLink(profile);
   if (!partnerCashAllowed(data)) {
@@ -7691,7 +7691,7 @@ function renderPartnerWorkspace() {
           <p class="muted">Ставка партнёрской программы — 10%.</p>
           <p class="muted">Минимальная сумма вывода — ${escapeHtml(formatRub(stats.min_payout_rub || 1000))}. После отправки заявка уходит админу, срок выплаты — до 3 рабочих дней.</p>
           <div class="upload-grid two">
-            <div class="input-group"><label class="label">Сумма вывода, ₽</label><input id="partnerPayoutAmount" type="number" min="1000" step="100" placeholder="1000" ${canPayout ? '' : 'disabled'}></div>
+            <div class="input-group"><label class="label">Сумма вывода, ₽</label><input id="partnerPayoutAmount" type="number" min="${Number(stats.min_payout_rub || 1000)}" step="100" placeholder="${Number(stats.min_payout_rub || 1000)}" ${canPayout ? '' : 'disabled'}></div>
             <div class="input-group"><label class="label">Номер карты</label><input id="partnerPayoutCard" inputmode="numeric" placeholder="2200 0000 0000 0000" ${canPayout ? '' : 'disabled'}></div>
           </div>
           <div class="input-group"><label class="label">ФИО получателя</label><input id="partnerPayoutName" placeholder="Иванов Иван Иванович" ${canPayout ? '' : 'disabled'}></div>
@@ -9122,13 +9122,17 @@ async function loadPartnerDashboard(options = {}) {
 }
 
 async function submitPartnerPayout() {
-  if (!requireAuth()) return;
+  if (state.partner.payoutSending || !requireAuth()) return;
   if (!partnerCashAllowed(partnerDashboard())) return;
   const amount = Number(document.getElementById('partnerPayoutAmount')?.value || '0');
   const card = (document.getElementById('partnerPayoutCard')?.value || '').trim();
   const name = (document.getElementById('partnerPayoutName')?.value || '').trim();
   const comment = (document.getElementById('partnerPayoutComment')?.value || '').trim();
-  if (!Number.isFinite(amount) || amount <= 0) { toast('error', 'Укажи сумму', 'Минимальная сумма вывода — 1000 ₽.'); return; }
+  const minimum = Number(partnerDashboard()?.stats?.min_payout_rub || 1000);
+  if (!Number.isFinite(amount) || amount <= 0 || amount < minimum) {
+    toast('error', 'Укажи сумму', 'Минимальная сумма вывода — ' + formatRub(minimum) + '.');
+    return;
+  }
   if (card.replace(/\D/g, '').length < 12) { toast('error', 'Проверь карту', 'Номер карты слишком короткий.'); return; }
   if (name.length < 5) { toast('error', 'Проверь ФИО', 'Укажи ФИО получателя.'); return; }
   const session = state.partner;
@@ -9137,17 +9141,39 @@ async function submitPartnerPayout() {
   state.partner.payoutSending = true;
   render();
   try {
-    await apiFetch('/api/partner/payouts', {
+    const response = await apiFetch('/api/partner/payouts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ amount_rub: amount, card_number: card, card_holder_name: name, comment }),
     });
     if (!current()) return;
-    toast('success', 'Заявка отправлена', 'Выплата будет обработана до 3 рабочих дней.');
+    const data = await response.json();
+    if (!current()) return;
+    const id = data?.payout_id;
+    const row = data?.payout;
+    if (data?.ok !== true || typeof id !== 'string' || !id.trim() ||
+        !row?.id || String(row.id) !== id || row.amount_rub !== amount ||
+        !['pending', 'processing', 'paid'].includes(row.status)) {
+      throw new Error('Unconfirmed payout');
+    }
+    if (data.created === true && data.idempotent_replay === false) {
+      toast('success', 'Заявка отправлена', 'Проверьте статус в истории выплат.');
+    } else if (data.created === false && data.idempotent_replay === true) {
+      toast('info', 'Заявка уже зарегистрирована', 'Повторная заявка не создана.');
+    } else {
+      throw new Error('Unknown payout result');
+    }
     state.partner.loaded = false;
     await loadPartnerDashboard({ silent: true, force: true, renderNow: true });
   } catch (e) {
-    if (current()) toast('error', 'Не удалось отправить заявку', String(e.message || e));
+    if (!current()) return;
+    if (e?.status === 400 || e?.status === 422) {
+      toast('error', 'Заявка отклонена', String(e.message || e));
+    } else {
+      toast('error', 'Статус заявки не подтверждён', 'Проверьте историю выплат перед повторной отправкой.');
+      session.loaded = false;
+      await loadPartnerDashboard({ silent: true, force: true, renderNow: true });
+    }
   } finally {
     session.payoutSending = false;
     if (current() && state.studio === 'partner') render();
