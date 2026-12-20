@@ -279,6 +279,26 @@ def _count(table: str, **filters: Any) -> int:
     return int(getattr(res, "count", None) or 0)
 
 
+def partner_token_summary(db, channel: str, identity: int) -> Dict[str, Any]:
+    pending = {"status": "review"}
+    if channel not in ("workspace", "telegram") or type(identity) is not int or identity <= 0:
+        return pending
+    try:
+        row = db.rpc("nabex_partner_reward_summary", {
+            "p_channel": channel, "p_identity": identity,
+        }).execute().data
+    except Exception:
+        return pending
+    if not isinstance(row, dict) or row.get("status") != "ready":
+        return pending
+    earned, credited, carry = (row.get(k) for k in ("earned_tokens", "credited_tokens", "carry_tenths"))
+    if (any(type(n) is not int for n in (earned, credited, carry))
+            or not 0 <= credited == earned <= 9007199254740991 or not 0 <= carry < 10):
+        return pending
+    return {"status": "ready", "earned_tokens": earned,
+            "credited_tokens": credited, "carry_tenths": carry}
+
+
 def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
     sb = _require_supabase()
     uid = int(user_id)
@@ -296,10 +316,11 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
     paid_referrals = int(getattr(paid_res, "count", None) or 0)
 
     if mode != "rub":
+        summary = partner_token_summary(sb, "workspace", uid) if mode == "tokens" else {"status": "review"}
         return {
-            "ok": True, "mode": mode, "status": "review",
+            "ok": True, "mode": mode, "status": summary.pop("status"),
             "profile": _public_profile(profile),
-            "stats": {"total_referrals": total_referrals, "paid_referrals": paid_referrals},
+            "stats": {"total_referrals": total_referrals, "paid_referrals": paid_referrals, **summary},
         }
     balance = _ensure_partner_balance(uid)
     referrals_rows = (
