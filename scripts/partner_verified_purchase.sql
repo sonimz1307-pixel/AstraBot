@@ -127,4 +127,53 @@ BEGIN
     RETURN partner_rewards_private.credit(cid);
 END $$;
 REVOKE ALL ON FUNCTION partner_rewards_private.credit_verified(uuid) FROM PUBLIC;
+
+-- Trusted backend writer. The service-role key is held only by the server;
+-- browser roles cannot insert or refresh provider evidence directly.
+CREATE FUNCTION partner_rewards_private.record_provider_refund_evidence(
+    p_provider text,
+    p_payment_id text,
+    p_provider_status text,
+    p_currency text,
+    p_gross_amount_kop bigint,
+    p_refunded_amount_kop bigint,
+    p_verified_at timestamptz,
+    p_provider_updated_at timestamptz DEFAULT NULL
+) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog AS $
+BEGIN
+    IF p_provider NOT IN ('tbank','yookassa')
+       OR btrim(coalesce(p_payment_id,'')) = ''
+       OR btrim(coalesce(p_provider_status,'')) = ''
+       OR p_currency <> 'RUB'
+       OR p_gross_amount_kop <= 0
+       OR p_refunded_amount_kop < 0
+       OR p_refunded_amount_kop > p_gross_amount_kop
+       OR p_verified_at IS NULL
+       OR p_verified_at < now() - interval '30 seconds'
+       OR p_verified_at > now() + interval '30 seconds' THEN
+        RAISE EXCEPTION 'Invalid provider refund evidence';
+    END IF;
+
+    INSERT INTO partner_rewards_private.provider_refund_evidence
+        (provider,payment_id,provider_status,currency,gross_amount_kop,
+         refunded_amount_kop,verified_at,provider_updated_at)
+    VALUES
+        (p_provider,p_payment_id,p_provider_status,p_currency,p_gross_amount_kop,
+         p_refunded_amount_kop,p_verified_at,p_provider_updated_at)
+    ON CONFLICT (provider,payment_id) DO UPDATE SET
+        provider_status = EXCLUDED.provider_status,
+        currency = EXCLUDED.currency,
+        gross_amount_kop = EXCLUDED.gross_amount_kop,
+        refunded_amount_kop = EXCLUDED.refunded_amount_kop,
+        verified_at = EXCLUDED.verified_at,
+        provider_updated_at = EXCLUDED.provider_updated_at;
+END $;
+REVOKE ALL ON FUNCTION partner_rewards_private.record_provider_refund_evidence(
+    text,text,text,text,bigint,bigint,timestamptz,timestamptz
+) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION partner_rewards_private.record_provider_refund_evidence(
+    text,text,text,text,bigint,bigint,timestamptz,timestamptz
+) TO service_role;
 COMMIT;
