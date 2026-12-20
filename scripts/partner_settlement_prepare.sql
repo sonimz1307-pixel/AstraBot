@@ -53,6 +53,7 @@ BEGIN
        OR c.payment_amount_rub IS NULL OR c.payment_amount_rub <= 0
        OR c.purchased_tokens IS NULL OR c.purchased_tokens <= 0
        OR c.commission_amount_rub IS NULL OR c.commission_amount_rub <= 0
+       OR round(c.commission_amount_rub,2) <> round(c.payment_amount_rub * 0.10,2)
        OR btrim(coalesce(c.status::text,'')) = '' THEN
         RETURN jsonb_build_object('status','review_required','reason','invalid_commission');
     END IF;
