@@ -193,7 +193,7 @@ def check_settlement_prepare(db):
         order_id = uuid4() if provider == "tbank" else None
         payment_id = f"tb-{uuid4()}" if provider == "tbank" else f"yk-{uuid4().hex}"
         external_id = str(100000000 + (uuid4().int % 899999999)) if provider == "tbank" else payment_id
-        source = payment_id if provider == "yookassa" else payment_id
+        source = payment_id if provider == "yookassa" else f"tb-{order_id}"
         db.execute("""INSERT INTO public.partner_commissions
             (id,partner_user_id,referred_user_id,payment_provider,source_payment_id,
              payment_amount_rub,purchased_tokens,status,commission_amount_rub)
