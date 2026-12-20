@@ -119,3 +119,14 @@ Never backfill or credit from these counts.
 Never treat the credited column as debt. Review fractional carry, subsequent
 spending and any ledger discrepancy separately. The query creates no database
 objects, changes no balance and does not resolve or clear review flags.
+
+### Workspace payout retries in RUB mode
+
+The web client now requires the existing keyed payout RPC. Verify its deployed
+signature, grants, ownership and atomic reservation on staging before release.
+Check simultaneous identical requests, conflicting payloads and key isolation
+between partners. A missing RPC must block submission without an unkeyed retry.
+A timeout preserves the opaque key in the current page session until a confirmed
+response. Check history before retrying and use the original details. Reloading,
+switching accounts or opening another tab does not preserve this protection.
+No payment card data is persisted for retries.

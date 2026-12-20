@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
@@ -98,7 +99,7 @@ for (const fail of [false, true]) {
   const calls = [];
   const submit = runInNewContext(extract(site, 'async function submitPartnerPayout(',
     'async function loadVoices(') + 'submitPartnerPayout', {
-    state: model, requireAuth: () => true, partnerCashAllowed: () => true,
+    crypto: {randomUUID}, state: model, requireAuth: () => true, partnerCashAllowed: () => true,
     partnerDashboard: () => ({}), render() {}, apiFetch: () => request.promise,
     document: {getElementById: () => ({value: '0000000000001234'})},
     toast: () => calls.push('toast'), loadPartnerDashboard: () => calls.push('refresh')
@@ -132,7 +133,7 @@ for (const [body, expected] of [
   const model = {authToken: 'test', partner: {}};
   const submit = runInNewContext(extract(site, 'async function submitPartnerPayout(',
     'async function loadVoices(') + 'submitPartnerPayout', {
-    state: model, requireAuth: () => true, partnerCashAllowed: () => true,
+    crypto: {randomUUID}, state: model, requireAuth: () => true, partnerCashAllowed: () => true,
     partnerDashboard: () => ({}), render() {}, apiFetch: () => {sent++; return request.promise;},
     document: {getElementById: () => ({value: '0000000000001234'})},
     toast: type => notices.push(type), loadPartnerDashboard: () => refreshed++
@@ -147,4 +148,39 @@ for (const [body, expected] of [
   assert.equal(refreshed, body?.status === 400 ? 0 : 1);
   assert.equal(sent, 1);
   assert.equal(model.partner.payoutSending, false);
+}
+
+{
+  const keys = [], notices = [];
+  const model = {authToken: 'test', partner: {}};
+  const context = {
+    state: model, crypto: {randomUUID}, requireAuth: () => true,
+    partnerCashAllowed: () => true, partnerDashboard: () => ({}), render() {},
+    document: {getElementById: () => ({value: '0000000000001234'})},
+    toast: type => notices.push(type), loadPartnerDashboard() {},
+    apiFetch: async (url, options) => {
+      const key = JSON.parse(options.body).idempotency_key;
+      assert.match(key, /^webpayout_[0-9a-f-]{36}$/);
+      keys.push(key);
+      if (keys.length === 1) throw new Error('lost response');
+      if (keys.length === 2) throw Object.assign(new Error('conflict'), {status: 400});
+      const replay = keys.length === 3;
+      return {json: async () => ({...confirmed, created: !replay, idempotent_replay: replay})};
+    }
+  };
+  const submit = runInNewContext(extract(site, 'async function submitPartnerPayout(',
+    'async function loadVoices(') + 'submitPartnerPayout', context);
+  await submit();
+  assert.ok(!JSON.stringify(model.partner).includes('0000000000001234'));
+  await submit();
+  await submit();
+  assert.equal(model.partner.payoutKey, undefined);
+  await submit();
+  assert.equal(keys[0], keys[1]);
+  assert.equal(keys[1], keys[2]);
+  assert.notEqual(keys[2], keys[3]);
+  context.crypto = undefined;
+  await submit();
+  assert.equal(keys.length, 4);
+  assert.deepEqual(notices, ['error', 'error', 'info', 'success', 'error']);
 }

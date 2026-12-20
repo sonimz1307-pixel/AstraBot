@@ -467,9 +467,9 @@ def create_partner_payout(
         res = sb.rpc(rpc_name, params).execute()
     except Exception as exc:
         message = str(exc)
-        if idem_key and ("partner_create_payout_idempotent" in message or "PGRST202" in message):
+        if idem_key and "PGRST202" in message:
             raise PartnerProgramError(
-                "Защита от повторной выплаты ещё не активирована. Сначала выполни SQL из Telegram payout patch."
+                "Отправка заявок временно недоступна. Обратитесь в поддержку."
             ) from exc
         raise
 

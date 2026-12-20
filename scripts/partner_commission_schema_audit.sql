@@ -76,7 +76,8 @@ JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
 WHERE (n.nspname = 'public' AND p.proname IN (
           'partner_apply_topup_commission',
           'partner_apply_topup_commission_guarded',
-          'nabex_balance_change',
+          'partner_create_payout', 'partner_create_payout_idempotent',
+      'nabex_balance_change',
           'nabex_partner_reward_summary',
           'nabex_prepare_partner_token_purchase',
           'nabex_credit_verified_partner_purchase',
@@ -153,7 +154,8 @@ SELECT n.nspname AS schema_name, p.proname AS function_name,
 FROM pg_catalog.pg_proc p
 JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
 WHERE (n.nspname = 'public' AND p.proname IN (
-          'nabex_balance_change', 'nabex_partner_reward_summary',
+          'partner_create_payout', 'partner_create_payout_idempotent',
+      'nabex_balance_change', 'nabex_partner_reward_summary',
           'partner_apply_topup_commission_guarded',
           'nabex_prepare_partner_token_purchase',
           'nabex_credit_verified_partner_purchase',
@@ -186,6 +188,7 @@ SELECT routine_schema, routine_name, specific_name, grantee, privilege_type
 FROM information_schema.routine_privileges
 WHERE routine_schema IN ('public','partner_rewards_private')
   AND routine_name IN (
+      'partner_create_payout', 'partner_create_payout_idempotent',
       'nabex_balance_change',
       'nabex_partner_reward_summary',
       'nabex_prepare_partner_token_purchase',

@@ -30,6 +30,8 @@ class PartnerCommissionSchemaAudit(unittest.TestCase):
         self.assertIn("'workspace_accounts'", SQL)
         self.assertIn("'bot_balance_ledger'", SQL)
         self.assertIn("'nabex_balance_change'", SQL)
+        for rpc in ("partner_create_payout", "partner_create_payout_idempotent"):
+            self.assertGreaterEqual(SQL.count(f"'{rpc}'"), 3)
         self.assertIn("pg_catalog.aclexplode", SQL)
         self.assertIn("information_schema.routine_privileges", SQL)
 

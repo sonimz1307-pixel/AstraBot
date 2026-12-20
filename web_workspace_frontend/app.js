@@ -9138,13 +9138,23 @@ async function submitPartnerPayout() {
   const session = state.partner;
   const token = state.authToken;
   const current = () => state.partner === session && state.authToken === token;
+  // Keep only an opaque key in this session. A lost response may follow
+  // a committed write. Never fall back to the unkeyed payout endpoint.
+  const retrying = Boolean(session.payoutKey);
+  if (!retrying) {
+    if (!globalThis.crypto?.randomUUID) {
+      toast('error', 'Заявка не отправлена', 'Обновите браузер для безопасной отправки заявки.');
+      return;
+    }
+    session.payoutKey = 'webpayout_' + globalThis.crypto.randomUUID();
+  }
   state.partner.payoutSending = true;
   render();
   try {
     const response = await apiFetch('/api/partner/payouts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ amount_rub: amount, card_number: card, card_holder_name: name, comment }),
+      body: JSON.stringify({ amount_rub: amount, card_number: card, card_holder_name: name, comment, idempotency_key: session.payoutKey }),
     });
     if (!current()) return;
     const data = await response.json();
@@ -9163,11 +9173,13 @@ async function submitPartnerPayout() {
     } else {
       throw new Error('Unknown payout result');
     }
+    delete session.payoutKey;
     state.partner.loaded = false;
     await loadPartnerDashboard({ silent: true, force: true, renderNow: true });
   } catch (e) {
     if (!current()) return;
-    if (e?.status === 400 || e?.status === 422) {
+    if (!retrying && (e?.status === 400 || e?.status === 422)) {
+      delete session.payoutKey;
       toast('error', 'Заявка отклонена', String(e.message || e));
     } else {
       toast('error', 'Статус заявки не подтверждён', 'Проверьте историю выплат перед повторной отправкой.');

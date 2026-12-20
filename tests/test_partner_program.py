@@ -251,6 +251,18 @@ class PartnerProgramTests(unittest.TestCase):
                 self.assertTrue(out["created"])
                 self.assertFalse(out["idempotent_replay"])
 
+    def test_missing_keyed_function_never_falls_back_to_unprotected_write(self):
+        db = MagicMock()
+        db.rpc.return_value.execute.side_effect = RuntimeError("PGRST202 partner_create_payout_idempotent")
+        with patch.object(partner, "_require_supabase", return_value=db):
+            with self.assertRaisesRegex(partner.PartnerProgramError, "временно недоступна"):
+                partner.create_partner_payout(
+                    partner_user_id=41, amount_rub=1500, card_number="0000000000001234",
+                    card_holder_name="Test Partner", idempotency_key="webpayout_0123456789abcdef")
+        db.rpc.assert_called_once()
+        self.assertEqual(db.rpc.call_args.args[0], "partner_create_payout_idempotent")
+        db.rpc.return_value.execute.assert_called_once()
+
     def test_payout_rejects_invalid_idempotency_key_before_rpc(self):
         sb = MagicMock()
         with patch.object(partner, "_require_supabase", return_value=sb):
