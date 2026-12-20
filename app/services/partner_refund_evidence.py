@@ -79,7 +79,10 @@ async def refresh_tbank_evidence(order_id: str) -> Dict[str, Any]:
         refunded = gross
     else:
         refunded = 0
-    if str(proof.get("Currency") or "").upper() not in {"643", "RUB"}:
+    # The configured T-Bank terminal and NABEX order amounts are RUB-only.
+    # GetState responses may omit Currency; in that case use the terminal default
+    # (643/RUB), matching the existing payment identity validator.
+    if str(proof.get("Currency", 643)).upper() not in {"643", "RUB"}:
         raise RuntimeError("T-Bank currency mismatch")
     return _write(provider="tbank", payment_id=str(order["bank_payment_id"]),
                   status=status, gross_kop=gross, refunded_kop=refunded)
