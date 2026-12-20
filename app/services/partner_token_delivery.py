@@ -15,10 +15,19 @@ async def deliver_token_reward(provider: str, payment_id: str, *, order_id: str 
         return {"ok": False, "status": "disabled"}
     if provider not in {"tbank", "yookassa"} or not payment_id or payment_id != payment_id.strip():
         raise ValueError("Invalid payment identity")
-    if provider == "tbank":
-        order_id = str(UUID(order_id))
     if supabase is None:
         raise RuntimeError("Partner reward store unavailable")
+    if provider == "tbank":
+        if not order_id:
+            response = await asyncio.to_thread(
+                lambda: supabase.table("nabex_tbank_orders").select("id")
+                .eq("bank_payment_id", payment_id).limit(2).execute()
+            )
+            rows = response.data or []
+            if len(rows) != 1:
+                raise RuntimeError("T-Bank payment order not unique")
+            order_id = str(rows[0]["id"])
+        order_id = str(UUID(order_id))
 
     async def refresh():
         evidence = await (refresh_tbank_evidence(order_id) if provider == "tbank"
