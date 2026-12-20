@@ -17,7 +17,9 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
         scope = dict(asyncio=asyncio, os=os, main_loop=loop, telegram_http_pool=nullcontext)
         exec(compile(tree, "worker_tg_update.py", "exec"), scope)
         worker = SimpleNamespace(_partner_events_worker_slot=slot, _partner_token_refund_audit_loop=audit)
-        with patch.dict(sys.modules, worker_chat=worker), patch.dict(os.environ, {}, clear=True):
+        health = SimpleNamespace(report_once=AsyncMock())
+        modules = {"worker_chat": worker, "app.services.partner_queue_health": health}
+        with patch.dict(sys.modules, modules), patch.dict(os.environ, {}, clear=True):
             await scope["run_worker"]()
             os.environ["PARTNER_EVENTS_OWNER"] = "telegram"
             await scope["run_worker"]()
@@ -29,6 +31,7 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
             await scope["run_worker"]()
             slot.assert_awaited_once_with(0)
             audit.assert_awaited_once_with()
+            health.report_once.assert_awaited_once_with()
             self.assertEqual(loop.await_count, 3)
 
     def test_chat_ownership(self):
