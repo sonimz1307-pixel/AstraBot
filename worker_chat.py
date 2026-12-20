@@ -1517,13 +1517,10 @@ async def process_partner_event(job: Dict[str, Any]) -> None:
         suffix = payout_id[-8:] if payout_id else "—"
         amount = float(payout.get("amount_rub") or 0)
         status = str(payout.get("status") or "").strip().lower()
-        admin_note = str(payout.get("admin_note") or "").strip()
         if status == "paid":
             text = f"✅ Выплата #{suffix} выполнена.\nСумма: {amount:g} ₽."
         elif status == "rejected":
             text = f"❌ Выплата #{suffix} отклонена.\nСумма: {amount:g} ₽."
-            if admin_note:
-                text += f"\nКомментарий: {admin_note[:300]}"
             text += "\nПроверь доступный партнёрский баланс в кабинете."
         else:
             text = f"ℹ️ Статус выплаты #{suffix}: {status or 'обновлён'}.\nСумма: {amount:g} ₽."

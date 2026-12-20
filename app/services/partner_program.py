@@ -354,7 +354,7 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
     )
     payout_rows = (
         sb.table("partner_payouts")
-        .select("id,amount_rub,card_last4,card_holder_name,comment,status,admin_note,created_at,updated_at,paid_at,rejected_at")
+        .select("id,amount_rub,card_last4,status,created_at,paid_at,rejected_at")
         .eq("partner_user_id", uid)
         .order("created_at", desc=True)
         .limit(30)
@@ -397,11 +397,8 @@ def get_partner_dashboard(user_id: int) -> Dict[str, Any]:
             {
                 "id": row.get("id"),
                 "amount_rub": _money(row.get("amount_rub")),
-                "card_last4": row.get("card_last4"),
-                "card_holder_name": row.get("card_holder_name"),
-                "comment": row.get("comment"),
+                "card_last4": _payout_last4(row),
                 "status": row.get("status"),
-                "admin_note": row.get("admin_note"),
                 "created_at": row.get("created_at"),
                 "paid_at": row.get("paid_at"),
                 "rejected_at": row.get("rejected_at"),
@@ -516,16 +513,22 @@ def _clean_card_number(card_number: Any) -> str:
     return re.sub(r"\D", "", str(card_number or ""))
 
 
+def _payout_last4(row):
+    digits = str(row.get("card_last4") or "")
+    return digits if re.fullmatch(r"[0-9]{4}", digits) else ""
+
+
 def serialize_payout(row: Optional[Dict[str, Any]], *, include_sensitive: bool = False) -> Optional[Dict[str, Any]]:
     if not row:
         return None
     card_number = _clean_card_number(row.get("card_number"))
+    last4 = _payout_last4(row)
     item = {
         "id": row.get("id"),
         "partner_user_id": _int(row.get("partner_user_id")),
         "amount_rub": _money(row.get("amount_rub")),
-        "card_mask": mask_card(card_number) or (f"**** {row.get('card_last4')}" if row.get("card_last4") else ""),
-        "card_last4": row.get("card_last4"),
+        "card_mask": mask_card(card_number) or (f"**** {last4}" if last4 else ""),
+        "card_last4": last4,
         "card_holder_name": row.get("card_holder_name"),
         "comment": row.get("comment"),
         "status": row.get("status"),

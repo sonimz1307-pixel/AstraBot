@@ -127,7 +127,7 @@ async def _notify_payout_status_changed(payout: Optional[Dict[str, Any]]) -> Non
             {
                 "job_id": f"partner_payout_status_{uuid4().hex}",
                 "kind": "partner_payout_status",
-                "payout": payout,
+                "payout": {k: payout.get(k) for k in ("id", "partner_user_id", "amount_rub", "status")},
             },
             queue_name=PARTNER_EVENTS_QUEUE_NAME,
         )
@@ -140,10 +140,12 @@ async def _notify_payout_status_changed(payout: Optional[Dict[str, Any]]) -> Non
 async def partner_me(user: Dict[str, Any] = Depends(get_current_workspace_user)) -> Dict[str, Any]:
     try:
         return get_partner_dashboard(_uid_from_user(user))
-    except PartnerProgramError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Partner dashboard error: {e}")
+    except HTTPException:
+        raise
+    except PartnerProgramError:
+        raise HTTPException(status_code=400, detail="Партнёрский кабинет недоступен.") from None
+    except Exception:
+        raise HTTPException(status_code=500, detail="Не удалось загрузить партнёрский кабинет.") from None
 
 
 @router.post("/referral/bind")
@@ -182,7 +184,11 @@ async def partner_create_payout(
         # An idempotent replay returns the existing payout and must not notify twice.
         if out.get("created", True):
             background_tasks.add_task(_notify_payout_created, out.get("payout"))
-        return out
+        payout = out.get("payout") or {}
+        return {
+            **{k: out.get(k) for k in ("ok", "payout_id", "created", "idempotent_replay")},
+            "payout": {k: payout.get(k) for k in ("id", "amount_rub", "status", "card_last4")},
+        }
     except PartnerProgramError:
         raise HTTPException(status_code=400, detail="Проверьте условия вывода или обратитесь в поддержку.") from None
     except Exception as e:

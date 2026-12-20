@@ -352,7 +352,10 @@ class PartnerProgramTests(unittest.TestCase):
                 "PartnerRoute", "PayoutCreatePayload", "partner_create_payout"}
             or isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "router"
         )]
-        create = MagicMock(return_value={"ok": True, "created": False})
+        create = MagicMock(return_value={"ok": True, "created": False, "payout": {
+            "id": "p1", "amount_rub": 1500, "status": "paid", "card_last4": "1234",
+            "admin_note": "internal", "comment": "private", "card_holder_name": "private",
+            "card_number": "0000000000001234"}})
         scope = dict(create_partner_payout=create, get_current_workspace_user=lambda: {"id": 41},
                      _uid_from_user=lambda user: 41, PartnerProgramError=partner.PartnerProgramError)
         exec(compile(tree, "partner_api", "exec", dont_inherit=True), scope)
@@ -385,9 +388,51 @@ class PartnerProgramTests(unittest.TestCase):
                 create.assert_not_called()
                 success = await client.post(path, json=valid)
                 self.assertEqual(success.status_code, 200)
+                self.assertEqual(success.json()["payout"], {
+                    "id": "p1", "amount_rub": 1500, "status": "paid", "card_last4": "1234"})
                 create.assert_called_once()
 
         asyncio.run(exercise())
+
+    def test_history_and_queued_rejection_keep_admin_note_private(self):
+        import ast
+        import asyncio
+        from pathlib import Path
+        from unittest.mock import AsyncMock
+
+        row = dict(id="fixture-id", partner_user_id=41, amount_rub=1500, status="rejected",
+                   card_last4="0000000000001234", card_holder_name="PrivateName",
+                   comment="PrivateMemo", admin_note="InternalNote")
+        db = MagicMock()
+        def table(name):
+            query = MagicMock()
+            query.select.return_value.eq.return_value.order.return_value.limit.return_value.execute.return_value.data = (
+                [row] if name == "partner_payouts" else [])
+            return query
+        db.table.side_effect = table
+        with patch.object(partner, "_require_supabase", return_value=db), patch.object(
+                partner, "_count", return_value=0), patch.object(
+                partner, "ensure_partner_profile", return_value={"user_id": 41}), patch.object(
+                partner, "_ensure_partner_balance", return_value={}):
+            history = partner.get_partner_dashboard(41)["payouts"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["card_last4"], "")
+        self.assertEqual(partner.serialize_payout(row)["card_mask"], "")
+        self.assertEqual(partner.serialize_payout(row, include_sensitive=True)["admin_note"], "InternalNote")
+
+        tree = ast.parse(Path("worker_chat.py").read_text())
+        tree.body = [f for f in tree.body if isinstance(f, ast.AsyncFunctionDef)
+                     and f.name == "process_partner_event"]
+        sender = AsyncMock()
+        scope = dict(asyncio=asyncio, _job_kind=lambda job: job["kind"], tg_send_message=sender,
+                     _resolve_partner_telegram_user_id=lambda uid: 81)
+        exec(compile("from __future__ import annotations\n" + ast.unparse(tree), "worker", "exec"), scope)
+        asyncio.run(scope["process_partner_event"]({"kind": "partner_payout_status", "payout": row}))
+        sender.assert_awaited_once()
+        self.assertIn("отклонена", sender.await_args.args[1])
+        for private in ("PrivateName", "PrivateMemo", "InternalNote", row["card_last4"]):
+            self.assertNotIn(private, str(history))
+            self.assertNotIn(private, str(sender.await_args))
 
     def test_payout_rejects_invalid_idempotency_key_before_rpc(self):
         sb = MagicMock()
