@@ -8,7 +8,7 @@ REVOKE ALL ON SCHEMA partner_rewards_private FROM PUBLIC;
 CREATE TABLE partner_rewards_private.approved (
     commission_id uuid PRIMARY KEY,
     provider text NOT NULL CHECK (provider IN ('tbank','yookassa')),
-    payment_id uuid NOT NULL, -- bare UUID, remove the T-Bank tb- prefix on import
+    payment_id text NOT NULL CHECK (btrim(payment_id) <> ''), -- provider-native ID: numeric T-Bank PaymentId or YooKassa UUID
     account_id bigint NOT NULL CHECK (account_id > 0),
     buyer_id bigint NOT NULL CHECK (buyer_id > 0 AND buyer_id <> account_id),
     net_paid_tokens bigint NOT NULL CHECK (net_paid_tokens BETWEEN 1 AND 2147483647),
