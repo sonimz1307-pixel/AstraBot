@@ -518,11 +518,26 @@ def _partner_payout_status_label(value: Any) -> str:
     status = str(value or "").strip().lower()
     return {
         "pending": "🟡 Ожидает",
+        "processing": "⏳ В обработке",
         "paid": "✅ Выплачено",
         "rejected": "❌ Отклонено",
         "cancelled": "⚪ Отменено",
         "canceled": "⚪ Отменено",
     }.get(status, status or "—")
+
+
+def _partner_payout_receipt_text(out):
+    payout = out["payout"]
+    status = _partner_payout_status_label(payout["status"])
+    heading = ("Повторный запрос. Новая заявка не создана."
+               if out["idempotent_replay"] else "Заявка на выплату зарегистрирована.")
+    return (
+        f"{heading}\n\n"
+        f"Сумма {payout['amount_rub']:g} ₽\n"
+        f"Карта {payout.get('card_mask') or '—'}\n"
+        f"ID {out['payout_id']}\n"
+        f"Статус {status}"
+    )
 
 
 def _partner_payout_mask_card(value: Any) -> str:
@@ -1089,19 +1104,9 @@ async def _partner_payout_handle_text_state(
         if out.get("created", True):
             await _enqueue_partner_payout_created_notification(out.get("payout"))
 
-        card_mask = str((payout or {}).get("card_mask") or _partner_payout_mask_card(digits))
-        replay_note = "\nПовторный запрос распознан — новая заявка не создавалась." if out.get("idempotent_replay") else ""
         await tg_send_message(
             chat_id,
-            (
-                "✅ Заявка на выплату создана.\n\n"
-                f"Сумма: {amount:g} ₽\n"
-                f"Карта: {card_mask}\n"
-                f"Получатель: {holder}\n"
-                f"ID: {payout_id or '—'}\n"
-                "Статус: 🟡 Ожидает обработки."
-                + replay_note
-            ),
+            _partner_payout_receipt_text(out),
             reply_markup={"inline_keyboard": [[{"text": "🧾 История выплат", "callback_data": "partner_payout:history"}]]},
         )
         return True

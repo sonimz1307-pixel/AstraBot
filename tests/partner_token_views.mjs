@@ -240,3 +240,23 @@ for (const [body, expected] of [
   await tab(41)();
   assert.equal(keys.length, 3);
 }
+
+for (const [status, title] of [['paid', 'Выплата уже выполнена'],
+    ['rejected', 'Заявка отклонена'], ['cancelled', 'Заявка отменена'],
+    ['canceled', 'Заявка отменена'], ['processing', 'Заявка в обработке']]) {
+  const storage = browserStorage();
+  storage.data.set('nabex:partner:payout:41', 'webpayout_' + randomUUID());
+  const messages = [];
+  const submit = runInNewContext(extract(site, 'async function submitPartnerPayout(',
+    'async function loadVoices(') + 'submitPartnerPayout', {
+    ...storage, state: {authToken: 'test', partner: {}}, requireAuth: () => true,
+    partnerCashAllowed: () => true, partnerDashboard: () => ({profile: {user_id: 41}}),
+    render() {}, loadPartnerDashboard() {}, toast: (type, message) => messages.push([type, message]),
+    document: {getElementById: () => ({value: '0000000000001234'})},
+    apiFetch: async () => ({json: async () => ({...confirmed, created: false,
+      idempotent_replay: true, payout: {...confirmed.payout, status}})})
+  });
+  await submit();
+  assert.deepEqual(messages, [['info', title]]);
+  assert.equal(storage.data.size, 0);
+}

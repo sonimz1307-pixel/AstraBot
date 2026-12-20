@@ -9197,15 +9197,21 @@ async function sendLockedPartnerPayout(slot) {
     if (!current()) return;
     const id = data?.payout_id;
     const row = data?.payout;
+    const replay = data?.created === false && data?.idempotent_replay === true;
+    const closed = replay && ['rejected', 'cancelled', 'canceled'].includes(row?.status);
     if (data?.ok !== true || typeof id !== 'string' || !id.trim() ||
         !row?.id || String(row.id) !== id || row.amount_rub !== amount ||
-        !['pending', 'processing', 'paid'].includes(row.status)) {
+        (!closed && !['pending', 'processing', 'paid'].includes(row.status))) {
       throw new Error('Unconfirmed payout');
     }
-    if (data.created === true && data.idempotent_replay === false) {
+    if (closed) {
+      toast('info', row.status === 'rejected' ? 'Заявка отклонена' : 'Заявка отменена', 'Повторная заявка не создана.');
+    } else if (replay && row.status === 'paid') {
+      toast('info', 'Выплата уже выполнена', 'Повторная заявка не создана.');
+    } else if (data.created === true && data.idempotent_replay === false) {
       toast('success', 'Заявка отправлена', 'Проверьте статус в истории выплат.');
-    } else if (data.created === false && data.idempotent_replay === true) {
-      toast('info', 'Заявка уже зарегистрирована', 'Повторная заявка не создана.');
+    } else if (replay) {
+      toast('info', row.status === 'processing' ? 'Заявка в обработке' : 'Заявка уже зарегистрирована', 'Повторная заявка не создана.');
     } else {
       throw new Error('Unknown payout result');
     }

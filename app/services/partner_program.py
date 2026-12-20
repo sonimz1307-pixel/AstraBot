@@ -495,7 +495,9 @@ def create_partner_payout(
         if (not isinstance(row, dict) or _safe_uuid(row.get("id")) != payout_id
                 or str(row.get("partner_user_id")) != str(int(partner_user_id))
                 or _money(row.get("amount_rub")) != amount
-                or row.get("status") not in ("pending", "processing", "paid")
+                or (row.get("status") not in ("pending", "processing", "paid")
+                    and not (idem_key and not created_new and row.get("status") in
+                             ("rejected", "cancelled", "canceled")))
                 or (row.get("card_last4") and str(row["card_last4"]) != _clean_card_number(card_number)[-4:])
                 or (row.get("card_number") and _clean_card_number(row["card_number"]) != _clean_card_number(card_number))):
             raise ValueError("unconfirmed payout")

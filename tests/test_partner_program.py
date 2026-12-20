@@ -263,6 +263,33 @@ class PartnerProgramTests(unittest.TestCase):
         self.assertEqual(db.rpc.call_args.args[0], "partner_create_payout_idempotent")
         db.rpc.return_value.execute.assert_called_once()
 
+    def test_terminal_replay_uses_confirmed_telegram_status(self):
+        import ast
+        from pathlib import Path
+        tree = ast.parse(Path("main.py").read_text())
+        tree.body = [f for f in tree.body if isinstance(f, ast.FunctionDef)
+                     and f.name in {"_partner_payout_status_label", "_partner_payout_receipt_text"}]
+        scope = {"Any": object}
+        exec(compile(tree, "main.py", "exec"), scope)
+        pid = "00000000-0000-0000-0000-000000000123"
+        for status, label in (("rejected", "Отклонено"), ("cancelled", "Отменено"),
+                              ("canceled", "Отменено"), ("paid", "Выплачено"),
+                              ("processing", "В обработке"), ("pending", "Ожидает")):
+            db = MagicMock()
+            db.rpc.return_value.execute.return_value.data = dict(payout_id=pid, created=False)
+            row = dict(id=pid, partner_user_id=41, amount_rub=1500, status=status, card_last4="1234")
+            with patch.object(partner, "_require_supabase", return_value=db), patch.object(
+                    partner, "_select_one", return_value=row):
+                out = partner.create_partner_payout(
+                    partner_user_id=41, amount_rub=1500, card_number="0000000000001234",
+                    card_holder_name="Test Partner", idempotency_key="webpayout_0123456789abcdef")
+            self.assertFalse(out["created"])
+            text = scope["_partner_payout_receipt_text"](out)
+            self.assertIn(label, text)
+            self.assertIn("Новая заявка не создана", text)
+            self.assertNotIn("0000000000001234", text)
+            db.rpc.assert_called_once()
+
     def test_payout_rejects_invalid_idempotency_key_before_rpc(self):
         sb = MagicMock()
         with patch.object(partner, "_require_supabase", return_value=sb):
