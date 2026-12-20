@@ -23,6 +23,23 @@ CREATE TABLE partner_rewards_private.settlement (
 );
 REVOKE ALL ON partner_rewards_private.settlement FROM PUBLIC;
 
+-- A settlement snapshot is not refund evidence. A trusted provider reconciler
+-- must write a fresh, provider-authenticated observation before token credit.
+-- Keep only normalized financial fields; never persist credentials or raw payloads.
+CREATE TABLE partner_rewards_private.provider_refund_evidence (
+    provider text NOT NULL CHECK (provider IN ('tbank','yookassa')),
+    payment_id uuid NOT NULL,
+    provider_status text NOT NULL CHECK (btrim(provider_status) <> ''),
+    currency text NOT NULL CHECK (currency = 'RUB'),
+    gross_amount_kop bigint NOT NULL CHECK (gross_amount_kop > 0),
+    refunded_amount_kop bigint NOT NULL CHECK (refunded_amount_kop >= 0),
+    verified_at timestamptz NOT NULL,
+    provider_updated_at timestamptz,
+    PRIMARY KEY (provider,payment_id),
+    CHECK (refunded_amount_kop <= gross_amount_kop)
+);
+REVOKE ALL ON partner_rewards_private.provider_refund_evidence FROM PUBLIC;
+
 CREATE FUNCTION partner_rewards_private.credit_verified(cid uuid)
 RETURNS partner_rewards_private.receipts
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $$
