@@ -12,6 +12,14 @@ class ProviderRefundEvidenceSql(unittest.TestCase):
         self.assertIn("CHECK (refunded_amount_kop <= gross_amount_kop)", SQL)
         self.assertIn("REVOKE ALL ON partner_rewards_private.provider_refund_evidence FROM PUBLIC", SQL)
 
+    def test_provider_native_payment_ids_are_not_forced_to_uuid(self):
+        candidate = (Path(__file__).resolve().parents[1] / "scripts/partner_credit_candidate.sql").read_text()
+        self.assertIn("payment_id text NOT NULL", candidate)
+        self.assertIn("payment_id text NOT NULL", SQL)
+        self.assertIn("order_id uuid", SQL)
+        self.assertIn("o.id = e.order_id AND o.bank_payment_id = e.payment_id", SQL)
+        self.assertIn("ELSE e.payment_id END", SQL)
+
     def test_credit_requires_fresh_full_payment_proof(self):
         self.assertIn("FROM partner_rewards_private.provider_refund_evidence", SQL)
         self.assertIn("FOR SHARE", SQL)
