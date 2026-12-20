@@ -31,6 +31,8 @@ CREATE TABLE partner_rewards_private.token_purchase_events (
 );
 REVOKE ALL ON partner_rewards_private.token_purchase_events
     FROM PUBLIC, anon, authenticated, service_role;
+CREATE INDEX token_purchase_events_refund_audit_due_idx
+    ON partner_rewards_private.token_purchase_events (created_at,event_id);
 
 CREATE FUNCTION partner_rewards_private.prepare_token_purchase(
     p_provider text, p_payment_id text
