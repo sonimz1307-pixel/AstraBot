@@ -7686,6 +7686,7 @@ function renderPartnerWorkspace() {
 
         <div class="profile-card" style="margin-top:16px;">
           <h3>Вывести средства</h3>
+          <p class="muted">Ставка партнёрской программы — 10%.</p>
           <p class="muted">Минимальная сумма вывода — ${escapeHtml(formatRub(stats.min_payout_rub || 1000))}. После отправки заявка уходит админу, срок выплаты — до 3 рабочих дней.</p>
           <div class="upload-grid two">
             <div class="input-group"><label class="label">Сумма вывода, ₽</label><input id="partnerPayoutAmount" type="number" min="1000" step="100" placeholder="1000" ${canPayout ? '' : 'disabled'}></div>
@@ -7697,7 +7698,7 @@ function renderPartnerWorkspace() {
         </div>
 
         <div class="profile-card" style="margin-top:16px;">
-          <h3>Последние начисления</h3>
+          <h3>История начислений · ставка на дату операции</h3>
           <div class="tableish" style="margin-top:12px;">
             ${commissions.length ? commissions.map((item) => `
               <div class="table-row"><span>${escapeHtml(item.referral_label || 'Реферал')}</span><span>${escapeHtml(formatRub(item.commission_amount_rub))}</span><span class="badge ok">${escapeHtml(String(item.commission_percent || 0))}%</span></div>
