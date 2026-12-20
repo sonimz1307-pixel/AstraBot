@@ -31,7 +31,10 @@ plans = types.ModuleType('subscriptions_db')
 plans.get_subscription_plan = lambda code: {'duration_days': 30}
 http = types.ModuleType('httpx')
 http.AsyncClient = Mock(side_effect=AssertionError('Unexpected network access'))
-with patch.dict(sys.modules, billing_db=db, subscriptions_db=plans, httpx=http):
+partner_service = types.ModuleType('app.services.partner_program')
+partner_service.apply_topup_event = Mock(return_value={'ok': True})
+with patch.dict(sys.modules, billing_db=db, subscriptions_db=plans, httpx=http,
+                **{'app.services.partner_program': partner_service}):
     import yookassa_accounts as accounts
     import yookassa_flow as flow
     import yookassa_recovery as recovery
@@ -180,6 +183,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.intent = row(); self.payment = provider(); self.credits = {}; self.applications = set(); self.saved = []
         self.guard = threading.RLock(); self.fail_credit = False
         self.fetch = AsyncMock(side_effect=lambda *a, **kw: copy.deepcopy(self.payment))
+        self.partner_event = Mock(return_value={'ok': True})
         patches = {
             'fetch_yookassa_payment': self.fetch,
             'get_yookassa_payment_intent': self.get_intent,
@@ -192,6 +196,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             'claim_yookassa_subscription_user_lock': lambda *a, **kw: {'claimed': True},
             'release_yookassa_subscription_user_lock': lambda *a: None,
             'apply_yookassa_subscription_once': self.subscription,
+            'apply_topup_event': self.partner_event,
         }
         for name, value in patches.items():
             p = patch.object(recovery, name, value); p.start(); self.addCleanup(p.stop)
@@ -224,6 +229,30 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def run_payment(self, **kwargs):
         return await recovery.reconcile_yookassa_payment('payment-1', **kwargs)
+
+    async def test_partner_commission_delivered_once_for_confirmed_topup(self):
+        result = await self.run_payment()
+        self.assertEqual(result['status'], 'applied')
+        self.partner_event.assert_called_once_with(
+            referred_user_id=42,
+            source_payment_id='payment-1',
+            payment_amount_rub=100.0,
+            purchased_tokens=10,
+            payment_provider='yookassa',
+            meta={'payment_type': 'topup', 'reconcile_source': 'webhook', 'payment_id': 'payment-1'},
+        )
+
+    async def test_partner_failure_retries_without_double_token_credit(self):
+        self.partner_event.side_effect = [RuntimeError('partner RPC unavailable'), {'ok': True}]
+        with self.assertRaisesRegex(RuntimeError, 'partner RPC unavailable'):
+            await self.run_payment()
+        self.assertEqual(self.intent['state'], 'pending')
+        self.assertEqual(sum(self.credits.values()), 10)
+
+        result = await self.run_payment()
+        self.assertEqual(result['status'], 'applied')
+        self.assertEqual(sum(self.credits.values()), 10)
+        self.assertEqual(self.partner_event.call_count, 2)
 
     async def test_old_untagged_intent_stays_legacy_after_switch(self):
         self.intent = row('legacy', metadata={}); self.payment = provider('legacy')
@@ -299,7 +328,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError): await self.run_payment()
         self.assertEqual(self.intent['state'], 'pending')
         self.assertEqual((await self.run_payment())['status'], 'applied')
-        self.assertEqual(len(self.applications), 1); self.assertEqual(sum(self.credits.values()), 10)
+        self.assertEqual(len(self.applications), 1); self.assertEqual(sum(self.credits.values()), 10); self.partner_event.assert_not_called()
 
     async def test_subscription_metadata_mismatch_rejected(self):
         self.intent.update(payment_type='subscription', plan_code='spark', duration_days=30)
