@@ -44,6 +44,25 @@ state.partnerBalance = null;
 render();
 assert.equal(node('refTotalIncome').textContent, '—');
 
+function browserStorage() {
+  const data = new Map(), active = new Set();
+  return {
+    data,
+    localStorage: {
+      getItem: key => data.get(key) ?? null,
+      setItem: (key, value) => data.set(key, value),
+      removeItem: key => data.delete(key)
+    },
+    navigator: {locks: {async request(key, options, callback) {
+      assert.equal(options.ifAvailable, true);
+      if (active.has(key)) return callback(null);
+      active.add(key);
+      try { return await callback({name: key}); }
+      finally { active.delete(key); }
+    }}}
+  };
+}
+
 function deferred() {
   let resolve, reject;
   const promise = new Promise((ok, fail) => {resolve = ok; reject = fail;});
@@ -99,8 +118,8 @@ for (const fail of [false, true]) {
   const calls = [];
   const submit = runInNewContext(extract(site, 'async function submitPartnerPayout(',
     'async function loadVoices(') + 'submitPartnerPayout', {
-    crypto: {randomUUID}, state: model, requireAuth: () => true, partnerCashAllowed: () => true,
-    partnerDashboard: () => ({}), render() {}, apiFetch: () => request.promise,
+    ...browserStorage(), crypto: {randomUUID}, state: model, requireAuth: () => true, partnerCashAllowed: () => true,
+    partnerDashboard: () => ({profile: {user_id: 41}}), render() {}, apiFetch: () => request.promise,
     document: {getElementById: () => ({value: '0000000000001234'})},
     toast: () => calls.push('toast'), loadPartnerDashboard: () => calls.push('refresh')
   });
@@ -133,8 +152,8 @@ for (const [body, expected] of [
   const model = {authToken: 'test', partner: {}};
   const submit = runInNewContext(extract(site, 'async function submitPartnerPayout(',
     'async function loadVoices(') + 'submitPartnerPayout', {
-    crypto: {randomUUID}, state: model, requireAuth: () => true, partnerCashAllowed: () => true,
-    partnerDashboard: () => ({}), render() {}, apiFetch: () => {sent++; return request.promise;},
+    ...browserStorage(), crypto: {randomUUID}, state: model, requireAuth: () => true, partnerCashAllowed: () => true,
+    partnerDashboard: () => ({profile: {user_id: 41}}), render() {}, apiFetch: () => {sent++; return request.promise;},
     document: {getElementById: () => ({value: '0000000000001234'})},
     toast: type => notices.push(type), loadPartnerDashboard: () => refreshed++
   });
@@ -154,8 +173,8 @@ for (const [body, expected] of [
   const keys = [], notices = [];
   const model = {authToken: 'test', partner: {}};
   const context = {
-    state: model, crypto: {randomUUID}, requireAuth: () => true,
-    partnerCashAllowed: () => true, partnerDashboard: () => ({}), render() {},
+    state: model, ...browserStorage(), crypto: {randomUUID}, requireAuth: () => true,
+    partnerCashAllowed: () => true, partnerDashboard: () => ({profile: {user_id: 41}}), render() {},
     document: {getElementById: () => ({value: '0000000000001234'})},
     toast: type => notices.push(type), loadPartnerDashboard() {},
     apiFetch: async (url, options) => {
@@ -174,7 +193,7 @@ for (const [body, expected] of [
   assert.ok(!JSON.stringify(model.partner).includes('0000000000001234'));
   await submit();
   await submit();
-  assert.equal(model.partner.payoutKey, undefined);
+  assert.equal(context.data.size, 0);
   await submit();
   assert.equal(keys[0], keys[1]);
   assert.equal(keys[1], keys[2]);
@@ -183,4 +202,41 @@ for (const [body, expected] of [
   await submit();
   assert.equal(keys.length, 4);
   assert.deepEqual(notices, ['error', 'error', 'info', 'success', 'error']);
+}
+
+{
+  const shared = browserStorage();
+  const waiting = deferred(), keys = [], notices = [];
+  function tab(owner, storage = shared) {
+    return runInNewContext(extract(site, 'async function submitPartnerPayout(',
+      'async function loadVoices(') + 'submitPartnerPayout', {
+      ...storage, crypto: {randomUUID}, state: {authToken: 'test', partner: {}},
+      requireAuth: () => true, partnerCashAllowed: () => true,
+      partnerDashboard: () => ({profile: {user_id: owner}}), render() {},
+      document: {getElementById: () => ({value: '0000000000001234'})},
+      toast: type => notices.push(type), loadPartnerDashboard() {},
+      apiFetch: async (url, opts) => {
+        keys.push(JSON.parse(opts.body).idempotency_key);
+        if (keys.length === 1) return waiting.promise;
+        return {json: async () => confirmed};
+      }
+    });
+  }
+  const first = tab(41)();
+  await tab(41)();
+  assert.deepEqual(notices, ['info']);
+  assert.equal(keys.length, 1);
+  await tab(42)();
+  assert.notEqual(keys[0], keys[1]);
+  waiting.reject(new Error('timeout'));
+  await first;
+  assert.deepEqual([...shared.data.values()], [keys[0]]);
+  await tab(41)();
+  assert.equal(keys[0], keys[2]);
+  assert.equal(shared.data.size, 0);
+  await tab(41, {...shared, navigator: {}})();
+  await tab(41, {...shared, localStorage: {getItem: () => {throw Error();}}})();
+  shared.data.set('nabex:partner:payout:41', 'bad-key');
+  await tab(41)();
+  assert.equal(keys.length, 3);
 }

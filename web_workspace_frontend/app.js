@@ -9124,6 +9124,32 @@ async function loadPartnerDashboard(options = {}) {
 async function submitPartnerPayout() {
   if (state.partner.payoutSending || !requireAuth()) return;
   if (!partnerCashAllowed(partnerDashboard())) return;
+  const owner = partnerDashboard()?.profile?.user_id;
+  if (!Number.isSafeInteger(owner) || owner <= 0 || !globalThis.navigator?.locks?.request) {
+    toast('error', 'Заявка не отправлена', 'Не удалось включить защиту выплаты. Обновите страницу или браузер.');
+    return;
+  }
+  const session = state.partner;
+  const token = state.authToken;
+  const slot = 'nabex:partner:payout:' + owner;
+  try {
+    await navigator.locks.request(slot, { ifAvailable: true }, async lock => {
+      if (state.partner !== session || state.authToken !== token ||
+          partnerDashboard()?.profile?.user_id !== owner || !partnerCashAllowed(partnerDashboard())) return;
+      if (!lock) {
+        toast('info', 'Заявка уже обрабатывается', 'Дождитесь результата в другой вкладке.');
+        return;
+      }
+      await sendLockedPartnerPayout(slot);
+    });
+  } catch {
+    if (state.partner === session && state.authToken === token) {
+      toast('error', 'Не удалось проверить статус выплаты', 'Проверьте историю заявок и доступ к хранилищу браузера.');
+    }
+  }
+}
+
+async function sendLockedPartnerPayout(slot) {
   const amount = Number(document.getElementById('partnerPayoutAmount')?.value || '0');
   const card = (document.getElementById('partnerPayoutCard')?.value || '').trim();
   const name = (document.getElementById('partnerPayoutName')?.value || '').trim();
@@ -9138,23 +9164,33 @@ async function submitPartnerPayout() {
   const session = state.partner;
   const token = state.authToken;
   const current = () => state.partner === session && state.authToken === token;
-  // Keep only an opaque key in this session. A lost response may follow
-  // a committed write. Never fall back to the unkeyed payout endpoint.
-  const retrying = Boolean(session.payoutKey);
-  if (!retrying) {
-    if (!globalThis.crypto?.randomUUID) {
-      toast('error', 'Заявка не отправлена', 'Обновите браузер для безопасной отправки заявки.');
-      return;
-    }
-    session.payoutKey = 'webpayout_' + globalThis.crypto.randomUUID();
+  // A lost response can follow a committed write. Share only the opaque
+  // request key, never payment details. The per-partner lock covers cleanup.
+  const stored = localStorage.getItem(slot);
+  const retrying = stored !== null;
+  if (retrying && !/^webpayout_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(stored)) {
+    toast('error', 'Не удалось проверить предыдущую заявку', 'Обратитесь в поддержку перед повторной отправкой.');
+    return;
   }
+  if (!retrying && !globalThis.crypto?.randomUUID) {
+    toast('error', 'Заявка не отправлена', 'Обновите браузер для безопасной отправки заявки.');
+    return;
+  }
+  const key = stored ?? ('webpayout_' + globalThis.crypto.randomUUID());
+  if (!retrying) localStorage.setItem(slot, key);
+  if (localStorage.getItem(slot) !== key) throw new Error('Payout key unavailable');
+  const clearKey = () => {
+    try {
+      if (localStorage.getItem(slot) === key) localStorage.removeItem(slot);
+    } catch { /* Preserve an uncertain key for safe replay. */ }
+  };
   state.partner.payoutSending = true;
   render();
   try {
     const response = await apiFetch('/api/partner/payouts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ amount_rub: amount, card_number: card, card_holder_name: name, comment, idempotency_key: session.payoutKey }),
+      body: JSON.stringify({ amount_rub: amount, card_number: card, card_holder_name: name, comment, idempotency_key: key }),
     });
     if (!current()) return;
     const data = await response.json();
@@ -9173,13 +9209,13 @@ async function submitPartnerPayout() {
     } else {
       throw new Error('Unknown payout result');
     }
-    delete session.payoutKey;
+    clearKey();
     state.partner.loaded = false;
     await loadPartnerDashboard({ silent: true, force: true, renderNow: true });
   } catch (e) {
     if (!current()) return;
     if (!retrying && (e?.status === 400 || e?.status === 422)) {
-      delete session.payoutKey;
+      clearKey();
       toast('error', 'Заявка отклонена', String(e.message || e));
     } else {
       toast('error', 'Статус заявки не подтверждён', 'Проверьте историю выплат перед повторной отправкой.');

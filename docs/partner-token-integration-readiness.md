@@ -126,7 +126,10 @@ The web client now requires the existing keyed payout RPC. Verify its deployed
 signature, grants, ownership and atomic reservation on staging before release.
 Check simultaneous identical requests, conflicting payloads and key isolation
 between partners. A missing RPC must block submission without an unkeyed retry.
-A timeout preserves the opaque key in the current page session until a confirmed
-response. Check history before retrying and use the original details. Reloading,
-switching accounts or opening another tab does not preserve this protection.
-No payment card data is persisted for retries.
+A timeout retains a random request key in localStorage scoped to the partner
+profile ID. Web Locks serialize submissions between tabs on the same origin
+and browser profile. A confirmed response clears the key. After uncertainty,
+check history and retry only with the original details. Escalate unresolved
+conflicts for review. Browser data deletion, another browser or another device
+cannot share this protection. Missing locks or unavailable storage prevent
+submission. No payment card data is persisted for retries.
