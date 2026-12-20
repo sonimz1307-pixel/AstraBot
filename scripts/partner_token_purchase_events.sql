@@ -155,7 +155,7 @@ BEGIN
        OR v_proof.provider_status IS DISTINCT FROM
           (CASE WHEN v_provider='tbank' THEN 'CONFIRMED' ELSE 'succeeded' END)
        OR v_proof.currency<>'RUB' OR v_proof.gross_amount_kop<>v_amount_kop
-       OR (v_proof.refund_detected IS TRUE OR v_(proof.refund_detected IS TRUE OR proof.refunded_amount_kop<>0))
+       OR v_proof.refund_detected IS TRUE OR v_proof.refunded_amount_kop<>0
        OR v_proof.verified_at<now()-interval '5 minutes'
        OR v_proof.verified_at>now()+interval '30 seconds' THEN
         RETURN jsonb_build_object('status','review_required','reason','provider_evidence_missing_or_refunded');
@@ -447,6 +447,7 @@ BEGIN
              AND a.net_paid_tokens=e.paid_tokens
              AND proof.provider_status=CASE WHEN e.provider='tbank' THEN 'CONFIRMED' ELSE 'succeeded' END
              AND proof.currency='RUB' AND proof.gross_amount_kop=e.amount_kop
+             AND proof.refund_detected IS FALSE
              AND proof.refunded_amount_kop=0
              AND proof.verified_at>=now()-interval '5 minutes'
              AND proof.verified_at<=now()+interval '30 seconds'
