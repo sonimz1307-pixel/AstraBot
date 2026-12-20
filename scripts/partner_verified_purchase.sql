@@ -156,19 +156,31 @@ BEGIN
         RAISE EXCEPTION 'Invalid provider refund evidence';
     END IF;
 
-    INSERT INTO partner_rewards_private.provider_refund_evidence
+    INSERT INTO partner_rewards_private.provider_refund_evidence AS current_evidence
         (provider,payment_id,provider_status,currency,gross_amount_kop,
          refunded_amount_kop,verified_at,provider_updated_at)
     VALUES
         (p_provider,p_payment_id,p_provider_status,p_currency,p_gross_amount_kop,
          p_refunded_amount_kop,p_verified_at,p_provider_updated_at)
     ON CONFLICT (provider,payment_id) DO UPDATE SET
-        provider_status = EXCLUDED.provider_status,
-        currency = EXCLUDED.currency,
-        gross_amount_kop = EXCLUDED.gross_amount_kop,
-        refunded_amount_kop = EXCLUDED.refunded_amount_kop,
+        -- Refund observations are monotonic: a late/stale clean response must
+        -- never erase a previously observed partial or full refund.
+        provider_status = CASE
+            WHEN current_evidence.refunded_amount_kop > EXCLUDED.refunded_amount_kop
+            THEN current_evidence.provider_status ELSE EXCLUDED.provider_status END,
+        refunded_amount_kop = GREATEST(current_evidence.refunded_amount_kop,
+                                        EXCLUDED.refunded_amount_kop),
         verified_at = EXCLUDED.verified_at,
-        provider_updated_at = EXCLUDED.provider_updated_at;
+        provider_updated_at = CASE
+            WHEN EXCLUDED.provider_updated_at IS NULL THEN current_evidence.provider_updated_at
+            WHEN current_evidence.provider_updated_at IS NULL THEN EXCLUDED.provider_updated_at
+            ELSE GREATEST(current_evidence.provider_updated_at,EXCLUDED.provider_updated_at) END
+    WHERE current_evidence.currency = EXCLUDED.currency
+      AND current_evidence.gross_amount_kop = EXCLUDED.gross_amount_kop;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Provider evidence amount/currency conflicts with existing payment';
+    END IF;
 END $$;
 REVOKE ALL ON FUNCTION partner_rewards_private.record_provider_refund_evidence(
     text,text,text,text,bigint,bigint,timestamptz,timestamptz
