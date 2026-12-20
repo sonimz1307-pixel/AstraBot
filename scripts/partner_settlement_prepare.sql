@@ -209,4 +209,34 @@ REVOKE ALL ON FUNCTION public.nabex_prepare_partner_token_settlement(uuid)
 GRANT EXECUTE ON FUNCTION public.nabex_prepare_partner_token_settlement(uuid)
     TO service_role;
 
+
+-- Narrow PostgREST bridge for the verified credit function. The private
+-- function remains uncallable by browser roles; only the backend service role
+-- may request a credit after the provider evidence has been refreshed.
+CREATE FUNCTION public.nabex_credit_verified_partner_reward(p_commission_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $
+DECLARE
+    receipt partner_rewards_private.receipts;
+BEGIN
+    IF p_commission_id IS NULL THEN
+        RAISE EXCEPTION 'commission_id is required';
+    END IF;
+    receipt := partner_rewards_private.credit_verified(p_commission_id);
+    RETURN jsonb_build_object(
+        'ok', true,
+        'commission_id', p_commission_id,
+        'credited_tokens', receipt.credited,
+        'ledger_id', receipt.ledger_id
+    );
+END;
+$;
+REVOKE ALL ON FUNCTION public.nabex_credit_verified_partner_reward(uuid)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.nabex_credit_verified_partner_reward(uuid)
+    TO service_role;
+
 COMMIT;
