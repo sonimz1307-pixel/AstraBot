@@ -4732,14 +4732,16 @@ function renderAuthCard() {
   mountTelegramLogin('telegramLoginMount', 'login');
 }
 
+function resetPartnerSession() {
+  state.partner = { dashboard: null, loading: false, loaded: false, lastError: '', payoutSending: false };
+}
+
 function setSession(payload) {
   state.authToken = payload?.access_token || '';
   state.me = payload?.user || null;
   if (typeof payload?.balance_tokens !== 'undefined') state.balance = Number(payload.balance_tokens || 0);
   state.balanceHistory.loaded = false;
-  state.partner.dashboard = null;
-  state.partner.loaded = false;
-  state.partner.lastError = '';
+  resetPartnerSession();
   state.balanceHistory.lastError = '';
   state.authUi.modalOpen = false;
   state.authUi.modalTab = 'login';
@@ -4783,9 +4785,7 @@ async function logoutWorkspace() {
   state.musicHistory.loading = false;
   state.musicHistory.loaded = false;
   state.musicHistory.lastError = '';
-  state.partner.dashboard = null;
-  state.partner.loaded = false;
-  state.partner.lastError = '';
+  resetPartnerSession();
   state.authUi.modalOpen = false;
   state.authUi.modalTab = 'login';
   state.authUi.registerPendingEmail = '';
@@ -4960,6 +4960,7 @@ async function loadMe() {
   } catch (e) {
     state.authToken = '';
     state.me = null;
+    resetPartnerSession();
     state.balanceHistory.items = [];
     state.balanceHistory.loading = false;
     state.balanceHistory.loaded = false;
@@ -9091,12 +9092,16 @@ async function loadPartnerDashboard(options = {}) {
     if (renderNow && state.studio === 'partner') render();
     return true;
   }
+  const session = state.partner;
+  const token = state.authToken;
+  const current = () => state.partner === session && state.authToken === token;
   state.partner.loading = true;
   state.partner.lastError = '';
   if (renderNow && state.studio === 'partner') render();
   try {
     const res = await apiFetch('/api/partner/me');
     const data = await res.json();
+    if (!current()) return false;
     if (!res.ok || data?.ok !== true) throw new Error('Не удалось проверить партнёрский баланс');
     state.partner.dashboard = data;
     state.partner.loaded = true;
@@ -9104,6 +9109,7 @@ async function loadPartnerDashboard(options = {}) {
     if (state.studio === 'partner') render();
     return true;
   } catch (e) {
+    if (!current()) return false;
     state.partner.dashboard = null;
     state.partner.lastError = String(e.message || e);
     state.partner.loaded = false;
@@ -9111,7 +9117,7 @@ async function loadPartnerDashboard(options = {}) {
     if (state.studio === 'partner') render();
     return false;
   } finally {
-    state.partner.loading = false;
+    session.loading = false;
   }
 }
 
@@ -9125,6 +9131,9 @@ async function submitPartnerPayout() {
   if (!Number.isFinite(amount) || amount <= 0) { toast('error', 'Укажи сумму', 'Минимальная сумма вывода — 1000 ₽.'); return; }
   if (card.replace(/\D/g, '').length < 12) { toast('error', 'Проверь карту', 'Номер карты слишком короткий.'); return; }
   if (name.length < 5) { toast('error', 'Проверь ФИО', 'Укажи ФИО получателя.'); return; }
+  const session = state.partner;
+  const token = state.authToken;
+  const current = () => state.partner === session && state.authToken === token;
   state.partner.payoutSending = true;
   render();
   try {
@@ -9133,14 +9142,15 @@ async function submitPartnerPayout() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ amount_rub: amount, card_number: card, card_holder_name: name, comment }),
     });
+    if (!current()) return;
     toast('success', 'Заявка отправлена', 'Выплата будет обработана до 3 рабочих дней.');
     state.partner.loaded = false;
     await loadPartnerDashboard({ silent: true, force: true, renderNow: true });
   } catch (e) {
-    toast('error', 'Не удалось отправить заявку', String(e.message || e));
+    if (current()) toast('error', 'Не удалось отправить заявку', String(e.message || e));
   } finally {
-    state.partner.payoutSending = false;
-    if (state.studio === 'partner') render();
+    session.payoutSending = false;
+    if (current() && state.studio === 'partner') render();
   }
 }
 

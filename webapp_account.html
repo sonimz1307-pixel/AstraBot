@@ -3243,7 +3243,9 @@
     }
 
 
+    let accountLoadVersion = 0;
     async function loadAccount() {
+      const version = ++accountLoadVersion;
       const params = new URLSearchParams();
       const uid = query.get("uid") || query.get("tg_user_id") || query.get("user_id") || "";
       if (uid) params.set("uid", uid);
@@ -3254,6 +3256,7 @@
           headers: { "X-Telegram-Init-Data": tg && tg.initData ? tg.initData : "" }
         });
         const data = await response.json();
+        if (version !== accountLoadVersion) return;
         state.balance = data.balance ?? 0;
         state.refCode = data.ref_code || "";
         state.siteRef = data.site_ref || "";
@@ -3273,10 +3276,11 @@
           showToast("Откройте кабинет из Telegram-бота");
         }
       } catch (error) {
+        if (version !== accountLoadVersion) return;
         state.partnerBalance = null;
         showToast("Не удалось загрузить аккаунт");
       } finally {
-        renderAccount();
+        if (version === accountLoadVersion) renderAccount();
       }
     }
 

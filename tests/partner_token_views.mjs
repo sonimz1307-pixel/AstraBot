@@ -42,3 +42,74 @@ assert.doesNotMatch(web({ok: false, mode: 'tokens', status: 'ready', stats: good
 state.partnerBalance = null;
 render();
 assert.equal(node('refTotalIncome').textContent, '—');
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((ok, fail) => {resolve = ok; reject = fail;});
+  return {promise, resolve, reject};
+}
+const site = 'web_workspace_frontend/app.js';
+for (const fail of [false, true]) {
+  const older = deferred(), newer = deferred();
+  const requests = [older, newer];
+  const sessionState = {authToken: 'same-token', me: {}, studio: 'other'};
+  const api = runInNewContext(
+    extract(site, 'function resetPartnerSession()', 'function setSession(') +
+    extract(site, 'async function loadPartnerDashboard(', 'async function submitPartnerPayout(') +
+    '({resetPartnerSession, loadPartnerDashboard})',
+    {state: sessionState, apiFetch: () => requests.shift().promise});
+  api.resetPartnerSession();
+  const first = api.loadPartnerDashboard();
+  api.resetPartnerSession();
+  const second = api.loadPartnerDashboard();
+  if (fail) older.reject(new Error('old'));
+  else older.resolve({ok: true, json: async () => ({ok: true, owner: 'old'})});
+  assert.equal(await first, false);
+  assert.equal(sessionState.partner.dashboard, null);
+  assert.equal(sessionState.partner.lastError, '');
+  assert.equal(sessionState.partner.loading, true);
+  newer.resolve({ok: true, json: async () => ({ok: true, owner: 'new'})});
+  assert.equal(await second, true);
+  assert.equal(sessionState.partner.dashboard.owner, 'new');
+
+  const oldTg = deferred(), newTg = deferred(), queue = [oldTg, newTg];
+  const tgState = {};
+  let renders = 0;
+  const load = runInNewContext(extract('webapp_account.html', 'let accountLoadVersion',
+    'document.addEventListener("click"') + 'loadAccount', {
+    state: tgState, tg: null, URLSearchParams, query: new URLSearchParams(),
+    fetch: () => queue.shift().promise, topupEmailInput: null,
+    renderAccount: () => renders++, showToast: () => assert.fail('unexpected toast')
+  });
+  const slow = load(), fast = load();
+  const response = owner => ({ok: true, json: async () => ({ok: true, partner_balance: {owner}})});
+  newTg.resolve(response('new'));
+  await fast;
+  if (fail) oldTg.reject(new Error('old'));
+  else oldTg.resolve(response('old'));
+  await slow;
+  assert.equal(tgState.partnerBalance.owner, 'new');
+  assert.equal(renders, 1);
+}
+
+for (const fail of [false, true]) {
+  const request = deferred();
+  const model = {authToken: 'first', partner: {}};
+  const calls = [];
+  const submit = runInNewContext(extract(site, 'async function submitPartnerPayout(',
+    'async function loadVoices(') + 'submitPartnerPayout', {
+    state: model, requireAuth: () => true, partnerCashAllowed: () => true,
+    partnerDashboard: () => ({}), render() {}, apiFetch: () => request.promise,
+    document: {getElementById: () => ({value: '0000000000001234'})},
+    toast: () => calls.push('toast'), loadPartnerDashboard: () => calls.push('refresh')
+  });
+  const result = submit();
+  assert.equal(model.partner.payoutSending, true);
+  model.authToken = 'second';
+  model.partner = {loaded: true, payoutSending: true};
+  if (fail) request.reject(new Error('old'));
+  else request.resolve({});
+  await result;
+  assert.deepEqual(calls, []);
+  assert.deepEqual(model.partner, {loaded: true, payoutSending: true});
+}
