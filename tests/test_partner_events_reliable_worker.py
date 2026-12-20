@@ -172,7 +172,9 @@ class PartnerEventsBehaviorTests(unittest.IsolatedAsyncioTestCase):
             "ok": False,
             "reason": "partner_rewards_mode_tokens_requires_verified_settlement",
         })
+        from types import SimpleNamespace
         dispatch_env = {
+            "os": SimpleNamespace(getenv=lambda key, default=None: "rub"),
             "asyncio": asyncio,
             "Dict": Dict,
             "Any": Any,
