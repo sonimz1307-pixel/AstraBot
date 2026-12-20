@@ -35,6 +35,7 @@ CREATE TABLE partner_rewards_private.provider_refund_evidence (
     currency text NOT NULL CHECK (currency = 'RUB'),
     gross_amount_kop bigint NOT NULL CHECK (gross_amount_kop > 0),
     refunded_amount_kop bigint NOT NULL CHECK (refunded_amount_kop >= 0),
+    refund_detected boolean NOT NULL DEFAULT false,
     verified_at timestamptz NOT NULL,
     provider_updated_at timestamptz,
     PRIMARY KEY (provider,payment_id),
@@ -69,6 +70,7 @@ BEGIN
             (CASE WHEN e.provider = 'tbank' THEN 'CONFIRMED' ELSE 'succeeded' END)
         OR proof.currency <> 'RUB'
         OR proof.gross_amount_kop <> e.amount_kop
+        OR proof.refund_detected IS TRUE
         OR proof.refunded_amount_kop <> 0
         OR proof.verified_at < now() - interval '5 minutes'
         OR proof.verified_at > now() + interval '30 seconds' THEN
@@ -138,10 +140,17 @@ CREATE FUNCTION partner_rewards_private.record_provider_refund_evidence(
     p_gross_amount_kop bigint,
     p_refunded_amount_kop bigint,
     p_verified_at timestamptz,
-    p_provider_updated_at timestamptz DEFAULT NULL
+    p_provider_updated_at timestamptz DEFAULT NULL,
+    p_refund_detected boolean DEFAULT NULL
 ) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = pg_catalog AS $$
+SET search_path = pg_catalog AS $
+DECLARE
+    v_refund_detected boolean := coalesce(
+        p_refund_detected,
+        p_refunded_amount_kop > 0 OR upper(coalesce(p_provider_status,'')) IN
+            ('PARTIAL_REFUNDED','PARTIAL_REVERSED','REFUNDED','REVERSED')
+    );
 BEGIN
     IF p_provider NOT IN ('tbank','yookassa')
        OR btrim(coalesce(p_payment_id,'')) = ''
@@ -158,18 +167,19 @@ BEGIN
 
     INSERT INTO partner_rewards_private.provider_refund_evidence AS current_evidence
         (provider,payment_id,provider_status,currency,gross_amount_kop,
-         refunded_amount_kop,verified_at,provider_updated_at)
+         refunded_amount_kop,refund_detected,verified_at,provider_updated_at)
     VALUES
         (p_provider,p_payment_id,p_provider_status,p_currency,p_gross_amount_kop,
-         p_refunded_amount_kop,p_verified_at,p_provider_updated_at)
+         p_refunded_amount_kop,v_refund_detected,p_verified_at,p_provider_updated_at)
     ON CONFLICT (provider,payment_id) DO UPDATE SET
         -- Refund observations are monotonic: a late/stale clean response must
         -- never erase a previously observed partial or full refund.
         provider_status = CASE
-            WHEN current_evidence.refunded_amount_kop > EXCLUDED.refunded_amount_kop
+            WHEN current_evidence.refund_detected AND NOT EXCLUDED.refund_detected
             THEN current_evidence.provider_status ELSE EXCLUDED.provider_status END,
         refunded_amount_kop = GREATEST(current_evidence.refunded_amount_kop,
                                         EXCLUDED.refunded_amount_kop),
+        refund_detected = current_evidence.refund_detected OR EXCLUDED.refund_detected,
         verified_at = EXCLUDED.verified_at,
         provider_updated_at = CASE
             WHEN EXCLUDED.provider_updated_at IS NULL THEN current_evidence.provider_updated_at
@@ -183,10 +193,10 @@ BEGIN
     END IF;
 END $$;
 REVOKE ALL ON FUNCTION partner_rewards_private.record_provider_refund_evidence(
-    text,text,text,text,bigint,bigint,timestamptz,timestamptz
+    text,text,text,text,bigint,bigint,timestamptz,timestamptz,boolean
 ) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION partner_rewards_private.record_provider_refund_evidence(
-    text,text,text,text,bigint,bigint,timestamptz,timestamptz
+    text,text,text,text,bigint,bigint,timestamptz,timestamptz,boolean
 ) TO service_role;
 
 -- PostgREST exposes the public schema; keep the private writer behind a
@@ -199,22 +209,23 @@ CREATE FUNCTION public.nabex_record_provider_refund_evidence(
     p_gross_amount_kop bigint,
     p_refunded_amount_kop bigint,
     p_verified_at timestamptz,
-    p_provider_updated_at timestamptz DEFAULT NULL
+    p_provider_updated_at timestamptz DEFAULT NULL,
+    p_refund_detected boolean DEFAULT NULL
 ) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog
-AS $$
+AS $
 BEGIN
     PERFORM partner_rewards_private.record_provider_refund_evidence(
         p_provider,p_payment_id,p_provider_status,p_currency,p_gross_amount_kop,
-        p_refunded_amount_kop,p_verified_at,p_provider_updated_at
+        p_refunded_amount_kop,p_verified_at,p_provider_updated_at,p_refund_detected
     );
 END;
 $$;
 REVOKE ALL ON FUNCTION public.nabex_record_provider_refund_evidence(
-    text,text,text,text,bigint,bigint,timestamptz,timestamptz
+    text,text,text,text,bigint,bigint,timestamptz,timestamptz,boolean
 ) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.nabex_record_provider_refund_evidence(
-    text,text,text,text,bigint,bigint,timestamptz,timestamptz
+    text,text,text,text,bigint,bigint,timestamptz,timestamptz,boolean
 ) TO service_role;
 COMMIT;
