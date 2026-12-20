@@ -398,7 +398,7 @@ def check_token_purchase_events(db):
     assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',181)").fetchone()[0] == expected_summary
     assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',141)").fetchone()[0] == {"status":"review"}
 
-    def review_rows():
+    def review_rows(expected_gaps=()):
         report = Path(__file__).with_name("partner_token_refund_review.sql").read_text()
         cursor = db.execute(report)
         assert cursor.statusmessage == "BEGIN"
@@ -406,6 +406,11 @@ def check_token_purchase_events(db):
         rows = [(provider, partner, paid, credited, kind, amount, ledger)
                 for provider, _, partner, paid, credited, kind, amount, ledger, _
                 in cursor.fetchall()]
+        assert cursor.nextset()
+        gaps = [(provider, partner, missing_receipt, missing_proof, refund)
+                for provider, _, partner, missing_receipt, missing_proof, refund, _
+                in cursor.fetchall()]
+        assert sorted(gaps) == sorted(expected_gaps), gaps
         assert cursor.nextset() and cursor.statusmessage == "ROLLBACK"
         assert not cursor.nextset()
         return rows
@@ -529,6 +534,28 @@ def check_token_purchase_events(db):
         "SELECT public.nabex_prepare_partner_token_purchase('yookassa',%s)", (pid,)
     ).fetchone()[0]
     assert blocked == {"status":"review_required","reason":"cash_liability_not_cleared"}, blocked
+
+    # Disposable fixture only. Exercise each missing-record combination
+    # after the balance and replay assertions, without changing real payments.
+    db.execute("""
+        DELETE FROM partner_rewards_private.provider_refund_evidence
+         WHERE provider='tbank' AND payment_id=%s
+    """, (tbank_pid,))
+    db.execute("""
+        INSERT INTO partner_rewards_private.token_purchase_events
+            (provider,payment_id,partner_id,buyer_id,account_id,amount_kop,paid_tokens)
+        VALUES ('yookassa','fixture-no-records',147,148,167,58000,60),
+               ('yookassa','fixture-no-receipt',149,150,169,58000,60)
+    """)
+    db.execute("""
+        SELECT public.nabex_record_provider_refund_evidence(
+            'yookassa','fixture-no-receipt','succeeded','RUB',58000,100,now(),now(),true)
+    """)
+    assert review_rows([
+        ("tbank",141,False,True,False),
+        ("yookassa",147,True,True,False),
+        ("yookassa",149,True,False,True),
+    ]) == [("yookassa",143,60,6,"full",58000,"matched")]
 
     print("PASS isolated token purchase events: both providers, no RUB ledger writes, replay, post-credit refund and cash-liability gate")
 

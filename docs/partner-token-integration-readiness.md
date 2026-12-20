@@ -106,8 +106,11 @@ the ledger entry. It does not expose buyer identities or bank payment IDs.
 Use the event UUID for internal reconciliation. A missing amount is unknown,
 and the largest observed refund is not necessarily the final provider total.
 Check current provider records before resolving a case. Flagged events leave
-the automatic refresh queue. Missing receipts and missing evidence are outside
-this report, so an empty result alone does not demonstrate completeness.
+the automatic refresh queue. Read both result sets from the same snapshot.
+The second lists purchase events missing a receipt, provider evidence or both.
+A refund observation without a receipt appears there. An absent observation
+does not rule out a refund. Check for in-flight work before investigating.
+Neither result can detect purchases missing from the event table itself.
 
 Never treat the credited column as debt. Review fractional carry, subsequent
 spending and any ledger discrepancy separately. The query creates no database
