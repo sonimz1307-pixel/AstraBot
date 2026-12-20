@@ -57,8 +57,22 @@ class ProviderRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(write.call_args.kwargs["gross_kop"], 12345)
         self.assertEqual(write.call_args.kwargs["refunded_kop"], 2345)
 
-    async def test_tbank_missing_currency_fails_closed(self):
+    async def test_tbank_getstate_without_currency_uses_rub_terminal_default(self):
         proof = {"Status": "CONFIRMED", "Amount": 12345}
+        db = MagicMock()
+        order = {"id": "order-uuid", "bank_payment_id": "123456", "terminal_key": "terminal",
+                 "amount_kopecks": 12345, "state": "applied"}
+        db.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [order]
+        with patch.object(evidence, "supabase", db), \
+             patch.object(evidence, "bank_call", new=AsyncMock(return_value=proof)), \
+             patch.object(evidence, "matches_order", return_value=True), \
+             patch.object(evidence, "_write", return_value={"ok": True}) as write:
+            await evidence.refresh_tbank_evidence("order-uuid")
+        self.assertEqual(write.call_args.kwargs["gross_kop"], 12345)
+        self.assertEqual(write.call_args.kwargs["refunded_kop"], 0)
+
+    async def test_tbank_wrong_currency_fails_closed(self):
+        proof = {"Status": "CONFIRMED", "Amount": 12345, "Currency": "USD"}
         db = MagicMock()
         order = {"id": "order-uuid", "bank_payment_id": "123456", "terminal_key": "terminal",
                  "amount_kopecks": 12345, "state": "applied"}
