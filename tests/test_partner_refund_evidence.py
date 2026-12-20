@@ -160,6 +160,7 @@ class PartnerRefundAuditWorkerWiringTests(unittest.TestCase):
         end = source.index("async def main()", start)
         audit = source[start:end]
         self.assertIn("PARTNER_TOKEN_REFUND_AUDIT_BATCH_SIZE", audit)
-        self.assertIn("PARTNER_TOKEN_REFUND_AUDIT_INTERVAL_SEC", audit)
+        self.assertIn('"PARTNER_TOKEN_REFUND_AUDIT_INTERVAL_SEC", "120"', audit)
+        self.assertIn('"PARTNER_TOKEN_REFUND_AUDIT_BATCH_SIZE", "25"', audit)
         self.assertIn("max(60, min(interval, 3600))", audit)
         self.assertIn("_partner_token_refund_audit_loop()", source[source.index("async def main()"):])
