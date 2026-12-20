@@ -364,6 +364,16 @@ def check_token_purchase_events(db):
     tbank_pid, tbank_credit = stage("tbank",141,142,161)
     yk_pid, yk_credit = stage("yookassa",143,144,163)
 
+    db.execute("""
+        INSERT INTO public.workspace_accounts VALUES (141,181),(143,183);
+        UPDATE partner_rewards_private.reviewed_accounts
+           SET expected_count=1,expected_tenths=60 WHERE partner_id IN (141,143);
+    """)
+    expected_summary = {"status":"ready","earned_tokens":6,"credited_tokens":6,"carry_tenths":0}
+    assert db.execute("SELECT public.nabex_partner_reward_summary('workspace',141)").fetchone()[0] == expected_summary
+    assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',181)").fetchone()[0] == expected_summary
+    assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',141)").fetchone()[0] == {"status":"review"}
+
     # A refund arriving after the first credit must block replay without a second ledger write.
     db.execute("""
         UPDATE partner_rewards_private.provider_refund_evidence
