@@ -42,3 +42,16 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(eval(expr, scope), ("events", "audit"))
             os.environ["PARTNER_EVENTS_OWNER"] = "telegram"
             self.assertEqual(eval(expr, scope), ())
+
+    async def test_health_is_redacted_and_preserves_unknown_lag(self):
+        from app.services.partner_queue_health import snapshot
+        client = SimpleNamespace(
+            info=AsyncMock(side_effect=RuntimeError("secret")),
+            xlen=AsyncMock(return_value=4), llen=AsyncMock(return_value=0),
+            xinfo_groups=AsyncMock(return_value=[dict(name="secret",pending=2,lag=None)]),
+            xinfo_consumers=AsyncMock(return_value=[dict(name="secret",idle=100),dict(idle=31000)]))
+        result = await snapshot(client, "s", "secret", "l", "ds", "dl")
+        self.assertNotIn("secret", str(result))
+        self.assertEqual((result["pending"],result["lag"],result["recent_30s"]), (2,"unknown",1))
+        client.xinfo_groups.return_value = []
+        self.assertEqual((await snapshot(client, "s", "g", "l", "ds", "dl"))["group"],"missing")
