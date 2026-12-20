@@ -269,6 +269,20 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.partner_event.call_count, 0)
         self.assertFalse(self.credits)
 
+    def test_provider_refunded_amount_requires_valid_rub_amount(self):
+        self.assertEqual(
+            recovery._verified_refunded_rub_amount({'refunded_amount': {'value': '12.34', 'currency': 'RUB'}}),
+            recovery.Decimal('12.34'),
+        )
+        self.assertEqual(recovery._verified_refunded_rub_amount({}), recovery.Decimal('0.00'))
+        for invalid in [
+            {'value': '12.34', 'currency': 'USD'},
+            {'value': '-1.00', 'currency': 'RUB'},
+            {'value': 'bad', 'currency': 'RUB'},
+        ]:
+            with self.assertRaises(RuntimeError):
+                recovery._verified_refunded_rub_amount({'refunded_amount': invalid})
+
     async def test_applied_intent_with_provider_refund_fails_closed_without_recredit(self):
         self.intent['state'] = 'applied'
         self.payment.update(status='canceled', paid=False)
@@ -462,8 +476,11 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(reconcile.call_args.kwargs['expected_account'], 'new')
             req.json.return_value['event'] = 'payment.canceled'
             await scope['yookassa_webhook'](req); self.assertEqual(reconcile.await_count, 2)
-            req.json.return_value['event'] = 'refund.succeeded'
-            await scope['yookassa_webhook'](req); self.assertEqual(reconcile.await_count, 2)
+            req.json.return_value = {'event': 'refund.succeeded', 'object': {'id': 'refund-1', 'payment_id': 'payment-1'}}
+            await scope['yookassa_webhook'](req)
+            self.assertEqual(reconcile.await_count, 3)
+            self.assertEqual(reconcile.call_args.args[0], 'payment-1')
+            self.assertEqual(reconcile.call_args.kwargs['expected_account'], 'new')
             req.url.path = '/api/yookassa/webhook'
             self.assertEqual((await scope['yookassa_webhook'](req)).status_code, 401)
             req.query_params = {'token': 'old-token'}; req.json.return_value['event'] = 'payment.succeeded'
