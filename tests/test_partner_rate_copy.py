@@ -18,3 +18,9 @@ class PartnerCopy(unittest.TestCase):
         src = Path("web_workspace_frontend/app.js").read_text(encoding="utf-8")
         self.assertIn("item.commission_percent", src)
         self.assertIn("ставка на дату операции", src)
+
+    def test_bot_has_no_old_partner_rate_copy(self):
+        src = Path("main.py").read_text(encoding="utf-8")
+        for line in src.splitlines():
+            if re.search(r"партнер|партн[её]р|referr|partner|commission", line, re.I):
+                self.assertNotRegex(line, r"(?i)(?:до|up to)\\s*\\d+\\s*%|\\b(?:15|20|30)\\s*%")
