@@ -77,7 +77,7 @@ async def refresh_tbank_evidence(order_id: str) -> Dict[str, Any]:
         refunded = gross
     else:
         refunded = 0
-    if str(proof.get("Currency", 643)).upper() not in {"643", "RUB"}:
+    if str(proof.get("Currency") or "").upper() not in {"643", "RUB"}:
         raise RuntimeError("T-Bank currency mismatch")
     return _write(provider="tbank", payment_id=str(order["bank_payment_id"]),
                   status=status, gross_kop=gross, refunded_kop=refunded)
