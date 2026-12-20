@@ -176,6 +176,91 @@ def check_summary(db):
     print("PASS site and Telegram totals, restricted access, incomplete ledger and unlink")
 
 
+
+def check_settlement_prepare(db):
+    # This gate is exercised only against the disposable PostgreSQL fixture.
+    db.execute(Path(__file__).with_name("partner_settlement_prepare.sql").read_text())
+    db.execute("""
+        CREATE TABLE public.partner_balances(
+            partner_user_id bigint, available_balance_rub numeric,
+            pending_payout_balance_rub numeric
+        );
+        INSERT INTO public.partner_balances VALUES (41,0,0);
+    """)
+
+    def stage(provider, *, reviewed=True, refund=0, payout=False, cash_balance=0):
+        cid = uuid4()
+        order_id = uuid4() if provider == "tbank" else None
+        payment_id = f"tb-{uuid4().hex}" if provider == "tbank" else f"yk-{uuid4().hex}"
+        external_id = str(100000000 + (uuid4().int % 899999999)) if provider == "tbank" else payment_id
+        source = payment_id if provider == "yookassa" else payment_id
+        db.execute("""INSERT INTO public.partner_commissions
+            (id,partner_user_id,referred_user_id,payment_provider,source_payment_id,
+             payment_amount_rub,purchased_tokens,status,commission_amount_rub)
+            VALUES (%s,41,42,%s,%s,123.45,155,'confirmed',12.35)""",
+            (cid, provider, source))
+        if provider == "tbank":
+            db.execute("""INSERT INTO public.nabex_tbank_orders
+                (id,user_id,bank_payment_id,state,plan_code,amount_kopecks,tokens)
+                VALUES (%s,42,%s,'applied',NULL,12345,155)""", (order_id, external_id))
+        else:
+            db.execute("""INSERT INTO public.yookassa_payment_intents
+                (payment_id,user_id,state,provider_status,payment_type,plan_code,amount_rub,tokens)
+                VALUES (%s,42,'applied','succeeded','topup',NULL,123.45,155)""", (external_id,))
+        db.execute("""INSERT INTO partner_rewards_private.provider_refund_evidence
+            (provider,payment_id,provider_status,currency,gross_amount_kop,
+             refunded_amount_kop,verified_at,provider_updated_at)
+            VALUES (%s,%s,%s,'RUB',12345,%s,now(),now())""",
+            (provider, external_id, "CONFIRMED" if provider == "tbank" else "succeeded", refund))
+        if reviewed:
+            db.execute("""INSERT INTO partner_rewards_private.cash_exclusion_reviews
+                VALUES (%s,41,999,'manual-review-fixture',now())""", (cid,))
+        if payout:
+            db.execute("INSERT INTO public.partner_payouts VALUES (41,'paid')")
+        if cash_balance:
+            db.execute("UPDATE public.partner_balances SET available_balance_rub=%s WHERE partner_user_id=41",
+                       (cash_balance,))
+        return cid, order_id, external_id
+
+    # No manual cash-exclusion attestation: do not create a settlement.
+    cid, _, _ = stage("tbank", reviewed=False)
+    result = db.execute("SELECT public.nabex_prepare_partner_token_settlement(%s)", (cid,)).fetchone()[0]
+    assert result == {"status": "review_required", "reason": "cash_exclusion_not_reviewed"}
+    assert db.execute("SELECT count(*) FROM partner_rewards_private.settlement WHERE commission_id=%s",
+                      (cid,)).fetchone()[0] == 0
+
+    # Both providers: only reviewed identity, cleared cash position, exact top-up
+    # intent and fresh no-refund provider evidence can create a settlement.
+    for provider in ("tbank", "yookassa"):
+        cid, _, _ = stage(provider)
+        result = db.execute("SELECT public.nabex_prepare_partner_token_settlement(%s)", (cid,)).fetchone()[0]
+        assert result["status"] == "prepared", result
+        row = db.execute("""SELECT provider,payment_id,partner_id,referred_id,account_id,buyer_id,
+            paid_tokens,bonus_tokens,cash_excluded FROM partner_rewards_private.settlement
+            WHERE commission_id=%s""", (cid,)).fetchone()
+        assert row[0] == provider and row[2:] == (41,42,61,42,155,0,True), row
+        replay = db.execute("SELECT public.nabex_prepare_partner_token_settlement(%s)", (cid,)).fetchone()[0]
+        assert replay == {"status": "already_prepared", "commission_id": cid}
+
+    # Existing payout history cannot be allocated to a specific commission in
+    # the legacy schema; fail closed rather than guessing.
+    payout_id, _, _ = stage("yookassa", payout=True)
+    result = db.execute("SELECT public.nabex_prepare_partner_token_settlement(%s)", (payout_id,)).fetchone()[0]
+    assert result == {"status": "review_required", "reason": "payout_history_requires_allocation_review"}
+    db.execute("DELETE FROM public.partner_payouts")
+
+    # A non-zero cash balance also blocks preparation.
+    balance_id, _, _ = stage("tbank", cash_balance=1)
+    result = db.execute("SELECT public.nabex_prepare_partner_token_settlement(%s)", (balance_id,)).fetchone()[0]
+    assert result == {"status": "review_required", "reason": "cash_balance_not_cleared"}
+    db.execute("UPDATE public.partner_balances SET available_balance_rub=0")
+
+    # Partial refunds must never create a token settlement.
+    refund_id, _, _ = stage("yookassa", refund=1)
+    result = db.execute("SELECT public.nabex_prepare_partner_token_settlement(%s)", (refund_id,)).fetchone()[0]
+    assert result == {"status": "review_required", "reason": "provider_evidence_missing_or_refunded"}
+    print("PASS settlement preparation: T-Bank/YooKassa, identity, manual cash exclusion, payout/balance/refund gates")
+
 def run(dsn):
     with psycopg.connect(dsn, autocommit=True) as db:
         db.execute(FIXTURE)
@@ -241,6 +326,7 @@ def run(dsn):
         db.execute("RESET fixture.fail")
         check_verified(db)
         check_summary(db)
+        check_settlement_prepare(db)
 
 
 if __name__ == "__main__":
