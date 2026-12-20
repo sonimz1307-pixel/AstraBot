@@ -206,8 +206,9 @@ async def run_worker() -> None:
             print("[partner_worker] provider configuration incomplete; partner consumer stopped", flush=True)
             await main_loop()
             return
+        from app.services.partner_queue_health import report_once
         print("[partner_worker] owner=telegram", flush=True)
-        await asyncio.gather(main_loop(), _partner_events_worker_slot(0),
+        await asyncio.gather(main_loop(), report_once(), _partner_events_worker_slot(0),
                              _partner_token_refund_audit_loop())
 
 

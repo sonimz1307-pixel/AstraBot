@@ -17,7 +17,9 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
         scope = dict(asyncio=asyncio, os=os, main_loop=loop, telegram_http_pool=nullcontext)
         exec(compile(tree, "worker_tg_update.py", "exec"), scope)
         worker = SimpleNamespace(_partner_events_worker_slot=slot, _partner_token_refund_audit_loop=audit)
-        with patch.dict(sys.modules, worker_chat=worker), patch.dict(os.environ, {}, clear=True):
+        health = SimpleNamespace(report_once=AsyncMock())
+        modules = {"worker_chat": worker, "app.services.partner_queue_health": health}
+        with patch.dict(sys.modules, modules), patch.dict(os.environ, {}, clear=True):
             await scope["run_worker"]()
             os.environ["PARTNER_EVENTS_OWNER"] = "telegram"
             await scope["run_worker"]()
@@ -29,6 +31,7 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
             await scope["run_worker"]()
             slot.assert_awaited_once_with(0)
             audit.assert_awaited_once_with()
+            health.report_once.assert_awaited_once_with()
             self.assertEqual(loop.await_count, 3)
 
     def test_chat_ownership(self):
@@ -42,3 +45,16 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(eval(expr, scope), ("events", "audit"))
             os.environ["PARTNER_EVENTS_OWNER"] = "telegram"
             self.assertEqual(eval(expr, scope), ())
+
+    async def test_health_is_redacted_and_preserves_unknown_lag(self):
+        from app.services.partner_queue_health import snapshot
+        client = SimpleNamespace(
+            info=AsyncMock(side_effect=RuntimeError("secret")),
+            xlen=AsyncMock(return_value=4), llen=AsyncMock(return_value=0),
+            xinfo_groups=AsyncMock(return_value=[dict(name="secret",pending=2,lag=None)]),
+            xinfo_consumers=AsyncMock(return_value=[dict(name="secret",idle=100),dict(idle=31000)]))
+        result = await snapshot(client, "s", "secret", "l", "ds", "dl")
+        self.assertNotIn("secret", str(result))
+        self.assertEqual((result["pending"],result["lag"],result["recent_30s"]), (2,"unknown",1))
+        client.xinfo_groups.return_value = []
+        self.assertEqual((await snapshot(client, "s", "g", "l", "ds", "dl"))["group"],"missing")
