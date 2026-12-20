@@ -37,7 +37,7 @@ BEGIN
                AND a.net_paid_tokens=s.paid_tokens AND r.commission_id IS NOT NULL
                AND c.partner_user_id=s.partner_id AND c.referred_user_id=s.referred_id
                AND c.status::text=s.approved_status AND c.payment_provider=s.provider
-               AND c.source_payment_id=(CASE WHEN s.provider='tbank' THEN 'tb-' ELSE '' END || s.payment_id::text)
+               AND c.source_payment_id=(CASE WHEN s.provider='tbank' THEN 'tb-' || s.order_id::text ELSE s.payment_id END)
                AND c.payment_amount_rub*100=s.amount_kop
                AND c.purchased_tokens=s.paid_tokens::bigint+s.bonus_tokens
                AND (r.credited=0 OR (l.telegram_user_id=s.account_id
