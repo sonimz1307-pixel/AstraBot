@@ -38,7 +38,7 @@ def check_verified(db):
         CREATE TABLE partner_commissions(id uuid,partner_user_id bigint,referred_user_id bigint,
             payment_provider text,source_payment_id text,payment_amount_rub numeric,
             purchased_tokens integer,status text,commission_amount_rub numeric);
-        CREATE TABLE nabex_tbank_orders(id uuid,user_id bigint,state text,plan_code text,
+        CREATE TABLE nabex_tbank_orders(id uuid,user_id bigint,bank_payment_id text,state text,plan_code text,
             amount_kopecks bigint,tokens integer);
         CREATE TABLE yookassa_payment_intents(payment_id text,user_id bigint,state text,
             provider_status text,payment_type text,plan_code text,amount_rub numeric,tokens integer);
