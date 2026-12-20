@@ -246,6 +246,35 @@ def deliver_partner(order):
     return result
 
 
+async def route_partner_delivery(order):
+    import os
+
+    if order.get("plan_code"):
+        return {"ok": True, "skipped": "subscription"}
+
+    mode = os.getenv("PARTNER_REWARDS_MODE", "rub").strip().lower()
+    if mode == "rub":
+        return await asyncio.to_thread(deliver_partner, order)
+    if mode != "tokens":
+        raise RuntimeError("Partner reward mode requires review")
+
+    from queue_redis import enqueue_reliable_job
+
+    source_id = "tb-" + str(UUID(str(order["id"])))
+    job_id = "partner:recovery:tbank:" + source_id
+    queue = os.getenv("PARTNER_EVENTS_QUEUE_NAME", "").strip() or "partner_events"
+    receipt = await enqueue_reliable_job({
+        "kind": "partner_topup",
+        "job_id": job_id,
+        "payment_provider": "tbank",
+        "source_payment_id": source_id,
+        "requires_token_routing": True,
+    }, queue_name=queue)
+    if receipt != job_id:
+        raise RuntimeError("Partner event enqueue not confirmed")
+    return {"ok": True, "queued": True}
+
+
 def finish_delivery(order):
     supabase.table(TABLE).update({"next_check_at": None}).eq("id", order["id"]).eq("state", "applied").execute()
 
@@ -282,7 +311,7 @@ async def reconcile(order, *, confirmed_notice=False):
             raise RuntimeError("Ожидаем подтверждение списания от Т-Банка.")
     if state == "applied" and (order["state"] != "applied" or order["next_check_at"] is not None):
         results = await asyncio.gather(
-            asyncio.to_thread(deliver_partner, order),
+            route_partner_delivery(order),
             asyncio.wait_for(tbank_chat.confirm_if_registered(order), timeout=8),
             return_exceptions=True,
         )
