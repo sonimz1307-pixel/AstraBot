@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 import re
 import uuid
 from typing import Any, Dict, List, Optional
@@ -194,7 +195,9 @@ def patch_wan3_charge_meta(
         if original_meta is None:
             query = query.is_("meta", "null")
         else:
-            query = query.eq("meta", original_meta)
+            # PostgREST expects JSON text for JSONB equality filters.
+            # A Python dict may stringify with single quotes and be invalid JSON.
+            query = query.filter("meta", "eq", json.dumps(original_meta, separators=(",", ":")))
         response = query.select("id").execute()
         if list(getattr(response, "data", None) or []):
             return True
