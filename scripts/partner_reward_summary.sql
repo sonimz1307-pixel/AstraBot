@@ -56,7 +56,7 @@ BEGIN
        OR (SELECT count(*) FROM partner_rewards_private.approved a
            WHERE a.account_id=owner_row.account_id)<>n
        OR coalesce((SELECT k.tenths FROM partner_rewards_private.carry k
-                    WHERE k.account_id=owner_row.account_id),CASE WHEN n=0 THEN 0 ELSE -1 END)<>mod(tenths,10)
+                    WHERE k.account_id=owner_row.account_id),CASE WHEN mod(tenths,10)=0 THEN 0 ELSE -1 END)<>mod(tenths,10)
        OR EXISTS (SELECT 1 FROM public.partner_payouts p
                   WHERE p.partner_user_id=owner_row.partner_id AND p.status IN ('pending','processing'))
     THEN RETURN pending; END IF;
