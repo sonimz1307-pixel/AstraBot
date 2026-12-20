@@ -503,7 +503,9 @@ AS $$
       LEFT JOIN partner_rewards_private.provider_refund_evidence proof
         ON proof.provider=e.provider AND proof.payment_id=e.payment_id
      WHERE proof.verified_at IS NULL
-        OR proof.verified_at < now()-interval '2 minutes'
+        OR (proof.verified_at < now()-interval '2 minutes'
+            AND proof.refund_detected IS NOT TRUE
+            AND proof.refunded_amount_kop=0)
      ORDER BY proof.verified_at ASC NULLS FIRST,e.created_at ASC
      LIMIT greatest(1,least(coalesce(p_limit,100),500));
 $$;
