@@ -869,6 +869,42 @@ def run(dsn):
             assert db.execute("SELECT count(*),count(telegram_id) FROM partner_rewards_private.reviewed_accounts").fetchone()==(271,213)
             assert db.execute("SELECT count(*) FROM partner_rewards_private.cash_exclusion_reviews_by_partner").fetchone()==(0,)
             assert db.execute("SELECT sum(available_balance_rub+pending_payout_balance_rub) FROM public.partner_balances").fetchone()==(42.5,)
+            db.execute("""
+                SET LOCAL partner.reviewer='999';
+                SET LOCAL partner.available_rub='11';
+                DELETE FROM partner_rewards_private.cutover;
+                ALTER TABLE public.partner_payouts ADD COLUMN amount_rub numeric;
+                DELETE FROM public.partner_payouts;
+                INSERT INTO public.partner_payouts VALUES (12,'pending',30);
+                UPDATE public.partner_balances SET
+                  available_balance_rub=CASE WHEN partner_user_id<=11 THEN 1 ELSE 0 END,
+                  pending_payout_balance_rub=CASE WHEN partner_user_id=12 THEN 30 ELSE 0 END,
+                  earned_total_rub=CASE WHEN partner_user_id<=11 THEN 1 WHEN partner_user_id=12 THEN 30 ELSE 0 END;
+            """)
+            db.execute(Path(__file__).with_name("partner_legacy_reserve.sql").read_text())
+            capture=Path(__file__).with_name("partner_reserve_capture.sql").read_text()
+            def denied_capture(change):
+                try:
+                    with db.transaction(force_rollback=True):
+                        db.execute(change)
+                        db.execute(capture)
+                except psycopg.errors.RaiseException:
+                    return
+                raise AssertionError(change)
+            for change in ("UPDATE public.partner_payouts SET partner_user_id=1",
+                           "UPDATE public.partner_payouts SET amount_rub=31",
+                           "UPDATE public.partner_balances SET paid_total_rub=1",
+                           "UPDATE public.workspace_accounts SET telegram_user_id=NULL WHERE id=1",
+                           "SET LOCAL partner.reviewer='0'"):
+                denied_capture(change)
+            db.execute(capture)
+            denied_capture("SELECT 1")
+            assert db.execute("SELECT count(*),sum(available),sum(pending) FROM partner_rewards_private.legacy_reserve").fetchone()==(12,11,30)
+            assert db.execute("SELECT count(*) FROM partner_rewards_private.cash_exclusion_reviews_by_partner WHERE reviewed_by=999").fetchone()==(271,)
+            assert db.execute("SELECT count(*) FROM partner_rewards_private.cutover").fetchone()==(0,)
+            assert db.execute("SELECT status,amount_rub FROM public.partner_payouts").fetchall()==[("pending",30)]
+            assert db.execute("SELECT sum(available_balance_rub),sum(pending_payout_balance_rub) FROM public.partner_balances").fetchone()==(11,30)
+
         check_schema_audit(db, installed=True)
         from check_partner_payout_race_pg import check_payout_races
         check_payout_races(db, dsn)
