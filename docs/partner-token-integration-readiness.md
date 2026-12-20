@@ -141,6 +141,12 @@ destination labels. This is a reference for staging acceptance, not the
 deployed payout function. Four same-key callers must receive one ID. Key
 reuse with a changed amount or destination must fail. Separate partners
 can use the same key. Failure before commit must release the reservation.
-Independent keys must not overdraw the available balance. If funds cover
-both, two independent keys can produce two payouts. Do not claim cross-device
-duplicate prevention without a shared intent or an explicit business rule.
+Independent keys must not overdraw the available balance. The proposed rule
+groups matching partner, amount and synthetic destination while a request
+is pending or processing. Each additional key binds to the original payout,
+including after payment or rejection. A new key may start another matching
+request only after the previous one leaves those states. This also delays
+intentional identical concurrent requests. Different destinations remain
+independent. Before adoption, agree on the business rule and verify a reliable
+destination identifier. Never use card last-four digits alone. The fixture
+does not define the deployed RPC or its response for a rejected replay.
