@@ -231,13 +231,15 @@ class Payments(unittest.IsolatedAsyncioTestCase):
     async def test_failed_telegram_edit_preserves_retry_and_partner_processing(self):
         order = dict(ORDER, state="applied")
         self.confirm_message.side_effect = TimeoutError()
-        self.assertEqual((await bank.reconcile(order))["status"], "applied")
-        self.partner.assert_called_once_with(order)
-        self.finish.assert_not_called()
-        self.confirm_message.side_effect = None
-        await bank.reconcile(order)
-        self.finish.assert_called_once_with(order)
-        self.apply.assert_not_called()
+        with patch.object(bank, "bank_call", new=AsyncMock(return_value=proof())) as call:
+            self.assertEqual((await bank.reconcile(order))["status"], "applied")
+            self.partner.assert_called_once_with(order)
+            self.finish.assert_not_called()
+            self.confirm_message.side_effect = None
+            await bank.reconcile(order)
+            self.finish.assert_called_once_with(order)
+            self.apply.assert_not_called()
+            self.assertEqual(call.await_count, 2)
 
     def test_chat_return_opens_bot_without_start_command(self):
         with patch.dict(os.environ, {"TELEGRAM_BOT_USERNAME": "@NabexDemoBot"}):
