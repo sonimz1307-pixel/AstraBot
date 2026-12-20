@@ -69,8 +69,6 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_partner_provider_refund_evidence_sql.py' -v
       - name: Verify read-only provider refund evidence reconciler
         run: python -m unittest discover -s tests -p 'test_partner_refund_evidence.py' -v
-      - name: Verify opt-in recurring partner refund auditor worker
-        run: python -m unittest discover -s tests -p 'test_partner_refund_audit_worker.py' -v
       - name: Verify zero and fractional carry handling in partner token summary
         run: python -m unittest discover -s tests -p 'test_partner_reward_summary_carry.py' -v
       - name: Verify isolated token purchase events and cash-liability gates
@@ -80,4 +78,4 @@ jobs:
       - name: Verify offline partner token credit, provider refund evidence and ledger idempotency in PostgreSQL
         run: python scripts/check_partner_credit_pg.py
       - name: Compile partner queue code
-        run: python -m py_compile worker_chat.py worker_partner_events.py worker_partner_refund_audit.py app/services/partner_program.py app/services/partner_refund_evidence.py
+        run: python -m py_compile worker_chat.py worker_partner_events.py app/services/partner_program.py app/services/partner_refund_evidence.py
