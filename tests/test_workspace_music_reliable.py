@@ -113,6 +113,48 @@ class WorkspaceMusicReliableWorkerTests(unittest.TestCase):
         refund.assert_called_once()
         failed.assert_called_once()
 
+    async def test_seedance_ambiguous_enqueue_never_refunds(self):
+        job = {"job_id": "seedance-ambiguous-1"}
+        with patch.object(ww, "enqueue_reliable_job", new=AsyncMock(side_effect=RuntimeError("receipt unverifiable"))), \
+             patch.object(ww, "reliable_job_was_enqueued", new=AsyncMock(return_value=None)), \
+             patch.object(ww, "_update_workspace_generation") as update, \
+             patch.object(ww, "_workspace_seedance25_refund_once", new=AsyncMock()) as refund:
+            with self.assertRaises(HTTPException) as raised:
+                await ww._workspace_seedance25_enqueue_with_recovery(
+                    job=job, generation_id="seedance-generation-1", user_id=123,
+                    tokens=4, refund_reason="seedance25_video_refund", charge_ref_id=str(uuid4()),
+                )
+        self.assertEqual(raised.exception.status_code, 503)
+        self.assertIn("не запускай задачу повторно", raised.exception.detail)
+        update.assert_called_once()
+        refund.assert_not_awaited()
+
+    async def test_seedance_live_stream_proof_is_success_without_refund(self):
+        job = {"job_id": "seedance-confirmed-1"}
+        with patch.object(ww, "enqueue_reliable_job", new=AsyncMock(side_effect=RuntimeError("lost reply"))), \
+             patch.object(ww, "reliable_job_was_enqueued", new=AsyncMock(return_value=True)), \
+             patch.object(ww, "_workspace_seedance25_refund_once", new=AsyncMock()) as refund:
+            await ww._workspace_seedance25_enqueue_with_recovery(
+                job=job, generation_id="seedance-generation-2", user_id=123,
+                tokens=4, refund_reason="seedance25_video_refund", charge_ref_id=str(uuid4()),
+            )
+        refund.assert_not_awaited()
+
+    async def test_seedance_refunds_only_after_negative_enqueue_proof(self):
+        job = {"job_id": "seedance-not-enqueued-1"}
+        with patch.object(ww, "enqueue_reliable_job", new=AsyncMock(side_effect=RuntimeError("no receipt"))), \
+             patch.object(ww, "reliable_job_was_enqueued", new=AsyncMock(return_value=False)), \
+             patch.object(ww, "_workspace_seedance25_refund_once", new=AsyncMock()) as refund, \
+             patch.object(ww, "_mark_workspace_generation_failed") as failed:
+            with self.assertRaises(HTTPException) as raised:
+                await ww._workspace_seedance25_enqueue_with_recovery(
+                    job=job, generation_id="seedance-generation-3", user_id=123,
+                    tokens=4, refund_reason="seedance25_video_refund", charge_ref_id=str(uuid4()),
+                )
+        self.assertEqual(raised.exception.status_code, 503)
+        refund.assert_awaited_once()
+        failed.assert_called_once()
+
 
 class WorkspaceMusicProcessorTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
