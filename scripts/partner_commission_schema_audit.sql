@@ -61,11 +61,19 @@ SELECT n.nspname AS schema_name,
        pg_get_userbyid(p.proowner) AS owner
 FROM pg_catalog.pg_proc p
 JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
-WHERE n.nspname = 'public'
-  AND p.proname IN (
-      'partner_apply_topup_commission',
-      'partner_apply_topup_commission_guarded'
-  )
+WHERE (n.nspname = 'public' AND p.proname IN (
+          'partner_apply_topup_commission',
+          'partner_apply_topup_commission_guarded',
+          'nabex_balance_change',
+          'nabex_partner_reward_summary',
+          'nabex_prepare_partner_token_purchase',
+          'nabex_credit_verified_partner_purchase',
+          'nabex_list_partner_token_payments_for_refund_audit'
+      ))
+   OR (n.nspname = 'partner_rewards_private' AND p.proname IN (
+          'credit', 'credit_verified', 'prepare_token_purchase',
+          'credit_token_purchase_verified', 'record_provider_refund_evidence'
+      ))
 ORDER BY p.proname, pg_get_function_identity_arguments(p.oid);
 
 -- 2) Exact column definitions for the partner and payment source tables.
@@ -131,12 +139,18 @@ SELECT n.nspname AS schema_name, p.proname AS function_name,
        pg_get_userbyid(p.proowner) AS owner
 FROM pg_catalog.pg_proc p
 JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
-WHERE n.nspname = 'public'
-  AND p.proname IN (
-      'nabex_balance_change',
-      'nabex_partner_reward_summary',
-      'partner_apply_topup_commission_guarded'
-  )
+WHERE (n.nspname = 'public' AND p.proname IN (
+          'nabex_balance_change', 'nabex_partner_reward_summary',
+          'partner_apply_topup_commission_guarded',
+          'nabex_prepare_partner_token_purchase',
+          'nabex_credit_verified_partner_purchase',
+          'nabex_record_provider_refund_evidence',
+          'nabex_list_partner_token_payments_for_refund_audit'
+      ))
+   OR (n.nspname = 'partner_rewards_private' AND p.proname IN (
+          'credit', 'credit_verified', 'prepare_token_purchase',
+          'credit_token_purchase_verified', 'record_provider_refund_evidence'
+      ))
 ORDER BY p.proname, pg_get_function_identity_arguments(p.oid);
 
 -- 6) Effective grants on the private schema and critical RPCs.
@@ -149,6 +163,11 @@ CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(n.nspacl, pg_catalog.acldefaul
 LEFT JOIN pg_catalog.pg_roles r ON r.oid=x.grantee
 WHERE n.nspname = 'partner_rewards_private'
 ORDER BY grantee, privilege_type;
+
+SELECT table_schema, table_name, grantee, privilege_type, is_grantable
+FROM information_schema.table_privileges
+WHERE table_schema = 'partner_rewards_private'
+ORDER BY table_name, grantee, privilege_type;
 
 SELECT routine_schema, routine_name, specific_name, grantee, privilege_type
 FROM information_schema.routine_privileges
