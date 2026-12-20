@@ -33,6 +33,11 @@ class ProviderRefundEvidenceSql(unittest.TestCase):
         self.assertIn("proof.verified_at < now() - interval '5 minutes'", SQL)
         self.assertIn("proof.verified_at > now() + interval '30 seconds'", SQL)
 
+    def test_refund_evidence_is_monotonic_and_amount_mismatch_fails_closed(self):
+        self.assertIn("GREATEST(current_evidence.refunded_amount_kop", SQL)
+        self.assertIn("current_evidence.refunded_amount_kop > EXCLUDED.refunded_amount_kop", SQL)
+        self.assertIn("Provider evidence amount/currency conflicts with existing payment", SQL)
+
     def test_idempotent_replay_rechecks_refund_evidence_before_return(self):
         evidence = SQL.index("Provider payment/refund evidence is invalid or stale")
         replay = SQL.index("IF prior.commission_id IS NOT NULL")
