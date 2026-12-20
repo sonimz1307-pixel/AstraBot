@@ -35,8 +35,8 @@ Previously audited payment volume:
 At a 10% cash commission, the comparable cash reward is RUB 7,588.50.
 
 At the historical average acquisition ratio:
-- implied paid token quantity: about 180,105.5 tokens;
-- partner reward at 10%: about 18,010.55 tokens;
+- implied paid token quantity: about 180,086.08 tokens;
+- partner reward at 10%: about 18,008.61 tokens;
 - acquisition-cost equivalent: about RUB 7,588.50.
 
 Direct economic-cost difference at the historical average: approximately RUB 0, before payment fees, actual marginal COGS, redemption behavior, taxes, and timing effects.
