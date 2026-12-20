@@ -74,6 +74,29 @@ def _require_verified_rub_amount(payment: Dict[str, Any]) -> Decimal:
         raise RuntimeError("YooKassa amount value has invalid precision")
     return quantized
 
+def _verified_refunded_rub_amount(payment: Dict[str, Any]) -> Decimal:
+    """Parse provider-reported cumulative refunds; missing means no refunds."""
+    refund_obj = payment.get("refunded_amount")
+    if refund_obj is None:
+        return Decimal("0.00")
+    if not isinstance(refund_obj, dict):
+        raise RuntimeError("YooKassa refunded_amount is invalid")
+    currency = str(refund_obj.get("currency") or "").strip().upper()
+    if currency != "RUB":
+        raise RuntimeError(f"YooKassa refund currency mismatch: {currency or 'missing'}")
+    raw_value = refund_obj.get("value")
+    if raw_value is None or str(raw_value).strip() == "":
+        raise RuntimeError("YooKassa refund amount is missing")
+    try:
+        amount = Decimal(str(raw_value).strip())
+        quantized = amount.quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError) as exc:
+        raise RuntimeError("YooKassa refund amount is invalid") from exc
+    if not amount.is_finite() or amount < 0 or amount != quantized:
+        raise RuntimeError("YooKassa refund amount is invalid")
+    return quantized
+
+
 def _same_user(a: int, b: int) -> bool:
     if int(a or 0) <= 0 or int(b or 0) <= 0:
         return False
@@ -126,6 +149,7 @@ async def reconcile_yookassa_payment(
     # Financial proof must be complete. Never use the stored sale intent as a
     # substitute for a missing provider amount/currency.
     verified_amount = _require_verified_rub_amount(verified)
+    refunded_amount = _verified_refunded_rub_amount(verified)
     amount_rub = float(verified_amount)
 
     md = verified.get("metadata") if isinstance(verified.get("metadata"), dict) else {}
@@ -188,6 +212,11 @@ async def reconcile_yookassa_payment(
     # Never silently downgrade an already-credited payment to pending/canceled:
     # refunds and reversals require a separate, evidence-backed accounting flow.
     if str(intent.get("state") or "").strip().lower() == "applied":
+        if refunded_amount > 0:
+            raise RuntimeError(
+                f"Previously applied YooKassa payment has provider-confirmed refund "
+                f"of {refunded_amount:.2f} RUB; refund accounting review is required"
+            )
         if provider_status != "succeeded" or not paid:
             raise RuntimeError(
                 "Previously applied YooKassa payment changed provider state; "
