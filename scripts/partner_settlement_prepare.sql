@@ -218,7 +218,7 @@ RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog
-AS $
+AS $function$
 DECLARE
     receipt partner_rewards_private.receipts;
 BEGIN
@@ -233,7 +233,7 @@ BEGIN
         'ledger_id', receipt.ledger_id
     );
 END;
-$;
+$function$;
 REVOKE ALL ON FUNCTION public.nabex_credit_verified_partner_reward(uuid)
     FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.nabex_credit_verified_partner_reward(uuid)
