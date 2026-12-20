@@ -1931,7 +1931,7 @@ async def _run_partner_token_refund_audit_once() -> Dict[str, Any]:
         _assert_chat_lock_owned(lease)
         from app.services.partner_refund_evidence import refresh_due_partner_token_evidence
 
-        batch_size = max(1, min(int(os.getenv("PARTNER_TOKEN_REFUND_AUDIT_BATCH_SIZE", "100") or "100"), 100))
+        batch_size = max(1, min(int(os.getenv("PARTNER_TOKEN_REFUND_AUDIT_BATCH_SIZE", "25") or "25"), 100))
         result = await refresh_due_partner_token_evidence(limit=batch_size)
         _assert_chat_lock_owned(lease)
         return result
@@ -1958,9 +1958,9 @@ async def _partner_token_refund_audit_loop() -> None:
             )
 
         try:
-            interval = int(os.getenv("PARTNER_TOKEN_REFUND_AUDIT_INTERVAL_SEC", "90") or "90")
+            interval = int(os.getenv("PARTNER_TOKEN_REFUND_AUDIT_INTERVAL_SEC", "120") or "120")
         except (TypeError, ValueError):
-            interval = 90
+            interval = 120
         await asyncio.sleep(max(30, min(interval, 300)))
 
 
