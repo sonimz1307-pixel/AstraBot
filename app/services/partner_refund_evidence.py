@@ -6,6 +6,8 @@ fresh, normalized provider observations for the guarded SQL credit path.
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict
@@ -112,3 +114,58 @@ async def refresh_yookassa_evidence(payment_id: str) -> Dict[str, Any]:
     return _write(provider="yookassa", payment_id=pid, status=status,
                   gross_kop=gross, refunded_kop=refunded,
                   provider_updated_at=payment.get("captured_at"))
+
+
+async def refresh_due_partner_token_evidence(limit: int = 100) -> Dict[str, Any]:
+    """Refresh old/missing provider evidence for token purchases; never credits tokens."""
+    enabled = os.getenv("PARTNER_TOKEN_REFUND_AUDIT_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+    mode = os.getenv("PARTNER_REWARDS_MODE", "rub").strip().lower()
+    if not enabled or mode != "tokens":
+        return {"ok": True, "enabled": False, "checked": 0, "refreshed": 0, "failed": 0}
+    if supabase is None:
+        raise RuntimeError("Provider evidence store is unavailable")
+
+    batch_size = max(1, min(int(limit or 100), 500))
+    response = await asyncio.to_thread(
+        lambda: supabase.rpc(
+            "nabex_list_partner_token_payments_for_refund_audit",
+            {"p_limit": batch_size},
+        ).execute()
+    )
+    rows = getattr(response, "data", None) or []
+    refreshed = 0
+    failed = 0
+    errors = []
+    for row in rows:
+        provider = str(row.get("provider") or "").strip().lower()
+        payment_id = str(row.get("payment_id") or "").strip()
+        try:
+            if not payment_id:
+                raise RuntimeError("Payment ID is missing from refund audit queue")
+            if provider == "tbank":
+                order_id = str(row.get("order_id") or "").strip()
+                if not order_id:
+                    raise RuntimeError("T-Bank order ID is missing from refund audit queue")
+                await refresh_tbank_evidence(order_id)
+            elif provider == "yookassa":
+                await refresh_yookassa_evidence(payment_id)
+            else:
+                raise RuntimeError("Unsupported provider in refund audit queue")
+            refreshed += 1
+        except Exception as exc:
+            failed += 1
+            errors.append({
+                "provider": provider,
+                "payment_id": payment_id,
+                "error": type(exc).__name__,
+            })
+            logging.exception("Partner token refund evidence refresh failed for %s", provider or "unknown")
+
+    return {
+        "ok": failed == 0,
+        "enabled": True,
+        "checked": len(rows),
+        "refreshed": refreshed,
+        "failed": failed,
+        "errors": errors[:20],
+    }
