@@ -2752,7 +2752,8 @@
       if (!cash) {
         partnerTerms.textContent = tokens ? "Получайте 10% от оплаченных токенов друзей. Бонусы и возвраты не учитываются." : "Приглашайте друзей по вашей ссылке";
         const {credited_tokens: credited, earned_tokens: total} = partner;
-        const ready = tokens && partner.status === "ready" && [credited,total].every(n => Number.isSafeInteger(n) && n >= 0) && credited <= total;
+        const ready = tokens && partner.status === "ready" && [credited,total].every(n => Number.isSafeInteger(n) && n >= 0) && credited === total
+          && Number.isInteger(partner.carry_tenths) && partner.carry_tenths >= 0 && partner.carry_tenths < 10;
         const fmt = n => ready ? n.toLocaleString("ru-RU") + " ток." : "—";
         document.getElementById("refMonthIncome").textContent = fmt(credited);
         document.getElementById("refTotalIncome").textContent = fmt(total);

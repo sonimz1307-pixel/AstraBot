@@ -7594,7 +7594,8 @@ function partnerCashAllowed(data) {
 function partnerTokenSummary(data) {
   const { earned_tokens: earned, credited_tokens: credited } = data?.stats || {};
   const tokens = data?.mode === 'tokens';
-  const ready = tokens && data.status === 'ready' && [earned, credited].every(n => Number.isSafeInteger(n) && n >= 0) && earned >= credited;
+  const ready = tokens && data.ok === true && data.status === 'ready' && [earned, credited].every(n => Number.isSafeInteger(n) && n >= 0) && earned === credited
+    && Number.isInteger(data.stats.carry_tenths) && data.stats.carry_tenths >= 0 && data.stats.carry_tenths < 10;
   const message = ready ? 'Начислено ' + earned.toLocaleString('ru-RU') + ' ток. · Зачислено на баланс ' + credited.toLocaleString('ru-RU') + ' ток.'
     : tokens ? 'Сверяем начисления. Вывод на карту отключён.' : 'Данные о начислениях пока недоступны.';
   return '<div class="profile-card" role="status"><h3>Партнёрская программа</h3>' +

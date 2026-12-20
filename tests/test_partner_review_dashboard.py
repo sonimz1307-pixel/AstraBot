@@ -1,4 +1,5 @@
 import ast
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -48,3 +49,16 @@ class ReviewDashboard(unittest.TestCase):
             for excluded in ("*", "card", "comment", "note"):
                 self.assertNotIn(excluded, fields)
         self.assertEqual(self.api["admin_payout_columns"]("rub"), "*")
+
+    def test_partner_token_views(self):
+        subprocess.run(["node", "tests/partner_token_views.mjs"], check=True, timeout=15)
+
+    def test_rpc_failure_clears_previous_result_on_both_channels(self):
+        execute = self.db.rpc.return_value.execute
+        for channel in ("workspace", "telegram"):
+            execute.side_effect = None
+            execute.return_value.data = dict(status="ready", earned_tokens=21, credited_tokens=21, carry_tenths=5)
+            lookup = self.api["partner_token_summary"]
+            self.assertEqual(lookup(self.db, channel, 5)["status"], "ready")
+            execute.side_effect = TimeoutError()
+            self.assertEqual(lookup(self.db, channel, 5), {"status": "review"})
