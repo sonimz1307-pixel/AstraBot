@@ -289,13 +289,15 @@ def check_token_purchase_events(db):
         INSERT INTO partner_rewards_private.reviewed_accounts
             (partner_id,account_id,telegram_id,expected_count,expected_tenths,reviewed_at)
         VALUES (141,161,181,0,0,now()),(143,163,183,0,0,now()),(145,165,185,0,0,now());
+    """)
+    db.execute(Path(__file__).with_name("partner_token_purchase_events.sql").read_text())
+    db.execute("""
         INSERT INTO partner_rewards_private.cash_exclusion_reviews_by_partner
             (partner_id,reviewed_by,review_reference,reviewed_at)
         VALUES (141,999,'offline-review-141',now()),
                (143,999,'offline-review-143',now()),
                (145,999,'offline-review-145',now());
     """)
-    db.execute(Path(__file__).with_name("partner_token_purchase_events.sql").read_text())
 
     def stage(provider, partner, buyer, account_id):
         payment_id = str(700000000 + partner) if provider == "tbank" else f"yk-token-{partner}"
