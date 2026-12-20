@@ -23,4 +23,4 @@ class PartnerCopy(unittest.TestCase):
         src = Path("main.py").read_text(encoding="utf-8")
         for line in src.splitlines():
             if re.search(r"партнер|партн[её]р|referr|partner|commission", line, re.I):
-                self.assertNotRegex(line, r"(?i)(?:до|up to)\s*\\d+\s*%|\b(?:15|20|30)\s*%")
+                self.assertNotRegex(line, r"(?i)(?:до|up to)\s*\d+\s*%|\b(?:15|20|30)\s*%")
