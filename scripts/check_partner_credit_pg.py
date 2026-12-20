@@ -441,6 +441,28 @@ def check_token_purchase_events(db):
     assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',181)").fetchone()[0] == expected_summary
     assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',141)").fetchone()[0] == {"status":"review"}
 
+    db.execute(Path(__file__).with_name("partner_telegram_summary.sql").read_text())
+    with db.transaction(force_rollback=True):
+        db.execute("""
+            CREATE TABLE public.bot_user_balance(telegram_user_id bigint PRIMARY KEY);
+            INSERT INTO partner_rewards_private.reviewed_accounts
+              (partner_id,account_id,telegram_id,expected_count,expected_tenths,reviewed_at)
+              VALUES (641,641,641,0,0,now());
+            INSERT INTO partner_rewards_private.cash_exclusion_reviews_by_partner
+              VALUES (641,999,'offline-review-641',now());
+        """)
+        def telegram():
+            return db.execute("SELECT public.nabex_partner_reward_summary('telegram',641)").fetchone()[0]
+        assert telegram() == {"status":"review"}
+        db.execute("INSERT INTO public.bot_user_balance VALUES (641)")
+        assert telegram() == {"status":"ready","earned_tokens":0,"credited_tokens":0,"carry_tenths":0}
+        db.execute("INSERT INTO public.workspace_accounts VALUES (642,641)")
+        assert telegram() == {"status":"review"}
+        db.execute("UPDATE public.workspace_accounts SET id=641,telegram_user_id=642 WHERE id=642")
+        assert telegram() == {"status":"review"}
+    db.execute("CREATE TABLE public.bot_user_balance(telegram_user_id bigint PRIMARY KEY)")
+    assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',181)").fetchone()[0] == expected_summary
+
     def review_rows(expected_gaps=(), expected_sources=()):
         report = Path(__file__).with_name("partner_token_refund_review.sql").read_text()
         cursor = db.execute(report)
