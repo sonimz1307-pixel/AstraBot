@@ -3,6 +3,8 @@ import os
 import pathlib
 import unittest
 from unittest.mock import AsyncMock, patch
+
+from fastapi import HTTPException
 from uuid import uuid4
 
 os.environ.setdefault("REDIS_URL", "redis://127.0.0.1:6379/15")
@@ -67,6 +69,49 @@ class WorkspaceMusicReliableWorkerTests(unittest.TestCase):
         self.assertIn('ref_id = str(uuid4()) if cost > 0 else ""', source)
         self.assertIn("queue_name=WORKSPACE_MUSIC_QUEUE_NAME", source)
         self.assertIn("await enqueue_reliable_job(", source)
+
+    async def test_ambiguous_enqueue_keeps_charge_and_never_refunds(self):
+        job = {"job_id": "music-ambiguous-1"}
+        with patch.object(ww, "enqueue_reliable_job", new=AsyncMock(side_effect=RuntimeError("receipt unverifiable"))), \
+             patch.object(ww, "reliable_job_was_enqueued", new=AsyncMock(return_value=None)), \
+             patch.object(ww, "_update_workspace_music_generation") as update, \
+             patch.object(ww, "add_tokens") as refund:
+            with self.assertRaises(HTTPException) as raised:
+                await ww._workspace_music_enqueue_with_recovery(
+                    job=job, generation_id="generation-ambiguous", user_id=123,
+                    cost=4, charge_reason="music_charge", charge_ref_id="charge-ambiguous",
+                )
+        self.assertEqual(raised.exception.status_code, 503)
+        self.assertIn("не отправляй запрос повторно", raised.exception.detail)
+        update.assert_called_once()
+        refund.assert_not_called()
+
+    async def test_confirmed_stream_entry_is_success_without_refund(self):
+        job = {"job_id": "music-confirmed-1"}
+        with patch.object(ww, "enqueue_reliable_job", new=AsyncMock(side_effect=RuntimeError("lost reply"))), \
+             patch.object(ww, "reliable_job_was_enqueued", new=AsyncMock(return_value=True)), \
+             patch.object(ww, "add_tokens") as refund:
+            await ww._workspace_music_enqueue_with_recovery(
+                job=job, generation_id="generation-confirmed", user_id=123,
+                cost=4, charge_reason="music_charge", charge_ref_id="charge-confirmed",
+            )
+        refund.assert_not_called()
+
+    async def test_refund_only_after_redis_proves_no_enqueue(self):
+        job = {"job_id": "music-not-enqueued-1"}
+        with patch.object(ww, "enqueue_reliable_job", new=AsyncMock(side_effect=RuntimeError("no receipt"))), \
+             patch.object(ww, "reliable_job_was_enqueued", new=AsyncMock(return_value=False)), \
+             patch.object(ww, "ledger_ref_exists", side_effect=[True, False, True]), \
+             patch.object(ww, "add_tokens") as refund, \
+             patch.object(ww, "_mark_workspace_music_failed") as failed:
+            with self.assertRaises(HTTPException) as raised:
+                await ww._workspace_music_enqueue_with_recovery(
+                    job=job, generation_id="generation-not-enqueued", user_id=123,
+                    cost=4, charge_reason="music_charge", charge_ref_id="charge-not-enqueued",
+                )
+        self.assertEqual(raised.exception.status_code, 503)
+        refund.assert_called_once()
+        failed.assert_called_once()
 
 
 class WorkspaceMusicProcessorTests(unittest.IsolatedAsyncioTestCase):
