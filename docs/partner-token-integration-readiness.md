@@ -76,10 +76,10 @@ Then the existing verified-credit principles can be reused:
 The branch now also contains:
 - `public.nabex_list_partner_token_payments_for_refund_audit()`: bounded service-role-only queue that selects token purchase events with missing or older-than-two-minute provider evidence.
 - `refresh_due_partner_token_evidence()`: refreshes T-Bank GetState and YooKassa payment/refund state; one failed provider lookup does not prevent other rows from being checked.
-- `worker_partner_refund_audit.py`: dedicated opt-in worker. It is inert unless both `PARTNER_REWARDS_MODE=tokens` and `PARTNER_TOKEN_REFUND_AUDIT_ENABLED=1` are explicitly set. It only refreshes evidence; it never credits tokens or changes balances.
-- PostgreSQL tests for the stale-evidence queue, and unit tests for worker opt-in and provider failures.
+- Existing `worker_chat.py` now runs the opt-in audit loop under a Redis distributed lease, so multiple chat-worker replicas do not duplicate provider status requests. It is inert unless both `PARTNER_REWARDS_MODE=tokens` and `PARTNER_TOKEN_REFUND_AUDIT_ENABLED=1` are explicitly set. It only refreshes evidence; it never credits tokens or changes balances.
+- PostgreSQL tests for the stale-evidence queue, and unit tests for worker opt-in, Redis lease protection and provider failures.
 
-This is source/CI preparation only. The worker has not been deployed or enabled. The summary requires evidence no older than five minutes; if the audit worker falls behind or provider access fails, the UI fails closed to review rather than displaying stale verified totals.
+This is source/CI preparation only. The updated chat worker has not been deployed with token mode enabled. The summary requires evidence no older than five minutes; if the audit worker falls behind or provider access fails, the UI fails closed to review rather than displaying stale verified totals.
 
 ## Remaining checks before integration
 
