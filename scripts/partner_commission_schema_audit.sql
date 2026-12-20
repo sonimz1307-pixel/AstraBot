@@ -20,6 +20,38 @@ WHERE n.nspname IN ('public','partner_rewards_private')
   AND c.relkind IN ('r','p','v','m','S','f')
 ORDER BY n.nspname,c.relname;
 
+-- Role attributes, memberships, and schema default privileges.
+SELECT rolname, rolsuper, rolbypassrls, rolcanlogin, rolinherit
+FROM pg_catalog.pg_roles
+WHERE rolname IN ('postgres','service_role','authenticated','anon')
+ORDER BY rolname;
+
+SELECT pg_get_userbyid(m.member) AS member,
+       pg_get_userbyid(m.roleid) AS granted_role,
+       m.admin_option, m.inherit_option, m.set_option
+FROM pg_catalog.pg_auth_members m
+WHERE pg_get_userbyid(m.member) IN ('service_role','authenticated','anon')
+   OR pg_get_userbyid(m.roleid) IN ('service_role','authenticated','anon')
+ORDER BY member,granted_role;
+
+SELECT n.nspname AS schema_name, pg_get_userbyid(d.defaclrole) AS owner,
+       d.defaclobjtype, d.defaclacl
+FROM pg_catalog.pg_default_acl d
+LEFT JOIN pg_catalog.pg_namespace n ON n.oid=d.defaclnamespace
+WHERE n.nspname IN ('public','partner_rewards_private')
+ORDER BY n.nspname,d.defaclobjtype;
+
+-- Row-level security policies on partner and private reward objects.
+SELECT schemaname, tablename, policyname, permissive, roles,
+       cmd, qual, with_check
+FROM pg_catalog.pg_policies
+WHERE schemaname IN ('public','partner_rewards_private')
+  AND (schemaname='partner_rewards_private'
+       OR tablename IN ('partner_profiles','partner_referrals','partner_commissions',
+                        'partner_balances','partner_payouts','nabex_tbank_orders',
+                        'yookassa_payment_intents','workspace_accounts','bot_balance_ledger'))
+ORDER BY schemaname,tablename,policyname;
+
 -- 1) Exact deployed commission RPC definitions.
 SELECT n.nspname AS schema_name,
        p.proname AS function_name,
