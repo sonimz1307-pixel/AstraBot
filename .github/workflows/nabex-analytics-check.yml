@@ -2,7 +2,7 @@ name: NABEX analytics verification
 on:
   workflow_dispatch:
   pull_request:
-    branches: [feature/nabex-analytics]
+    branches: [feature/nabex-analytics, feature/kling3-kie-new-recovery-20261219]
   push:
     branches: [feature/nabex-analytics, feature/partner-program-telegram-ux-security, feature/nabex-analytics-happywan]
 permissions:
@@ -121,6 +121,7 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_seedance25_worker_processor.py' -v
       - run: python -m unittest discover -s tests -p 'test_seedance25_prompt_validation.py' -v
       - run: python -m unittest discover -s tests -p 'test_kling3_kie_reliable_worker.py' -v
+      - run: python -m unittest discover -s tests -p 'test_wan3_charge_meta_cas.py' -v
       - run: python -m unittest discover -s tests -p 'test_kling3_sql_charge_candidate.py' -v
       - run: python -m unittest discover -s tests -p 'test_kling3_sql_refund_candidate.py' -v
       - run: python -m unittest discover -s tests -p 'test_workspace_music_reliable.py' -v
