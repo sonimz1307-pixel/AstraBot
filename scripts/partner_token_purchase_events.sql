@@ -489,4 +489,26 @@ REVOKE ALL ON FUNCTION public.nabex_partner_reward_summary(text,bigint)
 GRANT EXECUTE ON FUNCTION public.nabex_partner_reward_summary(text,bigint)
     TO service_role;
 
+-- Bounded service-role queue for periodic post-credit refund reconciliation.
+-- Old/missing evidence is surfaced first; a failed refresh remains due and retries.
+CREATE FUNCTION public.nabex_list_partner_token_payments_for_refund_audit(
+    p_limit integer DEFAULT 100
+) RETURNS TABLE(provider text,payment_id text,order_id uuid)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+    SELECT e.provider,e.payment_id,e.order_id
+      FROM partner_rewards_private.token_purchase_events e
+      LEFT JOIN partner_rewards_private.provider_refund_evidence proof
+        ON proof.provider=e.provider AND proof.payment_id=e.payment_id
+     WHERE proof.verified_at IS NULL
+        OR proof.verified_at < now()-interval '2 minutes'
+     ORDER BY proof.verified_at ASC NULLS FIRST,e.created_at ASC
+     LIMIT greatest(1,least(coalesce(p_limit,100),500));
+$$;
+REVOKE ALL ON FUNCTION public.nabex_list_partner_token_payments_for_refund_audit(integer)
+    FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.nabex_list_partner_token_payments_for_refund_audit(integer)
+    TO service_role;
+
 COMMIT;
