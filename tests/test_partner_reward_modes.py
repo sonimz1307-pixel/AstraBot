@@ -36,9 +36,9 @@ class RewardModes(unittest.TestCase):
                  and isinstance(n.func, ast.Name) and n.func.id == "_ensure_partner_balance"]
         self.assertEqual(len(calls), 3)
         for call in calls:
-            expr = parents[call]
-            guard = parents[expr]
+            guard = parents[call]
             self.assertIsInstance(guard, ast.If)
+            self.assertIn(call, guard.body)
             self.assertEqual(ast.unparse(guard.test), "partner_rewards_mode() == 'rub'")
 
     def test_only_verified_telegram_reads_summary(self):
