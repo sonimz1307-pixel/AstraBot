@@ -392,6 +392,14 @@ def check_token_purchase_events(db):
          WHERE telegram_user_id IN (161,163) AND reason='partner_token_reward'
     """).fetchone()[0] == 2
 
+    # Stale evidence must also hide a previously credited reward from the UI.
+    db.execute("""
+        UPDATE partner_rewards_private.provider_refund_evidence
+           SET refunded_amount_kop=0, verified_at=now()-interval '6 minutes'
+         WHERE provider='tbank' AND payment_id=%s
+    """, (tbank_pid,))
+    assert db.execute("SELECT public.nabex_partner_reward_summary('workspace',141)").fetchone()[0] == {"status":"review"}
+
     # Existing unpaid RUB liabilities block token-mode settlement.
     db.execute("""
         INSERT INTO public.partner_balances
