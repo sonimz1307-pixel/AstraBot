@@ -35,7 +35,7 @@ def _calls(node):
     }
 
 
-class WorkspaceMusicReliableWorkerTests(unittest.TestCase):
+class WorkspaceMusicReliableWorkerTests(unittest.IsolatedAsyncioTestCase):
     def test_workspace_media_worker_starts_dedicated_music_consumer(self):
         tree = _tree("worker_workspace_media.py")
         main = _function(tree, "main")
