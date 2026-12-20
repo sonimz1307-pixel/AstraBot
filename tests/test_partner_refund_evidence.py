@@ -85,5 +85,57 @@ class ProviderRefreshTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(write.call_args.kwargs["refunded_kop"], 2345)
 
 
+
+class PartnerTokenAuditSweepTests(unittest.IsolatedAsyncioTestCase):
+    async def test_disabled_audit_makes_no_provider_or_database_calls(self):
+        with patch.dict("os.environ", {
+            "PARTNER_REWARDS_MODE": "rub",
+            "PARTNER_TOKEN_REFUND_AUDIT_ENABLED": "1",
+        }, clear=False), patch.object(evidence, "supabase") as db, \\
+             patch.object(evidence, "refresh_tbank_evidence", new=AsyncMock()) as tbank, \\
+             patch.object(evidence, "refresh_yookassa_evidence", new=AsyncMock()) as yookassa:
+            result = await evidence.refresh_due_partner_token_evidence()
+        self.assertFalse(result["enabled"])
+        db.rpc.assert_not_called()
+        tbank.assert_not_awaited()
+        yookassa.assert_not_awaited()
+
+    async def test_audit_refreshes_both_providers_and_reports_failures(self):
+        db = MagicMock()
+        db.rpc.return_value.execute.return_value.data = [
+            {"provider": "tbank", "payment_id": "1001", "order_id": "order-1"},
+            {"provider": "yookassa", "payment_id": "yk-2", "order_id": None},
+            {"provider": "unknown", "payment_id": "bad", "order_id": None},
+        ]
+        with patch.dict("os.environ", {
+            "PARTNER_REWARDS_MODE": "tokens",
+            "PARTNER_TOKEN_REFUND_AUDIT_ENABLED": "true",
+        }, clear=False), patch.object(evidence, "supabase", db), \\
+             patch.object(evidence, "refresh_tbank_evidence", new=AsyncMock(return_value={"ok": True})) as tbank, \\
+             patch.object(evidence, "refresh_yookassa_evidence", new=AsyncMock(return_value={"ok": True})) as yookassa:
+            result = await evidence.refresh_due_partner_token_evidence(limit=999)
+        self.assertEqual(result["checked"], 3)
+        self.assertEqual(result["refreshed"], 2)
+        self.assertEqual(result["failed"], 1)
+        db.rpc.assert_called_once_with(
+            "nabex_list_partner_token_payments_for_refund_audit", {"p_limit": 500}
+        )
+        tbank.assert_awaited_once_with("order-1")
+        yookassa.assert_awaited_once_with("yk-2")
+
+    async def test_missing_tbank_order_is_failed_closed(self):
+        db = MagicMock()
+        db.rpc.return_value.execute.return_value.data = [
+            {"provider": "tbank", "payment_id": "1001", "order_id": None},
+        ]
+        with patch.dict("os.environ", {
+            "PARTNER_REWARDS_MODE": "tokens",
+            "PARTNER_TOKEN_REFUND_AUDIT_ENABLED": "1",
+        }, clear=False), patch.object(evidence, "supabase", db):
+            result = await evidence.refresh_due_partner_token_evidence()
+        self.assertEqual(result["failed"], 1)
+        self.assertFalse(result["ok"])
+
+
 if __name__ == "__main__":
     unittest.main()
