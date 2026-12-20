@@ -10,6 +10,7 @@ def resolve_payment(store, provider, source_id, cutoff):
         table = "nabex_tbank_orders"
         fields = "id,bank_payment_id,applied_at,state"
         key, value = "bank_payment_id", source_id
+        alternate = None
         if source_id.startswith("tb-"):
             try:
                 value = str(UUID(source_id[3:]))
@@ -18,14 +19,18 @@ def resolve_payment(store, provider, source_id, cutoff):
             key = "id"
         else:
             try:
-                value = str(UUID(source_id))
-                key = "id"
+                alternate = str(UUID(source_id))
             except ValueError:
                 pass
     else:
         table, fields = "yookassa_payment_intents", "payment_id,applied_at,state"
         key, value = "payment_id", source_id
     rows = store.table(table).select(fields).eq(key, value).limit(2).execute().data
+    if provider == "tbank" and alternate is not None:
+        other = store.table(table).select(fields).eq("id", alternate).limit(2).execute().data
+        if not isinstance(rows, list) or not isinstance(other, list) or len(rows) > 1 or len(other) > 1:
+            return {"route": "review"}
+        rows = list({str(row["id"]): row for row in rows + other}.values())
     if not isinstance(rows, list) or len(rows) != 1 or rows[0].get("state") != "applied":
         return {"route": "review"}
     row = rows[0]
