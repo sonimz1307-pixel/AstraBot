@@ -177,6 +177,8 @@ WHERE routine_schema IN ('public','partner_rewards_private')
       'nabex_partner_reward_summary',
       'nabex_prepare_partner_token_purchase',
       'nabex_credit_verified_partner_purchase',
+      'nabex_record_provider_refund_evidence',
+      'nabex_list_partner_token_payments_for_refund_audit',
       'credit_token_purchase_verified',
       'prepare_token_purchase',
       'record_provider_refund_evidence'
