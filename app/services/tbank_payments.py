@@ -256,12 +256,22 @@ def cancel_pending(order):
 
 async def reconcile(order, *, confirmed_notice=False):
     state = order["state"]
-    if state == "pending" or (confirmed_notice and state == "canceled"):
+    # Revalidate previously applied orders with the provider too. A local
+    # "applied" marker is not evidence that a later refund/reversal did not occur.
+    if state in {"pending", "applied"} or (confirmed_notice and state == "canceled"):
         proof = await bank_call("GetState", {"PaymentId": order["bank_payment_id"]})
         if not matches_order(proof, order):
             raise RuntimeError("Ответ Т-Банка не совпадает с заказом.")
         status = proof.get("Status")
-        if status == "CONFIRMED":
+        if state == "applied":
+            if status != "CONFIRMED":
+                # Never silently mutate credited token balances here. A refund or
+                # reversal must enter a separately audited refund workflow.
+                raise RuntimeError(
+                    "Ранее оплаченный заказ изменил статус в Т-Банке; "
+                    "требуется отдельная сверка возврата/отзыва платежа."
+                )
+        elif status == "CONFIRMED":
             await asyncio.to_thread(apply_confirmed, order)
             state = "applied"
         elif status in CANCELED:
