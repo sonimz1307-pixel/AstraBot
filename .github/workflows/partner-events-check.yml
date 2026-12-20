@@ -43,5 +43,17 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_partner_topup_idempotency_postgres.py' -v
       - name: Verify isolated partner worker entrypoint
         run: python -m unittest discover -s tests -p 'test_partner_events_entrypoint.py' -v
+      - name: Verify fixed 10 percent partner wording across site surfaces
+        run: python -m unittest discover -s tests -p 'test_partner_rate_copy.py' -v
+      - name: Verify token reward dashboard and payout read-only guards
+        run: python -m unittest discover -s tests -p 'test_partner_review_dashboard.py' -v
+      - name: Verify partner reward mode and verified Telegram identity
+        run: python -m unittest discover -s tests -p 'test_partner_reward_modes.py' -v
+      - name: Verify read-only partner payment preflight
+        run: python -m unittest discover -s tests -p 'test_partner_token_preflight.py' -v
+      - name: Verify exact token reward preview and fractional carry
+        run: python -m unittest discover -s tests -p 'test_partner_token_preview.py' -v
+      - name: Verify complete partner batch export and reconciliation
+        run: python -m unittest discover -s tests -p 'test_partner_batch_report.py' -v
       - name: Compile partner queue code
         run: python -m py_compile worker_chat.py worker_partner_events.py app/services/partner_program.py
