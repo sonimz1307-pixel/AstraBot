@@ -33,6 +33,13 @@ class PartnerCommissionSchemaAudit(unittest.TestCase):
         self.assertIn("pg_catalog.aclexplode", SQL)
         self.assertIn("information_schema.routine_privileges", SQL)
 
+    def test_audits_private_reward_schema_objects_and_rls(self):
+        self.assertIn("partner_rewards_private", SQL)
+        self.assertIn("c.relrowsecurity", SQL)
+        self.assertIn("c.relforcerowsecurity", SQL)
+        self.assertIn("pg_get_userbyid(c.relowner)", SQL)
+        self.assertIn("OR c.table_schema = 'partner_rewards_private'", SQL)
+
     def test_covers_constraints_indexes_and_triggers(self):
         self.assertIn("pg_get_constraintdef", SQL)
         self.assertIn("pg_catalog.pg_indexes", SQL)
