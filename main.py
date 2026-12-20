@@ -10458,12 +10458,18 @@ async def yookassa_webhook(request: Request):
     if not isinstance(obj, dict):
         return {"ok": True}
 
-    payment_id = str(obj.get("id") or "").strip()
-    if not payment_id:
+    # YooKassa refund notifications identify the original payment via
+    # object.payment_id; object.id is the refund ID and must not be used to
+    # fetch a payment. Reconcile the original payment against the provider API.
+    if event == "refund.succeeded":
+        payment_id = str(obj.get("payment_id") or "").strip()
+    elif event in {"payment.succeeded", "payment.canceled"}:
+        payment_id = str(obj.get("id") or "").strip()
+    else:
         return {"ok": True}
 
-    if event not in {"payment.succeeded", "payment.canceled"}:
-        return {"ok": True}
+    if not payment_id:
+        return Response(status_code=400, content="missing payment id")
 
     try:
         result = await reconcile_yookassa_payment(payment_id, source="webhook", expected_account=account)
