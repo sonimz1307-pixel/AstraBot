@@ -9222,7 +9222,10 @@ async function sendLockedPartnerPayout(slot) {
     if (!current()) return;
     if (!retrying && (e?.status === 400 || e?.status === 422)) {
       clearKey();
-      toast('error', 'Заявка отклонена', String(e.message || e));
+      const known = ['Недостаточно средств для вывода.', 'Проверь номер карты и ФИО.',
+        'Минимальная сумма вывода — 1000 ₽.'];
+      toast('error', 'Заявка отклонена', known.includes(e.message) ? e.message :
+        'Проверьте условия вывода и реквизиты. Если ошибка повторится, обратитесь в поддержку.');
     } else {
       toast('error', 'Статус заявки не подтверждён', 'Проверьте историю выплат перед повторной отправкой.');
       session.loaded = false;

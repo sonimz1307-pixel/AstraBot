@@ -260,3 +260,19 @@ for (const [status, title] of [['paid', 'Выплата уже выполнен�
   assert.deepEqual(messages, [['info', title]]);
   assert.equal(storage.data.size, 0);
 }
+
+for (const status of [400, 422, 500]) {
+  const messages = [];
+  const submit = runInNewContext(extract(site, 'async function submitPartnerPayout(',
+    'async function loadVoices(') + 'submitPartnerPayout', {
+    ...browserStorage(), crypto: {randomUUID}, state: {authToken: 'test', partner: {}},
+    requireAuth: () => true, partnerCashAllowed: () => true,
+    partnerDashboard: () => ({profile: {user_id: 41}}), render() {}, loadPartnerDashboard() {},
+    document: {getElementById: () => ({value: '0000000000001234'})},
+    toast: (...args) => messages.push(args),
+    apiFetch: async () => { throw Object.assign(new Error('PrivateMemo 0000000000001234'), {status}); }
+  });
+  await submit();
+  assert.equal(messages.length, 1);
+  assert.doesNotMatch(JSON.stringify(messages), /PrivateMemo|0000000000001234/);
+}

@@ -1061,7 +1061,7 @@ async def _partner_payout_handle_text_state(
                 _set_mode(chat_id, user_id, "chat")
                 await tg_send_message(chat_id, "Баланс изменился и этой суммы уже недостаточно. Открой выплату заново.", reply_markup={"inline_keyboard": [[{"text": "💸 Открыть выплаты", "callback_data": "partner_payout:start"}]]})
                 return True
-            await tg_send_message(chat_id, f"Не удалось создать выплату: {msg}")
+            await tg_send_message(chat_id, "Не удалось создать выплату. Проверь условия вывода или обратись в поддержку.")
             return True
         except Exception as exc:
             error_text = str(exc)
@@ -1080,12 +1080,11 @@ async def _partner_payout_handle_text_state(
                 return True
             # Keep the same idempotency key and state. If the DB committed but the
             # network reply was lost, repeating the card returns the original payout.
-            technical = re.sub(r"(?<!\d)(?:\d[\s\-]*){16,19}(?!\d)", "[CARD]", error_text[:180]) or type(exc).__name__
             await tg_send_message(
                 chat_id,
-                "⚠️ Не удалось получить подтверждение от сервера.\n"
-                "Не создавай новую заявку вручную. Пришли тот же номер карты ещё раз — защита от дублей вернёт уже созданную выплату, если она успела сохраниться.\n\n"
-                f"Техническая ошибка: {technical}",
+                "⚠️ Не удалось подтвердить статус заявки. Проверь историю выплат. "
+                "Не создавай новую заявку до выяснения статуса. Если нужна помощь, обратись в поддержку.",
+                reply_markup={"inline_keyboard": [[{"text": "🧾 История выплат", "callback_data": "partner_payout:history"}]]},
             )
             return True
 

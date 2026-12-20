@@ -290,6 +290,53 @@ class PartnerProgramTests(unittest.TestCase):
             self.assertNotIn("0000000000001234", text)
             db.rpc.assert_called_once()
 
+    def test_payout_errors_do_not_echo_payment_details(self):
+        import ast
+        import asyncio
+        from pathlib import Path
+        from unittest.mock import AsyncMock
+
+        class HttpError(Exception):
+            def __init__(self, status_code, detail):
+                self.status_code, self.detail = status_code, detail
+
+        def function(path, name):
+            return next(f for f in ast.parse(Path(path).read_text()).body
+                        if isinstance(f, ast.AsyncFunctionDef) and f.name == name)
+
+        endpoint = function("app/routers/partner_program_api.py", "partner_create_payout")
+        endpoint.decorator_list = []
+        endpoint.args.defaults = []
+        handler = function("main.py", "_partner_payout_handle_text_state")
+        # Run the actual exception handlers without invoking Telegram or the RPC.
+        block = next(t for t in ast.walk(handler) if isinstance(t, ast.Try)
+                     and "create_partner_payout" in ast.unparse(t.body[0]))
+        block.body = ast.parse("raise injected").body
+        handler.body = [block]
+        scope = dict(HTTPException=HttpError, PartnerProgramError=partner.PartnerProgramError,
+                     _uid_from_user=lambda user: 41, tg_send_message=AsyncMock())
+        tree = ast.Module(body=[endpoint, handler], type_ignores=[])
+        exec(compile("from __future__ import annotations\n" + ast.unparse(tree), "handlers", "exec"), scope)
+        payload = SimpleNamespace(amount_rub=1500, card_number="0000000000001234",
+                                  card_holder_name="PrivateName", comment="PrivateMemo",
+                                  idempotency_key="private_request_key")
+        sensitive = "sql_debug 0000000000001234 PrivateName PrivateMemo private_request_key"
+        for error, status in ((RuntimeError(sensitive), 500),
+                              (partner.PartnerProgramError(sensitive), 400),
+                              (RuntimeError("bad_card " + sensitive), 400)):
+            scope["injected"] = error
+            scope["create_partner_payout"] = MagicMock(side_effect=error)
+            with self.assertRaises(HttpError) as caught:
+                asyncio.run(scope[endpoint.name](payload, MagicMock(), {}))
+            self.assertEqual(caught.exception.status_code, status)
+            sender = scope["tg_send_message"]
+            sender.reset_mock()
+            asyncio.run(scope[handler.name](41, 41, ""))
+            sender.assert_awaited_once()
+            for word in sensitive.split():
+                self.assertNotIn(word, caught.exception.detail)
+                self.assertNotIn(word, str(sender.await_args))
+
     def test_payout_rejects_invalid_idempotency_key_before_rpc(self):
         sb = MagicMock()
         with patch.object(partner, "_require_supabase", return_value=sb):
