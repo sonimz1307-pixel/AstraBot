@@ -239,7 +239,7 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
             payment_amount_rub=100.0,
             purchased_tokens=10,
             payment_provider='yookassa',
-            meta={'payment_type': 'topup', 'reconcile_source': 'webhook', 'payment_id': 'payment-1'},
+            meta={'payment_type': 'topup', 'reconcile_source': 'reconcile', 'payment_id': 'payment-1'},
         )
 
     async def test_partner_failure_retries_without_double_token_credit(self):
