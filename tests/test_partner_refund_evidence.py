@@ -33,6 +33,7 @@ class ProviderEvidenceTests(unittest.TestCase):
         self.assertEqual(name, "nabex_record_provider_refund_evidence")
         self.assertEqual(args["p_payment_id"], "123")
         self.assertNotIn("raw_payload", args)
+        self.assertFalse(args["p_refund_detected"])
         db.rpc.return_value.execute.assert_called_once()
 
 
@@ -55,7 +56,8 @@ class ProviderRefreshTests(unittest.IsolatedAsyncioTestCase):
         proof = {"Status": "PARTIAL_REFUNDED", "Amount": 10000, "Currency": 643}
         _, write = await self._tbank(proof)
         self.assertEqual(write.call_args.kwargs["gross_kop"], 12345)
-        self.assertEqual(write.call_args.kwargs["refunded_kop"], 2345)
+        self.assertEqual(write.call_args.kwargs["refunded_kop"], 0)
+        self.assertTrue(write.call_args.kwargs["refund_detected"])
 
     async def test_tbank_getstate_without_currency_uses_rub_terminal_default(self):
         proof = {"Status": "CONFIRMED", "Amount": 12345}
@@ -97,6 +99,7 @@ class ProviderRefreshTests(unittest.IsolatedAsyncioTestCase):
             await evidence.refresh_yookassa_evidence("yk-123")
         self.assertEqual(write.call_args.kwargs["gross_kop"], 12345)
         self.assertEqual(write.call_args.kwargs["refunded_kop"], 2345)
+        self.assertTrue(write.call_args.kwargs["refund_detected"])
 
 
 
