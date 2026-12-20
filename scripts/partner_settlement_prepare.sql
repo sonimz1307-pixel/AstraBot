@@ -86,7 +86,7 @@ BEGIN
     IF EXISTS (
         SELECT 1 FROM public.partner_payouts p
          WHERE p.partner_user_id = c.partner_user_id
-           AND lower(btrim(coalesce(p.status,''))) <> 'rejected'
+           AND lower(btrim(coalesce(p.status::text,''))) <> 'rejected'
     ) THEN
         RETURN jsonb_build_object('status','review_required','reason','payout_history_requires_allocation_review');
     END IF;
