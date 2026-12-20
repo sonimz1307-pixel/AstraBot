@@ -543,9 +543,9 @@ def check_token_purchase_events(db):
     """, (tbank_pid,))
     db.execute("""
         INSERT INTO partner_rewards_private.token_purchase_events
-            (provider,payment_id,partner_id,buyer_id,account_id,amount_kop,paid_tokens)
-        VALUES ('yookassa','fixture-no-records',147,148,167,58000,60),
-               ('yookassa','fixture-no-receipt',149,150,169,58000,60)
+            (provider,payment_id,partner_id,buyer_id,account_id,amount_kop,paid_tokens,purchase_type)
+        VALUES ('yookassa','fixture-no-records',147,148,167,58000,60,'topup'),
+               ('yookassa','fixture-no-receipt',149,150,169,58000,60,'topup')
     """)
     db.execute("""
         SELECT public.nabex_record_provider_refund_evidence(
