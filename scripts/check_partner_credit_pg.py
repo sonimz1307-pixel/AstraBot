@@ -1,9 +1,10 @@
-"""Offline only. Requires pgserver and psycopg[binary]. Never reads a production DSN."""
+"""Offline only. Uses a disposable local PostgreSQL DSN or optional pgserver; never reads production."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+import os
 import socket
 import subprocess
 import psycopg
