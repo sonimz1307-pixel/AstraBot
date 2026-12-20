@@ -431,6 +431,9 @@ BEGIN
              AND a.provider=e.provider AND a.payment_id=e.payment_id
              AND a.account_id=e.account_id AND a.buyer_id=e.buyer_id
              AND a.net_paid_tokens=e.paid_tokens
+             AND proof.provider_status=CASE WHEN e.provider='tbank' THEN 'CONFIRMED' ELSE 'succeeded' END
+             AND proof.currency='RUB' AND proof.gross_amount_kop=e.amount_kop
+             AND proof.refunded_amount_kop=0
              AND r.commission_id IS NOT NULL
              AND (r.credited=0 AND r.ledger_id IS NULL OR
                   r.credited>0 AND l.telegram_user_id=e.account_id
@@ -440,6 +443,8 @@ BEGIN
       FROM partner_rewards_private.token_purchase_events e
       LEFT JOIN partner_rewards_private.approved a ON a.commission_id=e.event_id
       LEFT JOIN partner_rewards_private.receipts r ON r.commission_id=e.event_id
+      LEFT JOIN partner_rewards_private.provider_refund_evidence proof
+        ON proof.provider=e.provider AND proof.payment_id=e.payment_id
       LEFT JOIN public.bot_balance_ledger l ON l.id=r.ledger_id
      WHERE e.partner_id=owner_row.partner_id;
 
