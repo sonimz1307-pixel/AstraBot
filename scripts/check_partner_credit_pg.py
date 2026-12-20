@@ -416,6 +416,10 @@ def check_token_purchase_events(db):
          WHERE provider='tbank' AND payment_id=%s
     """, (tbank_pid,)).fetchone()
     assert retained == ("PARTIAL_REFUNDED",100,True), retained
+    assert db.execute(
+        "SELECT count(*) FROM public.nabex_list_partner_token_payments_for_refund_audit(10) WHERE payment_id=%s",
+        (tbank_pid,)
+    ).fetchone()[0] == 0
     assert db.execute("SELECT public.nabex_partner_reward_summary('workspace',141)").fetchone()[0] == {"status":"review"}
     try:
         db.execute("SELECT public.nabex_credit_verified_partner_purchase('tbank',%s)", (tbank_pid,))
