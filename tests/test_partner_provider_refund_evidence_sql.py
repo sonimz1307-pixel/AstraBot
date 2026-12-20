@@ -1,0 +1,31 @@
+import unittest
+from pathlib import Path
+
+SQL = (Path(__file__).resolve().parents[1] / "scripts/partner_verified_purchase.sql").read_text()
+
+
+class ProviderRefundEvidenceSql(unittest.TestCase):
+    def test_evidence_is_provider_scoped_and_unique(self):
+        self.assertIn("CREATE TABLE partner_rewards_private.provider_refund_evidence", SQL)
+        self.assertIn("PRIMARY KEY (provider,payment_id)", SQL)
+        self.assertIn("CHECK (currency = 'RUB')", SQL)
+        self.assertIn("CHECK (refunded_amount_kop <= gross_amount_kop)", SQL)
+        self.assertIn("REVOKE ALL ON partner_rewards_private.provider_refund_evidence FROM PUBLIC", SQL)
+
+    def test_credit_requires_fresh_full_payment_proof(self):
+        self.assertIn("FROM partner_rewards_private.provider_refund_evidence", SQL)
+        self.assertIn("FOR SHARE", SQL)
+        self.assertIn("THEN 'CONFIRMED' ELSE 'succeeded' END", SQL)
+        self.assertIn("proof.gross_amount_kop <> e.amount_kop", SQL)
+        self.assertIn("proof.refunded_amount_kop <> 0", SQL)
+        self.assertIn("proof.verified_at < now() - interval '5 minutes'", SQL)
+        self.assertIn("proof.verified_at > now() + interval '30 seconds'", SQL)
+
+    def test_refund_evidence_is_checked_before_ledger_credit(self):
+        evidence = SQL.index("Provider payment/refund evidence is invalid or stale")
+        ledger = SQL.index("RETURN partner_rewards_private.credit(cid)")
+        self.assertLess(evidence, ledger)
+
+
+if __name__ == "__main__":
+    unittest.main()
