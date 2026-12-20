@@ -183,7 +183,8 @@ def check_settlement_prepare(db):
     db.execute("""
         CREATE TABLE public.partner_balances(
             partner_user_id bigint, available_balance_rub numeric,
-            pending_payout_balance_rub numeric
+            pending_payout_balance_rub numeric, earned_total_rub numeric,
+            paid_total_rub numeric
         );
         INSERT INTO public.partner_balances VALUES (41,0,0);
     """)
@@ -277,6 +278,131 @@ def check_settlement_prepare(db):
     assert result == {"status": "review_required", "reason": "provider_evidence_missing_or_refunded"}
     print("PASS settlement preparation: T-Bank/YooKassa, identity, manual cash exclusion, payout/balance/refund gates")
 
+def check_token_purchase_events(db):
+    # Token-mode path must work without creating legacy RUB commission/balance rows.
+    db.execute("""
+        CREATE TABLE public.partner_profiles(user_id bigint PRIMARY KEY,status text);
+        INSERT INTO public.partner_profiles VALUES (141,'active'),(143,'active'),(145,'active');
+        INSERT INTO public.partner_referrals VALUES (141,142),(143,144),(145,146);
+        INSERT INTO partner_rewards_private.reviewed_accounts
+            (partner_id,account_id,telegram_id,expected_count,expected_tenths,reviewed_at)
+        VALUES (141,161,181,0,0,now()),(143,163,183,0,0,now()),(145,165,185,0,0,now());
+        INSERT INTO partner_rewards_private.cash_exclusion_reviews_by_partner
+            (partner_id,reviewed_by,review_reference,reviewed_at)
+        VALUES (141,999,'offline-review-141',now()),
+               (143,999,'offline-review-143',now()),
+               (145,999,'offline-review-145',now());
+    """)
+    db.execute(Path(__file__).with_name("partner_token_purchase_events.sql").read_text())
+
+    def stage(provider, partner, buyer, account_id):
+        payment_id = str(700000000 + partner) if provider == "tbank" else f"yk-token-{partner}"
+        order_id = uuid4() if provider == "tbank" else None
+        if provider == "tbank":
+            db.execute("""
+                INSERT INTO public.nabex_tbank_orders
+                    (id,user_id,bank_payment_id,state,plan_code,amount_kopecks,tokens)
+                VALUES (%s,%s,%s,'applied',NULL,58000,60)
+            """, (order_id,buyer,payment_id))
+            status = "CONFIRMED"
+        else:
+            db.execute("""
+                INSERT INTO public.yookassa_payment_intents
+                    (payment_id,user_id,state,provider_status,payment_type,plan_code,amount_rub,tokens)
+                VALUES (%s,%s,'applied','succeeded','topup',NULL,580,60)
+            """, (payment_id,buyer))
+            status = "succeeded"
+        db.execute("""
+            INSERT INTO partner_rewards_private.provider_refund_evidence
+                (provider,payment_id,provider_status,currency,gross_amount_kop,
+                 refunded_amount_kop,verified_at,provider_updated_at)
+            VALUES (%s,%s,%s,'RUB',58000,0,now(),now())
+        """, (provider,payment_id,status))
+        prepared = db.execute(
+            "SELECT public.nabex_prepare_partner_token_purchase(%s,%s)",
+            (provider,payment_id)
+        ).fetchone()[0]
+        assert prepared["status"] == "prepared", prepared
+        replay = db.execute(
+            "SELECT public.nabex_prepare_partner_token_purchase(%s,%s)",
+            (provider,payment_id)
+        ).fetchone()[0]
+        assert replay["status"] == "already_prepared", replay
+        credited = db.execute(
+            "SELECT public.nabex_credit_verified_partner_purchase(%s,%s)",
+            (provider,payment_id)
+        ).fetchone()[0]
+        assert credited["ok"] is True and credited["credited_tokens"] == 6, credited
+        replay_credit = db.execute(
+            "SELECT public.nabex_credit_verified_partner_purchase(%s,%s)",
+            (provider,payment_id)
+        ).fetchone()[0]
+        assert replay_credit == credited, replay_credit
+        assert db.execute("""
+            SELECT count(*) FROM partner_rewards_private.token_purchase_events
+            WHERE provider=%s AND payment_id=%s
+        """, (provider,payment_id)).fetchone()[0] == 1
+        assert db.execute("""
+            SELECT count(*) FROM partner_rewards_private.receipts
+            WHERE commission_id=%s
+        """, (credited["event_id"],)).fetchone()[0] == 1
+        assert db.execute("""
+            SELECT count(*) FROM public.partner_commissions WHERE partner_user_id=%s
+        """, (partner,)).fetchone()[0] == 0
+        assert db.execute("""
+            SELECT count(*) FROM public.partner_balances WHERE partner_user_id=%s
+        """, (partner,)).fetchone()[0] == 0
+        assert db.execute("""
+            SELECT count(*) FROM public.partner_payouts WHERE partner_user_id=%s
+        """, (partner,)).fetchone()[0] == 0
+        return payment_id, credited
+
+    tbank_pid, tbank_credit = stage("tbank",141,142,161)
+    yk_pid, yk_credit = stage("yookassa",143,144,163)
+
+    # A refund arriving after the first credit must block replay without a second ledger write.
+    db.execute("""
+        UPDATE partner_rewards_private.provider_refund_evidence
+           SET refunded_amount_kop=100
+         WHERE provider='tbank' AND payment_id=%s
+    """, (tbank_pid,))
+    try:
+        db.execute("SELECT public.nabex_credit_verified_partner_purchase('tbank',%s)", (tbank_pid,))
+    except psycopg.errors.RaiseException:
+        pass
+    else:
+        raise AssertionError("post-credit refund evidence was ignored")
+    assert db.execute("""
+        SELECT count(*) FROM public.bot_balance_ledger
+         WHERE telegram_user_id IN (161,163) AND reason='partner_token_reward'
+    """).fetchone()[0] == 2
+
+    # Existing unpaid RUB liabilities block token-mode settlement.
+    db.execute("""
+        INSERT INTO public.partner_balances
+            (partner_user_id,available_balance_rub,pending_payout_balance_rub,earned_total_rub,paid_total_rub)
+        VALUES (145,10,0,100,90)
+    """)
+    pid = "yk-token-145"
+    db.execute("""
+        INSERT INTO public.yookassa_payment_intents
+            (payment_id,user_id,state,provider_status,payment_type,plan_code,amount_rub,tokens)
+        VALUES (%s,146,'applied','succeeded','topup',NULL,580,60)
+    """, (pid,))
+    db.execute("""
+        INSERT INTO partner_rewards_private.provider_refund_evidence
+            (provider,payment_id,provider_status,currency,gross_amount_kop,
+             refunded_amount_kop,verified_at,provider_updated_at)
+        VALUES ('yookassa',%s,'succeeded','RUB',58000,0,now(),now())
+    """, (pid,))
+    blocked = db.execute(
+        "SELECT public.nabex_prepare_partner_token_purchase('yookassa',%s)", (pid,)
+    ).fetchone()[0]
+    assert blocked == {"status":"review_required","reason":"cash_liability_not_cleared"}, blocked
+
+    print("PASS isolated token purchase events: both providers, no RUB ledger writes, replay, post-credit refund and cash-liability gate")
+
+
 def run(dsn):
     with psycopg.connect(dsn, autocommit=True) as db:
         db.execute(FIXTURE)
@@ -343,6 +469,7 @@ def run(dsn):
         check_verified(db)
         check_summary(db)
         check_settlement_prepare(db)
+        check_token_purchase_events(db)
 
 
 if __name__ == "__main__":
