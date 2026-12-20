@@ -149,6 +149,26 @@ class PartnerProgramTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["reason"], "invalid_partner_rpc_response")
 
+    def test_topup_in_token_mode_never_calls_legacy_cash_commission_rpc(self):
+        sb = MagicMock()
+        for mode in ("tokens", "review"):
+            with self.subTest(mode=mode), patch.object(
+                partner, "_require_supabase", return_value=sb
+            ), patch.object(partner, "partner_rewards_mode", return_value=mode):
+                result = partner.apply_topup_event(
+                    referred_user_id=99,
+                    source_payment_id=f"payment-{mode}-001",
+                    payment_amount_rub=100,
+                    purchased_tokens=10,
+                    payment_provider="tbank",
+                )
+            self.assertFalse(result["ok"])
+            self.assertEqual(
+                result["reason"],
+                f"partner_rewards_mode_{mode}_requires_verified_settlement",
+            )
+        sb.rpc.assert_not_called()
+
     def test_invalid_topup_does_not_call_commission_rpc(self):
         sb = MagicMock()
         with patch.object(partner, "_require_supabase", return_value=sb):
