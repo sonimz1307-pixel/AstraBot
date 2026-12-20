@@ -69,6 +69,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_partner_provider_refund_evidence_sql.py' -v
       - name: Verify read-only provider refund evidence reconciler
         run: python -m unittest discover -s tests -p 'test_partner_refund_evidence.py' -v
+      - name: Verify Redis-locked recurring token refund audit loop
+        run: python -m unittest discover -s tests -p 'test_partner_token_refund_audit_worker.py' -v
       - name: Verify zero and fractional carry handling in partner token summary
         run: python -m unittest discover -s tests -p 'test_partner_reward_summary_carry.py' -v
       - name: Verify isolated token purchase events and cash-liability gates
