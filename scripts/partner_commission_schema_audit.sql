@@ -94,7 +94,7 @@ SELECT n.nspname AS schema_name,
        x.privilege_type,
        x.is_grantable
 FROM pg_catalog.pg_namespace n
-CROSS JOIN LATERAL aclexplode(coalesce(n.nspacl, acldefault('n',n.nspowner))) x
+CROSS JOIN LATERAL pg_catalog.aclexplode(coalesce(n.nspacl, pg_catalog.acldefault('n',n.nspowner))) x
 LEFT JOIN pg_catalog.pg_roles r ON r.oid=x.grantee
 WHERE n.nspname = 'partner_rewards_private'
 ORDER BY grantee, privilege_type;
