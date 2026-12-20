@@ -139,3 +139,27 @@ class PartnerTokenAuditSweepTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PartnerRefundAuditWorkerWiringTests(unittest.TestCase):
+    def test_worker_audit_is_explicitly_gated_and_uses_distributed_lease(self):
+        source = (Path(__file__).resolve().parents[1] / "worker_chat.py").read_text()
+        start = source.index("async def _run_partner_token_refund_audit_once")
+        end = source.index("async def _partner_token_refund_audit_loop", start)
+        once = source[start:end]
+        self.assertIn("PARTNER_TOKEN_REFUND_AUDIT_ENABLED", once)
+        self.assertIn('mode != "tokens"', once)
+        self.assertIn('return {"ok": True, "enabled": False', once)
+        self.assertIn('_redis_lock("partner-token-refund-audit")', once)
+        self.assertIn("_assert_chat_lock_owned(lease)", once)
+        self.assertIn("refresh_due_partner_token_evidence", once)
+
+    def test_worker_audit_has_bounded_batch_and_interval(self):
+        source = (Path(__file__).resolve().parents[1] / "worker_chat.py").read_text()
+        start = source.index("async def _run_partner_token_refund_audit_once")
+        end = source.index("async def main()", start)
+        audit = source[start:end]
+        self.assertIn("PARTNER_TOKEN_REFUND_AUDIT_BATCH_SIZE", audit)
+        self.assertIn("PARTNER_TOKEN_REFUND_AUDIT_INTERVAL_SEC", audit)
+        self.assertIn("max(60, min(interval, 3600))", audit)
+        self.assertIn("_partner_token_refund_audit_loop()", source[source.index("async def main()"):])
