@@ -52,6 +52,29 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
             # Each isolated async test owns a fresh loop; close the shared pool before it ends.
             await queue_redis._reset_redis_client(self.queue_name)
 
+    async def test_reconciler_requires_a_live_matching_entry_before_confirming(self):
+        from wan3_reliable import wan3_reliable_enqueue_known, wan3_release_enqueue_marker
+
+        args = dict(queue_name=self.queue_name, job_id=self.job_id)
+        key = queue_redis._reliable_dedupe_key(self.queue_name, self.job_id)
+        self.assertIs(await wan3_reliable_enqueue_known(**args), False)
+        await queue_redis.enqueue_reliable_job({"job_id": self.job_id}, self.queue_name)
+        self.assertIs(await wan3_reliable_enqueue_known(**args, make_durable=False), True)
+        self.assertGreater(await self.redis.ttl(key), 0)
+        self.assertIs(await wan3_reliable_enqueue_known(**args), True)
+        self.assertEqual(await self.redis.ttl(key), -1)
+        await wan3_release_enqueue_marker(**args)
+        self.assertGreater(await self.redis.ttl(key), 0)
+        await self.redis.xdel(self.stream, await self.redis.get(key))
+        self.assertIsNone(await wan3_reliable_enqueue_known(**args))
+        self.assertEqual(await self.redis.ttl(key), -1)
+        other = await self.redis.xadd(self.stream, {"job_id": "unrelated"})
+        for value in (other, "1", "broken"):
+            await self.redis.set(key, value, ex=60)
+            self.assertIsNone(await wan3_reliable_enqueue_known(**args))
+            self.assertEqual(await self.redis.ttl(key), -1)
+        self.assertEqual(await self.redis.xlen(self.stream), 1)
+
     async def test_enqueue_deduplicates_and_ack_clears_pending_entry(self):
         job = {
             "job_id": self.job_id,
@@ -82,6 +105,59 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
             queue_name=self.queue_name, job=received,
         ))
         self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
+
+    async def test_stale_dedupe_receipt_does_not_report_missing_stream_job_as_enqueued(self):
+        job = {
+            "job_id": self.job_id,
+            "kind": "tg_ai_chat",
+            "chat_id": 70004,
+            "user_id": 70004,
+            "text": "synthetic stale receipt test",
+        }
+        await queue_redis.enqueue_reliable_job(job, queue_name=self.queue_name)
+        receipt_key = queue_redis._reliable_dedupe_key(self.queue_name, self.job_id)
+        receipt = await self.redis.get(receipt_key)
+        self.assertRegex(str(receipt), r"^[0-9]+-[0-9]+$")
+        await self.redis.xdel(self.stream, receipt)
+
+        with self.assertRaisesRegex(RuntimeError, "Stream entry cannot be verified"):
+            await queue_redis.enqueue_reliable_job(job, queue_name=self.queue_name)
+
+        self.assertIsNone(await queue_redis.reliable_job_was_enqueued(
+            queue_name=self.queue_name, job_id=self.job_id,
+        ))
+        self.assertEqual(await self.redis.xlen(self.stream), 0)
+
+    async def test_receipt_for_another_job_is_inconclusive_and_blocks_retry(self):
+        receipt = await self.redis.xadd(self.stream, {"job_id": "other", "payload": "{}"})
+        key = queue_redis._reliable_dedupe_key(self.queue_name, self.job_id)
+        await self.redis.set(key, receipt)
+        self.assertIsNone(await queue_redis.reliable_job_was_enqueued(
+            queue_name=self.queue_name, job_id=self.job_id,
+        ))
+        with self.assertRaisesRegex(RuntimeError, "Stream entry cannot be verified"):
+            await queue_redis.enqueue_reliable_job({"job_id": self.job_id}, self.queue_name)
+        self.assertEqual(await self.redis.xlen(self.stream), 1)
+        self.assertEqual(await self.redis.get(key), receipt)
+
+    async def test_legacy_dedupe_receipt_fails_closed(self):
+        job = {
+            "job_id": self.job_id,
+            "kind": "tg_ai_chat",
+            "chat_id": 70005,
+            "user_id": 70005,
+            "text": "synthetic legacy receipt test",
+        }
+        receipt_key = queue_redis._reliable_dedupe_key(self.queue_name, self.job_id)
+        await self.redis.set(receipt_key, "1", ex=3600)
+
+        with self.assertRaisesRegex(RuntimeError, "Stream entry cannot be verified"):
+            await queue_redis.enqueue_reliable_job(job, queue_name=self.queue_name)
+
+        self.assertIsNone(await queue_redis.reliable_job_was_enqueued(
+            queue_name=self.queue_name, job_id=self.job_id,
+        ))
+        self.assertEqual(await self.redis.xlen(self.stream), 0)
 
     async def test_invalid_stream_payload_is_preserved_in_dead_letter_stream(self):
         await queue_redis._ensure_reliable_group(self.queue_name)
@@ -276,6 +352,15 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
         self.assertEqual(duplicate, {"status": "enqueued", "enqueued": True, "inserted": False})
         self.assertEqual(await self.redis.xlen(self.stream), 1)
 
+        other = await self.redis.xadd(self.stream, {"job_id": "unrelated", "payload": "{}"})
+        await self.redis.set(dedupe_key, other)
+        mismatch = await queue_redis.enqueue_reliable_submission_job(
+            job, self.queue_name, submission_nonce=nonce, owner_token="retry-owner",
+        )
+        self.assertEqual(mismatch, {"status": "receipt_unverifiable", "enqueued": False, "inserted": False})
+        self.assertEqual(await self.redis.xlen(self.stream), 2)
+        await self.redis.set(dedupe_key, stream_id)
+        await self.redis.xdel(self.stream, other)
         await self.redis.xdel(self.stream, stream_id)
         missing = await queue_redis.enqueue_reliable_submission_job(
             job, self.queue_name, submission_nonce=nonce, owner_token="retry-owner",
