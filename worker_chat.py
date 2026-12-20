@@ -1462,6 +1462,18 @@ async def process_partner_event(job: Dict[str, Any]) -> None:
         return
 
     if kind == "partner_topup":
+        if os.getenv("PARTNER_REWARDS_MODE", "rub").strip().lower() == "tokens":
+            from app.services.partner_token_delivery import deliver_token_reward
+
+            provider = str(job.get("payment_provider") or "").strip().lower()
+            if provider not in {"tbank", "yookassa"}:
+                raise RuntimeError("Partner token provider requires review")
+            result = await deliver_token_reward(
+                provider, str(job.get("source_payment_id") or "").strip()
+            )
+            if not isinstance(result, dict) or result.get("ok") is not True:
+                raise RuntimeError("Partner token delivery not confirmed")
+            return
         result = await asyncio.to_thread(
             lambda: apply_topup_event(
                 referred_user_id=int(job.get("referred_user_id") or 0),
