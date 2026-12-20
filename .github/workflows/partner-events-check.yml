@@ -75,6 +75,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_partner_reward_summary_carry.py' -v
       - name: Verify isolated token purchase events and cash-liability gates
         run: python -m unittest discover -s tests -p 'test_partner_token_purchase_events_sql.py' -v
+      - name: Verify partner token unit economics and site/Telegram pack parity
+        run: python -m unittest discover -s tests -p 'test_partner_token_economics.py' -v
       - name: Verify offline partner token credit, provider refund evidence and ledger idempotency in PostgreSQL
         run: python scripts/check_partner_credit_pg.py
       - name: Compile partner queue code
