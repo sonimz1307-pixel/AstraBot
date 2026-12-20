@@ -55,17 +55,10 @@ BEGIN
     SELECT * INTO STRICT e FROM partner_rewards_private.settlement
         WHERE commission_id = cid FOR UPDATE;
     SELECT * INTO prior FROM partner_rewards_private.receipts WHERE commission_id = cid;
-    IF FOUND THEN
-        IF NOT EXISTS (SELECT 1 FROM partner_rewards_private.approved a
-            WHERE a.commission_id = cid AND a.provider = e.provider AND a.payment_id = e.payment_id
-            AND a.account_id = e.account_id AND a.buyer_id = e.buyer_id
-            AND a.net_paid_tokens = e.paid_tokens) THEN
-            RAISE EXCEPTION 'Conflicting replay';
-        END IF;
-        RETURN prior;
-    END IF;
 
-    -- Re-check provider-authenticated refund state immediately before credit.
+    -- Re-check provider-authenticated refund state on every invocation, including
+    -- idempotent replays. A prior receipt prevents double credit, but must never
+    -- hide a refund/reversal that happened after the original credit.
     -- The evidence writer must call T-Bank GetState or YooKassa payment API;
     -- local order state and the original settlement snapshot are insufficient.
     SELECT * INTO STRICT proof
@@ -80,6 +73,16 @@ BEGIN
         OR proof.verified_at < now() - interval '5 minutes'
         OR proof.verified_at > now() + interval '30 seconds' THEN
         RAISE EXCEPTION 'Provider payment/refund evidence is invalid or stale';
+    END IF;
+
+    IF prior.commission_id IS NOT NULL THEN
+        IF NOT EXISTS (SELECT 1 FROM partner_rewards_private.approved a
+            WHERE a.commission_id = cid AND a.provider = e.provider AND a.payment_id = e.payment_id
+            AND a.account_id = e.account_id AND a.buyer_id = e.buyer_id
+            AND a.net_paid_tokens = e.paid_tokens) THEN
+            RAISE EXCEPTION 'Conflicting replay';
+        END IF;
+        RETURN prior;
     END IF;
 
     IF NOT e.cash_excluded OR e.refund_kop <> 0 THEN
