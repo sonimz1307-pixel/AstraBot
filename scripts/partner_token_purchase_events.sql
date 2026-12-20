@@ -99,6 +99,11 @@ BEGIN
         RETURN jsonb_build_object('status','review_required','reason','payment_not_eligible_topup');
     END IF;
 
+    IF EXISTS (SELECT 1 FROM public.partner_commissions c
+               WHERE c.source_payment_id IN (v_payment_id, 'tb-' || v_order_id::text, v_order_id::text)) THEN
+        RETURN jsonb_build_object('status','review_required','reason','legacy_payment_already_rewarded');
+    END IF;
+
     SELECT count(*),min(r.partner_user_id)
       INTO v_ref_count,v_partner
       FROM public.partner_referrals r WHERE r.referred_user_id=v_buyer;
@@ -279,6 +284,11 @@ BEGIN
        OR v_amount_kop IS DISTINCT FROM e.amount_kop
        OR v_tokens IS DISTINCT FROM e.paid_tokens THEN
         RAISE EXCEPTION 'Payment source changed after token event preparation';
+    END IF;
+
+    IF EXISTS (SELECT 1 FROM public.partner_commissions c
+               WHERE c.source_payment_id IN (e.payment_id, 'tb-' || e.order_id::text, e.order_id::text)) THEN
+        RAISE EXCEPTION 'Payment already has a legacy cash commission';
     END IF;
 
     SELECT count(*),min(r.partner_user_id) INTO v_count,v_partner
