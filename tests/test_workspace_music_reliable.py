@@ -71,6 +71,12 @@ class WorkspaceMusicReliableWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("await _workspace_music_enqueue_with_recovery(", source)
         self.assertIn("await enqueue_reliable_job(", source)
 
+    def test_seedance_route_never_refunds_after_confirmed_enqueue(self):
+        source = (ROOT / "app/routers/web_workspace_api.py").read_text(encoding="utf-8")
+        self.assertIn("seedance25_enqueue_confirmed = True", source)
+        self.assertIn('if provider == "seedance25" and seedance25_enqueue_confirmed:', source)
+        self.assertIn('elif provider == "seedance25" and seedance25_recovery_pending:', source)
+
     async def test_ambiguous_enqueue_keeps_charge_and_never_refunds(self):
         job = {"job_id": "music-ambiguous-1"}
         with patch.object(ww, "enqueue_reliable_job", new=AsyncMock(side_effect=RuntimeError("receipt unverifiable"))), \
