@@ -10417,6 +10417,106 @@ async def workspace_songwriter(payload: SongwriterPayload, user: Dict[str, Any] 
     return {"answer": answer}
 
 
+async def _workspace_music_enqueue_with_recovery(
+    *,
+    job: Dict[str, Any],
+    generation_id: str,
+    user_id: int,
+    cost: int,
+    charge_reason: str,
+    charge_ref_id: str,
+) -> None:
+    """Never refund a paid music job while its Redis enqueue outcome is ambiguous."""
+    queue_name = WORKSPACE_MUSIC_QUEUE_NAME
+    job_id = str(job.get("job_id") or "").strip()
+    try:
+        await enqueue_reliable_job(job, queue_name=queue_name)
+        return
+    except Exception as exc:
+        try:
+            proof = await reliable_job_was_enqueued(queue_name=queue_name, job_id=job_id)
+        except Exception:
+            proof = None
+
+        if proof is True:
+            print(
+                f"[workspace_music] enqueue confirmed after response loss job={job_id}",
+                flush=True,
+            )
+            return
+
+        if proof is None:
+            # A receipt without a verifiable live stream entry may mean the worker
+            # already ACKed the job. Keep the confirmed debit; never refund on guess.
+            try:
+                _update_workspace_music_generation(generation_id, {
+                    "status": "queued",
+                    "error_code": "queue_reconcile_pending",
+                    "error_message": str(exc)[:1000],
+                })
+            except Exception as persist_exc:
+                print(
+                    f"[workspace_music] ambiguous enqueue state persist failed generation={generation_id}: {persist_exc}",
+                    flush=True,
+                )
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Workspace Music: статус постановки в очередь сверяется. "
+                    "Токены не возвращены автоматически, не отправляй запрос повторно."
+                ),
+            ) from exc
+
+        # Redis proved that no enqueue receipt exists. Only this branch may refund.
+        if cost > 0:
+            try:
+                original_exists = ledger_ref_exists(reason=charge_reason, ref_id=charge_ref_id)
+                already_refunded = ledger_ref_exists(
+                    reason="workspace_music_refund", ref_id=charge_ref_id,
+                )
+                if not original_exists:
+                    _mark_workspace_music_failed(
+                        generation_id, "Confirmed debit was not found.", error_code="billing_unconfirmed",
+                    )
+                    raise HTTPException(
+                        status_code=503,
+                        detail="Списание не подтверждено. Повторно запрос не отправляй; требуется сверка.",
+                    ) from exc
+                if not already_refunded:
+                    add_tokens(
+                        user_id, int(cost), reason="workspace_music_refund", ref_id=charge_ref_id,
+                        meta={"origin": "workspace_music", "error": str(exc)[:300], "stage": "enqueue"},
+                    )
+                refund_confirmed = ledger_ref_exists(
+                    reason="workspace_music_refund", ref_id=charge_ref_id,
+                )
+            except HTTPException:
+                raise
+            except Exception as refund_exc:
+                print(
+                    f"[workspace_music] enqueue refund needs reconciliation ref={charge_ref_id}: {refund_exc}",
+                    flush=True,
+                )
+                refund_confirmed = False
+            if not refund_confirmed:
+                _mark_workspace_music_failed(
+                    generation_id, str(exc), error_code="refund_pending",
+                )
+                raise HTTPException(
+                    status_code=503,
+                    detail=(
+                        "Очередь не приняла задачу, но возврат токенов требует сверки. "
+                        "Не отправляй запрос повторно."
+                    ),
+                ) from exc
+
+        _mark_workspace_music_failed(generation_id, str(exc), error_code="queue_error")
+        raise HTTPException(
+            status_code=503,
+            detail="Музыкальная очередь недоступна. Списание отменено; можно повторить запрос.",
+        ) from exc
+
+
 @router.post("/music/run")
 async def workspace_music_run(payload: MusicGenerateIn, user: Dict[str, Any] = Depends(get_current_workspace_user)) -> Dict[str, Any]:
     uid = int(user["telegram_user_id"])
@@ -10494,31 +10594,24 @@ async def workspace_music_run(payload: MusicGenerateIn, user: Dict[str, Any] = D
                     flush=True,
                 )
 
-    try:
-        await enqueue_reliable_job(
-            {
-                "job_id": uuid4().hex,
-                "kind": "workspace_music_run",
-                "generation_id": generation_id,
-                "user_id": uid,
-                "payload": payload.model_dump(),
-                "charge_tokens": cost,
-                "charge_ref_id": ref_id,
-                "origin": "workspace",
-            },
-            queue_name=WORKSPACE_MUSIC_QUEUE_NAME,
-        )
-    except Exception as e:
-        if cost > 0:
-            try:
-                original_exists = ledger_ref_exists(reason=charge_reason, ref_id=ref_id)
-                already_refunded = ledger_ref_exists(reason="workspace_music_refund", ref_id=ref_id)
-                if original_exists and not already_refunded:
-                    add_tokens(uid, int(cost), reason="workspace_music_refund", ref_id=ref_id, meta={"origin": "workspace_music", "error": str(e)[:300], "stage": "enqueue"})
-            except Exception:
-                pass
-        _mark_workspace_music_failed(generation_id, str(e), error_code="queue_error")
-        raise HTTPException(status_code=500, detail=f"Music run failed: {e}")
+    job = {
+        "job_id": uuid4().hex,
+        "kind": "workspace_music_run",
+        "generation_id": generation_id,
+        "user_id": uid,
+        "payload": payload.model_dump(),
+        "charge_tokens": cost,
+        "charge_ref_id": ref_id,
+        "origin": "workspace",
+    }
+    await _workspace_music_enqueue_with_recovery(
+        job=job,
+        generation_id=generation_id,
+        user_id=uid,
+        cost=int(cost),
+        charge_reason=charge_reason,
+        charge_ref_id=ref_id,
+    )
 
     try:
         balance_tokens = int(get_balance(uid) or 0)
