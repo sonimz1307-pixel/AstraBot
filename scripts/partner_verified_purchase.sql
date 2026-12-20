@@ -7,7 +7,8 @@ BEGIN;
 CREATE TABLE partner_rewards_private.settlement (
     commission_id uuid PRIMARY KEY,
     provider text NOT NULL CHECK (provider IN ('tbank','yookassa')),
-    payment_id uuid NOT NULL,
+    payment_id text NOT NULL CHECK (btrim(payment_id) <> ''),
+    order_id uuid,
     partner_id bigint NOT NULL CHECK (partner_id > 0),
     referred_id bigint NOT NULL CHECK (referred_id > 0 AND referred_id <> partner_id),
     account_id bigint NOT NULL CHECK (account_id > 0),
@@ -19,7 +20,8 @@ CREATE TABLE partner_rewards_private.settlement (
     cash_excluded boolean NOT NULL,
     approved_status text NOT NULL CHECK (btrim(approved_status) <> ''),
     evidence_id uuid NOT NULL UNIQUE,
-    UNIQUE (provider,payment_id)
+    UNIQUE (provider,payment_id),
+    CHECK ((provider = 'tbank' AND order_id IS NOT NULL) OR (provider = 'yookassa' AND order_id IS NULL))
 );
 REVOKE ALL ON partner_rewards_private.settlement FROM PUBLIC;
 
@@ -28,7 +30,7 @@ REVOKE ALL ON partner_rewards_private.settlement FROM PUBLIC;
 -- Keep only normalized financial fields; never persist credentials or raw payloads.
 CREATE TABLE partner_rewards_private.provider_refund_evidence (
     provider text NOT NULL CHECK (provider IN ('tbank','yookassa')),
-    payment_id uuid NOT NULL,
+    payment_id text NOT NULL CHECK (btrim(payment_id) <> ''),
     provider_status text NOT NULL CHECK (btrim(provider_status) <> ''),
     currency text NOT NULL CHECK (currency = 'RUB'),
     gross_amount_kop bigint NOT NULL CHECK (gross_amount_kop > 0),
@@ -83,7 +85,7 @@ BEGIN
     IF NOT e.cash_excluded OR e.refund_kop <> 0 THEN
         RAISE EXCEPTION 'Settlement requires review';
     END IF;
-    ref := CASE WHEN e.provider = 'tbank' THEN 'tb-' ELSE '' END || e.payment_id::text;
+    ref := CASE WHEN e.provider = 'tbank' THEN 'tb-' || e.order_id::text ELSE e.payment_id END;
     SELECT r.partner_user_id INTO STRICT matched FROM public.partner_referrals r
         WHERE r.referred_user_id = e.referred_id FOR SHARE;
     IF matched <> e.partner_id OR matched IS NULL THEN
@@ -103,7 +105,7 @@ BEGIN
 
     IF e.provider = 'tbank' THEN
         SELECT o.user_id INTO STRICT matched FROM public.nabex_tbank_orders o
-            WHERE o.id::text = e.payment_id::text AND o.state = 'applied'
+            WHERE o.id = e.order_id AND o.bank_payment_id = e.payment_id AND o.state = 'applied'
             AND coalesce(o.plan_code,'') = '' AND o.amount_kopecks = e.amount_kop
             AND o.tokens = e.paid_tokens::bigint + e.bonus_tokens FOR SHARE;
     ELSE
