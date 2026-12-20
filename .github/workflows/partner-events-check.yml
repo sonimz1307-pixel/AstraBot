@@ -39,6 +39,8 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_partner_events_redis.py' -v
       - name: Verify stable T-Bank payment identity
         run: python -m unittest discover -s tests -p 'test_tbank_payments.py' -v
+      - name: Verify YooKassa top-up partner delivery and retry safety
+        run: python -m unittest discover -s tests -p 'test_yookassa_dual_shop.py' -v
       - name: Verify sequential and concurrent commission retries in disposable PostgreSQL
         run: python -m unittest discover -s tests -p 'test_partner_topup_idempotency_postgres.py' -v
       - name: Verify isolated partner worker entrypoint
