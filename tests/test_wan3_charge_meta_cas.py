@@ -32,6 +32,13 @@ class _Query:
         self.filters[key] = None if value == "null" else value
         return self
 
+    def filter(self, key, operator, value):
+        import json
+        if operator != "eq":
+            raise AssertionError("unexpected filter operator")
+        self.filters[key] = json.loads(value)
+        return self
+
     def limit(self, _count):
         return self
 
