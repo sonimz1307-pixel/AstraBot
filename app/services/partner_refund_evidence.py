@@ -31,11 +31,15 @@ def _kop(value: Any, *, allow_zero: bool = False) -> int:
 
 
 def _write(*, provider: str, payment_id: str, status: str, gross_kop: int,
-           refunded_kop: int, provider_updated_at: str | None = None) -> Dict[str, Any]:
+           refunded_kop: int, refund_detected: bool | None = None,
+           provider_updated_at: str | None = None) -> Dict[str, Any]:
     if supabase is None:
         raise RuntimeError("Provider evidence store is unavailable")
     if refunded_kop > gross_kop:
         raise RuntimeError("Provider refund exceeds original payment")
+    detected = bool(refunded_kop > 0) if refund_detected is None else bool(refund_detected or refunded_kop > 0)
+    if status.strip().upper() in {"PARTIAL_REFUNDED", "PARTIAL_REVERSED", "REFUNDED", "REVERSED"}:
+        detected = True
     verified_at = datetime.now(timezone.utc).isoformat()
     supabase.rpc("nabex_record_provider_refund_evidence", {
         "p_provider": provider,
@@ -44,12 +48,14 @@ def _write(*, provider: str, payment_id: str, status: str, gross_kop: int,
         "p_currency": "RUB",
         "p_gross_amount_kop": gross_kop,
         "p_refunded_amount_kop": refunded_kop,
+        "p_refund_detected": detected,
         "p_verified_at": verified_at,
         "p_provider_updated_at": provider_updated_at,
     }).execute()
     return {"ok": True, "provider": provider, "payment_id": payment_id,
             "provider_status": status, "gross_amount_kop": gross_kop,
-            "refunded_amount_kop": refunded_kop, "verified_at": verified_at}
+            "refunded_amount_kop": refunded_kop, "refund_detected": detected,
+            "verified_at": verified_at}
 
 
 async def refresh_tbank_evidence(order_id: str) -> Dict[str, Any]:
@@ -70,11 +76,11 @@ async def refresh_tbank_evidence(order_id: str) -> Dict[str, Any]:
         if int(proof["Amount"]) != gross:
             raise RuntimeError("T-Bank confirmed amount differs from original payment")
         refunded = 0
-    elif status == "PARTIAL_REFUNDED":
-        remaining = int(proof["Amount"])
-        if not 0 <= remaining < gross:
-            raise RuntimeError("T-Bank partial refund amount is ambiguous")
-        refunded = gross - remaining
+    elif status in {"PARTIAL_REFUNDED", "PARTIAL_REVERSED"}:
+        # GetState establishes a partial-refund/reversal status, but this
+        # response is not treated as an authoritative refunded-amount ledger.
+        # Record the detection flag without inventing an exact amount.
+        refunded = 0
     elif status in {"REFUNDED", "REVERSED"}:
         refunded = gross
     else:
@@ -85,7 +91,8 @@ async def refresh_tbank_evidence(order_id: str) -> Dict[str, Any]:
     if str(proof.get("Currency", 643)).upper() not in {"643", "RUB"}:
         raise RuntimeError("T-Bank currency mismatch")
     return _write(provider="tbank", payment_id=str(order["bank_payment_id"]),
-                  status=status, gross_kop=gross, refunded_kop=refunded)
+                  status=status, gross_kop=gross, refunded_kop=refunded,
+                  refund_detected=status in {"PARTIAL_REFUNDED", "PARTIAL_REVERSED", "REFUNDED", "REVERSED"})
 
 
 async def refresh_yookassa_evidence(payment_id: str) -> Dict[str, Any]:
