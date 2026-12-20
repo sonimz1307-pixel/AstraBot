@@ -26,7 +26,7 @@ NOTIFY = "https://astrabot-tchj.onrender.com/api/workspace/payment/tbank/notify"
 TABLE = "nabex_tbank_orders"
 TAXATION = {"osn", "usn_income", "usn_income_outcome", "esn", "patent"}
 VAT = {"none", "vat0", "vat5", "vat7", "vat10", "vat22", "vat105", "vat107", "vat110", "vat122"}
-CANCELED = {"CANCELED", "REJECTED", "DEADLINE_EXPIRED", "REVERSED", "REFUNDED"}
+CANCELED = {"CANCELED", "REJECTED", "DEADLINE_EXPIRED", "REVERSED", "REFUNDED", "PARTIAL_REFUNDED"}
 log = logging.getLogger(__name__)
 
 
@@ -152,14 +152,15 @@ def log_invalid_init(data, order, url):
                 str(data.get("Currency", 643)) in {"643", "RUB"}, payment_page(url), safe_host)
 
 
-def matches_order(data, order):
+def matches_order(data, order, *, refund_audit=False):
     amount = str(data.get("Amount", ""))
     if not re.fullmatch(r"[0-9]{1,20}", amount):
         return False
     expected = order["amount_kopecks"]
     # GetState may report the remaining amount after a reversal or refund.
     amount_ok = int(amount) == expected
-    if data.get("Status") in {"REVERSED", "REFUNDED", "PARTIAL_REFUNDED"}:
+    if (data.get("Status") in {"REVERSED", "REFUNDED", "PARTIAL_REFUNDED"}
+            or (refund_audit and data.get("Status") == "PARTIAL_REVERSED")):
         amount_ok = int(amount) <= expected
     return (data.get("TerminalKey") == order["terminal_key"]
             and data.get("OrderId") == bank_order_id(order)
@@ -226,11 +227,23 @@ def apply_confirmed(order):
 
 
 def deliver_partner(order):
+    # Partner rewards apply to standalone token top-ups, not subscription bundles.
+    if order.get("plan_code"):
+        return {"ok": True, "skipped": "subscription"}
+
     # The partner RPC is idempotent on source_payment_id. next_check_at acts as
     # a durable outbox if either the RPC or its acknowledgement is interrupted.
-    apply_topup_event(referred_user_id=order["user_id"], source_payment_id="tb-" + order["id"],
-                      payment_amount_rub=order["amount_kopecks"] / 100, purchased_tokens=order["tokens"],
-                      payment_provider="tbank", meta={"payment_type": "subscription" if order["plan_code"] else "topup"})
+    result = apply_topup_event(
+        referred_user_id=order["user_id"],
+        source_payment_id="tb-" + order["id"],
+        payment_amount_rub=order["amount_kopecks"] / 100,
+        purchased_tokens=order["tokens"],
+        payment_provider="tbank",
+        meta={"payment_type": "topup"},
+    )
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        raise RuntimeError("T-Bank partner commission delivery was not confirmed")
+    return result
 
 
 def finish_delivery(order):
@@ -244,12 +257,22 @@ def cancel_pending(order):
 
 async def reconcile(order, *, confirmed_notice=False):
     state = order["state"]
-    if state == "pending" or (confirmed_notice and state == "canceled"):
+    # Revalidate previously applied orders with the provider too. A local
+    # "applied" marker is not evidence that a later refund/reversal did not occur.
+    if state in {"pending", "applied"} or (confirmed_notice and state == "canceled"):
         proof = await bank_call("GetState", {"PaymentId": order["bank_payment_id"]})
         if not matches_order(proof, order):
             raise RuntimeError("Ответ Т-Банка не совпадает с заказом.")
         status = proof.get("Status")
-        if status == "CONFIRMED":
+        if state == "applied":
+            if status != "CONFIRMED":
+                # Never silently mutate credited token balances here. A refund or
+                # reversal must enter a separately audited refund workflow.
+                raise RuntimeError(
+                    "Ранее оплаченный заказ изменил статус в Т-Банке; "
+                    "требуется отдельная сверка возврата/отзыва платежа."
+                )
+        elif status == "CONFIRMED":
             await asyncio.to_thread(apply_confirmed, order)
             state = "applied"
         elif status in CANCELED:

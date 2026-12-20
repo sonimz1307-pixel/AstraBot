@@ -12,6 +12,7 @@ jobs:
     env:
       NABEX_TEST_REDIS_URL: redis://127.0.0.1:6379/15
       NABEX_TEST_DSN: postgresql://postgres:ci_only_password@127.0.0.1:5432/nabex_test
+      NABEX_PARTNER_CREDIT_TEST_DSN: postgresql://postgres:ci_only_password@127.0.0.1:5432/nabex_partner_credit_test
     steps:
       - uses: actions/checkout@v4
       - name: Start Redis and PostgreSQL without Docker Hub
@@ -22,6 +23,7 @@ jobs:
           sudo service postgresql start
           sudo -u postgres psql -c "ALTER USER postgres WITH PASSWORD 'ci_only_password';"
           sudo -u postgres createdb nabex_test
+          sudo -u postgres createdb nabex_partner_credit_test
           redis-cli ping
           pg_isready -h 127.0.0.1 -U postgres -d nabex_test
       - uses: actions/setup-python@v5
@@ -39,9 +41,47 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_partner_events_redis.py' -v
       - name: Verify stable T-Bank payment identity
         run: python -m unittest discover -s tests -p 'test_tbank_payments.py' -v
+      - name: Verify YooKassa top-up partner delivery and retry safety
+        run: python -m unittest discover -s tests -p 'test_yookassa_dual_shop.py' -v
       - name: Verify sequential and concurrent commission retries in disposable PostgreSQL
         run: python -m unittest discover -s tests -p 'test_partner_topup_idempotency_postgres.py' -v
       - name: Verify isolated partner worker entrypoint
         run: python -m unittest discover -s tests -p 'test_partner_events_entrypoint.py' -v
+      - name: Verify fixed 10 percent partner wording across site surfaces
+        run: python -m unittest discover -s tests -p 'test_partner_rate_copy.py' -v
+      - name: Verify token reward dashboard and payout read-only guards
+        run: python -m unittest discover -s tests -p 'test_partner_review_dashboard.py' -v
+      - name: Verify partner reward mode and verified Telegram identity
+        run: python -m unittest discover -s tests -p 'test_partner_reward_modes.py' -v
+      - name: Verify read-only partner payment preflight
+        run: python -m unittest discover -s tests -p 'test_partner_token_preflight.py' -v
+      - name: Verify exact token reward preview and fractional carry
+        run: python -m unittest discover -s tests -p 'test_partner_token_preview.py' -v
+      - name: Verify complete partner batch export and reconciliation
+        run: python -m unittest discover -s tests -p 'test_partner_batch_report.py' -v
+      - name: Verify read-only partner period audit from 2026-11-28 and token ledger guard
+        run: python -m unittest discover -s tests -p 'test_partner_period_audit.py' -v
+      - name: Verify read-only deployed partner commission RPC rate and duplicate guard audit
+        run: python -m unittest discover -s tests -p 'test_partner_commission_function_audit.py' -v
+      - name: Verify read-only partner commission schema, constraints, indexes and trigger audit
+        run: python -m unittest discover -s tests -p 'test_partner_commission_schema_audit.py' -v
+      - name: Verify provider-authenticated refund evidence gate for partner token credit
+        run: python -m unittest discover -s tests -p 'test_partner_provider_refund_evidence_sql.py' -v
+      - name: Verify read-only provider refund evidence reconciler
+        run: python -m unittest discover -s tests -p 'test_partner_refund_evidence.py' -v
+      - name: Verify Redis-locked recurring token refund audit loop
+        run: python -m unittest discover -s tests -p 'test_partner_token_refund_audit_worker.py' -v
+      - name: Verify zero and fractional carry handling in partner token summary
+        run: python -m unittest discover -s tests -p 'test_partner_reward_summary_carry.py' -v
+      - name: Verify isolated token purchase events and cash-liability gates
+        run: python -m unittest discover -s tests -p 'test_partner_token_purchase_events_sql.py' -v
+      - name: Verify partner token unit economics and site/Telegram pack parity
+        run: python -m unittest discover -s tests -p 'test_partner_token_economics.py' -v
+      - name: Verify offline partner token credit, provider refund evidence and ledger idempotency in PostgreSQL
+        run: python scripts/check_partner_credit_pg.py
+      - name: Verify atomic partner migration builder
+        run: python -m unittest discover -s tests -p 'test_partner_token_migration_builder.py' -v
+      - name: Verify opt-in token reward delivery bridge
+        run: python -m unittest discover -s tests -p 'test_partner_token_delivery.py' -v
       - name: Compile partner queue code
-        run: python -m py_compile worker_chat.py worker_partner_events.py app/services/partner_program.py
+        run: python -m py_compile worker_chat.py worker_partner_events.py app/services/partner_program.py app/services/partner_refund_evidence.py app/services/partner_token_delivery.py

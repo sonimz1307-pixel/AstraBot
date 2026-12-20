@@ -16,7 +16,7 @@ const DEFAULT_MUSIC_HISTORY_STATE = JSON.parse(localStorage.getItem('astrabot:mu
 const DEFAULT_SITE_BUILDER_STATE = JSON.parse(localStorage.getItem('astrabot:siteBuilderState') || '{}');
 const DEFAULT_VIDEO_EDITOR_STATE = JSON.parse(localStorage.getItem('astrabot:videoEditorState') || 'null');
 const DEFAULT_AUTH_UI_STATE = JSON.parse(localStorage.getItem('astrabot:authUiState') || '{}');
-const DEFAULT_PARTNER_STATE = JSON.parse(localStorage.getItem('astrabot:partnerState') || '{}');
+try { localStorage.removeItem('astrabot:partnerState'); } catch {}
 const BOOT_QUERY = new URLSearchParams(window.location.search || '');
 // Local UI preview only; no generation or credential forwarding.
 const NB3_PREVIEW = (['localhost', '127.0.0.1', '[::1]', 'nabex-gpt-image26-staging-fqw8.onrender.com'].includes(window.location.hostname)
@@ -285,7 +285,7 @@ const state = {
     limit: 30,
   },
   partner: {
-    dashboard: DEFAULT_PARTNER_STATE.dashboard || null,
+    dashboard: null,
     loading: false,
     loaded: false,
     lastError: '',
@@ -568,7 +568,7 @@ const STUDIO_META = {
   history: { icon: 'site', title: 'Site Creator', subtitle: 'Создание сайта, версии, правки и скачивание ZIP в одном разделе.', eyebrow: 'Website builder' },
   billing: { icon: 'billing', title: 'Billing', subtitle: 'Баланс, токены и экономика генераций.', eyebrow: 'Token economy' },
   profile: { icon: 'profile', title: 'Profile', subtitle: 'Telegram-связка, базовые настройки и состояние системы.', eyebrow: 'Account and access' },
-  partner: { icon: 'partner', title: 'Партнёрка', subtitle: 'Реферальная ссылка, статистика, начисления и вывод средств.', eyebrow: 'Referral program' },
+  partner: { icon: 'partner', title: 'Партнёрка', subtitle: 'Реферальная ссылка, статистика и начисления.', eyebrow: 'Referral program' },
 };
 
 const STUDIO_ICON_SVG = {
@@ -4732,14 +4732,16 @@ function renderAuthCard() {
   mountTelegramLogin('telegramLoginMount', 'login');
 }
 
+function resetPartnerSession() {
+  state.partner = { dashboard: null, loading: false, loaded: false, lastError: '', payoutSending: false };
+}
+
 function setSession(payload) {
   state.authToken = payload?.access_token || '';
   state.me = payload?.user || null;
   if (typeof payload?.balance_tokens !== 'undefined') state.balance = Number(payload.balance_tokens || 0);
   state.balanceHistory.loaded = false;
-  state.partner.dashboard = null;
-  state.partner.loaded = false;
-  state.partner.lastError = '';
+  resetPartnerSession();
   state.balanceHistory.lastError = '';
   state.authUi.modalOpen = false;
   state.authUi.modalTab = 'login';
@@ -4783,9 +4785,7 @@ async function logoutWorkspace() {
   state.musicHistory.loading = false;
   state.musicHistory.loaded = false;
   state.musicHistory.lastError = '';
-  state.partner.dashboard = null;
-  state.partner.loaded = false;
-  state.partner.lastError = '';
+  resetPartnerSession();
   state.authUi.modalOpen = false;
   state.authUi.modalTab = 'login';
   state.authUi.registerPendingEmail = '';
@@ -4960,6 +4960,7 @@ async function loadMe() {
   } catch (e) {
     state.authToken = '';
     state.me = null;
+    resetPartnerSession();
     state.balanceHistory.items = [];
     state.balanceHistory.loading = false;
     state.balanceHistory.loaded = false;
@@ -7585,6 +7586,24 @@ function partnerDashboard() {
   return state.partner.dashboard || null;
 }
 
+function partnerCashAllowed(data) {
+  const amount = data?.stats?.available_balance_rub;
+  return data?.ok === true && (data.mode === 'rub' || data.mode === undefined)
+    && Number.isFinite(amount) && amount >= 0;
+}
+
+function partnerTokenSummary(data) {
+  const { earned_tokens: earned, credited_tokens: credited } = data?.stats || {};
+  const tokens = data?.mode === 'tokens';
+  const ready = tokens && data.ok === true && data.status === 'ready' && [earned, credited].every(n => Number.isSafeInteger(n) && n >= 0) && earned === credited
+    && Number.isInteger(data.stats.carry_tenths) && data.stats.carry_tenths >= 0 && data.stats.carry_tenths < 10;
+  const message = ready ? 'Начислено ' + earned.toLocaleString('ru-RU') + ' ток. · Зачислено на баланс ' + credited.toLocaleString('ru-RU') + ' ток.'
+    : tokens ? 'Сверяем начисления. Вывод на карту отключён.' : 'Данные о начислениях пока недоступны.';
+  return '<div class="profile-card" role="status"><h3>Партнёрская программа</h3>' +
+    (tokens ? '<p>Получайте 10% от оплаченных токенов друзей. Бонусы и возвраты не учитываются.</p>' : '') +
+    '<p class="muted">' + escapeHtml(message) + '</p></div>';
+}
+
 function renderPartnerWorkspace() {
   if (!state.authToken || !state.me) {
     return `
@@ -7592,7 +7611,7 @@ function renderPartnerWorkspace() {
         <div class="workspace-main scroll">
           <div class="profile-card">
             <h3>Партнёрская программа</h3>
-            <p class="muted">Войди в аккаунт, чтобы получить реферальную ссылку, видеть рефералов, начисления и заявки на вывод.</p>
+            <p class="muted">Войди в аккаунт, чтобы получить реферальную ссылку, видеть рефералов и начисления.</p>
             <button class="btn primary" data-action="switch-studio" data-studio="profile">Войти</button>
           </div>
         </div>
@@ -7617,9 +7636,32 @@ function renderPartnerWorkspace() {
   const referrals = Array.isArray(data?.referrals) ? data.referrals : [];
   const commissions = Array.isArray(data?.commissions) ? data.commissions : [];
   const payouts = Array.isArray(data?.payouts) ? data.payouts : [];
-  const canPayout = Number(stats.available_balance_rub || 0) >= Number(stats.min_payout_rub || 1000);
+  const canPayout = !state.partner.payoutSending && Number(stats.available_balance_rub || 0) >= Number(stats.min_payout_rub || 1000);
   const siteLink = partnerSiteLink(profile);
   const botLink = partnerBotLink(profile);
+  if (!partnerCashAllowed(data)) {
+    if (!data) return partnerTokenSummary(null);
+    return `<div class="workspace-grid single"><div class="workspace-main scroll">
+        ${partnerTokenSummary(data)}
+        <div class="metrics">
+          <div class="metric"><strong>${escapeHtml(String(stats.total_referrals ?? 0))}</strong><span>рефералов всего</span></div>
+          <div class="metric"><strong>${escapeHtml(String(stats.paid_referrals ?? 0))}</strong><span>оплативших</span></div>
+        </div>
+        <div class="profile-card" style="margin-top:16px;">
+          <h3>Твои партнёрские ссылки</h3>
+          <p class="muted">Один ref_code используется и для сайта, и для Telegram-бота. Ссылки разные.</p>
+          <div class="input-group"><label class="label">Ссылка на сайт</label><input id="partnerSiteLink" readonly value="${escapeHtml(siteLink)}"></div>
+          <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;">
+            <button class="btn primary" data-action="partner-copy-site-link">Скопировать ссылку на сайт</button>
+          </div>
+          <div class="input-group" style="margin-top:14px;"><label class="label">Ссылка на Telegram-бота</label><input id="partnerBotLink" readonly value="${escapeHtml(botLink)}"></div>
+          <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;">
+            <button class="btn primary" data-action="partner-copy-bot-link">Скопировать ссылку на бота</button>
+            <button class="btn ghost" data-action="partner-refresh">Обновить</button>
+          </div>
+        </div>
+      </div></div>`;
+  }
 
   return `
     <div class="workspace-grid">
@@ -7646,9 +7688,10 @@ function renderPartnerWorkspace() {
 
         <div class="profile-card" style="margin-top:16px;">
           <h3>Вывести средства</h3>
+          <p class="muted">Ставка партнёрской программы — 10%.</p>
           <p class="muted">Минимальная сумма вывода — ${escapeHtml(formatRub(stats.min_payout_rub || 1000))}. После отправки заявка уходит админу, срок выплаты — до 3 рабочих дней.</p>
           <div class="upload-grid two">
-            <div class="input-group"><label class="label">Сумма вывода, ₽</label><input id="partnerPayoutAmount" type="number" min="1000" step="100" placeholder="1000" ${canPayout ? '' : 'disabled'}></div>
+            <div class="input-group"><label class="label">Сумма вывода, ₽</label><input id="partnerPayoutAmount" type="number" min="${Number(stats.min_payout_rub || 1000)}" step="100" placeholder="${Number(stats.min_payout_rub || 1000)}" ${canPayout ? '' : 'disabled'}></div>
             <div class="input-group"><label class="label">Номер карты</label><input id="partnerPayoutCard" inputmode="numeric" placeholder="2200 0000 0000 0000" ${canPayout ? '' : 'disabled'}></div>
           </div>
           <div class="input-group"><label class="label">ФИО получателя</label><input id="partnerPayoutName" placeholder="Иванов Иван Иванович" ${canPayout ? '' : 'disabled'}></div>
@@ -7657,7 +7700,7 @@ function renderPartnerWorkspace() {
         </div>
 
         <div class="profile-card" style="margin-top:16px;">
-          <h3>Последние начисления</h3>
+          <h3>История начислений · ставка на дату операции</h3>
           <div class="tableish" style="margin-top:12px;">
             ${commissions.length ? commissions.map((item) => `
               <div class="table-row"><span>${escapeHtml(item.referral_label || 'Реферал')}</span><span>${escapeHtml(formatRub(item.commission_amount_rub))}</span><span class="badge ok">${escapeHtml(String(item.commission_percent || 0))}%</span></div>
@@ -7701,6 +7744,7 @@ function renderPartnerWorkspace() {
 
 function renderPartnerInspector() {
   const data = partnerDashboard();
+  if (!partnerCashAllowed(data)) return partnerTokenSummary(data);
   const stats = data?.stats || {};
   return `
     <div class="inspector-card">
@@ -9048,53 +9092,148 @@ async function loadPartnerDashboard(options = {}) {
     if (renderNow && state.studio === 'partner') render();
     return true;
   }
+  const session = state.partner;
+  const token = state.authToken;
+  const current = () => state.partner === session && state.authToken === token;
   state.partner.loading = true;
   state.partner.lastError = '';
   if (renderNow && state.studio === 'partner') render();
   try {
     const res = await apiFetch('/api/partner/me');
     const data = await res.json();
+    if (!current()) return false;
+    if (!res.ok || data?.ok !== true) throw new Error('Не удалось проверить партнёрский баланс');
     state.partner.dashboard = data;
     state.partner.loaded = true;
-    try { localStorage.setItem('astrabot:partnerState', JSON.stringify({ dashboard: data })); } catch {}
+
     if (state.studio === 'partner') render();
     return true;
   } catch (e) {
+    if (!current()) return false;
+    state.partner.dashboard = null;
     state.partner.lastError = String(e.message || e);
     state.partner.loaded = false;
     if (!silent) toast('error', 'Партнёрка недоступна', state.partner.lastError);
     if (state.studio === 'partner') render();
     return false;
   } finally {
-    state.partner.loading = false;
+    session.loading = false;
   }
 }
 
 async function submitPartnerPayout() {
-  if (!requireAuth()) return;
+  if (state.partner.payoutSending || !requireAuth()) return;
+  if (!partnerCashAllowed(partnerDashboard())) return;
+  const owner = partnerDashboard()?.profile?.user_id;
+  if (!Number.isSafeInteger(owner) || owner <= 0 || !globalThis.navigator?.locks?.request) {
+    toast('error', 'Заявка не отправлена', 'Не удалось включить защиту выплаты. Обновите страницу или браузер.');
+    return;
+  }
+  const session = state.partner;
+  const token = state.authToken;
+  const slot = 'nabex:partner:payout:' + owner;
+  try {
+    await navigator.locks.request(slot, { ifAvailable: true }, async lock => {
+      if (state.partner !== session || state.authToken !== token ||
+          partnerDashboard()?.profile?.user_id !== owner || !partnerCashAllowed(partnerDashboard())) return;
+      if (!lock) {
+        toast('info', 'Заявка уже обрабатывается', 'Дождитесь результата в другой вкладке.');
+        return;
+      }
+      await sendLockedPartnerPayout(slot);
+    });
+  } catch {
+    if (state.partner === session && state.authToken === token) {
+      toast('error', 'Не удалось проверить статус выплаты', 'Проверьте историю заявок и доступ к хранилищу браузера.');
+    }
+  }
+}
+
+async function sendLockedPartnerPayout(slot) {
   const amount = Number(document.getElementById('partnerPayoutAmount')?.value || '0');
   const card = (document.getElementById('partnerPayoutCard')?.value || '').trim();
   const name = (document.getElementById('partnerPayoutName')?.value || '').trim();
   const comment = (document.getElementById('partnerPayoutComment')?.value || '').trim();
-  if (!Number.isFinite(amount) || amount <= 0) { toast('error', 'Укажи сумму', 'Минимальная сумма вывода — 1000 ₽.'); return; }
+  const minimum = Number(partnerDashboard()?.stats?.min_payout_rub || 1000);
+  if (!Number.isFinite(amount) || amount <= 0 || amount < minimum) {
+    toast('error', 'Укажи сумму', 'Минимальная сумма вывода — ' + formatRub(minimum) + '.');
+    return;
+  }
   if (card.replace(/\D/g, '').length < 12) { toast('error', 'Проверь карту', 'Номер карты слишком короткий.'); return; }
   if (name.length < 5) { toast('error', 'Проверь ФИО', 'Укажи ФИО получателя.'); return; }
+  const session = state.partner;
+  const token = state.authToken;
+  const current = () => state.partner === session && state.authToken === token;
+  // A lost response can follow a committed write. Share only the opaque
+  // request key, never payment details. The per-partner lock covers cleanup.
+  const stored = localStorage.getItem(slot);
+  const retrying = stored !== null;
+  if (retrying && !/^webpayout_[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(stored)) {
+    toast('error', 'Не удалось проверить предыдущую заявку', 'Обратитесь в поддержку перед повторной отправкой.');
+    return;
+  }
+  if (!retrying && !globalThis.crypto?.randomUUID) {
+    toast('error', 'Заявка не отправлена', 'Обновите браузер для безопасной отправки заявки.');
+    return;
+  }
+  const key = stored ?? ('webpayout_' + globalThis.crypto.randomUUID());
+  if (!retrying) localStorage.setItem(slot, key);
+  if (localStorage.getItem(slot) !== key) throw new Error('Payout key unavailable');
+  const clearKey = () => {
+    try {
+      if (localStorage.getItem(slot) === key) localStorage.removeItem(slot);
+    } catch { /* Preserve an uncertain key for safe replay. */ }
+  };
   state.partner.payoutSending = true;
   render();
   try {
-    await apiFetch('/api/partner/payouts', {
+    const response = await apiFetch('/api/partner/payouts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ amount_rub: amount, card_number: card, card_holder_name: name, comment }),
+      body: JSON.stringify({ amount_rub: amount, card_number: card, card_holder_name: name, comment, idempotency_key: key }),
     });
-    toast('success', 'Заявка отправлена', 'Выплата будет обработана до 3 рабочих дней.');
+    if (!current()) return;
+    const data = await response.json();
+    if (!current()) return;
+    const id = data?.payout_id;
+    const row = data?.payout;
+    const replay = data?.created === false && data?.idempotent_replay === true;
+    const closed = replay && ['rejected', 'cancelled', 'canceled'].includes(row?.status);
+    if (data?.ok !== true || typeof id !== 'string' || !id.trim() ||
+        !row?.id || String(row.id) !== id || row.amount_rub !== amount ||
+        (!closed && !['pending', 'processing', 'paid'].includes(row.status))) {
+      throw new Error('Unconfirmed payout');
+    }
+    if (closed) {
+      toast('info', row.status === 'rejected' ? 'Заявка отклонена' : 'Заявка отменена', 'Повторная заявка не создана.');
+    } else if (replay && row.status === 'paid') {
+      toast('info', 'Выплата уже выполнена', 'Повторная заявка не создана.');
+    } else if (data.created === true && data.idempotent_replay === false) {
+      toast('success', 'Заявка отправлена', 'Проверьте статус в истории выплат.');
+    } else if (replay) {
+      toast('info', row.status === 'processing' ? 'Заявка в обработке' : 'Заявка уже зарегистрирована', 'Повторная заявка не создана.');
+    } else {
+      throw new Error('Unknown payout result');
+    }
+    clearKey();
     state.partner.loaded = false;
     await loadPartnerDashboard({ silent: true, force: true, renderNow: true });
   } catch (e) {
-    toast('error', 'Не удалось отправить заявку', String(e.message || e));
+    if (!current()) return;
+    if (!retrying && (e?.status === 400 || e?.status === 422)) {
+      clearKey();
+      const known = ['Недостаточно средств для вывода.', 'Проверь номер карты и ФИО.',
+        'Минимальная сумма вывода — 1000 ₽.'];
+      toast('error', 'Заявка отклонена', known.includes(e.message) ? e.message :
+        'Проверьте условия вывода и реквизиты. Если ошибка повторится, обратитесь в поддержку.');
+    } else {
+      toast('error', 'Статус заявки не подтверждён', 'Проверьте историю выплат перед повторной отправкой.');
+      session.loaded = false;
+      await loadPartnerDashboard({ silent: true, force: true, renderNow: true });
+    }
   } finally {
-    state.partner.payoutSending = false;
-    if (state.studio === 'partner') render();
+    session.payoutSending = false;
+    if (current() && state.studio === 'partner') render();
   }
 }
 

@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional
 from uuid import NAMESPACE_URL, uuid5
 
 from billing_db import resolve_billing_user_id
+from app.services.partner_program import apply_topup_event
 from subscriptions_db import get_subscription_plan
 from yookassa_flow import fetch_yookassa_payment
 from yookassa_accounts import account_name, get_shop, intent_account, validate_provider_shop
@@ -73,6 +74,29 @@ def _require_verified_rub_amount(payment: Dict[str, Any]) -> Decimal:
         raise RuntimeError("YooKassa amount value has invalid precision")
     return quantized
 
+def _verified_refunded_rub_amount(payment: Dict[str, Any]) -> Decimal:
+    """Parse provider-reported cumulative refunds; missing means no refunds."""
+    refund_obj = payment.get("refunded_amount")
+    if refund_obj is None:
+        return Decimal("0.00")
+    if not isinstance(refund_obj, dict):
+        raise RuntimeError("YooKassa refunded_amount is invalid")
+    currency = str(refund_obj.get("currency") or "").strip().upper()
+    if currency != "RUB":
+        raise RuntimeError(f"YooKassa refund currency mismatch: {currency or 'missing'}")
+    raw_value = refund_obj.get("value")
+    if raw_value is None or str(raw_value).strip() == "":
+        raise RuntimeError("YooKassa refund amount is missing")
+    try:
+        amount = Decimal(str(raw_value).strip())
+        quantized = amount.quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError) as exc:
+        raise RuntimeError("YooKassa refund amount is invalid") from exc
+    if not amount.is_finite() or amount < 0 or amount != quantized:
+        raise RuntimeError("YooKassa refund amount is invalid")
+    return quantized
+
+
 def _same_user(a: int, b: int) -> bool:
     if int(a or 0) <= 0 or int(b or 0) <= 0:
         return False
@@ -107,20 +131,6 @@ async def reconcile_yookassa_payment(
         raise RuntimeError("YooKassa notification shop mismatch")
     if intent and expected_user_id and not _same_user(_safe_int(intent.get("user_id")), int(expected_user_id)):
         raise PermissionError("payment does not belong to this user")
-    if intent and str(intent.get("state") or "").lower() == "applied":
-        return {
-            "ok": True,
-            "payment_id": pid,
-            "status": "applied",
-            "provider_status": str(intent.get("provider_status") or "succeeded"),
-            "newly_applied": False,
-            "user_id": _safe_int(intent.get("user_id")),
-            "tokens": _safe_int(intent.get("tokens")),
-            "amount_rub": _safe_float(intent.get("amount_rub")),
-            "payment_type": str(intent.get("payment_type") or "topup"),
-            "plan_code": str(intent.get("plan_code") or ""),
-        }
-
     shop = get_shop(account)
     stored_meta = (intent or {}).get("metadata") or {}
     stored_shop = str(stored_meta.get("yookassa_shop_id") or "")
@@ -139,6 +149,7 @@ async def reconcile_yookassa_payment(
     # Financial proof must be complete. Never use the stored sale intent as a
     # substitute for a missing provider amount/currency.
     verified_amount = _require_verified_rub_amount(verified)
+    refunded_amount = _verified_refunded_rub_amount(verified)
     amount_rub = float(verified_amount)
 
     md = verified.get("metadata") if isinstance(verified.get("metadata"), dict) else {}
@@ -195,6 +206,34 @@ async def reconcile_yookassa_payment(
         raise RuntimeError(
             f"YooKassa amount mismatch: expected {expected_amount_decimal:.2f}, got {verified_amount:.2f}"
         )
+
+    # An applied local intent is not permanent proof that the provider payment
+    # remains settled. Re-fetch the provider state before acknowledging it.
+    # Never silently downgrade an already-credited payment to pending/canceled:
+    # refunds and reversals require a separate, evidence-backed accounting flow.
+    if str(intent.get("state") or "").strip().lower() == "applied":
+        if refunded_amount > 0:
+            raise RuntimeError(
+                f"Previously applied YooKassa payment has provider-confirmed refund "
+                f"of {refunded_amount:.2f} RUB; refund accounting review is required"
+            )
+        if provider_status != "succeeded" or not paid:
+            raise RuntimeError(
+                "Previously applied YooKassa payment changed provider state; "
+                "refund/reversal reconciliation is required"
+            )
+        return {
+            "ok": True,
+            "payment_id": pid,
+            "status": "applied",
+            "provider_status": provider_status,
+            "newly_applied": False,
+            "user_id": uid,
+            "tokens": tokens,
+            "amount_rub": expected_amount,
+            "payment_type": payment_type,
+            "plan_code": plan_code,
+        }
 
     if provider_status == "canceled":
         await asyncio.to_thread(update_yookassa_provider_status, pid, provider_status, state="canceled")
@@ -321,6 +360,29 @@ async def reconcile_yookassa_payment(
                 "reconcile_source": source,
             },
         )
+
+        # Partner commission is a separate idempotent accounting event. Deliver
+        # only confirmed standalone top-ups (never subscription token bundles).
+        # Keep the YooKassa intent recoverable until the partner RPC acknowledges;
+        # retrying the payment is safe because token credit and partner commission
+        # each have their own stable idempotency key.
+        if payment_type == "topup" and not plan_code:
+            partner_result = await asyncio.to_thread(
+                apply_topup_event,
+                referred_user_id=uid,
+                source_payment_id=pid,
+                payment_amount_rub=float(expected_amount),
+                purchased_tokens=tokens,
+                payment_provider="yookassa",
+                meta={
+                    "payment_type": "topup",
+                    "reconcile_source": source,
+                    "payment_id": pid,
+                },
+            )
+            if not isinstance(partner_result, dict) or partner_result.get("ok") is not True:
+                raise RuntimeError("YooKassa partner commission delivery was not confirmed")
+
         await asyncio.to_thread(mark_yookassa_payment_applied, pid, provider_status=provider_status)
         return {
             "ok": True,

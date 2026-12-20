@@ -1462,6 +1462,18 @@ async def process_partner_event(job: Dict[str, Any]) -> None:
         return
 
     if kind == "partner_topup":
+        if os.getenv("PARTNER_REWARDS_MODE", "rub").strip().lower() == "tokens":
+            from app.services.partner_token_delivery import deliver_token_reward
+
+            provider = str(job.get("payment_provider") or "").strip().lower()
+            if provider not in {"tbank", "yookassa"}:
+                raise RuntimeError("Partner token provider requires review")
+            result = await deliver_token_reward(
+                provider, str(job.get("source_payment_id") or "").strip()
+            )
+            if not isinstance(result, dict) or result.get("ok") is not True:
+                raise RuntimeError("Partner token delivery not confirmed")
+            return
         result = await asyncio.to_thread(
             lambda: apply_topup_event(
                 referred_user_id=int(job.get("referred_user_id") or 0),
@@ -1473,6 +1485,12 @@ async def process_partner_event(job: Dict[str, Any]) -> None:
             )
         )
         print(f"[partner_worker] topup result={result}", flush=True)
+        # A returned business-level rejection is not a successful delivery.
+        # Raise so the reliable consumer retains/retries the event and eventually
+        # dead-letters it instead of marking the payment's partner event complete.
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            reason = result.get("reason") if isinstance(result, dict) else "invalid_partner_rpc_response"
+            raise RuntimeError(f"Partner top-up delivery was not confirmed: {reason}")
         return
 
     if kind == "partner_payout_created":
@@ -1511,13 +1529,10 @@ async def process_partner_event(job: Dict[str, Any]) -> None:
         suffix = payout_id[-8:] if payout_id else "—"
         amount = float(payout.get("amount_rub") or 0)
         status = str(payout.get("status") or "").strip().lower()
-        admin_note = str(payout.get("admin_note") or "").strip()
         if status == "paid":
             text = f"✅ Выплата #{suffix} выполнена.\nСумма: {amount:g} ₽."
         elif status == "rejected":
             text = f"❌ Выплата #{suffix} отклонена.\nСумма: {amount:g} ₽."
-            if admin_note:
-                text += f"\nКомментарий: {admin_note[:300]}"
             text += "\nПроверь доступный партнёрский баланс в кабинете."
         else:
             text = f"ℹ️ Статус выплаты #{suffix}: {status or 'обновлён'}.\nСумма: {amount:g} ₽."
@@ -1913,6 +1928,51 @@ async def _partner_events_worker_slot(slot: int) -> None:
                 print(f"[partner_worker] loop error: {type(exc).__name__}", flush=True)
             await asyncio.sleep(2.0)
 
+async def _run_partner_token_refund_audit_once() -> Dict[str, Any]:
+    enabled = os.getenv("PARTNER_TOKEN_REFUND_AUDIT_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+    mode = os.getenv("PARTNER_REWARDS_MODE", "rub").strip().lower()
+    if not enabled or mode != "tokens":
+        return {"ok": True, "enabled": False, "checked": 0, "refreshed": 0, "failed": 0}
+
+    # Use the existing Redis lease so multiple chat-worker replicas do not
+    # issue duplicate provider status requests for the same refund-audit batch.
+    async with _redis_lock("partner-token-refund-audit") as lease:
+        _assert_chat_lock_owned(lease)
+        from app.services.partner_refund_evidence import refresh_due_partner_token_evidence
+
+        batch_size = max(1, min(int(os.getenv("PARTNER_TOKEN_REFUND_AUDIT_BATCH_SIZE", "25") or "25"), 100))
+        result = await refresh_due_partner_token_evidence(limit=batch_size)
+        _assert_chat_lock_owned(lease)
+        return result
+
+
+async def _partner_token_refund_audit_loop() -> None:
+    while True:
+        try:
+            result = await _run_partner_token_refund_audit_once()
+            if result.get("enabled"):
+                print(
+                    "[partner_refund_audit] "
+                    f"checked={result.get('checked', 0)} "
+                    f"refreshed={result.get('refreshed', 0)} "
+                    f"failed={result.get('failed', 0)}",
+                    flush=True,
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(
+                f"[partner_refund_audit] loop error: {type(exc).__name__}",
+                flush=True,
+            )
+
+        try:
+            interval = int(os.getenv("PARTNER_TOKEN_REFUND_AUDIT_INTERVAL_SEC", "120") or "120")
+        except (TypeError, ValueError):
+            interval = 120
+        await asyncio.sleep(max(30, min(interval, 300)))
+
+
 async def main() -> None:
     tg_chat_concurrency = {
         TG_CHAT_OPENAI_QUEUE_NAME: max(1, TG_CHAT_OPENAI_CONCURRENCY),
@@ -1948,6 +2008,7 @@ async def main() -> None:
         *(_queue_loop(queue_name) for queue_name in queues),
         *reliable_slots,
         _partner_events_worker_slot(0),
+        _partner_token_refund_audit_loop(),
     )
 
 

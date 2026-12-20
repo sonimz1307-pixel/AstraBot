@@ -12,6 +12,8 @@ except Exception:  # pragma: no cover
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from app.services.workspace_auth import get_current_workspace_user
@@ -19,6 +21,8 @@ from app.services.partner_program import (
     PartnerProgramError,
     admin_list_partners,
     admin_list_payouts,
+    partner_rewards_mode,
+    admin_payout_columns,
     admin_mark_payout_paid,
     admin_reject_payout,
     bind_referral,
@@ -40,7 +44,28 @@ from subscriptions_db import (
     set_user_subscription,
 )
 
-router = APIRouter(prefix="/api/partner", tags=["partner-program"])
+
+class PartnerRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        if self.endpoint.__name__ != "partner_create_payout":
+            return handler
+
+        async def payout_handler(request: Request):
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                # Validation happens before the endpoint. Never echo input
+                # values, raw JSON or request headers in a payout error.
+                raise HTTPException(
+                    status_code=422,
+                    detail="Проверьте сумму, реквизиты и данные заявки.",
+                ) from None
+
+        return payout_handler
+
+
+router = APIRouter(prefix="/api/partner", tags=["partner-program"], route_class=PartnerRoute)
 
 PARTNER_EVENTS_QUEUE_NAME = (os.getenv("PARTNER_EVENTS_QUEUE_NAME", "partner_events") or "partner_events").strip() or "partner_events"
 
@@ -102,7 +127,7 @@ async def _notify_payout_status_changed(payout: Optional[Dict[str, Any]]) -> Non
             {
                 "job_id": f"partner_payout_status_{uuid4().hex}",
                 "kind": "partner_payout_status",
-                "payout": payout,
+                "payout": {k: payout.get(k) for k in ("id", "partner_user_id", "amount_rub", "status")},
             },
             queue_name=PARTNER_EVENTS_QUEUE_NAME,
         )
@@ -115,10 +140,12 @@ async def _notify_payout_status_changed(payout: Optional[Dict[str, Any]]) -> Non
 async def partner_me(user: Dict[str, Any] = Depends(get_current_workspace_user)) -> Dict[str, Any]:
     try:
         return get_partner_dashboard(_uid_from_user(user))
-    except PartnerProgramError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Partner dashboard error: {e}")
+    except HTTPException:
+        raise
+    except PartnerProgramError:
+        raise HTTPException(status_code=400, detail="Партнёрский кабинет недоступен.") from None
+    except Exception:
+        raise HTTPException(status_code=500, detail="Не удалось загрузить партнёрский кабинет.") from None
 
 
 @router.post("/referral/bind")
@@ -142,9 +169,10 @@ async def partner_create_payout(
     background_tasks: BackgroundTasks,
     user: Dict[str, Any] = Depends(get_current_workspace_user),
 ) -> Dict[str, Any]:
+    uid = _uid_from_user(user)
     try:
         out = create_partner_payout(
-            partner_user_id=_uid_from_user(user),
+            partner_user_id=uid,
             amount_rub=payload.amount_rub,
             card_number=payload.card_number,
             card_holder_name=payload.card_holder_name,
@@ -156,9 +184,13 @@ async def partner_create_payout(
         # An idempotent replay returns the existing payout and must not notify twice.
         if out.get("created", True):
             background_tasks.add_task(_notify_payout_created, out.get("payout"))
-        return out
-    except PartnerProgramError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        payout = out.get("payout") or {}
+        return {
+            **{k: out.get(k) for k in ("ok", "payout_id", "created", "idempotent_replay")},
+            "payout": {k: payout.get(k) for k in ("id", "amount_rub", "status", "card_last4")},
+        }
+    except PartnerProgramError:
+        raise HTTPException(status_code=400, detail="Проверьте условия вывода или обратитесь в поддержку.") from None
     except Exception as e:
         message = str(e)
         if "min_payout" in message:
@@ -167,7 +199,7 @@ async def partner_create_payout(
             raise HTTPException(status_code=400, detail="Недостаточно средств для вывода.")
         if "bad_card" in message:
             raise HTTPException(status_code=400, detail="Проверь номер карты и ФИО.")
-        raise HTTPException(status_code=500, detail=f"Payout create error: {e}")
+        raise HTTPException(status_code=500, detail="Статус заявки не подтверждён. Проверьте историю выплат.") from None
 
 
 @router.get("/admin/payouts")
@@ -709,7 +741,8 @@ async def partner_admin_user_overview(
     generations.sort(key=lambda r: str((r or {}).get("created_at") or ""), reverse=True)
     generations = generations[: max(1, min(int(generation_limit or 40), 100))]
     partner = _partner_info_for_user(effective_id)
-    payouts = _try_ordered_rows("partner_payouts", select="*", order="created_at", desc=True, limit=30, partner_user_id=effective_id)
+    reward_mode = partner_rewards_mode()
+    payouts = _try_ordered_rows("partner_payouts", select=admin_payout_columns(reward_mode), order="created_at", desc=True, limit=30, partner_user_id=effective_id)
     commissions = _try_ordered_rows("partner_commissions", select="*", order="created_at", desc=True, limit=30, partner_user_id=effective_id)
     try:
         subscription = get_current_subscription(effective_id)
@@ -734,7 +767,9 @@ async def partner_admin_user_overview(
         "payments": _payment_like_rows(ledger_items),
         "generations": generations,
         "partner": partner,
-        "partner_payouts": [serialize_payout(row, include_sensitive=True) for row in payouts],
+        "partner_rewards_mode": reward_mode,
+        "partner_payouts_read_only": reward_mode != "rub",
+        "partner_payouts": [serialize_payout(row, include_sensitive=reward_mode == "rub") for row in payouts],
         "partner_commissions": commissions,
     }
 

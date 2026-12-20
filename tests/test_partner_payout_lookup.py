@@ -29,7 +29,7 @@ class PayoutLookup(unittest.IsolatedAsyncioTestCase):
         self.query = db.table.return_value.select.return_value.eq.return_value
         self.read = self.query.limit.return_value.execute
         self.link = SimpleNamespace(data=[{"id": 91, "telegram_user_id": 17}])
-        self.env = dict(globals(), sb=db, PARTNER_PAYOUT_RESOLVE_TIMEOUT_SEC=2,
+        self.env = dict(globals(), sb=db, partner_rewards_mode=lambda: "rub", PARTNER_PAYOUT_RESOLVE_TIMEOUT_SEC=2,
                         PARTNER_MIN_PAYOUT_RUB=100, _set_mode=Mock(),
                         get_partner_dashboard=Mock(return_value={"stats": {"available_balance_rub": 500}}),
                         _partner_payout_set_state=AsyncMock(), tg_send_message=AsyncMock(),
@@ -37,6 +37,15 @@ class PayoutLookup(unittest.IsolatedAsyncioTestCase):
         exec(self.code, self.env)
         self.lookup = self.env["_partner_payout_resolve_user_id"]
         self.error = self.env["PartnerPayoutStateUnavailable"]
+
+    async def test_tokens_block_old_entry_points(self):
+        self.env["partner_rewards_mode"] = lambda: "tokens"
+        await self.env["_start_partner_payout_flow"](17, 17)
+        await self.env["_partner_payout_handle_callback"](17, 17, "partner_payout:start")
+        self.assertEqual(self.env["tg_send_message"].await_count, 2)
+        self.read.assert_not_called()
+        self.env["_partner_payout_set_state"].assert_not_awaited()
+        self.env["create_partner_payout"].assert_not_called()
 
     async def test_transient_then_success(self):
         self.read.side_effect = [httpx.RemoteProtocolError("private"), self.link]

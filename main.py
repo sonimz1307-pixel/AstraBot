@@ -291,6 +291,8 @@ from app.routers.site_builder_api import router as site_builder_router
 from app.routers.partner_program_api import router as partner_program_router
 from app.services.partner_program import (
     PARTNER_MIN_PAYOUT_RUB,
+    partner_rewards_mode,
+    partner_token_summary,
     PartnerProgramError,
     create_partner_payout,
     ensure_partner_profile,
@@ -516,11 +518,26 @@ def _partner_payout_status_label(value: Any) -> str:
     status = str(value or "").strip().lower()
     return {
         "pending": "🟡 Ожидает",
+        "processing": "⏳ В обработке",
         "paid": "✅ Выплачено",
         "rejected": "❌ Отклонено",
         "cancelled": "⚪ Отменено",
         "canceled": "⚪ Отменено",
     }.get(status, status or "—")
+
+
+def _partner_payout_receipt_text(out):
+    payout = out["payout"]
+    status = _partner_payout_status_label(payout["status"])
+    heading = ("Повторный запрос. Новая заявка не создана."
+               if out["idempotent_replay"] else "Заявка на выплату зарегистрирована.")
+    return (
+        f"{heading}\n\n"
+        f"Сумма {payout['amount_rub']:g} ₽\n"
+        f"Карта {payout.get('card_mask') or '—'}\n"
+        f"ID {out['payout_id']}\n"
+        f"Статус {status}"
+    )
 
 
 def _partner_payout_mask_card(value: Any) -> str:
@@ -738,6 +755,9 @@ async def _partner_payout_history_text(user_id: int) -> str:
 
 
 async def _start_partner_payout_flow(chat_id: int, user_id: int) -> None:
+    if partner_rewards_mode() != "rub":
+        await tg_send_message(chat_id, "Вывод на карту отключён. Не отправляйте реквизиты. Откройте партнёрскую программу в личном кабинете.")
+        return
     try:
         partner_user_id = await _partner_payout_resolve_user_id(int(user_id))
         dashboard = await asyncio.wait_for(asyncio.to_thread(get_partner_dashboard, partner_user_id), timeout=20)
@@ -834,6 +854,9 @@ async def _partner_payout_show_review(chat_id: int, user_id: int, payload: Dict[
 
 
 async def _partner_payout_handle_callback(chat_id: int, user_id: int, data: str) -> None:
+    if partner_rewards_mode() != "rub":
+        await tg_send_message(chat_id, "Вывод на карту отключён. Не отправляйте реквизиты. Откройте партнёрскую программу в личном кабинете.")
+        return
     action = str(data or "").split(":", 1)[1] if ":" in str(data or "") else ""
     if action == "start":
         await _start_partner_payout_flow(chat_id, user_id)
@@ -920,6 +943,12 @@ async def _partner_payout_handle_text_state(
         await _partner_payout_clear_state(user_id)
         _set_mode(chat_id, user_id, "chat")
         return False
+
+    if partner_rewards_mode() != "rub":
+        await _partner_payout_clear_state(user_id)
+        _set_mode(chat_id, user_id, "chat")
+        await tg_send_message(chat_id, "Вывод на карту отключён. Не отправляйте реквизиты. Откройте партнёрскую программу в личном кабинете.")
+        return True
 
     text = str(incoming_text or "").strip()
     if not text or text.startswith("/"):
@@ -1032,7 +1061,7 @@ async def _partner_payout_handle_text_state(
                 _set_mode(chat_id, user_id, "chat")
                 await tg_send_message(chat_id, "Баланс изменился и этой суммы уже недостаточно. Открой выплату заново.", reply_markup={"inline_keyboard": [[{"text": "💸 Открыть выплаты", "callback_data": "partner_payout:start"}]]})
                 return True
-            await tg_send_message(chat_id, f"Не удалось создать выплату: {msg}")
+            await tg_send_message(chat_id, "Не удалось создать выплату. Проверь условия вывода или обратись в поддержку.")
             return True
         except Exception as exc:
             error_text = str(exc)
@@ -1051,12 +1080,11 @@ async def _partner_payout_handle_text_state(
                 return True
             # Keep the same idempotency key and state. If the DB committed but the
             # network reply was lost, repeating the card returns the original payout.
-            technical = re.sub(r"(?<!\d)(?:\d[\s\-]*){16,19}(?!\d)", "[CARD]", error_text[:180]) or type(exc).__name__
             await tg_send_message(
                 chat_id,
-                "⚠️ Не удалось получить подтверждение от сервера.\n"
-                "Не создавай новую заявку вручную. Пришли тот же номер карты ещё раз — защита от дублей вернёт уже созданную выплату, если она успела сохраниться.\n\n"
-                f"Техническая ошибка: {technical}",
+                "⚠️ Не удалось подтвердить статус заявки. Проверь историю выплат. "
+                "Не создавай новую заявку до выяснения статуса. Если нужна помощь, обратись в поддержку.",
+                reply_markup={"inline_keyboard": [[{"text": "🧾 История выплат", "callback_data": "partner_payout:history"}]]},
             )
             return True
 
@@ -1075,19 +1103,9 @@ async def _partner_payout_handle_text_state(
         if out.get("created", True):
             await _enqueue_partner_payout_created_notification(out.get("payout"))
 
-        card_mask = str((payout or {}).get("card_mask") or _partner_payout_mask_card(digits))
-        replay_note = "\nПовторный запрос распознан — новая заявка не создавалась." if out.get("idempotent_replay") else ""
         await tg_send_message(
             chat_id,
-            (
-                "✅ Заявка на выплату создана.\n\n"
-                f"Сумма: {amount:g} ₽\n"
-                f"Карта: {card_mask}\n"
-                f"Получатель: {holder}\n"
-                f"ID: {payout_id or '—'}\n"
-                "Статус: 🟡 Ожидает обработки."
-                + replay_note
-            ),
+            _partner_payout_receipt_text(out),
             reply_markup={"inline_keyboard": [[{"text": "🧾 История выплат", "callback_data": "partner_payout:history"}]]},
         )
         return True
@@ -1918,14 +1936,20 @@ def _money_rub_for_tg(value: Any) -> float:
         return 0.0
 
 
-def _tg_partner_balance_for(user_id: int) -> Dict[str, Any]:
+def _tg_partner_balance_for(user_id: int, *, verified: bool = False) -> Dict[str, Any]:
     """Return partner balance for Telegram WebApp account response.
 
     Website partner cabinet already reads partner_balances. Telegram account
     response used to expose only ref links, so the WebApp showed 0 ₽ even when
     partner_balances had available/earned amounts.
     """
+    mode = partner_rewards_mode()
+    if mode != "rub":
+        if mode == "tokens" and verified and user_id > 0:
+            return {"mode": mode, **partner_token_summary(sb, "telegram", user_id)}
+        return {"mode": mode, "status": "review"}
     empty = {
+        "mode": "rub",
         "available_balance_rub": 0.0,
         "earned_total_rub": 0.0,
         "pending_payout_balance_rub": 0.0,
@@ -1946,6 +1970,7 @@ def _tg_partner_balance_for(user_id: int) -> Dict[str, Any]:
         if not row:
             return empty
         return {
+            "mode": "rub",
             "partner_user_id": int(row.get("partner_user_id") or partner_user_id),
             "available_balance_rub": _money_rub_for_tg(row.get("available_balance_rub")),
             "earned_total_rub": _money_rub_for_tg(row.get("earned_total_rub")),
@@ -2157,6 +2182,7 @@ async def tg_account_info(request: Request):
         except Exception:
             user_id = 0
 
+    verified_tg_identity = user_id > 0
     # Fallback for testing in browser and for old Telegram clients.
     if user_id <= 0:
         for key in ("uid", "tg_user_id", "user_id"):
@@ -2174,7 +2200,7 @@ async def tg_account_info(request: Request):
             "balance": 0,
             "site_ref": "",
             "bot_ref": "",
-            "payout_bot_url": _partner_payout_bot_url(),
+            "payout_bot_url": _partner_payout_bot_url() if partner_rewards_mode() == "rub" else "",
             "site_url": NABEX_PUBLIC_SITE_URL,
             "ref_cabinet_url": f"{NABEX_PUBLIC_SITE_URL}/#workspace",
             "topup_url": f"{NABEX_PUBLIC_SITE_URL}/tariffs.html?v=20261208-tbank",
@@ -2199,7 +2225,7 @@ async def tg_account_info(request: Request):
             pass
 
     ref_code, site_ref, bot_ref = _tg_account_ref_links_for(user_id)
-    partner_balance = _tg_partner_balance_for(user_id)
+    partner_balance = _tg_partner_balance_for(user_id, verified=verified_tg_identity)
     contact_email = ""
     try:
         contact_email = sb_get_user_email(user_id)
@@ -2213,7 +2239,7 @@ async def tg_account_info(request: Request):
         "ref_code": ref_code,
         "site_ref": site_ref,
         "bot_ref": bot_ref,
-        "payout_bot_url": _partner_payout_bot_url(),
+        "payout_bot_url": _partner_payout_bot_url() if partner_rewards_mode() == "rub" else "",
         "site_url": NABEX_PUBLIC_SITE_URL,
         "ref_cabinet_url": f"{NABEX_PUBLIC_SITE_URL}/#workspace",
         "topup_url": f"{NABEX_PUBLIC_SITE_URL}/tariffs.html?v=20261208-tbank",
@@ -10436,12 +10462,18 @@ async def yookassa_webhook(request: Request):
     if not isinstance(obj, dict):
         return {"ok": True}
 
-    payment_id = str(obj.get("id") or "").strip()
-    if not payment_id:
+    # YooKassa refund notifications identify the original payment via
+    # object.payment_id; object.id is the refund ID and must not be used to
+    # fetch a payment. Reconcile the original payment against the provider API.
+    if event == "refund.succeeded":
+        payment_id = str(obj.get("payment_id") or "").strip()
+    elif event in {"payment.succeeded", "payment.canceled"}:
+        payment_id = str(obj.get("id") or "").strip()
+    else:
         return {"ok": True}
 
-    if event not in {"payment.succeeded", "payment.canceled"}:
-        return {"ok": True}
+    if not payment_id:
+        return Response(status_code=400, content="missing payment id")
 
     try:
         result = await reconcile_yookassa_payment(payment_id, source="webhook", expected_account=account)
