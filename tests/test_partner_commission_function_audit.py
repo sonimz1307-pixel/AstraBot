@@ -17,6 +17,11 @@ class PartnerCommissionFunctionAudit(unittest.TestCase):
         self.assertIn("'partner_apply_topup_commission'", SQL)
         self.assertIn("'partner_apply_topup_commission_guarded'", SQL)
 
+    def test_returns_exact_deployed_function_definitions(self):
+        self.assertIn("pg_get_functiondef(p.oid)", SQL)
+        self.assertIn("s.definition AS function_definition", SQL)
+        self.assertIn("BEGIN READ ONLY;", SQL)
+
     def test_checks_fixed_rate_and_duplicate_guard(self):
         self.assertIn("v_percent", SQL)
         self.assertIn("all_explicit_percent_assignments_are_10", SQL)
