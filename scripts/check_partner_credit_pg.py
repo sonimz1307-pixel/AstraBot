@@ -116,7 +116,7 @@ def check_summary(db):
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN
                 EXECUTE 'CREATE ROLE service_role';
             END IF;
-        END;
+        END
         $roles$;
         CREATE TABLE public.partner_payouts(partner_user_id bigint,status text);
         CREATE TABLE public.workspace_accounts(id bigint, telegram_user_id bigint);
