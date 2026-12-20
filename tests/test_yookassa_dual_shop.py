@@ -292,6 +292,15 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.credits)
         self.partner_event.assert_not_called()
 
+    async def test_applied_intent_with_partial_refund_amount_fails_closed(self):
+        self.intent['state'] = 'applied'
+        self.payment['refunded_amount'] = {'value': '10.00', 'currency': 'RUB'}
+        with self.assertRaisesRegex(RuntimeError, 'provider-confirmed refund of 10.00 RUB'):
+            await self.run_payment()
+        self.assertEqual(self.intent['state'], 'applied')
+        self.assertFalse(self.credits)
+        self.partner_event.assert_not_called()
+
     async def test_old_untagged_intent_stays_legacy_after_switch(self):
         self.intent = row('legacy', metadata={}); self.payment = provider('legacy')
         self.payment['metadata'] = {'user_id': 42, 'tokens': 10}
