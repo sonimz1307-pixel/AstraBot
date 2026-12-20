@@ -609,9 +609,59 @@ def check_schema_audit(db, *, installed):
                          "token_purchase_events": installed}, inventory
 
 
+def check_atomic_migration(db):
+    from build_partner_token_migration import build
+
+    # Exercise the actual generated migration before the incremental fixtures.
+    sql = build(Path(__file__).resolve().parent)
+    assert sql.endswith("COMMIT;\n")
+    body = sql[len("BEGIN;"): -len("COMMIT;\n")]
+    try:
+        with db.transaction():
+            db.execute("""
+                CREATE TABLE partner_referrals(partner_user_id bigint,referred_user_id bigint);
+                CREATE TABLE partner_commissions(id uuid,partner_user_id bigint,referred_user_id bigint,
+                    payment_provider text,source_payment_id text,payment_amount_rub numeric,
+                    purchased_tokens integer,status text,commission_amount_rub numeric);
+                CREATE TABLE nabex_tbank_orders(id uuid,user_id bigint,bank_payment_id text,state text,
+                    plan_code text,amount_kopecks bigint,tokens integer);
+                CREATE TABLE yookassa_payment_intents(payment_id text,user_id bigint,state text,
+                    provider_status text,payment_type text,plan_code text,amount_rub numeric,tokens integer);
+                CREATE TABLE partner_payouts(partner_user_id bigint,status text);
+                CREATE TABLE workspace_accounts(id bigint,telegram_user_id bigint);
+                CREATE TABLE partner_balances(partner_user_id bigint,available_balance_rub numeric,
+                    pending_payout_balance_rub numeric,earned_total_rub numeric,paid_total_rub numeric);
+                CREATE TABLE partner_profiles(user_id bigint PRIMARY KEY,status text);
+                DO $roles$
+                BEGIN
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN
+                        CREATE ROLE anon;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN
+                        CREATE ROLE authenticated;
+                    END IF;
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN
+                        CREATE ROLE service_role;
+                    END IF;
+                END
+                $roles$;
+            """)
+            db.execute(body)
+            assert db.execute("SELECT to_regclass('partner_rewards_private.token_purchase_events') IS NOT NULL").fetchone() == (True,)
+            db.execute("SELECT 1/0")
+    except psycopg.errors.DivisionByZero:
+        pass
+    else:
+        raise AssertionError("injected migration failure not raised")
+    assert db.execute("SELECT to_regnamespace('partner_rewards_private') IS NULL").fetchone() == (True,)
+    assert db.execute("SELECT to_regclass('public.partner_referrals') IS NULL").fetchone() == (True,)
+    print("PASS complete candidate migration and injected DDL rollback")
+
+
 def run(dsn):
     with psycopg.connect(dsn, autocommit=True) as db:
         db.execute(FIXTURE)
+        check_atomic_migration(db)
         check_schema_audit(db, installed=False)
         db.execute(Path(__file__).with_name("partner_credit_candidate.sql").read_text())
 
