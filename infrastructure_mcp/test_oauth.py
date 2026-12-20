@@ -1,6 +1,7 @@
 import time
 import unittest
-from unittest.mock import patch, SimpleNamespace
+from unittest.mock import patch
+from types import SimpleNamespace
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 from .remote_mcp import Verifier, VerifiedAccessToken
