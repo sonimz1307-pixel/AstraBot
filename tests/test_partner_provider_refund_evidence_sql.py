@@ -33,6 +33,13 @@ class ProviderRefundEvidenceSql(unittest.TestCase):
         self.assertIn("proof.verified_at < now() - interval '5 minutes'", SQL)
         self.assertIn("proof.verified_at > now() + interval '30 seconds'", SQL)
 
+    def test_idempotent_replay_rechecks_refund_evidence_before_return(self):
+        evidence = SQL.index("Provider payment/refund evidence is invalid or stale")
+        replay = SQL.index("IF prior.commission_id IS NOT NULL")
+        return_prior = SQL.index("RETURN prior")
+        self.assertLess(evidence, replay)
+        self.assertLess(replay, return_prior)
+
     def test_refund_evidence_is_checked_before_ledger_credit(self):
         evidence = SQL.index("Provider payment/refund evidence is invalid or stale")
         ledger = SQL.index("RETURN partner_rewards_private.credit(cid)")
