@@ -191,6 +191,19 @@ class Payments(unittest.IsolatedAsyncioTestCase):
             meta={"payment_type": "topup"},
         )
 
+    def test_subscription_does_not_create_partner_commission(self):
+        bank.apply_topup_event.reset_mock()
+        result = DELIVER_PARTNER(dict(ORDER, plan_code="spark"))
+        self.assertEqual(result, {"ok": True, "skipped": "subscription"})
+        bank.apply_topup_event.assert_not_called()
+
+    def test_partner_delivery_failure_keeps_error_visible_for_outbox_retry(self):
+        bank.apply_topup_event.reset_mock()
+        bank.apply_topup_event.return_value = {"ok": False, "reason": "temporary_failure"}
+        with self.assertRaisesRegex(RuntimeError, "partner commission delivery"):
+            DELIVER_PARTNER(ORDER)
+        bank.apply_topup_event.assert_called_once()
+
     async def test_paid_order_retries_partner_without_new_credit(self):
         with patch.object(bank, "bank_call", new=AsyncMock()) as call:
             result = await bank.reconcile(dict(ORDER, state="applied"))
