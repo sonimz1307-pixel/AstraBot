@@ -42,6 +42,12 @@ class PartnerTokenPurchaseEventsSql(unittest.TestCase):
         self.assertIn("p_channel='telegram'", SQL)
         self.assertIn("p_channel='workspace'", SQL)
 
+    def test_periodic_refund_audit_queue_is_bounded_and_service_role_only(self):
+        self.assertIn("CREATE FUNCTION public.nabex_list_partner_token_payments_for_refund_audit", SQL)
+        self.assertIn("proof.verified_at < now()-interval '2 minutes'", SQL)
+        self.assertIn("LIMIT greatest(1,least(coalesce(p_limit,100),500))", SQL)
+        self.assertIn("GRANT EXECUTE ON FUNCTION public.nabex_list_partner_token_payments_for_refund_audit(integer)", SQL)
+
     def test_does_not_call_legacy_cash_commission_rpc(self):
         self.assertNotIn("partner_apply_topup_commission", SQL)
         self.assertNotIn("INSERT INTO public.partner_commissions", SQL)
