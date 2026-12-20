@@ -26,7 +26,7 @@ NOTIFY = "https://astrabot-tchj.onrender.com/api/workspace/payment/tbank/notify"
 TABLE = "nabex_tbank_orders"
 TAXATION = {"osn", "usn_income", "usn_income_outcome", "esn", "patent"}
 VAT = {"none", "vat0", "vat5", "vat7", "vat10", "vat22", "vat105", "vat107", "vat110", "vat122"}
-CANCELED = {"CANCELED", "REJECTED", "DEADLINE_EXPIRED", "REVERSED", "REFUNDED"}
+CANCELED = {"CANCELED", "REJECTED", "DEADLINE_EXPIRED", "REVERSED", "REFUNDED", "PARTIAL_REFUNDED"}
 log = logging.getLogger(__name__)
 
 
