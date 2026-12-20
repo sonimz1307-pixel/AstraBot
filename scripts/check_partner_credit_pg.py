@@ -678,6 +678,8 @@ def run(dsn):
         check_settlement_prepare(db)
         check_token_purchase_events(db)
         check_schema_audit(db, installed=True)
+        from check_partner_payout_race_pg import check_payout_races
+        check_payout_races(db, dsn)
 
 
 if __name__ == "__main__":

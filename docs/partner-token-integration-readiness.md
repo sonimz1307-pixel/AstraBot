@@ -133,3 +133,14 @@ check history and retry only with the original details. Escalate unresolved
 conflicts for review. Browser data deletion, another browser or another device
 cannot share this protection. Missing locks or unavailable storage prevent
 submission. No payment card data is persisted for retries.
+
+### Disposable payout concurrency model
+
+The offline PostgreSQL runner exercises a test-only schema and synthetic
+destination labels. This is a reference for staging acceptance, not the
+deployed payout function. Four same-key callers must receive one ID. Key
+reuse with a changed amount or destination must fail. Separate partners
+can use the same key. Failure before commit must release the reservation.
+Independent keys must not overdraw the available balance. If funds cover
+both, two independent keys can produce two payouts. Do not claim cross-device
+duplicate prevention without a shared intent or an explicit business rule.
