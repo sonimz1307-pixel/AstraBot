@@ -36,5 +36,54 @@ class ProviderEvidenceTests(unittest.TestCase):
         db.rpc.return_value.execute.assert_called_once()
 
 
+
+
+class ProviderRefreshTests(unittest.IsolatedAsyncioTestCase):
+    async def _tbank(self, proof):
+        db = MagicMock()
+        order = {"id": "order-uuid", "bank_payment_id": "123456", "terminal_key": "terminal",
+                 "amount_kopecks": 12345, "state": "applied"}
+        db.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [order]
+        with patch.object(evidence, "supabase", db), \
+             patch.object(evidence, "bank_call", new=AsyncMock(return_value=proof)), \
+             patch.object(evidence, "matches_order", return_value=True), \
+             patch.object(evidence, "_write", return_value={"ok": True}) as write:
+            result = await evidence.refresh_tbank_evidence("order-uuid")
+        return result, write
+
+    async def test_tbank_partial_refund_is_recorded_as_refunded_difference(self):
+        proof = {"Status": "PARTIAL_REFUNDED", "Amount": 10000, "Currency": 643}
+        _, write = await self._tbank(proof)
+        self.assertEqual(write.call_args.kwargs["gross_kop"], 12345)
+        self.assertEqual(write.call_args.kwargs["refunded_kop"], 2345)
+
+    async def test_tbank_missing_currency_fails_closed(self):
+        proof = {"Status": "CONFIRMED", "Amount": 12345}
+        db = MagicMock()
+        order = {"id": "order-uuid", "bank_payment_id": "123456", "terminal_key": "terminal",
+                 "amount_kopecks": 12345, "state": "applied"}
+        db.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [order]
+        with patch.object(evidence, "supabase", db), \
+             patch.object(evidence, "bank_call", new=AsyncMock(return_value=proof)), \
+             patch.object(evidence, "matches_order", return_value=True), \
+             patch.object(evidence, "_write") as write:
+            with self.assertRaisesRegex(RuntimeError, "currency mismatch"):
+                await evidence.refresh_tbank_evidence("order-uuid")
+        write.assert_not_called()
+
+    async def test_yookassa_partial_refund_is_preserved(self):
+        payment = {"id": "yk-123", "status": "succeeded",
+                   "amount": {"value": "123.45", "currency": "RUB"},
+                   "refunded_amount": {"value": "23.45", "currency": "RUB"},
+                   "captured_at": "2026-12-20T00:00:00Z"}
+        with patch.object(evidence, "get_yookassa_payment_intent", return_value={"amount_rub": 123.45}), \
+             patch.object(evidence, "intent_account", return_value="shop"), \
+             patch.object(evidence, "fetch_yookassa_payment", new=AsyncMock(return_value=payment)), \
+             patch.object(evidence, "_write", return_value={"ok": True}) as write:
+            await evidence.refresh_yookassa_evidence("yk-123")
+        self.assertEqual(write.call_args.kwargs["gross_kop"], 12345)
+        self.assertEqual(write.call_args.kwargs["refunded_kop"], 2345)
+
+
 if __name__ == "__main__":
     unittest.main()
