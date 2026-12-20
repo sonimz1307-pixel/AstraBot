@@ -2,6 +2,8 @@ name: Partner events reliable queue
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [feature/partner-token-transition-20261220]
   workflow_dispatch:
 permissions:
   contents: read
