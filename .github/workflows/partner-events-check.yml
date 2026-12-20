@@ -79,5 +79,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_partner_token_economics.py' -v
       - name: Verify offline partner token credit, provider refund evidence and ledger idempotency in PostgreSQL
         run: python scripts/check_partner_credit_pg.py
+      - name: Verify atomic partner migration builder
+        run: python -m unittest discover -s tests -p 'test_partner_token_migration_builder.py' -v
       - name: Compile partner queue code
         run: python -m py_compile worker_chat.py worker_partner_events.py app/services/partner_program.py app/services/partner_refund_evidence.py
