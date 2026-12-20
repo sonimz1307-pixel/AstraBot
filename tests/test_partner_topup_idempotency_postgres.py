@@ -39,8 +39,8 @@ CREATE TABLE public.partner_balances (
 );
 
 -- This deliberately mirrors the deployed RPC's check-then-insert sequence.
--- The short sleep makes two concurrent sessions pass the initial SELECT before
--- either one attempts the unique insert, reproducing the race deterministically.
+-- The short sleep widens the critical section. The guarded wrapper must serialize
+-- same-payment calls so a concurrent retry observes the first committed row.
 CREATE OR REPLACE FUNCTION public.partner_apply_topup_commission(
     p_referred_user_id bigint,
     p_source_payment_id text,
