@@ -29,7 +29,6 @@ WHERE c.table_schema = 'public'
       'partner_profiles', 'partner_referrals', 'partner_commissions',
       'partner_balances', 'partner_payouts',
       'nabex_tbank_orders', 'yookassa_payment_intents',
-      'workspace_accounts', 'bot_balance_ledger',
       'workspace_accounts', 'bot_balance_ledger'
   )
 ORDER BY c.table_name, c.ordinal_position;
