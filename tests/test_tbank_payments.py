@@ -198,6 +198,12 @@ class Payments(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, {"ok": True, "skipped": "subscription"})
         bank.apply_topup_event.assert_not_called()
 
+    def test_no_referral_is_a_successful_skipped_partner_event(self):
+        bank.apply_topup_event.reset_mock()
+        bank.apply_topup_event.return_value = {"ok": True, "skipped": True, "reason": "no_referral"}
+        result = DELIVER_PARTNER(ORDER)
+        self.assertEqual(result["reason"], "no_referral")
+
     def test_partner_delivery_failure_keeps_error_visible_for_outbox_retry(self):
         bank.apply_topup_event.reset_mock()
         bank.apply_topup_event.return_value = {"ok": False, "reason": "temporary_failure"}
