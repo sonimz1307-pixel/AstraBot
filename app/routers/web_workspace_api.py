@@ -2808,6 +2808,94 @@ async def _workspace_seedance25_refund_once(*, user_id: int, tokens: int, reason
     )
 
 
+async def _workspace_seedance25_enqueue_with_recovery(
+    *,
+    job: Dict[str, Any],
+    generation_id: str,
+    user_id: int,
+    tokens: int,
+    refund_reason: str,
+    charge_ref_id: str,
+) -> None:
+    """Resolve Seedance enqueue uncertainty before any automatic refund."""
+    queue_name = SEEDANCE25_QUEUE_NAME
+    job_id = str(job.get("job_id") or "").strip()
+    try:
+        await enqueue_reliable_job(job, queue_name=queue_name)
+        return
+    except Exception as exc:
+        try:
+            proof = await reliable_job_was_enqueued(queue_name=queue_name, job_id=job_id)
+        except Exception:
+            proof = None
+
+        if proof is True:
+            print(
+                f"[workspace/seedance25] enqueue confirmed after response loss job={job_id}",
+                flush=True,
+            )
+            return
+
+        if proof is None:
+            # Missing or mismatched stream evidence is not proof of non-delivery.
+            # The worker may already have ACKed the paid job.
+            try:
+                _update_workspace_generation(generation_id, {
+                    "status": "queued",
+                    "error_code": "queue_reconcile_pending",
+                    "error_message": str(exc)[:1000],
+                })
+            except Exception as persist_exc:
+                print(
+                    f"[workspace/seedance25] ambiguous enqueue persist failed generation={generation_id}: {persist_exc}",
+                    flush=True,
+                )
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "Seedance 2.5: статус постановки в очередь сверяется. "
+                    "Токены не возвращены автоматически, не запускай задачу повторно."
+                ),
+            ) from exc
+
+        # A negative proof is the only safe condition for an automatic refund.
+        try:
+            if int(tokens or 0) > 0:
+                await _workspace_seedance25_refund_once(
+                    user_id=int(user_id),
+                    tokens=int(tokens),
+                    reason=str(refund_reason or "seedance25_video_refund"),
+                    ref_id=charge_ref_id,
+                    meta={
+                        "origin": "workspace_video",
+                        "stage": "queue_not_accepted",
+                        "job_id": job_id,
+                        "error": str(exc)[:300],
+                    },
+                )
+        except Exception as refund_exc:
+            try:
+                _update_workspace_generation(generation_id, {
+                    "status": "failed",
+                    "error_code": "refund_pending",
+                    "error_message": f"{str(exc)[:700]} | token refund pending: {str(refund_exc)[:250]}",
+                })
+            except Exception:
+                pass
+            raise HTTPException(
+                status_code=503,
+                detail="Seedance 2.5: очередь не приняла задачу, возврат токенов требует сверки. Не запускай запрос повторно.",
+            ) from refund_exc
+
+        _mark_workspace_generation_failed(
+            generation_id, str(exc), error_code="queue_error",
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Seedance 2.5 не попал в очередь. Списание отменено; можно повторить запрос.",
+        ) from exc
+
+
 async def _workspace_wan3_refund_once(*, user_id: int, tokens: int, reason: str, ref_id: str, meta: Dict[str, Any]) -> bool:
     if int(tokens or 0) <= 0:
         return False
@@ -7658,7 +7746,14 @@ async def workspace_video_run(
                 await enqueue_reliable_job(job, queue_name=target_queue, dedupe_ttl_sec=0)
                 happywan_enqueue_confirmed = True
             else:
-                await enqueue_reliable_job(job, queue_name=target_queue)
+                await _workspace_seedance25_enqueue_with_recovery(
+                    job=job,
+                    generation_id=str(generation_id or ""),
+                    user_id=uid,
+                    tokens=int(cost_tokens),
+                    refund_reason=refund_reason,
+                    charge_ref_id=charge_ref_id,
+                )
         else:
             await enqueue_job(job, queue_name=target_queue)
 
