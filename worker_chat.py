@@ -1919,6 +1919,51 @@ async def _partner_events_worker_slot(slot: int) -> None:
                 print(f"[partner_worker] loop error: {type(exc).__name__}", flush=True)
             await asyncio.sleep(2.0)
 
+async def _run_partner_token_refund_audit_once() -> Dict[str, Any]:
+    enabled = os.getenv("PARTNER_TOKEN_REFUND_AUDIT_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+    mode = os.getenv("PARTNER_REWARDS_MODE", "rub").strip().lower()
+    if not enabled or mode != "tokens":
+        return {"ok": True, "enabled": False, "checked": 0, "refreshed": 0, "failed": 0}
+
+    # Use the existing Redis lease so multiple chat-worker replicas do not
+    # issue duplicate provider status requests for the same refund-audit batch.
+    async with _redis_lock("partner-token-refund-audit") as lease:
+        _assert_chat_lock_owned(lease)
+        from app.services.partner_refund_evidence import refresh_due_partner_token_evidence
+
+        batch_size = max(1, min(int(os.getenv("PARTNER_TOKEN_REFUND_AUDIT_BATCH_SIZE", "25") or "25"), 100))
+        result = await refresh_due_partner_token_evidence(limit=batch_size)
+        _assert_chat_lock_owned(lease)
+        return result
+
+
+async def _partner_token_refund_audit_loop() -> None:
+    while True:
+        try:
+            result = await _run_partner_token_refund_audit_once()
+            if result.get("enabled"):
+                print(
+                    "[partner_refund_audit] "
+                    f"checked={result.get('checked', 0)} "
+                    f"refreshed={result.get('refreshed', 0)} "
+                    f"failed={result.get('failed', 0)}",
+                    flush=True,
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(
+                f"[partner_refund_audit] loop error: {type(exc).__name__}",
+                flush=True,
+            )
+
+        try:
+            interval = int(os.getenv("PARTNER_TOKEN_REFUND_AUDIT_INTERVAL_SEC", "300") or "300")
+        except (TypeError, ValueError):
+            interval = 300
+        await asyncio.sleep(max(60, min(interval, 3600)))
+
+
 async def main() -> None:
     tg_chat_concurrency = {
         TG_CHAT_OPENAI_QUEUE_NAME: max(1, TG_CHAT_OPENAI_CONCURRENCY),
@@ -1954,6 +1999,7 @@ async def main() -> None:
         *(_queue_loop(queue_name) for queue_name in queues),
         *reliable_slots,
         _partner_events_worker_slot(0),
+        _partner_token_refund_audit_loop(),
     )
 
 
