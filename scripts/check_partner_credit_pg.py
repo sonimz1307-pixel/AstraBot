@@ -30,6 +30,62 @@ END $$;
 """
 
 
+def check_verified(db):
+    db.execute("""
+        CREATE TABLE partner_referrals(partner_user_id bigint,referred_user_id bigint);
+        INSERT INTO partner_referrals VALUES (41,42);
+        CREATE TABLE partner_commissions(id uuid,partner_user_id bigint,referred_user_id bigint,
+            payment_provider text,source_payment_id text,payment_amount_rub numeric,
+            purchased_tokens integer,status text,commission_amount_rub numeric);
+        CREATE TABLE nabex_tbank_orders(id uuid,user_id bigint,state text,plan_code text,
+            amount_kopecks bigint,tokens integer);
+        CREATE TABLE yookassa_payment_intents(payment_id text,user_id bigint,state text,
+            provider_status text,payment_type text,plan_code text,amount_rub numeric,tokens integer);
+    """)
+    db.execute(Path(__file__).with_name("partner_verified_purchase.sql").read_text())
+    for provider in ("tbank", "yookassa"):
+        cid, pid = uuid4(), uuid4()
+        source = ("tb-" if provider == "tbank" else "") + str(pid)
+        db.execute("""INSERT INTO partner_rewards_private.settlement VALUES
+            (%s,%s,%s,41,42,61,62,12345,105,50,0,true,'confirmed',%s)""",
+            (cid, provider, pid, uuid4()))
+        db.execute("""INSERT INTO partner_commissions VALUES
+            (%s,41,42,%s,%s,123.45,155,'confirmed',12.35)""", (cid, provider, source))
+        if provider == "tbank":
+            db.execute("INSERT INTO nabex_tbank_orders VALUES (%s,42,'applied',NULL,12345,155)", (pid,))
+            changes = ["UPDATE nabex_tbank_orders SET plan_code='monthly'",
+                       "UPDATE nabex_tbank_orders SET amount_kopecks=12344"]
+        else:
+            db.execute("""INSERT INTO yookassa_payment_intents VALUES
+                (%s,42,'applied','succeeded','topup',NULL,123.45,155)""", (str(pid),))
+            changes = ["UPDATE yookassa_payment_intents SET payment_type='subscription'",
+                       "UPDATE yookassa_payment_intents SET provider_status='refunded'"]
+        query = "SELECT * FROM partner_rewards_private.credit_verified(%s)"
+        for mutation in changes + [
+            "UPDATE partner_rewards_private.settlement SET cash_excluded=false",
+            "UPDATE partner_rewards_private.settlement SET refund_kop=1",
+            "UPDATE partner_referrals SET partner_user_id=40",
+            "UPDATE partner_commissions SET purchased_tokens=156",
+            "UPDATE partner_commissions SET status='cancelled'",
+            "INSERT INTO partner_commissions SELECT gen_random_uuid(),43,42,payment_provider,"
+            "source_payment_id,123.45,155,'confirmed',12.35 FROM partner_commissions",
+        ]:
+            try:
+                with db.transaction():
+                    db.execute(mutation)
+                    db.execute(query, (cid,))
+            except (psycopg.errors.NoDataFound, psycopg.errors.RaiseException):
+                pass
+            else:
+                raise AssertionError(mutation)
+        receipt = db.execute(query, (cid,)).fetchone()
+        assert receipt == db.execute(query, (cid,)).fetchone()
+        assert receipt[1] == (10 if provider == "tbank" else 11)
+    assert db.execute("SELECT balance FROM wallet WHERE uid=61").fetchone() == (21,)
+    assert db.execute("SELECT count(*) FROM public.bot_balance_ledger WHERE telegram_user_id=61").fetchone() == (2,)
+    print("PASS both providers, bonus exclusion, replay, 16 rejected cases")
+
+
 def run(dsn):
     with psycopg.connect(dsn, autocommit=True) as db:
         db.execute(FIXTURE)
@@ -92,6 +148,8 @@ def run(dsn):
         credit(next_id)
         assert totals() == (15, 4, 15, 9)
         print("PASS atomic rollback and retry")
+        db.execute("RESET fixture.fail")
+        check_verified(db)
 
 
 if __name__ == "__main__":
