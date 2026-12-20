@@ -160,6 +160,52 @@ class PartnerEventsBehaviorTests(unittest.IsolatedAsyncioTestCase):
         env["ack_reliable_job"].assert_not_awaited()
         env["requeue_reliable_job"].assert_not_awaited()
 
+    async def test_business_level_partner_rejection_requeues_without_ack(self):
+        import asyncio
+        from typing import Any, Dict
+        from unittest.mock import Mock
+
+        source = (ROOT / "worker_chat.py").read_text(encoding="utf-8")
+        node = _function(ast.parse(source), "process_partner_event")
+        module = ast.Module(body=[node], type_ignores=[])
+        apply_topup_event = Mock(return_value={
+            "ok": False,
+            "reason": "partner_rewards_mode_tokens_requires_verified_settlement",
+        })
+        dispatch_env = {
+            "asyncio": asyncio,
+            "Dict": Dict,
+            "Any": Any,
+            "_job_kind": lambda job: str(job.get("kind") or ""),
+            "apply_topup_event": apply_topup_event,
+            "bind_referral": lambda **kwargs: {"ok": True},
+            "print": lambda *args, **kwargs: None,
+        }
+        exec(compile(module, "worker_chat.py", "exec"), dispatch_env)
+        process = dispatch_env["process_partner_event"]
+
+        async def handle(job):
+            await process(job)
+
+        job = {
+            "job_id": "partner-business-rejection",
+            "kind": "partner_topup",
+            "referred_user_id": 70001,
+            "source_payment_id": "synthetic-token-mode-payment",
+            "payment_amount_rub": 1250,
+            "purchased_tokens": 125,
+            "payment_provider": "tbank",
+        }
+        env = self.make_worker([job], handle)
+
+        with self.assertRaises(asyncio.CancelledError):
+            await env["_partner_events_worker_slot"](0)
+
+        apply_topup_event.assert_called_once()
+        env["ack_reliable_job"].assert_not_awaited()
+        env["requeue_reliable_job"].assert_awaited_once()
+        self.assertEqual(job["_partner_event_attempts"], 1)
+
     async def test_timeout_requeues_without_ack(self):
         import asyncio
         from unittest.mock import AsyncMock
