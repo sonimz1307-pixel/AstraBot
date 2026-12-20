@@ -15,13 +15,14 @@ WITH target_functions AS (
       )
 ),
 base AS (
-    SELECT *,
-           regexp_matches(
-               definition,
-               'v_percent[[:space:]]*:=[[:space:]]*([^;]+);',
-               'gi'
-           ) AS percent_assignment
-    FROM target_functions
+    SELECT tf.*,
+           m.percent_assignment
+    FROM target_functions tf
+    LEFT JOIN LATERAL regexp_matches(
+        tf.definition,
+        'v_percent[[:space:]]*:=[[:space:]]*([^;]+);',
+        'gi'
+    ) AS m(percent_assignment) ON true
 ),
 base_summary AS (
     SELECT schema_name, function_name, arguments, definition,
