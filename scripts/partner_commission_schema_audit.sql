@@ -28,7 +28,8 @@ WHERE c.table_schema = 'public'
   AND c.table_name IN (
       'partner_profiles', 'partner_referrals', 'partner_commissions',
       'partner_balances', 'partner_payouts',
-      'nabex_tbank_orders', 'yookassa_payment_intents'
+      'nabex_tbank_orders', 'yookassa_payment_intents',
+      'workspace_accounts', 'bot_balance_ledger'
   )
 ORDER BY c.table_name, c.ordinal_position;
 
@@ -67,7 +68,44 @@ WHERE schemaname = 'public'
   )
 ORDER BY tablename, indexname;
 
--- 5) User-defined triggers on these tables and their trigger functions.
+-- 5) Balance RPC contract used by token rewards and current dashboard identity mapping.
+SELECT n.nspname AS schema_name, p.proname AS function_name,
+       pg_get_function_identity_arguments(p.oid) AS identity_arguments,
+       pg_get_function_result(p.oid) AS result_type,
+       pg_get_functiondef(p.oid) AS function_definition,
+       p.prosecdef AS security_definer,
+       pg_get_userbyid(p.proowner) AS owner
+FROM pg_catalog.pg_proc p
+JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'public'
+  AND p.proname IN (
+      'nabex_balance_change',
+      'nabex_partner_reward_summary',
+      'partner_apply_topup_commission_guarded'
+  )
+ORDER BY p.proname, pg_get_function_identity_arguments(p.oid);
+
+-- 6) Effective grants on the private schema and critical RPCs.
+SELECT grantee, privilege_type
+FROM information_schema.schema_privileges
+WHERE schema_name = 'partner_rewards_private'
+ORDER BY grantee, privilege_type;
+
+SELECT routine_schema, routine_name, specific_name, grantee, privilege_type
+FROM information_schema.routine_privileges
+WHERE routine_schema IN ('public','partner_rewards_private')
+  AND routine_name IN (
+      'nabex_balance_change',
+      'nabex_partner_reward_summary',
+      'nabex_prepare_partner_token_purchase',
+      'nabex_credit_verified_partner_purchase',
+      'credit_token_purchase_verified',
+      'prepare_token_purchase',
+      'record_provider_refund_evidence'
+  )
+ORDER BY routine_schema, routine_name, grantee, privilege_type;
+
+-- 7) User-defined triggers on these tables and their trigger functions.
 SELECT n.nspname AS schema_name, t.relname AS table_name,
        tr.tgname AS trigger_name,
        pg_get_triggerdef(tr.oid, true) AS trigger_definition,
