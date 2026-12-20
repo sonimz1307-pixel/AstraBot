@@ -9,13 +9,13 @@ def build(root: Path) -> str:
     parts = ["BEGIN;"]
     for name in FILES:
         sql = (root / name).read_text(encoding="utf-8")
-        boundaries = list(re.finditer(r"(?im)^[ \\t]*(BEGIN|COMMIT|ROLLBACK)[ \\t]*;[ \\t]*$", sql))
+        boundaries = list(re.finditer(r"(?im)^[ \t]*(BEGIN|COMMIT|ROLLBACK)[ \t]*;[ \t]*$", sql))
         if [m.group(1).upper() for m in boundaries] != ["BEGIN", "COMMIT"]:
             raise ValueError(f"Unexpected transaction boundaries: {name}")
         first, last = boundaries
-        parts.append(f"-- Source: {name}\\n" + sql[:first.start()] + sql[first.end():last.start()] + sql[last.end():])
+        parts.append(f"-- Source: {name}\n" + sql[:first.start()] + sql[first.end():last.start()] + sql[last.end():])
     parts.append("COMMIT;")
-    return "\\n".join(parts) + "\\n"
+    return "\n".join(parts) + "\n"
 
 
 if __name__ == "__main__":
