@@ -380,6 +380,7 @@ def check_token_purchase_events(db):
            SET refunded_amount_kop=100
          WHERE provider='tbank' AND payment_id=%s
     """, (tbank_pid,))
+    assert db.execute("SELECT public.nabex_partner_reward_summary('workspace',141)").fetchone()[0] == {"status":"review"}
     try:
         db.execute("SELECT public.nabex_credit_verified_partner_purchase('tbank',%s)", (tbank_pid,))
     except psycopg.errors.RaiseException:
