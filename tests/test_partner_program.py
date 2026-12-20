@@ -217,6 +217,40 @@ class PartnerProgramTests(unittest.TestCase):
         self.assertEqual(result["payout"]["card_mask"], "4111 **** **** 1111")
         self.assertNotIn("card_number", result["payout"])
 
+    def test_payout_confirmation_is_scoped_and_fails_closed(self):
+        pid = "00000000-0000-0000-0000-000000000123"
+        row = dict(id=pid, partner_user_id=41, amount_rub=1500, status="pending", card_last4="1234")
+        args = dict(partner_user_id=41, amount_rub=1500, card_number="0000000000001234",
+                    card_holder_name="Test Partner")
+        key = "test_request_0123456789"
+        rpc = dict(payout_id=pid, created=True)
+        cases = [(None, "", row), ("bad-id", "", row), (None, key, row),
+                 (dict(rpc, created="false"), key, row), (dict(rpc, ok=False), key, row),
+                 (dict(payout_id=pid), key, row), ([rpc, rpc], key, row)]
+        for patch_row in (None, {"partner_user_id":42}, {"amount_rub":1501}, {"status":"rejected"},
+                          {"id":"00000000-0000-0000-0000-000000000124"},
+                          {"card_last4":"9999"}, {"card_number":"0000000000011234"}):
+            for result, idem in ((pid, ""), (rpc, key)):
+                cases.append((result, idem, None if patch_row is None else {**row, **patch_row}))
+        for result, idem, record in cases:
+            db = MagicMock()
+            db.rpc.return_value.execute.return_value.data = result
+            with self.subTest(result=result, record=record), patch.object(
+                    partner, "_require_supabase", return_value=db), patch.object(
+                    partner, "_select_one", return_value=record):
+                with self.assertRaisesRegex(RuntimeError, "не подтверждён"):
+                    partner.create_partner_payout(**args, idempotency_key=idem)
+                db.rpc.assert_called_once()
+        for result, idem in ((pid, ""), ([rpc], key)):
+            db = MagicMock()
+            db.rpc.return_value.execute.return_value.data = result
+            with patch.object(partner, "_require_supabase", return_value=db), patch.object(
+                    partner, "_select_one", return_value=row) as lookup:
+                out = partner.create_partner_payout(**args, idempotency_key=idem)
+                lookup.assert_called_once_with("partner_payouts", id=pid, partner_user_id=41)
+                self.assertTrue(out["created"])
+                self.assertFalse(out["idempotent_replay"])
+
     def test_payout_rejects_invalid_idempotency_key_before_rpc(self):
         sb = MagicMock()
         with patch.object(partner, "_require_supabase", return_value=sb):

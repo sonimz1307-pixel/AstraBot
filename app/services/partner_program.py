@@ -481,12 +481,26 @@ def create_partner_payout(
         # one-row list shape too, because versions/configurations can differ.
         if isinstance(rpc_data, list) and len(rpc_data) == 1 and isinstance(rpc_data[0], dict):
             rpc_data = rpc_data[0]
-        if not isinstance(rpc_data, dict):
-            raise PartnerProgramError("Некорректный ответ сервера выплаты. Повтори запрос с тем же ключом.")
+        if (not isinstance(rpc_data, dict) or type(rpc_data.get("created")) is not bool
+                or rpc_data.get("ok", True) is not True):
+            raise RuntimeError("Статус заявки не подтверждён.")
         payout_id = rpc_data.get("payout_id")
-        created_new = bool(rpc_data.get("created", False))
+        created_new = rpc_data["created"]
 
-    row = _select_one("partner_payouts", id=str(payout_id)) if payout_id else None
+    # A committed payout can outlive a failed read-back. Never retry the write
+    # or report a rejection when confirmation is incomplete.
+    try:
+        payout_id = _safe_uuid(payout_id)
+        row = _select_one("partner_payouts", id=payout_id, partner_user_id=int(partner_user_id))
+        if (not isinstance(row, dict) or _safe_uuid(row.get("id")) != payout_id
+                or str(row.get("partner_user_id")) != str(int(partner_user_id))
+                or _money(row.get("amount_rub")) != amount
+                or row.get("status") not in ("pending", "processing", "paid")
+                or (row.get("card_last4") and str(row["card_last4"]) != _clean_card_number(card_number)[-4:])
+                or (row.get("card_number") and _clean_card_number(row["card_number"]) != _clean_card_number(card_number))):
+            raise ValueError("unconfirmed payout")
+    except Exception:
+        raise RuntimeError("Статус заявки не подтверждён. Проверьте историю выплат.") from None
     return {
         "ok": True,
         "payout_id": str(payout_id),
