@@ -124,12 +124,21 @@ BEGIN
          FOR SHARE;
     END IF;
 
-    IF NOT FOUND OR v_payment_id IS NULL OR btrim(v_payment_id) = ''
-       OR v_amount_kop IS NULL OR v_tokens IS NULL OR v_buyer IS NULL
-       OR v_buyer <> c.referred_user_id
-       OR v_amount_kop <> round(c.payment_amount_rub * 100)::bigint
-       OR v_tokens <> c.purchased_tokens THEN
-        RETURN jsonb_build_object('status','review_required','reason','payment_intent_mismatch');
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('status','review_required','reason','provider_payment_not_found');
+    END IF;
+    IF v_payment_id IS NULL OR btrim(v_payment_id) = ''
+       OR v_amount_kop IS NULL OR v_tokens IS NULL OR v_buyer IS NULL THEN
+        RETURN jsonb_build_object('status','review_required','reason','provider_payment_fields_missing');
+    END IF;
+    IF v_buyer <> c.referred_user_id THEN
+        RETURN jsonb_build_object('status','review_required','reason','provider_buyer_mismatch');
+    END IF;
+    IF v_amount_kop <> round(c.payment_amount_rub * 100)::bigint THEN
+        RETURN jsonb_build_object('status','review_required','reason','provider_amount_mismatch');
+    END IF;
+    IF v_tokens <> c.purchased_tokens THEN
+        RETURN jsonb_build_object('status','review_required','reason','provider_token_mismatch');
     END IF;
 
     SELECT * INTO proof FROM partner_rewards_private.provider_refund_evidence
