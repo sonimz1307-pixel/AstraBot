@@ -12,6 +12,8 @@ except Exception:  # pragma: no cover
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from app.services.workspace_auth import get_current_workspace_user
@@ -40,7 +42,25 @@ from subscriptions_db import (
     set_user_subscription,
 )
 
-router = APIRouter(prefix="/api/partner", tags=["partner-program"])
+class PartnerRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        if self.endpoint.__name__ != "partner_create_payout":
+            return handler
+
+        async def payout_handler(request: Request):
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Проверьте сумму, реквизиты и данные заявки.",
+                ) from None
+
+        return payout_handler
+
+
+router = APIRouter(prefix="/api/partner", tags=["partner-program"], route_class=PartnerRoute)
 
 PARTNER_EVENTS_QUEUE_NAME = (os.getenv("PARTNER_EVENTS_QUEUE_NAME", "partner_events") or "partner_events").strip() or "partner_events"
 
@@ -157,8 +177,8 @@ async def partner_create_payout(
         if out.get("created", True):
             background_tasks.add_task(_notify_payout_created, out.get("payout"))
         return out
-    except PartnerProgramError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    except PartnerProgramError:
+        raise HTTPException(status_code=400, detail="Проверьте условия вывода или обратитесь в поддержку.") from None
     except Exception as e:
         message = str(e)
         if "min_payout" in message:
@@ -167,7 +187,7 @@ async def partner_create_payout(
             raise HTTPException(status_code=400, detail="Недостаточно средств для вывода.")
         if "bad_card" in message:
             raise HTTPException(status_code=400, detail="Проверь номер карты и ФИО.")
-        raise HTTPException(status_code=500, detail=f"Payout create error: {e}")
+        raise HTTPException(status_code=500, detail="Статус заявки не подтверждён. Проверьте историю выплат.") from None
 
 
 @router.get("/admin/payouts")
