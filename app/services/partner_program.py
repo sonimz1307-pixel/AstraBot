@@ -265,9 +265,12 @@ def apply_topup_event(
         },
     ).execute()
     data = getattr(res, "data", None)
-    if isinstance(data, dict):
+    # A missing/non-object RPC payload is not an acknowledgement. Treating it
+    # as success would let payment recovery clear its outbox without a durable
+    # partner commission (or an explicit no-referral skip).
+    if isinstance(data, dict) and isinstance(data.get("ok"), bool):
         return data
-    return {"ok": True, "data": data}
+    return {"ok": False, "reason": "invalid_partner_rpc_response"}
 
 
 def _count(table: str, **filters: Any) -> int:
