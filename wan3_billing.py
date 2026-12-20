@@ -168,22 +168,37 @@ def get_wan3_charge_meta(ref_id: str, *, charge_reason: str = WAN3_CHARGE_REASON
 def patch_wan3_charge_meta(
     ref_id: str, updates: Dict[str, Any], *, charge_reason: str = WAN3_CHARGE_REASON
 ) -> bool:
-    """Merge recovery metadata into the exact source debit row."""
+    """Merge recovery metadata without overwriting concurrent ledger updates.
+
+    JSONB equality is used as a compare-and-swap guard. If another worker changes
+    meta after our read, the UPDATE affects zero rows and we retry from fresh data.
+    """
     ref = str(ref_id or "").strip()
     if not ref or supabase is None:
         return False
-    row = _wan3_charge_row(ref, reason=charge_reason)
-    if not row:
-        return False
-    row_id = str(row.get("id") or "").strip()
-    if not row_id:
-        return False
-    meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
-    merged = dict(meta)
-    merged.update(dict(updates or {}))
-    merged["wan3_recovery_updated_at"] = _now_iso()
-    supabase.table("bot_balance_ledger").update({"meta": merged}).eq("id", row_id).execute()
-    return True
+    patch = dict(updates or {})
+    for _attempt in range(8):
+        row = _wan3_charge_row(ref, reason=charge_reason)
+        if not row:
+            return False
+        row_id = str(row.get("id") or "").strip()
+        if not row_id:
+            return False
+        original_meta = row.get("meta")
+        meta = dict(original_meta) if isinstance(original_meta, dict) else {}
+        merged = dict(meta)
+        merged.update(patch)
+        merged["wan3_recovery_updated_at"] = _now_iso()
+
+        query = supabase.table("bot_balance_ledger").update({"meta": merged}).eq("id", row_id)
+        if original_meta is None:
+            query = query.is_("meta", "null")
+        else:
+            query = query.eq("meta", original_meta)
+        response = query.select("id").execute()
+        if list(getattr(response, "data", None) or []):
+            return True
+    return False
 
 
 def mark_wan3_refund_pending(
