@@ -1473,6 +1473,12 @@ async def process_partner_event(job: Dict[str, Any]) -> None:
             )
         )
         print(f"[partner_worker] topup result={result}", flush=True)
+        # A returned business-level rejection is not a successful delivery.
+        # Raise so the reliable consumer retains/retries the event and eventually
+        # dead-letters it instead of marking the payment's partner event complete.
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            reason = result.get("reason") if isinstance(result, dict) else "invalid_partner_rpc_response"
+            raise RuntimeError(f"Partner top-up delivery was not confirmed: {reason}")
         return
 
     if kind == "partner_payout_created":
