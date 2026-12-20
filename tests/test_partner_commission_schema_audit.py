@@ -40,6 +40,15 @@ class PartnerCommissionSchemaAudit(unittest.TestCase):
         self.assertIn("pg_get_userbyid(c.relowner)", SQL)
         self.assertIn("OR c.table_schema = 'partner_rewards_private'", SQL)
 
+    def test_covers_private_token_reward_tables_and_refund_bridges(self):
+        self.assertIn("c.table_schema = 'partner_rewards_private'", SQL)
+        self.assertIn("schemaname = 'partner_rewards_private'", SQL)
+        self.assertIn("table_schema = 'partner_rewards_private'", SQL)
+        self.assertIn("'token_purchase_events'", SQL)
+        self.assertIn("'provider_refund_evidence'", SQL)
+        self.assertIn("'nabex_record_provider_refund_evidence'", SQL)
+        self.assertIn("'nabex_list_partner_token_payments_for_refund_audit'", SQL)
+
     def test_covers_constraints_indexes_and_triggers(self):
         self.assertIn("pg_get_constraintdef", SQL)
         self.assertIn("pg_catalog.pg_indexes", SQL)
