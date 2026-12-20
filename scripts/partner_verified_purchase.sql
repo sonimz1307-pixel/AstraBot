@@ -46,6 +46,7 @@ LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog AS $$
 DECLARE
     e partner_rewards_private.settlement;
     prior partner_rewards_private.receipts;
+    proof partner_rewards_private.provider_refund_evidence;
     ref text;
     matched bigint;
 BEGIN
@@ -61,6 +62,24 @@ BEGIN
         END IF;
         RETURN prior;
     END IF;
+
+    -- Re-check provider-authenticated refund state immediately before credit.
+    -- The evidence writer must call T-Bank GetState or YooKassa payment API;
+    -- local order state and the original settlement snapshot are insufficient.
+    SELECT * INTO STRICT proof
+        FROM partner_rewards_private.provider_refund_evidence
+        WHERE provider = e.provider AND payment_id = e.payment_id
+        FOR SHARE;
+    IF proof.provider_status IS DISTINCT FROM
+            CASE WHEN e.provider = 'tbank' THEN 'CONFIRMED' ELSE 'succeeded' END
+        OR proof.currency <> 'RUB'
+        OR proof.gross_amount_kop <> e.amount_kop
+        OR proof.refunded_amount_kop <> 0
+        OR proof.verified_at < now() - interval '5 minutes'
+        OR proof.verified_at > now() + interval '30 seconds' THEN
+        RAISE EXCEPTION 'Provider payment/refund evidence is invalid or stale';
+    END IF;
+
     IF NOT e.cash_excluded OR e.refund_kop <> 0 THEN
         RAISE EXCEPTION 'Settlement requires review';
     END IF;
