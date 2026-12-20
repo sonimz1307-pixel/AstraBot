@@ -411,11 +411,11 @@ def check_token_purchase_events(db):
         )
     """, (tbank_pid,))
     retained = db.execute("""
-        SELECT provider_status,refunded_amount_kop
+        SELECT provider_status,refunded_amount_kop,refund_detected
           FROM partner_rewards_private.provider_refund_evidence
          WHERE provider='tbank' AND payment_id=%s
     """, (tbank_pid,)).fetchone()
-    assert retained == ("PARTIAL_REFUNDED",100), retained
+    assert retained == ("PARTIAL_REFUNDED",100,True), retained
     assert db.execute("SELECT public.nabex_partner_reward_summary('workspace',141)").fetchone()[0] == {"status":"review"}
     try:
         db.execute("SELECT public.nabex_credit_verified_partner_purchase('tbank',%s)", (tbank_pid,))
