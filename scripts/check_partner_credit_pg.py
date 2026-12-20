@@ -240,7 +240,7 @@ def check_settlement_prepare(db):
             WHERE commission_id=%s""", (cid,)).fetchone()
         assert row[0] == provider and row[2:] == (41,42,61,42,155,0,True), row
         replay = db.execute("SELECT public.nabex_prepare_partner_token_settlement(%s)", (cid,)).fetchone()[0]
-        assert replay == {"status": "already_prepared", "commission_id": cid}
+        assert replay == {"status": "already_prepared", "commission_id": str(cid)}
 
     # Existing payout history cannot be allocated to a specific commission in
     # the legacy schema; fail closed rather than guessing.
