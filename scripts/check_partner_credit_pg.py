@@ -364,6 +364,30 @@ def check_token_purchase_events(db):
     tbank_pid, tbank_credit = stage("tbank",141,142,161)
     yk_pid, yk_credit = stage("yookassa",143,144,163)
 
+    assert db.execute(
+        "SELECT count(*) FROM public.nabex_list_partner_token_payments_for_refund_audit(10)"
+    ).fetchone()[0] == 0
+    db.execute("""
+        UPDATE partner_rewards_private.provider_refund_evidence
+           SET verified_at=now()-interval '3 minutes'
+         WHERE provider='tbank' AND payment_id=%s
+    """, (tbank_pid,))
+    due = db.execute(
+        "SELECT provider,payment_id,order_id FROM public.nabex_list_partner_token_payments_for_refund_audit(10)"
+    ).fetchall()
+    assert due == [("tbank",tbank_pid,db.execute(
+        "SELECT order_id FROM partner_rewards_private.token_purchase_events WHERE payment_id=%s",
+        (tbank_pid,)
+    ).fetchone()[0])], due
+    db.execute("""
+        UPDATE partner_rewards_private.provider_refund_evidence
+           SET verified_at=now()
+         WHERE provider='tbank' AND payment_id=%s
+    """, (tbank_pid,))
+    assert db.execute(
+        "SELECT count(*) FROM public.nabex_list_partner_token_payments_for_refund_audit(10)"
+    ).fetchone()[0] == 0
+
     db.execute("""
         INSERT INTO public.workspace_accounts VALUES (141,181),(143,183);
         UPDATE partner_rewards_private.reviewed_accounts
