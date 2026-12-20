@@ -774,6 +774,37 @@ def run(dsn):
         check_summary(db)
         check_settlement_prepare(db)
         check_token_purchase_events(db)
+        with db.transaction(force_rollback=True):
+            db.execute("""
+                SET LOCAL partner.available_rub='12.50';
+                SET LOCAL partner.pending_rub='30';
+                TRUNCATE partner_rewards_private.reviewed_accounts,
+                  partner_rewards_private.cash_exclusion_reviews_by_partner,
+                  partner_rewards_private.token_purchase_events,partner_rewards_private.approved,
+                  public.partner_profiles,public.partner_balances,public.workspace_accounts,
+                  public.bot_user_balance CASCADE;
+                INSERT INTO public.partner_profiles SELECT i,'active' FROM generate_series(1,271) i;
+                INSERT INTO public.workspace_accounts SELECT i,CASE WHEN i<=55 THEN i+900 END
+                  FROM generate_series(1,113) i;
+                INSERT INTO public.bot_user_balance SELECT generate_series(1,271);
+                INSERT INTO public.partner_balances SELECT i,CASE WHEN i=1 THEN 12.50 ELSE 0 END,
+                  CASE WHEN i=2 THEN 30 ELSE 0 END,0,0 FROM generate_series(1,271) i;
+            """)
+            mapping = Path(__file__).with_name("partner_initial_mapping.sql").read_text()
+            for change in ("DELETE FROM public.bot_user_balance WHERE telegram_user_id=200",
+                           "INSERT INTO public.workspace_accounts VALUES (9999,200)",
+                           "UPDATE public.partner_balances SET available_balance_rub=0"):
+                try:
+                    with db.transaction(force_rollback=True):
+                        db.execute(change)
+                        db.execute(mapping)
+                except psycopg.errors.RaiseException:
+                    continue
+                raise AssertionError(change)
+            db.execute(mapping)
+            assert db.execute("SELECT count(*),count(telegram_id) FROM partner_rewards_private.reviewed_accounts").fetchone()==(271,213)
+            assert db.execute("SELECT count(*) FROM partner_rewards_private.cash_exclusion_reviews_by_partner").fetchone()==(0,)
+            assert db.execute("SELECT sum(available_balance_rub+pending_payout_balance_rub) FROM public.partner_balances").fetchone()==(42.5,)
         check_schema_audit(db, installed=True)
         from check_partner_payout_race_pg import check_payout_races
         check_payout_races(db, dsn)
