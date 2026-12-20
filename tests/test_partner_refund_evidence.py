@@ -30,7 +30,7 @@ class ProviderEvidenceTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         db.rpc.assert_called_once()
         name, args = db.rpc.call_args.args
-        self.assertEqual(name, "record_provider_refund_evidence")
+        self.assertEqual(name, "nabex_record_provider_refund_evidence")
         self.assertEqual(args["p_payment_id"], "123")
         self.assertNotIn("raw_payload", args)
         db.rpc.return_value.execute.assert_called_once()
