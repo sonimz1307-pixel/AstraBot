@@ -73,7 +73,7 @@ BEGIN
         WHERE provider = e.provider AND payment_id = e.payment_id
         FOR SHARE;
     IF proof.provider_status IS DISTINCT FROM
-            CASE WHEN e.provider = 'tbank' THEN 'CONFIRMED' ELSE 'succeeded' END
+            (CASE WHEN e.provider = 'tbank' THEN 'CONFIRMED' ELSE 'succeeded' END)
         OR proof.currency <> 'RUB'
         OR proof.gross_amount_kop <> e.amount_kop
         OR proof.refunded_amount_kop <> 0
