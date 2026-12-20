@@ -176,4 +176,31 @@ REVOKE ALL ON FUNCTION partner_rewards_private.record_provider_refund_evidence(
 GRANT EXECUTE ON FUNCTION partner_rewards_private.record_provider_refund_evidence(
     text,text,text,text,bigint,bigint,timestamptz,timestamptz
 ) TO service_role;
+
+-- PostgREST exposes the public schema; keep the private writer behind a
+-- narrowly scoped SECURITY DEFINER bridge callable only by service_role.
+CREATE FUNCTION public.nabex_record_provider_refund_evidence(
+    p_provider text,
+    p_payment_id text,
+    p_provider_status text,
+    p_currency text,
+    p_gross_amount_kop bigint,
+    p_refunded_amount_kop bigint,
+    p_verified_at timestamptz,
+    p_provider_updated_at timestamptz DEFAULT NULL
+) RETURNS void
+LANGUAGE sql SECURITY DEFINER
+SET search_path = pg_catalog
+AS $
+    SELECT partner_rewards_private.record_provider_refund_evidence(
+        p_provider,p_payment_id,p_provider_status,p_currency,p_gross_amount_kop,
+        p_refunded_amount_kop,p_verified_at,p_provider_updated_at
+    );
+$;
+REVOKE ALL ON FUNCTION public.nabex_record_provider_refund_evidence(
+    text,text,text,text,bigint,bigint,timestamptz,timestamptz
+) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.nabex_record_provider_refund_evidence(
+    text,text,text,text,bigint,bigint,timestamptz,timestamptz
+) TO service_role;
 COMMIT;
