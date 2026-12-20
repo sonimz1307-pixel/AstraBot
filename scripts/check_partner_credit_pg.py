@@ -398,6 +398,19 @@ def check_token_purchase_events(db):
     assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',181)").fetchone()[0] == expected_summary
     assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',141)").fetchone()[0] == {"status":"review"}
 
+    def review_rows():
+        report = Path(__file__).with_name("partner_token_refund_review.sql").read_text()
+        cursor = db.execute(report)
+        assert cursor.statusmessage == "BEGIN"
+        assert cursor.nextset()
+        rows = [(provider, partner, paid, credited, kind, amount, ledger)
+                for provider, _, partner, paid, credited, kind, amount, ledger, _
+                in cursor.fetchall()]
+        assert cursor.nextset() and cursor.statusmessage == "ROLLBACK"
+        assert not cursor.nextset()
+        return rows
+
+    assert review_rows() == []
     db.execute("""
         SELECT public.nabex_record_provider_refund_evidence(
             'tbank',%s,'PARTIAL_REFUNDED','RUB',58000,0,now(),now(),false
@@ -407,6 +420,8 @@ def check_token_purchase_events(db):
         SELECT refund_detected FROM partner_rewards_private.provider_refund_evidence
          WHERE provider='tbank' AND payment_id=%s
     """, (tbank_pid,)).fetchone() == (True,)
+
+    assert review_rows() == [("tbank",141,60,6,"amount_unknown",None,"matched")]
 
     # Refund observations are monotonic: a later-arriving stale clean response
     # must not erase a partial refund already observed from the provider.
@@ -431,6 +446,7 @@ def check_token_purchase_events(db):
          WHERE provider='tbank' AND payment_id=%s
     """, (tbank_pid,))
     assert retained == ("PARTIAL_REFUNDED",100,True), retained
+    assert review_rows() == [("tbank",141,60,6,"partial",100,"matched")]
     assert db.execute(
         "SELECT count(*) FROM public.nabex_list_partner_token_payments_for_refund_audit(10) WHERE payment_id=%s",
         (tbank_pid,)
@@ -473,6 +489,8 @@ def check_token_purchase_events(db):
               FROM partner_rewards_private.provider_refund_evidence
              WHERE provider='yookassa' AND payment_id=%s
         """, (yk_pid,)).fetchone() == (retained_kop,True)
+        kind = "full" if retained_kop == 58000 else "partial"
+        assert review_rows() == [("yookassa",143,60,6,kind,retained_kop,"matched")]
         for channel, uid in (("workspace",143), ("telegram",183)):
             assert db.execute("SELECT public.nabex_partner_reward_summary(%s,%s)",
                               (channel,uid)).fetchone()[0] == {"status":"review"}

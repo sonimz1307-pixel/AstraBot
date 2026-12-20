@@ -96,3 +96,19 @@ This is source/CI preparation only. The updated chat worker has not been deploye
 ## Release boundary
 
 Only after a separate token purchase/event table and preparation/credit RPC are validated against the actual Timeweb staging schema, and all provider + site + Telegram tests pass, can the two payment adapters be integrated. Production, historical cash liabilities and real payouts remain untouched until separately approved.
+
+### Manual review of post-credit refunds
+
+On an isolated database with the candidate schema installed, run
+`scripts/partner_token_refund_review.sql` as an authorized internal reader.
+The report joins recorded reward receipts to provider observations and checks
+the ledger entry. It does not expose buyer identities or bank payment IDs.
+Use the event UUID for internal reconciliation. A missing amount is unknown,
+and the largest observed refund is not necessarily the final provider total.
+Check current provider records before resolving a case. Flagged events leave
+the automatic refresh queue. Missing receipts and missing evidence are outside
+this report, so an empty result alone does not demonstrate completeness.
+
+Never treat the credited column as debt. Review fractional carry, subsequent
+spending and any ledger discrepancy separately. The query creates no database
+objects, changes no balance and does not resolve or clear review flags.
