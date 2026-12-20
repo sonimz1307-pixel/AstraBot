@@ -42,6 +42,9 @@ CREATE TABLE partner_rewards_private.provider_refund_evidence (
     CHECK (refunded_amount_kop <= gross_amount_kop)
 );
 REVOKE ALL ON partner_rewards_private.provider_refund_evidence FROM PUBLIC;
+CREATE INDEX provider_refund_evidence_audit_due_idx
+    ON partner_rewards_private.provider_refund_evidence (verified_at)
+    WHERE refund_detected = false;
 
 CREATE FUNCTION partner_rewards_private.credit_verified(cid uuid)
 RETURNS partner_rewards_private.receipts
