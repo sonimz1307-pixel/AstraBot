@@ -29,6 +29,7 @@ WHERE c.table_schema = 'public'
       'partner_profiles', 'partner_referrals', 'partner_commissions',
       'partner_balances', 'partner_payouts',
       'nabex_tbank_orders', 'yookassa_payment_intents',
+      'workspace_accounts', 'bot_balance_ledger',
       'workspace_accounts', 'bot_balance_ledger'
   )
 ORDER BY c.table_name, c.ordinal_position;
@@ -53,7 +54,8 @@ WHERE n.nspname = 'public'
   AND t.relname IN (
       'partner_profiles', 'partner_referrals', 'partner_commissions',
       'partner_balances', 'partner_payouts',
-      'nabex_tbank_orders', 'yookassa_payment_intents'
+      'nabex_tbank_orders', 'yookassa_payment_intents',
+      'workspace_accounts', 'bot_balance_ledger'
   )
 ORDER BY t.relname, con.conname;
 
@@ -64,7 +66,8 @@ WHERE schemaname = 'public'
   AND tablename IN (
       'partner_profiles', 'partner_referrals', 'partner_commissions',
       'partner_balances', 'partner_payouts',
-      'nabex_tbank_orders', 'yookassa_payment_intents'
+      'nabex_tbank_orders', 'yookassa_payment_intents',
+      'workspace_accounts', 'bot_balance_ledger'
   )
 ORDER BY tablename, indexname;
 
@@ -86,9 +89,14 @@ WHERE n.nspname = 'public'
 ORDER BY p.proname, pg_get_function_identity_arguments(p.oid);
 
 -- 6) Effective grants on the private schema and critical RPCs.
-SELECT grantee, privilege_type
-FROM information_schema.schema_privileges
-WHERE schema_name = 'partner_rewards_private'
+SELECT n.nspname AS schema_name,
+       coalesce(r.rolname,'PUBLIC') AS grantee,
+       x.privilege_type,
+       x.is_grantable
+FROM pg_catalog.pg_namespace n
+CROSS JOIN LATERAL aclexplode(coalesce(n.nspacl, acldefault('n',n.nspowner))) x
+LEFT JOIN pg_catalog.pg_roles r ON r.oid=x.grantee
+WHERE n.nspname = 'partner_rewards_private'
 ORDER BY grantee, privilege_type;
 
 SELECT routine_schema, routine_name, specific_name, grantee, privilege_type
@@ -122,7 +130,8 @@ WHERE NOT tr.tgisinternal
   AND t.relname IN (
       'partner_profiles', 'partner_referrals', 'partner_commissions',
       'partner_balances', 'partner_payouts',
-      'nabex_tbank_orders', 'yookassa_payment_intents'
+      'nabex_tbank_orders', 'yookassa_payment_intents',
+      'workspace_accounts', 'bot_balance_ledger'
   )
 ORDER BY t.relname, tr.tgname;
 
