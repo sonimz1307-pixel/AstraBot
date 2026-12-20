@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.services import partner_refund_evidence as evidence
@@ -95,11 +96,12 @@ class ProviderRefreshTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(evidence, "get_yookassa_payment_intent", return_value={"amount_rub": 123.45}), \
              patch.object(evidence, "intent_account", return_value="shop"), \
              patch.object(evidence, "fetch_yookassa_payment", new=AsyncMock(return_value=payment)), \
-             patch.object(evidence, "_write", return_value={"ok": True}) as write:
+             patch.object(evidence, "supabase", MagicMock()) as db:
             await evidence.refresh_yookassa_evidence("yk-123")
-        self.assertEqual(write.call_args.kwargs["gross_kop"], 12345)
-        self.assertEqual(write.call_args.kwargs["refunded_kop"], 2345)
-        self.assertTrue(write.call_args.kwargs["refund_detected"])
+        args = db.rpc.call_args.args[1]
+        self.assertEqual(args["p_gross_amount_kop"], 12345)
+        self.assertEqual(args["p_refunded_amount_kop"], 2345)
+        self.assertTrue(args["p_refund_detected"])
 
 
 
@@ -108,8 +110,8 @@ class PartnerTokenAuditSweepTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict("os.environ", {
             "PARTNER_REWARDS_MODE": "rub",
             "PARTNER_TOKEN_REFUND_AUDIT_ENABLED": "1",
-        }, clear=False), patch.object(evidence, "supabase") as db, \\
-             patch.object(evidence, "refresh_tbank_evidence", new=AsyncMock()) as tbank, \\
+        }, clear=False), patch.object(evidence, "supabase") as db, \
+             patch.object(evidence, "refresh_tbank_evidence", new=AsyncMock()) as tbank, \
              patch.object(evidence, "refresh_yookassa_evidence", new=AsyncMock()) as yookassa:
             result = await evidence.refresh_due_partner_token_evidence()
         self.assertFalse(result["enabled"])
@@ -127,8 +129,8 @@ class PartnerTokenAuditSweepTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict("os.environ", {
             "PARTNER_REWARDS_MODE": "tokens",
             "PARTNER_TOKEN_REFUND_AUDIT_ENABLED": "true",
-        }, clear=False), patch.object(evidence, "supabase", db), \\
-             patch.object(evidence, "refresh_tbank_evidence", new=AsyncMock(return_value={"ok": True})) as tbank, \\
+        }, clear=False), patch.object(evidence, "supabase", db), \
+             patch.object(evidence, "refresh_tbank_evidence", new=AsyncMock(return_value={"ok": True})) as tbank, \
              patch.object(evidence, "refresh_yookassa_evidence", new=AsyncMock(return_value={"ok": True})) as yookassa:
             result = await evidence.refresh_due_partner_token_evidence(limit=999)
         self.assertEqual(result["checked"], 3)
@@ -154,10 +156,6 @@ class PartnerTokenAuditSweepTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["ok"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PartnerRefundAuditWorkerWiringTests(unittest.TestCase):
     def test_worker_audit_is_explicitly_gated_and_uses_distributed_lease(self):
         source = (Path(__file__).resolve().parents[1] / "worker_chat.py").read_text()
@@ -179,5 +177,9 @@ class PartnerRefundAuditWorkerWiringTests(unittest.TestCase):
         self.assertIn("PARTNER_TOKEN_REFUND_AUDIT_BATCH_SIZE", audit)
         self.assertIn('"PARTNER_TOKEN_REFUND_AUDIT_INTERVAL_SEC", "120"', audit)
         self.assertIn('"PARTNER_TOKEN_REFUND_AUDIT_BATCH_SIZE", "25"', audit)
-        self.assertIn("max(60, min(interval, 3600))", audit)
+        self.assertIn("max(30, min(interval, 300))", audit)
         self.assertIn("_partner_token_refund_audit_loop()", source[source.index("async def main()"):])
+
+
+if __name__ == "__main__":
+    unittest.main()

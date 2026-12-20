@@ -34,7 +34,7 @@ class PartnerTokenRefundAuditWorkerTests(unittest.TestCase):
                     if isinstance(node, ast.AsyncFunctionDef)
                     and node.name == "_partner_token_refund_audit_loop")
         source = ast.get_source_segment(SOURCE, loop)
-        self.assertIn('"PARTNER_TOKEN_REFUND_AUDIT_INTERVAL_SEC", "90"', source)
+        self.assertIn('"PARTNER_TOKEN_REFUND_AUDIT_INTERVAL_SEC", "120"', source)
         self.assertIn("max(30, min(interval, 300))", source)
 
 

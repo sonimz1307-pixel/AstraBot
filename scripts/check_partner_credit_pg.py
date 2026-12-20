@@ -398,6 +398,16 @@ def check_token_purchase_events(db):
     assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',181)").fetchone()[0] == expected_summary
     assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',141)").fetchone()[0] == {"status":"review"}
 
+    db.execute("""
+        SELECT public.nabex_record_provider_refund_evidence(
+            'tbank',%s,'PARTIAL_REFUNDED','RUB',58000,0,now(),now(),false
+        )
+    """, (tbank_pid,))
+    assert db.execute("""
+        SELECT refund_detected FROM partner_rewards_private.provider_refund_evidence
+         WHERE provider='tbank' AND payment_id=%s
+    """, (tbank_pid,)).fetchone() == (True,)
+
     # Refund observations are monotonic: a later-arriving stale clean response
     # must not erase a partial refund already observed from the provider.
     db.execute("""
@@ -415,6 +425,11 @@ def check_token_purchase_events(db):
           FROM partner_rewards_private.provider_refund_evidence
          WHERE provider='tbank' AND payment_id=%s
     """, (tbank_pid,)).fetchone()
+    db.execute("""
+        UPDATE partner_rewards_private.provider_refund_evidence
+           SET verified_at=now()-interval '3 minutes'
+         WHERE provider='tbank' AND payment_id=%s
+    """, (tbank_pid,))
     assert retained == ("PARTIAL_REFUNDED",100,True), retained
     assert db.execute(
         "SELECT count(*) FROM public.nabex_list_partner_token_payments_for_refund_audit(10) WHERE payment_id=%s",
@@ -435,7 +450,7 @@ def check_token_purchase_events(db):
     # Stale evidence must also hide a previously credited reward from the UI.
     db.execute("""
         UPDATE partner_rewards_private.provider_refund_evidence
-           SET refunded_amount_kop=0, verified_at=now()-interval '6 minutes'
+           SET refunded_amount_kop=0, refund_detected=false, provider_status='CONFIRMED', verified_at=now()-interval '6 minutes'
          WHERE provider='tbank' AND payment_id=%s
     """, (tbank_pid,))
     assert db.execute("SELECT public.nabex_partner_reward_summary('workspace',141)").fetchone()[0] == {"status":"review"}

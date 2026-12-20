@@ -149,11 +149,9 @@ CREATE FUNCTION partner_rewards_private.record_provider_refund_evidence(
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog AS $$
 DECLARE
-    v_refund_detected boolean := coalesce(
-        p_refund_detected,
-        p_refunded_amount_kop > 0 OR upper(coalesce(p_provider_status,'')) IN
-            ('PARTIAL_REFUNDED','PARTIAL_REVERSED','REFUNDED','REVERSED')
-    );
+    v_refund_detected boolean := coalesce(p_refund_detected, false)
+        OR p_refunded_amount_kop > 0 OR upper(btrim(coalesce(p_provider_status,''))) IN
+            ('PARTIAL_REFUNDED','PARTIAL_REVERSED','REFUNDED','REVERSED');
 BEGIN
     IF p_provider NOT IN ('tbank','yookassa')
        OR btrim(coalesce(p_payment_id,'')) = ''

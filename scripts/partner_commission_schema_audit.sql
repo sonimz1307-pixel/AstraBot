@@ -20,6 +20,14 @@ WHERE n.nspname IN ('public','partner_rewards_private')
   AND c.relkind IN ('r','p','v','m','S','f')
 ORDER BY n.nspname,c.relname;
 
+-- Show missing objects even when the private schema is absent.
+SELECT expected.name, c.oid IS NOT NULL AS table_present
+FROM (VALUES ('token_purchase_events'), ('provider_refund_evidence')) AS expected(name)
+LEFT JOIN pg_catalog.pg_namespace n ON n.nspname='partner_rewards_private'
+LEFT JOIN pg_catalog.pg_class c ON c.relnamespace=n.oid
+    AND c.relname=expected.name AND c.relkind IN ('r','p')
+ORDER BY expected.name;
+
 -- Role attributes, memberships, and schema default privileges.
 SELECT rolname, rolsuper, rolbypassrls, rolcanlogin, rolinherit
 FROM pg_catalog.pg_roles
@@ -68,6 +76,7 @@ WHERE (n.nspname = 'public' AND p.proname IN (
           'nabex_partner_reward_summary',
           'nabex_prepare_partner_token_purchase',
           'nabex_credit_verified_partner_purchase',
+          'nabex_record_provider_refund_evidence',
           'nabex_list_partner_token_payments_for_refund_audit'
       ))
    OR (n.nspname = 'partner_rewards_private' AND p.proname IN (
