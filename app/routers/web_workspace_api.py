@@ -7889,6 +7889,15 @@ async def workspace_video_run(
                     })
                 except Exception:
                     pass
+            elif provider == "seedance25" and seedance25_recovery_pending:
+                try:
+                    _update_workspace_generation(generation_id, {
+                        "status": "queued",
+                        "error_code": "queue_confirmed_post_enqueue_error",
+                        "error_message": str(e)[:1000],
+                    })
+                except Exception:
+                    pass
             else:
                 _mark_workspace_generation_failed(
                     generation_id,
