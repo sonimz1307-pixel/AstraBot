@@ -27,6 +27,20 @@ class RewardModes(unittest.TestCase):
                     scope["create_partner_payout"](partner_user_id=1, amount_rub=1000,
                                                    card_number="", card_holder_name="")
 
+    def test_token_and_review_modes_do_not_create_cash_balance_rows(self):
+        tree = ast.parse(Path("app/services/partner_program.py").read_text())
+        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+                  and n.name == "ensure_partner_profile")
+        parents = {child: parent for parent in ast.walk(fn) for child in ast.iter_child_nodes(parent)}
+        calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call)
+                 and isinstance(n.func, ast.Name) and n.func.id == "_ensure_partner_balance"]
+        self.assertEqual(len(calls), 3)
+        for call in calls:
+            expr = parents[call]
+            guard = parents[expr]
+            self.assertIsInstance(guard, ast.If)
+            self.assertEqual(ast.unparse(guard.test), "partner_rewards_mode() == 'rub'")
+
     def test_only_verified_telegram_reads_summary(self):
         tree = ast.parse(Path("main.py").read_text())
         tree.body = [f for f in tree.body if isinstance(f, ast.FunctionDef)
