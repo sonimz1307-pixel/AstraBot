@@ -455,6 +455,40 @@ def check_token_purchase_events(db):
     """, (tbank_pid,))
     assert db.execute("SELECT public.nabex_partner_reward_summary('workspace',141)").fetchone()[0] == {"status":"review"}
 
+    # YooKassa keeps status succeeded even when refunded. Simulate spending
+    # the six credited tokens before partial, full and out-of-order notices.
+    for channel, uid in (("workspace",143), ("telegram",183)):
+        assert db.execute("SELECT public.nabex_partner_reward_summary(%s,%s)",
+                          (channel,uid)).fetchone()[0] == expected_summary
+    assert db.execute("SELECT balance FROM wallet WHERE uid=163").fetchone() == (6,)
+    db.execute("SELECT public.nabex_balance_change(163,-6,'fixture_spend',%s,'{}'::jsonb,%s)",
+               (uuid4(),uuid4()))
+    for observed, retained_kop in ((100,100),(0,100),(58000,58000),(100,58000),(0,58000)):
+        db.execute("""
+            SELECT public.nabex_record_provider_refund_evidence(
+                'yookassa',%s,'succeeded','RUB',58000,%s,now(),now(),false)
+        """, (yk_pid,observed))
+        assert db.execute("""
+            SELECT refunded_amount_kop,refund_detected
+              FROM partner_rewards_private.provider_refund_evidence
+             WHERE provider='yookassa' AND payment_id=%s
+        """, (yk_pid,)).fetchone() == (retained_kop,True)
+        for channel, uid in (("workspace",143), ("telegram",183)):
+            assert db.execute("SELECT public.nabex_partner_reward_summary(%s,%s)",
+                              (channel,uid)).fetchone()[0] == {"status":"review"}
+        try:
+            db.execute("SELECT public.nabex_credit_verified_partner_purchase('yookassa',%s)",
+                       (yk_pid,))
+        except psycopg.errors.RaiseException as exc:
+            assert "Provider payment/refund evidence" in str(exc), exc
+        else:
+            raise AssertionError("YooKassa replay after spending was accepted")
+        assert db.execute("SELECT balance FROM wallet WHERE uid=163").fetchone() == (0,)
+        assert db.execute("""
+            SELECT count(*),sum(delta_tokens) FROM public.bot_balance_ledger
+             WHERE telegram_user_id=163
+        """).fetchone() == (2,0)
+
     # Existing unpaid RUB liabilities block token-mode settlement.
     db.execute("""
         INSERT INTO public.partner_balances
