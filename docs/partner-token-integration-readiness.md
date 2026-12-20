@@ -17,6 +17,12 @@ The current candidate `partner_rewards_private.prepare_settlement()` starts from
 
 Therefore the candidate flow cannot prepare rewards for new token-mode payments as currently designed. Do not solve this by calling the legacy cash RPC in token mode: that would recreate cash commissions and may mutate RUB balances.
 
+## Additional pre-integration blockers
+
+- The candidate `prepare_settlement()` also requires a row in `public.partner_balances` with zero available and pending RUB balance. The token-mode profile path was deliberately changed not to create legacy RUB balance rows. A brand-new token-mode partner therefore has no row and is rejected as `cash_balance_not_cleared`. The future design needs a separately reviewed cash-liability/exclusion record that can explicitly prove either (a) no legacy cash history exists or (b) all legacy liabilities were reconciled, without manufacturing a RUB balance row.
+- The candidate currently rejects any non-rejected payout history, including already-paid historical payouts. That is intentionally conservative because the legacy payout schema has no per-commission allocation key, but it means existing partners with payout history require manual allocation/reconciliation and cannot be auto-migrated.
+- Current top-up catalogue values inspected in `main.py` are 5/65, 20/210, 60/580, 100/940 and 200/1800 (tokens/RUB). The wholesale acquisition ratio 275,000/115,880 is a cost proxy, not the customer token-to-RUB ratio. The corrected unit economics are documented separately. Top-up pack definitions currently do not expose a distinct bonus-token field; verify the authoritative sale/bonus split across all payment creation paths before relying on a token quantity.
+
 ## Required architecture before provider integration
 
 Create a separate token reward purchase/event record, isolated from the legacy cash commission and payout tables. Its unique business key is the provider + provider-native payment ID and its immutable source facts must include:
