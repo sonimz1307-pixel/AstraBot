@@ -2,6 +2,8 @@
 -- Run only against the Timeweb staging database nabex-supabase-stage / supabase-db.
 -- No data or schema changes are performed.
 BEGIN READ ONLY;
+SELECT current_setting('transaction_read_only') AS audit_read_only,
+       current_setting('server_version_num') AS server_version_num;
 
 -- 0) Schema presence, ownership, and object inventory (including private candidate tables).
 SELECT n.nspname AS schema_name, pg_get_userbyid(n.nspowner) AS owner,
@@ -36,7 +38,9 @@ ORDER BY rolname;
 
 SELECT pg_get_userbyid(m.member) AS member,
        pg_get_userbyid(m.roleid) AS granted_role,
-       m.admin_option, m.inherit_option, m.set_option
+       m.admin_option,
+       (to_jsonb(m)->>'inherit_option')::boolean AS inherit_option,
+       (to_jsonb(m)->>'set_option')::boolean AS set_option
 FROM pg_catalog.pg_auth_members m
 WHERE pg_get_userbyid(m.member) IN ('service_role','authenticated','anon')
    OR pg_get_userbyid(m.roleid) IN ('service_role','authenticated','anon')

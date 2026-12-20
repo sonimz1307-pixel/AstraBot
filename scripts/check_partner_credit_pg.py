@@ -481,9 +481,31 @@ def check_token_purchase_events(db):
     print("PASS isolated token purchase events: both providers, no RUB ledger writes, replay, post-credit refund and cash-liability gate")
 
 
+def check_schema_audit(db, *, installed):
+    """Exercise the actual staging report on the isolated fixture only."""
+    sql = Path(__file__).with_name("partner_commission_schema_audit.sql").read_text()
+    cursor = db.execute(sql)
+    read_only = None
+    inventory = None
+    while True:
+        columns = [c.name for c in cursor.description or ()]
+        if "audit_read_only" in columns:
+            read_only = cursor.fetchone()[0]
+        if "table_present" in columns:
+            inventory = dict(cursor.fetchall())
+        if not cursor.nextset():
+            break
+    assert cursor.statusmessage == "ROLLBACK", cursor.statusmessage
+    assert db.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+    assert read_only == "on", read_only
+    assert inventory == {"provider_refund_evidence": installed,
+                         "token_purchase_events": installed}, inventory
+
+
 def run(dsn):
     with psycopg.connect(dsn, autocommit=True) as db:
         db.execute(FIXTURE)
+        check_schema_audit(db, installed=False)
         db.execute(Path(__file__).with_name("partner_credit_candidate.sql").read_text())
 
         def stage(qty, uid=1, payment=None):
@@ -548,6 +570,7 @@ def run(dsn):
         check_summary(db)
         check_settlement_prepare(db)
         check_token_purchase_events(db)
+        check_schema_audit(db, installed=True)
 
 
 if __name__ == "__main__":
