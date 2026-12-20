@@ -194,7 +194,21 @@ async def main_loop() -> None:
 
 async def run_worker() -> None:
     async with telegram_http_pool():
-        await main_loop()
+        if os.getenv("PARTNER_EVENTS_OWNER", "chat").strip() != "telegram":
+            await main_loop()
+            return
+        from worker_chat import _partner_events_worker_slot, _partner_token_refund_audit_loop
+
+        required = ("TBANK_TERMINAL_KEY", "TBANK_TERMINAL_PASSWORD",
+                    "YOOKASSA_SHOP_ID", "YOOKASSA_SECRET_KEY",
+                    "YOOKASSA_NEW_SHOP_ID", "YOOKASSA_NEW_SECRET_KEY")
+        if not all(os.getenv(name, "").strip() for name in required):
+            print("[partner_worker] provider configuration incomplete; partner consumer stopped", flush=True)
+            await main_loop()
+            return
+        print("[partner_worker] owner=telegram", flush=True)
+        await asyncio.gather(main_loop(), _partner_events_worker_slot(0),
+                             _partner_token_refund_audit_loop())
 
 
 if __name__ == "__main__":

@@ -2019,8 +2019,8 @@ async def main() -> None:
     await asyncio.gather(
         *(_queue_loop(queue_name) for queue_name in queues),
         *reliable_slots,
-        _partner_events_worker_slot(0),
-        _partner_token_refund_audit_loop(),
+        *((_partner_events_worker_slot(0), _partner_token_refund_audit_loop())
+          if os.getenv("PARTNER_EVENTS_OWNER", "chat").strip() != "telegram" else ()),
     )
 
 
