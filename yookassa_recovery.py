@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from decimal import Decimal, InvalidOperation
 
 from typing import Any, Dict, Optional
@@ -367,21 +368,26 @@ async def reconcile_yookassa_payment(
         # retrying the payment is safe because token credit and partner commission
         # each have their own stable idempotency key.
         if payment_type == "topup" and not plan_code:
-            partner_result = await asyncio.to_thread(
-                apply_topup_event,
-                referred_user_id=uid,
-                source_payment_id=pid,
-                payment_amount_rub=float(expected_amount),
-                purchased_tokens=tokens,
-                payment_provider="yookassa",
-                meta={
-                    "payment_type": "topup",
-                    "reconcile_source": source,
-                    "payment_id": pid,
-                },
-            )
-            if not isinstance(partner_result, dict) or partner_result.get("ok") is not True:
-                raise RuntimeError("YooKassa partner commission delivery was not confirmed")
+            if os.getenv("PARTNER_REWARDS_MODE", "rub").strip().lower() == "tokens":
+                from app.services.partner_cutover import enqueue_recovered_purchase
+
+                await enqueue_recovered_purchase(pid)
+            else:
+                partner_result = await asyncio.to_thread(
+                    apply_topup_event,
+                    referred_user_id=uid,
+                    source_payment_id=pid,
+                    payment_amount_rub=float(expected_amount),
+                    purchased_tokens=tokens,
+                    payment_provider="yookassa",
+                    meta={
+                        "payment_type": "topup",
+                        "reconcile_source": source,
+                        "payment_id": pid,
+                    },
+                )
+                if not isinstance(partner_result, dict) or partner_result.get("ok") is not True:
+                    raise RuntimeError("YooKassa partner commission delivery was not confirmed")
 
         await asyncio.to_thread(mark_yookassa_payment_applied, pid, provider_status=provider_status)
         return {
