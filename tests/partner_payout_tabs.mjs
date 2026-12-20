@@ -28,7 +28,7 @@ export async function checkPartnerPayoutTabs(browser, source) {
         });
       };
     });
-    await context.addInitScript({ content: source.slice(start, end) });
+    await context.addInitScript({ content: source.slice(start, end) + '\nwindow.submitPartnerPayout = submitPartnerPayout;' });
     const first = await context.newPage();
     const second = await context.newPage();
     for (const page of [first, second]) await page.goto('http://localhost:8109/test');
