@@ -260,6 +260,24 @@ class RecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(self.credits.values()), 10)
         self.assertEqual(self.partner_event.call_count, 2)
 
+    async def test_applied_intent_rechecks_provider_before_acknowledgement(self):
+        self.intent['state'] = 'applied'
+        result = await self.run_payment()
+        self.assertEqual(result['status'], 'applied')
+        self.assertFalse(result['newly_applied'])
+        self.fetch.assert_awaited_once_with('payment-1', account='new')
+        self.assertEqual(self.partner_event.call_count, 0)
+        self.assertFalse(self.credits)
+
+    async def test_applied_intent_with_provider_refund_fails_closed_without_recredit(self):
+        self.intent['state'] = 'applied'
+        self.payment.update(status='canceled', paid=False)
+        with self.assertRaisesRegex(RuntimeError, 'refund/reversal reconciliation is required'):
+            await self.run_payment()
+        self.assertEqual(self.intent['state'], 'applied')
+        self.assertFalse(self.credits)
+        self.partner_event.assert_not_called()
+
     async def test_old_untagged_intent_stays_legacy_after_switch(self):
         self.intent = row('legacy', metadata={}); self.payment = provider('legacy')
         self.payment['metadata'] = {'user_id': 42, 'tokens': 10}
