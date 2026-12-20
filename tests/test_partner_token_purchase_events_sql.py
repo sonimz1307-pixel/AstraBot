@@ -27,6 +27,10 @@ class PartnerTokenPurchaseEventsSql(unittest.TestCase):
         self.assertIn("Cash exclusion review is missing or stale", credit)
         self.assertIn("partner_rewards_private.credit(e.event_id)", credit)
 
+    def test_prepare_credit_and_summary_reject_explicit_refund_detection(self):
+        self.assertIn("v_proof.refund_detected IS TRUE OR v_proof.refunded_amount_kop<>0", SQL)
+        self.assertIn("proof.refund_detected IS TRUE OR proof.refunded_amount_kop<>0", SQL)
+
     def test_browser_roles_cannot_call_private_or_public_mutations(self):
         self.assertIn("REVOKE ALL ON FUNCTION partner_rewards_private.prepare_token_purchase(text,text)", SQL)
         self.assertIn("REVOKE ALL ON FUNCTION partner_rewards_private.credit_token_purchase_verified(text,text)", SQL)
