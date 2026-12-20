@@ -169,7 +169,7 @@ BEGIN
         refunded_amount_kop = EXCLUDED.refunded_amount_kop,
         verified_at = EXCLUDED.verified_at,
         provider_updated_at = EXCLUDED.provider_updated_at;
-END $;
+END $$;
 REVOKE ALL ON FUNCTION partner_rewards_private.record_provider_refund_evidence(
     text,text,text,text,bigint,bigint,timestamptz,timestamptz
 ) FROM PUBLIC, anon, authenticated;
@@ -189,13 +189,14 @@ CREATE FUNCTION public.nabex_record_provider_refund_evidence(
     p_verified_at timestamptz,
     p_provider_updated_at timestamptz DEFAULT NULL
 ) RETURNS void
-LANGUAGE sql SECURITY DEFINER
+LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog
 AS $$
-    SELECT partner_rewards_private.record_provider_refund_evidence(
+    PERFORM partner_rewards_private.record_provider_refund_evidence(
         p_provider,p_payment_id,p_provider_status,p_currency,p_gross_amount_kop,
         p_refunded_amount_kop,p_verified_at,p_provider_updated_at
     );
+END;
 $$;
 REVOKE ALL ON FUNCTION public.nabex_record_provider_refund_evidence(
     text,text,text,text,bigint,bigint,timestamptz,timestamptz
