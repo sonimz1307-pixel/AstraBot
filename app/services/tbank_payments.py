@@ -226,11 +226,23 @@ def apply_confirmed(order):
 
 
 def deliver_partner(order):
+    # Partner rewards apply to standalone token top-ups, not subscription bundles.
+    if order.get("plan_code"):
+        return {"ok": True, "skipped": "subscription"}
+
     # The partner RPC is idempotent on source_payment_id. next_check_at acts as
     # a durable outbox if either the RPC or its acknowledgement is interrupted.
-    apply_topup_event(referred_user_id=order["user_id"], source_payment_id="tb-" + order["id"],
-                      payment_amount_rub=order["amount_kopecks"] / 100, purchased_tokens=order["tokens"],
-                      payment_provider="tbank", meta={"payment_type": "subscription" if order["plan_code"] else "topup"})
+    result = apply_topup_event(
+        referred_user_id=order["user_id"],
+        source_payment_id="tb-" + order["id"],
+        payment_amount_rub=order["amount_kopecks"] / 100,
+        purchased_tokens=order["tokens"],
+        payment_provider="tbank",
+        meta={"payment_type": "topup"},
+    )
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        raise RuntimeError("T-Bank partner commission delivery was not confirmed")
+    return result
 
 
 def finish_delivery(order):
