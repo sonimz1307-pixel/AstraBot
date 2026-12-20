@@ -61,5 +61,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_partner_period_audit.py' -v
       - name: Verify read-only deployed partner commission RPC rate and duplicate guard audit
         run: python -m unittest discover -s tests -p 'test_partner_commission_function_audit.py' -v
+      - name: Verify provider-authenticated refund evidence gate for partner token credit
+        run: python -m unittest discover -s tests -p 'test_partner_provider_refund_evidence_sql.py' -v
       - name: Compile partner queue code
         run: python -m py_compile worker_chat.py worker_partner_events.py app/services/partner_program.py
