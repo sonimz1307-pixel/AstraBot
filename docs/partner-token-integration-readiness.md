@@ -77,7 +77,7 @@ Then the existing verified-credit principles can be reused:
 - Verify the production-like staging role ownership and PostgREST grants for the private functions and public service-role bridges.
 - Add/verify an ongoing provider refund reconciliation trigger or scheduled worker. The summary can hide rewards after the latest evidence is updated, but it does not itself call T-Bank/YooKassa; a refund occurring after credit must reliably refresh evidence and enter review.
 - Confirm actual paid token quantities for all payment creation paths, including any promotions or admin-only top-ups. Current public `TOPUP_PACKS` contain no separate bonus field, but all paths must be checked.
-- Then integrate the T-Bank and YooKassa adapters to call prepare -> refresh provider evidence -> verified credit, preserving durable outbox retry and never acknowledging a failed token event.
+- Then integrate the T-Bank and YooKassa adapters to call refresh provider evidence -> prepare token event -> refresh provider evidence again immediately before verified credit, preserving durable outbox retry and never acknowledging a failed token event.
 - Run end-to-end website + Telegram tests and verify no duplicate rewards, no RUB ledger mutations, and no loss of existing cash liabilities.
 
 ## Release boundary
