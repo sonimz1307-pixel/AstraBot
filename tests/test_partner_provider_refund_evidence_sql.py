@@ -20,6 +20,10 @@ class ProviderRefundEvidenceSql(unittest.TestCase):
         self.assertIn("o.id = e.order_id AND o.bank_payment_id = e.payment_id", SQL)
         self.assertIn("ELSE e.payment_id END", SQL)
 
+    def test_token_summary_uses_tbank_order_id_not_bank_payment_id(self):
+        summary = (Path(__file__).resolve().parents[1] / "scripts/partner_reward_summary.sql").read_text()
+        self.assertIn("tb-' || s.order_id::text ELSE s.payment_id END", summary)
+
     def test_credit_requires_fresh_full_payment_proof(self):
         self.assertIn("FROM partner_rewards_private.provider_refund_evidence", SQL)
         self.assertIn("FOR SHARE", SQL)
