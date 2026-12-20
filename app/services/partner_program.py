@@ -253,6 +253,13 @@ def apply_topup_event(
     if float(payment_amount_rub or 0) <= 0:
         return {"ok": False, "reason": "bad_payment_amount"}
 
+    # The legacy RPC creates RUB commissions and mutates cash balances.
+    # Never route a top-up through it once token rewards or review mode is
+    # selected; token-mode delivery must use the separately verified flow.
+    mode = partner_rewards_mode()
+    if mode != "rub":
+        return {"ok": False, "reason": f"partner_rewards_mode_{mode}_requires_verified_settlement"}
+
     res = sb.rpc(
         "partner_apply_topup_commission_guarded",
         {
