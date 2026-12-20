@@ -181,6 +181,7 @@ class Payments(unittest.IsolatedAsyncioTestCase):
 
     def test_partner_delivery_uses_stable_tbank_payment_identity(self):
         bank.apply_topup_event.reset_mock()
+        bank.apply_topup_event.return_value = {"ok": True}
         DELIVER_PARTNER(ORDER)
         bank.apply_topup_event.assert_called_once_with(
             referred_user_id=42,
