@@ -71,11 +71,21 @@ Then the existing verified-credit principles can be reused:
 - Token mode never calls legacy cash commission RPC and never mutates RUB partner balances or payout rows.
 - Workspace and Telegram show the same verified total, fractional carry and pending/review status.
 
+## Recurring refund audit candidate now implemented
+
+The branch now also contains:
+- `public.nabex_list_partner_token_payments_for_refund_audit()`: bounded service-role-only queue that selects token purchase events with missing or older-than-two-minute provider evidence.
+- `refresh_due_partner_token_evidence()`: refreshes T-Bank GetState and YooKassa payment/refund state; one failed provider lookup does not prevent other rows from being checked.
+- `worker_partner_refund_audit.py`: dedicated opt-in worker. It is inert unless both `PARTNER_REWARDS_MODE=tokens` and `PARTNER_TOKEN_REFUND_AUDIT_ENABLED=1` are explicitly set. It only refreshes evidence; it never credits tokens or changes balances.
+- PostgreSQL tests for the stale-evidence queue, and unit tests for worker opt-in and provider failures.
+
+This is source/CI preparation only. The worker has not been deployed or enabled. The summary requires evidence no older than five minutes; if the audit worker falls behind or provider access fails, the UI fails closed to review rather than displaying stale verified totals.
+
 ## Remaining checks before integration
 
 - Run the read-only schema audit on the actual Timeweb staging database and reconcile every table/column/type/constraint/index/trigger against the candidate SQL.
 - Verify the production-like staging role ownership and PostgREST grants for the private functions and public service-role bridges.
-- Add/verify an ongoing provider refund reconciliation trigger or scheduled worker. The summary can hide rewards after the latest evidence is updated, but it does not itself call T-Bank/YooKassa; a refund occurring after credit must reliably refresh evidence and enter review.
+- Deploy and observe the opt-in refund audit worker in staging after the schema audit and candidate migration are approved; verify its schedule, provider rate limits, lag, failures and alerting. It is not deployed or enabled yet.
 - Decide and implement the accounting policy for a refund that arrives after partner tokens were already credited (and possibly spent). Current candidate behavior blocks replay and hides totals in review, but deliberately does **not** debit partner tokens automatically. A safe reversal/debt/manual-review process is still required before live integration.
 - Confirm actual paid token quantities for all payment creation paths, including any promotions or admin-only top-ups. Current public `TOPUP_PACKS` contain no separate bonus field, but all paths must be checked.
 - Then integrate the T-Bank and YooKassa adapters to call refresh provider evidence -> prepare token event -> refresh provider evidence again immediately before verified credit, preserving durable outbox retry and never acknowledging a failed token event.
