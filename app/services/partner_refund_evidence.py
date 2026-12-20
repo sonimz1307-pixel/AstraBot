@@ -35,7 +35,7 @@ def _write(*, provider: str, payment_id: str, status: str, gross_kop: int,
     if refunded_kop > gross_kop:
         raise RuntimeError("Provider refund exceeds original payment")
     verified_at = datetime.now(timezone.utc).isoformat()
-    supabase.rpc("record_provider_refund_evidence", {
+    supabase.rpc("nabex_record_provider_refund_evidence", {
         "p_provider": provider,
         "p_payment_id": payment_id,
         "p_provider_status": status,
