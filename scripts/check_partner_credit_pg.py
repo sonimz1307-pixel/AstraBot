@@ -330,6 +330,17 @@ def check_token_purchase_events(db):
             denied = db.execute("SELECT public.nabex_prepare_partner_token_purchase(%s,%s)",
                                 (provider,payment_id)).fetchone()[0]
             assert denied.get("reason") == "payment_not_eligible_topup", denied
+        legacy_ids = [payment_id] if order_id is None else [payment_id, f"tb-{order_id}", str(order_id)]
+        for legacy_id in legacy_ids:
+            with db.transaction(force_rollback=True):
+                db.execute("""
+                    INSERT INTO public.partner_commissions
+                        (id,partner_user_id,referred_user_id,payment_provider,source_payment_id)
+                    VALUES (%s,%s,%s,%s,%s)
+                """, (uuid4(),partner,buyer,provider,legacy_id))
+                denied = db.execute("SELECT public.nabex_prepare_partner_token_purchase(%s,%s)",
+                                    (provider,payment_id)).fetchone()[0]
+                assert denied.get("reason") == "legacy_payment_already_rewarded", denied
         prepared = db.execute(
             "SELECT public.nabex_prepare_partner_token_purchase(%s,%s)",
             (provider,payment_id)
@@ -350,6 +361,20 @@ def check_token_purchase_events(db):
                 assert "Payment source changed" in str(exc), exc
             else:
                 raise AssertionError((provider, field, "missing source field accepted"))
+        for legacy_id in legacy_ids:
+            try:
+                with db.transaction(force_rollback=True):
+                    db.execute("""
+                        INSERT INTO public.partner_commissions
+                            (id,partner_user_id,referred_user_id,payment_provider,source_payment_id)
+                        VALUES (%s,%s,%s,%s,%s)
+                    """, (uuid4(),partner,buyer,provider,legacy_id))
+                    db.execute("SELECT public.nabex_credit_verified_partner_purchase(%s,%s)",
+                               (provider,payment_id))
+            except psycopg.errors.RaiseException as exc:
+                assert "legacy cash commission" in str(exc), exc
+            else:
+                raise AssertionError("Legacy cash commission accepted for token credit")
         credited = db.execute(
             "SELECT public.nabex_credit_verified_partner_purchase(%s,%s)",
             (provider,payment_id)
