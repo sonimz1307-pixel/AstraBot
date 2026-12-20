@@ -299,6 +299,14 @@ def check_token_purchase_events(db):
                (145,999,'offline-review-145',now());
     """)
 
+    db.execute("""
+        ALTER TABLE public.nabex_tbank_orders ADD COLUMN applied_at timestamptz DEFAULT '2026-01-01 00:00Z';
+        ALTER TABLE public.yookassa_payment_intents ADD COLUMN applied_at timestamptz DEFAULT '2026-01-01 00:00Z';
+    """)
+    with db.transaction():
+        db.execute(Path(__file__).with_name("partner_cutover_guard.sql").read_text())
+    db.execute("INSERT INTO partner_rewards_private.cutover(starts_at) VALUES ('2026-01-01 00:00Z')")
+
     def stage(provider, partner, buyer, account_id):
         payment_id = str(700000000 + partner) if provider == "tbank" else f"yk-token-{partner}"
         order_id = uuid4() if provider == "tbank" else None
@@ -333,6 +341,7 @@ def check_token_purchase_events(db):
         legacy_ids = [payment_id] if order_id is None else [payment_id, f"tb-{order_id}", str(order_id)]
         for legacy_id in legacy_ids:
             with db.transaction(force_rollback=True):
+                db.execute("DELETE FROM partner_rewards_private.cutover")
                 db.execute("""
                     INSERT INTO public.partner_commissions
                         (id,partner_user_id,referred_user_id,payment_provider,source_payment_id)
@@ -341,6 +350,28 @@ def check_token_purchase_events(db):
                 denied = db.execute("SELECT public.nabex_prepare_partner_token_purchase(%s,%s)",
                                     (provider,payment_id)).fetchone()[0]
                 assert denied.get("reason") == "legacy_payment_already_rewarded", denied
+        for stamp in (None, '2025-12-31 23:59:59Z', 'disabled'):
+            try:
+                with db.transaction(force_rollback=True):
+                    if stamp == 'disabled':
+                        db.execute("DELETE FROM partner_rewards_private.cutover")
+                    else:
+                        db.execute(f"UPDATE public.{table} SET applied_at=%s WHERE {key}=%s", (stamp,payment_id))
+                    db.execute("SELECT public.nabex_prepare_partner_token_purchase(%s,%s)", (provider,payment_id))
+            except psycopg.errors.RaiseException as exc:
+                assert str(exc).startswith(("Payment outside reward epoch","Token cutover inactive")), exc
+            else:
+                raise AssertionError("Ineligible source accepted")
+        for legacy_id in legacy_ids:
+            try:
+                with db.transaction(force_rollback=True):
+                    db.execute("""INSERT INTO public.partner_commissions
+                        (id,partner_user_id,referred_user_id,payment_provider,source_payment_id)
+                        VALUES (%s,%s,%s,%s,%s)""", (uuid4(),partner,buyer,provider,legacy_id))
+            except psycopg.errors.RaiseException as exc:
+                assert "Payment outside reward epoch" in str(exc), exc
+            else:
+                raise AssertionError("Post-cutover RUB accepted")
         prepared = db.execute(
             "SELECT public.nabex_prepare_partner_token_purchase(%s,%s)",
             (provider,payment_id)
@@ -364,6 +395,7 @@ def check_token_purchase_events(db):
         for legacy_id in legacy_ids:
             try:
                 with db.transaction(force_rollback=True):
+                    db.execute("DELETE FROM partner_rewards_private.cutover")
                     db.execute("""
                         INSERT INTO public.partner_commissions
                             (id,partner_user_id,referred_user_id,payment_provider,source_payment_id)
@@ -433,9 +465,10 @@ def check_token_purchase_events(db):
 
     db.execute("""
         INSERT INTO public.workspace_accounts VALUES (141,181),(143,183);
-        UPDATE partner_rewards_private.reviewed_accounts
-           SET expected_count=1,expected_tenths=60 WHERE partner_id IN (141,143);
+
     """)
+    assert db.execute("""SELECT expected_count,expected_tenths FROM partner_rewards_private.reviewed_accounts
+                         WHERE partner_id IN (141,143)""").fetchall() == [(1,60),(1,60)]
     expected_summary = {"status":"ready","earned_tokens":6,"credited_tokens":6,"carry_tenths":0}
     assert db.execute("SELECT public.nabex_partner_reward_summary('workspace',141)").fetchone()[0] == expected_summary
     assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',181)").fetchone()[0] == expected_summary
@@ -603,6 +636,8 @@ def check_token_purchase_events(db):
     ).fetchone()[0]
     assert blocked == {"status":"review_required","reason":"cash_liability_not_cleared"}, blocked
 
+    # Synthetic orphan records below deliberately have no payment source.
+    db.execute("DROP TRIGGER reward_event_epoch ON partner_rewards_private.token_purchase_events")
     # Disposable fixture only. Exercise each missing-record combination
     # after the balance and replay assertions, without changing real payments.
     db.execute("""
