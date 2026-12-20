@@ -67,7 +67,8 @@ class WorkspaceMusicReliableWorkerTests(unittest.IsolatedAsyncioTestCase):
     def test_music_route_uses_reliable_queue_and_uuid_charge_ref(self):
         source = (ROOT / "app/routers/web_workspace_api.py").read_text(encoding="utf-8")
         self.assertIn('ref_id = str(uuid4()) if cost > 0 else ""', source)
-        self.assertIn("queue_name=WORKSPACE_MUSIC_QUEUE_NAME", source)
+        self.assertIn("queue_name = WORKSPACE_MUSIC_QUEUE_NAME", source)
+        self.assertIn("await _workspace_music_enqueue_with_recovery(", source)
         self.assertIn("await enqueue_reliable_job(", source)
 
     async def test_ambiguous_enqueue_keeps_charge_and_never_refunds(self):
