@@ -26,3 +26,19 @@ class RewardModes(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Вывод на карту отключён"):
                     scope["create_partner_payout"](partner_user_id=1, amount_rub=1000,
                                                    card_number="", card_holder_name="")
+
+    def test_only_verified_telegram_reads_summary(self):
+        tree = ast.parse(Path("main.py").read_text())
+        tree.body = [f for f in tree.body if isinstance(f, ast.FunctionDef)
+                     and f.name == "_tg_partner_balance_for"]
+        seen = []
+        def summary(db, channel, uid):
+            seen.append((channel, uid))
+            return {"status": "ready", "earned_tokens": 21, "credited_tokens": 21, "carry_tenths": 0}
+        scope = dict(sb=object(), partner_rewards_mode=lambda: "tokens", partner_token_summary=summary)
+        exec(compile("from __future__ import annotations\n" + ast.unparse(tree), "main", "exec"), scope)
+        lookup = scope["_tg_partner_balance_for"]
+        self.assertEqual(lookup(81), {"mode": "tokens", "status": "review"})
+        self.assertEqual(seen, [])
+        self.assertEqual(lookup(81, verified=True)["credited_tokens"], 21)
+        self.assertEqual(seen, [("telegram", 81)])
