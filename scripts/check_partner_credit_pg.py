@@ -186,7 +186,9 @@ def check_settlement_prepare(db):
             pending_payout_balance_rub numeric, earned_total_rub numeric,
             paid_total_rub numeric
         );
-        INSERT INTO public.partner_balances VALUES (41,0,0);
+        INSERT INTO public.partner_balances
+            (partner_user_id,available_balance_rub,pending_payout_balance_rub,earned_total_rub,paid_total_rub)
+        VALUES (41,0,0,0,0);
     """)
 
     def stage(provider, *, reviewed=True, refund=0, payout=False, cash_balance=0):
