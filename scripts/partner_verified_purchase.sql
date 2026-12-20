@@ -141,7 +141,7 @@ CREATE FUNCTION partner_rewards_private.record_provider_refund_evidence(
     p_provider_updated_at timestamptz DEFAULT NULL
 ) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = pg_catalog AS $
+SET search_path = pg_catalog AS $$
 BEGIN
     IF p_provider NOT IN ('tbank','yookassa')
        OR btrim(coalesce(p_payment_id,'')) = ''
@@ -191,12 +191,12 @@ CREATE FUNCTION public.nabex_record_provider_refund_evidence(
 ) RETURNS void
 LANGUAGE sql SECURITY DEFINER
 SET search_path = pg_catalog
-AS $
+AS $$
     SELECT partner_rewards_private.record_provider_refund_evidence(
         p_provider,p_payment_id,p_provider_status,p_currency,p_gross_amount_kop,
         p_refunded_amount_kop,p_verified_at,p_provider_updated_at
     );
-$;
+$$;
 REVOKE ALL ON FUNCTION public.nabex_record_provider_refund_evidence(
     text,text,text,text,bigint,bigint,timestamptz,timestamptz
 ) FROM PUBLIC, anon, authenticated;
