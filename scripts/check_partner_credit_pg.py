@@ -374,12 +374,24 @@ def check_token_purchase_events(db):
     assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',181)").fetchone()[0] == expected_summary
     assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',141)").fetchone()[0] == {"status":"review"}
 
-    # A refund arriving after the first credit must block replay without a second ledger write.
+    # Refund observations are monotonic: a later-arriving stale clean response
+    # must not erase a partial refund already observed from the provider.
     db.execute("""
-        UPDATE partner_rewards_private.provider_refund_evidence
-           SET refunded_amount_kop=100
-         WHERE provider='tbank' AND payment_id=%s
+        SELECT public.nabex_record_provider_refund_evidence(
+            'tbank',%s,'PARTIAL_REFUNDED','RUB',58000,100,now(),now()
+        )
     """, (tbank_pid,))
+    db.execute("""
+        SELECT public.nabex_record_provider_refund_evidence(
+            'tbank',%s,'CONFIRMED','RUB',58000,0,now(),now()
+        )
+    """, (tbank_pid,))
+    retained = db.execute("""
+        SELECT provider_status,refunded_amount_kop
+          FROM partner_rewards_private.provider_refund_evidence
+         WHERE provider='tbank' AND payment_id=%s
+    """, (tbank_pid,)).fetchone()
+    assert retained == ("PARTIAL_REFUNDED",100), retained
     assert db.execute("SELECT public.nabex_partner_reward_summary('workspace',141)").fetchone()[0] == {"status":"review"}
     try:
         db.execute("SELECT public.nabex_credit_verified_partner_purchase('tbank',%s)", (tbank_pid,))
