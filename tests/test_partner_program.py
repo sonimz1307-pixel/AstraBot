@@ -337,6 +337,58 @@ class PartnerProgramTests(unittest.TestCase):
                 self.assertNotIn(word, caught.exception.detail)
                 self.assertNotIn(word, str(sender.await_args))
 
+    def test_payout_http_validation_never_echoes_request_input(self):
+        import ast
+        import asyncio
+        from pathlib import Path
+        import httpx
+        from fastapi import FastAPI
+
+        tree = ast.parse(Path("app/routers/partner_program_api.py").read_text())
+        tree.body = [node for node in tree.body if (
+            isinstance(node, ast.ImportFrom) and node.module in {
+                "typing", "fastapi", "fastapi.routing", "fastapi.exceptions", "pydantic"}
+            or isinstance(node, (ast.ClassDef, ast.AsyncFunctionDef)) and node.name in {
+                "PartnerRoute", "PayoutCreatePayload", "partner_create_payout"}
+            or isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "router"
+        )]
+        create = MagicMock(return_value={"ok": True, "created": False})
+        scope = dict(create_partner_payout=create, get_current_workspace_user=lambda: {"id": 41},
+                     _uid_from_user=lambda user: 41, PartnerProgramError=partner.PartnerProgramError)
+        exec(compile(tree, "partner_api", "exec", dont_inherit=True), scope)
+        @scope["router"].get("/validation-control")
+        async def control(page: int):
+            return page
+
+        app = FastAPI()
+        app.include_router(scope["router"])
+
+        async def exercise():
+            path = "/api/partner/payouts"
+            valid = dict(amount_rub=1500, card_number="0000000000001234",
+                         card_holder_name="PrivateName", comment="PrivateMemo")
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         base_url="http://test") as client:
+                for patch_data in ({"card_number": "TESTSECRET"}, {"card_holder_name": "BAD"},
+                                   {"amount_rub": "PrivateValue"}, {"idempotency_key": "PrivateKey"},
+                                   {"comment": "x"*501}, {"card_number": None}):
+                    response = await client.post(path, json={**valid, **patch_data})
+                    self.assertEqual(response.status_code, 422)
+                    self.assertEqual(response.json(), {"detail": "Проверьте сумму, реквизиты и данные заявки."})
+                malformed = await client.post(path, content=b'{"card_number":"TESTSECRET"',
+                                              headers={"Content-Type": "application/json"})
+                self.assertEqual(malformed.status_code, 422)
+                self.assertEqual(malformed.json(), response.json())
+                control = await client.get("/api/partner/validation-control?page=bad")
+                self.assertEqual(control.status_code, 422)
+                self.assertIsInstance(control.json()["detail"], list)
+                create.assert_not_called()
+                success = await client.post(path, json=valid)
+                self.assertEqual(success.status_code, 200)
+                create.assert_called_once()
+
+        asyncio.run(exercise())
+
     def test_payout_rejects_invalid_idempotency_key_before_rpc(self):
         sb = MagicMock()
         with patch.object(partner, "_require_supabase", return_value=sb):

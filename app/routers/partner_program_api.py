@@ -12,6 +12,8 @@ except Exception:  # pragma: no cover
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
 from app.services.workspace_auth import get_current_workspace_user
@@ -42,7 +44,28 @@ from subscriptions_db import (
     set_user_subscription,
 )
 
-router = APIRouter(prefix="/api/partner", tags=["partner-program"])
+
+class PartnerRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        if self.endpoint.__name__ != "partner_create_payout":
+            return handler
+
+        async def payout_handler(request: Request):
+            try:
+                return await handler(request)
+            except RequestValidationError:
+                # Validation happens before the endpoint. Never echo input
+                # values, raw JSON or request headers in a payout error.
+                raise HTTPException(
+                    status_code=422,
+                    detail="Проверьте сумму, реквизиты и данные заявки.",
+                ) from None
+
+        return payout_handler
+
+
+router = APIRouter(prefix="/api/partner", tags=["partner-program"], route_class=PartnerRoute)
 
 PARTNER_EVENTS_QUEUE_NAME = (os.getenv("PARTNER_EVENTS_QUEUE_NAME", "partner_events") or "partner_events").strip() or "partner_events"
 
