@@ -45,20 +45,22 @@ def check_verified(db):
     """)
     db.execute(Path(__file__).with_name("partner_verified_purchase.sql").read_text())
     for provider in ("tbank", "yookassa"):
-        cid, pid = uuid4(), uuid4()
-        source = ("tb-" if provider == "tbank" else "") + str(pid)
+        cid = uuid4()
+        order_id = uuid4() if provider == "tbank" else None
+        payment_id = f"tb-payment-{uuid4().hex}" if provider == "tbank" else f"yk-payment-{uuid4().hex}"
+        source = ("tb-" + str(order_id)) if provider == "tbank" else payment_id
         db.execute("""INSERT INTO partner_rewards_private.settlement VALUES
-            (%s,%s,%s,41,42,61,62,12345,105,50,0,true,'confirmed',%s)""",
-            (cid, provider, pid, uuid4()))
+            (%s,%s,%s,%s,41,42,61,62,12345,105,50,0,true,'confirmed',%s)""",
+            (cid, provider, payment_id, order_id, uuid4()))
         db.execute("""INSERT INTO partner_commissions VALUES
             (%s,41,42,%s,%s,123.45,155,'confirmed',12.35)""", (cid, provider, source))
         if provider == "tbank":
-            db.execute("INSERT INTO nabex_tbank_orders VALUES (%s,42,'applied',NULL,12345,155)", (pid,))
+            db.execute("INSERT INTO nabex_tbank_orders VALUES (%s,42,%s,'applied',NULL,12345,155)", (order_id, payment_id))
             changes = ["UPDATE nabex_tbank_orders SET plan_code='monthly'",
                        "UPDATE nabex_tbank_orders SET amount_kopecks=12344"]
         else:
             db.execute("""INSERT INTO yookassa_payment_intents VALUES
-                (%s,42,'applied','succeeded','topup',NULL,123.45,155)""", (str(pid),))
+                (%s,42,'applied','succeeded','topup',NULL,123.45,155)""", (payment_id,))
             changes = ["UPDATE yookassa_payment_intents SET payment_type='subscription'",
                        "UPDATE yookassa_payment_intents SET provider_status='refunded'"]
         db.execute(
@@ -66,7 +68,7 @@ def check_verified(db):
                (provider,payment_id,provider_status,currency,gross_amount_kop,
                 refunded_amount_kop,verified_at,provider_updated_at)
                VALUES (%s,%s,%s,'RUB',12345,0,now(),now())""",
-            (provider, pid, "CONFIRMED" if provider == "tbank" else "succeeded"),
+            (provider, payment_id, "CONFIRMED" if provider == "tbank" else "succeeded"),
         )
         evidence_changes = [
             "UPDATE partner_rewards_private.provider_refund_evidence SET provider_status='refunded'",
@@ -98,7 +100,7 @@ def check_verified(db):
         assert receipt[1] == (10 if provider == "tbank" else 11)
     assert db.execute("SELECT balance FROM wallet WHERE uid=61").fetchone() == (21,)
     assert db.execute("SELECT count(*) FROM public.bot_balance_ledger WHERE telegram_user_id=61").fetchone() == (2,)
-    print("PASS both providers, bonus exclusion, replay, 16 rejected cases")
+    print("PASS both providers, bonus exclusion, replay, 13 rejected cases per provider")
 
 
 def check_summary(db):
