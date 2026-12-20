@@ -26,6 +26,13 @@ class PartnerCommissionSchemaAudit(unittest.TestCase):
         ):
             self.assertIn(f"'{table}'", SQL)
 
+    def test_covers_token_ledger_and_runtime_rpc_permissions(self):
+        self.assertIn("'workspace_accounts'", SQL)
+        self.assertIn("'bot_balance_ledger'", SQL)
+        self.assertIn("'nabex_balance_change'", SQL)
+        self.assertIn("pg_catalog.aclexplode", SQL)
+        self.assertIn("information_schema.routine_privileges", SQL)
+
     def test_covers_constraints_indexes_and_triggers(self):
         self.assertIn("pg_get_constraintdef", SQL)
         self.assertIn("pg_catalog.pg_indexes", SQL)
