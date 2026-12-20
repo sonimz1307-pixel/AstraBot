@@ -448,6 +448,8 @@ BEGIN
              AND proof.provider_status=CASE WHEN e.provider='tbank' THEN 'CONFIRMED' ELSE 'succeeded' END
              AND proof.currency='RUB' AND proof.gross_amount_kop=e.amount_kop
              AND proof.refunded_amount_kop=0
+             AND proof.verified_at>=now()-interval '5 minutes'
+             AND proof.verified_at<=now()+interval '30 seconds'
              AND r.commission_id IS NOT NULL
              AND (r.credited=0 AND r.ledger_id IS NULL OR
                   r.credited>0 AND l.telegram_user_id=e.account_id
