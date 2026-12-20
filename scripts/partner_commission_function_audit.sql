@@ -48,6 +48,9 @@ SELECT
     s.schema_name,
     s.function_name,
     s.arguments,
+    -- Return the exact deployed function body so the caller can verify every
+    -- side effect before designing a commission-only replacement.
+    s.definition AS function_definition,
     CASE
       WHEN s.function_name = 'partner_apply_topup_commission'
       THEN s.percent_assignment_count
