@@ -108,20 +108,6 @@ async def reconcile_yookassa_payment(
         raise RuntimeError("YooKassa notification shop mismatch")
     if intent and expected_user_id and not _same_user(_safe_int(intent.get("user_id")), int(expected_user_id)):
         raise PermissionError("payment does not belong to this user")
-    if intent and str(intent.get("state") or "").lower() == "applied":
-        return {
-            "ok": True,
-            "payment_id": pid,
-            "status": "applied",
-            "provider_status": str(intent.get("provider_status") or "succeeded"),
-            "newly_applied": False,
-            "user_id": _safe_int(intent.get("user_id")),
-            "tokens": _safe_int(intent.get("tokens")),
-            "amount_rub": _safe_float(intent.get("amount_rub")),
-            "payment_type": str(intent.get("payment_type") or "topup"),
-            "plan_code": str(intent.get("plan_code") or ""),
-        }
-
     shop = get_shop(account)
     stored_meta = (intent or {}).get("metadata") or {}
     stored_shop = str(stored_meta.get("yookassa_shop_id") or "")
@@ -196,6 +182,29 @@ async def reconcile_yookassa_payment(
         raise RuntimeError(
             f"YooKassa amount mismatch: expected {expected_amount_decimal:.2f}, got {verified_amount:.2f}"
         )
+
+    # An applied local intent is not permanent proof that the provider payment
+    # remains settled. Re-fetch the provider state before acknowledging it.
+    # Never silently downgrade an already-credited payment to pending/canceled:
+    # refunds and reversals require a separate, evidence-backed accounting flow.
+    if str(intent.get("state") or "").strip().lower() == "applied":
+        if provider_status != "succeeded" or not paid:
+            raise RuntimeError(
+                "Previously applied YooKassa payment changed provider state; "
+                "refund/reversal reconciliation is required"
+            )
+        return {
+            "ok": True,
+            "payment_id": pid,
+            "status": "applied",
+            "provider_status": provider_status,
+            "newly_applied": False,
+            "user_id": uid,
+            "tokens": tokens,
+            "amount_rub": expected_amount,
+            "payment_type": payment_type,
+            "plan_code": plan_code,
+        }
 
     if provider_status == "canceled":
         await asyncio.to_thread(update_yookassa_provider_status, pid, provider_status, state="canceled")
