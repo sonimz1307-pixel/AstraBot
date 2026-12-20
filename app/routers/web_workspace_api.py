@@ -17,7 +17,7 @@ import asyncio
 import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import quote, urlparse
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
@@ -511,7 +511,11 @@ from seedream_5_pro_kie import (
     validate_seedream_5_pro_reference_bytes,
 )
 from switchx_service import SwitchXClient, SwitchXError
-from topaz_image_replicate import TopazImageParams, run_topaz_image_upscale
+from topaz_image_replicate import (
+    TopazImageParams,
+    create_topaz_image_prediction,
+    wait_topaz_image_prediction,
+)
 from topaz_pricing import get_photo_preset_settings, get_photo_preset_tokens
 from app.services import tbank_payments
 from app.services.checkout_options import checkout_options, log_checkout_configuration, select_checkout_account
@@ -556,8 +560,6 @@ _tts_client: ElevenTTS | None = None
 
 TOPAZ_PUBLIC_BUCKET = (os.getenv("TOPAZ_PUBLIC_BUCKET", "topaz-io") or "topaz-io").strip() or "topaz-io"
 TOPAZ_INPUT_PREFIX = (os.getenv("TOPAZ_INPUT_PREFIX", "inputs") or "inputs").strip().strip("/") or "inputs"
-TOPAZ_IMAGE_CREATE_RETRIES = max(1, int(os.getenv("TOPAZ_IMAGE_CREATE_RETRIES", "3") or "3"))
-TOPAZ_IMAGE_RETRY_DELAY_SEC = max(0.25, float(os.getenv("TOPAZ_IMAGE_RETRY_DELAY_SEC", "1.5") or "1.5"))
 
 WORKSPACE_MEDIA_QUEUE_NAME = (os.getenv("WORKSPACE_MEDIA_QUEUE_NAME", "workspace_media") or "workspace_media").strip() or "workspace_media"
 WORKSPACE_MUSIC_QUEUE_NAME = (os.getenv("WORKSPACE_MUSIC_QUEUE_NAME", "workspace_music") or "workspace_music").strip() or "workspace_music"
@@ -4197,50 +4199,30 @@ async def _upload_workspace_topaz_input_image(user_id: int, raw: bytes, *, filen
     return _supabase_public_object_url(TOPAZ_PUBLIC_BUCKET, object_key)
 
 
-def _is_workspace_retryable_topaz_error(exc: Exception) -> bool:
-    message = str(exc or "").lower()
-    markers = (
-        "connection reset by peer",
-        "[errno 104]",
-        "server disconnected",
-        "remoteprotocolerror",
-        "read error",
-        "write error",
-        "transport error",
-        "temporarily unavailable",
-        "connection aborted",
-        "connection refused",
-        "connect timeout",
-        "read timeout",
-        "pool timeout",
-    )
-    if any(marker in message for marker in markers):
-        return True
+async def _run_workspace_topaz(
+    params: TopazImageParams,
+    *,
+    prediction_id: Optional[str] = None,
+    on_prediction_id: Optional[Callable[[str], Any]] = None,
+):
+    """Create once, durably hand off the prediction ID, then poll that exact task.
 
-    cause = getattr(exc, "__cause__", None)
-    if cause and cause is not exc:
-        return _is_workspace_retryable_topaz_error(cause)
+    Retrying create-and-poll as one operation can submit a second paid prediction
+    after a transient polling/network failure. Callers must persist the ID before
+    polling; an unknown create outcome must be quarantined by the caller.
+    """
+    task_id = str(prediction_id or "").strip()
+    if not task_id:
+        prediction = await create_topaz_image_prediction(params)
+        task_id = str(getattr(prediction, "id", "") or "").strip()
+        if not task_id:
+            raise RuntimeError("Topaz create returned no prediction ID")
+        if on_prediction_id is not None:
+            result = on_prediction_id(task_id)
+            if hasattr(result, "__await__"):
+                await result
+    return await wait_topaz_image_prediction(task_id)
 
-    ctx = getattr(exc, "__context__", None)
-    if ctx and ctx is not exc:
-        return _is_workspace_retryable_topaz_error(ctx)
-
-    return False
-
-
-async def _run_workspace_topaz_with_retry(params: TopazImageParams):
-    last_exc: Optional[Exception] = None
-    for attempt in range(1, TOPAZ_IMAGE_CREATE_RETRIES + 1):
-        try:
-            return await run_topaz_image_upscale(params)
-        except Exception as exc:
-            last_exc = exc
-            if attempt >= TOPAZ_IMAGE_CREATE_RETRIES or not _is_workspace_retryable_topaz_error(exc):
-                raise
-            await asyncio.sleep(TOPAZ_IMAGE_RETRY_DELAY_SEC * attempt)
-    if last_exc:
-        raise last_exc
-    raise RuntimeError("Topaz upscale failed without exception")
 
 
 def _strip_workspace_image_optional_columns(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -9994,7 +9976,7 @@ async def workspace_image_run(
 
     charged = False
     reason = _workspace_image_charge_reason(provider, mode, action_type="generate", model=model)
-    ref_id = uuid4().hex if cost > 0 and reason else ""
+    ref_id = (str(uuid4()) if provider == "topaz_photo" else uuid4().hex) if cost > 0 and reason else ""
     generation_id = _insert_workspace_image_generation(
         {
             "user_id": str(uid),
@@ -10025,10 +10007,30 @@ async def workspace_image_run(
 
     try:
         if cost > 0 and reason:
-            try:
-                add_tokens(uid, -cost, reason=reason, ref_id=ref_id, meta={"origin": "workspace_image", "provider": provider, "mode": mode})
-            except TypeError:
-                add_tokens(uid, -int(cost), reason=reason)
+            if provider == "topaz_photo":
+                charge_wan3_once(
+                    uid,
+                    int(cost),
+                    reason=reason,
+                    ref_id=ref_id,
+                    meta={
+                        "origin": "workspace_image",
+                        "provider": "topaz_photo",
+                        "model": str(model or "Topaz Photo Upscale"),
+                        "preset_slug": str(preset_slug or "standard"),
+                        "generation_id": str(generation_id),
+                        "wan3_recovery_open": True,
+                        "wan3_job_id": str(generation_id),
+                        "wan3_queue_name": WORKSPACE_IMAGE_QUEUE_NAME,
+                        "wan3_refund_reason": "workspace_topaz_photo_refund",
+                        "wan3_refund_tokens": int(cost),
+                    },
+                )
+            else:
+                try:
+                    add_tokens(uid, -cost, reason=reason, ref_id=ref_id, meta={"origin": "workspace_image", "provider": provider, "mode": mode})
+                except TypeError:
+                    add_tokens(uid, -int(cost), reason=reason)
             charged = True
 
         source_image_urls = []
@@ -10038,6 +10040,22 @@ async def workspace_image_run(
                 source_image_urls.append(_upload_workspace_input_image(uid, raw_bytes, filename=upload_name, slot=f"workspace_image_source_{index}"))
         source_image_url = source_image_urls[0] if source_image_urls else (_upload_workspace_input_image(uid, source_image, filename=getattr(source_upload, "filename", None), slot="workspace_image_source") if source_image else None)
         base_image_url = _upload_workspace_input_image(uid, base_image, filename=getattr(base_upload, "filename", None), slot="workspace_image_base") if base_image else None
+
+        if provider == "topaz_photo":
+            if not source_image_url or supabase is None:
+                raise RuntimeError("Topaz recovery requires a durable Workspace source image")
+            _update_workspace_image_generation(generation_id, {"source_image_url": source_image_url})
+            persisted = (
+                supabase.table(_WORKSPACE_IMAGE_GENERATIONS_TABLE)
+                .select("source_image_url")
+                .eq("id", str(generation_id))
+                .eq("user_id", str(uid))
+                .limit(1)
+                .execute()
+            )
+            persisted_rows = list(getattr(persisted, "data", None) or [])
+            if not persisted_rows or str(persisted_rows[0].get("source_image_url") or "").strip() != source_image_url:
+                raise RuntimeError("Topaz source image URL was not durably persisted before queueing")
 
         await (enqueue_image26_job if provider == "gpt_image_26" else enqueue_job)(
             {
@@ -10108,10 +10126,25 @@ async def workspace_image_run(
     except HTTPException:
         if charged:
             try:
-                try:
-                    add_tokens(uid, cost, reason=f"{reason}_refund", ref_id=ref_id or uuid4().hex, meta={"origin": "workspace_image", "stage": "route_http_exception"})
-                except TypeError:
-                    add_tokens(uid, int(cost), reason=f"{reason}_refund")
+                if provider == "topaz_photo":
+                    mark_wan3_refund_pending(
+                        ref_id,
+                        job_id=str(generation_id),
+                        queue_name=WORKSPACE_IMAGE_QUEUE_NAME,
+                        tokens=int(cost),
+                        refund_reason="workspace_topaz_photo_refund",
+                        stage="route_http_exception",
+                        charge_reason="workspace_topaz_photo",
+                    )
+                    refund_wan3_once(
+                        uid, int(cost), reason="workspace_topaz_photo_refund", ref_id=ref_id,
+                        meta={"origin": "workspace_image", "stage": "route_http_exception", "generation_id": str(generation_id)},
+                    )
+                else:
+                    try:
+                        add_tokens(uid, cost, reason=f"{reason}_refund", ref_id=ref_id or uuid4().hex, meta={"origin": "workspace_image", "stage": "route_http_exception"})
+                    except TypeError:
+                        add_tokens(uid, int(cost), reason=f"{reason}_refund")
             except Exception:
                 pass
         _mark_workspace_image_generation_failed(generation_id, "Queueing failed", error_code="queue_error")
@@ -10119,10 +10152,26 @@ async def workspace_image_run(
     except Exception as e:
         if charged:
             try:
-                try:
-                    add_tokens(uid, cost, reason=f"{reason}_refund", ref_id=ref_id or uuid4().hex, meta={"origin": "workspace_image", "error": str(e)})
-                except TypeError:
-                    add_tokens(uid, int(cost), reason=f"{reason}_refund")
+                if provider == "topaz_photo":
+                    mark_wan3_refund_pending(
+                        ref_id,
+                        job_id=str(generation_id),
+                        queue_name=WORKSPACE_IMAGE_QUEUE_NAME,
+                        tokens=int(cost),
+                        refund_reason="workspace_topaz_photo_refund",
+                        stage="queue_enqueue_failed",
+                        error=str(e),
+                        charge_reason="workspace_topaz_photo",
+                    )
+                    refund_wan3_once(
+                        uid, int(cost), reason="workspace_topaz_photo_refund", ref_id=ref_id,
+                        meta={"origin": "workspace_image", "stage": "queue_enqueue_failed", "error": str(e)[:300], "generation_id": str(generation_id)},
+                    )
+                else:
+                    try:
+                        add_tokens(uid, cost, reason=f"{reason}_refund", ref_id=ref_id or uuid4().hex, meta={"origin": "workspace_image", "error": str(e)})
+                    except TypeError:
+                        add_tokens(uid, int(cost), reason=f"{reason}_refund")
             except Exception:
                 pass
         _mark_workspace_image_generation_failed(generation_id, str(e), error_code="queue_error")

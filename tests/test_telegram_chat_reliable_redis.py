@@ -40,9 +40,11 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
     async def asyncTearDown(self):
         keys = [
             self.stream,
+            f"{self.stream}:dead_letter",
             self.legacy_list,
             queue_redis._reliable_dedupe_key(self.queue_name, self.job_id),
             queue_redis._reliable_state_key(self.queue_name, self.job_id),
+            queue_redis._reliable_submission_key(self.queue_name, self.job_id),
         ]
         try:
             await self.redis.delete(*keys)
@@ -80,6 +82,65 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
             queue_name=self.queue_name, job=received,
         ))
         self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
+
+    async def test_invalid_stream_payload_is_preserved_in_dead_letter_stream(self):
+        await queue_redis._ensure_reliable_group(self.queue_name)
+        await self.redis.xadd(self.stream, {"payload": "{not-json"})
+        received = await queue_redis.dequeue_reliable_job(
+            queue_name=self.queue_name,
+            consumer_name="telegram-chat-poison-test",
+            timeout_sec=1,
+            stale_after_sec=60,
+        )
+        self.assertIsNone(received)
+        dead_letter = await self.redis.xrange(f"{self.stream}:dead_letter")
+        self.assertEqual(len(dead_letter), 1)
+        fields = dead_letter[0][1]
+        self.assertEqual(fields["reason"], "invalid_json")
+        self.assertEqual(fields["raw_payload"], "{not-json")
+        self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
+        self.assertEqual(await self.redis.xlen(self.stream), 0)
+
+    async def test_missing_stream_payload_is_preserved_in_dead_letter_stream(self):
+        await queue_redis._ensure_reliable_group(self.queue_name)
+        await self.redis.xadd(self.stream, {"unexpected_field": "synthetic"})
+        received = await queue_redis.dequeue_reliable_job(
+            queue_name=self.queue_name,
+            consumer_name="telegram-chat-missing-payload-test",
+            timeout_sec=1,
+            stale_after_sec=60,
+        )
+        self.assertIsNone(received)
+        dead_letter = await self.redis.xrange(f"{self.stream}:dead_letter")
+        self.assertEqual(len(dead_letter), 1)
+        fields = dead_letter[0][1]
+        self.assertEqual(fields["reason"], "missing_payload")
+        self.assertEqual(fields["raw_payload"], "")
+        self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
+        self.assertEqual(await self.redis.xlen(self.stream), 0)
+
+    async def test_dead_letter_quarantine_is_idempotent_before_source_ack(self):
+        await queue_redis._ensure_reliable_group(self.queue_name)
+        message_id = await self.redis.xadd(self.stream, {"payload": "{bad"})
+        rows = await self.redis.xreadgroup(
+            self.group, "poison-retry-test", streams={self.stream: ">"}, count=1,
+        )
+        self.assertEqual(str(rows[0][1][0][0]), str(message_id))
+        first = await queue_redis._quarantine_reliable_message(
+            queue_name=self.queue_name, message_id=str(message_id),
+            payload="{bad", reason="invalid_json",
+        )
+        second = await queue_redis._quarantine_reliable_message(
+            queue_name=self.queue_name, message_id=str(message_id),
+            payload="{bad", reason="invalid_json",
+        )
+        self.assertTrue(first)
+        self.assertFalse(second)
+        dead_letter = await self.redis.xrange(f"{self.stream}:dead_letter")
+        self.assertEqual(len(dead_letter), 1)
+        self.assertEqual(dead_letter[0][1]["source_message_id"], str(message_id))
+        self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
+        self.assertEqual(await self.redis.xlen(self.stream), 0)
 
     async def test_legacy_list_job_is_promoted_without_losing_payload(self):
         job = {
@@ -183,6 +244,73 @@ class TelegramChatReliableRedisIntegrationTests(unittest.IsolatedAsyncioTestCase
             "chat_worker", "tg_chat", str(os.getpid()),
         ])
         self.assertEqual((await self.redis.xpending(self.stream, self.group))["pending"], 0)
+
+
+    async def test_fenced_enqueue_detects_missing_stream_entry_without_requeue(self):
+        job = {
+            "job_id": self.job_id,
+            "kind": "paid_video_generation",
+            "chat_id": 70004,
+            "user_id": 70004,
+            "prompt": "synthetic payload",
+        }
+        nonce = "synthetic-submission-nonce"
+        owner = "synthetic-owner"
+        submission_key = queue_redis._reliable_submission_key(self.queue_name, self.job_id)
+        dedupe_key = queue_redis._reliable_dedupe_key(self.queue_name, self.job_id)
+        await self.redis.hset(submission_key, mapping={
+            "nonce": nonce, "owner_token": owner, "status": "charged",
+        })
+
+        first = await queue_redis.enqueue_reliable_submission_job(
+            job, self.queue_name, submission_nonce=nonce, owner_token=owner,
+        )
+        self.assertEqual(first, {"status": "enqueued", "enqueued": True, "inserted": True})
+        stream_id = await self.redis.get(dedupe_key)
+        self.assertRegex(stream_id, r"^\d+-\d+$")
+        self.assertEqual(await self.redis.xlen(self.stream), 1)
+
+        duplicate = await queue_redis.enqueue_reliable_submission_job(
+            job, self.queue_name, submission_nonce=nonce, owner_token="retry-owner",
+        )
+        self.assertEqual(duplicate, {"status": "enqueued", "enqueued": True, "inserted": False})
+        self.assertEqual(await self.redis.xlen(self.stream), 1)
+
+        await self.redis.xdel(self.stream, stream_id)
+        missing = await queue_redis.enqueue_reliable_submission_job(
+            job, self.queue_name, submission_nonce=nonce, owner_token="retry-owner",
+        )
+        self.assertEqual(missing, {"status": "entry_missing", "enqueued": False, "inserted": False})
+        self.assertEqual(await self.redis.xlen(self.stream), 0)
+        self.assertEqual(await self.redis.hget(submission_key, "status"), "enqueued")
+
+
+    async def test_enqueue_receipt_requires_live_stream_entry_for_confirmation(self):
+        job = {
+            "job_id": self.job_id,
+            "kind": "tg_ai_chat",
+            "chat_id": 70005,
+            "user_id": 70005,
+            "text": "synthetic receipt test",
+        }
+        await queue_redis.enqueue_reliable_job(job, queue_name=self.queue_name)
+        self.assertIs(await queue_redis.reliable_job_was_enqueued(
+            queue_name=self.queue_name, job_id=self.job_id,
+        ), True)
+
+        received = await queue_redis.dequeue_reliable_job(
+            queue_name=self.queue_name,
+            consumer_name="telegram-chat-receipt-test",
+            timeout_sec=1,
+            stale_after_sec=60,
+        )
+        self.assertIsNotNone(received)
+        self.assertTrue(await queue_redis.ack_reliable_job(
+            queue_name=self.queue_name, job=received,
+        ))
+        self.assertIsNone(await queue_redis.reliable_job_was_enqueued(
+            queue_name=self.queue_name, job_id=self.job_id,
+        ))
 
 
 if __name__ == "__main__":

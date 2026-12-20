@@ -3,10 +3,15 @@ from __future__ import annotations
 import os
 import re
 import time
+from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from uuid import uuid4
 
-from billing_db import add_tokens, ensure_user_row, get_balance, ledger_ref_exists
+from billing_db import ensure_user_row, get_balance, ledger_ref_exists
+from wan3_billing import (
+    Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending,
+    patch_wan3_charge_meta, refund_wan3_once,
+)
 from kling3_kie_flow import Kling3KieError, normalize_kling3_kie_elements, upload_kling3_kie_input_bytes
 from kling3_kie_pricing import (
     calculate_kling3_kie_price,
@@ -17,7 +22,7 @@ from kling3_kie_pricing import (
     normalize_kling3_kie_mode,
     normalize_kling3_kie_shots,
 )
-from queue_redis import enqueue_reliable_job
+from queue_redis import enqueue_reliable_job, reliable_job_was_enqueued
 
 
 def _parse_multishot_prompt(text: str) -> List[Dict[str, Any]]:
@@ -145,6 +150,8 @@ async def handle_kling3_kie_wait_prompt(
         return True
 
     ref_id = str(uuid4())
+    job_id = uuid4().hex
+    queue_name = str(deps.get("queue_name") or os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
     try:
         if start_image_bytes and not start_image_url:
             start_image_url = upload_kling3_kie_input_bytes(
@@ -164,26 +171,48 @@ async def handle_kling3_kie_wait_prompt(
 
     elements = normalize_kling3_kie_elements(settings.get("kling_elements") or [])
 
-    add_tokens(
-        user_id,
-        -tokens_required,
-        reason="kling3_kie_create",
-        ref_id=ref_id,
-        meta={
-            "model": "Kling 3.0 - New",
-            "provider": "kie",
-            "mode": gen_mode,
-            "kie_mode": kie_mode,
-            "duration": bill_seconds,
-            "enable_audio": enable_audio,
-            "aspect_ratio": aspect_ratio,
-            "multi_shots": len(multi_shots),
-            "elements": [e.get("name") for e in elements],
-        },
-    )
+    try:
+        charge_wan3_once(
+            user_id,
+            tokens_required,
+            reason="kling3_kie_create",
+            ref_id=ref_id,
+            meta={
+                "model": "Kling 3.0 - New",
+                "provider": "kie",
+                "mode": gen_mode,
+                "kie_mode": kie_mode,
+                "duration": bill_seconds,
+                "enable_audio": enable_audio,
+                "aspect_ratio": aspect_ratio,
+                "multi_shots": len(multi_shots),
+                "elements": [e.get("name") for e in elements],
+                "origin": "telegram",
+                "wan3_job_id": job_id,
+                "wan3_queue_name": queue_name,
+                "wan3_refund_reason": "kling3_kie_refund",
+                "wan3_refund_tokens": int(tokens_required),
+            },
+        )
+    except Wan3InsufficientBalanceError as exc:
+        await tg_send_message(
+            chat_id,
+            f"❌ Недостаточно токенов. Нужно: {exc.required}. Баланс: {exc.balance}",
+            reply_markup=_main_menu_for(user_id),
+        )
+        return True
+    except Exception as exc:
+        print(f"[kling3_kie] atomic charge failed ref={ref_id}: {exc}", flush=True)
+        await tg_send_message(
+            chat_id,
+            "⚠️ Не удалось безопасно подтвердить списание. Задание не отправлено. "
+            f"Код обращения: {ref_id[-8:]}",
+            reply_markup=_main_menu_for(user_id),
+        )
+        return True
 
     job = {
-        "job_id": uuid4().hex,
+        "job_id": job_id,
         "kind": "tg_kling3_kie_run",
         "chat_id": int(chat_id),
         "user_id": int(user_id),
@@ -202,34 +231,70 @@ async def handle_kling3_kie_wait_prompt(
         "refund_reason": "kling3_kie_refund",
         "origin": "telegram",
     }
-    queue_name = str(deps.get("queue_name") or os.getenv("KLING3_KIE_QUEUE_NAME", "kling3_kie") or "kling3_kie").strip() or "kling3_kie"
     try:
         await enqueue_reliable_job(job, queue_name=queue_name)
     except Exception as exc:
-        try:
-            if not ledger_ref_exists(reason="kling3_kie_refund", ref_id=ref_id):
-                add_tokens(
+        # Redis may commit XADD before a connection timeout. Only refund when
+        # Redis explicitly proves that the enqueue receipt was not committed.
+        enqueue_proof = await reliable_job_was_enqueued(queue_name=queue_name, job_id=job_id)
+        if enqueue_proof is None:
+            review_saved = patch_wan3_charge_meta(
+                ref_id,
+                {
+                    "wan3_manual_review_required": True,
+                    "wan3_recovery_open": False,
+                    "wan3_manual_review_reason": "redis_enqueue_outcome_unknown",
+                    "wan3_manual_review_at": datetime.now(timezone.utc).isoformat(),
+                },
+                charge_reason="kling3_kie_create",
+            )
+            print(f"[kling3_kie] enqueue outcome unknown ref={ref_id} review_saved={review_saved}", flush=True)
+            await tg_send_message(
+                chat_id,
+                f"⏳ Запрос Kling 3.0 - New принят на проверку состояния очереди. "
+                f"Повторный запуск и автоматический возврат отключены до сверки. Код: {ref_id[-8:]}",
+                reply_markup=_main_menu_for(user_id),
+            )
+            return True
+        if enqueue_proof is False:
+            try:
+                marked = mark_wan3_refund_pending(
+                    ref_id,
+                    job_id=job_id,
+                    queue_name=queue_name,
+                    tokens=int(tokens_required),
+                    refund_reason="kling3_kie_refund",
+                    stage="queue_enqueue_failed",
+                    error=str(exc),
+                    charge_reason="kling3_kie_create",
+                )
+                if not marked:
+                    raise RuntimeError("Could not persist Kling refund recovery marker")
+                refunded = refund_wan3_once(
                     user_id,
                     int(tokens_required),
                     reason="kling3_kie_refund",
                     ref_id=ref_id,
                     meta={"stage": "queue_enqueue_failed", "error": str(exc)[:300]},
                 )
-        except Exception as refund_exc:
+                if not refunded and not ledger_ref_exists(reason="kling3_kie_refund", ref_id=ref_id):
+                    raise RuntimeError("Atomic Kling 3.0 - New enqueue refund was not confirmed")
+            except Exception as refund_exc:
+                await tg_send_message(
+                    chat_id,
+                    f"⚠️ Kling 3.0 - New не удалось поставить в очередь, возврат требует проверки. "
+                    f"Код обращения: {ref_id[-8:]}",
+                    reply_markup=_main_menu_for(user_id),
+                )
+                print(f"[kling3_kie] enqueue refund pending ref={ref_id}: {refund_exc}", flush=True)
+                return True
             await tg_send_message(
                 chat_id,
-                f"⚠️ Kling 3.0 - New не удалось поставить в очередь, возврат требует проверки. "
-                f"Код обращения: {ref_id[-8:]}",
+                "❌ Не удалось поставить Kling 3.0 - New в очередь. Токены возвращены.",
                 reply_markup=_main_menu_for(user_id),
             )
-            print(f"[kling3_kie] enqueue refund pending ref={ref_id}: {refund_exc}", flush=True)
             return True
-        await tg_send_message(
-            chat_id,
-            "❌ Не удалось поставить Kling 3.0 - New в очередь. Токены возвращены.",
-            reply_markup=_main_menu_for(user_id),
-        )
-        return True
+        print(f"[kling3_kie] enqueue confirmed after transient error job={job_id}", flush=True)
 
     await tg_send_message(
         chat_id,
