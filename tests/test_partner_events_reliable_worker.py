@@ -276,7 +276,9 @@ class PartnerTopupDispatchTests(unittest.IsolatedAsyncioTestCase):
         source = (ROOT / "worker_chat.py").read_text(encoding="utf-8")
         node = _function(ast.parse(source), "process_partner_event")
         module = ast.Module(body=[node], type_ignores=[])
+        from types import SimpleNamespace
         env = {
+            "os": SimpleNamespace(getenv=lambda key, default=None: "rub"),
             "asyncio": asyncio,
             "Dict": Dict,
             "Any": Any,
