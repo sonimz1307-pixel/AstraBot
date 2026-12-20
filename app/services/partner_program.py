@@ -117,7 +117,8 @@ def ensure_partner_profile(user_id: int) -> Dict[str, Any]:
 
     row = _select_one("partner_profiles", user_id=uid)
     if row:
-        _ensure_partner_balance(uid)
+        if partner_rewards_mode() == "rub":
+            _ensure_partner_balance(uid)
         return row
 
     for _ in range(12):
@@ -134,12 +135,14 @@ def ensure_partner_profile(user_id: int) -> Dict[str, Any]:
             ).execute()
             row = (getattr(res, "data", None) or [None])[0] or _select_one("partner_profiles", user_id=uid)
             if row:
-                _ensure_partner_balance(uid)
+                if partner_rewards_mode() == "rub":
+            _ensure_partner_balance(uid)
                 return row
         except Exception:
             existing = _select_one("partner_profiles", user_id=uid)
             if existing:
-                _ensure_partner_balance(uid)
+                if partner_rewards_mode() == "rub":
+            _ensure_partner_balance(uid)
                 return existing
             continue
 
