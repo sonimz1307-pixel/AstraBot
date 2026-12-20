@@ -38,6 +38,13 @@ class PartnerTokenPurchaseEventsSql(unittest.TestCase):
         self.assertIn("REVOKE ALL ON FUNCTION public.nabex_credit_verified_partner_purchase(text,text)", SQL)
         self.assertIn("GRANT EXECUTE ON FUNCTION public.nabex_credit_verified_partner_purchase(text,text)", SQL)
 
+    def test_summary_requires_fresh_unreversed_provider_evidence(self):
+        summary = SQL[SQL.index("CREATE OR REPLACE FUNCTION public.nabex_partner_reward_summary"):]
+        self.assertIn("proof.refund_detected IS FALSE", summary)
+        self.assertIn("proof.refunded_amount_kop=0", summary)
+        self.assertIn("proof.verified_at>=now()-interval '5 minutes'", summary)
+        self.assertIn("proof.verified_at<=now()+interval '30 seconds'", summary)
+
     def test_dashboard_summary_reads_token_purchase_events(self):
         self.assertIn("CREATE OR REPLACE FUNCTION public.nabex_partner_reward_summary", SQL)
         self.assertIn("FROM partner_rewards_private.token_purchase_events e", SQL)
