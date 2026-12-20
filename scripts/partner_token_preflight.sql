@@ -12,7 +12,8 @@ WITH ids AS (
  FROM nabex_tbank_orders
  UNION ALL
  SELECT 'yookassa', CAST(payment_id AS text), user_id, tokens, amount_rub*100,
-        CASE WHEN provider_status='succeeded' THEN CAST(state AS text) ELSE 'review' END, 0
+        CASE WHEN provider_status='succeeded' THEN CAST(state AS text) ELSE 'review' END,
+        CASE WHEN payment_type='topup' AND COALESCE(plan_code,'')='' THEN 0 ELSE 1 END
  FROM yookassa_payment_intents
 ), payments AS (
  SELECT provider,pid,COUNT(*) AS n,MIN(user_id) AS buyer,MIN(tokens) AS qty,
