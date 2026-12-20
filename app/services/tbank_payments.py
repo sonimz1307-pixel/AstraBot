@@ -159,8 +159,8 @@ def matches_order(data, order):
     expected = order["amount_kopecks"]
     # GetState may report the remaining amount after a reversal or refund.
     amount_ok = int(amount) == expected
-    if data.get("Status") in {"REVERSED", "REFUNDED", "PARTIAL_REFUNDED"}:
-        amount_ok = int(amount) <= expected
+    if data.get("Status") in {"REFUNDING", "REVERSING", "REVERSED", "REFUNDED", "PARTIAL_REVERSED", "PARTIAL_REFUNDED"}:
+        amount_ok = 0 < int(amount) <= expected
     return (data.get("TerminalKey") == order["terminal_key"]
             and data.get("OrderId") == bank_order_id(order)
             and str(data.get("PaymentId")) == order["bank_payment_id"]
@@ -228,9 +228,23 @@ def apply_confirmed(order):
 def deliver_partner(order):
     # The partner RPC is idempotent on source_payment_id. next_check_at acts as
     # a durable outbox if either the RPC or its acknowledgement is interrupted.
-    apply_topup_event(referred_user_id=order["user_id"], source_payment_id="tb-" + order["id"],
-                      payment_amount_rub=order["amount_kopecks"] / 100, purchased_tokens=order["tokens"],
-                      payment_provider="tbank", meta={"payment_type": "subscription" if order["plan_code"] else "topup"})
+    result = apply_topup_event(
+        referred_user_id=order["user_id"],
+        source_payment_id="tb-" + order["id"],
+        payment_amount_rub=order["amount_kopecks"] / 100,
+        purchased_tokens=order["tokens"],
+        payment_provider="tbank",
+        meta={"payment_type": "subscription" if order["plan_code"] else "topup"},
+    )
+    # A transport-successful RPC can still return a business-level rejection.
+    # No referral is a legitimate no-op; all other negative/malformed results
+    # remain undelivered so reconcile() retains the durable retry marker.
+    if isinstance(result, dict) and result.get("ok") is False and result.get("reason") == "no_referral":
+        return result
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        reason = result.get("reason", "invalid_partner_rpc_result") if isinstance(result, dict) else "invalid_partner_rpc_result"
+        raise RuntimeError(f"T-Bank partner commission delivery was not accepted: {reason}")
+    return result
 
 
 def finish_delivery(order):
@@ -298,12 +312,29 @@ async def handle_notice(body):
         raise PermissionError("Неверная подпись.")
     order_ref = str(body.get("OrderId", ""))
     status = body.get("Status")
-    if not order_ref.startswith("nbx-") or status not in CANCELED | {"CONFIRMED"}:
+    supported_statuses = CANCELED | {"CONFIRMED", "REFUNDING", "REVERSING", "PARTIAL_REVERSED", "PARTIAL_REFUNDED"}
+    if not order_ref.startswith("nbx-") or status not in supported_statuses:
         return
     oid = str(UUID(order_ref[4:]))
     order = await asyncio.to_thread(lookup, oid)
     if not order or not matches_order(body, order):
         raise RuntimeError("Уведомление не совпадает с заказом.")
+
+    # Intermediate bank states are informational. Verify the signed order,
+    # then acknowledge them without mutating financial state.
+    if status in {"REFUNDING", "REVERSING"}:
+        log.info("T-Bank %s notification received for order %s; awaiting final status", status, oid)
+        return
+
+    # Final refund/reversal events remain retryable until a durable compensation
+    # transaction exists. Never turn evidence of a settled refund into a false ACK.
+    if status in {"PARTIAL_REVERSED", "PARTIAL_REFUNDED"}:
+        log.warning("T-Bank %s notification requires refund/reversal reconciliation for order %s", status, oid)
+        raise RuntimeError(f"Статус {status} пока требует отдельной сверки.")
+    if status in {"REVERSED", "REFUNDED"} and order.get("state") == "applied":
+        log.warning("T-Bank %s notification requires compensation for applied order %s", status, oid)
+        raise RuntimeError(f"Статус {status} для уже начисленного заказа требует компенсации.")
+
     if status == "CONFIRMED" and (body.get("Success") is not True or str(body.get("ErrorCode")) != "0"):
         raise ValueError("Некорректное подтверждение.")
     await reconcile(order, confirmed_notice=status == "CONFIRMED")
