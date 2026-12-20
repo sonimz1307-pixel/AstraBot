@@ -86,6 +86,54 @@ def check_verified(db):
     print("PASS both providers, bonus exclusion, replay, 16 rejected cases")
 
 
+def check_summary(db):
+    db.execute("""
+        CREATE ROLE anon;
+        CREATE ROLE authenticated;
+        CREATE ROLE service_role;
+        CREATE TABLE public.partner_payouts(partner_user_id bigint,status text);
+        CREATE TABLE public.workspace_accounts(id bigint, telegram_user_id bigint);
+        INSERT INTO public.workspace_accounts VALUES(41,81);
+    """)
+    db.execute(Path(__file__).with_name("partner_reward_summary.sql").read_text())
+
+    def summary(channel="workspace", uid=41):
+        return db.execute("SELECT public.nabex_partner_reward_summary(%s,%s)", (channel, uid)).fetchone()[0]
+
+    pending = {"status": "review"}
+    assert summary() == pending
+    db.execute("INSERT INTO partner_rewards_private.reviewed_accounts VALUES (41,61,81,2,210,now())")
+    db.execute("SET ROLE service_role")
+    expected = dict(status="ready", credited_tokens=21, earned_tokens=21, carry_tenths=0)
+    assert summary() == summary("telegram", 81) == expected
+    assert summary("telegram", 41) == summary("workspace", 81) == pending
+    db.execute("RESET ROLE")
+    for role in ("anon", "authenticated"):
+        db.execute("SET ROLE " + role)
+        try:
+            summary()
+        except psycopg.errors.InsufficientPrivilege:
+            pass
+        else:
+            raise AssertionError("unapproved access")
+        finally:
+            db.execute("RESET ROLE")
+    for change in (
+        "DELETE FROM public.bot_balance_ledger WHERE telegram_user_id=61",
+        "UPDATE partner_rewards_private.reviewed_accounts SET expected_count=3",
+        "UPDATE partner_rewards_private.carry SET tenths=1 WHERE account_id=61",
+        "UPDATE partner_rewards_private.settlement SET refund_kop=1",
+        "UPDATE public.partner_commissions SET status='cancelled'",
+        "INSERT INTO public.partner_payouts VALUES (41,'processing')",
+    ):
+        with db.transaction(force_rollback=True):
+            db.execute(change)
+            assert summary() == summary("telegram",81) == pending, change
+    db.execute("DELETE FROM public.workspace_accounts")
+    assert summary("telegram",81) == pending
+    print("PASS site and Telegram totals, restricted access, incomplete ledger and unlink")
+
+
 def run(dsn):
     with psycopg.connect(dsn, autocommit=True) as db:
         db.execute(FIXTURE)
@@ -150,6 +198,7 @@ def run(dsn):
         print("PASS atomic rollback and retry")
         db.execute("RESET fixture.fail")
         check_verified(db)
+        check_summary(db)
 
 
 if __name__ == "__main__":
