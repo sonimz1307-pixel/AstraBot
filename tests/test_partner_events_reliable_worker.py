@@ -264,6 +264,24 @@ class PartnerTopupDispatchTests(unittest.IsolatedAsyncioTestCase):
             meta={"event": "payment.succeeded"},
         )
 
+    async def test_partner_topup_business_rejection_raises_for_queue_retry(self):
+        from unittest.mock import Mock
+
+        apply_topup_event = Mock(return_value={
+            "ok": False,
+            "reason": "partner_rewards_mode_tokens_requires_verified_settlement",
+        })
+        process = self._process_partner_event(apply_topup_event)
+        with self.assertRaisesRegex(RuntimeError, "delivery was not confirmed"):
+            await process({
+                "kind": "partner_topup",
+                "referred_user_id": 70001,
+                "source_payment_id": "synthetic-payment-rejected-001",
+                "payment_amount_rub": 1250,
+                "purchased_tokens": 125,
+                "payment_provider": "tbank",
+            })
+
     async def test_partner_topup_rpc_exception_propagates_for_queue_retry(self):
         from unittest.mock import Mock
 
