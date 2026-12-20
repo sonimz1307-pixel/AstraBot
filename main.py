@@ -292,6 +292,7 @@ from app.routers.partner_program_api import router as partner_program_router
 from app.services.partner_program import (
     PARTNER_MIN_PAYOUT_RUB,
     partner_rewards_mode,
+    partner_token_summary,
     PartnerProgramError,
     create_partner_payout,
     ensure_partner_profile,
@@ -1931,7 +1932,7 @@ def _money_rub_for_tg(value: Any) -> float:
         return 0.0
 
 
-def _tg_partner_balance_for(user_id: int) -> Dict[str, Any]:
+def _tg_partner_balance_for(user_id: int, *, verified: bool = False) -> Dict[str, Any]:
     """Return partner balance for Telegram WebApp account response.
 
     Website partner cabinet already reads partner_balances. Telegram account
@@ -1940,7 +1941,8 @@ def _tg_partner_balance_for(user_id: int) -> Dict[str, Any]:
     """
     mode = partner_rewards_mode()
     if mode != "rub":
-        # No amounts until the reconciled token ledger is connected.
+        if mode == "tokens" and verified and user_id > 0:
+            return {"mode": mode, **partner_token_summary(sb, "telegram", user_id)}
         return {"mode": mode, "status": "review"}
     empty = {
         "mode": "rub",
@@ -2176,6 +2178,7 @@ async def tg_account_info(request: Request):
         except Exception:
             user_id = 0
 
+    verified_tg_identity = user_id > 0
     # Fallback for testing in browser and for old Telegram clients.
     if user_id <= 0:
         for key in ("uid", "tg_user_id", "user_id"):
@@ -2218,7 +2221,7 @@ async def tg_account_info(request: Request):
             pass
 
     ref_code, site_ref, bot_ref = _tg_account_ref_links_for(user_id)
-    partner_balance = _tg_partner_balance_for(user_id)
+    partner_balance = _tg_partner_balance_for(user_id, verified=verified_tg_identity)
     contact_email = ""
     try:
         contact_email = sb_get_user_email(user_id)
