@@ -68,7 +68,7 @@ async def refresh_tbank_evidence(order_id: str) -> Dict[str, Any]:
         raise RuntimeError("T-Bank order was not found uniquely")
     order = rows[0]
     proof = await bank_call("GetState", {"PaymentId": str(order["bank_payment_id"])})
-    if not matches_order(proof, order):
+    if not matches_order(proof, order, refund_audit=True):
         raise RuntimeError("T-Bank provider evidence does not match the stored order")
     status = str(proof.get("Status") or "").strip().upper()
     gross = int(order["amount_kopecks"])

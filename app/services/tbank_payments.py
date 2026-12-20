@@ -152,14 +152,15 @@ def log_invalid_init(data, order, url):
                 str(data.get("Currency", 643)) in {"643", "RUB"}, payment_page(url), safe_host)
 
 
-def matches_order(data, order):
+def matches_order(data, order, *, refund_audit=False):
     amount = str(data.get("Amount", ""))
     if not re.fullmatch(r"[0-9]{1,20}", amount):
         return False
     expected = order["amount_kopecks"]
     # GetState may report the remaining amount after a reversal or refund.
     amount_ok = int(amount) == expected
-    if data.get("Status") in {"REVERSED", "REFUNDED", "PARTIAL_REFUNDED"}:
+    if (data.get("Status") in {"REVERSED", "REFUNDED", "PARTIAL_REFUNDED"}
+            or (refund_audit and data.get("Status") == "PARTIAL_REVERSED")):
         amount_ok = int(amount) <= expected
     return (data.get("TerminalKey") == order["terminal_key"]
             and data.get("OrderId") == bank_order_id(order)

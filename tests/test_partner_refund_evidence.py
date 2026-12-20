@@ -53,6 +53,26 @@ class ProviderRefreshTests(unittest.IsolatedAsyncioTestCase):
             result = await evidence.refresh_tbank_evidence("order-uuid")
         return result, write
 
+    async def test_reduced_reversal_is_audit_only_and_requires_matching_identity(self):
+        order = {"id": "00000000-0000-0000-0000-000000000001",
+                 "bank_payment_id": "123456", "terminal_key": "terminal",
+                 "amount_kopecks": 12345, "state": "applied"}
+        proof = {"Status": "PARTIAL_REVERSED", "Amount": 10000,
+                 "TerminalKey": "terminal", "PaymentId": "123456",
+                 "OrderId": "nbx-" + order["id"].replace("-", "")}
+        self.assertFalse(evidence.matches_order(proof, order))
+        for change in ({"PaymentId": "other"}, {"Amount": 12346}, {"Currency": "USD"},
+                       {"Status": "CONFIRMED"}, {"OrderId": "other"}, {"TerminalKey": "other"}):
+            self.assertFalse(evidence.matches_order({**proof, **change}, order, refund_audit=True))
+        db = MagicMock()
+        db.table.return_value.select.return_value.eq.return_value.limit.return_value.execute.return_value.data = [order]
+        with patch.object(evidence, "supabase", db), patch.object(
+                evidence, "bank_call", new=AsyncMock(return_value=proof)):
+            await evidence.refresh_tbank_evidence(order["id"])
+        args = db.rpc.call_args.args[1]
+        self.assertTrue(args["p_refund_detected"])
+        self.assertEqual(args["p_refunded_amount_kop"], 0)
+
     async def test_tbank_partial_refund_is_detected_without_inventing_exact_amount(self):
         proof = {"Status": "PARTIAL_REFUNDED", "Amount": 10000, "Currency": 643}
         _, write = await self._tbank(proof)
