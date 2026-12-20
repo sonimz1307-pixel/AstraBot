@@ -43,6 +43,21 @@ def check_verified(db):
         CREATE TABLE yookassa_payment_intents(payment_id text,user_id bigint,state text,
             provider_status text,payment_type text,plan_code text,amount_rub numeric,tokens integer);
     """)
+    db.execute("""
+        DO $roles$
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN
+                EXECUTE 'CREATE ROLE anon';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN
+                EXECUTE 'CREATE ROLE authenticated';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN
+                EXECUTE 'CREATE ROLE service_role';
+            END IF;
+        END
+        $roles$;
+    """)
     db.execute(Path(__file__).with_name("partner_verified_purchase.sql").read_text())
     for provider in ("tbank", "yookassa"):
         cid = uuid4()
