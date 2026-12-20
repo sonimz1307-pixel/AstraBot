@@ -105,9 +105,19 @@ def check_verified(db):
 
 def check_summary(db):
     db.execute("""
-        CREATE ROLE anon;
-        CREATE ROLE authenticated;
-        CREATE ROLE service_role;
+        DO $roles$
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN
+                EXECUTE 'CREATE ROLE anon';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='authenticated') THEN
+                EXECUTE 'CREATE ROLE authenticated';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN
+                EXECUTE 'CREATE ROLE service_role';
+            END IF;
+        END;
+        $roles$;
         CREATE TABLE public.partner_payouts(partner_user_id bigint,status text);
         CREATE TABLE public.workspace_accounts(id bigint, telegram_user_id bigint);
         INSERT INTO public.workspace_accounts VALUES(41,81);
