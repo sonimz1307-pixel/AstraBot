@@ -23,6 +23,19 @@ Therefore the candidate flow cannot prepare rewards for new token-mode payments 
 - The candidate currently rejects any non-rejected payout history, including already-paid historical payouts. That is intentionally conservative because the legacy payout schema has no per-commission allocation key, but it means existing partners with payout history require manual allocation/reconciliation and cannot be auto-migrated.
 - Current top-up catalogue values inspected in `main.py` are 5/65, 20/210, 60/580, 100/940 and 200/1800 (tokens/RUB). The wholesale acquisition ratio 275,000/115,880 is a cost proxy, not the customer token-to-RUB ratio. The corrected unit economics are documented separately. Top-up pack definitions currently do not expose a distinct bonus-token field; verify the authoritative sale/bonus split across all payment creation paths before relying on a token quantity.
 
+## Offline candidate now implemented
+
+The branch now contains `scripts/partner_token_purchase_events.sql`, a separate candidate pipeline that removes the legacy `partner_commissions` dependency:
+- unique token purchase events keyed by provider + native payment ID;
+- preparation from applied T-Bank orders / YooKassa intents, immutable referral binding and reviewed partner identity;
+- per-partner cash-exclusion review, with zero-balance/no-history handling for new partners;
+- verified credit with fresh provider evidence, source re-checks, idempotent receipt and fractional carry;
+- the existing `nabex_partner_reward_summary` RPC contract updated to read token purchase events for website and Telegram;
+- dashboard totals switch to review when the latest stored provider evidence reports a refund;
+- no writes to legacy RUB commission, balance or payout tables.
+
+The disposable PostgreSQL CI harness now exercises both providers through prepare + credit + replay, checks no RUB rows are created, checks post-credit refund evidence blocks replay and changes the summary to review, and checks uncleared RUB liabilities block preparation. This is offline fixture coverage only, not a deployment to Timeweb.
+
 ## Required architecture before provider integration
 
 Create a separate token reward purchase/event record, isolated from the legacy cash commission and payout tables. Its unique business key is the provider + provider-native payment ID and its immutable source facts must include:
@@ -57,6 +70,15 @@ Then the existing verified-credit principles can be reused:
 - A failure to persist the token reward event must not acknowledge/clear the payment outbox.
 - Token mode never calls legacy cash commission RPC and never mutates RUB partner balances or payout rows.
 - Workspace and Telegram show the same verified total, fractional carry and pending/review status.
+
+## Remaining checks before integration
+
+- Run the read-only schema audit on the actual Timeweb staging database and reconcile every table/column/type/constraint/index/trigger against the candidate SQL.
+- Verify the production-like staging role ownership and PostgREST grants for the private functions and public service-role bridges.
+- Add/verify an ongoing provider refund reconciliation trigger or scheduled worker. The summary can hide rewards after the latest evidence is updated, but it does not itself call T-Bank/YooKassa; a refund occurring after credit must reliably refresh evidence and enter review.
+- Confirm actual paid token quantities for all payment creation paths, including any promotions or admin-only top-ups. Current public `TOPUP_PACKS` contain no separate bonus field, but all paths must be checked.
+- Then integrate the T-Bank and YooKassa adapters to call prepare -> refresh provider evidence -> verified credit, preserving durable outbox retry and never acknowledging a failed token event.
+- Run end-to-end website + Telegram tests and verify no duplicate rewards, no RUB ledger mutations, and no loss of existing cash liabilities.
 
 ## Release boundary
 
