@@ -3877,7 +3877,10 @@ async def _run_workspace_video_job(
                 )
             else:
                 try:
-                    if provider == "seedance25":
+                    if provider == "seedance25" and seedance25_recovery_pending:
+                        # The queue already accepted the paid job. Preserve the debit.
+                        pass
+                    elif provider == "seedance25":
                         await _workspace_seedance25_refund_once(
                             user_id=int(user_id), tokens=int(charge_tokens),
                             reason=str(refund_reason or "workspace_video_refund"), ref_id=charge_ref_id,
@@ -7467,6 +7470,8 @@ async def workspace_video_run(
     happywan_enqueue_started = False
     happywan_enqueue_confirmed = False
     happywan_recovery_pending = False
+    seedance25_enqueue_confirmed = False
+    seedance25_recovery_pending = False
     try:
         if provider == "happywan":
             charge_meta.update({
@@ -7754,6 +7759,7 @@ async def workspace_video_run(
                     refund_reason=refund_reason,
                     charge_ref_id=charge_ref_id,
                 )
+                seedance25_enqueue_confirmed = True
         else:
             await enqueue_job(job, queue_name=target_queue)
 
@@ -7776,6 +7782,16 @@ async def workspace_video_run(
         raise
     except Exception as e:
         wan3_recovery_pending = False
+        if provider == "seedance25" and seedance25_enqueue_confirmed:
+            seedance25_recovery_pending = True
+            try:
+                _update_workspace_generation(generation_id, {
+                    "status": "queued",
+                    "error_code": "queue_confirmed_post_enqueue_error",
+                    "error_message": str(e)[:1000],
+                })
+            except Exception:
+                pass
         if charged and cost_tokens > 0:
             if provider == "happywan":
                 enqueue_state = None
@@ -7883,6 +7899,11 @@ async def workspace_video_run(
             raise HTTPException(
                 status_code=503,
                 detail="HappyWan queue or refund state is being reconciled automatically. Do not resubmit the same generation.",
+            )
+        if provider == "seedance25" and seedance25_recovery_pending:
+            raise HTTPException(
+                status_code=503,
+                detail="Seedance 2.5 уже мог принять задачу. Списание сохранено до сверки; не запускай её повторно.",
             )
         if provider == "wan3" and wan3_recovery_pending:
             raise HTTPException(
