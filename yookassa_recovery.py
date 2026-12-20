@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional
 from uuid import NAMESPACE_URL, uuid5
 
 from billing_db import resolve_billing_user_id
+from app.services.partner_program import apply_topup_event
 from subscriptions_db import get_subscription_plan
 from yookassa_flow import fetch_yookassa_payment
 from yookassa_accounts import account_name, get_shop, intent_account, validate_provider_shop
@@ -321,6 +322,29 @@ async def reconcile_yookassa_payment(
                 "reconcile_source": source,
             },
         )
+
+        # Partner commission is a separate idempotent accounting event. Deliver
+        # only confirmed standalone top-ups (never subscription token bundles).
+        # Keep the YooKassa intent recoverable until the partner RPC acknowledges;
+        # retrying the payment is safe because token credit and partner commission
+        # each have their own stable idempotency key.
+        if payment_type == "topup" and not plan_code:
+            partner_result = await asyncio.to_thread(
+                apply_topup_event,
+                referred_user_id=uid,
+                source_payment_id=pid,
+                payment_amount_rub=float(expected_amount),
+                purchased_tokens=tokens,
+                payment_provider="yookassa",
+                meta={
+                    "payment_type": "topup",
+                    "reconcile_source": source,
+                    "payment_id": pid,
+                },
+            )
+            if not isinstance(partner_result, dict) or partner_result.get("ok") is not True:
+                raise RuntimeError("YooKassa partner commission delivery was not confirmed")
+
         await asyncio.to_thread(mark_yookassa_payment_applied, pid, provider_status=provider_status)
         return {
             "ok": True,
