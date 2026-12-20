@@ -122,6 +122,33 @@ class PartnerProgramTests(unittest.TestCase):
             [1250.0, 1250.0],
         )
 
+    def test_empty_partner_rpc_response_fails_closed_for_recovery(self):
+        sb = MagicMock()
+        sb.rpc.return_value.execute.return_value = SimpleNamespace(data=None)
+        with patch.object(partner, "_require_supabase", return_value=sb):
+            result = partner.apply_topup_event(
+                referred_user_id=99,
+                source_payment_id="payment-empty-rpc-001",
+                payment_amount_rub=100,
+                purchased_tokens=10,
+                payment_provider="tbank",
+            )
+        self.assertEqual(result, {"ok": False, "reason": "invalid_partner_rpc_response"})
+
+    def test_partner_rpc_response_without_boolean_acknowledgement_fails_closed(self):
+        sb = MagicMock()
+        sb.rpc.return_value.execute.return_value = SimpleNamespace(data={"commission_id": "c-1"})
+        with patch.object(partner, "_require_supabase", return_value=sb):
+            result = partner.apply_topup_event(
+                referred_user_id=99,
+                source_payment_id="payment-no-ack-001",
+                payment_amount_rub=100,
+                purchased_tokens=10,
+                payment_provider="tbank",
+            )
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "invalid_partner_rpc_response")
+
     def test_invalid_topup_does_not_call_commission_rpc(self):
         sb = MagicMock()
         with patch.object(partner, "_require_supabase", return_value=sb):
