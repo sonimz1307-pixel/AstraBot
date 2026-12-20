@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [feature/nabex-analytics, feature/kling3-kie-new-recovery-20261219]
   push:
-    branches: [feature/nabex-analytics, feature/partner-program-telegram-ux-security, feature/nabex-analytics-happywan]
+    branches: [feature/nabex-analytics, feature/partner-program-telegram-ux-security, feature/nabex-analytics-happywan, feature/kling3-kie-new-recovery-20261219]
 permissions:
   contents: read
 jobs:
