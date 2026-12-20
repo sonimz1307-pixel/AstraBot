@@ -213,6 +213,10 @@ DECLARE
     v_account bigint;
     v_receipt partner_rewards_private.receipts;
     v_prior partner_rewards_private.approved;
+    v_cash_review partner_rewards_private.cash_exclusion_reviews_by_partner;
+    v_balance record;
+    v_has_balance boolean := false;
+    v_profile_status text;
     v_count bigint;
 BEGIN
     SELECT * INTO STRICT e FROM partner_rewards_private.token_purchase_events
@@ -267,6 +271,45 @@ BEGIN
      WHERE partner_id=e.partner_id;
     IF NOT FOUND OR v_account<>e.account_id THEN
         RAISE EXCEPTION 'Reviewed partner account mapping changed';
+    END IF;
+    SELECT lower(coalesce(status,'active')) INTO v_profile_status
+      FROM public.partner_profiles WHERE user_id=e.partner_id;
+    IF NOT FOUND OR v_profile_status<>'active' THEN
+        RAISE EXCEPTION 'Partner is no longer active';
+    END IF;
+
+    -- Re-check cash exclusion at credit time too: a payout/liability may have
+    -- appeared after preparation. Never cross-credit a partner with RUB due.
+    SELECT * INTO v_cash_review
+      FROM partner_rewards_private.cash_exclusion_reviews_by_partner
+     WHERE partner_id=e.partner_id;
+    IF NOT FOUND OR v_cash_review.reviewed_by<=0
+       OR btrim(coalesce(v_cash_review.review_reference,''))=''
+       OR v_cash_review.reviewed_at<now()-interval '180 days'
+       OR v_cash_review.reviewed_at>now()+interval '30 seconds' THEN
+        RAISE EXCEPTION 'Cash exclusion review is missing or stale';
+    END IF;
+    SELECT available_balance_rub,pending_payout_balance_rub,
+           earned_total_rub,paid_total_rub
+      INTO v_balance FROM public.partner_balances
+     WHERE partner_user_id=e.partner_id FOR SHARE;
+    v_has_balance := FOUND;
+    IF v_has_balance THEN
+        IF coalesce(v_balance.available_balance_rub,0)<>0
+           OR coalesce(v_balance.pending_payout_balance_rub,0)<>0
+           OR coalesce(v_balance.earned_total_rub,0)<>coalesce(v_balance.paid_total_rub,0) THEN
+            RAISE EXCEPTION 'Partner has uncleared cash liability';
+        END IF;
+    ELSE
+        IF EXISTS (SELECT 1 FROM public.partner_commissions c WHERE c.partner_user_id=e.partner_id)
+           OR EXISTS (SELECT 1 FROM public.partner_payouts p WHERE p.partner_user_id=e.partner_id) THEN
+            RAISE EXCEPTION 'Legacy cash history requires review';
+        END IF;
+    END IF;
+    IF EXISTS (SELECT 1 FROM public.partner_payouts p
+               WHERE p.partner_user_id=e.partner_id
+                 AND lower(btrim(coalesce(p.status::text,''))) IN ('pending','processing')) THEN
+        RAISE EXCEPTION 'Cash payout is in progress';
     END IF;
 
     SELECT * INTO v_prior FROM partner_rewards_private.approved
