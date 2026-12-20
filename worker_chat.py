@@ -1468,9 +1468,19 @@ async def process_partner_event(job: Dict[str, Any]) -> None:
             provider = str(job.get("payment_provider") or "").strip().lower()
             if provider not in {"tbank", "yookassa"}:
                 raise RuntimeError("Partner token provider requires review")
-            result = await deliver_token_reward(
-                provider, str(job.get("source_payment_id") or "").strip()
+            from billing_db import supabase
+            from app.services.partner_cutover_lookup import resolve_payment
+
+            if supabase is None:
+                raise RuntimeError("Partner payment store unavailable")
+            resolved = await asyncio.to_thread(
+                resolve_payment, supabase, provider,
+                str(job.get("source_payment_id") or "").strip(),
+                os.getenv("PARTNER_REWARD_CUTOVER_AT", ""),
             )
+            if resolved.get("route") != "tokens":
+                raise RuntimeError("Partner payment requires cutover review")
+            result = await deliver_token_reward(provider, resolved["payment_id"])
             if not isinstance(result, dict) or result.get("ok") is not True:
                 raise RuntimeError("Partner token delivery not confirmed")
             return
