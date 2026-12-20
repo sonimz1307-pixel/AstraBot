@@ -12,6 +12,7 @@ jobs:
     env:
       NABEX_TEST_REDIS_URL: redis://127.0.0.1:6379/15
       NABEX_TEST_DSN: postgresql://postgres:ci_only_password@127.0.0.1:5432/nabex_test
+      NABEX_PARTNER_CREDIT_TEST_DSN: postgresql://postgres:ci_only_password@127.0.0.1:5432/nabex_partner_credit_test
     steps:
       - uses: actions/checkout@v4
       - name: Start Redis and PostgreSQL without Docker Hub
@@ -22,6 +23,7 @@ jobs:
           sudo service postgresql start
           sudo -u postgres psql -c "ALTER USER postgres WITH PASSWORD 'ci_only_password';"
           sudo -u postgres createdb nabex_test
+          sudo -u postgres createdb nabex_partner_credit_test
           redis-cli ping
           pg_isready -h 127.0.0.1 -U postgres -d nabex_test
       - uses: actions/setup-python@v5
@@ -63,5 +65,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_partner_commission_function_audit.py' -v
       - name: Verify provider-authenticated refund evidence gate for partner token credit
         run: python -m unittest discover -s tests -p 'test_partner_provider_refund_evidence_sql.py' -v
+      - name: Verify offline partner token credit, provider refund evidence and ledger idempotency in PostgreSQL
+        run: python scripts/check_partner_credit_pg.py
       - name: Compile partner queue code
         run: python -m py_compile worker_chat.py worker_partner_events.py app/services/partner_program.py
