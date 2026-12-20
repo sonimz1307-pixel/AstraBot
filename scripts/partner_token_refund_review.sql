@@ -40,4 +40,32 @@ LEFT JOIN partner_rewards_private.provider_refund_evidence p
 WHERE r.commission_id IS NULL OR p.payment_id IS NULL
 ORDER BY e.created_at, e.event_id;
 
+-- Aggregate source-side exceptions. Includes historical and blocked purchases.
+-- These are not eligible credits until independently reviewed.
+WITH sources AS (
+    SELECT 'tbank' AS provider, bank_payment_id::text AS pid, user_id
+      FROM public.nabex_tbank_orders
+     WHERE state::text='applied' AND coalesce(plan_code,'')=''
+       AND amount_kopecks>0 AND tokens>0
+    UNION ALL
+    SELECT 'yookassa', payment_id::text, user_id
+      FROM public.yookassa_payment_intents
+     WHERE state::text='applied' AND coalesce(plan_code,'')=''
+       AND lower(payment_type)='topup' AND lower(provider_status)='succeeded'
+       AND round(amount_rub*100)>0 AND tokens>0
+), referrals AS (
+    SELECT referred_user_id, min(partner_user_id) AS partner
+      FROM public.partner_referrals
+     GROUP BY referred_user_id HAVING count(*)=1
+)
+SELECT s.provider, f.partner AS partner_id, count(*) AS source_rows_without_event
+  FROM sources s JOIN referrals f ON f.referred_user_id=s.user_id
+  JOIN partner_rewards_private.reviewed_accounts a ON a.partner_id=f.partner
+ WHERE f.partner<>s.user_id AND s.user_id>0 AND btrim(s.pid)<>''
+   AND NOT EXISTS (
+       SELECT 1 FROM partner_rewards_private.token_purchase_events e
+        WHERE e.provider=s.provider AND e.payment_id=s.pid)
+ GROUP BY s.provider,f.partner
+ ORDER BY s.provider,f.partner;
+
 ROLLBACK;

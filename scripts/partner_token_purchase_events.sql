@@ -91,7 +91,8 @@ BEGIN
           FROM public.yookassa_payment_intents WHERE payment_id::text=v_payment_id;
     END IF;
 
-    IF v_state<>'applied' OR v_plan<>'' OR v_type<>'topup'
+    IF v_state IS DISTINCT FROM 'applied' OR v_plan<>'' OR v_type<>'topup'
+       OR (v_provider='tbank' AND v_order_id IS NULL)
        OR v_buyer IS NULL OR v_buyer<=0 OR v_amount_kop IS NULL OR v_amount_kop<=0
        OR v_tokens IS NULL OR v_tokens<=0
        OR (v_provider='yookassa' AND v_profile_status<>'succeeded') THEN
@@ -272,15 +273,17 @@ BEGIN
           FROM public.yookassa_payment_intents WHERE payment_id::text=e.payment_id FOR SHARE;
     END IF;
 
-    IF v_state<>'applied' OR v_plan<>'' OR v_type<>'topup'
+    IF v_state IS DISTINCT FROM 'applied' OR v_plan<>'' OR v_type<>'topup'
        OR (e.provider='yookassa' AND v_provider_status<>'succeeded')
-       OR v_buyer<>e.buyer_id OR v_amount_kop<>e.amount_kop OR v_tokens<>e.paid_tokens THEN
+       OR v_buyer IS DISTINCT FROM e.buyer_id
+       OR v_amount_kop IS DISTINCT FROM e.amount_kop
+       OR v_tokens IS DISTINCT FROM e.paid_tokens THEN
         RAISE EXCEPTION 'Payment source changed after token event preparation';
     END IF;
 
     SELECT count(*),min(r.partner_user_id) INTO v_count,v_partner
       FROM public.partner_referrals r WHERE r.referred_user_id=e.buyer_id;
-    IF v_count<>1 OR v_partner<>e.partner_id THEN
+    IF v_count<>1 OR v_partner IS DISTINCT FROM e.partner_id THEN
         RAISE EXCEPTION 'Referral binding changed after token event preparation';
     END IF;
     SELECT account_id INTO v_account FROM partner_rewards_private.reviewed_accounts

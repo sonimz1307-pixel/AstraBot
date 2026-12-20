@@ -322,6 +322,14 @@ def check_token_purchase_events(db):
                  refunded_amount_kop,verified_at,provider_updated_at)
             VALUES (%s,%s,%s,'RUB',58000,0,now(),now())
         """, (provider,payment_id,status))
+        table, key, amount = (("nabex_tbank_orders","bank_payment_id","amount_kopecks")
+                              if provider == "tbank" else
+                              ("yookassa_payment_intents","payment_id","amount_rub"))
+        with db.transaction(force_rollback=True):
+            db.execute(f"UPDATE public.{table} SET state=NULL WHERE {key}=%s", (payment_id,))
+            denied = db.execute("SELECT public.nabex_prepare_partner_token_purchase(%s,%s)",
+                                (provider,payment_id)).fetchone()[0]
+            assert denied.get("reason") == "payment_not_eligible_topup", denied
         prepared = db.execute(
             "SELECT public.nabex_prepare_partner_token_purchase(%s,%s)",
             (provider,payment_id)
@@ -332,6 +340,16 @@ def check_token_purchase_events(db):
             (provider,payment_id)
         ).fetchone()[0]
         assert replay["status"] == "already_prepared", replay
+        for field in ("state", "user_id", amount, "tokens"):
+            try:
+                with db.transaction(force_rollback=True):
+                    db.execute(f"UPDATE public.{table} SET {field}=NULL WHERE {key}=%s", (payment_id,))
+                    db.execute("SELECT public.nabex_credit_verified_partner_purchase(%s,%s)",
+                               (provider,payment_id))
+            except psycopg.errors.RaiseException as exc:
+                assert "Payment source changed" in str(exc), exc
+            else:
+                raise AssertionError((provider, field, "missing source field accepted"))
         credited = db.execute(
             "SELECT public.nabex_credit_verified_partner_purchase(%s,%s)",
             (provider,payment_id)
@@ -398,7 +416,7 @@ def check_token_purchase_events(db):
     assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',181)").fetchone()[0] == expected_summary
     assert db.execute("SELECT public.nabex_partner_reward_summary('telegram',141)").fetchone()[0] == {"status":"review"}
 
-    def review_rows(expected_gaps=()):
+    def review_rows(expected_gaps=(), expected_sources=()):
         report = Path(__file__).with_name("partner_token_refund_review.sql").read_text()
         cursor = db.execute(report)
         assert cursor.statusmessage == "BEGIN"
@@ -411,6 +429,9 @@ def check_token_purchase_events(db):
                 for provider, _, partner, missing_receipt, missing_proof, refund, _
                 in cursor.fetchall()]
         assert sorted(gaps) == sorted(expected_gaps), gaps
+        assert cursor.nextset()
+        sources = [row for row in cursor.fetchall() if row[1] in (141,143,145)]
+        assert sources == list(expected_sources), sources
         assert cursor.nextset() and cursor.statusmessage == "ROLLBACK"
         assert not cursor.nextset()
         return rows
@@ -551,11 +572,18 @@ def check_token_purchase_events(db):
         SELECT public.nabex_record_provider_refund_evidence(
             'yookassa','fixture-no-receipt','succeeded','RUB',58000,100,now(),now(),true)
     """)
+    db.execute("""
+        INSERT INTO public.nabex_tbank_orders
+            (id,user_id,bank_payment_id,state,plan_code,amount_kopecks,tokens)
+        VALUES (%s,142,'fixture-missing-event','applied',NULL,58000,60),
+               (%s,142,'fixture-pending','pending',NULL,58000,60),
+               (%s,142,'fixture-plan','applied','plan',58000,60)
+    """, (uuid4(),uuid4(),uuid4()))
     assert review_rows([
         ("tbank",141,False,True,False),
         ("yookassa",147,True,True,False),
         ("yookassa",149,True,False,True),
-    ]) == [("yookassa",143,60,6,"full",58000,"matched")]
+    ], [("tbank",141,1), ("yookassa",145,1)]) == [("yookassa",143,60,6,"full",58000,"matched")]
 
     print("PASS isolated token purchase events: both providers, no RUB ledger writes, replay, post-credit refund and cash-liability gate")
 
