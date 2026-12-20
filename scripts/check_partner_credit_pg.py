@@ -6,8 +6,8 @@ from uuid import uuid4
 
 import socket
 import subprocess
-import pgserver
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 
 FIXTURE = """
 CREATE TABLE public.bot_balance_ledger(
@@ -216,22 +216,33 @@ def run(dsn):
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as tmp:
-        pg = Path(pgserver.__file__).parent / "pginstall" / "bin"
-        data = Path(tmp) / "data"
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
-        subprocess.run([pg / "initdb", "-D", data, "-U", "postgres", "-A", "trust",
-                        "--no-locale", "-E", "UTF8"], check=True, stdout=subprocess.DEVNULL)
-        ctl = [pg / "pg_ctl", "-D", data]
-        subprocess.run(ctl + ["-l", Path(tmp) / "pg.log", "-o",
-                              f"-k '' -h 127.0.0.1 -p {port}", "start"], check=True)
-        try:
-            dsn = f"host=127.0.0.1 port={port} user=postgres dbname=postgres"
-            with psycopg.connect(dsn) as db:
-                if Path(db.execute("SHOW data_directory").fetchone()[0]).resolve() != data.resolve():
-                    raise RuntimeError("unexpected database")
-            run(dsn)
-        finally:
-            subprocess.run(ctl + ["stop"], check=True)
+    test_dsn = os.getenv("NABEX_PARTNER_CREDIT_TEST_DSN", "").strip()
+    if test_dsn:
+        settings = conninfo_to_dict(test_dsn)
+        host = str(settings.get("host") or "").strip().lower()
+        database = str(settings.get("dbname") or "").strip().lower()
+        if host not in {"127.0.0.1", "localhost"} or "test" not in database:
+            raise RuntimeError("NABEX_PARTNER_CREDIT_TEST_DSN must target a local disposable test database")
+        run(test_dsn)
+    else:
+        import pgserver
+
+        with TemporaryDirectory() as tmp:
+            pg = Path(pgserver.__file__).parent / "pginstall" / "bin"
+            data = Path(tmp) / "data"
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
+            subprocess.run([pg / "initdb", "-D", data, "-U", "postgres", "-A", "trust",
+                            "--no-locale", "-E", "UTF8"], check=True, stdout=subprocess.DEVNULL)
+            ctl = [pg / "pg_ctl", "-D", data]
+            subprocess.run(ctl + ["-l", Path(tmp) / "pg.log", "-o",
+                                  f"-k '' -h 127.0.0.1 -p {port}", "start"], check=True)
+            try:
+                dsn = f"host=127.0.0.1 port={port} user=postgres dbname=postgres"
+                with psycopg.connect(dsn) as db:
+                    if Path(db.execute("SHOW data_directory").fetchone()[0]).resolve() != data.resolve():
+                        raise RuntimeError("unexpected database")
+                run(dsn)
+            finally:
+                subprocess.run(ctl + ["stop"], check=True)
