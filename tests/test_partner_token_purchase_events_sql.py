@@ -34,6 +34,14 @@ class PartnerTokenPurchaseEventsSql(unittest.TestCase):
         self.assertIn("REVOKE ALL ON FUNCTION public.nabex_credit_verified_partner_purchase(text,text)", SQL)
         self.assertIn("GRANT EXECUTE ON FUNCTION public.nabex_credit_verified_partner_purchase(text,text)", SQL)
 
+    def test_dashboard_summary_reads_token_purchase_events(self):
+        self.assertIn("CREATE OR REPLACE FUNCTION public.nabex_partner_reward_summary", SQL)
+        self.assertIn("FROM partner_rewards_private.token_purchase_events e", SQL)
+        self.assertIn("a.commission_id=e.event_id", SQL)
+        self.assertIn("l.ref_id=e.event_id", SQL)
+        self.assertIn("p_channel='telegram'", SQL)
+        self.assertIn("p_channel='workspace'", SQL)
+
     def test_does_not_call_legacy_cash_commission_rpc(self):
         self.assertNotIn("partner_apply_topup_commission", SQL)
         self.assertNotIn("INSERT INTO public.partner_commissions", SQL)
