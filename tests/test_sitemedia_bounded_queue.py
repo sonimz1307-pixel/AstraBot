@@ -58,6 +58,46 @@ class BoundedQueueTests(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
+    async def test_all_1000_jobs_complete_with_bounded_parallelism(self):
+        queue = asyncio.Queue()
+        for i in range(1000):
+            queue.put_nowait({"job_id": i})
+        active = 0
+        peak = 0
+        completed = set()
+        finished = asyncio.Event()
+
+        async def dequeue(**kwargs):
+            return await queue.get()
+
+        async def handle(job):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            try:
+                await asyncio.sleep(0)
+                self.assertNotIn(job["job_id"], completed)
+                completed.add(job["job_id"])
+                if len(completed) == 1000:
+                    finished.set()
+            finally:
+                active -= 1
+
+        async def promote(**kwargs):
+            pass
+
+        consumer = load_consumer(dequeue, handle, promote)
+        with patch.dict(os.environ, {"WORKSPACE_MEDIA_MAX_INFLIGHT_PER_QUEUE": "3"}):
+            task = asyncio.create_task(consumer("fake", "stress"))
+            try:
+                await asyncio.wait_for(finished.wait(), 10)
+                self.assertEqual(completed, set(range(1000)))
+                self.assertEqual(peak, 3)
+                self.assertTrue(queue.empty())
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
     async def test_handler_failure_releases_capacity_and_shutdown_cancels(self):
         queue = asyncio.Queue()
         for i in range(2):
