@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - worker_gen.py
+      - worker_workspace_image.py
       - tests/test_gen_worker_bounded_prefetch.py
       - .github/workflows/gen-worker-bounded-prefetch.yml
 permissions:
