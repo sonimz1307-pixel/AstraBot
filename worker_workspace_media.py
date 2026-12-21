@@ -142,19 +142,41 @@ async def _consume_queue(queue_name: str, label: str, *, promote_delayed: bool =
         f"promote_delayed={promote_delayed}",
         flush=True,
     )
+    # Bound dequeued jobs, including those waiting for a model semaphore.
+    # A per-queue budget preserves the existing independent consumers.
+    default_limit = 2 * sum(max(1, n) for n in (
+        VIDEO_CONCURRENCY, OMNI_CONCURRENCY, MUSIC_CONCURRENCY,
+        TTS_CONCURRENCY, TG_TTS_CONCURRENCY, VEO_RELAX_CONCURRENCY,
+        GROK15_CONCURRENCY,
+    ))
+    limit = max(1, int(os.getenv("WORKSPACE_MEDIA_MAX_INFLIGHT_PER_QUEUE", str(default_limit))))
     tasks: set[asyncio.Task] = set()
-    while True:
-        if promote_delayed:
-            await promote_due_delayed_jobs(queue_name=queue_name, limit=DELAYED_PROMOTE_BATCH_SIZE)
-        job: Optional[Dict[str, Any]] = await dequeue_job(timeout_sec=5 if promote_delayed else 10, queue_name=queue_name)
-        if not job:
-            done = {t for t in tasks if t.done()}
-            tasks -= done
-            continue
-        task = asyncio.create_task(_handle(job))
-        tasks.add(task)
-        done = {t for t in tasks if t.done()}
-        tasks -= done
+
+    def reap(done: set[asyncio.Task]) -> None:
+        for task in done:
+            tasks.discard(task)
+            if not task.cancelled() and task.exception() is not None:
+                # Do not log job payloads or provider exception messages.
+                print(f"[workspace_media] handler failed label={label} type={type(task.exception()).__name__}", flush=True)
+
+    try:
+        while True:
+            reap({task for task in tasks if task.done()})
+            if len(tasks) >= limit:
+                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                reap(done)
+                continue
+            if promote_delayed:
+                await promote_due_delayed_jobs(queue_name=queue_name, limit=DELAYED_PROMOTE_BATCH_SIZE)
+            job: Optional[Dict[str, Any]] = await dequeue_job(timeout_sec=5 if promote_delayed else 10, queue_name=queue_name)
+            if job:
+                tasks.add(asyncio.create_task(_handle(job)))
+    finally:
+        # Legacy BLPOP jobs have no ACK; do not blindly requeue on cancellation.
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def _wan3_load_task_id_from_ledger(charge_ref_id: str) -> str:
