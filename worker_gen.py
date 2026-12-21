@@ -1461,12 +1461,18 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 with ExitStack() as staged:
                     async def collect(ids, limit, *, audio=False):
                         refs = []
+                        # Reuse downloads within one job and media type only.
+                        by_id = {}
                         if not isinstance(ids, list):
                             return refs
                         for fid in ids[:limit]:
                             if not isinstance(fid, str) or not fid.strip():
                                 continue
-                            raw, _ = await tg_download_file_bytes(fid.strip())
+                            fid = fid.strip()
+                            if fid in by_id:
+                                refs.append(by_id[fid])
+                                continue
+                            raw, _ = await tg_download_file_bytes(fid)
                             if not raw:
                                 continue
                             if audio:
@@ -1474,7 +1480,8 @@ async def handle_job(job: Dict[str, Any]) -> None:
                             stream = staged.enter_context(tempfile.TemporaryFile(mode="w+b"))
                             stream.write(raw)
                             del raw
-                            refs.append(StagedReference(stream))
+                            by_id[fid] = StagedReference(stream)
+                            refs.append(by_id[fid])
                         return refs
 
                     reference_images = await collect(image_file_ids, 7)

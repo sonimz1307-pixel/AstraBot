@@ -78,7 +78,7 @@ class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
         finally:
             tracemalloc.stop()
         self.assertEqual(result, ("https://example.invalid/out", "synthetic"))
-        self.assertEqual(uploaded, images + videos + audios)
+        self.assertEqual(uploaded, [fid.strip() for fid in images + videos + audios])
         self.assertEqual(len(created), 1)
         if uploaded:
             self.assertLess(self.peak, 6 * MIB)
@@ -107,3 +107,42 @@ class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "offline"):
             await self.exercise(["a"], ["v"], [], failure="upload")
         self.assertTrue(all(f.closed for f in self.files))
+
+    async def test_duplicate_slots_keep_order_and_do_not_cross_jobs(self):
+        for _ in range(2):
+            payload = await self.exercise(["a", "b", " a "], ["v", "v"], ["s", "s"])
+            self.assertEqual(self.downloads, ["a", "b", "v", "s"])
+            self.assertEqual(len(self.files), 4)
+            self.assertEqual([url[-1] for url in payload["reference_image_urls"]], ["a", "b", "a"])
+            self.assertEqual(len(payload["reference_video_urls"]), 2)
+            self.assertEqual(len(payload["reference_audio_urls"]), 2)
+
+    async def test_same_id_in_different_media_types(self):
+        await self.exercise(["a"], [], ["a"])
+        self.assertEqual(self.downloads, ["a", "a"])
+
+    async def test_identical_first_and_last_frame(self):
+        payload = await self.exercise(["a", "a"], [], [])
+        self.assertEqual(self.downloads, ["a"])
+        self.assertEqual(payload["first_frame_url"], payload["last_frame_url"])
+
+    async def test_bytes_callers_keep_their_inputs(self):
+        spec = importlib.util.spec_from_file_location("bytes_kie", ROOT / "seedance_kie.py")
+        kie = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"kling_flow": Mock()}):
+            spec.loader.exec_module(kie)
+
+        async def submit(*, model, input_payload, on_task_id):
+            return input_payload
+
+        kie._run_seedance_task = submit
+        kie._upload_public_file = lambda uid, kind, idx, raw: raw.decode()
+        images = [b"a", b"b"]
+        args = dict(user_id=1, model="seedance-kie-720p", prompt="test", duration=5)
+        frames = await kie.run_seedance_kie_image_to_video(**args, reference_images=images)
+        self.assertEqual((frames["first_frame_url"], frames["last_frame_url"]), ("a", "b"))
+        omni = await kie.run_seedance_kie_image_to_video(
+            **args, reference_images=images, reference_audios=[b"s"])
+        self.assertEqual(omni["reference_image_urls"], ["a", "b"])
+        self.assertEqual(omni["reference_audio_urls"], ["s"])
+        self.assertEqual(images, [b"a", b"b"])
