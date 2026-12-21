@@ -39,6 +39,16 @@ class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
 
             return fid.encode() * (4 * MIB), "jpg"
 
+        async def download_stream(fid, stream):
+            self.downloads.append(fid)
+            if failure == "cancel" and len(self.downloads) == 2:
+                raise asyncio.CancelledError()
+            chunk = fid.encode() * (256 * 1024)
+            for _ in range(16):
+                stream.write(chunk)
+            stream.seek(0)
+            return 4 * MIB
+
         def upload(uid, kind, idx, raw):
             if failure == "upload":
                 raise RuntimeError("offline")
@@ -64,7 +74,7 @@ class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
         start = source.index("                with ExitStack() as staged:")
         end = source.index("                url = workspace_storage_public_url(url)", start)
         branch = textwrap.indent(textwrap.dedent(source[start:end]), "    ")
-        scope = dict(vars(kie), tg_download_file_bytes=download, ExitStack=ExitStack,
+        scope = dict(vars(kie), tg_download_file_bytes=download, tg_download_file_to_stream=download_stream, ExitStack=ExitStack,
                      tempfile=Mock(TemporaryFile=open_file),
                      _normalize_seedance_kie_audio_ref=lambda raw: raw,
                      image_file_ids=images, video_file_ids=videos, audio_file_ids=audios,
