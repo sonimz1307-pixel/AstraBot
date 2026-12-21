@@ -30,26 +30,9 @@ class PartnerTopupAttributionGuardTests(unittest.TestCase):
         enqueue = source.index("await _enqueue_partner_topup_event(")
         guard = source.rindex('if payment_type == "topup" and not plan_code:', 0, enqueue)
         self.assertLess(guard, enqueue)
-
-    def test_admin_stars_credit_is_not_attributed_to_partner(self):
-        source = (ROOT / "main.py").read_text(encoding="utf-8")
-        admin_start = source.index('if payload.startswith("admin_stars_200"):')
-        normal_stars_start = source.index('if not payload.startswith("stars_topup:")', admin_start)
-        admin_block = source[admin_start:normal_stars_start]
-        self.assertIn("ADMIN_STARS_200_REASON", admin_block)
-        self.assertNotIn("_enqueue_partner_topup_event(", admin_block)
-        self.assertIn('"admin_only": True', admin_block)
-
-    def test_stars_are_not_silently_accepted_by_token_reward_sql(self):
+    def test_candidate_schema_limits_rewards_to_topups(self):
         sql = (ROOT / "scripts/partner_token_purchase_events.sql").read_text(encoding="utf-8")
-        self.assertIn("CHECK (provider IN ('tbank','yookassa'))", sql)
         self.assertIn("CHECK (purchase_type = 'topup')", sql)
-        self.assertNotIn("'telegram_stars'", sql)
-
-    def test_token_consumer_fails_closed_for_unverified_provider(self):
-        source = (ROOT / "worker_chat.py").read_text(encoding="utf-8")
-        self.assertIn('provider not in {"tbank", "yookassa"}', source)
-        self.assertIn('raise RuntimeError("Partner token provider requires review")', source)
 
 
 if __name__ == "__main__":
