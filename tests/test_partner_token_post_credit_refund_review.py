@@ -12,6 +12,11 @@ def without_sql_comments(source: str) -> str:
 
 
 class PartnerTokenPostCreditRefundReviewContract(unittest.TestCase):
+    def test_refunded_rewards_require_manual_review_without_automatic_adjustment(self):
+        self.assertIn("'manual_review'::text AS review_action", SQL)
+        self.assertIn("false AS automatic_adjustment_allowed", SQL)
+        self.assertIn("WHERE p.refund_detected OR p.refunded_amount_kop > 0", SQL)
+
     def test_review_runs_in_repeatable_read_only_transaction(self):
         clean = without_sql_comments(SQL).lstrip().lower()
         self.assertTrue(clean.startswith("begin isolation level repeatable read read only;"))
