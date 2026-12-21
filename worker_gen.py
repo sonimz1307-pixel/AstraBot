@@ -1705,18 +1705,27 @@ async def handle_job(job: Dict[str, Any]) -> None:
 
 
 async def worker_loop() -> None:
+    # Reserve capacity before removing a job from Redis. This bounds both
+    # running jobs and tasks waiting to start, preventing unbounded prefetch.
     sem = asyncio.Semaphore(MAX_CONCURRENCY)
 
     async def _run_one(job: Dict[str, Any]) -> None:
-        async with sem:
-            try:
-                await handle_job(job)
-            except Exception as e:
-                print("Job failed:", e)
+        try:
+            await handle_job(job)
+        except Exception as e:
+            print("Job failed:", e)
+        finally:
+            sem.release()
 
     while True:
-        job = await dequeue_job(queue_name=GEN_QUEUE_NAME, timeout_sec=10)
+        await sem.acquire()
+        try:
+            job = await dequeue_job(queue_name=GEN_QUEUE_NAME, timeout_sec=10)
+        except Exception:
+            sem.release()
+            raise
         if not job:
+            sem.release()
             continue
         asyncio.create_task(_run_one(job))
 
