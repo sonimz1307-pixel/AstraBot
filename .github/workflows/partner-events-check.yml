@@ -85,5 +85,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_partner_token_delivery.py' -v
       - name: Verify partner payment cutover and recovery
         run: python -m unittest discover -s tests -p 'test_partner_cutover*.py' -v
+      - name: Verify TBank partner token routing
+        run: python -m unittest discover -s tests -p 'test_tbank_partner_routing.py' -v
       - name: Compile partner queue code
         run: python -m py_compile worker_chat.py worker_partner_events.py app/services/partner_program.py app/services/partner_refund_evidence.py app/services/partner_token_delivery.py
