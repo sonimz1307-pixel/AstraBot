@@ -10502,7 +10502,7 @@ async def _yookassa_post_apply_side_effects(result: Dict[str, Any], *, event: st
 
     # Partner rewards apply only to standalone paid-token top-ups.
     # Subscription bundles may include tokens, but are not top-up purchases.
-    if payment_type == "topup" and not plan_code:
+    if payment_type == "topup" and not plan_code and partner_rewards_mode() == "rub":
         try:
             await _enqueue_partner_topup_event(
                 user_id=uid,
