@@ -11056,6 +11056,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         await tg_send_document_bytes(chat_id, file_bytes, filename=f"midjourney_{idx}.{image.get('ext') or 'jpg'}", caption=f"⬇️ Midjourney оригинал #{idx}")
                     except Exception as e:
                         await tg_send_message(chat_id, f"Не удалось отправить оригинал #{idx}. Ссылка: {image_url}\nОшибка: {str(e)[:300]}")
+                    finally:
+                        # Release this original before downloading the next one.
+                        file_bytes = None
                 return {"ok": True}
 
             if action == "prompt":
