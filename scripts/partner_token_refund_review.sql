@@ -5,6 +5,8 @@ BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
 
 SELECT e.provider, e.event_id, e.partner_id, e.paid_tokens,
        r.credited AS credited_tokens,
+       'manual_review'::text AS review_action,
+       false AS automatic_adjustment_allowed,
        CASE WHEN p.currency <> 'RUB' OR p.gross_amount_kop <> e.amount_kop
                  OR p.refunded_amount_kop > e.amount_kop THEN 'conflict'
             WHEN p.refunded_amount_kop = e.amount_kop THEN 'full'

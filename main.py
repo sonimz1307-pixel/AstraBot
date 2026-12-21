@@ -12,7 +12,8 @@ import copy
 import tempfile
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 from io import BytesIO
-from typing import Optional, Literal, Dict, Any, Tuple, List, Union
+from media_files import MediaFiles
+from typing import BinaryIO, Optional, Literal, Dict, Any, Tuple, List, Union
 
 import httpx
 from telegram_http_client import telegram_http_client
@@ -2752,28 +2753,27 @@ TG_SEND_MESSAGE_5XX_BACKOFF_SEC = max(0.25, float(os.getenv("TG_SEND_MESSAGE_5XX
 
 # ---------------- Supabase: user state (bot_user_state) ----------------
 # Uses shared client from db_supabase.py (service key).
-_ACTIVITY_TRACK_SEMAPHORE = asyncio.Semaphore(4)
+_ACTIVITY_TRACK_LIMIT = 4
+_ACTIVITY_TRACK_PENDING: set[asyncio.Future] = set()
 
 
-async def _track_user_activity_background(tg_user: Dict[str, Any]) -> None:
-    # Analytics must never hold the Telegram update path. If all four bounded
-    # slots are busy, dropping one last_seen refresh is safer than growing an
-    # unbounded backlog during a Supabase outage.
-    if _ACTIVITY_TRACK_SEMAPHORE.locked():
-        return
-    async with _ACTIVITY_TRACK_SEMAPHORE:
-        try:
-            await asyncio.wait_for(
-                asyncio.to_thread(track_user_activity, dict(tg_user or {})),
-                timeout=SEEDANCE25_DB_READ_TIMEOUT_SECONDS,
-            )
-        except Exception:
-            pass
+def _activity_track_finished(future: asyncio.Future) -> None:
+    _ACTIVITY_TRACK_PENDING.discard(future)
+    if not future.cancelled():
+        future.exception()
 
 
 def _schedule_track_user_activity(tg_user: Dict[str, Any]) -> None:
+    # Reserve capacity before submitting to the executor. A slow database
+    # call retains its slot until completion, not just until a wait timeout.
+    # Activity refreshes are best effort; never queue unlimited refreshes.
+    if len(_ACTIVITY_TRACK_PENDING) >= _ACTIVITY_TRACK_LIMIT:
+        return
     try:
-        asyncio.get_running_loop().create_task(_track_user_activity_background(tg_user))
+        loop = asyncio.get_running_loop()
+        future = loop.run_in_executor(None, track_user_activity, dict(tg_user or {}))
+        _ACTIVITY_TRACK_PENDING.add(future)
+        future.add_done_callback(_activity_track_finished)
     except Exception:
         pass
 
@@ -8716,7 +8716,7 @@ async def tg_send_photo_bytes(
 
 async def tg_send_audio_bytes(
     chat_id: int,
-    audio_bytes: bytes,
+    audio_bytes: Union[bytes, BinaryIO],
     filename: str = "track.mp3",
     caption: Optional[str] = None,
     reply_markup: Optional[dict] = None,
@@ -8736,7 +8736,7 @@ async def tg_send_audio_bytes(
 
 async def tg_send_document_bytes(
     chat_id: int,
-    file_bytes: bytes,
+    file_bytes: Union[bytes, BinaryIO],
     filename: str,
     mime: str = "application/octet-stream",
     caption: Optional[str] = None,
@@ -8763,16 +8763,14 @@ async def tg_send_audio_from_url(
 ):
     """Скачивает MP3 по ссылке и отправляет файлом. Если слишком большой — шлёт ссылку."""
     try:
-        content = await http_download_bytes(url, timeout=180)
-        # лимит Bot API на загрузку файлов обычно 50MB; оставим запас
-        if len(content) > 48 * 1024 * 1024:
-            await tg_send_message(chat_id, f"🎧 MP3: {url}", reply_markup=reply_markup)
-            return
-        try:
-            await tg_send_audio_bytes(chat_id, content, filename="track.mp3", caption=caption, reply_markup=reply_markup)
-        except Exception:
-            # иногда Telegram может отвергнуть как audio — отправим как документ
-            await tg_send_document_bytes(chat_id, content, filename="track.mp3", mime="audio/mpeg", caption=caption, reply_markup=reply_markup)
+        with MediaFiles(limit=48 * 1024 * 1024) as media:
+            content = await media.get(url)
+            try:
+                await tg_send_audio_bytes(chat_id, content, filename="track.mp3", caption=caption, reply_markup=reply_markup)
+            except Exception:
+                # иногда Telegram может отвергнуть как audio — отправим как документ
+                content.seek(0)
+                await tg_send_document_bytes(chat_id, content, filename="track.mp3", mime="audio/mpeg", caption=caption, reply_markup=reply_markup)
     except Exception:
         await tg_send_message(chat_id, f"🎧 MP3: {url}", reply_markup=reply_markup)
 
@@ -10502,19 +10500,20 @@ async def _yookassa_post_apply_side_effects(result: Dict[str, Any], *, event: st
     payment_type = str(result.get("payment_type") or "topup").strip().lower() or "topup"
     plan_code = str(result.get("plan_code") or "").strip().lower()
 
-    # Partner commission RPC is payment-id idempotent, so enqueueing it again after
-    # a retry is safe and closes the gap if a previous enqueue was lost.
-    try:
-        await _enqueue_partner_topup_event(
-            user_id=uid,
-            payment_id=payment_id,
-            amount_rub=amount_rub,
-            tokens=tokens,
-            provider="yookassa",
-            meta={"event": event, "status": "succeeded", "payment_type": payment_type},
-        )
-    except Exception:
-        pass
+    # Partner rewards apply only to standalone paid-token top-ups.
+    # Subscription bundles may include tokens, but are not top-up purchases.
+    if payment_type == "topup" and not plan_code and partner_rewards_mode() == "rub":
+        try:
+            await _enqueue_partner_topup_event(
+                user_id=uid,
+                payment_id=payment_id,
+                amount_rub=amount_rub,
+                tokens=tokens,
+                provider="yookassa",
+                meta={"event": event, "status": "succeeded", "payment_type": payment_type},
+            )
+        except Exception:
+            pass
 
     if not bool(result.get("newly_applied")):
         return
@@ -11041,8 +11040,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 image = images[index]
                 image_url = str(image.get("url") or "").strip()
                 try:
-                    file_bytes = await http_download_bytes(image_url, timeout=180)
-                    await tg_send_document_bytes(chat_id, file_bytes, filename=f"midjourney_{index + 1}.{image.get('ext') or 'jpg'}", caption=f"⬇️ Midjourney оригинал #{index + 1}")
+                    with MediaFiles() as media:
+                        file_bytes = await media.get(image_url)
+                        await tg_send_document_bytes(chat_id, file_bytes, filename=f"midjourney_{index + 1}.{image.get('ext') or 'jpg'}", caption=f"⬇️ Midjourney оригинал #{index + 1}")
                 except Exception as e:
                     await tg_send_message(chat_id, f"Не удалось отправить оригинал файлом. Открой ссылку: {image_url}\nОшибка: {str(e)[:300]}")
                 return {"ok": True}
@@ -11050,13 +11050,14 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             if action == "download_all":
                 images = session.get("images") or []
                 await tg_send_message(chat_id, "Отправляю 4 оригинала файлами без сжатия.")
-                for idx, image in enumerate(images[:4], start=1):
-                    image_url = str(image.get("url") or "").strip()
-                    try:
-                        file_bytes = await http_download_bytes(image_url, timeout=180)
-                        await tg_send_document_bytes(chat_id, file_bytes, filename=f"midjourney_{idx}.{image.get('ext') or 'jpg'}", caption=f"⬇️ Midjourney оригинал #{idx}")
-                    except Exception as e:
-                        await tg_send_message(chat_id, f"Не удалось отправить оригинал #{idx}. Ссылка: {image_url}\nОшибка: {str(e)[:300]}")
+                with MediaFiles() as media:
+                    for idx, image in enumerate(images[:4], start=1):
+                        image_url = str(image.get("url") or "").strip()
+                        try:
+                            file_bytes = await media.get(image_url)
+                            await tg_send_document_bytes(chat_id, file_bytes, filename=f"midjourney_{idx}.{image.get('ext') or 'jpg'}", caption=f"⬇️ Midjourney оригинал #{idx}")
+                        except Exception as e:
+                            await tg_send_message(chat_id, f"Не удалось отправить оригинал #{idx}. Ссылка: {image_url}\nОшибка: {str(e)[:300]}")
                 return {"ok": True}
 
             if action == "prompt":
@@ -17859,13 +17860,13 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 return {"ok": True}
 
             try:
-                file_path = await tg_get_file_path(file_id)
-                video_bytes = await tg_download_file_bytes(file_path)
+                await tg_get_file_path(file_id)
             except Exception as e:
                 await tg_send_message(chat_id, f"Ошибка при загрузке видео: {e}", reply_markup=_main_menu_for(user_id))
                 return {"ok": True}
 
-            km["video_bytes"] = video_bytes
+            km.pop("video_bytes", None)
+            km["video_file_id"] = file_id
             try:
                 km["video_duration"] = int(float(vid.get("duration") or 0)) or None
             except Exception:
@@ -18184,13 +18185,13 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 return {"ok": True}
 
             try:
-                file_path = await tg_get_file_path(file_id)
-                video_bytes = await tg_download_file_bytes(file_path)
+                await tg_get_file_path(file_id)
             except Exception as e:
                 await tg_send_message(chat_id, f"Ошибка при загрузке видео: {e}", reply_markup=_main_menu_for(user_id))
                 return {"ok": True}
 
-            km["video_bytes"] = video_bytes
+            km.pop("video_bytes", None)
+            km["video_file_id"] = file_id
             km["video_duration"] = None
             km["step"] = "need_prompt"
             st["kling_mc"] = km
@@ -19793,7 +19794,8 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
             avatar_bytes = km.get("avatar_bytes")
             video_bytes = km.get("video_bytes")
-            if not avatar_bytes or not video_bytes:
+            video_file_id = km.get("video_file_id")
+            if not avatar_bytes or not (video_bytes or video_file_id):
                 await tg_send_message(chat_id, "Не хватает фото или видео. Нажми «🎬 Видео будущего» и начни заново.", reply_markup=_main_menu_for(user_id))
                 return {"ok": True}
 
@@ -19806,6 +19808,14 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             _busy_start(int(user_id), "Kling Motion")
 
             try:
+                if not video_bytes:
+                    try:
+                        video_bytes = await tg_download_file_bytes(await tg_get_file_path(video_file_id))
+                        if not video_bytes:
+                            raise RuntimeError("Empty Telegram video")
+                    except Exception:
+                        await tg_send_message(chat_id, "Не удалось скачать видео. Отправь видео заново.", reply_markup=_main_menu_for(user_id))
+                        return {"ok": True}
                 # настройки Motion Control из WebApp
                 ks = st.get("kling_settings") or {}
                 quality = (ks.get("quality") or "std").lower()

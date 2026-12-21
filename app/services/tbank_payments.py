@@ -275,6 +275,7 @@ async def route_partner_delivery(order):
     return {"ok": True, "queued": True}
 
 
+
 def finish_delivery(order):
     supabase.table(TABLE).update({"next_check_at": None}).eq("id", order["id"]).eq("state", "applied").execute()
 

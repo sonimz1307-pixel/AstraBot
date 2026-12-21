@@ -4,6 +4,8 @@ import json
 import os
 import time
 from io import BytesIO
+from media_files import MediaFiles
+from typing import BinaryIO, Union
 from uuid import uuid4
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -199,7 +201,7 @@ def _document_reply_markup(reply_markup: Optional[dict]) -> Optional[dict]:
 
 async def tg_send_document_bytes(
     chat_id: int,
-    doc_bytes: bytes,
+    doc_bytes: Union[bytes, BinaryIO],
     *,
     filename: str = "file.jpg",
     caption: Optional[str] = None,
@@ -373,6 +375,7 @@ async def _prepare_nano_banana_2_lite_reference_urls(
             continue
         payload = await _download_telegram_file_bytes(clean_file_id)
         _add_url(_upload_nano_banana_2_lite_tg_ref(user_id=user_id, payload=payload, idx=idx))
+        del payload
 
     return urls[:max_refs]
 
@@ -390,44 +393,37 @@ async def _wait_for_midjourney_job(job_id: str, *, poll_interval_sec: float = 3.
         await asyncio.sleep(poll_interval_sec)
 
 
-def _make_midjourney_grid(image_items: List[Tuple[bytes, str]]) -> bytes:
+def _make_midjourney_grid(image_items: List[Tuple[Union[bytes, BinaryIO], str]]) -> bytes:
     """Create a 2x2 preview grid for the Telegram gallery."""
     from PIL import Image, ImageDraw  # type: ignore
 
     if not image_items:
         raise RuntimeError("no images for grid")
 
-    thumbs = []
     cell = 768
     gap = 10
     bg = (18, 18, 18)
+    grid = Image.new("RGB", (cell * 2 + gap, cell * 2 + gap), bg)
+    positions = [(0, 0), (cell + gap, 0), (0, cell + gap), (cell + gap, cell + gap)]
 
     for idx, (payload, _ext) in enumerate(image_items[:4], start=1):
-        img = Image.open(BytesIO(payload)).convert("RGB")
-        img.thumbnail((cell, cell), Image.LANCZOS)
-        canvas = Image.new("RGB", (cell, cell), bg)
-        x = (cell - img.width) // 2
-        y = (cell - img.height) // 2
-        canvas.paste(img, (x, y))
-        draw = ImageDraw.Draw(canvas)
-        badge = f"#{idx}"
-        draw.rounded_rectangle((16, 16, 92, 62), radius=12, fill=(0, 0, 0))
-        draw.text((30, 27), badge, fill=(255, 255, 255))
-        thumbs.append(canvas)
-
-    while len(thumbs) < 4:
-        thumbs.append(Image.new("RGB", (cell, cell), bg))
-
-    w = cell * 2 + gap
-    h = cell * 2 + gap
-    grid = Image.new("RGB", (w, h), bg)
-    positions = [(0, 0), (cell + gap, 0), (0, cell + gap), (cell + gap, cell + gap)]
-    for img, pos in zip(thumbs[:4], positions):
-        grid.paste(img, pos)
+        ox, oy = positions[idx - 1]
+        with Image.open(BytesIO(payload) if isinstance(payload, bytes) else payload) as source:
+            with source.convert("RGB") as img:
+                img.thumbnail((cell, cell), Image.LANCZOS)
+                x = ox + (cell - img.width) // 2
+                y = oy + (cell - img.height) // 2
+                grid.paste(img, (x, y))
+        draw = ImageDraw.Draw(grid)
+        draw.rounded_rectangle((ox + 16, oy + 16, ox + 92, oy + 62), radius=12, fill=(0, 0, 0))
+        draw.text((ox + 30, oy + 27), f"#{idx}", fill=(255, 255, 255))
 
     out = BytesIO()
-    grid.save(out, format="JPEG", quality=92, optimize=True)
-    return out.getvalue()
+    try:
+        grid.save(out, format="JPEG", quality=92, optimize=True)
+        return out.getvalue()
+    finally:
+        grid.close()
 
 
 def _midjourney_grid_keyboard(session_token: str) -> dict:
@@ -511,6 +507,7 @@ async def process_telegram_midjourney_job(job: Dict[str, Any]) -> None:
             except asyncio.TimeoutError:
                 continue
 
+    originals = MediaFiles(follow_redirects=True)
     progress_task = asyncio.create_task(_progress_loop())
 
     try:
@@ -555,18 +552,20 @@ async def process_telegram_midjourney_job(job: Dict[str, Any]) -> None:
         if not image_urls:
             raise LegnextMidjourneyError("Midjourney completed without image URLs")
 
-        image_items: List[Tuple[bytes, str]] = []
+        image_items: List[Tuple[Union[bytes, BinaryIO], str]] = []
         image_entries: List[Dict[str, str]] = []
         for idx, url in enumerate(image_urls[:4], start=1):
-            payload = await _download_bytes(url)
+            original = await originals.get(url)
+            payload = original.read()
             ext = _detect_image_ext_from_bytes(payload, fallback="jpg")
-            image_items.append((payload, ext))
+            image_items.append((original, ext))
             try:
                 stored_url = _upload_midjourney_tg_asset(user_id=user_id, payload=payload, ext=ext, prefix=f"image_{idx}")
             except Exception as upload_exc:
                 print(f"[workspace_image] Midjourney original upload failed idx={idx}: {upload_exc}", flush=True)
                 stored_url = str(url or "").strip()
             image_entries.append({"url": stored_url, "ext": ext})
+            del payload
 
         if not image_items:
             raise LegnextMidjourneyError("Midjourney images could not be downloaded")
@@ -597,6 +596,9 @@ async def process_telegram_midjourney_job(job: Dict[str, Any]) -> None:
             "grid_url": grid_url,
         }
         session_token = await register_midjourney_session(session_payload)
+        if session_token:
+            image_items.clear()
+            originals.close()
 
         stop.set()
         try:
@@ -643,6 +645,7 @@ async def process_telegram_midjourney_job(job: Dict[str, Any]) -> None:
             )
             for idx, (payload, ext) in enumerate(image_items[:4], start=1):
                 try:
+                    payload.seek(0)
                     await tg_send_document_bytes(chat_id, payload, filename=f"midjourney_{idx}.{ext or 'jpg'}", caption=f"⬇️ Midjourney оригинал #{idx}")
                 except Exception as send_exc:
                     print(f"[workspace_image] Midjourney fallback original send failed idx={idx}: {send_exc}", flush=True)
@@ -677,6 +680,8 @@ async def process_telegram_midjourney_job(job: Dict[str, Any]) -> None:
             except Exception:
                 pass
         await tg_send_message(chat_id, text)
+    finally:
+        originals.close()
 
 
 async def process_telegram_nano_banana_2_lite_job(job: Dict[str, Any]) -> None:
