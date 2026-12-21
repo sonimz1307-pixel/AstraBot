@@ -1,0 +1,78 @@
+name: SEO conversion offline fixtures
+on:
+  pull_request:
+    paths:
+      - 'seo_conversion_offline.py'
+      - 'seo_financial_source_fixture.py'
+      - 'tests/test_seo_financial_source_fixture.py'
+      - 'seo_touch_redis_fixture.py'
+      - 'seo_conversion_report_fixture.py'
+      - 'seo_conversion_privacy_fixture.py'
+      - 'seo_conversion_release_redis_fixture.py'
+      - 'tests/test_seo_release_redis_fixture.py'
+      - 'tests/test_seo_release_redis_integration.py'
+      - 'tests/test_seo_privacy_fixture.py'
+      - 'seo_conversion_dashboard_fixture.py'
+      - 'tests/test_seo_report_fixture.py'
+      - 'seo_conversion_redis_fixture_bridge.py'
+      - 'tests/test_seo_touch_redis_fixture_bridge.py'
+      - 'tests/test_seo_touch_redis_fixture.py'
+      - 'tests/test_seo_touch_redis_fixture_load.py'
+      - 'tests/test_seo_touch_redis_fixture_guard.py'
+      - 'seo_conversion_identity_offline.py'
+      - 'tests/test_seo_conversion_offline_identity.py'
+      - 'tests/test_seo_conversion_offline_refunds.py'
+      - 'tests/test_seo_conversion_offline_expenses.py'
+      - 'telegram_seo_attribution.py'
+      - 'tests/test_seo_conversion_offline.py'
+      - '.github/workflows/seo-conversion-offline.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run standard-library-only synthetic tests
+        run: |
+          python3 -m py_compile seo_conversion_offline.py seo_conversion_identity_offline.py tests/test_seo_conversion_offline.py tests/test_seo_conversion_offline_identity.py tests/test_seo_conversion_offline_refunds.py tests/test_seo_conversion_offline_expenses.py
+          python3 -m unittest discover -s tests -p 'test_seo_conversion_offline*.py' -v
+      - name: Check out pinned existing financial reconciliation
+        uses: actions/checkout@v4
+        with:
+          ref: 632102406f1cfcc79e265f69d762a711ee03dfb2
+          path: .seo-source-contract
+          sparse-checkout: analytics
+          persist-credentials: false
+      - name: Verify integration with existing financial reconciliation
+        env:
+          PYTHONPATH: .:.seo-source-contract
+        run: |
+          python3 -m py_compile seo_financial_source_fixture.py tests/test_seo_financial_source_fixture.py
+          python3 -m unittest discover -s tests -p 'test_seo_financial_source_fixture.py' -v
+      - name: Install existing Redis client dependency for fixture testing
+        run: python3 -m pip install 'redis>=5,<8'
+      - name: Verify isolated HTTP report contract
+        run: |
+          python3 -m pip install 'fastapi==0.115.0' 'httpx==0.27.2'
+          python3 -m py_compile seo_conversion_report_fixture.py seo_conversion_dashboard_fixture.py tests/test_seo_report_fixture.py
+          python3 -m unittest discover -s tests -p 'test_seo_report_fixture.py' -v
+          python3 -m py_compile seo_conversion_privacy_fixture.py tests/test_seo_privacy_fixture.py
+          python3 -m unittest discover -s tests -p 'test_seo_privacy_fixture.py' -v
+      - name: Start disposable loopback-only Redis 7
+        run: |
+          docker volume create seo-fixture-redis-data
+          docker run --rm -d --name seo-fixture-redis -p 127.0.0.1:16379:6379 -v seo-fixture-redis-data:/data redis:7-alpine redis-server --save "" --appendonly yes --appendfsync always --maxmemory 16mb --maxmemory-policy noeviction
+      - name: Verify synthetic Redis attribution
+        env:
+          SEO_DISPOSABLE_REDIS_TEST: '1'
+        run: |
+          python3 -m py_compile seo_touch_redis_fixture.py seo_conversion_redis_fixture_bridge.py tests/test_seo_touch_redis_fixture.py tests/test_seo_touch_redis_fixture_bridge.py tests/test_seo_touch_redis_fixture_load.py tests/test_seo_touch_redis_fixture_guard.py
+          python3 -m unittest discover -s tests -p 'test_seo_touch_redis_fixture*.py' -v
+          python3 -m py_compile seo_conversion_release_redis_fixture.py tests/test_seo_release_redis_fixture.py tests/test_seo_release_redis_integration.py
+          python3 -m unittest discover -s tests -p 'test_seo_release_redis_fixture.py' -v
+          python3 -m unittest discover -s tests -p 'test_seo_release_redis_integration.py' -v
+      - name: Remove disposable test Redis
+        if: always()
+        run: docker rm -f seo-fixture-redis || true\n          docker volume rm seo-fixture-redis-data || true
