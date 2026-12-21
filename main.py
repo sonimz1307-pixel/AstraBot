@@ -10501,19 +10501,20 @@ async def _yookassa_post_apply_side_effects(result: Dict[str, Any], *, event: st
     payment_type = str(result.get("payment_type") or "topup").strip().lower() or "topup"
     plan_code = str(result.get("plan_code") or "").strip().lower()
 
-    # Partner commission RPC is payment-id idempotent, so enqueueing it again after
-    # a retry is safe and closes the gap if a previous enqueue was lost.
-    try:
-        await _enqueue_partner_topup_event(
-            user_id=uid,
-            payment_id=payment_id,
-            amount_rub=amount_rub,
-            tokens=tokens,
-            provider="yookassa",
-            meta={"event": event, "status": "succeeded", "payment_type": payment_type},
-        )
-    except Exception:
-        pass
+    # Partner rewards apply only to standalone paid-token top-ups.
+    # Subscription bundles may include tokens, but are not top-up purchases.
+    if payment_type == "topup" and not plan_code:
+        try:
+            await _enqueue_partner_topup_event(
+                user_id=uid,
+                payment_id=payment_id,
+                amount_rub=amount_rub,
+                tokens=tokens,
+                provider="yookassa",
+                meta={"event": event, "status": "succeeded", "payment_type": payment_type},
+            )
+        except Exception:
+            pass
 
     if not bool(result.get("newly_applied")):
         return
