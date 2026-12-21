@@ -35,7 +35,7 @@ class ConsumerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(loop.await_count, 3)
 
     def test_chat_ownership(self):
-        tree = ast.parse(Path("worker_chat.py").read_text())
+        tree = ast.parse(Path("worker_chat.py").read_text(encoding="utf-8"))
         gate = next(n for n in ast.walk(tree) if isinstance(n, ast.IfExp)
                     and "PARTNER_EVENTS_OWNER" in ast.unparse(n.test))
         scope = dict(os=os, _partner_events_worker_slot=lambda _: "events",
