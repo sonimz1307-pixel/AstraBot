@@ -1,7 +1,7 @@
 import os
 import asyncio
 import json
-from app.services.dl2k_body import dl2k_body
+from app.services.dl2k_body import dl2k_body, sends_original_document
 import shutil
 import subprocess
 import tempfile
@@ -212,6 +212,9 @@ async def register_dl2k_slot(chat_id: int, user_id: int, image_bytes: bytes) -> 
     if INTERNAL_API_KEY:
         headers["x-internal-key"] = INTERNAL_API_KEY
 
+    if sends_original_document(_detect_image_ext_from_bytes(image_bytes), len(image_bytes)):
+        return None
+
     body, length = dl2k_body(chat_id, user_id, image_bytes)
     headers.update({"Content-Type": "application/json", "Content-Length": str(length)})
 
@@ -288,7 +291,7 @@ async def tg_send_photo_bytes(
 
     # Telegram sendPhoto is fragile for large PNG/WEBP and large originals.
     # For non-JPEG or big files, send as document right away.
-    if ext != "jpg" or len(photo_bytes or b"") > 9_500_000:
+    if sends_original_document(ext, len(photo_bytes or b"")):
         return await tg_send_document_bytes(
             chat_id,
             photo_bytes,

@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - worker_workspace_image.py
+      - app/services/dl2k_body.py
+      - tests/test_document_slots.py
       - tests/test_siteimage_gallery_memory.py
       - .github/workflows/siteimage-gallery-memory.yml
 permissions:
@@ -19,3 +21,4 @@ jobs:
       - run: pip install Pillow
       - run: python -m py_compile worker_workspace_image.py
       - run: python -m unittest discover -s tests -p test_siteimage_gallery_memory.py
+      - run: python -m unittest discover -s tests -p test_document_slots.py
