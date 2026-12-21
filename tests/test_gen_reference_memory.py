@@ -1,0 +1,80 @@
+"""Run the worker's KIE branch with synthetic inputs and no external clients."""
+from contextlib import nullcontext
+import importlib.util
+from pathlib import Path
+import sys
+import textwrap
+import tracemalloc
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+MIB = 1024 ** 2
+
+
+class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
+    async def exercise(self, images, videos, audios):
+        spec = importlib.util.spec_from_file_location("isolated_kie", ROOT / "seedance_kie.py")
+        kie = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"kling_flow": Mock()}):
+            spec.loader.exec_module(kie)
+
+        uploaded = []
+        created = []
+
+        async def download(fid):
+            return fid.encode() * (4 * MIB), "jpg"
+
+        async def upload(uid, files, kind, *, limit):
+            uploaded.extend(item[:1].decode() for item in files)
+            return ["https://example.invalid/" + item[:1].decode() for item in files]
+
+        async def create(client, *, model, input_payload):
+            created.append(input_payload)
+            return {"data": {"taskId": "synthetic"}}
+
+        async def wait(client, task_id):
+            self.retained, self.peak = tracemalloc.get_traced_memory()
+            self.assertEqual(task_id, "synthetic")
+            return {"data": {"result": {"resultUrls": ["https://example.invalid/out"]}}}
+
+        kie.httpx = Mock(AsyncClient=lambda **kwargs: nullcontext(None))
+        kie._upload_files = upload
+        kie._create_task = create
+        kie._wait_task = wait
+        source = (ROOT / "worker_gen.py").read_text(encoding="utf8")
+        start = source.index("                reference_images: list[bytes] = []")
+        end = source.index("                url = workspace_storage_public_url(url)", start)
+        branch = textwrap.indent(textwrap.dedent(source[start:end]), "    ")
+        scope = dict(vars(kie), tg_download_file_bytes=download,
+                     _normalize_seedance_kie_audio_ref=lambda raw: raw,
+                     image_file_ids=images, video_file_ids=videos, audio_file_ids=audios,
+                     job_mode="", user_id=1, prompt="test", duration=5, aspect_ratio="16:9",
+                     charge_ref_id=None, task_type="seedance-2")
+        exec("async def run():\n    task_id = seedance_model = None\n" + branch +
+             "    return url, task_id\n", scope)
+        tracemalloc.start()
+        try:
+            result = await scope["run"]()
+        finally:
+            tracemalloc.stop()
+        self.assertEqual(result, ("https://example.invalid/out", "synthetic"))
+        self.assertEqual(uploaded, images + videos + audios)
+        self.assertEqual(len(created), 1)
+        if uploaded:
+            self.assertGreaterEqual(self.peak, len(uploaded) * 4 * MIB)
+            self.assertLess(self.retained, 2 * MIB)
+        return created[0]
+
+    async def test_frames(self):
+        payload = await self.exercise(["a", "b"], [], [])
+        self.assertTrue(payload["first_frame_url"].endswith("/a"))
+        self.assertTrue(payload["last_frame_url"].endswith("/b"))
+
+    async def test_omni(self):
+        payload = await self.exercise(["a", "b"], ["v"], ["s"])
+        self.assertTrue(payload["reference_video_urls"][0].endswith("/v"))
+        self.assertTrue(payload["reference_audio_urls"][0].endswith("/s"))
+
+    async def test_text(self):
+        await self.exercise([], [], [])

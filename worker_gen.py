@@ -1468,6 +1468,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
                         b, _ext = await tg_download_file_bytes(fid.strip())
                         if b:
                             reference_images.append(b)
+                        del b
                 if isinstance(video_file_ids, list):
                     for fid in video_file_ids[:3]:
                         if not isinstance(fid, str) or not fid.strip():
@@ -1475,6 +1476,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
                         b, _ext = await tg_download_file_bytes(fid.strip())
                         if b:
                             reference_videos.append(b)
+                        del b
                 if isinstance(audio_file_ids, list):
                     for fid in audio_file_ids[:3]:
                         if not isinstance(fid, str) or not fid.strip():
@@ -1482,6 +1484,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
                         b, _ext = await tg_download_file_bytes(fid.strip())
                         if b:
                             reference_audios.append(_normalize_seedance_kie_audio_ref(b))
+                        del b
 
                 if not seedance_model:
                     if task_type == "seedance-2-mini":
@@ -1500,7 +1503,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
                                 raise RuntimeError("Seedance KIE could not link the task to its original debit")
 
                 if job_mode == "omni_reference" or reference_videos or reference_audios:
-                    url = await run_seedance_kie_omni_reference(
+                    generation = run_seedance_kie_omni_reference(
                         user_id=int(user_id),
                         model=seedance_model,
                         prompt=prompt,
@@ -1513,7 +1516,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
                     )
                 elif reference_images:
                     # Image→Video: first image = first_frame_url, second image = last_frame_url.
-                    url = await run_seedance_kie_image_to_video(
+                    generation = run_seedance_kie_image_to_video(
                         user_id=int(user_id),
                         model=seedance_model,
                         prompt=prompt,
@@ -1526,7 +1529,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
                         reference_audios=None,
                     )
                 else:
-                    url = await run_seedance_kie_text_to_video(
+                    generation = run_seedance_kie_text_to_video(
                         model=seedance_model,
                         prompt=prompt,
                         duration=duration,
@@ -1534,6 +1537,10 @@ async def handle_job(job: Dict[str, Any]) -> None:
                         on_task_id=_remember_seedance_kie_task_id,
                     )
 
+                # The coroutine now owns its inputs. Don't retain a second set of
+                # references in the worker while the provider polls for completion.
+                del reference_images, reference_videos, reference_audios
+                url = await generation
                 url = workspace_storage_public_url(url)
                 stop.set()
                 try:

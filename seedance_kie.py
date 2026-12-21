@@ -630,7 +630,7 @@ async def run_seedance_kie_image_to_video(
         refs.extend(extra_images)
         if last_raw:
             refs.append(last_raw)
-        return await run_seedance_kie_omni_reference(
+        generation = run_seedance_kie_omni_reference(
             user_id=user_id,
             model=normalized_model,
             prompt=prompt,
@@ -640,6 +640,10 @@ async def run_seedance_kie_image_to_video(
             reference_audios=audio_refs,
             on_task_id=on_task_id,
         )
+
+        del start_frame, last_frame, reference_images, reference_audios
+        del refs, start_raw, last_raw, extra_images, audio_refs
+        return await generation
 
     frames: List[bytes] = []
     if start_raw:
@@ -654,7 +658,10 @@ async def run_seedance_kie_image_to_video(
     if len(frames) > 2:
         raise SeedanceKieError("Seedance Image→Video supports maximum 2 images: first frame and optional last frame")
 
+    del start_frame, last_frame, reference_images, reference_audios
+    del start_raw, last_raw, extra_images, audio_refs
     image_urls = await _upload_files(int(user_id), frames, "image", limit=2)
+    del frames
     input_payload = _base_input_payload(prompt=prompt, model=normalized_model, duration=duration, aspect_ratio=aspect_ratio)
     input_payload["first_frame_url"] = image_urls[0]
     if len(image_urls) > 1:
@@ -692,9 +699,14 @@ async def run_seedance_kie_omni_reference(
     if len(image_refs) + len(video_refs) + len(audio_refs) > SEEDANCE_KIE_MAX_TOTAL_OMNI_REFS:
         raise SeedanceKieError(f"Seedance supports maximum {SEEDANCE_KIE_MAX_TOTAL_OMNI_REFS} total references")
 
+    # Drop local references only. Other callers may reuse their input lists.
+    del reference_images, reference_videos, reference_audios
     image_urls = await _upload_files(int(user_id), image_refs, "image", limit=SEEDANCE_KIE_MAX_IMAGE_REFS)
+    del image_refs
     video_urls = await _upload_files(int(user_id), video_refs, "video", limit=SEEDANCE_KIE_MAX_VIDEO_REFS)
+    del video_refs
     audio_urls = await _upload_files(int(user_id), audio_refs, "audio", limit=SEEDANCE_KIE_MAX_AUDIO_REFS)
+    del audio_refs
 
     max_audio_ref = _max_prompt_audio_ref_index(prompt)
     if max_audio_ref > len(audio_urls):
