@@ -33,9 +33,9 @@ _tts: Optional[ElevenTTS] = None
 def _get_tts() -> ElevenTTS:
     global _tts
     if _tts is None:
-        api_key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+        api_key = (os.getenv("KIE_API_TOKEN") or os.getenv("KIE_API_KEY") or "").strip()
         if not api_key:
-            raise HTTPException(status_code=500, detail="ELEVENLABS_API_KEY is not set")
+            raise HTTPException(status_code=500, detail="KIE_API_TOKEN is not configured")
         _tts = ElevenTTS(api_key=api_key)
     return _tts
 
@@ -106,8 +106,8 @@ async def generate(
     user_id = _uid_from_initdata(x_tg_initdata) if str(x_tg_initdata or "").strip() else _safe_uid(payload.uid, uid, x_uid)
     _consume_tts_limit(user_id, payload.text)
 
-    tts = _get_tts()
     try:
+        tts = _get_tts()
         audio_bytes = await tts.tts(
             text=payload.text,
             voice_id=payload.voice_id,

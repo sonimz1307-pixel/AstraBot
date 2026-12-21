@@ -1,18 +1,12 @@
+import asyncio
+import json
+import time
 import httpx
 
 
 class ElevenTTS:
     def __init__(self, *, api_key: str):
         self.api_key = api_key
-
-    async def list_voices(self):
-        url = "https://api.elevenlabs.io/v1/voices"
-        headers = {"xi-api-key": self.api_key}
-        async with httpx.AsyncClient(timeout=30) as client:
-            r = await client.get(url, headers=headers)
-            r.raise_for_status()
-            data = r.json()
-        return data.get("voices", [])
 
     async def tts(
         self,
@@ -23,25 +17,84 @@ class ElevenTTS:
         output_format: str,
         language_code: str | None = None,
         voice_settings: dict | None = None,
+        resume_task_id: str | None = None,
+        on_task_id=None,
     ):
-        url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
+        models = {
+            "eleven_multilingual_v2": "elevenlabs/text-to-speech-multilingual-v2",
+            "eleven_turbo_v2_5": "elevenlabs/text-to-speech-turbo-2-5",
+        }
+        if model_id not in models:
+            raise ValueError("Unsupported TTS model")
+        if output_format != "mp3_44100_128":
+            raise ValueError("Unsupported TTS output format")
+
+        base = "https://api.kie.ai/api/v1/jobs"
+        model = models[model_id]
         headers = {
-            "xi-api-key": self.api_key,
+            "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
-        payload = {
+        settings = voice_settings or {}
+        inputs = {
             "text": text,
-            "model_id": model_id,
+            "voice": voice_id,
+            "stability": settings.get("stability", 0.5),
+            "similarity_boost": settings.get("similarity_boost", 0.75),
+            "style": settings.get("style", 0),
+            "speed": settings.get("speed", 1),
+            "language_code": language_code or "",
         }
-        if language_code:
-            payload["language_code"] = language_code
-        if voice_settings:
-            payload["voice_settings"] = voice_settings
-        params = {}
-        if output_format:
-            params["output_format"] = output_format
 
         async with httpx.AsyncClient(timeout=60) as client:
-            r = await client.post(url, headers=headers, params=params, json=payload)
-            r.raise_for_status()
-            return r.content
+            task_id = (resume_task_id or "").strip()
+            if not task_id:
+                response = await client.post(
+                    f"{base}/createTask",
+                    headers=headers,
+                    json={"model": model, "input": inputs},
+                )
+                response.raise_for_status()
+                created = response.json()
+                task_id = (created.get("data") or {}).get("taskId")
+                if created.get("code") != 200 or not task_id:
+                    raise RuntimeError("KIE TTS submission not confirmed")
+
+                if on_task_id is not None:
+                    result = on_task_id(task_id)
+                    if hasattr(result, "__await__"):
+                        await result
+
+            deadline = time.monotonic() + 180
+            while time.monotonic() < deadline:
+                response = await client.get(
+                    f"{base}/recordInfo",
+                    headers=headers,
+                    params={"taskId": task_id},
+                )
+                response.raise_for_status()
+                status = response.json()
+                if status.get("code") != 200:
+                    raise RuntimeError("KIE TTS status unavailable")
+
+                data = status.get("data") or {}
+                state = data.get("state")
+
+                if state == "success":
+                    result = json.loads(data.get("resultJson") or "{}")
+                    urls = result.get("resultUrls") or []
+                    if not urls or not urls[0].startswith("https://"):
+                        raise RuntimeError("KIE TTS result unavailable")
+
+                    audio = await client.get(urls[0])
+                    audio.raise_for_status()
+                    if not audio.content:
+                        raise RuntimeError("Empty TTS audio")
+                    return audio.content
+
+                if state == "fail":
+                    raise RuntimeError("KIE TTS generation failed")
+
+                await asyncio.sleep(3)
+
+            raise RuntimeError("KIE TTS task pending; do not resubmit")

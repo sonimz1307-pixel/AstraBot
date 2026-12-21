@@ -1349,9 +1349,9 @@ def _chat_models() -> List[str]:
 def _get_tts() -> ElevenTTS:
     global _tts_client
     if _tts_client is None:
-        api_key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+        api_key = (os.getenv("KIE_API_TOKEN") or os.getenv("KIE_API_KEY") or "").strip()
         if not api_key:
-            raise HTTPException(status_code=500, detail="ELEVENLABS_API_KEY is not set")
+            raise HTTPException(status_code=500, detail="KIE_API_TOKEN is not configured")
         _tts_client = ElevenTTS(api_key=api_key)
     return _tts_client
 
@@ -8195,8 +8195,8 @@ async def workspace_video_job_status(
     }
 
 
-_WORKSPACE_TTS_ALLOWED_MODELS = {"eleven_multilingual_v2", "eleven_flash_v2_5", "eleven_turbo_v2_5"}
-_WORKSPACE_TTS_ALLOWED_FORMATS = {"mp3_44100_128", "mp3_44100_192"}
+_WORKSPACE_TTS_ALLOWED_MODELS = {"eleven_multilingual_v2", "eleven_turbo_v2_5"}
+_WORKSPACE_TTS_ALLOWED_FORMATS = {"mp3_44100_128"}
 _WORKSPACE_TTS_ALLOWED_LANGUAGE_CODES = {
     "auto", "ru", "en", "uk", "de", "fr", "es", "it", "pt", "pl", "tr", "ar", "hi", "zh", "ja", "ko"
 }
@@ -8223,8 +8223,6 @@ def _workspace_tts_voice_settings(payload: TTSGenerateIn) -> Optional[Dict[str, 
         settings["style"] = float(payload.style)
     if payload.speed is not None:
         settings["speed"] = float(payload.speed)
-    if payload.use_speaker_boost is not None:
-        settings["use_speaker_boost"] = bool(payload.use_speaker_boost)
     return settings or None
 
 

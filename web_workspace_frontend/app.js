@@ -9,7 +9,7 @@ const DEFAULT_ME = JSON.parse(localStorage.getItem('astrabot:me') || 'null');
 const DEFAULT_VIDEO_STATE = JSON.parse(localStorage.getItem('astrabot:videoState') || '{}');
 const DEFAULT_IMAGE_STATE = JSON.parse(localStorage.getItem('astrabot:imageState') || '{}');
 const DEFAULT_VOICE_STATE = JSON.parse(localStorage.getItem('astrabot:voiceState') || '{}');
-const VOICE_FIXED_OUTPUT_FORMAT = 'mp3_44100_192';
+const VOICE_FIXED_OUTPUT_FORMAT = 'mp3_44100_128';
 const DEFAULT_VOICE_HISTORY_STATE = JSON.parse(localStorage.getItem('astrabot:voiceHistoryState') || '{}');
 const DEFAULT_MUSIC_STATE = JSON.parse(localStorage.getItem('astrabot:musicState') || '{}');
 const DEFAULT_MUSIC_HISTORY_STATE = JSON.parse(localStorage.getItem('astrabot:musicHistoryState') || '{}');
@@ -1749,7 +1749,7 @@ function voiceLanguageLabel(languageCode = '') {
 
 function voiceOutputLabel(outputFormat = '') {
   const map = {
-    mp3_44100_128: 'MP3 · 44.1 kHz · 128 kbps',
+    mp3_44100_128: 'MP3',
     mp3_44100_192: 'MP3 · 44.1 kHz · 192 kbps',
     pcm_44100: 'PCM · 44.1 kHz',
   };
@@ -6041,7 +6041,6 @@ function renderVoiceInspector() {
   const selectedHistoryId = String(state.voiceHistory.selectedId || '').trim();
   const modelOptions = [
     ['eleven_multilingual_v2', 'Eleven Multilingual v2'],
-    ['eleven_flash_v2_5', 'Eleven Flash v2.5'],
     ['eleven_turbo_v2_5', 'Eleven Turbo v2.5'],
   ];
   const languageOptions = [
@@ -10807,7 +10806,6 @@ async function runVoice() {
         similarity_boost: Number(state.voice.similarityBoost),
         style: Number(state.voice.style),
         speed: Number(state.voice.speed),
-        use_speaker_boost: true,
       }),
     });
     const data = await res.json();
