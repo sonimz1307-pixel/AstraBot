@@ -12,7 +12,8 @@ import copy
 import tempfile
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 from io import BytesIO
-from typing import Optional, Literal, Dict, Any, Tuple, List, Union
+from media_files import MediaFiles
+from typing import BinaryIO, Optional, Literal, Dict, Any, Tuple, List, Union
 
 import httpx
 from telegram_http_client import telegram_http_client
@@ -8715,7 +8716,7 @@ async def tg_send_photo_bytes(
 
 async def tg_send_audio_bytes(
     chat_id: int,
-    audio_bytes: bytes,
+    audio_bytes: Union[bytes, BinaryIO],
     filename: str = "track.mp3",
     caption: Optional[str] = None,
     reply_markup: Optional[dict] = None,
@@ -8735,7 +8736,7 @@ async def tg_send_audio_bytes(
 
 async def tg_send_document_bytes(
     chat_id: int,
-    file_bytes: bytes,
+    file_bytes: Union[bytes, BinaryIO],
     filename: str,
     mime: str = "application/octet-stream",
     caption: Optional[str] = None,
@@ -8762,16 +8763,14 @@ async def tg_send_audio_from_url(
 ):
     """Скачивает MP3 по ссылке и отправляет файлом. Если слишком большой — шлёт ссылку."""
     try:
-        content = await http_download_bytes(url, timeout=180)
-        # лимит Bot API на загрузку файлов обычно 50MB; оставим запас
-        if len(content) > 48 * 1024 * 1024:
-            await tg_send_message(chat_id, f"🎧 MP3: {url}", reply_markup=reply_markup)
-            return
-        try:
-            await tg_send_audio_bytes(chat_id, content, filename="track.mp3", caption=caption, reply_markup=reply_markup)
-        except Exception:
-            # иногда Telegram может отвергнуть как audio — отправим как документ
-            await tg_send_document_bytes(chat_id, content, filename="track.mp3", mime="audio/mpeg", caption=caption, reply_markup=reply_markup)
+        with MediaFiles(limit=48 * 1024 * 1024) as media:
+            content = await media.get(url)
+            try:
+                await tg_send_audio_bytes(chat_id, content, filename="track.mp3", caption=caption, reply_markup=reply_markup)
+            except Exception:
+                # иногда Telegram может отвергнуть как audio — отправим как документ
+                content.seek(0)
+                await tg_send_document_bytes(chat_id, content, filename="track.mp3", mime="audio/mpeg", caption=caption, reply_markup=reply_markup)
     except Exception:
         await tg_send_message(chat_id, f"🎧 MP3: {url}", reply_markup=reply_markup)
 
@@ -11040,8 +11039,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 image = images[index]
                 image_url = str(image.get("url") or "").strip()
                 try:
-                    file_bytes = await http_download_bytes(image_url, timeout=180)
-                    await tg_send_document_bytes(chat_id, file_bytes, filename=f"midjourney_{index + 1}.{image.get('ext') or 'jpg'}", caption=f"⬇️ Midjourney оригинал #{index + 1}")
+                    with MediaFiles() as media:
+                        file_bytes = await media.get(image_url)
+                        await tg_send_document_bytes(chat_id, file_bytes, filename=f"midjourney_{index + 1}.{image.get('ext') or 'jpg'}", caption=f"⬇️ Midjourney оригинал #{index + 1}")
                 except Exception as e:
                     await tg_send_message(chat_id, f"Не удалось отправить оригинал файлом. Открой ссылку: {image_url}\nОшибка: {str(e)[:300]}")
                 return {"ok": True}
@@ -11049,16 +11049,14 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             if action == "download_all":
                 images = session.get("images") or []
                 await tg_send_message(chat_id, "Отправляю 4 оригинала файлами без сжатия.")
-                for idx, image in enumerate(images[:4], start=1):
-                    image_url = str(image.get("url") or "").strip()
-                    try:
-                        file_bytes = await http_download_bytes(image_url, timeout=180)
-                        await tg_send_document_bytes(chat_id, file_bytes, filename=f"midjourney_{idx}.{image.get('ext') or 'jpg'}", caption=f"⬇️ Midjourney оригинал #{idx}")
-                    except Exception as e:
-                        await tg_send_message(chat_id, f"Не удалось отправить оригинал #{idx}. Ссылка: {image_url}\nОшибка: {str(e)[:300]}")
-                    finally:
-                        # Release this original before downloading the next one.
-                        file_bytes = None
+                with MediaFiles() as media:
+                    for idx, image in enumerate(images[:4], start=1):
+                        image_url = str(image.get("url") or "").strip()
+                        try:
+                            file_bytes = await media.get(image_url)
+                            await tg_send_document_bytes(chat_id, file_bytes, filename=f"midjourney_{idx}.{image.get('ext') or 'jpg'}", caption=f"⬇️ Midjourney оригинал #{idx}")
+                        except Exception as e:
+                            await tg_send_message(chat_id, f"Не удалось отправить оригинал #{idx}. Ссылка: {image_url}\nОшибка: {str(e)[:300]}")
                 return {"ok": True}
 
             if action == "prompt":
