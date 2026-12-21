@@ -5,6 +5,7 @@ import base64
 import shutil
 import subprocess
 import tempfile
+from contextlib import ExitStack
 import uuid
 from typing import Any, BinaryIO, Dict, Optional
 
@@ -18,7 +19,7 @@ from nano_banana_pro import handle_nano_banana_pro
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
 from nano_banana_2_piapi import handle_nano_banana_2
 from billing_db import add_tokens, record_seedance_kie_task_id
-from seedance_kie import run_seedance_kie_image_to_video, run_seedance_kie_omni_reference, run_seedance_kie_text_to_video
+from seedance_kie import StagedReference, run_seedance_kie_image_to_video, run_seedance_kie_omni_reference, run_seedance_kie_text_to_video
 
 # --- Telegram ---
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")  # must be set in Render env
@@ -1457,90 +1458,83 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 video_file_ids = job.get("video_file_ids") or []
                 audio_file_ids = job.get("audio_file_ids") or []
 
-                reference_images: list[bytes] = []
-                reference_videos: list[bytes] = []
-                reference_audios: list[bytes] = []
+                with ExitStack() as staged:
+                    async def collect(ids, limit, *, audio=False):
+                        refs = []
+                        if not isinstance(ids, list):
+                            return refs
+                        for fid in ids[:limit]:
+                            if not isinstance(fid, str) or not fid.strip():
+                                continue
+                            raw, _ = await tg_download_file_bytes(fid.strip())
+                            if not raw:
+                                continue
+                            if audio:
+                                raw = _normalize_seedance_kie_audio_ref(raw)
+                            stream = staged.enter_context(tempfile.TemporaryFile(mode="w+b"))
+                            stream.write(raw)
+                            del raw
+                            refs.append(StagedReference(stream))
+                        return refs
 
-                if isinstance(image_file_ids, list):
-                    for fid in image_file_ids[:7]:
-                        if not isinstance(fid, str) or not fid.strip():
-                            continue
-                        b, _ext = await tg_download_file_bytes(fid.strip())
-                        if b:
-                            reference_images.append(b)
-                        del b
-                if isinstance(video_file_ids, list):
-                    for fid in video_file_ids[:3]:
-                        if not isinstance(fid, str) or not fid.strip():
-                            continue
-                        b, _ext = await tg_download_file_bytes(fid.strip())
-                        if b:
-                            reference_videos.append(b)
-                        del b
-                if isinstance(audio_file_ids, list):
-                    for fid in audio_file_ids[:3]:
-                        if not isinstance(fid, str) or not fid.strip():
-                            continue
-                        b, _ext = await tg_download_file_bytes(fid.strip())
-                        if b:
-                            reference_audios.append(_normalize_seedance_kie_audio_ref(b))
-                        del b
+                    reference_images = await collect(image_file_ids, 7)
+                    reference_videos = await collect(video_file_ids, 3)
+                    reference_audios = await collect(audio_file_ids, 3, audio=True)
 
-                if not seedance_model:
-                    if task_type == "seedance-2-mini":
-                        seedance_model = "seedance-kie-mini"
+                    if not seedance_model:
+                        if task_type == "seedance-2-mini":
+                            seedance_model = "seedance-kie-mini"
+                        else:
+                            seedance_model = "seedance-kie-480p" if task_type == "seedance-2-fast" else "seedance-kie-720p"
+
+                    async def _remember_seedance_kie_task_id(created_task_id: str) -> None:
+                        nonlocal task_id
+                        task_id_text = str(created_task_id or "").strip()
+                        if task_id_text:
+                            task_id = task_id_text
+                            if charge_ref_id and charge_tokens > 0:
+                                linked = await asyncio.to_thread(record_seedance_kie_task_id, charge_ref_id, task_id)
+                                if not linked:
+                                    raise RuntimeError("Seedance KIE could not link the task to its original debit")
+
+                        staged.close()  # Uploads finished before provider polling.
+
+                    if job_mode == "omni_reference" or reference_videos or reference_audios:
+                        generation = run_seedance_kie_omni_reference(
+                            user_id=int(user_id),
+                            model=seedance_model,
+                            prompt=prompt,
+                            duration=duration,
+                            aspect_ratio=aspect_ratio,
+                            on_task_id=_remember_seedance_kie_task_id,
+                            reference_images=reference_images,
+                            reference_videos=reference_videos,
+                            reference_audios=reference_audios,
+                        )
+                    elif reference_images:
+                        # Image→Video: first image = first_frame_url, second image = last_frame_url.
+                        generation = run_seedance_kie_image_to_video(
+                            user_id=int(user_id),
+                            model=seedance_model,
+                            prompt=prompt,
+                            duration=duration,
+                            aspect_ratio=aspect_ratio,
+                            on_task_id=_remember_seedance_kie_task_id,
+                            start_frame=reference_images[0],
+                            last_frame=reference_images[1] if len(reference_images) > 1 else None,
+                            reference_images=None,
+                            reference_audios=None,
+                        )
                     else:
-                        seedance_model = "seedance-kie-480p" if task_type == "seedance-2-fast" else "seedance-kie-720p"
+                        generation = run_seedance_kie_text_to_video(
+                            model=seedance_model,
+                            prompt=prompt,
+                            duration=duration,
+                            aspect_ratio=aspect_ratio,
+                            on_task_id=_remember_seedance_kie_task_id,
+                        )
 
-                async def _remember_seedance_kie_task_id(created_task_id: str) -> None:
-                    nonlocal task_id
-                    task_id_text = str(created_task_id or "").strip()
-                    if task_id_text:
-                        task_id = task_id_text
-                        if charge_ref_id and charge_tokens > 0:
-                            linked = await asyncio.to_thread(record_seedance_kie_task_id, charge_ref_id, task_id)
-                            if not linked:
-                                raise RuntimeError("Seedance KIE could not link the task to its original debit")
-
-                if job_mode == "omni_reference" or reference_videos or reference_audios:
-                    generation = run_seedance_kie_omni_reference(
-                        user_id=int(user_id),
-                        model=seedance_model,
-                        prompt=prompt,
-                        duration=duration,
-                        aspect_ratio=aspect_ratio,
-                        on_task_id=_remember_seedance_kie_task_id,
-                        reference_images=reference_images,
-                        reference_videos=reference_videos,
-                        reference_audios=reference_audios,
-                    )
-                elif reference_images:
-                    # Image→Video: first image = first_frame_url, second image = last_frame_url.
-                    generation = run_seedance_kie_image_to_video(
-                        user_id=int(user_id),
-                        model=seedance_model,
-                        prompt=prompt,
-                        duration=duration,
-                        aspect_ratio=aspect_ratio,
-                        on_task_id=_remember_seedance_kie_task_id,
-                        start_frame=reference_images[0],
-                        last_frame=reference_images[1] if len(reference_images) > 1 else None,
-                        reference_images=None,
-                        reference_audios=None,
-                    )
-                else:
-                    generation = run_seedance_kie_text_to_video(
-                        model=seedance_model,
-                        prompt=prompt,
-                        duration=duration,
-                        aspect_ratio=aspect_ratio,
-                        on_task_id=_remember_seedance_kie_task_id,
-                    )
-
-                # The coroutine now owns its inputs. Don't retain a second set of
-                # references in the worker while the provider polls for completion.
-                del reference_images, reference_videos, reference_audios
-                url = await generation
+                    url = await generation
                 url = workspace_storage_public_url(url)
                 stop.set()
                 try:

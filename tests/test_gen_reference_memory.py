@@ -1,5 +1,7 @@
 """Run the worker's KIE branch with synthetic inputs and no external clients."""
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
+import tempfile
+import asyncio
 import importlib.util
 from pathlib import Path
 import sys
@@ -13,7 +15,7 @@ MIB = 1024 ** 2
 
 
 class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
-    async def exercise(self, images, videos, audios):
+    async def exercise(self, images, videos, audios, *, failure=None):
         spec = importlib.util.spec_from_file_location("isolated_kie", ROOT / "seedance_kie.py")
         kie = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, {"kling_flow": Mock()}):
@@ -22,31 +24,48 @@ class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
         uploaded = []
         created = []
 
+        self.downloads = []
+        self.files = []
+
+        def open_file(**kwargs):
+            stream = tempfile.TemporaryFile(**kwargs)
+            self.files.append(stream)
+            return stream
+
         async def download(fid):
+            self.downloads.append(fid)
+            if failure == "cancel" and len(self.downloads) == 2:
+                raise asyncio.CancelledError()
+
             return fid.encode() * (4 * MIB), "jpg"
 
-        async def upload(uid, files, kind, *, limit):
-            uploaded.extend(item[:1].decode() for item in files)
-            return ["https://example.invalid/" + item[:1].decode() for item in files]
+        def upload(uid, kind, idx, raw):
+            if failure == "upload":
+                raise RuntimeError("offline")
+            self.assertEqual(len(raw), 4 * MIB)
+            uploaded.append(raw[:1].decode())
+            return "https://example.invalid/" + uploaded[-1]
 
         async def create(client, *, model, input_payload):
             created.append(input_payload)
             return {"data": {"taskId": "synthetic"}}
 
         async def wait(client, task_id):
+            self.assertTrue(all(f.closed for f in self.files))
             self.retained, self.peak = tracemalloc.get_traced_memory()
             self.assertEqual(task_id, "synthetic")
             return {"data": {"result": {"resultUrls": ["https://example.invalid/out"]}}}
 
         kie.httpx = Mock(AsyncClient=lambda **kwargs: nullcontext(None))
-        kie._upload_files = upload
+        kie._upload_public_file = upload
         kie._create_task = create
         kie._wait_task = wait
         source = (ROOT / "worker_gen.py").read_text(encoding="utf8")
-        start = source.index("                reference_images: list[bytes] = []")
+        start = source.index("                with ExitStack() as staged:")
         end = source.index("                url = workspace_storage_public_url(url)", start)
         branch = textwrap.indent(textwrap.dedent(source[start:end]), "    ")
-        scope = dict(vars(kie), tg_download_file_bytes=download,
+        scope = dict(vars(kie), tg_download_file_bytes=download, ExitStack=ExitStack,
+                     tempfile=Mock(TemporaryFile=open_file),
                      _normalize_seedance_kie_audio_ref=lambda raw: raw,
                      image_file_ids=images, video_file_ids=videos, audio_file_ids=audios,
                      job_mode="", user_id=1, prompt="test", duration=5, aspect_ratio="16:9",
@@ -62,7 +81,7 @@ class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(uploaded, images + videos + audios)
         self.assertEqual(len(created), 1)
         if uploaded:
-            self.assertGreaterEqual(self.peak, len(uploaded) * 4 * MIB)
+            self.assertLess(self.peak, 6 * MIB)
             self.assertLess(self.retained, 2 * MIB)
         return created[0]
 
@@ -78,3 +97,13 @@ class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
 
     async def test_text(self):
         await self.exercise([], [], [])
+
+    async def test_cancel_during_collection(self):
+        with self.assertRaises(asyncio.CancelledError):
+            await self.exercise(["a", "b"], [], [], failure="cancel")
+        self.assertTrue(self.files[0].closed)
+
+    async def test_failed_upload(self):
+        with self.assertRaisesRegex(RuntimeError, "offline"):
+            await self.exercise(["a"], ["v"], [], failure="upload")
+        self.assertTrue(all(f.closed for f in self.files))
