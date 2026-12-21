@@ -501,9 +501,11 @@ def check_token_purchase_events(db):
         cursor = db.execute(report)
         assert cursor.statusmessage == "BEGIN"
         assert cursor.nextset()
+        review_results = cursor.fetchall()
+        assert all(row[5] == "manual_review" and row[6] is False for row in review_results)
         rows = [(provider, partner, paid, credited, kind, amount, ledger)
-                for provider, _, partner, paid, credited, kind, amount, ledger, _
-                in cursor.fetchall()]
+                for provider, _, partner, paid, credited, _, _, kind, amount, ledger, _
+                in review_results]
         assert cursor.nextset()
         gaps = [(provider, partner, missing_receipt, missing_proof, refund)
                 for provider, _, partner, missing_receipt, missing_proof, refund, _
