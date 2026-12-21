@@ -115,7 +115,28 @@ jobs:
           }));
           assert.equal(footerSocialStyle.background, 'rgba(255, 254, 250, 0.96)', 'Footer social cards must use a light surface in light theme');
           assert.equal(footerSocialStyle.color, 'rgb(43, 34, 23)', 'Footer social account text must remain readable in light theme');
-          assert.equal(footerSocialStyle.labelColor, 'rgb(112, 98, 79)', 'Footer social labels must remain readable in light theme');
+          const footerMutedToken = await page.evaluate(() => {
+            const token = getComputedStyle(document.documentElement).getPropertyValue('--muted').trim();
+            const probe = document.createElement('span');
+            probe.style.color = token;
+            document.body.appendChild(probe);
+            const resolved = getComputedStyle(probe).color;
+            probe.remove();
+            return resolved;
+          });
+          assert.equal(footerSocialStyle.labelColor, footerMutedToken, 'Footer social labels must use the active light-theme muted token.');
+          const footerLabelContrast = await page.evaluate(() => {
+            const label = document.querySelector('.site-social-link__label');
+            const rgb = value => value.match(/[0-9.]+/g).slice(0, 3).map(Number);
+            const luminance = channels => channels.map(channel => {
+              const value = channel / 255;
+              return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+            }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+            const foreground = luminance(rgb(getComputedStyle(label).color));
+            const background = luminance(rgb(getComputedStyle(label.parentElement).backgroundColor));
+            return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+          });
+          assert.ok(footerLabelContrast >= 4.5, `Footer social labels must meet WCAG AA contrast; got ${footerLabelContrast.toFixed(2)}:1.`);
           await page.screenshot({ path: 'artifacts/desktop-workspace-light.png', fullPage: true });
 
           const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
