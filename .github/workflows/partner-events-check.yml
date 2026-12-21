@@ -100,3 +100,8 @@ jobs:
 
       - name: Verify YooKassa standalone topup scope
         run: python -m unittest discover -s tests -p 'test_yookassa_partner_topup_type.py' -v
+
+      - name: Verify T-Bank partner routing
+        run: python -m unittest discover -s tests -p 'test_tbank_partner_routing.py' -v
+      - name: Verify cross-provider partner attribution guards
+        run: python -m unittest discover -s tests -p 'test_partner_topup_attribution_guards.py' -v
