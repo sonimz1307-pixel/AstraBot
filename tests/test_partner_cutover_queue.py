@@ -1,6 +1,8 @@
 import os
+import ast
 import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -8,6 +10,20 @@ from app.services.partner_cutover import enqueue_recovered_purchase
 
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):
+    def test_recovery_handoff_precedes_applied_marker(self):
+        tree = ast.parse(Path("yookassa_recovery.py").read_text(encoding="utf-8"))
+        handler = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef)
+                       and node.name == "reconcile_yookassa_payment")
+        handoff = next(node for node in ast.walk(handler) if isinstance(node, ast.Call)
+                       and isinstance(node.func, ast.Name)
+                       and node.func.id == "enqueue_recovered_purchase")
+        marker = next(node for node in ast.walk(handler) if isinstance(node, ast.Call)
+                      and isinstance(node.func, ast.Attribute)
+                      and node.func.attr == "to_thread" and node.args
+                      and isinstance(node.args[0], ast.Name)
+                      and node.args[0].id == "mark_yookassa_payment_applied")
+        self.assertLess(handoff.lineno, marker.lineno)
+
     async def asyncSetUp(self):
         self.enqueue = AsyncMock()
         self.enterContext(patch.dict(sys.modules, {
