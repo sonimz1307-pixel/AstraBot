@@ -392,6 +392,7 @@ async def _wait_for_midjourney_job(job_id: str, *, poll_interval_sec: float = 3.
 
 def _make_midjourney_grid(image_items: List[Tuple[bytes, str]]) -> bytes:
     """Create a 2x2 preview grid for the Telegram gallery."""
+    from contextlib import nullcontext
     from PIL import Image, ImageDraw  # type: ignore
 
     if not image_items:
@@ -406,7 +407,9 @@ def _make_midjourney_grid(image_items: List[Tuple[bytes, str]]) -> bytes:
     for idx, (payload, _ext) in enumerate(image_items[:4], start=1):
         ox, oy = positions[idx - 1]
         with Image.open(BytesIO(payload)) as source:
-            with source.convert("RGB") as img:
+            # Match the previous full decode (including JPEG) without copying RGB.
+            source.load()
+            with (nullcontext(source) if source.mode == "RGB" else source.convert("RGB")) as img:
                 img.thumbnail((cell, cell), Image.LANCZOS)
                 x = ox + (cell - img.width) // 2
                 y = oy + (cell - img.height) // 2

@@ -58,6 +58,14 @@ class GalleryTests(unittest.TestCase):
                 items.append((out.getvalue(), "png"))
         for count in range(1, 5):
             self.assertEqual(env["_make_midjourney_grid"](items[:count]), baseline_grid(items[:count]))
+        mixed = []
+        for mode, fmt in [("RGB", "JPEG"), ("RGBA", "PNG"), ("L", "PNG"), ("P", "PNG")]:
+            with Image.new(mode, (2401, 1351)) as im:
+                im.paste("red" if mode == "RGB" else 1, (0, 0, 1200, 800))
+                out = BytesIO()
+                im.save(out, format=fmt)
+                mixed.append((out.getvalue(), fmt))
+        self.assertEqual(env["_make_midjourney_grid"](mixed), baseline_grid(mixed))
         with self.assertRaises(RuntimeError):
             env["_make_midjourney_grid"]([])
 
