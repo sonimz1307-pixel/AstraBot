@@ -1494,7 +1494,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
                                 raise RuntimeError("Seedance KIE could not link the task to its original debit")
 
                 if job_mode == "omni_reference" or reference_videos or reference_audios:
-                    url = await run_seedance_kie_omni_reference(
+                    omni_request = run_seedance_kie_omni_reference(
                         user_id=int(user_id),
                         model=seedance_model,
                         prompt=prompt,
@@ -1505,6 +1505,9 @@ async def handle_job(job: Dict[str, Any]) -> None:
                         reference_videos=reference_videos,
                         reference_audios=reference_audios,
                     )
+                    # Transfer ownership to the coroutine before it starts uploading.
+                    del reference_images, reference_videos, reference_audios
+                    url = await omni_request
                 elif reference_images:
                     # Image→Video: first image = first_frame_url, second image = last_frame_url.
                     url = await run_seedance_kie_image_to_video(

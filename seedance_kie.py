@@ -693,8 +693,11 @@ async def run_seedance_kie_omni_reference(
         raise SeedanceKieError(f"Seedance supports maximum {SEEDANCE_KIE_MAX_TOTAL_OMNI_REFS} total references")
 
     image_urls = await _upload_files(int(user_id), image_refs, "image", limit=SEEDANCE_KIE_MAX_IMAGE_REFS)
+    del reference_images, image_refs
     video_urls = await _upload_files(int(user_id), video_refs, "video", limit=SEEDANCE_KIE_MAX_VIDEO_REFS)
+    del reference_videos, video_refs
     audio_urls = await _upload_files(int(user_id), audio_refs, "audio", limit=SEEDANCE_KIE_MAX_AUDIO_REFS)
+    del reference_audios, audio_refs
 
     max_audio_ref = _max_prompt_audio_ref_index(prompt)
     if max_audio_ref > len(audio_urls):
