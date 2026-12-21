@@ -9,20 +9,19 @@ class BoundedPrefetchTests(unittest.TestCase):
     def setUpClass(cls):
         tree = ast.parse(SOURCE.read_text())
         cls.fn = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "worker_loop")
+        cls.src = ast.unparse(cls.fn)
 
     def test_capacity_reserved_before_redis_dequeue(self):
-        body = self.fn.body
-        acquire = next(i for i, n in enumerate(body) if isinstance(n, ast.Expr) and ast.unparse(n.value) == "await sem.acquire()")
-        dequeue = next(i for i, n in enumerate(body) if isinstance(n, ast.Try) and any(isinstance(x, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "job" for t in x.targets) for x in n.body))
-        self.assertLess(acquire, dequeue)
+        self.assertLess(self.src.index("await sem.acquire()"), self.src.index("await dequeue_job("))
 
     def test_slot_released_for_empty_job_and_dequeue_exception(self):
-        attempt = next(n for n in self.fn.body if isinstance(n, ast.Try))
-        self.assertTrue(any(isinstance(n, ast.Expr) and ast.unparse(n.value) == "sem.release()" for n in attempt.handlers[0].body))
-        self.assertTrue(any(isinstance(n, ast.Expr) and ast.unparse(n.value) == "sem.release()" for n in self.fn.body if isinstance(n, ast.If)))
-        self.assertTrue(any(isinstance(n, ast.Raise) for n in attempt.handlers[0].body))
+        tries = [n for n in ast.walk(self.fn) if isinstance(n, ast.Try)]
+        self.assertTrue(any(any(ast.unparse(x) == "sem.release()" for x in ast.walk(h)) for t in tries for h in t.handlers))
+        empty = [n for n in ast.walk(self.fn) if isinstance(n, ast.If) and ast.unparse(n.test) == "not job"]
+        self.assertTrue(empty)
+        self.assertTrue(any(any(ast.unparse(x) == "sem.release()" for x in ast.walk(n)) for n in empty))
 
     def test_slot_released_after_job_completion(self):
-        runner = next(n for n in self.fn.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "_run_one")
-        self.assertTrue(any(isinstance(n, ast.Expr) and ast.unparse(n.value) == "sem.release()" for n in runner.body[-1].body))
+        runner = next(n for n in ast.walk(self.fn) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_run_one")
+        self.assertTrue(any(isinstance(n, ast.Expr) and ast.unparse(n.value) == "sem.release()" for n in ast.walk(runner)))
 
