@@ -25,3 +25,10 @@ jobs:
       - run: python scripts/media_load_probe.py --child seed 5 error
       - run: python scripts/media_load_probe.py --child seed 5 cancel
       - run: python scripts/media_load_probe.py --child seed 5 ok 20
+      - name: Compare parent revision on same runner
+        run: |
+          git fetch --no-tags --depth=1 origin cc8f928c8f8881026950a0a3096e34c243b53df0
+          git worktree add --detach /tmp/seedance-parent FETCH_HEAD
+          cd /tmp/seedance-parent
+          python scripts/media_load_probe.py --child seed 5 ok
+          python scripts/media_load_probe.py --child seed 5 ok 20
