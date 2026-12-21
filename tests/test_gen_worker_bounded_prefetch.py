@@ -4,7 +4,7 @@ import unittest
 
 SOURCE = pathlib.Path(__file__).resolve().parents[1] / "worker_gen.py"
 
-class BoundedPrefetchTests(unittest.TestCase):
+class BoundedPrefetchTests(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
         tree = ast.parse(SOURCE.read_text())
@@ -56,3 +56,47 @@ class BoundedPrefetchTests(unittest.TestCase):
         await asyncio.sleep(0.02)
         self.assertEqual(delivered, 8)
         self.assertLessEqual(peak, 2)
+
+    async def test_siteimage_independent_pools(self):
+        import asyncio
+        from collections import Counter
+
+        tree = ast.parse((SOURCE.parent / "worker_workspace_image.py").read_text(encoding="utf8"))
+        names = {"_consume_queue", "_run_acquired_job"}
+        functions = [node for node in tree.body if getattr(node, "name", "") in names]
+        limits = {"image": 3, "gpt": 5, "lite": 2, "seedream": 1, "midjourney": 1}
+        active, fetched = Counter(), Counter()
+        full, release = asyncio.Event(), asyncio.Event()
+
+        async def dequeue_job(*, timeout_sec, queue_names):
+            name = queue_names[0]
+            fetched[name] += 1
+            if fetched[name] > limits[name]:
+                await asyncio.Event().wait()
+            return {"pool": name}
+
+        async def process(job):
+            name = job["pool"]
+            active[name] += 1
+            if sum(active.values()) == sum(limits.values()):
+                full.set()
+            try:
+                await release.wait()
+            finally:
+                active[name] -= 1
+
+        ns = dict(asyncio=asyncio, Dict=dict, Any=object, dequeue_job=dequeue_job)
+        exec(compile(ast.Module(functions, []), "<siteimage>", "exec"), ns)
+        consumers = [asyncio.create_task(ns["_consume_queue"](
+            queue_name=k, sem=asyncio.Semaphore(v), processor=process, queue_label=k))
+            for k, v in limits.items()]
+        try:
+            await asyncio.wait_for(full.wait(), 2)
+            self.assertEqual(active, limits)
+            self.assertEqual(fetched, limits)
+        finally:
+            for task in consumers:
+                task.cancel()
+            release.set()
+            await asyncio.gather(*consumers, return_exceptions=True)
+        self.assertEqual(sum(active.values()), 0)
