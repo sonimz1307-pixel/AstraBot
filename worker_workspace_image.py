@@ -397,37 +397,30 @@ def _make_midjourney_grid(image_items: List[Tuple[bytes, str]]) -> bytes:
     if not image_items:
         raise RuntimeError("no images for grid")
 
-    thumbs = []
     cell = 768
     gap = 10
     bg = (18, 18, 18)
+    grid = Image.new("RGB", (cell * 2 + gap, cell * 2 + gap), bg)
+    positions = [(0, 0), (cell + gap, 0), (0, cell + gap), (cell + gap, cell + gap)]
 
     for idx, (payload, _ext) in enumerate(image_items[:4], start=1):
-        img = Image.open(BytesIO(payload)).convert("RGB")
-        img.thumbnail((cell, cell), Image.LANCZOS)
-        canvas = Image.new("RGB", (cell, cell), bg)
-        x = (cell - img.width) // 2
-        y = (cell - img.height) // 2
-        canvas.paste(img, (x, y))
-        draw = ImageDraw.Draw(canvas)
-        badge = f"#{idx}"
-        draw.rounded_rectangle((16, 16, 92, 62), radius=12, fill=(0, 0, 0))
-        draw.text((30, 27), badge, fill=(255, 255, 255))
-        thumbs.append(canvas)
-
-    while len(thumbs) < 4:
-        thumbs.append(Image.new("RGB", (cell, cell), bg))
-
-    w = cell * 2 + gap
-    h = cell * 2 + gap
-    grid = Image.new("RGB", (w, h), bg)
-    positions = [(0, 0), (cell + gap, 0), (0, cell + gap), (cell + gap, cell + gap)]
-    for img, pos in zip(thumbs[:4], positions):
-        grid.paste(img, pos)
+        ox, oy = positions[idx - 1]
+        with Image.open(BytesIO(payload)) as source:
+            with source.convert("RGB") as img:
+                img.thumbnail((cell, cell), Image.LANCZOS)
+                x = ox + (cell - img.width) // 2
+                y = oy + (cell - img.height) // 2
+                grid.paste(img, (x, y))
+        draw = ImageDraw.Draw(grid)
+        draw.rounded_rectangle((ox + 16, oy + 16, ox + 92, oy + 62), radius=12, fill=(0, 0, 0))
+        draw.text((ox + 30, oy + 27), f"#{idx}", fill=(255, 255, 255))
 
     out = BytesIO()
-    grid.save(out, format="JPEG", quality=92, optimize=True)
-    return out.getvalue()
+    try:
+        grid.save(out, format="JPEG", quality=92, optimize=True)
+        return out.getvalue()
+    finally:
+        grid.close()
 
 
 def _midjourney_grid_keyboard(session_token: str) -> dict:
@@ -597,6 +590,9 @@ async def process_telegram_midjourney_job(job: Dict[str, Any]) -> None:
             "grid_url": grid_url,
         }
         session_token = await register_midjourney_session(session_payload)
+        if session_token:
+            image_items.clear()
+            payload = b""
 
         stop.set()
         try:
