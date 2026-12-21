@@ -2752,28 +2752,27 @@ TG_SEND_MESSAGE_5XX_BACKOFF_SEC = max(0.25, float(os.getenv("TG_SEND_MESSAGE_5XX
 
 # ---------------- Supabase: user state (bot_user_state) ----------------
 # Uses shared client from db_supabase.py (service key).
-_ACTIVITY_TRACK_SEMAPHORE = asyncio.Semaphore(4)
+_ACTIVITY_TRACK_LIMIT = 4
+_ACTIVITY_TRACK_PENDING: set[asyncio.Future] = set()
 
 
-async def _track_user_activity_background(tg_user: Dict[str, Any]) -> None:
-    # Analytics must never hold the Telegram update path. If all four bounded
-    # slots are busy, dropping one last_seen refresh is safer than growing an
-    # unbounded backlog during a Supabase outage.
-    if _ACTIVITY_TRACK_SEMAPHORE.locked():
-        return
-    async with _ACTIVITY_TRACK_SEMAPHORE:
-        try:
-            await asyncio.wait_for(
-                asyncio.to_thread(track_user_activity, dict(tg_user or {})),
-                timeout=SEEDANCE25_DB_READ_TIMEOUT_SECONDS,
-            )
-        except Exception:
-            pass
+def _activity_track_finished(future: asyncio.Future) -> None:
+    _ACTIVITY_TRACK_PENDING.discard(future)
+    if not future.cancelled():
+        future.exception()
 
 
 def _schedule_track_user_activity(tg_user: Dict[str, Any]) -> None:
+    # Reserve capacity before submitting to the executor. A slow database
+    # call retains its slot until completion, not just until a wait timeout.
+    # Activity refreshes are best effort; never queue unlimited refreshes.
+    if len(_ACTIVITY_TRACK_PENDING) >= _ACTIVITY_TRACK_LIMIT:
+        return
     try:
-        asyncio.get_running_loop().create_task(_track_user_activity_background(tg_user))
+        loop = asyncio.get_running_loop()
+        future = loop.run_in_executor(None, track_user_activity, dict(tg_user or {}))
+        _ACTIVITY_TRACK_PENDING.add(future)
+        future.add_done_callback(_activity_track_finished)
     except Exception:
         pass
 
