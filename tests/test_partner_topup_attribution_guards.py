@@ -26,9 +26,10 @@ class PartnerTopupAttributionGuardTests(unittest.TestCase):
 
     def test_yookassa_partner_event_is_limited_to_standalone_topups(self):
         source = function_source("main.py", "_yookassa_post_apply_side_effects")
-        self.assertIn('if payment_type == "topup" and not plan_code:', source)
+        condition = 'if payment_type == "topup" and not plan_code and partner_rewards_mode() == "rub":'
+        self.assertIn(condition, source)
         enqueue = source.index("await _enqueue_partner_topup_event(")
-        guard = source.rindex('if payment_type == "topup" and not plan_code:', 0, enqueue)
+        guard = source.rindex(condition, 0, enqueue)
         self.assertLess(guard, enqueue)
     def test_candidate_schema_limits_rewards_to_topups(self):
         sql = (ROOT / "scripts/partner_token_purchase_events.sql").read_text(encoding="utf-8")
