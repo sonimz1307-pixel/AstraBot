@@ -7,7 +7,7 @@ import os
 import re
 import time
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, BinaryIO, Callable, Dict, List, Optional, Sequence
 
 import httpx
 
@@ -423,11 +423,28 @@ def _upload_public_file(user_id: int, kind: str, idx: int, raw: bytes) -> str:
         raise SeedanceKieError(f"Failed to upload Seedance {kind} reference: {exc}") from exc
 
 
-async def _upload_files(user_id: int, files: Sequence[bytes] | None, kind: str, *, limit: int) -> List[str]:
+class StagedReference:
+    """A job-owned temporary file. Only materialize bytes for the current upload."""
+
+    def __init__(self, stream: BinaryIO):
+        self.stream = stream
+
+    def read(self) -> bytes:
+        self.stream.seek(0)
+        return self.stream.read()
+
+
+def _reference(value: bytes | StagedReference) -> bytes | StagedReference:
+    return value if isinstance(value, StagedReference) else bytes(value)
+
+
+async def _upload_files(user_id: int, files: Sequence[bytes | StagedReference] | None, kind: str, *, limit: int) -> List[str]:
     urls: List[str] = []
     for idx, raw in enumerate(list(files or [])[:limit], start=1):
         if raw:
-            urls.append(_upload_public_file(int(user_id), kind, idx, raw))
+            payload = raw.read() if isinstance(raw, StagedReference) else raw
+            urls.append(_upload_public_file(int(user_id), kind, idx, payload))
+            del payload
     return urls
 
 
@@ -609,28 +626,28 @@ async def run_seedance_kie_image_to_video(
     prompt: str,
     duration: Any,
     aspect_ratio: Any = "16:9",
-    start_frame: bytes | None = None,
-    last_frame: bytes | None = None,
-    reference_images: Sequence[bytes] | None = None,
-    reference_audios: Sequence[bytes] | None = None,
+    start_frame: bytes | StagedReference | None = None,
+    last_frame: bytes | StagedReference | None = None,
+    reference_images: Sequence[bytes | StagedReference] | None = None,
+    reference_audios: Sequence[bytes | StagedReference] | None = None,
     on_task_id: Optional[Callable[[str], Any]] = None,
 ) -> str:
     normalized_model = normalize_seedance_kie_model(model)
-    start_raw = bytes(start_frame) if start_frame else None
-    last_raw = bytes(last_frame) if last_frame else None
-    extra_images = [bytes(item) for item in list(reference_images or []) if item]
-    audio_refs = [bytes(item) for item in list(reference_audios or []) if item]
+    start_raw = _reference(start_frame) if start_frame else None
+    last_raw = _reference(last_frame) if last_frame else None
+    extra_images = [_reference(item) for item in list(reference_images or []) if item]
+    audio_refs = [_reference(item) for item in list(reference_audios or []) if item]
 
     # KIE docs: strict Image→Video and Multimodal Reference-to-Video are mutually exclusive.
     # Audio refs belong to Omni Reference; do not mix them into first/last-frame I2V payloads.
     if audio_refs:
-        refs: List[bytes] = []
+        refs: List[bytes | StagedReference] = []
         if start_raw:
             refs.append(start_raw)
         refs.extend(extra_images)
         if last_raw:
             refs.append(last_raw)
-        return await run_seedance_kie_omni_reference(
+        generation = run_seedance_kie_omni_reference(
             user_id=user_id,
             model=normalized_model,
             prompt=prompt,
@@ -641,7 +658,11 @@ async def run_seedance_kie_image_to_video(
             on_task_id=on_task_id,
         )
 
-    frames: List[bytes] = []
+        del start_frame, last_frame, reference_images, reference_audios
+        del refs, start_raw, last_raw, extra_images, audio_refs
+        return await generation
+
+    frames: List[bytes | StagedReference] = []
     if start_raw:
         frames.append(start_raw)
     frames.extend(extra_images)
@@ -654,7 +675,10 @@ async def run_seedance_kie_image_to_video(
     if len(frames) > 2:
         raise SeedanceKieError("Seedance Image→Video supports maximum 2 images: first frame and optional last frame")
 
+    del start_frame, last_frame, reference_images, reference_audios
+    del start_raw, last_raw, extra_images, audio_refs
     image_urls = await _upload_files(int(user_id), frames, "image", limit=2)
+    del frames
     input_payload = _base_input_payload(prompt=prompt, model=normalized_model, duration=duration, aspect_ratio=aspect_ratio)
     input_payload["first_frame_url"] = image_urls[0]
     if len(image_urls) > 1:
@@ -669,15 +693,15 @@ async def run_seedance_kie_omni_reference(
     prompt: str,
     duration: Any,
     aspect_ratio: Any = "16:9",
-    reference_images: Sequence[bytes] | None = None,
-    reference_videos: Sequence[bytes] | None = None,
-    reference_audios: Sequence[bytes] | None = None,
+    reference_images: Sequence[bytes | StagedReference] | None = None,
+    reference_videos: Sequence[bytes | StagedReference] | None = None,
+    reference_audios: Sequence[bytes | StagedReference] | None = None,
     on_task_id: Optional[Callable[[str], Any]] = None,
 ) -> str:
     normalized_model = normalize_seedance_kie_model(model)
-    image_refs = [bytes(item) for item in list(reference_images or []) if item]
-    video_refs = [bytes(item) for item in list(reference_videos or []) if item]
-    audio_refs = [bytes(item) for item in list(reference_audios or []) if item]
+    image_refs = [_reference(item) for item in list(reference_images or []) if item]
+    video_refs = [_reference(item) for item in list(reference_videos or []) if item]
+    audio_refs = [_reference(item) for item in list(reference_audios or []) if item]
 
     if not image_refs and not video_refs and not audio_refs:
         raise SeedanceKieError("Seedance Omni Reference requires at least one reference")
@@ -692,9 +716,14 @@ async def run_seedance_kie_omni_reference(
     if len(image_refs) + len(video_refs) + len(audio_refs) > SEEDANCE_KIE_MAX_TOTAL_OMNI_REFS:
         raise SeedanceKieError(f"Seedance supports maximum {SEEDANCE_KIE_MAX_TOTAL_OMNI_REFS} total references")
 
+    # Drop local references only. Other callers may reuse their input lists.
+    del reference_images, reference_videos, reference_audios
     image_urls = await _upload_files(int(user_id), image_refs, "image", limit=SEEDANCE_KIE_MAX_IMAGE_REFS)
+    del image_refs
     video_urls = await _upload_files(int(user_id), video_refs, "video", limit=SEEDANCE_KIE_MAX_VIDEO_REFS)
+    del video_refs
     audio_urls = await _upload_files(int(user_id), audio_refs, "audio", limit=SEEDANCE_KIE_MAX_AUDIO_REFS)
+    del audio_refs
 
     max_audio_ref = _max_prompt_audio_ref_index(prompt)
     if max_audio_ref > len(audio_urls):

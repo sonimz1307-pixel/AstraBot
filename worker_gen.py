@@ -5,8 +5,9 @@ import base64
 import shutil
 import subprocess
 import tempfile
+from contextlib import ExitStack
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, BinaryIO, Dict, Optional
 
 import httpx
 
@@ -18,7 +19,7 @@ from nano_banana_pro import handle_nano_banana_pro
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
 from nano_banana_2_piapi import handle_nano_banana_2
 from billing_db import add_tokens, record_seedance_kie_task_id
-from seedance_kie import run_seedance_kie_image_to_video, run_seedance_kie_omni_reference, run_seedance_kie_text_to_video
+from seedance_kie import StagedReference, run_seedance_kie_image_to_video, run_seedance_kie_omni_reference, run_seedance_kie_text_to_video
 
 # --- Telegram ---
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")  # must be set in Render env
@@ -390,7 +391,7 @@ async def tg_send_document_bytes(
 
 async def tg_send_video_bytes(
     chat_id: int,
-    video_bytes: bytes,
+    video_bytes: bytes | BinaryIO,
     *,
     filename: str = "video.mp4",
     caption: Optional[str] = None,
@@ -466,6 +467,29 @@ async def tg_download_file_bytes(file_id: str) -> tuple[bytes, str]:
             ext = "jpg" if e == "jpeg" else e
             break
     return data, ext
+
+
+async def tg_download_file_to_stream(file_id: str, stream: BinaryIO) -> int:
+    """Download Telegram media without retaining the complete HTTP response."""
+    if not TG_FILE:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN not set")
+    file_path = await tg_get_file_path(file_id)
+    if not file_path:
+        raise RuntimeError("Telegram getFile returned no file_path")
+    size = 0
+    try:
+        async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+            async with client.stream("GET", workspace_storage_download_url(f"{TG_FILE}/{file_path}")) as response:
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes(chunk_size=256 * 1024):
+                    stream.write(chunk)
+                    size += len(chunk)
+        stream.seek(0)
+        return size
+    except BaseException:
+        stream.seek(0)
+        stream.truncate(0)
+        raise
 
 
 # --- PiAPI Seedance 2.0 (Text/Image -> Video) ---
@@ -685,10 +709,16 @@ async def tg_send_video_from_url(chat_id: int, video_url: str, caption: str = ""
         if r.status_code < 300 and ok:
             return
 
-    # Fallback: download and upload bytes
+    # Keep large fallback videos out of the Python heap, including during upload.
     try:
-        vb = await http_get_bytes(video_url, timeout=180.0)
-        await tg_send_video_bytes(chat_id, vb, filename="seedance.mp4", caption=caption or None)
+        with tempfile.TemporaryFile(mode="w+b") as video:
+            async with httpx.AsyncClient(timeout=180.0, follow_redirects=True) as client:
+                async with client.stream("GET", workspace_storage_download_url(video_url)) as response:
+                    response.raise_for_status()
+                    async for chunk in response.aiter_bytes(chunk_size=256 * 1024):
+                        video.write(chunk)
+            video.seek(0)
+            await tg_send_video_bytes(chat_id, video, filename="seedance.mp4", caption=caption or None)
         return
     except Exception as e:
         # Last resort: send a plain link
@@ -1451,83 +1481,92 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 video_file_ids = job.get("video_file_ids") or []
                 audio_file_ids = job.get("audio_file_ids") or []
 
-                reference_images: list[bytes] = []
-                reference_videos: list[bytes] = []
-                reference_audios: list[bytes] = []
+                with ExitStack() as staged:
+                    async def collect(ids, limit, *, audio=False):
+                        refs = []
+                        # Reuse downloads within one job and media type only.
+                        by_id = {}
+                        if not isinstance(ids, list):
+                            return refs
+                        for fid in ids[:limit]:
+                            if not isinstance(fid, str) or not fid.strip():
+                                continue
+                            fid = fid.strip()
+                            if fid in by_id:
+                                refs.append(by_id[fid])
+                                continue
+                            stream = staged.enter_context(tempfile.TemporaryFile(mode="w+b"))
+                            if not await tg_download_file_to_stream(fid, stream):
+                                continue
+                            if audio:
+                                raw = _normalize_seedance_kie_audio_ref(stream.read())
+                                stream.seek(0)
+                                stream.truncate(0)
+                                stream.write(raw)
+                                del raw
+                            stream.seek(0)
+                            by_id[fid] = StagedReference(stream)
+                            refs.append(by_id[fid])
+                        return refs
 
-                if isinstance(image_file_ids, list):
-                    for fid in image_file_ids[:7]:
-                        if not isinstance(fid, str) or not fid.strip():
-                            continue
-                        b, _ext = await tg_download_file_bytes(fid.strip())
-                        if b:
-                            reference_images.append(b)
-                if isinstance(video_file_ids, list):
-                    for fid in video_file_ids[:3]:
-                        if not isinstance(fid, str) or not fid.strip():
-                            continue
-                        b, _ext = await tg_download_file_bytes(fid.strip())
-                        if b:
-                            reference_videos.append(b)
-                if isinstance(audio_file_ids, list):
-                    for fid in audio_file_ids[:3]:
-                        if not isinstance(fid, str) or not fid.strip():
-                            continue
-                        b, _ext = await tg_download_file_bytes(fid.strip())
-                        if b:
-                            reference_audios.append(_normalize_seedance_kie_audio_ref(b))
+                    reference_images = await collect(image_file_ids, 7)
+                    reference_videos = await collect(video_file_ids, 3)
+                    reference_audios = await collect(audio_file_ids, 3, audio=True)
 
-                if not seedance_model:
-                    if task_type == "seedance-2-mini":
-                        seedance_model = "seedance-kie-mini"
+                    if not seedance_model:
+                        if task_type == "seedance-2-mini":
+                            seedance_model = "seedance-kie-mini"
+                        else:
+                            seedance_model = "seedance-kie-480p" if task_type == "seedance-2-fast" else "seedance-kie-720p"
+
+                    async def _remember_seedance_kie_task_id(created_task_id: str) -> None:
+                        nonlocal task_id
+                        task_id_text = str(created_task_id or "").strip()
+                        if task_id_text:
+                            task_id = task_id_text
+                            if charge_ref_id and charge_tokens > 0:
+                                linked = await asyncio.to_thread(record_seedance_kie_task_id, charge_ref_id, task_id)
+                                if not linked:
+                                    raise RuntimeError("Seedance KIE could not link the task to its original debit")
+
+                        staged.close()  # Uploads finished before provider polling.
+
+                    if job_mode == "omni_reference" or reference_videos or reference_audios:
+                        generation = run_seedance_kie_omni_reference(
+                            user_id=int(user_id),
+                            model=seedance_model,
+                            prompt=prompt,
+                            duration=duration,
+                            aspect_ratio=aspect_ratio,
+                            on_task_id=_remember_seedance_kie_task_id,
+                            reference_images=reference_images,
+                            reference_videos=reference_videos,
+                            reference_audios=reference_audios,
+                        )
+                    elif reference_images:
+                        # Image→Video: first image = first_frame_url, second image = last_frame_url.
+                        generation = run_seedance_kie_image_to_video(
+                            user_id=int(user_id),
+                            model=seedance_model,
+                            prompt=prompt,
+                            duration=duration,
+                            aspect_ratio=aspect_ratio,
+                            on_task_id=_remember_seedance_kie_task_id,
+                            start_frame=reference_images[0],
+                            last_frame=reference_images[1] if len(reference_images) > 1 else None,
+                            reference_images=None,
+                            reference_audios=None,
+                        )
                     else:
-                        seedance_model = "seedance-kie-480p" if task_type == "seedance-2-fast" else "seedance-kie-720p"
+                        generation = run_seedance_kie_text_to_video(
+                            model=seedance_model,
+                            prompt=prompt,
+                            duration=duration,
+                            aspect_ratio=aspect_ratio,
+                            on_task_id=_remember_seedance_kie_task_id,
+                        )
 
-                async def _remember_seedance_kie_task_id(created_task_id: str) -> None:
-                    nonlocal task_id
-                    task_id_text = str(created_task_id or "").strip()
-                    if task_id_text:
-                        task_id = task_id_text
-                        if charge_ref_id and charge_tokens > 0:
-                            linked = await asyncio.to_thread(record_seedance_kie_task_id, charge_ref_id, task_id)
-                            if not linked:
-                                raise RuntimeError("Seedance KIE could not link the task to its original debit")
-
-                if job_mode == "omni_reference" or reference_videos or reference_audios:
-                    url = await run_seedance_kie_omni_reference(
-                        user_id=int(user_id),
-                        model=seedance_model,
-                        prompt=prompt,
-                        duration=duration,
-                        aspect_ratio=aspect_ratio,
-                        on_task_id=_remember_seedance_kie_task_id,
-                        reference_images=reference_images,
-                        reference_videos=reference_videos,
-                        reference_audios=reference_audios,
-                    )
-                elif reference_images:
-                    # Image→Video: first image = first_frame_url, second image = last_frame_url.
-                    url = await run_seedance_kie_image_to_video(
-                        user_id=int(user_id),
-                        model=seedance_model,
-                        prompt=prompt,
-                        duration=duration,
-                        aspect_ratio=aspect_ratio,
-                        on_task_id=_remember_seedance_kie_task_id,
-                        start_frame=reference_images[0],
-                        last_frame=reference_images[1] if len(reference_images) > 1 else None,
-                        reference_images=None,
-                        reference_audios=None,
-                    )
-                else:
-                    url = await run_seedance_kie_text_to_video(
-                        model=seedance_model,
-                        prompt=prompt,
-                        duration=duration,
-                        aspect_ratio=aspect_ratio,
-                        on_task_id=_remember_seedance_kie_task_id,
-                    )
-
+                    url = await generation
                 url = workspace_storage_public_url(url)
                 stop.set()
                 try:
