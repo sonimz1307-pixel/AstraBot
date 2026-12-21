@@ -8,7 +8,7 @@ SQL = (ROOT / "scripts/partner_token_refund_review.sql").read_text(encoding="utf
 
 
 def without_sql_comments(source: str) -> str:
-    return re.sub(r"--[^\\n]*", "", source)
+    return re.sub(r"--[^\n]*", "", source)
 
 
 class PartnerTokenPostCreditRefundReviewContract(unittest.TestCase):
@@ -35,9 +35,9 @@ class PartnerTokenPostCreditRefundReviewContract(unittest.TestCase):
     def test_review_script_never_mutates_or_creates_financial_records(self):
         clean = without_sql_comments(SQL)
         forbidden = re.compile(
-            r"\\b(?:INSERT\\s+INTO|UPDATE\\s+[\\w.]+\\s+SET|DELETE\\s+FROM|"
-            r"TRUNCATE|CREATE\\s+(?:TABLE|FUNCTION|INDEX)|ALTER\\s+TABLE|"
-            r"DROP\\s+(?:TABLE|FUNCTION))\\b",
+            r"\b(?:INSERT\s+INTO|UPDATE\s+[\w.]+\s+SET|DELETE\s+FROM|"
+            r"TRUNCATE|CREATE\s+(?:TABLE|FUNCTION|INDEX)|ALTER\s+TABLE|"
+            r"DROP\s+(?:TABLE|FUNCTION))\b",
             re.IGNORECASE,
         )
         self.assertIsNone(forbidden.search(clean))
