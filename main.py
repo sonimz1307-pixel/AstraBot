@@ -17858,13 +17858,13 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 return {"ok": True}
 
             try:
-                file_path = await tg_get_file_path(file_id)
-                video_bytes = await tg_download_file_bytes(file_path)
+                await tg_get_file_path(file_id)
             except Exception as e:
                 await tg_send_message(chat_id, f"Ошибка при загрузке видео: {e}", reply_markup=_main_menu_for(user_id))
                 return {"ok": True}
 
-            km["video_bytes"] = video_bytes
+            km.pop("video_bytes", None)
+            km["video_file_id"] = file_id
             try:
                 km["video_duration"] = int(float(vid.get("duration") or 0)) or None
             except Exception:
@@ -18183,13 +18183,13 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 return {"ok": True}
 
             try:
-                file_path = await tg_get_file_path(file_id)
-                video_bytes = await tg_download_file_bytes(file_path)
+                await tg_get_file_path(file_id)
             except Exception as e:
                 await tg_send_message(chat_id, f"Ошибка при загрузке видео: {e}", reply_markup=_main_menu_for(user_id))
                 return {"ok": True}
 
-            km["video_bytes"] = video_bytes
+            km.pop("video_bytes", None)
+            km["video_file_id"] = file_id
             km["video_duration"] = None
             km["step"] = "need_prompt"
             st["kling_mc"] = km
@@ -19792,7 +19792,8 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
             avatar_bytes = km.get("avatar_bytes")
             video_bytes = km.get("video_bytes")
-            if not avatar_bytes or not video_bytes:
+            video_file_id = km.get("video_file_id")
+            if not avatar_bytes or not (video_bytes or video_file_id):
                 await tg_send_message(chat_id, "Не хватает фото или видео. Нажми «🎬 Видео будущего» и начни заново.", reply_markup=_main_menu_for(user_id))
                 return {"ok": True}
 
@@ -19805,6 +19806,14 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             _busy_start(int(user_id), "Kling Motion")
 
             try:
+                if not video_bytes:
+                    try:
+                        video_bytes = await tg_download_file_bytes(await tg_get_file_path(video_file_id))
+                        if not video_bytes:
+                            raise RuntimeError("Empty Telegram video")
+                    except Exception:
+                        await tg_send_message(chat_id, "Не удалось скачать видео. Отправь видео заново.", reply_markup=_main_menu_for(user_id))
+                        return {"ok": True}
                 # настройки Motion Control из WebApp
                 ks = st.get("kling_settings") or {}
                 quality = (ks.get("quality") or "std").lower()
