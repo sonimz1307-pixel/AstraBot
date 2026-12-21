@@ -25,3 +25,34 @@ class BoundedPrefetchTests(unittest.TestCase):
         runner = next(n for n in ast.walk(self.fn) if isinstance(n, ast.AsyncFunctionDef) and n.name == "_run_one")
         self.assertTrue(any(isinstance(n, ast.Expr) and ast.unparse(n.value) == "sem.release()" for n in ast.walk(runner)))
 
+
+    async def test_runtime_never_exceeds_reserved_concurrency(self):
+        import asyncio
+        tree = ast.parse(SOURCE.read_text())
+        fn = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "worker_loop")
+        active = 0
+        peak = 0
+        delivered = 0
+        class StopLoop(Exception):
+            pass
+        async def dequeue_job(*, queue_name, timeout_sec):
+            nonlocal delivered
+            if delivered >= 8:
+                raise StopLoop()
+            delivered += 1
+            return {"job_id": delivered}
+        async def handle_job(job):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.005)
+            active -= 1
+        ns = {"asyncio": asyncio, "Dict": dict, "Any": object,
+              "MAX_CONCURRENCY": 2, "GEN_QUEUE_NAME": "gen",
+              "dequeue_job": dequeue_job, "handle_job": handle_job}
+        exec(compile(ast.Module(body=[fn], type_ignores=[]), "<worker>", "exec"), ns)
+        with self.assertRaises(StopLoop):
+            await asyncio.wait_for(ns["worker_loop"](), timeout=1)
+        await asyncio.sleep(0.02)
+        self.assertEqual(delivered, 8)
+        self.assertLessEqual(peak, 2)
