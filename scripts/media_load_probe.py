@@ -152,6 +152,17 @@ class Probe:
                 response = await client.get("https://offline.invalid/" + fid)
                 return response.content, "jpg"
 
+        async def download_stream(fid, stream):
+            size = 0
+            async with self.client() as client:
+                async with client.stream("GET", "https://offline.invalid/" + fid) as response:
+                    response.raise_for_status()
+                    async for chunk in response.aiter_bytes(chunk_size=256 * 1024):
+                        stream.write(chunk)
+                        size += len(chunk)
+            stream.seek(0)
+            return size
+
         async def create(*args, **kw):
             await self.checkpoint()
             return {"data": {"taskId": "test"}}
@@ -168,7 +179,7 @@ class Probe:
         start = source.index("                " + marker)
         end = source.index("                url = workspace_storage_public_url(url)", start)
         branch = textwrap.indent(textwrap.dedent(source[start:end]), "    ")
-        scope = dict(kie, tg_download_file_bytes=download, ExitStack=ExitStack,
+        scope = dict(kie, tg_download_file_bytes=download, tg_download_file_to_stream=download_stream, ExitStack=ExitStack,
                      tempfile=Mock(TemporaryFile=self.open), image_file_ids=["a", "b", "c"],
                      video_file_ids=["v"], audio_file_ids=[], job_mode="omni_reference",
                      user_id=1, prompt="test", duration=5, aspect_ratio="16:9",

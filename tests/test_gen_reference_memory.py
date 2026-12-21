@@ -39,6 +39,16 @@ class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
 
             return fid.encode() * (4 * MIB), "jpg"
 
+        async def download_stream(fid, stream):
+            self.downloads.append(fid)
+            if failure == "cancel" and len(self.downloads) == 2:
+                raise asyncio.CancelledError()
+            chunk = fid.encode() * (256 * 1024)
+            for _ in range(16):
+                stream.write(chunk)
+            stream.seek(0)
+            return 4 * MIB
+
         def upload(uid, kind, idx, raw):
             if failure == "upload":
                 raise RuntimeError("offline")
@@ -64,7 +74,7 @@ class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
         start = source.index("                with ExitStack() as staged:")
         end = source.index("                url = workspace_storage_public_url(url)", start)
         branch = textwrap.indent(textwrap.dedent(source[start:end]), "    ")
-        scope = dict(vars(kie), tg_download_file_bytes=download, ExitStack=ExitStack,
+        scope = dict(vars(kie), tg_download_file_bytes=download, tg_download_file_to_stream=download_stream, ExitStack=ExitStack,
                      tempfile=Mock(TemporaryFile=open_file),
                      _normalize_seedance_kie_audio_ref=lambda raw: raw,
                      image_file_ids=images, video_file_ids=videos, audio_file_ids=audios,
@@ -146,3 +156,61 @@ class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(omni["reference_image_urls"], ["a", "b"])
         self.assertEqual(omni["reference_audio_urls"], ["s"])
         self.assertEqual(images, [b"a", b"b"])
+
+
+class StreamingDownload(unittest.IsolatedAsyncioTestCase):
+    async def exercise_download(self, failure=None):
+        import ast
+        import httpx
+        from typing import BinaryIO
+
+        class Body(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b"x" * (256 * 1024)
+                if failure == "cancel":
+                    raise asyncio.CancelledError()
+                if failure == "network":
+                    raise httpx.ReadError("offline")
+                yield b"tail"
+
+        async def handler(request):
+            return httpx.Response(503 if failure == "status" else 200, stream=Body())
+
+        async def get_path(fid):
+            return "file.jpg"
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        source = ast.parse((ROOT / "worker_gen.py").read_text(encoding="utf8"))
+        source.body = [node for node in source.body
+                       if getattr(node, "name", "") == "tg_download_file_to_stream"]
+        scope = dict(BinaryIO=BinaryIO, TG_FILE="https://offline.invalid",
+                     tg_get_file_path=get_path, workspace_storage_download_url=str,
+                     httpx=Mock(AsyncClient=lambda **kwargs: client))
+        exec(compile(source, "stream_download", "exec"), scope)
+        with tempfile.TemporaryFile(mode="w+b") as stream:
+            if failure:
+                error = {"cancel": asyncio.CancelledError, "network": httpx.ReadError,
+                         "status": httpx.HTTPStatusError}[failure]
+                with self.assertRaises(error):
+                    await scope["tg_download_file_to_stream"]("a", stream)
+                self.assertEqual(stream.tell(), 0)
+                self.assertEqual(stream.read(), b"")
+            else:
+                size = await scope["tg_download_file_to_stream"]("a", stream)
+                self.assertEqual(size, 256 * 1024 + 4)
+                self.assertEqual(stream.tell(), 0)
+                self.assertEqual(stream.read(), b"x" * (256 * 1024) + b"tail")
+        self.assertTrue(client.is_closed)
+
+    async def test_stream_success(self):
+        await self.exercise_download()
+
+    async def test_stream_network_failure(self):
+        await self.exercise_download("network")
+
+    async def test_stream_cancellation(self):
+        await self.exercise_download("cancel")
+
+    async def test_stream_http_error(self):
+        await self.exercise_download("status")
+
