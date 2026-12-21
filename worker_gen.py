@@ -450,6 +450,26 @@ async def http_get_bytes(url: str, *, timeout: float = 120.0) -> bytes:
         return r.content
 
 
+async def _load_references(file_ids, limit: int, transform=None) -> list[bytes]:
+    """Reuse successful downloads within one media list, preserving input slots."""
+    if not isinstance(file_ids, list):
+        return []
+    result = []
+    cache = {}
+    for value in file_ids[:limit]:
+        if not isinstance(value, str) or not value.strip():
+            continue
+        fid = value.strip()
+        if fid not in cache:
+            data, _ = await tg_download_file_bytes(fid)
+            if not data:
+                continue
+            cache[fid] = transform(data) if transform else data
+            del data
+        result.append(cache[fid])
+    return result
+
+
 async def tg_download_file_bytes(file_id: str) -> tuple[bytes, str]:
     """Download a Telegram file by file_id. Returns (bytes, guessed_ext)."""
     if not TG_FILE:
@@ -1451,31 +1471,11 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 video_file_ids = job.get("video_file_ids") or []
                 audio_file_ids = job.get("audio_file_ids") or []
 
-                reference_images: list[bytes] = []
-                reference_videos: list[bytes] = []
-                reference_audios: list[bytes] = []
-
-                if isinstance(image_file_ids, list):
-                    for fid in image_file_ids[:7]:
-                        if not isinstance(fid, str) or not fid.strip():
-                            continue
-                        b, _ext = await tg_download_file_bytes(fid.strip())
-                        if b:
-                            reference_images.append(b)
-                if isinstance(video_file_ids, list):
-                    for fid in video_file_ids[:3]:
-                        if not isinstance(fid, str) or not fid.strip():
-                            continue
-                        b, _ext = await tg_download_file_bytes(fid.strip())
-                        if b:
-                            reference_videos.append(b)
-                if isinstance(audio_file_ids, list):
-                    for fid in audio_file_ids[:3]:
-                        if not isinstance(fid, str) or not fid.strip():
-                            continue
-                        b, _ext = await tg_download_file_bytes(fid.strip())
-                        if b:
-                            reference_audios.append(_normalize_seedance_kie_audio_ref(b))
+                reference_images = await _load_references(image_file_ids, 7)
+                reference_videos = await _load_references(video_file_ids, 3)
+                reference_audios = await _load_references(
+                    audio_file_ids, 3, _normalize_seedance_kie_audio_ref
+                )
 
                 if not seedance_model:
                     if task_type == "seedance-2-mini":
