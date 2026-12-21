@@ -1,5 +1,5 @@
 import asyncio
-import base64
+from app.services.dl2k_body import dl2k_body
 import json
 import os
 import time
@@ -253,14 +253,12 @@ async def register_dl2k_slot(chat_id: int, user_id: int, image_bytes: bytes) -> 
     headers: Dict[str, str] = {}
     if INTERNAL_API_KEY:
         headers["x-internal-key"] = INTERNAL_API_KEY
-    payload = {
-        "chat_id": int(chat_id),
-        "user_id": int(user_id),
-        "bytes_b64": base64.b64encode(image_bytes).decode("ascii"),
-    }
+    body, length = dl2k_body(chat_id, user_id, image_bytes)
+    headers.update({"Content-Type": "application/json", "Content-Length": str(length)})
+
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
-            r = await client.post(f"{MAIN_INTERNAL_URL}/internal/dl2k", json=payload, headers=headers)
+            r = await client.post(f"{MAIN_INTERNAL_URL}/internal/dl2k", content=body, headers=headers)
         if r.status_code != 200:
             return None
         data = r.json()
