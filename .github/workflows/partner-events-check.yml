@@ -79,6 +79,12 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_partner_token_economics.py' -v
       - name: Verify offline partner token credit, provider refund evidence and ledger idempotency in PostgreSQL
         run: python scripts/check_partner_credit_pg.py
+      - name: Verify manual review RPC in disposable PostgreSQL
+        env:
+          PGPASSWORD: ci_only_password
+        run: |
+          createdb -h 127.0.0.1 -U postgres nabex_manual_review_test
+          psql -h 127.0.0.1 -U postgres -d nabex_manual_review_test -f tests/sql/partner_manual_review_fixture.sql
       - name: Verify atomic partner migration builder
         run: python -m unittest discover -s tests -p 'test_partner_token_migration_builder.py' -v
       - name: Verify opt-in token reward delivery bridge
