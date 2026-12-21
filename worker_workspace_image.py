@@ -1,5 +1,5 @@
 import asyncio
-from app.services.dl2k_body import dl2k_body
+from app.services.dl2k_body import dl2k_body, sends_original_document
 import json
 import os
 import time
@@ -230,7 +230,7 @@ async def tg_send_photo_bytes(
     safe_filename = str(filename or f"result.{ext}").strip() or f"result.{ext}"
     safe_mime = str(mime_type or _image_mime_type(ext)).strip() or _image_mime_type(ext)
 
-    if ext != "jpg" or len(photo_bytes or b"") > 9_500_000:
+    if sends_original_document(ext, len(photo_bytes or b"")):
         return await tg_send_document_bytes(chat_id, photo_bytes, filename=safe_filename, caption=caption, reply_markup=_document_reply_markup(reply_markup))
 
     data: Dict[str, Any] = {"chat_id": str(chat_id)}
@@ -253,6 +253,9 @@ async def register_dl2k_slot(chat_id: int, user_id: int, image_bytes: bytes) -> 
     headers: Dict[str, str] = {}
     if INTERNAL_API_KEY:
         headers["x-internal-key"] = INTERNAL_API_KEY
+    if sends_original_document(_detect_image_ext_from_bytes(image_bytes), len(image_bytes)):
+        return None
+
     body, length = dl2k_body(chat_id, user_id, image_bytes)
     headers.update({"Content-Type": "application/json", "Content-Length": str(length)})
 
