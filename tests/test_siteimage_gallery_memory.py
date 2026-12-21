@@ -60,3 +60,15 @@ class GalleryTests(unittest.TestCase):
             self.assertEqual(env["_make_midjourney_grid"](items[:count]), baseline_grid(items[:count]))
         with self.assertRaises(RuntimeError):
             env["_make_midjourney_grid"]([])
+
+    def test_originals_retained_for_fallback(self):
+        tree = ast.parse((pathlib.Path(__file__).resolve().parents[1] / "worker_workspace_image.py").read_text())
+        fn = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "process_telegram_midjourney_job")
+        block = next(n for n in ast.walk(fn) if isinstance(n, ast.If) and isinstance(n.test, ast.Name) and n.test.id == "session_token" and any(isinstance(x, ast.Expr) and isinstance(x.value, ast.Call) and isinstance(x.value.func, ast.Attribute) and x.value.func.attr == "clear" for x in n.body))
+        code = compile(ast.Module(body=[block], type_ignores=[]), "<release>", "exec")
+        for token in ("session", None, ""):
+            items = [(b"original", "jpg")]
+            env = dict(session_token=token, image_items=items, payload=b"original")
+            exec(code, env)
+            self.assertEqual(items, [] if token else [(b"original", "jpg")])
+            self.assertEqual(env["payload"], b"" if token else b"original")
