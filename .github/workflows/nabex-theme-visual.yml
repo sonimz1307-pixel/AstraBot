@@ -1,0 +1,266 @@
+name: NABEX theme browser visual checks
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'web_workspace_frontend/**'
+      - '.github/workflows/nabex-theme-visual.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser-visual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Playwright
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Start local static preview
+        run: |
+          python3 -m http.server 4173 --directory web_workspace_frontend > /tmp/nabex-preview.log 2>&1 &
+          echo $! > /tmp/nabex-preview.pid
+          for i in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4173/index.html > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/nabex-preview.log
+          exit 1
+      - name: Verify themes and capture browser screenshots
+        run: |
+          mkdir -p artifacts
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright';
+          import assert from 'node:assert/strict';
+
+          const browser = await chromium.launch({ headless: true });
+          const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
+          const pageErrors = [];
+          page.on('pageerror', error => pageErrors.push(error.message));
+
+          await page.addInitScript(() => {
+            // Seed only once per tab. Re-seeding on every navigation would overwrite
+            // the light preference under test and create a false persistence failure.
+            if (sessionStorage.getItem('__nabexThemeTestSeeded') !== '1') {
+              localStorage.setItem('nabex:interfaceTheme', 'dark');
+              sessionStorage.setItem('__nabexThemeTestSeeded', '1');
+            }
+          });
+          await page.goto('http://127.0.0.1:4173/index.html', { waitUntil: 'domcontentloaded' });
+          await page.locator('body').waitFor();
+          await page.waitForTimeout(1200);
+
+          const dark = await page.evaluate(() => ({
+            theme: document.documentElement.dataset.theme,
+            bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
+            stylesheet: [...document.styleSheets].some(sheet => sheet.href?.includes('nabex-dark-theme.css'))
+          }));
+          assert.equal(dark.theme, 'dark', 'Dark theme should initialize from saved preference');
+          assert.equal(dark.bg, '#11100f', 'Dark theme palette variable should be applied');
+          assert.equal(dark.stylesheet, true, 'New dark theme stylesheet should be loaded');
+          await page.screenshot({ path: 'artifacts/desktop-dark.png', fullPage: true });
+
+          await page.locator('[data-header-action="toggle-theme"]:visible').first().click();
+          await page.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+          assert.equal(await page.evaluate(() => localStorage.getItem('nabex:interfaceTheme')), 'light');
+          assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()), '#f7f4ee');
+          const lightShowcase = await page.locator('#showcaseStudios').evaluate(el => ({
+            backgroundImage: getComputedStyle(el).backgroundImage,
+            headingColor: getComputedStyle(el.querySelector('.section-head h2')).color,
+            backgroundRadius: getComputedStyle(el).borderRadius
+          }));
+          console.log('LIGHT_SHOWCASE_DIAGNOSTIC:', JSON.stringify(lightShowcase));
+          assert.match(lightShowcase.backgroundImage, /linear-gradient/, 'Light showcase should have its own warm surface');
+          assert.equal(lightShowcase.headingColor, 'rgb(43, 34, 23)', 'Light showcase heading should use readable dark text');
+          await page.screenshot({ path: 'artifacts/desktop-light.png', fullPage: true });
+
+          await page.reload({ waitUntil: 'networkidle' });
+          await page.waitForTimeout(500);
+          const reloadState = await page.evaluate(() => ({
+            theme: document.documentElement.dataset.theme || null,
+            savedTheme: localStorage.getItem('nabex:interfaceTheme'),
+            premiumHeaderLoaded: [...document.scripts].some(script => script.src.includes('premium-header.js')),
+            headerPresent: Boolean(document.querySelector('.site-topbar--premium')),
+            themeControls: document.querySelectorAll('[data-header-action="toggle-theme"]').length
+          }));
+          console.log('THEME_RELOAD_DIAGNOSTIC:', JSON.stringify(reloadState));
+          assert.equal(reloadState.savedTheme, 'light', 'Theme preference should persist in localStorage after reload');
+          assert.equal(reloadState.theme, 'light', 'Light theme should be restored after reload');
+
+          const openWorkspace = page.locator('[data-action="open-workspace"]').first();
+          assert.equal(await openWorkspace.count(), 1, 'Workspace entry control should exist');
+          await openWorkspace.click();
+          await page.waitForFunction(() => document.body.classList.contains('workspace-view'));
+          const telegramFallback = page.locator('.auth-social-btn--telegram .auth-telegram-fallback').first();
+          await telegramFallback.waitFor({ state: 'visible' });
+          const telegramFallbackStyle = await telegramFallback.evaluate(el => ({
+            color: getComputedStyle(el).color,
+            iconColor: getComputedStyle(el.querySelector('.auth-social-icon')).color
+          }));
+          assert.equal(telegramFallbackStyle.color, 'rgb(49, 39, 27)', 'Telegram login fallback text must remain readable in light theme');
+          assert.equal(telegramFallbackStyle.iconColor, 'rgb(20, 107, 145)', 'Telegram icon must use a readable blue in light theme');
+          const footerSocialStyle = await page.locator('.site-social-link').first().evaluate(el => ({
+            background: getComputedStyle(el).backgroundColor,
+            color: getComputedStyle(el.querySelector('strong')).color,
+            labelColor: getComputedStyle(el.querySelector('.site-social-link__label')).color
+          }));
+          assert.equal(footerSocialStyle.background, 'rgba(255, 254, 250, 0.96)', 'Footer social cards must use a light surface in light theme');
+          assert.equal(footerSocialStyle.color, 'rgb(43, 34, 23)', 'Footer social account text must remain readable in light theme');
+          const footerMutedToken = await page.evaluate(() => {
+            const token = getComputedStyle(document.documentElement).getPropertyValue('--muted').trim();
+            const probe = document.createElement('span');
+            probe.style.color = token;
+            document.body.appendChild(probe);
+            const resolved = getComputedStyle(probe).color;
+            probe.remove();
+            return resolved;
+          });
+          assert.equal(footerSocialStyle.labelColor, footerMutedToken, 'Footer social labels must use the active light-theme muted token.');
+          const footerLabelContrast = await page.evaluate(() => {
+            const label = document.querySelector('.site-social-link__label');
+            const rgb = value => value.match(/[0-9.]+/g).slice(0, 3).map(Number);
+            const luminance = channels => channels.map(channel => {
+              const value = channel / 255;
+              return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+            }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+            const foreground = luminance(rgb(getComputedStyle(label).color));
+            const background = luminance(rgb(getComputedStyle(label.parentElement).backgroundColor));
+            return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+          });
+          assert.ok(footerLabelContrast >= 4.5, `Footer social labels must meet WCAG AA contrast; got ${footerLabelContrast.toFixed(2)}:1.`);
+          await page.screenshot({ path: 'artifacts/desktop-workspace-light.png', fullPage: true });
+
+          const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+          assert.equal(desktopOverflow, false, 'Desktop page should not overflow horizontally');
+          assert.deepEqual(pageErrors, [], 'Desktop should not emit uncaught JavaScript errors');
+
+          const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
+          const mobilePageErrors = [];
+          mobile.on('pageerror', error => mobilePageErrors.push(error.message));
+          await mobile.addInitScript(() => localStorage.setItem('nabex:interfaceTheme', 'dark'));
+          await mobile.goto('http://127.0.0.1:4173/index.html', { waitUntil: 'domcontentloaded' });
+          await mobile.waitForFunction(
+            () => document.body.classList.contains('mobile-splash-gone')
+              || document.documentElement.classList.contains('mobile-splash-seen'),
+            { timeout: 20000 }
+          );
+          if (!await mobile.locator('body').evaluate(el => el.classList.contains('workspace-view'))) {
+            const mobileWorkspaceEntry = mobile.locator('[data-action="open-workspace"]:visible').first();
+            assert.equal(await mobileWorkspaceEntry.count(), 1, 'Mobile Workspace entry control should exist after splash');
+            await mobileWorkspaceEntry.click();
+          }
+          await mobile.waitForFunction(
+            () => document.body.classList.contains('workspace-view')
+              && Boolean(document.querySelector('.mobile-appbar'))
+              && Boolean(document.querySelector('.workspace-shell')),
+            { timeout: 20000 }
+          );
+          assert.equal(await mobile.locator('.workspace-shell').isVisible(), true, 'Mobile Workspace shell should be visible');
+          assert.equal(await mobile.locator('.mobile-appbar').isVisible(), true, 'Mobile app bar should be visible');
+          assert.equal(await mobile.evaluate(() => document.documentElement.dataset.theme), 'dark');
+          const assertComposerClearOfNavigation = async (theme) => {
+            const sendButton = mobile.locator('[data-action="send-chat"]');
+            const chatInput = mobile.locator('#chatInput');
+            const navigation = mobile.locator('.mobile-bottom-bar');
+            assert.equal(await sendButton.count(), 1, 'Chat send button must exist');
+            assert.equal(await chatInput.count(), 1, 'Chat input must exist');
+            assert.equal(await navigation.count(), 1, 'Mobile bottom navigation must exist');
+            await sendButton.scrollIntoViewIfNeeded();
+            const geometry = await mobile.evaluate(() => {
+              const send = document.querySelector('[data-action="send-chat"]');
+              const input = document.querySelector('#chatInput');
+              const nav = document.querySelector('.mobile-bottom-bar');
+              if (!send || !input || !nav) return null;
+              const rect = element => {
+                const r = element.getBoundingClientRect();
+                return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+              };
+              return { send: rect(send), input: rect(input), nav: rect(nav) };
+            });
+            assert.ok(geometry, 'Composer and navigation geometry must be measurable');
+            const overlaps = element =>
+              element.bottom > geometry.nav.top + 1
+              && element.top < geometry.nav.bottom - 1
+              && element.right > geometry.nav.left + 1
+              && element.left < geometry.nav.right - 1;
+            assert.equal(overlaps(geometry.send), false, `Mobile navigation must not cover the send button in ${theme} theme`);
+            assert.equal(overlaps(geometry.input), false, `Mobile navigation must not cover the chat input in ${theme} theme`);
+          };
+          await assertComposerClearOfNavigation('dark');
+          const workspaceBottomSpace = await mobile.locator('.workspace-section').evaluate(el => ({
+            paddingBottom: parseFloat(getComputedStyle(el).paddingBottom),
+            scrollHeight: el.scrollHeight,
+            clientHeight: el.clientHeight
+          }));
+          assert.ok(workspaceBottomSpace.paddingBottom >= 80, 'Mobile Workspace must reserve enough scroll space below fixed navigation');
+
+          const settingsTab = mobile.locator('[data-action="mobile-open-settings"]');
+          assert.equal(await settingsTab.isEnabled(), true, 'Settings tab should be available in chat Workspace');
+          await settingsTab.click();
+          await mobile.waitForFunction(() => document.body.classList.contains('mobile-sheet-open'));
+          await mobile.waitForFunction(() => {
+            const sheet = document.querySelector('.inspector');
+            if (!sheet) return false;
+            const transform = new DOMMatrixReadOnly(getComputedStyle(sheet).transform);
+            return Math.abs(transform.m42) < 1;
+          });
+          assert.equal(await mobile.locator('.mobile-sheet-backdrop').isVisible(), true, 'Settings sheet backdrop should open');
+          const sheetGeometry = await mobile.locator('.inspector').evaluate(el => {
+            const rect = el.getBoundingClientRect();
+            return {
+              top: rect.top,
+              bottom: rect.bottom,
+              viewportHeight: window.innerHeight,
+              visible: getComputedStyle(el).display !== 'none' && rect.height > 0,
+              navDisplay: getComputedStyle(document.querySelector('.mobile-bottom-bar')).display
+            };
+          });
+          assert.equal(sheetGeometry.visible, true, 'Settings sheet must be visible when opened');
+          assert.ok(sheetGeometry.top >= 0 && sheetGeometry.bottom <= sheetGeometry.viewportHeight + 1, 'Settings sheet must fit inside the mobile viewport');
+          assert.equal(sheetGeometry.navDisplay, 'none', 'Bottom navigation must hide while the settings sheet is open');
+          const closeSheet = mobile.locator('button[data-action="mobile-close-sheet"]:visible');
+          assert.equal(await closeSheet.count(), 1, 'Settings sheet should expose exactly one visible close button');
+          await closeSheet.click();
+          await mobile.waitForFunction(() => !document.body.classList.contains('mobile-sheet-open'));
+          await mobile.waitForFunction(() => {
+            const inspector = document.querySelector('.inspector');
+            return inspector && inspector.getBoundingClientRect().top >= window.innerHeight - 1;
+          }, { timeout: 5000 });
+          assert.equal(await mobile.locator('.mobile-sheet-backdrop').isVisible(), false, 'Settings sheet should close cleanly');
+          const closedSheetState = await mobile.evaluate(() => ({
+            inspectorTop: document.querySelector('.inspector').getBoundingClientRect().top,
+            viewportHeight: window.innerHeight,
+            bottomNavigationDisplay: getComputedStyle(document.querySelector('.mobile-bottom-bar')).display
+          }));
+          assert.ok(closedSheetState.inspectorTop >= closedSheetState.viewportHeight - 1, 'Closed inspector sheet must be translated below the mobile viewport');
+          assert.notEqual(closedSheetState.bottomNavigationDisplay, 'none', 'Bottom navigation must return after closing the settings sheet');
+
+          await mobile.screenshot({ path: 'artifacts/mobile-dark.png', fullPage: true });
+          await mobile.locator('[data-header-action="toggle-theme"]:visible').first().click();
+          await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'light');
+          await assertComposerClearOfNavigation('light');
+          await mobile.screenshot({ path: 'artifacts/mobile-light.png', fullPage: true });
+          const mobileOverflow = await mobile.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+          assert.equal(mobileOverflow, false, 'Mobile page should not overflow horizontally');
+          assert.deepEqual(pageErrors, [], 'Desktop page should not emit uncaught JavaScript errors');
+          assert.deepEqual(mobilePageErrors, [], 'Mobile page should not emit uncaught JavaScript errors');
+
+          await browser.close();
+          JS
+      - name: Upload visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nabex-theme-browser-screenshots
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 7

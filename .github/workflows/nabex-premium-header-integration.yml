@@ -1,0 +1,44 @@
+name: NABEX global dark theme checks
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'web_workspace_frontend/**'
+      - '.github/workflows/nabex-premium-header-integration.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  theme:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate frontend JavaScript
+        run: node --check web_workspace_frontend/app.js
+      - name: Validate theme stylesheet and HTML wiring
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          css = Path('web_workspace_frontend/nabex-dark-theme.css').read_text()
+          html = Path('web_workspace_frontend/index.html').read_text()
+          depth = 0
+          for char in css:
+              if char == '{':
+                  depth += 1
+              elif char == '}':
+                  depth -= 1
+              if depth < 0:
+                  raise SystemExit('CSS contains an unmatched closing brace')
+          if depth != 0:
+              raise SystemExit(f'CSS brace balance is {depth}')
+          if html.count('nabex-dark-theme.css?v=warm-graphite-20261219-v1') != 1:
+              raise SystemExit('Theme stylesheet must be linked exactly once')
+          if 'data-theme="dark"' not in css or 'data-theme="light"' not in Path('web_workspace_frontend/premium-theme.css').read_text():
+              raise SystemExit('Expected both dark and light theme selectors')
+          print('Theme stylesheet wiring and structural checks passed')
+          PY
