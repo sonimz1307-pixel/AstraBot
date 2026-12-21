@@ -105,3 +105,6 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_tbank_partner_routing.py' -v
       - name: Verify cross-provider partner attribution guards
         run: python -m unittest discover -s tests -p 'test_partner_topup_attribution_guards.py' -v
+
+      - name: Verify manual refund review candidate
+        run: python -m unittest discover -s tests -p 'test_partner_manual_review*.py' -v

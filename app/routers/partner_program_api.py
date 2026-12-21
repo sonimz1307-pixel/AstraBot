@@ -3,13 +3,13 @@ from __future__ import annotations
 import os
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Literal
 
 try:
     from zoneinfo import ZoneInfo
 except Exception:  # pragma: no cover
     ZoneInfo = None
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -66,6 +66,43 @@ class PartnerRoute(APIRoute):
 
 
 router = APIRouter(prefix="/api/partner", tags=["partner-program"], route_class=PartnerRoute)
+
+
+class PartnerRefundReviewPayload(BaseModel):
+    request_id: UUID
+    decision: Literal["reviewed_no_adjustment", "escalate"]
+    evidence_reference: str = Field(..., min_length=1, max_length=500)
+
+
+@router.post("/admin/refund-reviews/{event_id}")
+async def partner_record_refund_review(
+    event_id: UUID,
+    payload: PartnerRefundReviewPayload,
+    x_tg_initdata: str = Header("", alias="X-TG-INITDATA"),
+) -> Dict[str, Any]:
+    # Keep the candidate endpoint unavailable until its schema and access are reviewed.
+    if os.getenv("PARTNER_MANUAL_REVIEW_ENABLED", "") != "1":
+        raise HTTPException(status_code=404, detail="Not found")
+    from app.routers.prompts_admin import _check_telegram_init_data, ADMIN_IDS
+    from app.services.partner_manual_review import reviewer_identity, record_review
+    import asyncio
+
+    verified = _check_telegram_init_data(x_tg_initdata)
+    try:
+        reviewer = reviewer_identity(verified, ADMIN_IDS, int(datetime.now(timezone.utc).timestamp()))
+    except ValueError:
+        raise HTTPException(status_code=403, detail="Reviewer identity required") from None
+    try:
+        receipt = await asyncio.to_thread(
+            record_review, supabase, request_id=payload.request_id, event_id=event_id,
+            reviewer_id=reviewer, decision=payload.decision,
+            evidence_reference=payload.evidence_reference,
+        )
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid review") from None
+    except Exception:
+        raise HTTPException(status_code=503, detail="Review receipt not confirmed") from None
+    return {"ok": True, "request_id": receipt}
 
 PARTNER_EVENTS_QUEUE_NAME = (os.getenv("PARTNER_EVENTS_QUEUE_NAME", "partner_events") or "partner_events").strip() or "partner_events"
 
