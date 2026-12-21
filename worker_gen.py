@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, BinaryIO, Dict, Optional
 
 import httpx
 
@@ -390,7 +390,7 @@ async def tg_send_document_bytes(
 
 async def tg_send_video_bytes(
     chat_id: int,
-    video_bytes: bytes,
+    video_bytes: bytes | BinaryIO,
     *,
     filename: str = "video.mp4",
     caption: Optional[str] = None,
@@ -685,10 +685,16 @@ async def tg_send_video_from_url(chat_id: int, video_url: str, caption: str = ""
         if r.status_code < 300 and ok:
             return
 
-    # Fallback: download and upload bytes
+    # Keep large fallback videos out of the Python heap, including during upload.
     try:
-        vb = await http_get_bytes(video_url, timeout=180.0)
-        await tg_send_video_bytes(chat_id, vb, filename="seedance.mp4", caption=caption or None)
+        with tempfile.TemporaryFile(mode="w+b") as video:
+            async with httpx.AsyncClient(timeout=180.0, follow_redirects=True) as client:
+                async with client.stream("GET", workspace_storage_download_url(video_url)) as response:
+                    response.raise_for_status()
+                    async for chunk in response.aiter_bytes(chunk_size=256 * 1024):
+                        video.write(chunk)
+            video.seek(0)
+            await tg_send_video_bytes(chat_id, video, filename="seedance.mp4", caption=caption or None)
         return
     except Exception as e:
         # Last resort: send a plain link
