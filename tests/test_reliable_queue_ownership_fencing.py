@@ -28,6 +28,9 @@ class ReliableQueueOwnershipFencingTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         try:
+            # Close the module-level Redis client used by queue_redis before
+            # the IsolatedAsyncioTestCase event loop is torn down.
+            await qr._reset_redis_client()
             await self.redis.delete(self.stream, self.dedupe)
         finally:
             await self.redis.aclose()
