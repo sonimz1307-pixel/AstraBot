@@ -469,6 +469,29 @@ async def tg_download_file_bytes(file_id: str) -> tuple[bytes, str]:
     return data, ext
 
 
+async def tg_download_file_to_stream(file_id: str, stream: BinaryIO) -> int:
+    """Download Telegram media without retaining the complete HTTP response."""
+    if not TG_FILE:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN not set")
+    file_path = await tg_get_file_path(file_id)
+    if not file_path:
+        raise RuntimeError("Telegram getFile returned no file_path")
+    size = 0
+    try:
+        async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+            async with client.stream("GET", workspace_storage_download_url(f"{TG_FILE}/{file_path}")) as response:
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes(chunk_size=256 * 1024):
+                    stream.write(chunk)
+                    size += len(chunk)
+        stream.seek(0)
+        return size
+    except BaseException:
+        stream.seek(0)
+        stream.truncate(0)
+        raise
+
+
 # --- PiAPI Seedance 2.0 (Text/Image -> Video) ---
 PIAPI_BASE_URL = os.getenv("PIAPI_BASE_URL", "https://api.piapi.ai").strip().rstrip("/")
 PIAPI_API_KEY = os.getenv("PIAPI_API_KEY", "").strip()
@@ -1472,14 +1495,16 @@ async def handle_job(job: Dict[str, Any]) -> None:
                             if fid in by_id:
                                 refs.append(by_id[fid])
                                 continue
-                            raw, _ = await tg_download_file_bytes(fid)
-                            if not raw:
+                            stream = staged.enter_context(tempfile.TemporaryFile(mode="w+b"))
+                            if not await tg_download_file_to_stream(fid, stream):
                                 continue
                             if audio:
-                                raw = _normalize_seedance_kie_audio_ref(raw)
-                            stream = staged.enter_context(tempfile.TemporaryFile(mode="w+b"))
-                            stream.write(raw)
-                            del raw
+                                raw = _normalize_seedance_kie_audio_ref(stream.read())
+                                stream.seek(0)
+                                stream.truncate(0)
+                                stream.write(raw)
+                                del raw
+                            stream.seek(0)
                             by_id[fid] = StagedReference(stream)
                             refs.append(by_id[fid])
                         return refs
