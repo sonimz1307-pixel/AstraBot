@@ -85,5 +85,9 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_partner_token_delivery.py' -v
       - name: Verify partner payment cutover and recovery
         run: python -m unittest discover -s tests -p 'test_partner_cutover*.py' -v
+      - name: Run test_partner_token_post_credit_refund_review.py
+        run: python -m unittest discover -s tests -p 'test_partner_token_post_credit_refund_review.py' -v
+      - name: Run test_partner_token_provider_allowlist.py
+        run: python -m unittest discover -s tests -p 'test_partner_token_provider_allowlist.py' -v
       - name: Compile partner queue code
         run: python -m py_compile worker_chat.py worker_partner_events.py app/services/partner_program.py app/services/partner_refund_evidence.py app/services/partner_token_delivery.py
