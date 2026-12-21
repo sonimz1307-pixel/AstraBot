@@ -97,3 +97,6 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_partner_token_post_credit_refund_review.py' -v
       - name: Verify partner provider allowlist
         run: python -m unittest discover -s tests -p 'test_partner_token_provider_allowlist.py' -v
+
+      - name: Verify YooKassa standalone topup scope
+        run: python -m unittest discover -s tests -p 'test_yookassa_partner_topup_type.py' -v
