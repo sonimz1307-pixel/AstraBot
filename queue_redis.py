@@ -1281,36 +1281,73 @@ return 0
 
 
 async def ack_reliable_job(*, queue_name: str, job: Dict[str, Any]) -> bool:
+    """ACK only while the caller still owns the pending Stream entry.
+
+    A reclaimed job may still be running in its previous consumer.  Fencing the
+    ACK in Redis prevents that stale worker from deleting work now owned by a
+    replacement consumer.
+    """
     message_id = str(job.get("_reliable_stream_id") or "").strip()
-    if not message_id:
+    consumer = str(job.get("_reliable_consumer") or "").strip()
+    if not message_id or not consumer:
         return False
     stream, group = await _ensure_reliable_group(queue_name)
-    r = await get_redis(queue_name)
-    acked = int(await r.xack(stream, group, message_id) or 0)
+    script = """
+local pending = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[2], ARGV[2], 1)
+if (not pending) or (#pending == 0) then
+    return 0
+end
+if tostring(pending[1][2]) ~= tostring(ARGV[3]) then
+    return -1
+end
+local acked = redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+if acked == 1 then
+    redis.call('XDEL', KEYS[1], ARGV[2])
+end
+return acked
+"""
     try:
-        await r.xdel(stream, message_id)
-    except Exception:
-        pass
-    return bool(acked)
+        r = await get_redis(queue_name)
+        result = int(await r.eval(script, 1, stream, group, message_id, consumer) or 0)
+        return result == 1
+    except Exception as exc:
+        print(f"[queue_redis] reliable ACK failed queue={queue_name} id={message_id}: {exc}", flush=True)
+        return False
 
 
 async def requeue_reliable_job(*, queue_name: str, job: Dict[str, Any]) -> bool:
-    """Atomically copy an active pending job back as a new stream entry and ACK the old one."""
+    """Requeue only while the caller still owns the pending Stream entry."""
     message_id = str(job.get("_reliable_stream_id") or "").strip()
-    if not message_id:
+    consumer = str(job.get("_reliable_consumer") or "").strip()
+    if not message_id or not consumer:
         return False
     clean_job = {k: v for k, v in job.items() if not str(k).startswith("_reliable_")}
     payload = json.dumps(clean_job, ensure_ascii=False)
     job_id = str(clean_job.get("job_id") or clean_job.get("id") or "").strip()
     stream, group = await _ensure_reliable_group(queue_name)
     script = """
+local pending = redis.call('XPENDING', KEYS[1], ARGV[1], ARGV[2], ARGV[2], 1)
+if (not pending) or (#pending == 0) then
+    return 0
+end
+if tostring(pending[1][2]) ~= tostring(ARGV[5]) then
+    return -1
+end
 redis.call('XADD', KEYS[1], '*', 'payload', ARGV[3], 'job_id', ARGV[4])
-redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
-redis.call('XDEL', KEYS[1], ARGV[2])
-return 1
+local acked = redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+if acked == 1 then
+    redis.call('XDEL', KEYS[1], ARGV[2])
+    return 1
+end
+return 0
 """
-    r = await get_redis(queue_name)
-    return bool(int(await r.eval(script, 1, stream, group, message_id, payload, job_id) or 0))
+    try:
+        r = await get_redis(queue_name)
+        result = int(await r.eval(script, 1, stream, group, message_id, payload, job_id, consumer) or 0)
+        return result == 1
+    except Exception as exc:
+        print(f"[queue_redis] reliable requeue failed queue={queue_name} id={message_id}: {exc}", flush=True)
+        return False
 
 
 async def get_reliable_job_state(*, queue_name: str, job_id: str) -> Dict[str, Any]:
