@@ -87,6 +87,12 @@ def replay_staging_csv(root):
     refunds = []
     for r in read("refunds.csv"):
         match(r["refund_entry"], "refund", r["recipient"], int(r["tokens"]), r["refunded_at"], r["refund"])
+        ledger_refund = ledger[r["refund_entry"]]
+        direct_charge = ledger_refund["reference"] if ledger_refund["reference"] in debits else None
+        documented_charge = ledger_refund.get("confirmed_charge")
+        require((direct_charge or documented_charge) and r["original_charge"] == (direct_charge or documented_charge)
+                and (not documented_charge or documented_charge == r["original_charge"]),
+                "Refund does not match the original charge in ledger evidence")
         require(debits[r["original_charge"]]["owner"] == r["charge_owner"], "Refund charge owner mismatch")
         expected_status = "same_balance" if r["recipient"] == r["charge_owner"] else "confirmed_cross_balance"
         require(r["evidence_status"] == expected_status, "Unconfirmed refund")

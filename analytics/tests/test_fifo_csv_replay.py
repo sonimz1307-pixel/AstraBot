@@ -63,6 +63,12 @@ class FifoCsvReplayTests(unittest.TestCase):
         self.assert_corruption_rejected("refunds.csv", lambda rows: rows[_cross_refund_index(rows)].update(tokens="2"),
                                         "Event differs from ledger")
 
+    def test_rejects_refund_reassigned_to_another_charge_for_the_same_owner(self):
+        self.assert_corruption_rejected(
+            "refunds.csv", lambda rows: rows[_cross_refund_index(rows)].update(original_charge="ref_5"),
+            "Refund does not match the original charge in ledger evidence",
+        )
+
     def test_rejects_missing_transfer(self):
         self.assert_corruption_rejected("transfers.csv", list.clear, "Ledger contains unclassified entries")
 
