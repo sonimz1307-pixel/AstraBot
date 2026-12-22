@@ -373,6 +373,27 @@ class BillingStagingTests(unittest.TestCase):
                         """)
             self.assertEqual(reconcile_token_revenue(reader, **args, replay_staging_merges=True), split)
             with psycopg.connect(dsn) as admin:
+                admin.execute("INSERT INTO public.workspace_accounts (id) VALUES (199)")
+                admin.execute("INSERT INTO public.bot_user_balance VALUES (199,1)")
+                admin.execute("UPDATE public.bot_user_balance SET balance_tokens = balance_tokens - 1 WHERE telegram_user_id = 99")
+                admin.execute("""
+                    UPDATE public.bot_balance_ledger SET telegram_user_id = 199
+                     WHERE ref_id = 'second-partial-refund'
+                    """)
+            try:
+                with self.assertRaisesRegex(ValueError, "Full balance history has missing or unclassified ledger entries"):
+                    reconcile_token_revenue(reader, **args, replay_staging_merges=True)
+            finally:
+                with psycopg.connect(dsn) as admin:
+                    admin.execute("""
+                        UPDATE public.bot_balance_ledger SET telegram_user_id = 99
+                         WHERE ref_id = 'second-partial-refund'
+                        """)
+                    admin.execute("UPDATE public.bot_user_balance SET balance_tokens = balance_tokens + 1 WHERE telegram_user_id = 99")
+                    admin.execute("DELETE FROM public.bot_user_balance WHERE telegram_user_id = 199")
+                    admin.execute("DELETE FROM public.workspace_accounts WHERE id = 199")
+            self.assertEqual(reconcile_token_revenue(reader, **args, replay_staging_merges=True), split)
+            with psycopg.connect(dsn) as admin:
                 admin.execute("UPDATE public.bot_balance_ledger SET delta_tokens = 2 WHERE ref_id = 'second-partial-refund'")
                 admin.execute("UPDATE public.bot_user_balance SET balance_tokens = balance_tokens + 1 WHERE telegram_user_id = 99")
             try:
