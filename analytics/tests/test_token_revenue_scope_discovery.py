@@ -1,6 +1,7 @@
 import unittest
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from uuid import NAMESPACE_URL, uuid5
 
 from analytics.token_revenue_scope_discovery import discover_token_revenue_scope
 
@@ -427,6 +428,51 @@ class TokenRevenueScopeDiscoveryTests(unittest.TestCase):
             "WHERE telegram_user_id = ANY(%s::bigint[])" in sql
             for sql in billing.cursor_instance.statements
         ))
+
+    def test_transfer_reference_reports_evidence_without_enabling_fifo_replay(self):
+        class AliasCursor(FakeCursor):
+            def fetchall(self):
+                statement = self.statements[-1]
+                if "FROM public.workspace_accounts" in statement:
+                    return [(99, 10, False, False)]
+                if "WHERE telegram_user_id = ANY(%s::bigint[])" in statement:
+                    return [row for row in self.rows if row[1] in self.params[0]]
+                return list(self.rows)
+
+        ref = str(uuid5(NAMESPACE_URL, "astrabot:balance-merge:10->99"))
+        topup = ("topup", 10, 12, "yookassa_topup", "topup-ref", {"payment_id": "pay-1"}, self.start)
+        moved_at = self.start.replace(minute=1)
+        debit = ("merge-out", 10, -12, "balance_merge", ref, {}, moved_at)
+        credit = ("merge-in", 99, 12, "balance_merge", ref, {}, moved_at)
+        wrong_amount = ("merge-in", 99, 11, "balance_merge", ref, {}, moved_at)
+        reversed_debit = ("merge-out", 99, -12, "balance_merge", ref, {}, moved_at)
+        reversed_credit = ("merge-in", 10, 12, "balance_merge", ref, {}, moved_at)
+        duplicate_credit = ("merge-in-duplicate", 99, 12, "balance_merge", ref, {}, moved_at)
+
+        cases = (
+            ([], "no_entries"),
+            ([debit, credit], "observed_pair"),
+            ([debit], "inconsistent_entries"),
+            ([debit, wrong_amount], "inconsistent_entries"),
+            ([reversed_debit, reversed_credit], "inconsistent_entries"),
+            ([debit, credit, duplicate_credit], "inconsistent_entries"),
+        )
+        for entries, status in cases:
+            with self.subTest(entries=entries):
+                billing = FakeConnection([])
+                billing.cursor_instance = AliasCursor([topup, *entries])
+                result = discover_token_revenue_scope(
+                    billing, FakeConnection([]), period_start=self.start, period_end=self.end,
+                )
+                self.assertEqual(result["linked_balance_transfer_evidence"], [{
+                    "account_id": 99,
+                    "telegram_user_id": 10,
+                    "ref_id": ref,
+                    "ledger_ids": sorted(row[0] for row in entries),
+                    "status": status,
+                }])
+                self.assertFalse(result["is_discovery_complete"])
+                self.assertEqual(result["payment_ids"], ["pay-1"])
 
     def test_telegram_period_owner_also_enumerates_canonical_workspace_history(self):
         class AliasCursor(FakeCursor):

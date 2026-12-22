@@ -5,6 +5,7 @@ It enumerates the source ledger for a bounded period and resolves provider task
 metadata from the isolated analytics evidence store. No writes or API calls.
 """
 from datetime import datetime
+from uuid import NAMESPACE_URL, uuid5
 
 from analytics.token_revenue_reconciliation import _GENERATION_REFUND_REASONS
 
@@ -125,6 +126,7 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
         blockers.append({"reason": "duplicate_ledger_id_in_reporting_period"})
     linked_workspace_aliases = []
     eligible_alias_ids = set()
+    transfer_accounts = {}
     for account_id, telegram_id, ambiguous, has_balance in linked_accounts:
         if (type(account_id) is not int or account_id <= 0
                 or type(telegram_id) is not int or telegram_id <= 0):
@@ -149,6 +151,9 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
                 })
             else:
                 eligible_alias_ids.add(telegram_id)
+                # billing_db.merge_user_balance_records uses this reference for the transfer.
+                transfer_ref = str(uuid5(NAMESPACE_URL, f"astrabot:balance-merge:{telegram_id}->{account_id}"))
+                transfer_accounts[transfer_ref] = (telegram_id, account_id)
     linked_workspace_aliases.sort(
         key=lambda item: (item["account_id"], item["telegram_user_id"])
     )
@@ -332,6 +337,7 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
         "linked_workspace_alias_history_event_count": sum(
             1 for row in rows if row[1] in eligible_alias_ids
         ),
+        "linked_balance_transfer_evidence": _observe_balance_transfers(rows, transfer_accounts),
         "payment_ids": sorted(payment_ids),
         "generation_entries": sorted(generations, key=lambda row: row["charge_ref"]),
         "discovered_generation_charge_count": len(charge_refs),
@@ -347,6 +353,37 @@ def discover_token_revenue_scope(billing, staging, *, period_start, period_end):
             "must be resolved separately."
         ),
     }
+
+
+def _observe_balance_transfers(rows, transfer_accounts):
+    """Describe visible entries for each expected transfer reference."""
+    entries_by_ref = {ref: [] for ref in transfer_accounts}
+    for ledger_id, owner_id, delta, _, ref, _, _ in rows:
+        if ref in entries_by_ref:
+            entries_by_ref[ref].append((ledger_id, owner_id, delta))
+
+    evidence = []
+    for ref, (telegram_id, account_id) in sorted(transfer_accounts.items()):
+        entries = entries_by_ref[ref]
+        delta_by_owner = {owner_id: delta for _, owner_id, delta in entries}
+        debit = delta_by_owner.get(telegram_id)
+        credit = delta_by_owner.get(account_id)
+        ledger_ids = sorted(ledger_id for ledger_id, _, _ in entries)
+        status = "no_entries"
+        if entries:
+            status = "inconsistent_entries"
+            if (len(entries) == 2 and len(set(ledger_ids)) == 2
+                    and type(debit) is int and debit < 0
+                    and type(credit) is int and credit == -debit):
+                status = "observed_pair"
+        evidence.append({
+            "telegram_user_id": telegram_id,
+            "account_id": account_id,
+            "ref_id": ref,
+            "ledger_ids": ledger_ids,
+            "status": status,
+        })
+    return evidence
 
 
 def _aware_timestamp(value, field):
