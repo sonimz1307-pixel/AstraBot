@@ -178,6 +178,30 @@ class BillingStagingTests(unittest.TestCase):
             print("Read-only billing staging: Telegram -4, Workspace +4; concurrent retry wrote one transfer; "
                   "duplicate refund deliveries credited Workspace once; Workspace FIFO 11 RUB.")
 
+            # A second provider reference can bypass the ledger uniqueness
+            # constraint. The charge tag still links both refunds to one debit.
+            with psycopg.connect(dsn) as admin:
+                admin.execute("""
+                    UPDATE public.bot_balance_ledger SET meta = '{"ref_tag":"staged-telegram-debit"}'
+                     WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_generation'
+                    """)
+                admin.execute("""
+                    INSERT INTO public.bot_balance_ledger
+                        (telegram_user_id, delta_tokens, reason, ref_id, created_at, meta)
+                    SELECT telegram_user_id, delta_tokens, reason, 'different-ref-same-refund',
+                           created_at + interval '1 millisecond', '{"ref_tag":"staged-telegram-debit"}'
+                      FROM public.bot_balance_ledger
+                     WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund'
+                    """)
+                admin.execute("UPDATE public.bot_user_balance SET balance_tokens = balance_tokens + 1 WHERE telegram_user_id = 99")
+            try:
+                with self.assertRaisesRegex(ValueError, "Generation token refund is ambiguous"):
+                    reconcile_token_revenue(reader, **args, replay_staging_merges=True)
+            finally:
+                with psycopg.connect(dsn) as admin:
+                    admin.execute("DELETE FROM public.bot_balance_ledger WHERE ref_id = 'different-ref-same-refund'")
+                    admin.execute("UPDATE public.bot_user_balance SET balance_tokens = balance_tokens - 1 WHERE telegram_user_id = 99")
+
             with psycopg.connect(dsn) as admin:
                 admin.execute("UPDATE public.bot_balance_ledger SET reason = 'wrong_credit' WHERE ref_id = %s AND delta_tokens > 0",
                               (merge_ref,))
