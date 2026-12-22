@@ -1,0 +1,2675 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="NABEX — единое рабочее пространство для создания изображений, видео, музыки, озвучки и сайтов с помощью ИИ без переключения между сервисами." />
+  <title>Nabex Workspace</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"></noscript>
+  <style id="nabex-mobile-critical-css" media="(max-width: 900px)">
+
+:root {
+  --bg: #070a13;
+  --bg-2: #0d1220;
+  --panel: rgba(11, 16, 31, 0.82);
+  --panel-2: rgba(255,255,255,0.05);
+  --panel-3: rgba(255,255,255,0.035);
+  --stroke: rgba(255,255,255,0.08);
+  --stroke-strong: rgba(124, 92, 255, 0.34);
+  --text: #edf2ff;
+  --muted: #99a6c7;
+  --primary: #7c5cff;
+  --primary-2: #22d3ee;
+  --success: #34d399;
+  --danger: #fb7185;
+  --warning: #fbbf24;
+  --shadow: 0 22px 70px rgba(0,0,0,0.42);
+  --radius-xl: 28px;
+  --radius-lg: 22px;
+  --radius-md: 18px;
+  --radius-sm: 14px;
+}
+* { box-sizing: border-box; }
+
+/* Keep every inspector child inside the fixed right column. */
+.inspector,
+.inspector-body,
+.inspector-card,
+.inspector .field-grid,
+.inspector .input-group,
+.inspector .site-inline-upload,
+.inspector .upload-trigger,
+.inspector .upload-file-list,
+.inspector .upload-file-pill {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.inspector .field-grid > *,
+.inspector .upload-trigger-copy,
+.inspector .upload-file-name,
+.inspector .help-text {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+html, body {
+  margin: 0;
+  min-height: 100%;
+  color: var(--text);
+  font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background:
+    radial-gradient(circle at 0% 0%, rgba(124,92,255,0.19), transparent 25%),
+    radial-gradient(circle at 100% 0%, rgba(34,211,238,0.15), transparent 22%),
+    radial-gradient(circle at 50% 100%, rgba(18,28,70,0.35), transparent 28%),
+    linear-gradient(180deg, #06070e, #0a1020 35%, #080b15 100%);
+}
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+a { color: inherit; }
+input, select, textarea {
+  width: 100%;
+  border: 1px solid var(--stroke);
+  background: rgba(255,255,255,0.045);
+  color: var(--text);
+  border-radius: 16px;
+  padding: 13px 14px;
+  outline: none;
+  transition: .2s ease border-color, .2s ease background, .2s ease transform;
+}
+textarea { resize: vertical; min-height: 110px; }
+.shell {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: 310px minmax(0, 1fr) 380px;
+  gap: 20px;
+  padding: 18px;
+}
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--stroke);
+  border-radius: var(--radius-xl);
+  backdrop-filter: blur(18px);
+  box-shadow: var(--shadow);
+}
+.sidebar, .inspector { padding: 18px; display: flex; flex-direction: column; gap: 16px; min-height: calc(100vh - 36px); }
+.stage { display: grid; grid-template-rows: auto 1fr; gap: 18px; min-height: calc(100vh - 36px); }
+.brand-subtitle, .eyebrow, .muted, .helper, .empty-copy, .meta-copy { color: var(--muted); }
+.eyebrow { text-transform: uppercase; letter-spacing: .12em; font-size: 11px; font-weight: 700; }
+.topbar h1, .inspector h2 { margin: 6px 0 8px; }
+.label { display: block; color: var(--muted); font-size: 12px; margin: 10px 0 8px; }
+.workspace-shell { padding: 18px; display: grid; grid-template-rows: auto 1fr; min-height: 0; }
+.workspace-topline { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 16px; }
+.workspace-body { min-height: 0; display: grid; }
+.workspace-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; min-height: 0; }
+.workspace-grid.single { grid-template-columns: minmax(0, 1fr); }
+.workspace-main, .workspace-side, .inspector-card, .preview-card, .chat-composer, .planner-card, .asset-card, .result-card, .history-card, .library-card, .billing-card, .profile-card {
+  background: rgba(255,255,255,0.035);
+  border: 1px solid rgba(255,255,255,0.06);
+  border-radius: 22px;
+}
+.workspace-main, .workspace-side { padding: 16px; }
+.placeholder-stage {
+  min-height: 420px; border-radius: 22px; border: 1px dashed rgba(255,255,255,0.12); background: rgba(255,255,255,0.02);
+  display: grid; place-items: center; text-align: center; padding: 28px;
+}
+.placeholder-stage.chat { padding: 0; display: flex; flex-direction: column; }
+.asset-card, .result-card, .history-card, .library-card, .billing-card, .profile-card, .planner-card, .inspector-card { padding: 14px; }
+.workspace-body,
+.workspace-grid,
+.workspace-main.placeholder-stage.chat,
+.chat-shell { min-height: 0; }
+.workspace-main.placeholder-stage.chat { height: calc(100vh - 220px); overflow: hidden; }
+.chat-shell { display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100%; min-height: 0; gap: 14px; width: 100%; }
+.chat-feed {
+  min-height: 0; width: 100%; padding: 18px; overflow: auto; display: flex; flex-direction: column; gap: 12px;
+}
+.chat-bubble-wrap { display: flex; flex-direction: column; gap: 8px; }
+.chat-bubble-wrap.system { align-items: center; }
+.chat-bubble {
+  max-width: 78%; padding: 14px 16px; border-radius: 20px; line-height: 1.55; white-space: pre-wrap;
+  border: 1px solid rgba(255,255,255,0.06);
+}
+.chat-bubble.system { align-self: center; background: rgba(34,211,238,0.08); color: #b9f5ff; }
+.chat-composer {
+  position: sticky; bottom: 0; z-index: 6; width: 100%; padding: 14px; display: grid; gap: 12px;
+  border-top: 1px solid rgba(255,255,255,0.06);
+  background: linear-gradient(180deg, rgba(7,10,19,0.10), rgba(7,10,19,0.96) 22%);
+  backdrop-filter: blur(16px);
+}
+.composer-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; width: 100%; }
+.composer-row textarea { min-height: 84px; }
+.composer-actions { display: flex; gap: 10px; align-items: center; }
+.chat-new-dialog-btn { margin-top: 10px; }
+.icon-btn { min-width: 52px; height: 52px; display: inline-flex; align-items: center; justify-content: center; font-size: 20px; padding: 0 14px; }
+.inspector-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+.inspector-body { overflow: auto; display: grid; gap: 14px; padding-right: 2px; }
+.section-title { font-size: 13px; font-weight: 700; margin-bottom: 10px; }
+.input-group { display: grid; gap: 8px; }
+.help-text { color: var(--muted); font-size: 12px; line-height: 1.55; }
+.btn {
+  border: none; color: var(--text); border-radius: 16px; padding: 12px 16px; background: rgba(255,255,255,0.06);
+  transition: .18s ease transform, .18s ease opacity, .18s ease background;
+}
+.btn.small { padding: 10px 12px; border-radius: 14px; }
+.btn.primary { background: linear-gradient(135deg, var(--primary), #5b7cff); box-shadow: 0 14px 32px rgba(124,92,255,0.28); }
+.btn.ghost { background: rgba(255,255,255,0.05); }
+.btn.outline { background: transparent; border: 1px solid rgba(255,255,255,0.10); }
+.full { width: 100%; }
+.toast-stack { position: fixed; right: 18px; bottom: 18px; display: grid; gap: 10px; z-index: 1000; }
+.toast {
+  min-width: 280px; max-width: 360px; padding: 14px 16px; border-radius: 18px; background: rgba(10,14,25,0.92);
+  border: 1px solid rgba(255,255,255,0.08); box-shadow: var(--shadow);
+}
+.toast strong { display: block; margin-bottom: 6px; }
+.toast.error { border-color: rgba(251,113,133,.28); }
+@media (max-width: 1380px) {
+  .shell { grid-template-columns: 286px minmax(0, 1fr) 350px; }
+}
+@media (max-width: 1180px) {
+  .shell { grid-template-columns: 1fr; }
+  .sidebar, .inspector, .stage { min-height: auto; }
+  .workspace-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 740px) {
+  .shell { padding: 10px; gap: 12px; }
+  .panel { border-radius: 22px; }
+  .workspace-shell { padding: 14px; }
+  .composer-row, .inline-row { grid-template-columns: 1fr; display: grid; }
+}
+
+
+
+.hidden { display:none !important; }
+.btn.full { width:100%; }
+@keyframes astrabotPulse {
+  0%, 100% { transform: scale(.96); opacity: .72; }
+  50% { transform: scale(1.04); opacity: 1; }
+}
+@keyframes astrabotSweep {
+  0% { transform: translateY(-60%); opacity: 0; }
+  18% { opacity: .9; }
+  50% { opacity: .95; }
+  100% { transform: translateY(62%); opacity: 0; }
+}
+@keyframes astrabotProgress {
+  from { left: -32%; }
+  to { left: 100%; }
+}
+
+
+.chat-feed,
+.workspace-main.scroll,
+.workspace-side.scroll,
+.inspector-body,
+.recent-list {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(124,92,255,0.72) rgba(255,255,255,0.06);
+}
+
+
+/* Voice Studio */
+
+
+
+/* ---- Music Studio ---- */
+@keyframes musicStageBar {
+  0%, 100% { transform: scaleY(.5); opacity: .72; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+@keyframes musicOrbitSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* ===== AstraBot visual refresh ===== */
+:root {
+  --bg: #0b0b0c;
+  --bg-2: #121214;
+  --panel: #141416;
+  --panel-2: #18181c;
+  --panel-3: #1d1d22;
+  --stroke: rgba(255,255,255,0.08);
+  --stroke-strong: rgba(255, 166, 43, 0.38);
+  --text: #f7f4ef;
+  --muted: #b6aca0;
+  --primary: #ff8a1a;
+  --primary-2: #ffb347;
+  --success: #4ade80;
+  --danger: #fb7185;
+  --warning: #fbbf24;
+  --shadow: 0 18px 60px rgba(0, 0, 0, 0.28);
+}
+
+html, body {
+  background:
+    radial-gradient(circle at top, rgba(255, 138, 26, 0.14), transparent 26%),
+    linear-gradient(180deg, #080808 0%, #0f0f11 38%, #080808 100%);
+  color: var(--text);
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(rgba(255,255,255,0.015) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,0.015) 1px, transparent 1px);
+  background-size: 28px 28px;
+  mask-image: radial-gradient(circle at center, black 18%, transparent 80%);
+  opacity: .16;
+}
+
+.site-main {
+  width: min(1440px, calc(100% - 40px));
+  margin: 0 auto 60px;
+  padding-top: 8px;
+}
+
+.site-topbar {
+  position: relative;
+  top: auto;
+  left: auto;
+  transform: none;
+  width: min(1440px, calc(100% - 40px));
+  margin: 14px auto 10px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 24px;
+  background: rgba(10, 10, 11, 0.88);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 16px 40px rgba(0,0,0,0.22);
+}
+
+.showcase-shell {
+  display: grid;
+  gap: 28px;
+}
+
+
+.showcase-hero,
+.spotlight-banner,
+.showcase-final-cta,
+.workspace-portal-head {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(255,255,255,0.08);
+  border-radius: 34px;
+  background: linear-gradient(180deg, rgba(23,23,25,0.96), rgba(13,13,14,0.96));
+  box-shadow: var(--shadow);
+}
+
+.spotlight-banner,
+.showcase-final-cta,
+.workspace-portal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 24px;
+}
+
+.workspace-section {
+  display: grid;
+  gap: 18px;
+}
+
+.workspace-portal-head {
+  margin-top: 4px;
+}
+
+body.workspace-view #showcaseView,
+body.workspace-view .site-topbar {
+  display: none;
+}
+
+body.workspace-view .site-main {
+  padding-top: 22px;
+}
+
+.shell {
+  min-height: calc(100vh - 40px);
+  padding: 0;
+  gap: 16px;
+}
+
+.panel {
+  background: linear-gradient(180deg, rgba(20,20,22,0.98), rgba(16,16,18,0.98));
+  border: 1px solid rgba(255,255,255,0.08);
+  backdrop-filter: none;
+  box-shadow: 0 10px 28px rgba(0,0,0,0.14);
+}
+
+.topbar,
+.workspace-shell,
+.sidebar,
+.inspector {
+  border-radius: 28px;
+}
+
+.sidebar, .inspector {
+  min-height: calc(100vh - 40px);
+}
+
+input, select, textarea {
+  background: rgba(255,255,255,0.03);
+  border-color: rgba(255,255,255,0.08);
+}
+
+.btn {
+  border-radius: 16px;
+}
+
+.btn.primary {
+  background: linear-gradient(135deg, var(--primary), var(--primary-2));
+  color: #241506;
+  box-shadow: 0 14px 30px rgba(255, 138, 26, 0.18);
+}
+
+.btn.ghost {
+  background: rgba(255,255,255,0.04);
+  border: 1px solid rgba(255,255,255,0.08);
+}
+
+.brand-subtitle,
+.eyebrow,
+.muted,
+.helper,
+.empty-copy,
+.meta-copy,
+.link-btn {
+  color: var(--muted);
+}
+
+@media (max-width: 1280px) {
+  .shell {
+    grid-template-columns: 280px minmax(0, 1fr);
+  }
+  .inspector {
+    grid-column: 1 / -1;
+    min-height: auto;
+  }
+  .stage {
+    min-height: auto;
+  }
+}
+
+@media (max-width: 900px) {
+  .site-main,
+  .site-topbar {
+    width: calc(100% - 24px);
+  }
+  .site-topbar,
+  .spotlight-banner,
+  .showcase-final-cta,
+  .workspace-portal-head,
+  .section-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .showcase-metrics,
+  .hero-stack,
+  .showcase-studio-grid,
+  .results-grid,
+  .model-poster-grid,
+  .value-grid,
+  .trust-strip,
+  .shell {
+    grid-template-columns: 1fr;
+  }
+  .shell {
+    padding: 0;
+  }
+  .sidebar, .inspector, .stage {
+    min-height: auto;
+  }
+}
+
+
+/* === Showcase media refresh === */
+
+/* Hide mini labels on showcase cards */
+
+
+/* Site Creator */
+
+
+/* === Local fix: Site Creator only === */
+
+/* Workspace top bar — restore thinner and cleaner look */
+.workspace-portal-head {
+  margin-top: 0;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: 28px;
+  border: 1px solid rgba(255,255,255,0.07);
+  background:
+    radial-gradient(circle at 0% 0%, rgba(255, 138, 26, 0.10), transparent 28%),
+    linear-gradient(180deg, rgba(18,18,20,0.96), rgba(12,12,14,0.97));
+  box-shadow: 0 16px 38px rgba(0,0,0,0.28);
+}
+
+@media (max-width: 1100px) {
+  .workspace-portal-head {
+    padding: 14px 16px;
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 900px) {
+  .workspace-portal-head {
+    padding: 14px;
+    border-radius: 24px;
+  }
+}
+
+@keyframes authAgreementPulse {
+  0%, 100% { transform: translateX(0); border-color: rgba(255,255,255,0.10); }
+  24% { transform: translateX(-3px); border-color: rgba(255,159,26,0.72); }
+  48% { transform: translateX(3px); border-color: rgba(255,159,26,0.72); }
+  72% { transform: translateX(-2px); border-color: rgba(255,159,26,0.48); }
+}
+
+
+/* workspace performance tuning */
+body.workspace-view .workspace-main,
+body.workspace-view .workspace-side,
+body.workspace-view .inspector-card,
+body.workspace-view .preview-card,
+body.workspace-view .chat-composer,
+body.workspace-view .planner-card,
+body.workspace-view .asset-card,
+body.workspace-view .result-card,
+body.workspace-view .history-card,
+body.workspace-view .library-card,
+body.workspace-view .billing-card,
+body.workspace-view .profile-card,
+body.workspace-view .voice-editor-card,
+body.workspace-view .voice-output-card,
+body.workspace-view .music-panel,
+body.workspace-view .music-tools-panel,
+body.workspace-view .video-editor-block,
+body.workspace-view .video-editor-launch-card,
+body.workspace-view .ab-select__menu,
+body.workspace-view .toggle-panel,
+body.workspace-view .history-preview-panel,
+body.workspace-view .history-library-panel {
+  backdrop-filter: none !important;
+  box-shadow: 0 8px 22px rgba(0,0,0,0.14) !important;
+}
+
+body.workspace-view .workspace-main,
+body.workspace-view .workspace-side,
+body.workspace-view .inspector-card,
+body.workspace-view .preview-card,
+body.workspace-view .planner-card,
+body.workspace-view .asset-card,
+body.workspace-view .result-card,
+body.workspace-view .history-card,
+body.workspace-view .library-card,
+body.workspace-view .billing-card,
+body.workspace-view .profile-card,
+body.workspace-view .voice-editor-card,
+body.workspace-view .voice-output-card,
+body.workspace-view .music-panel,
+body.workspace-view .music-tools-panel,
+body.workspace-view .video-editor-block,
+body.workspace-view .video-editor-launch-card,
+body.workspace-view .toggle-panel,
+body.workspace-view .history-preview-panel,
+body.workspace-view .history-library-panel {
+  background: rgba(255,255,255,0.028);
+}
+
+body.workspace-view .chat-composer {
+  background: rgba(10, 14, 24, 0.94);
+  border-top-color: rgba(255,255,255,0.05);
+}
+
+@media (max-width: 980px) {
+  body.workspace-view .workspace-main,
+  body.workspace-view .workspace-side,
+  body.workspace-view .inspector-card,
+  body.workspace-view .preview-card,
+  body.workspace-view .chat-composer,
+  body.workspace-view .planner-card,
+  body.workspace-view .asset-card,
+  body.workspace-view .result-card,
+  body.workspace-view .history-card,
+  body.workspace-view .library-card,
+  body.workspace-view .billing-card,
+  body.workspace-view .profile-card,
+  body.workspace-view .voice-editor-card,
+  body.workspace-view .voice-output-card,
+  body.workspace-view .music-panel,
+  body.workspace-view .music-tools-panel,
+  body.workspace-view .video-editor-block,
+  body.workspace-view .video-editor-launch-card,
+  body.workspace-view .ab-select__menu,
+  body.workspace-view .toggle-panel,
+  body.workspace-view .history-preview-panel,
+  body.workspace-view .history-library-panel {
+    box-shadow: none !important;
+  }
+}
+
+/* === Mobile workspace: keep desktop inspector inline below stage only on phones === */
+@media (max-width: 900px) {
+  body.workspace-view .shell {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  body.workspace-view .sidebar,
+  body.workspace-view .stage,
+  body.workspace-view .inspector {
+    min-height: auto;
+  }
+
+  body.workspace-view .sidebar {
+    padding: 14px;
+    gap: 12px;
+  }
+
+  body.workspace-view .stage {
+    gap: 12px;
+  }
+
+  body.workspace-view .workspace-shell {
+    padding: 14px;
+  }
+
+  body.workspace-view .workspace-topline {
+    margin-bottom: 12px;
+  }
+
+  body.workspace-view .workspace-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  body.workspace-view .workspace-main,
+  body.workspace-view .workspace-side {
+    padding: 12px;
+  }
+
+  body.workspace-view .placeholder-stage {
+    min-height: 280px;
+    padding: 20px;
+  }
+
+  body.workspace-view .inspector {
+    display: flex;
+    order: 3;
+    padding: 14px;
+    gap: 12px;
+  }
+
+  body.workspace-view .inspector-head {
+    position: static;
+  }
+
+  body.workspace-view .inspector-body {
+    overflow: visible;
+    max-height: none;
+    padding-right: 0;
+  }
+}
+
+/* === Workspace desktop density tuned to look closer to browser zoom ~75% === */
+
+@supports not (zoom: 1) {
+}
+
+/* === Chat workspace: message area fills height, composer pinned to bottom === */
+body.workspace-view #workspaceSection {
+  min-height: calc(100vh - 22px);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+body.workspace-view .shell {
+  min-height: 0;
+  height: 100%;
+  align-items: stretch;
+}
+
+body.workspace-view .stage,
+body.workspace-view .workspace-shell,
+body.workspace-view .workspace-body,
+body.workspace-view .workspace-grid.single,
+body.workspace-view .workspace-main.placeholder-stage.chat,
+body.workspace-view .chat-shell {
+  min-height: 0;
+  height: 100%;
+}
+
+body.workspace-view .stage {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+body.workspace-view .workspace-shell {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+body.workspace-view .workspace-body,
+body.workspace-view .workspace-grid.single {
+  display: grid;
+}
+
+body.workspace-view .workspace-main.placeholder-stage.chat {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+body.workspace-view .chat-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+body.workspace-view .chat-feed {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px;
+}
+
+body.workspace-view .chat-composer {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  flex: 0 0 auto;
+}
+
+/* remove old hardcoded chat height */
+body.workspace-view .workspace-main.placeholder-stage.chat {
+  height: 100% !important;
+}
+
+/* =====================================================================
+   FINAL FIX: Chat Studio layout
+   Сообщения занимают верхнюю часть окна, поле ввода всегда внизу.
+   Важно: selectors with body.workspace-view override older !important rules.
+   ===================================================================== */
+
+html,
+body {
+  height: 100%;
+}
+
+body.workspace-view #workspaceSection {
+  min-height: 100vh !important;
+}
+
+body.workspace-view .shell {
+  min-height: calc(100vh - 36px) !important;
+  align-items: stretch !important;
+}
+
+body.workspace-view .stage {
+  min-height: calc(100vh - 36px) !important;
+  display: grid !important;
+  grid-template-rows: auto minmax(0, 1fr) !important;
+}
+
+body.workspace-view .workspace-shell {
+  min-height: 0 !important;
+  height: 100% !important;
+  display: grid !important;
+  grid-template-rows: auto minmax(0, 1fr) !important;
+}
+
+body.workspace-view .workspace-body,
+body.workspace-view .workspace-grid.single {
+  min-height: 0 !important;
+  height: 100% !important;
+  display: grid !important;
+  align-items: stretch !important;
+}
+
+body.workspace-view .workspace-main.placeholder-stage.chat {
+  height: calc(100vh - 245px) !important;
+  min-height: 520px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: stretch !important;
+  place-items: unset !important;
+  text-align: left !important;
+}
+
+body.workspace-view .chat-shell {
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 0 !important;
+}
+
+body.workspace-view .chat-feed {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  width: 100% !important;
+  overflow-y: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 12px !important;
+  padding: 18px !important;
+}
+
+body.workspace-view .chat-composer {
+  position: relative !important;
+  bottom: auto !important;
+  top: auto !important;
+  flex: 0 0 auto !important;
+  margin-top: auto !important;
+  width: 100% !important;
+  z-index: 6 !important;
+}
+
+@media (max-width: 1180px) {
+  body.workspace-view .workspace-main.placeholder-stage.chat {
+    height: calc(100vh - 220px) !important;
+    min-height: 420px !important;
+  }
+}
+
+@media (max-width: 740px) {
+  body.workspace-view .workspace-main.placeholder-stage.chat {
+    height: calc(100vh - 180px) !important;
+    min-height: 360px !important;
+  }
+
+  body.workspace-view .composer-row {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+/* =====================================================================
+   CHAT ONLY FIX: keep Chat Studio dropdowns visible
+   Only affects the right inspector when the first studio tab (ChatGPT Studio)
+   is active. Other studios keep their original inspector scrolling/layout.
+   ===================================================================== */
+
+@supports selector(:has(*)) {
+  body.workspace-view .shell:has(.studio-nav .nav-item:nth-child(1).active) .inspector,
+  body.workspace-view .shell:has(.studio-nav .nav-item:nth-child(1).active) .inspector-body,
+  body.workspace-view .shell:has(.studio-nav .nav-item:nth-child(1).active) .inspector-card {
+    overflow: visible !important;
+  }
+
+  body.workspace-view .shell:has(.studio-nav .nav-item:nth-child(1).active) .inspector-body {
+    position: relative !important;
+    z-index: 40 !important;
+  }
+
+  body.workspace-view .shell:has(.studio-nav .nav-item:nth-child(1).active) .inspector-card {
+    position: relative !important;
+    z-index: 50 !important;
+  }
+
+  body.workspace-view .shell:has(.studio-nav .nav-item:nth-child(1).active) .inspector select,
+  body.workspace-view .shell:has(.studio-nav .nav-item:nth-child(1).active) .inspector .ab-select,
+  body.workspace-view .shell:has(.studio-nav .nav-item:nth-child(1).active) .inspector .custom-select,
+  body.workspace-view .shell:has(.studio-nav .nav-item:nth-child(1).active) .inspector [role="combobox"] {
+    position: relative !important;
+    z-index: 80 !important;
+  }
+}
+
+
+
+/* =====================================================================
+   FINAL FIX: opaque dropdowns in right inspector
+   Fixes native select popup looking transparent/stacking over another select.
+   ===================================================================== */
+body.workspace-view .inspector-card .input-group {
+  position: relative !important;
+  z-index: 1 !important;
+}
+
+body.workspace-view .inspector select,
+body.workspace-view .inspector select:focus,
+body.workspace-view .inspector select:active {
+  position: relative !important;
+  z-index: 10001 !important;
+  opacity: 1 !important;
+  color: #edf2ff !important;
+  background-color: #10131f !important;
+  background-image: linear-gradient(180deg, #171b2a 0%, #0d111c 100%) !important;
+  border-color: rgba(255, 179, 71, 0.44) !important;
+  box-shadow: 0 14px 34px rgba(0,0,0,0.46) !important;
+  isolation: isolate !important;
+}
+
+body.workspace-view .inspector select option,
+body.workspace-view .inspector select optgroup {
+  color: #edf2ff !important;
+  background-color: #0d111c !important;
+}
+
+body.workspace-view .inspector select option:checked {
+  color: #ffffff !important;
+  background-color: #2c2454 !important;
+}
+
+@supports selector(:has(*)) {
+  body.workspace-view .shell:has(.studio-nav .nav-item:nth-child(1).active) .inspector,
+  body.workspace-view .shell:has(.studio-nav .nav-item:nth-child(1).active) .inspector-body,
+  body.workspace-view .shell:has(.studio-nav .nav-item:nth-child(1).active) .inspector-card {
+    overflow: visible !important;
+  }
+
+  body.workspace-view .shell:has(.studio-nav .nav-item:nth-child(1).active) .inspector-card {
+    background: #0d111c !important;
+    border-color: rgba(255, 179, 71, 0.16) !important;
+    isolation: isolate !important;
+    z-index: 9990 !important;
+  }
+}
+
+/* =====================================================================
+   FINAL FIX: Prompt Library wide layout
+   Расширяет блок с промтами вправо и убирает пустую правую колонку.
+   Оставляет нормальный отступ справа, без прилипания к краю.
+   ===================================================================== */
+
+@supports selector(:has(*)) {
+}
+
+/* =====================================================================
+   FINAL FIX 2026-04-30: Chat Studio bottom stretch
+   Убирает ощущение, что чат "висит": окно чата дотянуто ниже,
+   composer остается внизу внутри ChatGPT Studio.
+   ===================================================================== */
+body.workspace-view .workspace-main.placeholder-stage.chat {
+  height: calc(100vh - 170px) !important;
+  min-height: 560px !important;
+}
+
+@media (max-width: 1180px) {
+  body.workspace-view .workspace-main.placeholder-stage.chat {
+    height: calc(100vh - 170px) !important;
+    min-height: 460px !important;
+  }
+}
+
+@media (max-width: 740px) {
+  body.workspace-view .workspace-main.placeholder-stage.chat {
+    height: calc(100vh - 145px) !important;
+    min-height: 380px !important;
+  }
+}
+
+
+
+/* Mobile splash screen: mobile only, desktop unchanged */
+.mobile-splash-screen {
+  display: none;
+}
+
+@media (max-width: 900px) {
+
+  html.mobile-device-boot:not(.mobile-splash-seen) .mobile-splash-screen,
+  body.mobile-splash-active .mobile-splash-screen {
+    position: fixed;
+    inset: 0;
+    z-index: 6000;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    background:
+      radial-gradient(circle at 50% 42%, rgba(255, 138, 26, 0.22), transparent 28%),
+      radial-gradient(circle at 50% 100%, rgba(255, 194, 56, 0.11), transparent 34%),
+      linear-gradient(180deg, #050505 0%, #090806 48%, #030303 100%);
+    opacity: 1;
+    visibility: visible;
+    transition: opacity .38s ease, visibility .38s ease;
+  }
+
+  body.mobile-splash-hiding .mobile-splash-screen {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  body.mobile-splash-gone .mobile-splash-screen,
+  html.mobile-splash-seen .mobile-splash-screen {
+    display: none !important;
+  }
+
+  .mobile-splash-glow {
+    position: absolute;
+    width: 66vw;
+    max-width: 360px;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 138, 26, 0.26), transparent 64%);
+    filter: blur(20px);
+    animation: mobileSplashGlow 1.45s ease both;
+  }
+
+  .mobile-splash-card {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    transform: translateY(6px) scale(.96);
+    opacity: 0;
+    animation: mobileSplashCard 1.25s cubic-bezier(.2,.8,.2,1) both;
+  }
+
+  .mobile-splash-logo {
+    width: min(42vw, 176px);
+    height: min(42vw, 176px);
+    display: block;
+    border-radius: 36px;
+    object-fit: cover;
+    filter: drop-shadow(0 0 22px rgba(255, 126, 18, .48));
+  }
+
+  .mobile-splash-title {
+    margin-top: 4px;
+    font-size: clamp(26px, 8vw, 42px);
+    line-height: 1;
+    font-weight: 900;
+    letter-spacing: .16em;
+    color: #fff7ed;
+    text-shadow: 0 0 18px rgba(255, 138, 26, .42);
+  }
+
+  .mobile-splash-subtitle {
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: .22em;
+    text-transform: uppercase;
+    color: rgba(255, 224, 184, .62);
+  }
+
+  @keyframes mobileSplashCard {
+    0% { opacity: 0; transform: translateY(14px) scale(.9); filter: blur(8px); }
+    42% { opacity: 1; transform: translateY(0) scale(1.03); filter: blur(0); }
+    100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+  }
+
+  @keyframes mobileSplashGlow {
+    0% { opacity: 0; transform: scale(.72); }
+    45% { opacity: 1; transform: scale(1.08); }
+    100% { opacity: .74; transform: scale(1); }
+  }
+}
+
+/* =====================================================================
+   MOBILE AI APP LAYOUT 2026-05-12
+   Separate mobile chrome inspired by compact AI apps: top bar, drawer,
+   result area in the center, history/settings in bottom sheet.
+   Desktop layout is unchanged.
+   ===================================================================== */
+.mobile-workspace-chrome {
+  display: none;
+}
+
+.mobile-overlay-backdrop,
+.mobile-sheet-backdrop {
+  display: none;
+}
+
+.mobile-sheet-close {
+  display: none;
+}
+
+.mobile-settings-save-card,
+.mobile-balance-pill,
+.mobile-settings-pill {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  body.workspace-view {
+    background:
+      radial-gradient(circle at 0% 0%, rgba(255,138,26,0.13), transparent 30%),
+      linear-gradient(180deg, #0a0a0d 0%, #11100e 52%, #08080a 100%);
+    overflow-x: hidden;
+  }
+
+  body.workspace-view .site-main {
+    width: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
+  body.workspace-view .workspace-section {
+    min-height: 100dvh;
+    display: block;
+  }
+
+  body.workspace-view .workspace-portal-head {
+    display: none !important;
+  }
+
+  body.workspace-view .mobile-workspace-chrome {
+    display: block;
+  }
+
+  body.workspace-view .mobile-appbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 1600;
+    height: 66px;
+    display: grid;
+    grid-template-columns: 46px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    padding: max(10px, env(safe-area-inset-top)) 12px 10px;
+    background: rgba(13, 12, 12, 0.94);
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    backdrop-filter: blur(16px);
+    box-shadow: 0 14px 34px rgba(0,0,0,0.26);
+  }
+
+  body.workspace-view .mobile-icon-btn {
+    width: 44px;
+    height: 44px;
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    color: #fff5ea;
+    background: linear-gradient(180deg, rgba(255,255,255,0.08), rgba(255,255,255,0.035));
+    font-size: 22px;
+    line-height: 1;
+  }
+
+  body.workspace-view .mobile-balance-pill {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    min-width: 104px;
+    max-width: 134px;
+    height: 42px;
+    padding: 0 11px;
+    border-radius: 16px;
+    border: 1px solid rgba(255,179,71,0.24);
+    background: linear-gradient(135deg, rgba(255,138,26,0.24), rgba(255,194,56,0.12));
+    color: #fff6ec;
+    font-size: 12px;
+    font-weight: 800;
+    line-height: 1.05;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+
+  body.workspace-view .mobile-balance-pill.is-guest {
+    align-items: center;
+    min-width: 64px;
+    max-width: 96px;
+    color: #1d130b;
+    background: linear-gradient(135deg, #ffc36d, #ff8a1a);
+  }
+
+  body.workspace-view .mobile-appbar__title {
+    min-width: 0;
+    display: grid;
+    gap: 2px;
+  }
+
+  body.workspace-view .mobile-appbar__title strong {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 16px;
+    letter-spacing: -0.02em;
+    color: #fff8f1;
+  }
+
+  body.workspace-view .mobile-appbar__title span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 12px;
+    color: rgba(255,244,231,0.60);
+  }
+
+  body.workspace-view .shell {
+    grid-template-columns: 1fr !important;
+    min-height: 100dvh !important;
+    padding: 76px 10px 92px !important;
+    gap: 0 !important;
+    width: 100%;
+  }
+
+  body.workspace-view .sidebar {
+    display: none !important;
+  }
+
+  body.workspace-view .stage {
+    min-height: calc(100dvh - 168px) !important;
+    display: block !important;
+    gap: 0 !important;
+  }
+
+  body.workspace-view .workspace-shell {
+    min-height: calc(100dvh - 168px) !important;
+    height: auto !important;
+    display: block !important;
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  body.workspace-view .workspace-topline {
+    display: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body.workspace-view .workspace-body {
+    min-height: 0 !important;
+    height: auto !important;
+    display: block !important;
+  }
+
+  body.workspace-view .workspace-grid,
+  body.workspace-view .workspace-grid.single {
+    display: block !important;
+    min-height: 0 !important;
+    height: auto !important;
+  }
+
+  body.workspace-view .workspace-main,
+  body.workspace-view .workspace-side {
+    padding: 0 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+  }
+
+  body.workspace-view .result-card,
+  body.workspace-view .workspace-prompt-card,
+  body.workspace-view .asset-card,
+  body.workspace-view .history-card,
+  body.workspace-view .library-card,
+  body.workspace-view .billing-card,
+  body.workspace-view .profile-card,
+  body.workspace-view .planner-card,
+  body.workspace-view .voice-editor-card,
+  body.workspace-view .voice-output-card,
+  body.workspace-view .music-panel,
+  body.workspace-view .music-tools-panel,
+  body.workspace-view .inspector-card {
+    border-radius: 22px !important;
+    background: linear-gradient(180deg, rgba(255,255,255,0.055), rgba(255,255,255,0.025)) !important;
+    border-color: rgba(255,255,255,0.075) !important;
+  }
+
+  body.workspace-view .placeholder-stage,
+  body.workspace-view .video-stage-clean {
+    min-height: 42dvh !important;
+    padding: 20px !important;
+    border-radius: 22px !important;
+    background:
+      radial-gradient(circle at 50% 0%, rgba(255, 177, 66, 0.14), transparent 34%),
+      linear-gradient(180deg, rgba(18,17,17,0.96), rgba(9,9,11,0.96)) !important;
+    border-color: rgba(255, 179, 71, 0.10) !important;
+  }
+
+  body.workspace-view .chat-shell {
+    min-height: calc(100dvh - 178px) !important;
+    height: calc(100dvh - 178px) !important;
+    border-radius: 22px;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.07);
+    background: rgba(255,255,255,0.03);
+  }
+
+  body.workspace-view .workspace-main.placeholder-stage.chat {
+    min-height: calc(100dvh - 178px) !important;
+    height: calc(100dvh - 178px) !important;
+    border: none !important;
+    background: transparent !important;
+  }
+
+  body.workspace-view .chat-feed {
+    padding: 14px !important;
+  }
+
+  body.workspace-view .chat-bubble {
+    max-width: 92%;
+    font-size: 14px;
+  }
+
+  body.workspace-view .chat-composer {
+    padding: 12px !important;
+    border-radius: 20px 20px 0 0;
+    background: rgba(16,14,13,0.98) !important;
+  }
+
+  body.workspace-view .composer-row {
+    grid-template-columns: 1fr !important;
+  }
+
+  body.workspace-view .composer-actions {
+    justify-content: space-between;
+  }
+
+  body.workspace-view .mobile-bottom-bar {
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    z-index: 1600;
+    min-height: 64px;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    padding: 7px;
+    border-radius: 24px;
+    background: rgba(14,13,12,0.94);
+    border: 1px solid rgba(255,255,255,0.10);
+    box-shadow: 0 18px 46px rgba(0,0,0,0.38);
+    backdrop-filter: blur(18px);
+  }
+
+  body.workspace-view .mobile-overlay-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1700;
+    background: rgba(0,0,0,0.48);
+    backdrop-filter: blur(7px);
+  }
+
+  body.workspace-view .mobile-nav-drawer {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 1710;
+    width: min(86vw, 360px);
+    padding: max(16px, env(safe-area-inset-top)) 14px max(16px, env(safe-area-inset-bottom));
+    transform: translateX(-105%);
+    transition: transform .22s ease;
+    background: linear-gradient(180deg, rgba(26,24,22,0.98), rgba(10,10,12,0.98));
+    border-right: 1px solid rgba(255,255,255,0.09);
+    box-shadow: 18px 0 54px rgba(0,0,0,0.42);
+    overflow: auto;
+  }
+
+  body.workspace-view .mobile-drawer-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+
+  body.workspace-view .mobile-drawer-head strong {
+    display: block;
+    font-size: 24px;
+    letter-spacing: -0.04em;
+  }
+
+  body.workspace-view .mobile-drawer-head span {
+    display: block;
+    margin-top: 3px;
+    color: rgba(255,244,231,0.62);
+    font-size: 13px;
+  }
+
+  body.workspace-view .mobile-studio-menu {
+    display: grid;
+    gap: 9px;
+  }
+
+  body.workspace-view .mobile-studio-item {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+    padding: 10px;
+    border-radius: 18px;
+    border: 1px solid rgba(255,255,255,0.065);
+    text-align: left;
+    color: rgba(255,248,240,0.84);
+    background: rgba(255,255,255,0.035);
+  }
+
+  body.workspace-view .mobile-studio-item.active {
+    color: #fffaf5;
+    background: linear-gradient(135deg, rgba(255,138,26,0.22), rgba(255,194,56,0.08));
+    border-color: rgba(255,179,71,0.28);
+  }
+
+  body.workspace-view .mobile-studio-icon {
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    border-radius: 15px;
+    background: rgba(255,255,255,0.06);
+  }
+
+  body.workspace-view .mobile-studio-icon svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  body.workspace-view .mobile-studio-item strong,
+  body.workspace-view .mobile-studio-item small {
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  body.workspace-view .mobile-studio-item strong {
+    font-size: 15px;
+  }
+
+  body.workspace-view .mobile-studio-item small {
+    margin-top: 2px;
+    color: rgba(255,244,231,0.55);
+    font-size: 12px;
+  }
+
+  body.workspace-view .mobile-drawer-actions {
+    display: grid;
+    gap: 10px;
+    margin-top: 16px;
+  }
+
+  body.workspace-view .mobile-sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1680;
+    background: rgba(0,0,0,0.54);
+    backdrop-filter: blur(6px);
+  }
+
+  body.workspace-view .inspector {
+    position: fixed !important;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 1690;
+    display: flex !important;
+    height: calc(100dvh - 78px);
+    max-height: calc(100dvh - 78px);
+    min-height: 0 !important;
+    padding: 16px 14px calc(18px + env(safe-area-inset-bottom)) !important;
+    border-radius: 28px 28px 0 0 !important;
+    transform: translateY(108%);
+    transition: transform .24s ease;
+    background: linear-gradient(180deg, rgba(24,22,20,0.98), rgba(9,9,11,0.99)) !important;
+    border: 1px solid rgba(255,255,255,0.10) !important;
+    border-bottom: none !important;
+    box-shadow: 0 -24px 70px rgba(0,0,0,0.48) !important;
+    overflow: hidden !important;
+  }
+
+  body.workspace-view .inspector-head {
+    position: relative !important;
+    flex: 0 0 auto;
+    padding: 4px 54px 12px 2px;
+    border-bottom: 1px solid rgba(255,255,255,0.07);
+  }
+
+  body.workspace-view .inspector-head::before {
+    content: '';
+    position: absolute;
+    top: -6px;
+    left: 50%;
+    width: 48px;
+    height: 5px;
+    border-radius: 999px;
+    transform: translateX(-50%);
+    background: rgba(255,255,255,0.22);
+  }
+
+  body.workspace-view .inspector-head h2 {
+    margin: 4px 0 0;
+    font-size: 20px;
+  }
+
+  body.workspace-view .mobile-sheet-close {
+    display: inline-flex;
+    position: absolute;
+    top: 2px;
+    right: 0;
+    width: 42px;
+    height: 42px;
+    align-items: center;
+    justify-content: center;
+    border-radius: 15px;
+    border: 1px solid rgba(255,255,255,0.10);
+    color: #fff8f1;
+    background: rgba(255,255,255,0.06);
+    font-size: 24px;
+    line-height: 1;
+  }
+
+  body.workspace-view .inspector-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto !important;
+    max-height: none !important;
+    padding: 14px 2px 8px 0 !important;
+  }
+
+  body.workspace-view .inspector .btn.full,
+  body.workspace-view .inspector .video-run-btn,
+  body.workspace-view .inspector [data-action="run-image"],
+  body.workspace-view .inspector [data-action="run-voice"],
+  body.workspace-view .inspector .music-run-btn {
+    min-height: 52px;
+    border-radius: 18px;
+  }
+
+  body.workspace-view input,
+  body.workspace-view select,
+  body.workspace-view textarea {
+    font-size: 16px;
+  }
+}
+
+@media (max-width: 420px) {
+  body.workspace-view .mobile-appbar {
+    grid-template-columns: 42px minmax(0, 1fr) auto;
+    gap: 6px;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  body.workspace-view .mobile-icon-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 14px;
+  }
+
+  body.workspace-view .mobile-balance-pill {
+    min-width: 94px;
+    max-width: 110px;
+    height: 40px;
+    border-radius: 14px;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+
+  body.workspace-view .mobile-balance-pill.is-guest {
+    min-width: 62px;
+    max-width: 84px;
+  }
+
+  body.workspace-view .mobile-appbar__title strong {
+    font-size: 15px;
+  }
+
+  body.workspace-view .shell {
+    padding-left: 8px !important;
+    padding-right: 8px !important;
+  }
+
+  body.workspace-view .mobile-bottom-bar {
+    left: 8px;
+    right: 8px;
+  }
+}
+
+/* =====================================================================
+   MOBILE ONLY FIX: inspector dropdowns must not overlay lower fields
+   Some Android/Yandex/Samsung browsers render absolute dropdown layers
+   badly inside the mobile bottom sheet. On mobile the custom select menu
+   becomes part of the sheet flow, pushes content down and stays opaque.
+   Desktop remains unchanged.
+   ===================================================================== */
+@media (max-width: 900px) {
+  body.workspace-view .inspector .ab-select {
+    position: relative !important;
+    z-index: auto !important;
+    overflow: visible !important;
+  }
+
+  body.workspace-view .inspector .ab-select-menu {
+    position: static !important;
+    top: auto !important;
+    left: auto !important;
+    right: auto !important;
+    z-index: auto !important;
+    width: 100% !important;
+    margin-top: 8px !important;
+    background: #10100f !important;
+    border-color: rgba(255, 159, 26, 0.30) !important;
+    opacity: 1 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: 0 16px 34px rgba(0,0,0,0.54) !important;
+    max-height: min(260px, 42dvh) !important;
+    overflow: auto !important;
+  }
+
+  body.workspace-view .inspector .input-group,
+  body.workspace-view .inspector .selector-stack,
+  body.workspace-view .inspector-card {
+    overflow: visible !important;
+  }
+
+  body.workspace-view .inspector-body {
+    padding-bottom: calc(120px + env(safe-area-inset-bottom)) !important;
+  }
+}
+
+
+/* =====================================================================
+   MOBILE ONLY 2026-05-14: Prompt Library fixes
+   - hide bottom mobile menu in Prompt Library so it does not cover prompt buttons
+   - make prompt photo/category cards compact: 3 cards per row on phones
+   - center drawer action links such as "Тарифы"
+   Desktop remains unchanged because every rule is inside max-width: 900px.
+   ===================================================================== */
+@media (max-width: 900px) {
+  body.workspace-view .mobile-drawer-actions .btn {
+    width: 100% !important;
+    min-height: 50px;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    text-align: center !important;
+    text-decoration: none !important;
+  }
+}
+
+/* =====================================================================
+   MOBILE ONLY 2026-05-15: Profile cabinet fixes
+   - profile page must not horizontally scroll on narrow phones
+   - hide the generic bottom bar inside profile
+   - move token history access to a compact top button near balance
+   Desktop remains unchanged because every rule is inside max-width: 900px.
+   ===================================================================== */
+@media (max-width: 900px) {
+
+  body.workspace-view.mobile-chat-studio .mobile-bottom-bar {
+    display: none !important;
+  }
+
+  body.workspace-view.mobile-chat-studio .shell {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom)) !important;
+  }
+
+  body.workspace-view.mobile-chat-studio .stage,
+  body.workspace-view.mobile-chat-studio .workspace-shell {
+    min-height: calc(100dvh - 88px) !important;
+  }
+
+  body.workspace-view.mobile-chat-studio .workspace-main.placeholder-stage.chat,
+  body.workspace-view.mobile-chat-studio .chat-shell {
+    min-height: calc(100dvh - 98px) !important;
+    height: calc(100dvh - 98px) !important;
+  }
+}
+
+@media (max-width: 420px) {
+
+  body.workspace-view.mobile-chat-studio .mobile-balance-pill {
+    max-width: 104px;
+  }
+
+  body.workspace-view.mobile-chat-studio .mobile-balance-pill.is-guest {
+    max-width: 84px;
+  }
+}
+
+/* === SEEDANCE FINAL DESKTOP DROPDOWN FIX
+   Desktop only. Keeps Duration / Aspect ratio in the normal bottom position,
+   opens custom selects downward, and prevents the right inspector internal
+   scroller/run-card from clipping the dropdown menu.
+   END SEEDANCE FINAL DESKTOP DROPDOWN FIX === */
+
+/* =====================================================================
+   SEEDANCE/WORKSPACE FINAL SELECT FIX 2026-05-26
+   - keeps Duration / Aspect ratio in the lower settings card
+   - dropdown opens downward
+   - dropdown is not clipped by inspector cards/internal scroll
+   - keeps the UI in amber/dark theme, not blue/purple
+   ===================================================================== */
+
+
+/* Seedance Omni video reference: desktop upload block under Prompt only. */
+
+/* Mobile select popup theme: keep settings dropdowns black/orange, not blue/purple. */
+@media (max-width: 900px) {
+
+  body.workspace-view .inspector .ab-select-menu,
+  body.workspace-view .inspector .ab-select.is-open .ab-select-menu {
+    background: #10100f !important;
+    border-color: rgba(255, 159, 26, 0.28) !important;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.62) !important;
+  }
+}
+
+
+/* Mobile inspector dropdown hard override: black/orange theme. */
+@media (max-width: 900px) {
+
+  html body.workspace-view .inspector .ab-select-menu,
+  html body.workspace-view .inspector .ab-select.is-open .ab-select-menu {
+    background: #10100f !important;
+    border-color: rgba(255, 159, 26, 0.34) !important;
+    box-shadow: 0 18px 42px rgba(0,0,0,0.64) !important;
+  }
+}
+
+
+/* Video Studio history cards with playable previews */
+
+/* === Main Workspace video player: custom controls safe inside desktop zoom === */
+
+/* Claude Fable 5 chat option */
+
+
+/* === Blog preview block on public landing === */
+
+
+/* === Landing conversion hero v2: compact two-column layout === */
+
+
+/* === Landing conversion hero v3: closer to the approved mockup, without empty bottom space === */
+
+/* Landing social auth buttons use the real Google/Telegram native widgets under the custom visual shell. */
+
+/* Landing auth fix v5: if session already exists, social shells open Workspace instead of silently doing nothing. */
+
+/* Landing auth fix v6: Telegram widget fallback remains clickable when the native iframe fails to mount. */
+
+
+/* === Landing mobile/auth fix v9 === */
+@media (max-width: 900px) {
+
+  .site-topbar {
+    margin-top: 8px;
+    padding: 12px;
+    border-radius: 22px;
+    gap: 12px;
+  }
+}
+
+/* If Telegram native widget does not mount on landing, the visible Telegram shell must still receive clicks. */
+
+
+/* === Mobile profile/auth layout fix v10 ===
+   Fixes the checkbox row in Profile on phones: the generic mobile profile
+   input rule must not stretch checkboxes to 100% width. */
+
+/* Separate legal actions: offer/privacy acknowledgement + personal-data consent. */
+
+</style>
+<link rel="stylesheet" href="./styles.css?v=showcase-mobile-20261223-v1" data-nabex-responsive-css>
+  <script>
+    (function () {
+      try {
+        if (window.matchMedia && window.matchMedia('(max-width: 900px)').matches) {
+          document.documentElement.classList.add('mobile-device-boot', 'mobile-splash-seen');
+          if (sessionStorage.getItem('nabex:mobileSplashSeen') === '1') {
+            document.documentElement.classList.add('mobile-splash-seen');
+          }
+        }
+      } catch (_) {}
+    })();
+  </script>
+
+  <link rel="stylesheet" href="./nabex-language.css?v=20261216-language-v3" />
+  <script src="./nabex-language-v3.js?v=partner10-20261220-v5" defer></script>
+  <style id="nabex-navigation-restore-responsive-v2">@media (max-width: 900px) { .site-topbar__actions { flex-wrap: wrap; width: 100%; } }</style>
+
+<style id="nabex-ai-navigation-style">
+#nabex-ai-tools{
+ max-width:1220px;
+ margin:40px auto;
+ padding:24px;
+ color:inherit;
+ box-sizing:border-box;
+}
+#nabex-ai-tools h2{
+ font-size:clamp(24px,3vw,34px);
+ line-height:1.2;
+ margin:0 0 12px;
+}
+#nabex-ai-tools .nt-intro{
+ opacity:.8;
+ margin:0 0 24px;
+}
+#nabex-ai-tools .nt-grid{
+ display:grid;
+ grid-template-columns:
+ repeat(auto-fit,minmax(min(100%,230px),1fr));
+ gap:14px;
+}
+#nabex-ai-tools .nt-card{
+ display:flex;
+ flex-direction:column;
+ gap:8px;
+ padding:22px;
+ border:1px solid #8885;
+ border-radius:18px;
+ background:rgba(128,128,128,.05);
+ color:inherit;
+ text-decoration:none;
+ box-sizing:border-box;
+}
+#nabex-ai-tools a.nt-card:hover{
+ border-color:#ffb44d;
+ background:rgba(255,180,77,.07);
+}
+#nabex-ai-tools .nt-number{
+ font-size:22px;
+ font-weight:700;
+ opacity:.8;
+}
+#nabex-ai-tools .nt-card strong{
+ font-size:18px;
+}
+#nabex-ai-tools .nt-description{
+ font-size:14px;
+ line-height:1.5;
+ opacity:.8;
+}
+#nabex-ai-tools .nt-card:last-child{
+ grid-column:1/-1;
+}
+#nabex-ai-tools a:focus-visible{
+ outline:3px solid #c88b32;
+ outline-offset:3px;
+}
+@media(max-width:480px){
+ #nabex-ai-tools{padding:16px;margin:24px auto}
+ #nabex-ai-tools .nt-card{padding:18px}
+}
+</style>
+
+<!-- NABEX_SCHEMA_GEO_V1 -->
+<link rel="canonical" href="https://nabex.ru/">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://nabex.ru/#organization",
+      "name": "NABEX",
+      "url": "https://nabex.ru/"
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://nabex.ru/#website",
+      "url": "https://nabex.ru/",
+      "name": "NABEX",
+      "inLanguage": "ru",
+      "publisher": {
+        "@id": "https://nabex.ru/#organization"
+      }
+    },
+    {
+      "@type": "WebPage",
+      "@id": "https://nabex.ru/#webpage",
+      "url": "https://nabex.ru/",
+      "name": "Nabex Workspace",
+      "inLanguage": "ru",
+      "isPartOf": {
+        "@id": "https://nabex.ru/#website"
+      },
+      "publisher": {
+        "@id": "https://nabex.ru/#organization"
+      },
+      "description": "NABEX — единое рабочее пространство для создания изображений, видео, музыки, озвучки и сайтов с помощью ИИ без переключения между сервисами."
+    }
+  ]
+}
+</script>
+
+<link rel="stylesheet" href="./premium-theme.css?v=dark-surfaces-20261219-v1">
+<link rel="stylesheet" href="./premium-header.css?v=prod-fix-84e1127-20261219-seedance-auth1">
+<style id="nabex-showcase-light-contrast">
+html[data-theme="light"] .site-footer-panel .site-social-link { background: #fffdf9 !important; color: #2b2217 !important; border-color: #d8ccba !important; }
+html[data-theme="light"] .site-footer-panel .site-social-link :is(span,strong,small) { color: #2b2217 !important; overflow-wrap: anywhere; }
+
+html[data-theme="light"] { background: #f7f4ee !important; }
+html[data-theme="light"] body.showcase-view #showcaseView { background: #f7f4ee !important; color: #2b2217; }
+html[data-theme="light"] #nabex-ai-tools { background: transparent !important; color: #2b2217; }
+html[data-theme="light"] #nabex-ai-tools .nt-card,
+html[data-theme="light"] .site-footer-social-link {
+  background: #fffdf9 !important;
+  color: #2b2217 !important;
+  border-color: #d8ccba !important;
+  overflow-wrap: anywhere;
+}
+html[data-theme="light"] #nabex-ai-tools :is(h2,a,strong,span,p),
+html[data-theme="light"] .site-footer-social-link :is(span,strong,small) { color: #2b2217 !important; }
+html[data-theme="light"] #showcaseView .showcase-studio-grid--media .showcase-card {
+  background-color: #fffdf9 !important;
+  border-color: #d8ccba !important;
+}
+html[data-theme="light"] #showcaseView .showcase-studio-grid--media .showcase-card :is(strong,small) {
+  color: #2b2217 !important;
+  background: #fffdf9;
+  border-radius: .3em;
+  padding-inline: .25em;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+</style>
+<style id="nabex-preview-live-v2">
+html[data-theme="light"] #showcaseView :is(.hero-media,.hero-stack-card,.featured-card,.showcase-card,.showcase-final-cta):has(video:not(.showcase-video--ready)) {
+  background: linear-gradient(145deg,#fff9ef,#eadfcf) !important;
+  color: #2b2217 !important;
+  border-color: #d8ccba !important;
+}
+html[data-theme="light"] #showcaseView :is(.hero-media,.hero-stack-card,.featured-card,.showcase-card,.showcase-final-cta):has(video:not(.showcase-video--ready)) :is(.video-scrim,video) { opacity: 0 !important; }
+html[data-theme="light"] #showcaseView :is(.hero-media,.hero-stack-card,.featured-card,.showcase-card):has(video:not(.showcase-video--ready))::after { background: none !important; }
+html[data-theme="light"] #showcaseView .featured-card:has(video:not(.showcase-video--ready))[aria-label]::after {
+  content: attr(aria-label);
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 2;
+  padding: 1rem;
+  color: #2b2217;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html[data-theme="light"] #showcaseView :is(h1,h2,h3,.showcase-card strong,.showcase-card small,#nabex-ai-tools .nt-card,.site-social-link) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-overflow: clip;
+  -webkit-line-clamp: unset;
+  min-width: 0;
+}
+html[data-theme="light"] #showcaseView :is(#showcaseStudios,#nabex-ai-tools) { scroll-margin-top: 8rem; }
+@media (max-width: 600px) {
+  html[data-theme="light"] #showcaseView .showcase-card { height: auto; }
+  html[data-theme="light"] #showcaseView .showcase-card :is(strong,small) { max-height: none; }
+}
+</style>
+<style id="nabex-static-studio-previews">
+#showcaseStudios :is(.showcase-card--history,.showcase-card--billing) {
+  display:flex; flex-direction:column; align-items:flex-start; justify-content:flex-end;
+  gap:.25rem; height:auto; min-height:250px;
+  background:linear-gradient(150deg,#34251b,#161619 72%) !important;
+}
+#showcaseStudios .showcase-card--billing { background:linear-gradient(145deg,#473014,#181513 72%) !important; }
+#showcaseStudios .studio-card-art { position:relative; display:block; flex:none; width:92px; height:54px; margin:4px 0 8px; border-radius:10px; border:1px solid #e8b56a; background:#33241a; }
+#showcaseStudios .studio-card-art--site::before { content:''; position:absolute; inset:8px; border-radius:5px; background:linear-gradient(#edb66c 0 18%,transparent 18%),linear-gradient(90deg,#795431 0 29%,transparent 29%),#513824; }
+#showcaseStudios .studio-card-art--tokens { border:none; background:none; }
+#showcaseStudios .studio-card-art--tokens::before,#showcaseStudios .studio-card-art--tokens::after { content:''; position:absolute; inset:5px auto auto 13px; width:42px; height:42px; border-radius:50%; border:2px solid #ffd58b; background:radial-gradient(circle,#f6c471 0 35%,#ba7b29 36% 59%,#f3bd66 60%); }
+#showcaseStudios .studio-card-art--tokens::after { left:36px; top:0; }
+html[data-theme="light"] #showcaseStudios :is(.showcase-card--history,.showcase-card--billing) { background:linear-gradient(145deg,#fff7e8,#eee1cd) !important; color:#2b2217 !important; }
+#showcaseStudios :is(.showcase-card--history,.showcase-card--billing) :is(strong,small) { white-space:normal; overflow-wrap:anywhere; -webkit-line-clamp:unset; }
+</style>
+<style id="nabex-mobile-video-caption-v1">
+html[data-theme="light"] #showcaseView .spotlight-banner:has(video.showcase-video--ready) { isolation:isolate; }
+html[data-theme="light"] #showcaseView .spotlight-banner:has(video.showcase-video--ready) .video-scrim { position:absolute; inset:0; z-index:1; opacity:1!important; background:linear-gradient(90deg,rgba(0,0,0,.80),rgba(0,0,0,.55))!important; pointer-events:none; }
+html[data-theme="light"] #showcaseView .spotlight-banner:has(video.showcase-video--ready)>div:not(.video-scrim),html[data-theme="light"] #showcaseView .spotlight-banner:has(video.showcase-video--ready)>button { position:relative; z-index:2; }
+html[data-theme="light"] #showcaseView .spotlight-banner:has(video.showcase-video--ready) :is(h2,p) { color:#fff!important; text-shadow:0 1px 3px #000; overflow-wrap:anywhere; }
+</style>
+</head>
+<body class="showcase-view">
+  <script>
+    /* NABEX_MOBILE_LAYOUT_BOOT_V1 */
+    (function () {
+      if (!window.matchMedia || !window.matchMedia('(max-width: 900px)').matches) return;
+      var view = 'showcase';
+      try { view = localStorage.getItem('astrabot:view') || 'showcase'; } catch (_) {}
+      if (window.location.hash !== '#workspace' && view !== 'workspace') return;
+      var studio = 'chat';
+      try { studio = localStorage.getItem('astrabot:studio') || 'chat'; } catch (_) {}
+      if (studio === 'workspace' || studio === 'billing') studio = 'chat';
+      var classes = document.body.classList;
+      classes.remove('showcase-view');
+      classes.add('workspace-view');
+      classes.toggle('mobile-chat-studio', studio === 'chat');
+      classes.toggle('mobile-prompt-library', studio === 'library');
+      classes.toggle('mobile-profile-cabinet', studio === 'profile');
+    })();
+  </script>
+
+  <div id="mobileSplashScreen" class="mobile-splash-screen" aria-hidden="true">
+    <div class="mobile-splash-glow"></div>
+    <div class="mobile-splash-card">
+      <picture>
+        <source srcset="./nabex-splash-logo.webp" type="image/webp" />
+        <img class="mobile-splash-logo" src="./favicon.png" alt="Nabex" decoding="async" />
+      </picture>
+      <div class="mobile-splash-title">NABEX</div>
+      <div class="mobile-splash-subtitle">AI Workspace</div>
+    </div>
+  </div>
+  <header class="site-topbar site-topbar--premium" aria-label="NABEX">
+    <a class="site-topbar__brand" href="#showcaseView" aria-label="NABEX — главная">
+      <span class="site-mark" aria-hidden="true">A</span>
+      <span class="site-brand-copy">
+        <span class="site-title">NABEX</span>
+        <span class="site-subtitle" data-label-ru="Фото, видео, музыка, озвучка и сайты в одной системе" data-label-en="AI Creative Workspace">Фото, видео, музыка, озвучка и сайты в одной системе</span>
+      </span>
+    </a>
+    <nav class="site-primary-nav" aria-label="Основная навигация">
+      <a href="#showcaseStudios">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></svg>
+        <span data-label-ru="Студии" data-label-en="Studios">Студии</span><span class="nav-chevron" aria-hidden="true">⌄</span>
+      </a>
+      <a href="/ai-video-generator/">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="13" height="14" rx="3"/><path d="m16 10 5-3v10l-5-3"/></svg>
+        <span data-label-ru="AI-видео" data-label-en="AI Video">AI-видео</span>
+      </a>
+      <a href="/blog/?v=blog-theme-20261222-v1">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+        <span data-label-ru="Блог" data-label-en="Blog">Блог</span>
+      </a>
+      <a href="./tariffs.html?v=light-theme-20261222">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.5 5.2 5.7.8-4.1 4 .9 5.7-5-2.7-5 2.7.9-5.7-4.1-4 5.7-.8L12 3Z"/></svg>
+        <span data-label-ru="Тарифы" data-label-en="Pricing">Тарифы</span>
+      </a>
+    </nav>
+    <div class="site-topbar__actions">
+      <button class="theme-toggle site-icon-button" type="button" data-header-action="toggle-theme" aria-label="Включить светлую тему шапки" title="Включить светлую тему шапки" aria-pressed="false">
+        <span class="theme-toggle-icon" aria-hidden="true">☀</span>
+      </button>
+      <div class="language-switcher language-switcher--segmented" role="group" aria-label="Язык навигации">
+        <button type="button" class="language-option is-active" data-header-action="set-language" data-language="ru" aria-pressed="true">RU</button>
+        <button type="button" class="language-option" data-header-action="set-language" data-language="en" aria-pressed="false">EN</button>
+      </div>
+      <button class="site-icon-button site-profile-button" type="button" data-action="open-workspace" data-studio="profile" aria-label="Профиль" title="Профиль">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.2"/><path d="M5.5 20a6.5 6.5 0 0 1 13 0"/></svg>
+      </button>
+      <button class="btn primary site-workspace-button" type="button" data-action="open-workspace" data-studio="video">
+        <span class="workspace-button-icon" aria-hidden="true">↗</span>
+        <span class="workspace-button-label" data-label-ru="Открыть Workspace" data-label-en="Open Workspace">Открыть Workspace</span>
+      </button>
+    </div>
+
+  </header>
+<div id="nabexLanguageCompat" hidden style="display:none!important"><select data-nabex-language data-customized="true" aria-label="Язык интерфейса / Interface language"><option value="ru">Русский</option><option value="en">English</option></select></div>
+
+
+  <main class="site-main">
+    
+    <section id="showcaseView" class="showcase-shell">
+      <section class="showcase-hero">
+        <div class="showcase-hero__copy">
+          <span class="showcase-kicker">NeiroAstra Creative Platform</span>
+          <h1>Одна система для фото, видео, музыки, озвучки и сайтов</h1>
+          <p class="showcase-hero__lead">Генерация изображений, видео, музыки, озвучки и сайтов в одном рабочем пространстве без переключения между сервисами и без потери логики проекта.</p>
+          <div class="showcase-hero__actions">
+            <button class="btn primary" data-action="open-workspace" data-studio="video">Начать создание</button>
+            <a href="#showcaseStudios" class="btn ghost">Смотреть студии</a>
+          </div>
+          <div class="showcase-metrics">
+            <div class="metric-card">
+              <strong>Новая возможность</strong>
+              <span>Освой инструменты, которые уже меняют рынок и открывают новые форматы работы, творчества и монетизации.</span>
+            </div>
+            <div class="metric-card">
+              <strong>Бесплатный Start</strong>
+              <span>Новым пользователям — бесплатные токены для старта, чтобы протестировать возможности платформы и получить результат.</span>
+            </div>
+            <div class="metric-card metric-card--accent metric-card--wide">
+              <strong id="landingStatusPill">Amber showcase live</strong>
+              <span>Удобное пространство, где можно начать работать с AI без сложного входа и лишних настроек.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="showcase-hero__visual">
+          <article class="hero-media hero-media--primary media-surface">
+            <video class="showcase-video showcase-video--hero" muted loop playsinline preload="none" data-showcase-src="https://storage.yandexcloud.net/astrabot-media-andre/main-video.mp4"></video>
+            <div class="video-scrim"></div>
+            <div class="hero-media__label">Искусственный интеллект не заменяет человека — он усиливает того, кто умеет им пользоваться.</div>
+            <div class="hero-media__content">
+              <span></span>
+              <strong></strong>
+            </div>
+          </article>
+          <div class="hero-stack">
+            <article class="hero-stack-card hero-stack-card--video media-surface">
+              <video class="showcase-video" muted loop playsinline preload="none" data-showcase-src="/studio-previews-h264-compact-v1/video.mp4"></video>
+              <div class="video-scrim"></div>
+              <span>VIDEO</span>
+              <strong></strong>
+            </article>
+            <article class="hero-stack-card hero-stack-card--image media-surface">
+              <video class="showcase-video" muted loop playsinline preload="none" data-showcase-src="/studio-previews-h264-compact-v1/image.mp4"></video>
+              <div class="video-scrim"></div>
+              <span>IMAGE</span>
+              <strong></strong>
+            </article>
+            <article class="hero-stack-card hero-stack-card--audio media-surface">
+              <video class="showcase-video" muted loop playsinline preload="none" data-showcase-src="/studio-previews-h264-compact-v1/audio.mp4"></video>
+              <div class="video-scrim"></div>
+              <span>AUDIO</span>
+              <strong></strong>
+            </article>
+            <article class="hero-stack-card hero-stack-card--site media-surface">
+              <video class="showcase-video" muted loop playsinline preload="none" data-showcase-src="https://storage.yandexcloud.net/astrabot-media-andre/upscale.mp4"></video>
+              <div class="video-scrim"></div>
+              <span>UPSCALE</span>
+              <strong></strong>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="featured-strip">
+        <button class="featured-card media-surface" data-action="open-workspace" data-studio="video" aria-label="Открыть Video Studio — Seedance 2.0">
+          <video class="showcase-video" muted loop playsinline preload="none" data-showcase-src="https://storage.yandexcloud.net/astrabot-media-andre/wizzgen-seedance-2-0-sound.mp4"></video>
+          <div class="video-scrim"></div>
+          
+          <strong></strong>
+          <small></small>
+        </button>
+        <button class="featured-card media-surface" data-action="open-workspace" data-studio="image" aria-label="Открыть Image Studio — Nano Banana">
+          <video class="showcase-video" muted loop playsinline preload="none" data-showcase-src="/studio-previews-h264-compact-v1/nano-banana.mp4"></video>
+          <div class="video-scrim"></div>
+          
+          <strong></strong>
+          <small></small>
+        </button>
+        <button class="featured-card media-surface" data-action="open-workspace" data-studio="video" aria-label="Открыть Video Studio — Kling 3.0">
+          <video class="showcase-video" muted loop playsinline preload="none" data-showcase-src="/studio-previews-h264-compact-v1/kling.mp4"></video>
+          <div class="video-scrim"></div>
+          
+          <strong></strong>
+          <small></small>
+        </button>
+      </section>
+
+      <section class="trust-strip">
+        <span>Видео</span>
+        <span>Изображения</span>
+        <span>Музыка</span>
+        <span>Motion Control</span>
+        <span>Upscale</span>
+        <span>Image Edit</span>
+        <span>Сайты</span>
+        <span>Workspace</span>
+      </section>
+
+      <section id="showcaseStudios" class="showcase-block">
+        <div class="section-head">
+          <div>
+            <span class="section-kicker">Студии</span>
+            <h2>Самые популярные модели для креаторов</h2>
+          </div>
+          <p></p>
+        </div>
+        <div class="showcase-studio-grid showcase-studio-grid--media">
+          <button class="showcase-card showcase-card--video media-surface" data-action="open-workspace" data-studio="video">
+            <video class="showcase-video" muted loop playsinline preload="none" data-showcase-src="/studio-previews-h264-compact-v1/video.mp4"></video>
+            <div class="video-scrim"></div>
+            <span class="showcase-card__tag">VIDEO</span>
+            <strong>Video Studio</strong>
+            <small>Kling, Veo, Seedance, Sora и генерация роликов из текста или референса</small>
+          </button>
+          <button class="showcase-card showcase-card--image media-surface" data-action="open-workspace" data-studio="image">
+            <video class="showcase-video" muted loop playsinline preload="none" data-showcase-src="/studio-previews-h264-compact-v1/image.mp4"></video>
+            <div class="video-scrim"></div>
+            <span class="showcase-card__tag">IMAGE</span>
+            <strong>Image Studio</strong>
+            <small>Нейрофотосессии, постеры, image-to-image и визуальные продукты</small>
+          </button>
+          <button class="showcase-card showcase-card--music media-surface" data-action="open-workspace" data-studio="music">
+            <video class="showcase-video" muted loop playsinline preload="none" data-showcase-src="/studio-previews-h264-compact-v1/audio.mp4"></video>
+            <div class="video-scrim"></div>
+            <span class="showcase-card__tag">AUDIO</span>
+            <strong>Music Studio</strong>
+            <small>Suno, Udio, songwriter и выдача готовых треков прямо в рабочей зоне</small>
+          </button>
+          <button class="showcase-card showcase-card--voice media-surface" data-action="open-workspace" data-studio="voice">
+            <video class="showcase-video" muted loop playsinline preload="none" data-showcase-src="https://storage.yandexcloud.net/astrabot-media-andre/Motion-control.mp4"></video>
+            <div class="video-scrim"></div>
+            <span class="showcase-card__tag">MOTION</span>
+            <strong>Motion Control</strong>
+            <small>Управление движением, motion refs и усиление сцен в video pipeline</small>
+          </button>
+          <button class="showcase-card showcase-card--sites media-surface" data-action="open-workspace" data-studio="image">
+            <video class="showcase-video" muted loop playsinline preload="none" data-showcase-src="https://storage.yandexcloud.net/astrabot-media-andre/upscale.mp4"></video>
+            <div class="video-scrim"></div>
+            <span class="showcase-card__tag">UPSCALE</span>
+            <strong>Upscale / Restore</strong>
+            <small>Улучшение качества, before/after и быстрый визуальный вау-эффект</small>
+          </button>
+          <button class="showcase-card showcase-card--prompts media-surface" data-action="open-workspace" data-studio="image">
+            <video class="showcase-video" muted loop playsinline preload="none" data-showcase-src="https://storage.yandexcloud.net/astrabot-media-andre/image-edit-1.mp4"></video>
+            <div class="video-scrim"></div>
+            <span class="showcase-card__tag">EDIT</span>
+            <strong>Image Edit</strong>
+            <small>Локальные правки, product fixes, poster retouch и image transformation</small>
+          </button>
+          <button class="showcase-card showcase-card--history" data-action="open-workspace" data-studio="history">
+            <span class="showcase-card__tag">SITE</span>
+            <span class="studio-card-art studio-card-art--site" aria-hidden="true"></span><strong>Site Creator</strong>
+            <small>Создание сайтов, версии, правки и скачивание готового ZIP прямо в workspace</small>
+          </button>
+          <button class="showcase-card showcase-card--billing" data-action="open-workspace" data-studio="billing">
+            <span class="showcase-card__tag">TOKENS</span>
+            <span class="studio-card-art studio-card-art--tokens" aria-hidden="true"></span><strong>Billing</strong>
+            <small>Баланс, токены и логика стоимости без путаницы и лишних экранов</small>
+          </button>
+        </div>
+      </section>
+
+      <section class="spotlight-banner media-surface">
+        <video class="showcase-video" muted loop playsinline preload="none" data-showcase-src="/studio-previews-h264-compact-v1/kling.mp4"></video>
+        <div class="video-scrim"></div>
+        <div>
+          
+          <h2>Что создадим сегодня?</h2>
+          <p>Изображение, видео, музыку, озвучку или первый AI-проект — начни с идеи, а NeiroAstra поможет превратить её в результат.                             </p>
+        </div>
+        <button class="btn primary" data-action="open-workspace" data-studio="chat">Перейти к созданию</button>
+      </section>
+      
+<!-- NABEX_AI_NAVIGATION_V1 -->
+<section id="nabex-ai-tools" aria-labelledby="nabex-ai-tools-title"><h2 id="nabex-ai-tools-title">AI-инструменты для ваших задач</h2><p class="nt-intro">Выберите подходящее направление NABEX.</p><p><a href="/models/">Полный каталог нейросетей NABEX</a></p>
+<nav class="nt-grid" aria-label="AI-инструменты"><a class="nt-card" href="/ai-marketplace/"><span class="nt-number" aria-hidden="true">01</span><strong>Wildberries и Ozon</strong><span class="nt-description">Карточки товаров и контент для селлеров</span></a>
+<a class="nt-card" href="/product-photo/"><span class="nt-number" aria-hidden="true">02</span><strong>Фотографии товаров</strong><span class="nt-description">Предметная съёмка и замена фона</span></a>
+<a class="nt-card" href="/animate-photo/"><span class="nt-number" aria-hidden="true">03</span><strong>Оживление фотографий</strong><span class="nt-description">Создание видео из изображений</span></a>
+<a class="nt-card" href="/ai-advertising-video/"><span class="nt-number" aria-hidden="true">04</span><strong>Рекламные ролики</strong><span class="nt-description">Видео для бизнеса и социальных сетей</span></a>
+<a class="nt-card" href="/ai-music/"><span class="nt-number" aria-hidden="true">05</span><strong>AI-музыка</strong><span class="nt-description">Песни и музыкальные композиции</span></a>
+<a class="nt-card" href="/ai-voice/"><span class="nt-number" aria-hidden="true">06</span><strong>AI-озвучка</strong><span class="nt-description">Преобразование текста в голос</span></a>
+<a class="nt-card" href="/ai-business/"><span class="nt-number" aria-hidden="true">07</span><strong>Нейросети для бизнеса</strong><span class="nt-description">AI-инструменты для предпринимателей</span></a></nav></section>
+<section class="site-footer-panel">
+        <div class="site-footer-panel__grid">
+          <div class="site-footer-panel__intro">
+            <span class="section-kicker">Contacts & legal</span>
+            <h2>Связь и важные страницы</h2>
+            <p></p>
+            <div class="site-footer-socials" aria-label="Социальные ссылки">
+              <a class="site-social-link" href="https://t.me/NeiroAstraBot?start=seo_home" target="_blank" rel="noopener noreferrer" aria-label="Telegram">
+                <span class="site-social-link__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M21.2 4.8L18.1 19.35C17.87 20.38 17.28 20.63 16.41 20.16L11.71 16.69L9.44 18.88C9.19 19.13 8.99 19.33 8.51 19.33L8.85 14.56L17.53 6.71C17.91 6.37 17.45 6.18 16.94 6.52L6.2 13.28L1.57 11.83C0.57 11.52 0.55 10.83 1.78 10.35L19.87 3.38C20.71 3.07 21.45 3.58 21.2 4.8Z" fill="currentColor"/>
+                  </svg>
+                </span>
+                <span class="site-social-link__meta">
+                  <span class="site-social-link__label">Telegram</span>
+                  <strong>@NeiroAstraBot</strong>
+                </span>
+              </a>
+              <a class="site-social-link" href="https://max.ru/" target="_blank" rel="noopener noreferrer" aria-label="MAX">
+                <span class="site-social-link__icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M4 5.25C4 4.56 4.56 4 5.25 4H8.1C8.59 4 9.04 4.29 9.24 4.73L12 10.75L14.76 4.73C14.96 4.29 15.41 4 15.9 4H18.75C19.44 4 20 4.56 20 5.25V18.75C20 19.44 19.44 20 18.75 20H16.8C16.11 20 15.55 19.44 15.55 18.75V11.61L13.33 16.3C13.12 16.74 12.68 17.02 12.2 17.02H11.8C11.32 17.02 10.88 16.74 10.67 16.3L8.45 11.61V18.75C8.45 19.44 7.89 20 7.2 20H5.25C4.56 20 4 19.44 4 18.75V5.25Z" fill="currentColor"/>
+                  </svg>
+                </span>
+                <span class="site-social-link__meta">
+                  <span class="site-social-link__label">MAX</span>
+                  <strong>Открыть профиль</strong>
+                </span>
+              </a>
+            </div>
+          </div>
+
+          <div class="site-footer-panel__group">
+            <h3>Контакты</h3>
+            <div class="site-footer-links">
+              <a class="site-footer-link" href="https://t.me/NeiroAstra" target="_blank" rel="noopener noreferrer">
+                <span>Тг-канал</span>
+                <strong>@NeiroAstra</strong>
+              </a>
+              
+              <a class="site-footer-link" href="mailto:sport022002@gmail.com">
+                <span>Почта для связи</span>
+                <strong>sport022002@gmail.com</strong>
+              </a>
+            </div>
+          </div>
+
+          <div class="site-footer-panel__group">
+            <h3>Документы</h3>
+            <div class="site-footer-links">
+              <a class="site-footer-link" href="./privacy.html">
+                <span>Политика конфиденциальности</span>
+                <strong>Открыть страницу</strong>
+              </a>
+              <a class="site-footer-link" href="./terms.html">
+                <span>Условия использования</span>
+                <strong>Открыть страницу</strong>
+              </a>
+              <a class="site-footer-link" href="./ambassadors.html">
+                <span>Для амбассадоров</span>
+                <strong>Открыть страницу</strong>
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </section>
+
+
+    <section id="workspaceSection" class="workspace-section">
+      <div id="mobileWorkspaceChrome" class="mobile-workspace-chrome" aria-hidden="true">
+        <header class="mobile-appbar">
+          <button class="mobile-icon-btn" type="button" data-action="mobile-open-menu" aria-label="Открыть меню">☰</button>
+          <div class="mobile-appbar__title">
+            <strong id="mobileStudioTitle">Nabex</strong>
+            <span id="mobileStudioSubtitle">Workspace</span>
+          </div>
+          <button id="mobileTopBalance" class="mobile-balance-pill" type="button" data-action="mobile-auth-entry" aria-label="Баланс">Войти</button><button class="mobile-icon-btn mobile-theme-toggle" type="button" data-header-action="toggle-theme" aria-label="Переключить тему" title="Переключить тему" aria-pressed="false"><span class="theme-toggle-icon" aria-hidden="true">☀</span></button>
+        </header>
+
+        <div id="mobileNavBackdrop" class="mobile-overlay-backdrop" data-action="mobile-close-overlays"></div>
+        <aside id="mobileNavDrawer" class="mobile-nav-drawer" aria-label="Мобильное меню">
+          <div class="mobile-drawer-head">
+            <div>
+              <strong>Nabex</strong>
+              <span id="mobileDrawerBalance">Баланс: —</span>
+            </div>
+            <button class="mobile-icon-btn" type="button" data-action="mobile-close-overlays" aria-label="Закрыть меню">×</button>
+          </div>
+          
+          <label class="nabex-language-switch" aria-label="Язык интерфейса">
+            <select data-nabex-language aria-label="Язык интерфейса">
+              <option value="ru">RU</option>
+              <option value="en">EN</option>
+            </select>
+          </label>
+<nav id="mobileStudioMenu" class="mobile-studio-menu"></nav>
+          <div class="mobile-drawer-actions">
+<button class="btn outline full" type="button" data-action="show-showcase">Вернуться к витрине</button>
+            <button class="btn ghost full" type="button" data-action="switch-studio" data-studio="profile">Профиль</button>
+            <a class="btn outline full" href="./tariffs.html?v=light-theme-20261222">Тарифы</a>
+          </div>
+        </aside>
+
+        <div id="mobileSheetBackdrop" class="mobile-sheet-backdrop" data-action="mobile-close-sheet"></div>
+
+        <nav class="mobile-bottom-bar" aria-label="Быстрые действия">
+          <button class="mobile-bottom-item active" type="button" data-action="mobile-show-create">
+            <span id="mobileCreateIcon">✦</span><strong id="mobileCreateLabel">— ток.</strong>
+          </button>
+          <button class="mobile-bottom-item" type="button" data-action="mobile-show-result">
+            <span>▣</span><strong>Результат</strong>
+          </button>
+          <button class="mobile-bottom-item" type="button" data-action="mobile-open-history">
+            <span>◷</span><strong>История</strong>
+          </button>
+          <button class="mobile-bottom-item" type="button" data-action="mobile-open-settings">
+            <span>☰</span><strong>Настройки</strong>
+          </button>
+        </nav>
+      </div>
+
+      <div class="workspace-portal-head">
+        <div>
+          <span class="section-kicker">Nabex Workspace</span>
+          <h2></h2>
+          <p>В NABEX собраны инструменты для фото, видео, музыки и текстов. Приглашайте друзей и получайте 10% за их покупки.</p>
+        </div>
+        <div class="workspace-portal-actions">
+          <button class="btn ghost" data-action="show-showcase">Вернуться к витрине</button>
+          <a class="btn outline" href="./tariffs.html?v=light-theme-20261222">Тарифы</a>
+          <button class="btn primary" type="button" data-action="login-placeholder">Войти</button>
+        </div>
+      </div>
+
+      <div class="shell">
+        <aside class="sidebar panel">
+          <div class="brand">
+            <div class="brand-mark">A</div>
+            <div>
+              <div class="brand-title">Nabex Workspace</div>
+              <div class="brand-subtitle">Unified AI operating system</div>
+            </div>
+          </div>
+
+          <nav class="studio-nav" id="studioNav"></nav>
+
+          <div class="soft-panel sidebar-settings-card sidebar-balance-only-card">
+            <div class="balance-block">
+              <small>Баланс</small>
+              <strong id="balanceValue">—</strong>
+              <span id="balanceHint">вход через Telegram или по почте</span>
+            </div>
+          </div>
+        </aside>
+
+        <main class="stage">
+          <section class="workspace-shell panel">
+            <div class="workspace-topline">
+              <div class="workspace-meta">
+                <span class="meta-pill" id="metaStudio">Studio</span>
+                <span class="meta-pill" id="metaProvider">Provider</span>
+                <span class="meta-pill" id="metaModel">Model</span>
+              </div>
+              <div class="workspace-meta-right">
+                <span class="meta-pill subtle" id="metaMode">Mode</span><button class="site-icon-button theme-toggle workspace-theme-toggle" type="button" data-header-action="toggle-theme" aria-label="Переключить тему" title="Переключить тему" aria-pressed="false"><span class="theme-toggle-icon" aria-hidden="true">☀</span></button>
+              </div>
+            </div>
+
+            <div id="workspaceBody" class="workspace-body"></div>
+          </section>
+        </main>
+
+        <aside class="inspector panel">
+          <div class="inspector-head">
+            <div>
+              <small class="eyebrow">Inspector</small>
+              <h2>Параметры</h2>
+            </div>
+            <button id="resetStudioBtn" class="btn ghost small">Reset</button>
+          </div>
+          <div id="inspectorBody" class="inspector-body"></div>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <div id="toastStack" class="toast-stack"></div>
+  <script src="./nabex-payments.js?v=tg-tbank-20261206"></script>
+  
+
+<script id="nabex-accessibility-labels-v1">
+(function () {
+  'use strict';
+
+  var marker = 'NABEX_ACCESSIBILITY_LABELS_V1';
+  if (window[marker]) return;
+  window[marker] = true;
+
+  var controls = [
+    {
+      selector: '#inspectorBody .inspector-card .input-group input[type="text"][value="AI Chat"]',
+      ru: 'Название чата',
+      en: 'Chat name'
+    },
+    {
+      selector: 'select#chat_model',
+      ru: 'Модель чата',
+      en: 'Chat model'
+    },
+    {
+      selector: 'select#chat_mode',
+      ru: 'Режим чата',
+      en: 'Chat mode'
+    }
+  ];
+
+  function currentLanguage() {
+    try {
+      if (localStorage.getItem('nabex:interfaceLanguage') === 'en') return 'en';
+    } catch (_) {}
+    return (document.documentElement.lang || '').toLowerCase().indexOf('en') === 0 ? 'en' : 'ru';
+  }
+
+  function alreadyNamed(element) {
+    if (element.getAttribute('aria-label') && element.getAttribute('aria-label').trim()) {
+      return true;
+    }
+    if (element.getAttribute('aria-labelledby') && element.getAttribute('aria-labelledby').trim()) {
+      return true;
+    }
+    return !!(element.labels && element.labels.length);
+  }
+
+  function applyLabels() {
+    var allFound = true;
+    var language = currentLanguage();
+
+    controls.forEach(function (control) {
+      var element = document.querySelector(control.selector);
+      if (!element) {
+        allFound = false;
+        return;
+      }
+
+      if (!alreadyNamed(element) || element.hasAttribute('data-nabex-a11y-label')) {
+        element.setAttribute('aria-label', control[language]);
+        element.setAttribute('data-nabex-a11y-label', 'true');
+      }
+    });
+
+    return allFound;
+  }
+
+  function start() {
+    applyLabels();
+
+    var observer = new MutationObserver(function () {
+      applyLabels();
+    });
+
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true
+    });
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  } else {
+    start();
+  }
+
+  document.addEventListener('change', function (event) {
+    if (event.target && event.target.matches &&
+        event.target.matches('select[data-nabex-language]')) {
+      applyLabels();
+    }
+  });
+})();
+</script>
+<!-- NABEX_ACCESSIBILITY_LABELS_V1 -->
+
+
+<script id="nabex-inline-workspace-loader-v1">
+document.addEventListener("DOMContentLoaded", function () {
+/* NABEX_DEFERRED_WORKSPACE_RUNTIME_V1
+ * Keep the public showcase lightweight. Load the existing classic runtime only
+ * when a user enters an app action, or eagerly for direct/mobile workspace URLs.
+ */
+(function () {
+  'use strict';
+
+  var loaded = false;
+  var pendingClick = null;
+  var scriptPromise = null;
+
+  function initShowcaseFallbacks() {
+    // NABEX_SHOWCASE_FALLBACK_V1: this tiny safety layer must run even while app.js is deferred.
+    var videos = document.querySelectorAll('[data-autoplay-observe]');
+    Array.prototype.forEach.call(videos, function (video) {
+      if (video.dataset.showcaseFallbackBound === 'true') return;
+      video.dataset.showcaseFallbackBound = 'true';
+      var markReady = function () {
+        video.classList.add('showcase-video--ready');
+        video.classList.remove('showcase-video--failed');
+      };
+      var markFailed = function () {
+        video.classList.remove('showcase-video--ready');
+        video.classList.add('showcase-video--failed');
+      };
+      video.addEventListener('loadeddata', markReady);
+      video.addEventListener('canplay', markReady);
+      video.addEventListener('error', markFailed);
+      if (video.readyState >= 2) markReady();
+    });
+  }
+
+  function shouldLoadImmediately() {
+    var query = new URLSearchParams(window.location.search || '');
+    var mobile = !!(window.matchMedia && window.matchMedia('(max-width: 900px)').matches);
+    var storedView = '';
+    try { storedView = localStorage.getItem('astrabot:view') || ''; } catch (_) {}
+    return document.body.classList.contains('workspace-view')
+      || window.location.hash === '#workspace'
+      || storedView === 'workspace'
+      || query.get('auth') === 'login'
+      || query.has('topup')
+      || query.get('nb3_preview') === '1'
+      || query.get('seedance25_preview') === '1';
+  }
+
+  function loadClassicScript(src) {
+    return new Promise(function (resolve, reject) {
+      var script = document.createElement('script');
+      script.src = src;
+      script.async = false;
+      script.onload = resolve;
+      script.onerror = function () { reject(new Error('Не удалось загрузить ' + src)); };
+      document.head.appendChild(script);
+    });
+  }
+
+  function loadRuntime() {
+    if (scriptPromise) return scriptPromise;
+
+    function hasExistingScript(filename) {
+        return Array.prototype.some.call(document.scripts, function (script) {
+            return script.src && script.src.indexOf(filename) !== -1;
+        });
+    }
+
+    var paymentsPromise = hasExistingScript('nabex-payments.js')
+        ? Promise.resolve(true)
+        : loadClassicScript('./nabex-payments.js?v=tg-tbank-20261206');
+
+    scriptPromise = paymentsPromise
+        .then(function () {
+            if (hasExistingScript('app.js')) return true;
+            return loadClassicScript('./app.js?v=mobile-showcase-20261223-v1');
+        })
+        .then(function () {
+            loaded = true;
+            return true;
+        })
+        .catch(function (error) {
+            scriptPromise = null;
+            console.error('[NABEX] Workspace runtime load failed', error);
+            return false;
+        });
+
+    return scriptPromise;
+  }
+
+  function replayPendingClick() {
+    if (!pendingClick || !loaded) return;
+    var snapshot = pendingClick;
+    pendingClick = null;
+
+    // Replay the exact element the user activated. Re-querying by data attributes
+    // can select a different duplicate control after the runtime has rendered.
+    var target = snapshot.target;
+    if (!target || !target.isConnected) {
+      var candidates = Array.prototype.slice.call(document.querySelectorAll('[data-action]'));
+      target = candidates.find(function (node) {
+        if (node.dataset.action !== snapshot.action) return false;
+        return Object.keys(snapshot.dataset).every(function (key) {
+          return node.dataset[key] === snapshot.dataset[key];
+        });
+      });
+    }
+    if (target && target.isConnected) target.click();
+  }
+
+  document.addEventListener('click', function (event) {
+    if (loaded) return;
+    var target = event.target && event.target.closest
+      ? event.target.closest('[data-action]')
+      : null;
+    if (!target) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!pendingClick) {
+      pendingClick = {
+        target: target,
+        action: target.dataset.action || '',
+        dataset: Object.assign({}, target.dataset),
+      };
+    }
+    loadRuntime().then(function (ok) {
+      if (ok) replayPendingClick();
+    });
+  }, true);
+
+  initShowcaseFallbacks();
+
+  if (shouldLoadImmediately()) {
+    loadRuntime();
+  }
+})();
+
+}, {once:true});
+</script>
+  <script defer src="./premium-header.js?v=prod-fix-84e1127-20261219-seedance-auth1"></script>
+<script id="nabex-showcase-playback-v2">
+(() => {
+  const previews = [...document.querySelectorAll('#showcaseView video[data-showcase-src]')];
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let scheduled = false;
+  let canStart = false;
+  function sync() {
+    scheduled = false;
+    for (const video of previews) {
+      const rect = video.parentElement.getBoundingClientRect();
+      const visible = !document.hidden && rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < innerHeight;
+      if (!visible) { video.pause(); continue; }
+      if (reducedMotion.matches) { video.pause(); continue; }
+      if (!video.getAttribute('src')) {
+        video.muted = true;
+        video.defaultMuted = true;
+        video.playsInline = true;
+        video.preload = 'auto';
+        video.src = video.dataset.showcaseSrc;
+      }
+      if (video.paused && !video.error) video.play().catch(() => {});
+    }
+  }
+  function schedule() {
+    if (canStart && !scheduled) { scheduled = true; requestAnimationFrame(sync); }
+  }
+  for (const video of previews) {
+    video.addEventListener('loadeddata', () => video.classList.add('showcase-video--ready'));
+    video.addEventListener('error', () => video.classList.remove('showcase-video--ready'));
+  }
+  if ('IntersectionObserver' in window) {
+    const observer = new IntersectionObserver(schedule);
+    for (const video of previews) observer.observe(video.parentElement);
+  }
+  addEventListener('scroll', schedule, {passive:true});
+  addEventListener('resize', schedule, {passive:true});
+  addEventListener('pageshow', schedule);
+  document.addEventListener('visibilitychange', schedule);
+  reducedMotion.addEventListener('change', schedule);
+  const start = () => requestAnimationFrame(() => requestAnimationFrame(() => { canStart = true; schedule(); }));
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once:true});
+  else start();
+})();
+</script>
+</body>
+</html>

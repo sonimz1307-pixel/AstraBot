@@ -1,0 +1,732 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nabex — Admin Panel</title>
+  <style>
+    :root{--bg:#070707;--panel:#121212;--panel2:#181818;--stroke:rgba(255,255,255,.1);--text:#f5efe9;--muted:rgba(245,239,233,.62);--orange:#ff8a1a;--orange2:#ffb14f;--green:#5ee08f;--red:#ff6b6b;--warn:#ffd166;--blue:#8db7ff}
+    *{box-sizing:border-box} body{margin:0;background:radial-gradient(circle at 18% -12%,rgba(255,138,26,.18),transparent 28%),radial-gradient(circle at 92% 12%,rgba(255,177,79,.08),transparent 20%),var(--bg);font-family:Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:var(--text)}
+    .page{width:min(1440px,calc(100% - 28px));margin:0 auto;padding:22px 0 60px}.top{display:flex;justify-content:space-between;gap:16px;align-items:center;margin-bottom:16px}.brand h1{margin:0;font-size:34px;letter-spacing:-.045em}.brand p{margin:6px 0 0;color:var(--muted)}
+    .layout{display:grid;grid-template-columns:300px 1fr;gap:16px;align-items:start}.layout>aside.panel{align-self:start;position:sticky;top:16px;max-height:calc(100vh - 32px);overflow:auto}.panel{background:rgba(18,18,18,.94);border:1px solid var(--stroke);border-radius:24px;padding:18px;box-shadow:0 22px 70px rgba(0,0,0,.35)}.panel h2{margin:0 0 12px;font-size:20px;letter-spacing:-.02em}.panel h3{margin:18px 0 10px;font-size:16px}.stack{display:grid;gap:12px}.row{display:flex;gap:10px;align-items:end;flex-wrap:wrap}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.stats-cards{grid-template-columns:repeat(3,minmax(0,1fr))}.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}.card.stack{align-content:start;align-self:start}.card{background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.018));border:1px solid var(--stroke);border-radius:18px;padding:14px}.card .label{font-size:11px;color:#f8d8b0;text-transform:uppercase;letter-spacing:.08em;font-weight:900}.card .value{font-size:24px;font-weight:900;margin-top:5px}.muted{color:var(--muted)}.small{font-size:12px}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}.input{display:grid;gap:6px}.input label{font-size:12px;color:var(--muted);font-weight:800;text-transform:uppercase;letter-spacing:.07em}input,select,textarea{width:100%;background:#080808;color:var(--text);border:1px solid var(--stroke);border-radius:14px;padding:12px;min-height:44px;outline:none}textarea{min-height:84px;resize:vertical}button,a.btn{border:0;border-radius:14px;padding:12px 16px;font-weight:900;cursor:pointer;background:linear-gradient(135deg,var(--orange),var(--orange2));color:#160d05;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px}.ghost{background:rgba(255,255,255,.06)!important;color:var(--text)!important;border:1px solid var(--stroke)!important}.danger{background:rgba(255,107,107,.14)!important;color:#ffd6d6!important;border:1px solid rgba(255,107,107,.24)!important}.ok{background:rgba(94,224,143,.14)!important;color:#ddffe8!important;border:1px solid rgba(94,224,143,.24)!important}.warn{background:rgba(255,209,102,.13)!important;color:#fff1c2!important;border:1px solid rgba(255,209,102,.24)!important}.nav{display:grid;gap:8px}.nav button{justify-content:flex-start;background:rgba(255,255,255,.04);color:var(--text);border:1px solid var(--stroke)}.nav button.active{background:linear-gradient(135deg,rgba(255,138,26,.22),rgba(255,177,79,.14));border-color:rgba(255,138,26,.42);color:#fff}.msg{white-space:pre-wrap;color:var(--muted);font-size:13px}.tablewrap{overflow:auto;border:1px solid var(--stroke);border-radius:18px}table{width:100%;border-collapse:collapse;min-width:900px}th,td{text-align:left;padding:12px;border-bottom:1px solid var(--stroke);vertical-align:top;font-size:13px}th{font-size:11px;color:#f8d8b0;text-transform:uppercase;letter-spacing:.08em;background:rgba(255,255,255,.025);position:sticky;top:0}tr:hover td{background:rgba(255,255,255,.018)}.badge{display:inline-flex;border-radius:999px;padding:5px 9px;font-size:11px;font-weight:900;background:rgba(255,255,255,.07);white-space:nowrap}.positive{color:var(--green)}.negative{color:var(--red)}.status-completed,.status-success,.paid{color:var(--green)}.status-processing,.status-queued,.pending,.processing{color:var(--warn)}.status-failed,.status-error,.rejected{color:var(--red)}.hidden{display:none!important}.actions{display:flex;gap:8px;flex-wrap:wrap}.searchitem{display:grid;gap:5px;padding:12px;border:1px solid var(--stroke);border-radius:16px;background:rgba(255,255,255,.03);cursor:pointer}.searchitem:hover{border-color:rgba(255,138,26,.48)}.searchitem.active{border-color:var(--orange);background:rgba(255,138,26,.11)}.splitline{height:1px;background:var(--stroke);margin:4px 0}.truncate{max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.kbd{display:inline-flex;align-items:center;border:1px solid var(--stroke);background:#0b0b0b;border-radius:8px;padding:2px 6px;color:var(--muted);font-size:11px}.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.tabs button{padding:9px 12px;border-radius:12px;background:rgba(255,255,255,.05);color:var(--text);border:1px solid var(--stroke)}.tabs button.active{background:rgba(255,138,26,.18);border-color:rgba(255,138,26,.42)}.chart{width:100%;height:320px;display:block;background:rgba(0,0,0,.18);border:1px solid var(--stroke);border-radius:16px}.statsnote{font-size:12px;color:var(--muted);line-height:1.45}
+    @media(max-width:1020px){.layout{grid-template-columns:1fr}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:1fr}.page{width:min(100% - 18px,1440px)}.top{display:grid}}
+    @media(max-width:560px){.grid{grid-template-columns:1fr}.brand h1{font-size:28px}.row{display:grid}.layout{gap:10px}.panel{padding:14px;border-radius:20px}}
+  </style>
+</head>
+<body>
+  <main class="page">
+    <div class="top">
+      <div class="brand"><h1>Nabex Admin Panel</h1><p>Клиенты, токены, движение баланса, генерации, платежи и партнёрские выплаты.</p></div>
+      <a class="btn ghost" href="./index.html#workspace">Workspace</a>
+    </div>
+
+    <div class="layout">
+      <aside class="panel stack">
+        <div class="input"><label>ADMIN_TOKEN</label><input id="adminToken" type="password" autocomplete="off" name="nabex_admin_token_manual" placeholder="Вставь ADMIN_TOKEN" /></div>
+        <button id="saveTokenBtn" class="ghost">Войти в админ-сессию</button>
+        <div class="splitline"></div>
+        <div class="nav">
+          <button data-section="clients" class="active">Клиенты</button>
+          <button data-section="payouts">Партнёрские выплаты</button>
+          <button data-section="statistics">Статистика</button>
+          <a class="btn ghost" href="/admin/analytics.html">Аналитика</a>
+          <button data-section="provider-balances">Балансы API</button>
+          <a class="btn ghost" href="/trends-admin.html">Мастерская трендов</a>
+          <button data-section="help">Памятка</button>
+        </div>
+        <div class="msg" id="globalMsg">Готово.</div>
+      </aside>
+
+      <section class="stack">
+        <section id="section-clients" class="panel stack">
+          <h2>Поиск клиента</h2>
+          <div class="row">
+            <div class="input" style="flex:1;min-width:260px"><label>Поиск</label><input id="searchQuery" placeholder="Telegram ID, email, username, ref_code" /></div>
+            <button id="searchBtn">Найти</button>
+          </div>
+          <div class="msg">Можно искать по <span class="kbd">Telegram ID</span>, <span class="kbd">email</span>, <span class="kbd">username</span>, <span class="kbd">ref_code</span>.</div>
+          <div id="searchResults" class="stack"></div>
+        </section>
+
+        <section id="clientPanel" class="panel stack hidden">
+          <div class="row" style="justify-content:space-between">
+            <h2 id="clientTitle">Клиент</h2>
+            <button id="refreshClientBtn" class="ghost">Обновить клиента</button>
+          </div>
+
+          <div class="grid" id="clientCards"></div>
+
+          <div class="two">
+            <div class="card stack">
+              <h3>Ручное изменение токенов</h3>
+              <div class="row">
+                <div class="input" style="flex:1"><label>+ / - токенов</label><input id="deltaTokens" type="number" placeholder="Например 30 или -10" /></div>
+                <div class="input" style="flex:1"><label>Причина</label><select id="adjustReason"><option value="admin_manual_add">Ручное начисление</option><option value="admin_manual_subtract">Ручное списание</option><option value="admin_manual_refund">Возврат клиенту</option><option value="admin_bonus">Бонус</option><option value="admin_correction">Корректировка</option></select></div>
+              </div>
+              <div class="input"><label>Комментарий</label><textarea id="adjustComment" placeholder="Например: возврат за зависшую Seedance генерацию"></textarea></div>
+              <div class="input"><label>ID операции — необязательно</label><input id="adjustRefId" autocomplete="off" name="nabex_operation_ref_manual" placeholder="Например generation_id зависшей генерации. Можно оставить пустым" /></div>
+              <button id="applyTokensBtn">Применить</button>
+            </div>
+            <div class="card stack">
+              <h3>Тарифный план</h3>
+              <div id="subscriptionInfo" class="msg">Тариф не загружен.</div>
+              <div class="row">
+                <div class="input" style="flex:1"><label>Тариф</label><select id="subscriptionPlan"><option value="free">Free</option><option value="spark">Spark</option><option value="pulse">Pulse</option><option value="nexus">Nexus</option></select></div>
+                <div class="input" style="width:140px"><label>Дней</label><input id="subscriptionDays" type="number" value="30" min="1" max="3660" /></div>
+              </div>
+              <div class="input"><label>Комментарий</label><textarea id="subscriptionComment" placeholder="Например: тестовый тариф, компенсация, ручное продление"></textarea></div>
+              <div class="actions">
+                <button id="setSubscriptionBtn" type="button">Поставить тариф</button>
+                <button id="extendSubscriptionBtn" class="ok" type="button">Продлить +30 дней</button>
+                <button id="cancelSubscriptionBtn" class="danger" type="button">Сделать Free</button>
+              </div>
+              <div class="msg small">Здесь меняется только тарифный статус на 30 дней. Токены не начисляются и не сгорают.</div>
+            </div>
+            <div class="card stack">
+              <h3>Связанные данные</h3>
+              <div id="linkedInfo" class="msg"></div>
+            </div>
+          </div>
+
+          <div class="tabs">
+            <button data-client-tab="ledger" class="active">Движение токенов</button>
+            <button data-client-tab="generations">Генерации</button>
+            <button data-client-tab="payments">Платежи/начисления</button>
+            <button data-client-tab="partner">Партнёрка клиента</button>
+          </div>
+
+          <div id="clientTab-ledger" class="clientTab">
+            <h3>Движение токенов</h3>
+            <div class="msg">Баланс до/после считается по видимому отрезку истории. Для спорных случаев смотри delta, reason, ref_id и meta.</div>
+            <div class="tablewrap"><table><thead><tr><th>Дата</th><th>+/-</th><th>До → После</th><th>Причина</th><th>Ref ID</th><th>Meta</th></tr></thead><tbody id="ledgerBody"></tbody></table></div>
+          </div>
+
+          <div id="clientTab-generations" class="clientTab hidden">
+            <h3>История генераций</h3>
+            <div class="tablewrap"><table><thead><tr><th>Дата</th><th>Тип</th><th>Модель</th><th>Статус</th><th>Prompt / ID</th><th>Ошибка / результат</th><th>Действия</th></tr></thead><tbody id="generationsBody"></tbody></table></div>
+          </div>
+
+          <div id="clientTab-payments" class="clientTab hidden">
+            <h3>Платежи / начисления</h3>
+            <div class="tablewrap"><table><thead><tr><th>Дата</th><th>Токены</th><th>Причина</th><th>Payment / charge</th><th>Meta</th></tr></thead><tbody id="paymentsBody"></tbody></table></div>
+          </div>
+
+          <div id="clientTab-partner" class="clientTab hidden">
+            <h3>Партнёрка клиента</h3>
+            <div class="two">
+              <div class="card"><div id="partnerInfo" class="msg"></div></div>
+              <div class="card"><div id="partnerPayoutsMini" class="msg"></div></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="section-payouts" class="panel stack hidden">
+          <h2>Партнёрские выплаты</h2>
+          <div class="row">
+            <div class="input"><label>Статус</label><select id="payoutStatus"><option value="pending">pending</option><option value="processing">processing</option><option value="paid">paid</option><option value="rejected">rejected</option><option value="all">all</option></select></div>
+            <button id="loadPayoutsBtn">Загрузить выплаты</button>
+          </div>
+          <div id="payoutMsg" class="msg"></div>
+          <div class="tablewrap"><table><thead><tr><th>Дата</th><th>Партнёр</th><th>Сумма</th><th>Карта / ФИО</th><th>Комментарий</th><th>Статус</th><th>Действия</th></tr></thead><tbody id="payoutsBody"></tbody></table></div>
+        </section>
+
+
+        <section id="section-statistics" class="panel stack hidden">
+          <div class="row" style="justify-content:space-between">
+            <div>
+              <h2>Статистика</h2>
+              <div class="statsnote">Считает клиентов, прирост Telegram/сайта, платные генерации из bot_balance_ledger и бесплатные чаты ChatGPT/Claude Sonnet/Claude Opus из free_usage_events. Время считается по МСК. “Сегодня” = календарные сутки 00:00–23:59.</div>
+            </div>
+            <button id="loadStatsBtn" class="ghost">Обновить</button>
+          </div>
+          <div class="row">
+            <div class="input"><label>Период</label><select id="statsPeriod"><option value="day">День, МСК</option><option value="month">30 дней по датам, МСК</option></select></div>
+            <div class="input"><label>График слева</label><select id="statsMetric"><option value="count">Все запуски ИИ</option><option value="unique_users">Люди</option><option value="tokens">Токены</option></select></div>
+          </div>
+          <div id="statsDayControls" class="row">
+            <button id="statsPrevDayBtn" class="ghost" type="button">← День назад</button>
+            <div class="input" style="min-width:180px"><label>Дата по МСК</label><input id="statsDateInput" type="date" /></div>
+            <button id="statsNextDayBtn" class="ghost" type="button">День вперёд →</button>
+            <button id="statsTodayBtn" class="ghost" type="button">Сегодня</button>
+          </div>
+          <div class="card stack">
+            <h3>Статистика клиентов</h3>
+            <div id="clientGrowthCards" class="grid stats-cards"></div>
+            <div class="two">
+              <div class="card stack">
+                <h3>Прирост уникальных клиентов</h3>
+                <canvas id="clientGrowthChart" class="chart"></canvas>
+              </div>
+              <div class="card stack">
+                <h3>Прирост / активность по источникам</h3>
+                <div class="tablewrap"><table><thead><tr><th>Период</th><th>Новые TG</th><th>Новые сайт</th><th>Новые уник.</th><th>Активные TG</th><th>Активные сайт</th><th>Активные уник.</th></tr></thead><tbody id="clientGrowthBody"></tbody></table></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card stack">
+            <h3>Статистика генераций</h3>
+            <div id="statsCards" class="grid stats-cards"></div>
+          </div>
+
+          <div class="card stack">
+            <h3>Оплаты за период</h3>
+            <div id="paymentsCards" class="grid stats-cards"></div>
+<div id="paymentsRevenueBlock" style="margin-top:18px">
+  <h3>Поступления по дням, ₽</h3>
+  <div id="paymentsRevenueMeta" class="muted small"></div>
+  <canvas id="paymentsRevenueChart" class="chart"
+    role="img" aria-label="График поступлений по дням"></canvas>
+</div>
+
+            <div class="tablewrap"><table><thead><tr><th>Дата МСК</th><th>Клиент</th><th>Сумма</th><th>Токены</th><th>Payment ID</th></tr></thead><tbody id="paymentsStatsBody"></tbody></table></div>
+          </div>
+
+          <div class="two">
+            <div class="card stack">
+              <h3 id="statsSeriesTitle">График запусков ИИ</h3>
+              <canvas id="statsSeriesChart" class="chart"></canvas>
+            </div>
+            <div class="card stack">
+              <h3>Запуски по ИИ</h3>
+              <canvas id="statsAiChart" class="chart"></canvas>
+            </div>
+          </div>
+          <div class="two">
+            <div class="card stack">
+              <h3>Источник</h3>
+              <div class="tablewrap"><table><thead><tr><th>Источник</th><th>Запусков</th><th>Клиентов</th><th>Токенов</th></tr></thead><tbody id="statsSourceBody"></tbody></table></div>
+            </div>
+            <div class="card stack">
+              <h3>Топ причин / событий</h3>
+              <div class="tablewrap"><table><thead><tr><th>Reason / событие</th><th>Запусков</th><th>Клиентов</th><th>Токенов</th></tr></thead><tbody id="statsReasonBody"></tbody></table></div>
+            </div>
+          </div>
+          <div class="card stack">
+            <h3>Полный список по ИИ</h3>
+            <div class="tablewrap"><table><thead><tr><th>ИИ / модель</th><th>Запусков</th><th>Клиентов</th><th>Токенов списано</th></tr></thead><tbody id="statsAiBody"></tbody></table></div>
+          </div>
+          <div id="statsMsg" class="msg"></div>
+        </section>
+
+
+        <section id="section-provider-balances" class="panel stack hidden">
+          <div class="row" style="justify-content:space-between">
+            <div>
+              <h2>Балансы API-провайдеров</h2>
+              <div class="statsnote">Единый экран для контроля внешних API-балансов. Сейчас подключены PiAPI и KIE.ai; новые провайдеры добавляются в общий backend-реестр без переделки админки.</div>
+            </div>
+            <button id="loadProviderBalancesBtn" class="ghost">Обновить</button>
+          </div>
+          <div id="providerBalancesCards" class="grid stats-cards"></div>
+          <div class="tablewrap"><table><thead><tr><th>Провайдер</th><th>Статус</th><th>Баланс</th><th>Аккаунт</th><th>Проверено</th><th>Детали</th></tr></thead><tbody id="providerBalancesBody"></tbody></table></div>
+          <div id="providerBalancesMsg" class="msg"></div>
+        </section>
+
+        <section id="section-help" class="panel stack hidden">
+          <h2>Памятка</h2>
+          <div class="card msg">
+            Сценарий “клиент говорит, что токены не вернулись”:
+            1) Найди клиента по Telegram ID/email.
+            2) Открой “Движение токенов”.
+            3) Найди списание по generation_id/ref_id.
+            4) Проверь, есть ли рядом возврат с похожим ref_id/reason *_refund.
+            5) Если возврата нет — начисли токены вручную с причиной “Возврат клиенту” и укажи generation_id в Ref ID.
+          </div>
+          <div class="card msg">
+            Безопасность: все ручные изменения идут через bot_balance_ledger. Не меняй баланс прямым update в базе, иначе потом не будет истории движения токенов.
+          </div>
+        </section>
+      </section>
+    </div>
+  </main>
+
+<script>
+const API_BASE = location.origin;
+const tokenInput = document.getElementById('adminToken');
+try{localStorage.removeItem('nabex:adminToken');sessionStorage.removeItem('nabex:adminToken');}catch{}
+let adminSessionReady = false;
+let currentUserId = null;
+let currentOverview = null;
+let statsSelectedDateMsk = mskYmd();
+
+function pad2(n){return String(n).padStart(2,'0')}
+function mskYmd(date=new Date()){
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/Moscow',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date);
+  const get=t=>parts.find(p=>p.type===t)?.value||'';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+function shiftYmd(ymd,deltaDays){
+  const m=String(ymd||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(!m)return mskYmd();
+  const d=new Date(Date.UTC(Number(m[1]),Number(m[2])-1,Number(m[3]),12,0,0));
+  d.setUTCDate(d.getUTCDate()+Number(deltaDays||0));
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth()+1)}-${pad2(d.getUTCDate())}`;
+}
+function syncStatsDayControls(){
+  const period=document.getElementById('statsPeriod')?.value||'day';
+  const box=document.getElementById('statsDayControls');
+  const input=document.getElementById('statsDateInput');
+  const next=document.getElementById('statsNextDayBtn');
+  const today=mskYmd();
+  if(!statsSelectedDateMsk)statsSelectedDateMsk=today;
+  if(input){input.max=today;input.value=statsSelectedDateMsk;}
+  if(box)box.classList.toggle('hidden',period!=='day');
+  if(next)next.disabled=statsSelectedDateMsk>=today;
+}
+
+function esc(s=''){return String(s ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;')}
+function fmtDate(v){if(!v)return '—';try{return new Date(v).toLocaleString('ru-RU')}catch{return String(v)}}
+function fmtNum(v){return Number(v||0).toLocaleString('ru-RU')}
+function fmtRub(v){return `${Number(v||0).toLocaleString('ru-RU',{maximumFractionDigits:2})} ₽`}
+function fmtUsd(v){return `$${Number(v||0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2})}`}
+function msg(t){document.getElementById('globalMsg').textContent=t||''}
+function short(s,n=12){s=String(s||'');return s.length>n?s.slice(0,n)+'…':s}
+function jsonShort(v){try{return JSON.stringify(v||{},null,0).slice(0,420)}catch{return ''}}
+async function adminLogin(){
+  const token = tokenInput.value.trim();
+  if(!token) throw new Error('Вставь ADMIN_TOKEN');
+  const res = await fetch(`${API_BASE}/api/admin-auth/login`, {
+    method:'POST',
+    credentials:'include',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({token})
+  });
+  if(!res.ok){let t=await res.text();try{const j=JSON.parse(t);t=j.detail||j.error||t}catch{} throw new Error(t||`HTTP ${res.status}`)}
+  adminSessionReady = true;
+  return res.json().catch(()=>({ok:true}));
+}
+async function ensureAdminSession(){
+  if(adminSessionReady) return;
+  try{
+    const res = await fetch(`${API_BASE}/api/admin-auth/me`, {credentials:'include'});
+    if(res.ok){adminSessionReady=true;return;}
+  }catch{}
+  await adminLogin();
+}
+async function api(path, options={}){
+  await ensureAdminSession();
+  const headers=new Headers(options.headers||{});
+  if(options.body && !headers.has('Content-Type')) headers.set('Content-Type','application/json');
+  const res=await fetch(`${API_BASE}${path}`,{...options,headers,credentials:'include'});
+  if(res.status===401||res.status===403) adminSessionReady=false;
+  if(!res.ok){let t=await res.text();try{const j=JSON.parse(t);t=j.detail||j.error||t}catch{} throw new Error(t||`HTTP ${res.status}`)}
+  return res.json();
+}
+function setSection(name){document.querySelectorAll('[data-section]').forEach(b=>b.classList.toggle('active',b.dataset.section===name)); ['clients','payouts','statistics','provider-balances','help'].forEach(s=>document.getElementById(`section-${s}`).classList.toggle('hidden',s!==name)); if(name!=='clients') document.getElementById('clientPanel').classList.add('hidden'); if(name==='statistics') loadStats(); if(name==='provider-balances') loadProviderBalances();}
+function setClientTab(name){document.querySelectorAll('[data-client-tab]').forEach(b=>b.classList.toggle('active',b.dataset.clientTab===name)); document.querySelectorAll('.clientTab').forEach(el=>el.classList.add('hidden')); document.getElementById(`clientTab-${name}`).classList.remove('hidden');}
+
+async function searchUsers(){
+  const q=document.getElementById('searchQuery').value.trim(); if(!q){msg('Введите Telegram ID, email, username или ref_code'); return;}
+  const box=document.getElementById('searchResults'); box.innerHTML='<div class="msg">Ищу…</div>';
+  try{const data=await api(`/api/partner/admin/users/search?q=${encodeURIComponent(q)}&limit=30`); const items=data.items||[]; box.innerHTML=items.length?items.map(x=>{
+    const acc=x.workspace_account||{}; const bot=x.bot_user||{}; const title=acc.email||bot.username||acc.username||`user_id ${x.user_id}`;
+    return `<div class="searchitem" data-user-id="${esc(x.user_id)}"><strong>${esc(title)}</strong><span class="muted small">user_id: <span class="mono">${esc(x.user_id)}</span> · tg: <span class="mono">${esc(acc.telegram_user_id||bot.telegram_user_id||'—')}</span> · баланс: <b>${esc(x.balance_tokens)} ток.</b></span><span class="muted small">Источник: ${esc(x.source)} ${x.partner_ref_code?`· ref: ${esc(x.partner_ref_code)}`:''}</span></div>`;
+  }).join(''):'<div class="msg">Ничего не найдено.</div>'; msg(`Найдено: ${items.length}`)}catch(e){box.innerHTML=''; msg(`Ошибка поиска: ${e.message||e}`)}
+}
+
+async function loadClient(userId){
+  currentUserId=Number(userId); document.getElementById('clientPanel').classList.remove('hidden'); msg('Загружаю клиента…');
+  try{const data=await api(`/api/partner/admin/users/${encodeURIComponent(currentUserId)}/overview?ledger_limit=120&generation_limit=60`); currentOverview=data; renderClient(data); msg('Клиент загружен.')}catch(e){msg(`Ошибка клиента: ${e.message||e}`)}
+}
+function renderClient(data){
+  const u=data.user||{}, acc=u.workspace_account||{}, bot=u.bot_user||{}, bal=data.balance?.primary||{};
+  document.getElementById('clientTitle').textContent=`Клиент #${u.user_id}`;
+  document.getElementById('clientCards').innerHTML=`
+    <div class="card"><div class="label">Баланс</div><div class="value">${esc(fmtNum(bal.balance_tokens))} ток.</div><div class="muted small">updated: ${esc(fmtDate(bal.updated_at))}</div></div>
+    <div class="card"><div class="label">Workspace ID</div><div class="value mono">${esc(u.user_id)}</div><div class="muted small">input: ${esc(u.input_user_id)}</div></div>
+    <div class="card"><div class="label">Telegram</div><div class="value mono">${esc(acc.telegram_user_id||bot.telegram_user_id||'—')}</div><div class="muted small">@${esc(acc.username||bot.username||'—')}</div></div>
+    <div class="card"><div class="label">Email</div><div class="value" style="font-size:16px">${esc(acc.email||'—')}</div><div class="muted small">verified: ${esc(acc.email_verified??'—')}</div></div>`;
+  const oldBals=(data.balance?.old_or_linked_balances||[]).map(b=>`ID ${b.telegram_user_id}: ${b.balance_tokens||0} ток. ${b.updated_at?`(${fmtDate(b.updated_at)})`:''}`).join('\n') || 'Старых/связанных балансов не найдено.';
+  document.getElementById('linkedInfo').textContent=`Связанные ID: ${(u.linked_ids||[]).join(', ')}\nИмя: ${(acc.first_name||bot.first_name||'')} ${(acc.last_name||bot.last_name||'')}\nUsername: @${acc.username||bot.username||'—'}\n\nСтарые/связанные балансы:\n${oldBals}`;
+  renderSubscription(data.subscription||{});
+  renderLedger(data.ledger||[]); renderPayments(data.payments||[]); renderGenerations(data.generations||[]); renderPartner(data);
+}
+function renderSubscription(sub){
+  const plan=sub.plan||{};
+  const planCode=String(sub.plan_code||plan.code||'free').toLowerCase();
+  const planName=plan.name||planCode.charAt(0).toUpperCase()+planCode.slice(1);
+  const active=!!sub.is_active;
+  const daysLeft=Number(sub.days_left||0);
+  const tokens=Number(plan.tokens||0);
+  const price=Number(plan.price_rub||0);
+  const err=sub.error?`\n\n⚠️ ${sub.error}`:'';
+  const statusText=active?`Активен ещё ~${daysLeft} дн.`:'Free / активного тарифа нет';
+  document.getElementById('subscriptionInfo').textContent=`Тариф: ${planName}\nСтатус: ${statusText}\nТокены тарифа: ${tokens}\nЦена тарифа: ${price?fmtRub(price):'0 ₽'}\nСтарт: ${fmtDate(sub.starts_at)}\nОкончание: ${fmtDate(sub.expires_at)}${err}`;
+  const select=document.getElementById('subscriptionPlan');
+  if(select && ['free','spark','pulse','nexus'].includes(planCode)) select.value=planCode;
+}
+function subscriptionComment(){return document.getElementById('subscriptionComment').value.trim()}
+async function setSubscription(){
+  if(!currentUserId){msg('Сначала выбери клиента');return}
+  const plan_code=document.getElementById('subscriptionPlan').value;
+  const duration_days=Number(document.getElementById('subscriptionDays').value||30);
+  const comment=subscriptionComment();
+  if(!confirm(`Поставить тариф ${plan_code.toUpperCase()} на ${duration_days} дней для клиента #${currentUserId}?\n\nТокены НЕ будут начислены.`))return;
+  try{await api(`/api/partner/admin/users/${encodeURIComponent(currentUserId)}/subscription/set`,{method:'POST',body:JSON.stringify({plan_code,duration_days,comment})}); msg('Тариф обновлён.'); document.getElementById('subscriptionComment').value=''; await loadClient(currentUserId);}catch(e){msg(`Ошибка тарифа: ${e.message||e}`)}
+}
+async function extendSubscription(){
+  if(!currentUserId){msg('Сначала выбери клиента');return}
+  const comment=subscriptionComment();
+  if(!confirm(`Продлить активный тариф клиента #${currentUserId} на 30 дней?`))return;
+  try{await api(`/api/partner/admin/users/${encodeURIComponent(currentUserId)}/subscription/extend`,{method:'POST',body:JSON.stringify({days:30,comment})}); msg('Тариф продлён на 30 дней.'); document.getElementById('subscriptionComment').value=''; await loadClient(currentUserId);}catch(e){msg(`Ошибка продления: ${e.message||e}`)}
+}
+async function cancelSubscription(){
+  if(!currentUserId){msg('Сначала выбери клиента');return}
+  const comment=subscriptionComment();
+  if(!confirm(`Сделать клиента #${currentUserId} Free?\n\nБаланс токенов не изменится.`))return;
+  try{await api(`/api/partner/admin/users/${encodeURIComponent(currentUserId)}/subscription/cancel`,{method:'POST',body:JSON.stringify({comment})}); msg('Тариф отменён, пользователь теперь Free.'); document.getElementById('subscriptionComment').value=''; await loadClient(currentUserId);}catch(e){msg(`Ошибка отмены тарифа: ${e.message||e}`)}
+}
+function renderLedger(items){
+  document.getElementById('ledgerBody').innerHTML=items.length?items.map(x=>`<tr><td>${esc(fmtDate(x.created_at))}<br><span class="muted small mono">ledger uid: ${esc(x.ledger_user_id)}</span></td><td><strong class="${Number(x.delta_tokens)>=0?'positive':'negative'}">${Number(x.delta_tokens)>=0?'+':''}${esc(x.delta_tokens)}</strong></td><td class="mono">${esc(x.balance_before_estimated)} → ${esc(x.balance_after_estimated)}</td><td>${esc(x.reason)}</td><td class="mono">${esc(x.ref_id||'—')}</td><td class="mono truncate" title="${esc(jsonShort(x.meta))}">${esc(jsonShort(x.meta))}</td></tr>`).join(''):'<tr><td colspan="6" class="muted">Истории токенов нет.</td></tr>';
+}
+function renderPayments(items){
+  document.getElementById('paymentsBody').innerHTML=items.length?items.map(x=>{const m=x.meta||{}; const pid=m.payment_id||m.charge_id||m.ref_tag||x.ref_id||'—'; return `<tr><td>${esc(fmtDate(x.created_at))}</td><td><strong class="positive">+${esc(x.delta_tokens)}</strong></td><td>${esc(x.reason)}</td><td class="mono">${esc(pid)}</td><td class="mono truncate" title="${esc(jsonShort(m))}">${esc(jsonShort(m))}</td></tr>`}).join(''):'<tr><td colspan="5" class="muted">Платежи/начисления не найдены.</td></tr>';
+}
+function renderGenerations(items){
+  document.getElementById('generationsBody').innerHTML=items.length?items.map(g=>`<tr><td>${esc(fmtDate(g.created_at))}<br><span class="muted small">upd: ${esc(fmtDate(g.updated_at))}</span></td><td><span class="badge">${esc(g.kind)}</span></td><td>${esc(g.provider||'')}<br><span class="muted small">${esc(g.model||g.mode||'')}</span></td><td><span class="badge status-${esc(g.status||'')}">${esc(g.status||'—')}</span></td><td><div class="truncate" title="${esc(g.prompt||'')}">${esc(g.prompt||'—')}</div><span class="muted small mono">id: ${esc(g.id)}</span><br><span class="muted small mono">task: ${esc(g.task_id||'—')}</span></td><td>${g.output_url?`<a href="${esc(g.output_url)}" target="_blank" class="muted">Открыть результат</a><br>`:''}<span class="negative small">${esc(g.error_message||g.error_code||'')}</span></td><td><div class="actions"><button class="warn" data-refund-gen="${esc(g.kind)}|${esc(g.id)}">Вернуть токены</button><button class="danger" data-fail-gen="${esc(g.kind)}|${esc(g.id)}">Пометить failed</button></div></td></tr>`).join(''):'<tr><td colspan="7" class="muted">Генераций не найдено.</td></tr>';
+}
+function renderPartner(data){
+  const p=data.partner||{}, prof=p.profile||{}, pb=p.balance||{}, ref=p.referred_by||{};
+  document.getElementById('partnerInfo').textContent=`Партнёрский профиль: ${prof.ref_code?prof.ref_code:'нет'}\nСтатус: ${prof.status||'—'}\nДоступно к выводу: ${fmtRub(pb.available_balance_rub||0)}\nЗаработано всего: ${fmtRub(pb.earned_total_rub||0)}\nОжидает выплат: ${fmtRub(pb.pending_payout_balance_rub||0)}\n\nСам клиент пришёл от партнёра: ${ref.partner_user_id?`partner_user_id ${ref.partner_user_id}, ref ${ref.ref_code}`:'нет данных'}`;
+  const payouts=data.partner_payouts||[];
+  document.getElementById('partnerPayoutsMini').textContent=payouts.length?payouts.map(x=>`${fmtDate(x.created_at)} · ${fmtRub(x.amount_rub)} · ${x.status} · ${x.comment||''}`).join('\n'):'Выплат по этому партнёру нет.';
+}
+
+async function applyTokens(){
+  if(!currentUserId){msg('Сначала выбери клиента');return}
+  const delta=Number(document.getElementById('deltaTokens').value||0); if(!delta){msg('Укажи + или - токенов');return}
+  const reason=document.getElementById('adjustReason').value; const comment=document.getElementById('adjustComment').value.trim(); const ref_id=document.getElementById('adjustRefId').value.trim();
+  const ok=confirm(`Применить изменение ${delta>0?'+':''}${delta} ток. для клиента #${currentUserId}?`); if(!ok)return;
+  try{const out=await api(`/api/partner/admin/users/${encodeURIComponent(currentUserId)}/tokens/adjust`,{method:'POST',body:JSON.stringify({delta_tokens:delta,reason,comment,ref_id:ref_id||null})}); msg(`Готово. Баланс: ${out.before_balance} → ${out.after_balance}`); document.getElementById('deltaTokens').value=''; await loadClient(currentUserId);}catch(e){msg(`Ошибка изменения токенов: ${e.message||e}`)}
+}
+async function refundGeneration(kind,id){
+  const amount=Number(prompt('Сколько токенов вернуть клиенту?', '')); if(!amount||amount<=0)return;
+  document.getElementById('deltaTokens').value=amount; document.getElementById('adjustReason').value='admin_manual_refund'; document.getElementById('adjustComment').value=`Возврат за генерацию ${kind} ${id}`; document.getElementById('adjustRefId').value=id; await applyTokens();
+}
+async function failGeneration(kind,id){
+  const note=prompt('Комментарий к сбросу генерации в failed:', 'Сброшено админом')||'Сброшено админом';
+  const refund=Number(prompt('Вернуть токены сразу? Введи 0, если без возврата.', '0')||0);
+  if(!confirm(`Пометить генерацию ${kind}/${id} как failed${refund>0?` и вернуть ${refund} ток.`:''}?`))return;
+  try{await api(`/api/partner/admin/generations/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/mark-failed`,{method:'POST',body:JSON.stringify({refund_tokens:refund,admin_note:note})}); msg('Генерация обновлена.'); await loadClient(currentUserId);}catch(e){msg(`Ошибка сброса генерации: ${e.message||e}`)}
+}
+
+async function loadPayouts(){
+  const status=document.getElementById('payoutStatus').value; const body=document.getElementById('payoutsBody'); body.innerHTML='<tr><td colspan="7" class="muted">Загружаю…</td></tr>';
+  try{const data=await api(`/api/partner/admin/payouts?status=${encodeURIComponent(status)}&limit=150`); const items=data.items||[]; body.innerHTML=items.length?items.map(item=>{const full=item.card_number||'';return `<tr><td>${esc(fmtDate(item.created_at))}</td><td>user_id: <span class="mono">${esc(item.partner_user_id)}</span><br><button class="ghost" data-open-user="${esc(item.partner_user_id)}">Открыть</button></td><td><strong>${esc(fmtRub(item.amount_rub))}</strong></td><td><strong class="mono">${esc(full||item.card_mask||'')}</strong> ${full?`<button class="ghost" data-copy="${esc(full)}">Скопировать</button>`:''}<br><span class="muted">${esc(item.card_holder_name||'')}</span></td><td>${esc(item.comment||'—')}</td><td><span class="badge ${esc(item.status||'')}">${esc(item.status||'')}</span></td><td><div class="actions">${['pending','processing'].includes(String(item.status||''))?`<button class="ok" data-paid="${esc(item.id)}">Оплачено</button><button class="danger" data-reject="${esc(item.id)}">Отклонить</button>`:'<span class="muted">—</span>'}</div></td></tr>`}).join(''):'<tr><td colspan="7" class="muted">Заявок нет.</td></tr>'; document.getElementById('payoutMsg').textContent=`Загружено: ${items.length}`;}catch(e){body.innerHTML='';document.getElementById('payoutMsg').textContent=`Ошибка: ${e.message||e}`}
+}
+async function payoutAction(id,action){const note=prompt(action==='paid'?'Комментарий к оплате':'Причина отклонения','')||''; try{await api(`/api/partner/admin/payouts/${encodeURIComponent(id)}/${action==='paid'?'paid':'reject'}`,{method:'POST',body:JSON.stringify({admin_note:note})}); await loadPayouts();}catch(e){msg(`Ошибка выплаты: ${e.message||e}`)}}
+
+
+let statsLoadedKey = '';
+function drawBarChart(canvasId, items, valueKey, labelKey){
+  const canvas=document.getElementById(canvasId); if(!canvas)return;
+  const ctx=canvas.getContext('2d');
+  const rect=canvas.getBoundingClientRect();
+  const dpr=window.devicePixelRatio||1;
+  const isAi=canvasId==='statsAiChart';
+  const w=Math.max(320, rect.width||640);
+  const h=isAi?330:310;
+  canvas.width=w*dpr; canvas.height=h*dpr;
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,w,h);
+
+  const data=(items||[]).filter(x=>Number(x[valueKey]||0)>=0).slice(0,isAi?12:80);
+  const padL=42, padR=18, padT=20, padB=isAi?86:68;
+  const plotW=w-padL-padR, plotH=h-padT-padB;
+  ctx.font='12px system-ui';
+  ctx.fillStyle='rgba(245,239,233,.72)';
+  ctx.strokeStyle='rgba(255,255,255,.12)';
+  ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(padL,padT); ctx.lineTo(padL,h-padB); ctx.lineTo(w-padR,h-padB); ctx.stroke();
+
+  const max=Math.max(1,...data.map(x=>Number(x[valueKey]||0)));
+  if(!data.length){ctx.fillText('Нет данных', padL+12, padT+28);return;}
+
+  const slot=plotW/data.length;
+  const gap=isAi?Math.min(12,Math.max(5,slot*.18)):Math.min(6,Math.max(2,slot*.12));
+  const bw=Math.max(4,slot-gap);
+  data.forEach((x,i)=>{
+    const v=Number(x[valueKey]||0);
+    const bh=(v/max)*plotH;
+    const xx=padL+i*slot+gap/2;
+    const yy=h-padB-bh;
+    const grad=ctx.createLinearGradient(0,yy,0,h-padB); grad.addColorStop(0,'#ffb14f'); grad.addColorStop(1,'#ff8a1a'); ctx.fillStyle=grad;
+    ctx.fillRect(xx,yy,bw,bh);
+    if(data.length<=18){
+      ctx.fillStyle='rgba(245,239,233,.9)';
+      ctx.textAlign='center';
+      ctx.fillText(String(v), xx+bw/2, Math.max(14, yy-6));
+    }
+  });
+
+  ctx.fillStyle='rgba(245,239,233,.66)';
+  ctx.font=isAi?'11px system-ui':'11px system-ui';
+  const step=isAi?1:Math.max(1,Math.ceil(data.length/8));
+  data.forEach((x,i)=>{
+    if(i%step!==0 && i!==data.length-1)return;
+    const raw=String(x[labelKey]||'');
+    const txt=raw.length>(isAi?16:7)?raw.slice(0,isAi?15:6)+'…':raw;
+    const xx=padL+i*slot+slot/2;
+    ctx.save();
+    ctx.translate(xx,h-padB+18);
+    ctx.rotate(isAi||data.length>10?-0.72:0);
+    ctx.textAlign=isAi||data.length>10?'right':'center';
+    ctx.fillText(txt,0,0);
+    ctx.restore();
+  });
+  ctx.textAlign='left';
+  ctx.fillStyle='rgba(245,239,233,.62)';
+  ctx.fillText(String(max), 8, padT+4);
+  ctx.fillText('0', 22, h-padB+4);
+}
+function statsUserCell(x){
+  const real=Number(x.unique_users||0);
+  return `<strong>${esc(fmtNum(real))}</strong>`;
+}
+function renderStatsTable(tbodyId, items, emptyText){
+  const body=document.getElementById(tbodyId); if(!body)return;
+  body.innerHTML=(items&&items.length)?items.map(x=>`<tr><td>${esc(x.label)}</td><td><strong>${esc(fmtNum(x.count))}</strong></td><td>${statsUserCell(x)}</td><td>${esc(fmtNum(x.tokens))}</td></tr>`).join(''):`<tr><td colspan="4" class="muted">${esc(emptyText||'Нет данных')}</td></tr>`;
+}
+function renderStatsUsersTable(items){
+  const body=document.getElementById('statsUsersBody'); if(!body)return;
+  body.innerHTML=(items&&items.length)?items.slice(0,50).map(x=>{
+    const raw=(x.raw_ids||[]).length?`<br><span class="muted small">raw: ${(x.raw_ids||[]).map(esc).join(', ')}</span>`:'';
+    return `<tr><td class="mono">${esc(x.user_id)}${raw}</td><td><strong>${esc(fmtNum(x.count))}</strong></td><td>${esc(fmtNum(x.tokens))}</td><td>${esc(fmtDate(x.last_seen))}</td><td class="mono truncate" title="${esc(x.top_reason||'')}">${esc(x.top_reason||'—')}</td><td><button class="ghost" data-open-user="${esc(x.user_id)}">Открыть</button></td></tr>`;
+  }).join(''):'<tr><td colspan="6" class="muted">Пользователей нет.</td></tr>';
+}
+function statsMetricTitle(metric){
+  if(metric==='unique_users') return 'График реально активных людей';
+  if(metric==='tokens') return 'График списанных токенов';
+  return 'График запусков ИИ';
+}
+function renderClientGrowth(data){
+  const cards=document.getElementById('clientGrowthCards');
+  const body=document.getElementById('clientGrowthBody');
+  if(!cards || !body) return;
+  const totals=data?.totals||{};
+  const newPeriod=data?.new?.period||{};
+  const new7=data?.new?.last_7_days||{};
+  const new30=data?.new?.last_30_days||{};
+  const active=data?.active||{};
+  const newPeriodTitle=data?.period==='day'?'Новые за выбранный день':'Новые за период';
+  cards.innerHTML=`
+    <div class="card"><div class="label">Всего клиентов</div><div class="value">${esc(fmtNum(totals.unique_clients || 0))}</div><div class="muted small">без дублей TG + сайт</div></div>
+    <div class="card"><div class="label">Telegram users</div><div class="value">${esc(fmtNum(totals.telegram_users || 0))}</div><div class="muted small">из bot_users</div></div>
+    <div class="card"><div class="label">Site accounts</div><div class="value">${esc(fmtNum(totals.site_accounts || 0))}</div><div class="muted small">из workspace_accounts</div></div>
+    <div class="card"><div class="label">TG + Site linked</div><div class="value">${esc(fmtNum(totals.linked_tg_site || 0))}</div><div class="muted small">склеены по telegram_user_id</div></div>
+    <div class="card"><div class="label">${esc(newPeriodTitle)}</div><div class="value">${esc(fmtNum(newPeriod.unique || 0))}</div><div class="muted small">TG: ${esc(fmtNum(newPeriod.telegram || 0))} · сайт: ${esc(fmtNum(newPeriod.site || 0))}</div></div>
+    <div class="card"><div class="label">Новые за 7 дней</div><div class="value">${esc(fmtNum(new7.unique || 0))}</div><div class="muted small">TG: ${esc(fmtNum(new7.telegram || 0))} · сайт: ${esc(fmtNum(new7.site || 0))}</div></div>
+    <div class="card"><div class="label">Новые за 30 дней</div><div class="value">${esc(fmtNum(new30.unique || 0))}</div><div class="muted small">TG: ${esc(fmtNum(new30.telegram || 0))} · сайт: ${esc(fmtNum(new30.site || 0))}</div></div>
+    <div class="card"><div class="label">Активные за период</div><div class="value">${esc(fmtNum(active.period_unique || 0))}</div><div class="muted small">TG: ${esc(fmtNum(active.period_telegram || 0))} · сайт: ${esc(fmtNum(active.period_site || 0))}</div></div>`;
+
+  drawBarChart('clientGrowthChart', data?.series||[], 'new_unique', 'label');
+  const rows=data?.series||[];
+  const nonEmpty=rows.filter(x=>Number(x.new_tg||0)||Number(x.new_site||0)||Number(x.new_unique||0)||Number(x.active_tg||0)||Number(x.active_site||0)||Number(x.active_unique||0));
+  body.innerHTML=nonEmpty.length?nonEmpty.map(x=>`<tr><td>${esc(x.label||x.key||'—')}</td><td>${esc(fmtNum(x.new_tg||0))}</td><td>${esc(fmtNum(x.new_site||0))}</td><td><strong>${esc(fmtNum(x.new_unique||0))}</strong></td><td>${esc(fmtNum(x.active_tg||0))}</td><td>${esc(fmtNum(x.active_site||0))}</td><td><strong>${esc(fmtNum(x.active_unique||0))}</strong></td></tr>`).join(''):'<tr><td colspan="7" class="muted">Клиентских событий за период нет.</td></tr>';
+}
+function renderPaymentStats(data){
+  const cards=document.getElementById('paymentsCards');
+  const body=document.getElementById('paymentsStatsBody');
+  if(!cards || !body) return;
+  cards.innerHTML=`
+    <div class="card"><div class="label">Успешно оплачено</div><div class="value">${esc(fmtRub(data?.total_amount_rub || 0))}</div><div class="muted small">подтверждённые оплаты YooKassa и Т-Кассы</div></div>
+    <div class="card"><div class="label">Кол-во оплат</div><div class="value">${esc(fmtNum(data?.payments_count || 0))}</div><div class="muted small">клиентов: ${esc(fmtNum(data?.unique_payers || 0))}</div></div>
+    <div class="card"><div class="label">Продано токенов</div><div class="value">${esc(fmtNum(data?.tokens_sold || 0))}</div><div class="muted small">по успешным рублёвым оплатам</div></div>`;
+  const items=data?.items||[];
+  body.innerHTML=items.length?items.map(x=>`<tr><td>${esc(x.created_at_msk || fmtDate(x.created_at))}</td><td><span class="mono">${esc(x.user_id || '—')}</span><br><button class="ghost" data-open-user="${esc(x.user_id || '')}">Открыть</button></td><td><strong class="positive">${esc(fmtRub(x.amount_rub || 0))}</strong></td><td>${esc(fmtNum(x.tokens || 0))}</td><td class="mono truncate" title="${esc(x.payment_id || '')}">${esc(x.payment_id || '—')}<br><span class="muted small">${esc(x.provider === 'tbank' ? 'Т-Касса' : x.provider === 'yookassa' ? 'YooKassa' : '—')}</span></td></tr>`).join(''):'<tr><td colspan="5" class="muted">Успешных рублёвых оплат за период нет.</td></tr>';
+}
+async function loadStats(force=false){
+  const section=document.getElementById('section-statistics'); if(!section || section.classList.contains('hidden')) return;
+  syncStatsDayControls();
+  const period=document.getElementById('statsPeriod').value || 'day';
+  const dateMsk=statsSelectedDateMsk || mskYmd();
+  const key=period==='day'?`${period}:${dateMsk}`:period;
+  if(!force && statsLoadedKey===key) return;
+  const statsMsg=document.getElementById('statsMsg'); statsMsg.textContent='Загружаю статистику…';
+  try{
+    const dateParam=period==='day'?`&date_msk=${encodeURIComponent(dateMsk)}`:'';
+    const clientData=await api(`/api/partner/admin/client-growth?period=${encodeURIComponent(period)}${dateParam}&max_rows=100000`);
+    const data=await api(`/api/partner/admin/stats?period=${encodeURIComponent(period)}${dateParam}&max_rows=20000`);
+    const paymentsData=await api(`/api/partner/admin/payments/stats?period=${encodeURIComponent(period)}${dateParam}&max_rows=20000`);
+    statsLoadedKey=key;
+    const isMonth = period === 'month';
+    const metric=document.getElementById('statsMetric')?.value || 'count';
+    renderClientGrowth(clientData);
+    document.getElementById('statsCards').innerHTML=`
+      <div class="card"><div class="label">Все запуски ИИ</div><div class="value">${esc(fmtNum(data.total_generations))}</div><div class="muted small">платные + бесплатные чаты</div></div>
+      <div class="card"><div class="label">Платные</div><div class="value">${esc(fmtNum(data.paid_generations || 0))}</div><div class="muted small">из bot_balance_ledger</div></div>
+      <div class="card"><div class="label">Бесплатные чаты</div><div class="value">${esc(fmtNum(data.free_chat_generations || data.free_generations || 0))}</div><div class="muted small">ChatGPT / Claude</div></div>
+      <div class="card"><div class="label">Уникальных клиентов</div><div class="value">${esc(fmtNum(data.active_users))}</div><div class="muted small">сайт + Telegram вместе</div></div>
+      <div class="card"><div class="label">Списано токенов</div><div class="value">${esc(fmtNum(data.total_tokens_spent))}</div><div class="muted small">только платные генерации</div></div>`;
+    document.getElementById('statsSeriesTitle').textContent = statsMetricTitle(metric);
+    drawBarChart('statsSeriesChart', data.series||[], metric, 'label');
+    drawBarChart('statsAiChart', data.by_ai||[], 'count', 'label');
+    renderStatsTable('statsAiBody', data.by_ai||[], 'Запусков ИИ нет.');
+    renderStatsTable('statsSourceBody', data.by_source||[], 'Источников нет.');
+    renderStatsTable('statsReasonBody', (data.by_reason||[]).slice(0,20), 'Причин нет.');
+    renderPaymentStats(paymentsData);
+      renderPaymentsRevenueChart(paymentsData);
+    statsMsg.textContent=`Период: ${data.period_label || ''} (${data.since_label_msk || fmtDate(data.since)} — ${data.until_label_msk || fmtDate(data.until)}). Всего клиентов: ${fmtNum(clientData?.totals?.unique_clients || 0)}, новые за период: ${fmtNum(clientData?.new?.period?.unique || 0)}, активные за период: ${fmtNum(clientData?.active?.period_unique || 0)}. Платные: ${fmtNum(data.paid_generations || 0)}, бесплатные чаты: ${fmtNum(data.free_chat_generations || data.free_generations || 0)}, Оплат YooKassa и Т-Кассы: ${fmtNum(paymentsData.payments_count || 0)} на ${fmtRub(paymentsData.total_amount_rub || 0)}.`;
+  }catch(e){statsMsg.textContent=`Ошибка статистики: ${e.message||e}`; msg(`Ошибка статистики: ${e.message||e}`)}
+}
+
+
+async function loadProviderBalances(force=false){
+  const section=document.getElementById('section-provider-balances'); if(!section || section.classList.contains('hidden')) return;
+  const msgBox=document.getElementById('providerBalancesMsg');
+  const cards=document.getElementById('providerBalancesCards');
+  const body=document.getElementById('providerBalancesBody');
+  if(msgBox) msgBox.textContent='Проверяю балансы провайдеров…';
+  try{
+    const data=await api(`/api/admin/provider-balances${force?'?force=true':''}`);
+    const items=data.items||[];
+    cards.innerHTML=items.map(x=>{
+      const ok=x.status==='ok';
+      const notConfigured=x.status==='not_configured' || !x.configured;
+      const value=x.balance_usd!=null?fmtUsd(x.balance_usd):(x.credits!=null?`${fmtNum(x.credits)} credits`:'—');
+      const hint=x.cached?'из кеша':'live';
+      return `<div class="card"><div class="label">${esc(x.title||x.provider)}</div><div class="value ${ok?'positive':(notConfigured?'':'negative')}">${esc(value)}</div><div class="muted small">${esc(statusLabel(x.status))} · ${esc(hint)}</div></div>`;
+    }).join('') || '<div class="card muted">Провайдеры не настроены.</div>';
+    body.innerHTML=items.length?items.map(x=>{
+      const balance=x.balance_usd!=null?fmtUsd(x.balance_usd):(x.credits!=null?`${fmtNum(x.credits)} credits`:'—');
+      const raw=x.raw_fields?jsonShort(x.raw_fields):'';
+      const statusClass=x.status==='ok'?'positive':(x.status==='not_configured'?'muted':'negative');
+      return `<tr><td><strong>${esc(x.title||x.provider)}</strong><br><span class="muted small mono">${esc(x.provider||'')}</span></td><td><span class="badge ${statusClass}">${esc(statusLabel(x.status))}</span>${x.cached?'<br><span class="muted small">кеш</span>':''}</td><td><strong>${esc(balance)}</strong><br><span class="muted small">${esc(x.currency||'USD')}</span></td><td>${esc(x.account_name||'—')}<br><span class="muted small mono">${esc(x.account_id||'—')}</span></td><td>${esc(fmtDate(x.checked_at))}</td><td class="mono truncate" title="${esc(x.message||raw||'')}">${esc(x.message||raw||'—')}</td></tr>`;
+    }).join(''):'<tr><td colspan="6" class="muted">Пока нет подключенных провайдеров.</td></tr>';
+    if(msgBox) msgBox.textContent=`Провайдеров: ${fmtNum(items.length)}. Кеш: ${fmtNum(data.cache_seconds||0)} сек. KIE читает KIE_API_TOKEN или KIE_API_KEY из env. Для добавления нового баланса нужно добавить fetcher в backend-реестр provider_balances.py.`;
+  }catch(e){
+    if(cards) cards.innerHTML='';
+    if(body) body.innerHTML='<tr><td colspan="6" class="muted">Не удалось загрузить балансы.</td></tr>';
+    if(msgBox) msgBox.textContent=`Ошибка балансов: ${e.message||e}`;
+    msg(`Ошибка балансов: ${e.message||e}`);
+  }
+}
+function statusLabel(status){
+  if(status==='ok') return 'OK';
+  if(status==='not_configured') return 'Не настроен';
+  if(status==='error') return 'Ошибка';
+  return status || '—';
+}
+
+// Events
+document.getElementById('setSubscriptionBtn').onclick=setSubscription;
+document.getElementById('extendSubscriptionBtn').onclick=extendSubscription;
+document.getElementById('cancelSubscriptionBtn').onclick=cancelSubscription;
+document.getElementById('saveTokenBtn').onclick=async()=>{try{await adminLogin(); msg('Админ-сессия создана. Токен не сохранён в localStorage.')}catch(e){msg(`Ошибка входа: ${e.message||e}`)}};
+document.querySelectorAll('[data-section]').forEach(b=>b.onclick=()=>setSection(b.dataset.section));
+document.querySelectorAll('[data-client-tab]').forEach(b=>b.onclick=()=>setClientTab(b.dataset.clientTab));
+document.getElementById('searchBtn').onclick=searchUsers; document.getElementById('searchQuery').addEventListener('keydown',e=>{if(e.key==='Enter')searchUsers()});
+document.getElementById('refreshClientBtn').onclick=()=>currentUserId&&loadClient(currentUserId);
+document.getElementById('applyTokensBtn').onclick=applyTokens;
+document.getElementById('loadPayoutsBtn').onclick=loadPayouts;
+document.getElementById('loadStatsBtn').onclick=()=>{statsLoadedKey='';loadStats(true)};
+document.getElementById('loadProviderBalancesBtn').onclick=()=>loadProviderBalances(true);
+document.getElementById('statsPeriod').onchange=()=>{syncStatsDayControls();statsLoadedKey='';loadStats(true)};
+document.getElementById('statsMetric').onchange=()=>{statsLoadedKey='';loadStats(true)};
+document.getElementById('statsPrevDayBtn').onclick=()=>{statsSelectedDateMsk=shiftYmd(statsSelectedDateMsk,-1);syncStatsDayControls();statsLoadedKey='';loadStats(true)};
+document.getElementById('statsNextDayBtn').onclick=()=>{const today=mskYmd();const next=shiftYmd(statsSelectedDateMsk,1);statsSelectedDateMsk=next>today?today:next;syncStatsDayControls();statsLoadedKey='';loadStats(true)};
+document.getElementById('statsTodayBtn').onclick=()=>{statsSelectedDateMsk=mskYmd();syncStatsDayControls();statsLoadedKey='';loadStats(true)};
+document.getElementById('statsDateInput').onchange=e=>{statsSelectedDateMsk=e.target.value||mskYmd();syncStatsDayControls();statsLoadedKey='';loadStats(true)};
+syncStatsDayControls();
+document.addEventListener('click',async e=>{
+  const item=e.target.closest('.searchitem'); if(item){document.querySelectorAll('.searchitem').forEach(x=>x.classList.remove('active')); item.classList.add('active'); await loadClient(item.dataset.userId)}
+  const open=e.target.getAttribute('data-open-user'); if(open){setSection('clients'); await loadClient(open)}
+  const paid=e.target.getAttribute('data-paid'); if(paid) payoutAction(paid,'paid');
+  const reject=e.target.getAttribute('data-reject'); if(reject) payoutAction(reject,'reject');
+  const copy=e.target.getAttribute('data-copy'); if(copy){try{await navigator.clipboard.writeText(copy); msg('Скопировано.')}catch{msg('Не удалось скопировать.')}}
+  const ref=e.target.getAttribute('data-refund-gen'); if(ref){const [kind,id]=ref.split('|'); refundGeneration(kind,id)}
+  const fail=e.target.getAttribute('data-fail-gen'); if(fail){const [kind,id]=fail.split('|'); failGeneration(kind,id)}
+});
+
+
+// NABEX_PAYMENTS_REVENUE_CHART_V1
+function renderPaymentsRevenueChart(data) {
+  const body = document.getElementById('paymentsStatsBody');
+  const meta = document.getElementById('paymentsRevenueMeta');
+  if (!body) return;
+
+  const selected = document.getElementById('statsDateInput')?.value || '';
+  const fallbackYear = /^\d{4}-/.test(selected)
+    ? Number(selected.slice(0,4)) : new Date().getFullYear();
+
+  const daily = new Map();
+  let parsedCount = 0;
+  let parsedTotal = 0;
+
+  for (const row of body.querySelectorAll('tr')) {
+    if (!row.cells || row.cells.length < 3) continue;
+
+    const rawDate = row.cells[0].textContent.trim();
+    let m = rawDate.match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+    let year, month, day;
+
+    if (m) {
+      year = +m[1]; month = +m[2]; day = +m[3];
+    } else {
+      m = rawDate.match(/(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?/);
+      if (!m) continue;
+      day = +m[1]; month = +m[2];
+      year = m[3] ? +m[3] : fallbackYear;
+      if (year < 100) year += 2000;
+    }
+
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (date.getUTCFullYear() !== year ||
+        date.getUTCMonth() !== month - 1 ||
+        date.getUTCDate() !== day) continue;
+
+    let amountText = row.cells[2].textContent
+      .replace(/[\s\u00a0\u202f]/g, '')
+      .replace(/[^\d,.-]/g, '');
+
+    if (!amountText) continue;
+
+    if (amountText.includes(',') && amountText.includes('.')) {
+      amountText = amountText.lastIndexOf(',') > amountText.lastIndexOf('.')
+        ? amountText.replace(/\./g, '').replace(',', '.')
+        : amountText.replace(/,/g, '');
+    } else {
+      amountText = amountText.replace(',', '.');
+    }
+
+    const amount = Number(amountText);
+    if (!Number.isFinite(amount)) continue;
+
+    const key = `${year}-${String(month).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+    const point = daily.get(key) || {
+      label: `${String(day).padStart(2,'0')}.${String(month).padStart(2,'0')}`,
+      amount: 0
+    };
+
+    point.amount += amount;
+    daily.set(key, point);
+    parsedCount++;
+    parsedTotal += amount;
+  }
+
+  const points = Array.from(daily.entries())
+    .sort((a,b) => a[0].localeCompare(b[0]))
+    .map(x => x[1]);
+
+  if (typeof drawBarChart === 'function') {
+    drawBarChart('paymentsRevenueChart', points, 'amount', 'label');
+  }
+
+  if (meta) {
+    const countRaw = data?.payments_count;
+    const totalRaw = data?.total_amount_rub;
+    const count = countRaw != null ? Number(countRaw) : parsedCount;
+    const total = totalRaw != null ? Number(totalRaw) : parsedTotal;
+    const fmt = n => new Intl.NumberFormat('ru-RU', {
+      maximumFractionDigits: 2
+    }).format(n);
+
+    meta.textContent =
+      `Оплат: ${fmt(count)} · Поступления: ${fmt(total)} ₽ · В графике: ${parsedCount}`;
+  }
+}
+
+</script>
+</body>
+</html>

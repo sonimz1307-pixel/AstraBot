@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Оживить фото нейросетью онлайн — NABEX</title>
+<meta name="description" content="Оживление фотографий нейросетью: создавайте видео из портретов, старых снимков и фото товаров. Инструкции и готовые промпты NABEX.">
+<link rel="canonical" href="https://nabex.ru/animate-photo/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Оживить фото нейросетью онлайн — NABEX">
+<meta property="og:url" content="https://nabex.ru/animate-photo/">
+<meta property="og:description" content="Превращайте фотографии в видео с помощью искусственного интеллекта.">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101014;color:#f5f2ee;font:16px/1.7 system-ui,sans-serif}
+main,header,footer{max-width:1120px;margin:auto;padding:24px}
+header{display:flex;gap:24px;align-items:center;flex-wrap:wrap}
+a{color:#ffb44d}
+nav{display:flex;gap:18px;flex-wrap:wrap}
+h1{font-size:clamp(34px,6vw,64px);line-height:1.12;max-width:900px}
+h2{font-size:clamp(23px,3vw,32px)}
+p{color:#c3c0c6}
+section{margin:28px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.card,details{background:#1b1b22;border:1px solid #34343b;border-radius:20px;padding:24px}
+.btn{display:inline-block;background:#ffb44d;color:#181818;font-weight:700;text-decoration:none;padding:14px 22px;border-radius:12px;margin:6px 6px 6px 0}
+.secondary{background:#292931;color:white}
+details{margin:12px 0}
+summary{cursor:pointer;font-weight:600}
+.brand{font-size:24px;font-weight:800;text-decoration:none}
+</style>
+<style>
+:root{
+ --mp-bg:#101014;--mp-card:#1c1c23;
+ --mp-text:#f5f2ee;--mp-muted:#b8b5bd;
+ --mp-border:#34343b;--mp-accent:#ffb44d;
+ --mp-link:#ffb44d;
+}
+html[data-mp-theme="light"]{
+ --mp-bg:#f8f5ef;--mp-card:#fff;
+ --mp-text:#242126;--mp-muted:#625d63;
+ --mp-border:#ded8ce;--mp-accent:#ffb44d;
+ --mp-link:#825000;
+}
+body{
+ background:var(--mp-bg);
+ color:var(--mp-text);
+}
+p{color:var(--mp-muted)}
+a{color:var(--mp-link)}
+header,main,footer{max-width:1220px}
+header{
+ border-bottom:1px solid var(--mp-border);
+ padding-top:20px;padding-bottom:20px;
+}
+header nav a{text-decoration:none}
+.brand{color:var(--mp-link)}
+.mp-hero{
+ display:grid;
+ grid-template-columns:1.15fr 1fr;
+ gap:36px;align-items:center;
+ padding:30px 0;
+}
+.mp-hero h1{
+ font-size:clamp(34px,4.2vw,56px);
+ line-height:1.12;
+ margin:18px 0 24px;
+ letter-spacing:-.035em;
+}
+.mp-hero p{max-width:620px}
+.card,details,.mp-demo{
+ background:var(--mp-card);
+ border:1px solid var(--mp-border);
+ border-radius:20px;
+}
+.card{transition:border-color .2s}
+.card:hover{border-color:var(--mp-accent)}
+.grid{
+ grid-template-columns:
+ repeat(auto-fit,minmax(min(100%,240px),1fr));
+}
+.mp-demo{padding:18px}
+.mp-examples{
+ display:grid;
+ grid-template-columns:1fr 1fr;
+ gap:12px;
+}
+.mp-shot{
+ aspect-ratio:4/5;
+ border-radius:14px;
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ overflow:hidden;
+}
+.mp-before{background:#39393d}
+.mp-after{
+ background:radial-gradient(
+ circle at 78% 15%,#fdf0dc,#b58d65 85%
+ );
+}
+.mp-product{
+ width:38%;height:46%;
+ background:linear-gradient(100deg,#a69786,#e6dbcd,#b7a593);
+ border-radius:12px;
+ position:relative;
+ display:grid;place-items:center;
+ box-shadow:8px 18px 22px #0005;
+}
+.mp-product:before{
+ content:"";position:absolute;
+ width:58%;height:25%;bottom:100%;
+ background:#b39d80;
+ border-radius:4px 4px 0 0;
+}
+.mp-product span{
+ background:#f4eadb;color:#39332c;
+ width:90%;text-align:center;
+ font-size:clamp(7px,1vw,12px);
+ padding:8px 0;
+}
+.mp-demo small{
+ display:block;color:var(--mp-muted);
+ font-size:12px;margin-top:8px;
+}
+.mp-control{
+ background:var(--mp-card);
+ color:var(--mp-text);
+ border:1px solid var(--mp-border);
+ border-radius:10px;padding:10px 15px;
+ cursor:pointer;font:inherit;
+}
+.mp-control:hover{
+ border-color:var(--mp-accent);
+}
+.mp-control:focus-visible,a:focus-visible{
+ outline:3px solid var(--mp-link);
+ outline-offset:3px;
+}
+.mp-theme{margin-left:auto}
+.mp-copy{margin-top:10px}
+.mp-status{font-size:13px;min-height:20px}
+@media(max-width:850px){
+ .mp-hero{grid-template-columns:1fr;gap:22px}
+}
+@media(max-width:480px){
+ header,main,footer{padding:16px}
+ .mp-hero{padding:10px 0}
+ .mp-hero h1{font-size:34px}
+ .card{padding:18px}
+ .mp-hero .btn{display:block;text-align:center}
+ .mp-theme{margin-left:0}
+}
+@media(prefers-reduced-motion:reduce){
+ .card{transition:none}
+}
+</style>
+<style>
+.ap-demo{
+ display:grid;
+ grid-template-columns:1fr 1fr;
+ gap:14px;
+}
+.ap-frame{
+ aspect-ratio:4/5;
+ border-radius:16px;
+ background:var(--mp-card);
+ border:1px solid var(--mp-border);
+ display:grid;
+ place-items:center;
+ text-align:center;
+ padding:15px;
+}
+.ap-icon{
+ font-size:clamp(35px,5vw,65px);
+ color:var(--mp-accent);
+}
+.ap-frame strong{display:block}
+.ap-tag{color:var(--mp-link);font-weight:600}
+</style>
+
+<style id="nabex-ai-navigation-style">
+#nabex-ai-tools{
+ max-width:1220px;
+ margin:40px auto;
+ padding:24px;
+ color:inherit;
+ box-sizing:border-box;
+}
+#nabex-ai-tools h2{
+ font-size:clamp(24px,3vw,34px);
+ line-height:1.2;
+ margin:0 0 12px;
+}
+#nabex-ai-tools .nt-intro{
+ opacity:.8;
+ margin:0 0 24px;
+}
+#nabex-ai-tools .nt-grid{
+ display:grid;
+ grid-template-columns:
+ repeat(auto-fit,minmax(min(100%,230px),1fr));
+ gap:14px;
+}
+#nabex-ai-tools .nt-card{
+ display:flex;
+ flex-direction:column;
+ gap:8px;
+ padding:22px;
+ border:1px solid #8885;
+ border-radius:18px;
+ background:rgba(128,128,128,.05);
+ color:inherit;
+ text-decoration:none;
+ box-sizing:border-box;
+}
+#nabex-ai-tools a.nt-card:hover{
+ border-color:#ffb44d;
+ background:rgba(255,180,77,.07);
+}
+#nabex-ai-tools .nt-number{
+ font-size:22px;
+ font-weight:700;
+ opacity:.8;
+}
+#nabex-ai-tools .nt-card strong{
+ font-size:18px;
+}
+#nabex-ai-tools .nt-description{
+ font-size:14px;
+ line-height:1.5;
+ opacity:.8;
+}
+#nabex-ai-tools .nt-card:last-child{
+ grid-column:1/-1;
+}
+#nabex-ai-tools a:focus-visible{
+ outline:3px solid #c88b32;
+ outline-offset:3px;
+}
+@media(max-width:480px){
+ #nabex-ai-tools{padding:16px;margin:24px auto}
+ #nabex-ai-tools .nt-card{padding:18px}
+}
+</style>
+
+<!-- NABEX_SCHEMA_GEO_V1 -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "@id": "https://nabex.ru/animate-photo/#webpage",
+      "url": "https://nabex.ru/animate-photo/",
+      "name": "Оживить фото нейросетью онлайн — NABEX",
+      "inLanguage": "ru",
+      "isPartOf": {
+        "@id": "https://nabex.ru/#website"
+      },
+      "publisher": {
+        "@id": "https://nabex.ru/#organization"
+      },
+      "description": "Оживление фотографий нейросетью: создавайте видео из портретов, старых снимков и фото товаров. Инструкции и готовые промпты NABEX.",
+      "mainEntity": {
+        "@id": "https://nabex.ru/animate-photo/#service"
+      }
+    },
+    {
+      "@type": "Service",
+      "@id": "https://nabex.ru/animate-photo/#service",
+      "name": "Оживление фотографий",
+      "serviceType": "Оживление фотографий",
+      "url": "https://nabex.ru/animate-photo/",
+      "provider": {
+        "@id": "https://nabex.ru/#organization"
+      }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<!-- NABEX_ANIMATE_PHOTO_V1 -->
+<header>
+<a class="brand" href="/">NABEX</a>
+<nav aria-label="Навигация">
+<a href="/blog/">Блог</a>
+<a href="/ai-video-generator/">AI-видео</a>
+<a href="/ai-marketplace/">Для селлеров</a>
+<a href="/tariffs.html">Тарифы</a>
+<a href="/ai-business/">Все AI-инструменты</a></nav>
+<button type="button" class="mp-control mp-theme"
+id="mp-theme" aria-pressed="false">Светлая тема</button>
+</header>
+
+<main>
+<section class="mp-hero">
+<div>
+<p class="ap-tag">AI VIDEO STUDIO</p>
+<h1>Оживить фото нейросетью онлайн</h1>
+<p>Превращайте портреты, памятные снимки,
+фотографии товаров и пейзажи в короткие
+видеоролики с помощью искусственного интеллекта.</p>
+<a class="btn" href="/#workspace">Оживить фотографию</a>
+<a class="btn secondary" href="https://t.me/NeiroAstraBot?start=seo_animate">Telegram-бот</a>
+</div>
+
+<aside class="mp-demo">
+<div class="ap-demo">
+<div class="ap-frame">
+<div>
+<div class="ap-icon" aria-hidden="true">▧</div>
+<strong>Фото</strong>
+<small>Исходное изображение</small>
+</div>
+</div>
+<div class="ap-frame">
+<div>
+<div class="ap-icon" aria-hidden="true">▶</div>
+<strong>Видео</strong>
+<small>Движение и анимация</small>
+</div>
+</div>
+</div>
+<small>Схема преобразования фотографии в видео.</small>
+</aside>
+</section>
+
+<section>
+<h2>Какие фотографии можно оживить</h2>
+<div class="grid">
+<article class="card">
+<h3>Портреты</h3>
+<p>Добавьте мягкие движения головы,
+естественное моргание и лёгкую улыбку.</p>
+</article>
+<article class="card">
+<h3>Старые фотографии</h3>
+<p>Создавайте памятные анимации,
+стараясь сохранить исходные черты лица.</p>
+</article>
+<article class="card">
+<h3>Фото товаров</h3>
+<p>Добавьте движение камеры, мягкие блики
+и эффект предметной видеосъёмки.</p>
+</article>
+<article class="card">
+<h3>Пейзажи</h3>
+<p>Анимируйте облака, воду, листву
+и движение камеры в пространстве.</p>
+</article>
+</div>
+</section>
+
+<section>
+<h2>Как сделать видео из фотографии</h2>
+<ol>
+<li>Выберите качественную исходную фотографию.</li>
+<li>Откройте Video Studio NABEX.</li>
+<li>Выберите доступную модель с режимом Image-to-Video.</li>
+<li>Загрузите изображение и опишите движение.</li>
+<li>Проверьте стоимость и запустите генерацию.</li>
+<li>Просмотрите результат и сохраните видео.</li>
+</ol>
+</section>
+
+<section id="mp-prompts">
+<h2>Готовые промпты для оживления фото</h2>
+<div class="grid">
+<article class="card">
+<h3>Живой портрет</h3>
+<p>Естественное моргание, лёгкая улыбка,
+небольшое движение головы. Сохрани черты лица,
+причёску, одежду и фон. Камера неподвижна.</p>
+</article>
+<article class="card">
+<h3>Семейная фотография</h3>
+<p>Мягкие естественные движения людей,
+лёгкие улыбки. Сохрани исходную композицию,
+внешность и атмосферу фотографии.</p>
+</article>
+<article class="card">
+<h3>Рекламное видео товара</h3>
+<p>Плавное приближение камеры к товару.
+Мягкий студийный свет и естественные блики.
+Сохрани упаковку, логотип, форму и цвет товара.</p>
+</article>
+<article class="card">
+<h3>Оживление пейзажа</h3>
+<p>Медленное движение облаков,
+лёгкий ветер и естественные колебания воды.
+Плавное движение камеры вперёд.</p>
+</article>
+</div>
+</section>
+
+<section>
+<h2>Как получить более естественный результат</h2>
+<ul>
+<li>Используйте чёткие фотографии без сильного размытия.</li>
+<li>Начинайте с небольших движений.</li>
+<li>Не перегружайте промпт несколькими действиями.</li>
+<li>Проверяйте лица, руки и пропорции объектов.</li>
+<li>Используйте фотографии, на обработку которых
+у вас есть необходимые права.</li>
+</ul>
+</section>
+
+<section>
+<h2>Частые вопросы</h2>
+<details>
+<summary>Можно ли оживить старую фотографию?</summary>
+<p>Да, если выбранная модель поддерживает
+анимацию изображения. Повреждённые снимки
+желательно сначала восстановить.</p>
+</details>
+<details>
+<summary>Можно ли создать видео из одного фото?</summary>
+<p>Да, в режиме Image-to-Video достаточно
+одного исходного изображения и описания движения.</p>
+</details>
+<details>
+<summary>Сколько стоит оживление фотографии?</summary>
+<p>Цена зависит от модели, длительности,
+разрешения и дополнительных настроек.
+Посмотрите <a href="/tariffs.html">актуальные тарифы</a>
+и стоимость перед запуском.</p>
+</details>
+<details>
+<summary>Всегда ли сохраняется внешность человека?</summary>
+<p>Нет. Нейросеть может изменить отдельные
+детали лица и изображения. Проверяйте результат.</p>
+</details>
+</section>
+
+<section>
+<h2>Полезные инструкции</h2>
+<p><a href="/blog/kak-sozdat-video-iz-kartinki-neirosetyu-image-to-video-na-russkom/">
+Подробная инструкция Image-to-Video</a></p>
+<p><a href="/ai-video-generator/">Нейросети для генерации видео</a></p>
+<p><a href="/ai-marketplace/">AI-контент для маркетплейсов</a></p>
+</section>
+
+<section class="card">
+<h2>Превратите фотографию в видео</h2>
+<a class="btn" href="/#workspace">Открыть NABEX</a>
+<a class="btn secondary" href="https://t.me/NeiroAstraBot?start=seo_animate">Telegram</a>
+</section>
+<p><a href="/ai-music/">Создать музыку и песни нейросетью для видео</a></p>
+<p><a href="/ai-business/">Все нейросети NABEX для бизнеса и маркетинга</a></p>
+
+<!-- NABEX_AI_NAVIGATION_V1 -->
+<section id="nabex-ai-tools" aria-labelledby="nabex-ai-tools-title"><h2 id="nabex-ai-tools-title">AI-инструменты для ваших задач</h2><p class="nt-intro">Выберите подходящее направление NABEX.</p><nav class="nt-grid" aria-label="AI-инструменты"><a class="nt-card" href="/ai-marketplace/"><span class="nt-number" aria-hidden="true">01</span><strong>Wildberries и Ozon</strong><span class="nt-description">Карточки товаров и контент для селлеров</span></a>
+<a class="nt-card" href="/product-photo/"><span class="nt-number" aria-hidden="true">02</span><strong>Фотографии товаров</strong><span class="nt-description">Предметная съёмка и замена фона</span></a>
+<div class="nt-card" aria-current="page"><span class="nt-number" aria-hidden="true">03</span><strong>Оживление фотографий</strong><span class="nt-description">Создание видео из изображений</span></div>
+<a class="nt-card" href="/ai-advertising-video/"><span class="nt-number" aria-hidden="true">04</span><strong>Рекламные ролики</strong><span class="nt-description">Видео для бизнеса и социальных сетей</span></a>
+<a class="nt-card" href="/ai-music/"><span class="nt-number" aria-hidden="true">05</span><strong>AI-музыка</strong><span class="nt-description">Песни и музыкальные композиции</span></a>
+<a class="nt-card" href="/ai-voice/"><span class="nt-number" aria-hidden="true">06</span><strong>AI-озвучка</strong><span class="nt-description">Преобразование текста в голос</span></a>
+<a class="nt-card" href="/ai-business/"><span class="nt-number" aria-hidden="true">07</span><strong>Нейросети для бизнеса</strong><span class="nt-description">AI-инструменты для предпринимателей</span></a></nav></section>
+</main>
+
+<footer>
+<a href="/">NABEX</a> |
+<a href="/blog/">Блог</a> |
+<a href="/privacy.html">Конфиденциальность</a> |
+<a href="/terms.html">Условия</a>
+</footer>
+<script>
+(function(){
+ const root=document.documentElement;
+ const theme=document.getElementById('mp-theme');
+ let light=false;
+ try{
+  light=localStorage.getItem('nabex-marketplace-theme')==='light';
+ }catch(e){}
+
+ function applyTheme(){
+  root.dataset.mpTheme=light?'light':'dark';
+  theme.textContent=light?'Тёмная тема':'Светлая тема';
+  theme.setAttribute('aria-pressed',String(light));
+ }
+
+ theme.addEventListener('click',function(){
+  light=!light;
+  applyTheme();
+  try{
+   localStorage.setItem('nabex-marketplace-theme',light?'light':'dark');
+  }catch(e){}
+ });
+
+ applyTheme();
+
+ document.querySelectorAll('#mp-prompts article').forEach(function(card){
+  const prompt=card.querySelector('p');
+  if(!prompt)return;
+
+  const btn=document.createElement('button');
+  btn.type='button';
+  btn.className='mp-control mp-copy';
+  btn.textContent='Копировать промпт';
+
+  const status=document.createElement('div');
+  status.className='mp-status';
+  status.setAttribute('aria-live','polite');
+
+  btn.addEventListener('click',async function(){
+   try{
+    await navigator.clipboard.writeText(prompt.textContent.trim());
+    status.textContent='Промпт скопирован';
+   }catch(e){
+    status.textContent='Выделите текст промпта и нажмите Ctrl+C';
+   }
+  });
+
+  card.append(btn,status);
+ });
+})();
+</script>
+</body>
+</html>

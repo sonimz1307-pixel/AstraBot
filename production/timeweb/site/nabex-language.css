@@ -1,0 +1,33 @@
+.nabex-language-switch {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.nabex-language-switch select {
+  min-height: 36px;
+  min-width: 62px;
+  padding: 4px 8px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.nabex-language-switch option {
+  color: #141622;
+  background: #fff;
+}
+
+.mobile-nav-drawer .nabex-language-switch {
+  margin: 0 0 12px;
+}
+
+@media (max-width: 900px) {
+  .site-topbar__actions {
+    flex-wrap: wrap;
+  }
+}
