@@ -237,16 +237,42 @@ class BillingStagingTests(unittest.TestCase):
                        SET meta = '{"refund_event_id":"cross-owner-refund"}'
                      WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund'
                     """)
-                admin.execute("""
-                    INSERT INTO public.bot_balance_ledger
-                        (telegram_user_id, delta_tokens, reason, ref_id, created_at, meta)
-                    SELECT telegram_user_id, 1, reason, 'second-partial-refund', created_at + interval '2 milliseconds',
-                           '{"ref_tag":"staged-telegram-debit","refund_event_id":"second-partial-refund"}'
-                      FROM public.bot_balance_ledger
-                     WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund'
-                    """)
-                admin.execute("UPDATE public.bot_user_balance SET balance_tokens = balance_tokens + 1 WHERE telegram_user_id = 99")
+
+            def deliver_second_partial():
+                with psycopg.connect(dsn) as admin:
+                    return admin.execute("""
+                        WITH recorded AS (
+                            INSERT INTO public.bot_balance_ledger
+                                (telegram_user_id, delta_tokens, reason, ref_id, created_at, meta)
+                            SELECT telegram_user_id, 1, reason, 'second-partial-refund',
+                                   created_at + interval '2 milliseconds',
+                                   '{"ref_tag":"staged-telegram-debit","refund_event_id":"second-partial-refund"}'
+                              FROM public.bot_balance_ledger
+                             WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund'
+                            ON CONFLICT DO NOTHING
+                            RETURNING telegram_user_id, delta_tokens
+                        )
+                        UPDATE public.bot_user_balance b SET balance_tokens = b.balance_tokens + r.delta_tokens
+                          FROM recorded r WHERE b.telegram_user_id = r.telegram_user_id
+                        RETURNING b.balance_tokens
+                        """).fetchone()
+
+            self.assertEqual(deliver_second_partial(), (4,))
+            before_retry = reconcile_token_revenue(reader, **args, replay_staging_merges=True)
+            self.assertIsNone(deliver_second_partial())
+            with reader.transaction():
+                reader.execute("SET TRANSACTION READ ONLY")
+                refunds = reader.execute("""
+                    SELECT ref_id, delta_tokens FROM public.bot_balance_ledger
+                     WHERE reason = 'suno_refund' AND ref_id IN ('cross-owner-refund', 'second-partial-refund')
+                     ORDER BY ref_id
+                    """).fetchall()
+                self.assertEqual(refunds, [("cross-owner-refund", 1), ("second-partial-refund", 1)])
+                self.assertEqual(reader.execute("""
+                    SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id = 99
+                    """).fetchone(), (4,))
             split = reconcile_token_revenue(reader, **args, replay_staging_merges=True)
+            self.assertEqual(split, before_retry)
             self.assertEqual({row["model"]: row["attributed_revenue_rub"] for row in split["models"]},
                              {"Suno": Decimal("2"), "Workspace": Decimal("8")})
             self.assertEqual(split["unconsumed_paid_tokens"], 4)
