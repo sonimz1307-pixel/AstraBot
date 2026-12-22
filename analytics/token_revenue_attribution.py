@@ -12,7 +12,7 @@ from heapq import heappop, heappush
 from operator import itemgetter
 from zoneinfo import ZoneInfo
 
-_TOP_UP, _DEBIT, _REFUND = range(3)
+_TOP_UP, _DEBIT, _REFUND, _TRANSFER = range(4)
 
 
 def _positive_money(value, field):
@@ -60,7 +60,10 @@ def _full_refund_times(token_refunds, debits):
     return refunds
 
 
-def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=(), bonus_credits=()):
+def attribute_paid_token_revenue(
+    *, paid_topups, token_debits, token_refunds=(), bonus_credits=(),
+    verified_balance_transfers=(),
+):
     """Allocate paid top-up RUB to models as paid tokens are consumed, FIFO.
 
     Every event requires the canonical positive integer billing user_id.
@@ -75,9 +78,15 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=(),
     holds the original paid lots until the refund time, then restores them in
     their original FIFO order. Only unrefunded debits contribute model revenue.
     The result reflects the end of the supplied history.
+
+    A verified full-balance transfer requires transfer_id, source_user_id,
+    target_user_id, tokens and transferred_at. The caller must prove the
+    movement and its order from complete ledger history. The live source lots
+    move intact, keeping their acquisition times and prices.
     """
     if not all(isinstance(events, (list, tuple))
-               for events in (paid_topups, token_debits, token_refunds, bonus_credits)):
+               for events in (paid_topups, token_debits, token_refunds, bonus_credits,
+                              verified_balance_transfers)):
         raise ValueError("Token event sources must be lists or tuples")
 
     lots = []
@@ -140,8 +149,12 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=(),
     events.extend((lot["at"], _TOP_UP, bonus_id, lot) for bonus_id, lot in bonus_lots.items())
     events.extend((debit["at"], _DEBIT, charge_id, debit) for charge_id, debit in debits.items())
     events.extend((at, _REFUND, charge_id, debits[charge_id]) for charge_id, at in refunds.items())
+    if verified_balance_transfers:
+        events.extend(_balance_transfer_events(verified_balance_transfers, events))
     events.sort(key=itemgetter(0, 1, 2))
     available_by_user = defaultdict(list)
+    incomplete_owners = set()
+    pending_refunds = defaultdict(int)
     held_by_charge = {charge_id: [] for charge_id in refunds}
     by_model = {}
     allocations = []
@@ -149,16 +162,26 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=(),
     bonus_tokens_used = 0
 
     for at, kind, event_id, item in events:
-        available = available_by_user[item["user_id"]]
+        user_id = item["user_id"]
+        available = available_by_user[user_id]
         if kind == _TOP_UP:
             heappush(available, (at, event_id, item))
             continue
         if kind == _REFUND:
+            pending_refunds[user_id] -= 1
             for lot_entry, tokens in held_by_charge.pop(event_id):
                 lot = lot_entry[2]
                 if lot["remaining"] == 0:
                     heappush(available, lot_entry)
                 lot["remaining"] += tokens
+            continue
+        if kind == _TRANSFER:
+            target_id = item["target_user_id"]
+            if user_id in incomplete_owners or target_id in incomplete_owners:
+                raise ValueError("Balance transfer requires complete FIFO history on both balances")
+            if pending_refunds[user_id] or pending_refunds[target_id]:
+                raise ValueError("Balance transfer order relative to held refund lots is unresolved")
+            _move_full_balance(available, available_by_user[target_id], item["tokens"])
             continue
 
         held = held_by_charge.get(event_id)
@@ -184,7 +207,10 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=(),
             remaining -= take
             if lot["remaining"] == 0:
                 heappop(available)
+        if remaining:
+            incomplete_owners.add(user_id)
         if held is not None:
+            pending_refunds[user_id] += 1
             continue
         model = by_model.setdefault(item["model"], {
             "model": item["model"], "attributed_revenue_rub": Decimal("0"),
@@ -212,10 +238,43 @@ def attribute_paid_token_revenue(*, paid_topups, token_debits, token_refunds=(),
     return result
 
 
+def _balance_transfer_events(transfers, existing_events):
+    occupied_times = {(item["user_id"], at) for at, _, _, item in existing_events}
+    seen_ids = set()
+    for transfer in transfers:
+        if not isinstance(transfer, dict):
+            raise ValueError("Each balance transfer must be a mapping")
+        transfer_id = transfer.get("transfer_id")
+        if not isinstance(transfer_id, str) or not transfer_id.strip() or transfer_id in seen_ids:
+            raise ValueError("Missing or duplicate transfer_id")
+        seen_ids.add(transfer_id)
+        source = _positive_int(transfer.get("source_user_id"), "transfer source_user_id")
+        target = _positive_int(transfer.get("target_user_id"), "transfer target_user_id")
+        if source == target:
+            raise ValueError("Balance transfer requires distinct owners")
+        at = _timestamp(transfer.get("transferred_at"), "transferred_at")
+        movement_times = {(source, at), (target, at)}
+        if occupied_times & movement_times:
+            raise ValueError("Balance transfer order is ambiguous")
+        occupied_times.update(movement_times)
+        tokens = _positive_int(transfer.get("tokens"), "transfer tokens")
+        yield at, _TRANSFER, transfer_id, {"user_id": source, "target_user_id": target, "tokens": tokens}
+
+
+def _move_full_balance(source, target, tokens):
+    if sum(lot["remaining"] for _, _, lot in source) != tokens:
+        raise ValueError("Balance transfer does not match the full remaining source balance")
+    if {at for at, _, _ in source} & {at for at, _, _ in target}:
+        raise ValueError("FIFO order of merged lots is ambiguous")
+    for entry in source:
+        heappush(target, entry)
+    source.clear()
+
+
 def attribute_paid_token_revenue_for_period(
     *, paid_topups, token_debits, start_at, end_at,
     token_refunds=(), bonus_credits=(), timezone_name="Europe/Moscow",
-    full_history_verified=False,
+    full_history_verified=False, verified_balance_transfers=(),
 ):
     """Attribute token consumption in a half-open local reporting window.
 
@@ -249,10 +308,12 @@ def attribute_paid_token_revenue_for_period(
     period_debits = [item for item in token_debits if before_end(item, "charged_at")]
     period_refunds = [item for item in token_refunds if before_end(item, "refunded_at")]
     period_bonuses = [item for item in bonus_credits if before_end(item, "credited_at")]
+    period_transfers = [item for item in verified_balance_transfers if before_end(item, "transferred_at")]
 
     replay = attribute_paid_token_revenue(
         paid_topups=period_topups, token_debits=period_debits,
         token_refunds=period_refunds, bonus_credits=period_bonuses,
+        verified_balance_transfers=period_transfers,
     )
     selected_debits = {
         item["charge_id"]: item for item in period_debits

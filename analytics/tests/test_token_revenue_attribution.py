@@ -2,7 +2,10 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
-from analytics.token_revenue_attribution import attribute_paid_token_revenue
+from analytics.token_revenue_attribution import (
+    attribute_paid_token_revenue,
+    attribute_paid_token_revenue_for_period,
+)
 
 
 class TokenRevenueAttributionTests(unittest.TestCase):
@@ -237,6 +240,87 @@ class TokenRevenueAttributionTests(unittest.TestCase):
         bonus = {"user_id": 1, "bonus_id": "b1", "tokens": 3, "credited_at": self.t0}
         with self.assertRaisesRegex(ValueError, "Paid and bonus credit order is ambiguous"):
             attribute_paid_token_revenue(paid_topups=[payment], token_debits=[], bonus_credits=[bonus])
+
+
+class BalanceTransferAttributionTests(unittest.TestCase):
+    def setUp(self):
+        self.start = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        self.merge_at = self.start + timedelta(days=3)
+        self.telegram_topup = dict(user_id=1, payment_id="telegram-topup", tokens=5,
+                                   amount_rub="10", credited_at=self.start)
+        self.workspace_topup = dict(user_id=2, payment_id="workspace-topup", tokens=4,
+                                    amount_rub="20", credited_at=self.start + timedelta(days=2))
+        self.transfer = dict(transfer_id="merge", source_user_id=1, target_user_id=2,
+                             tokens=5, transferred_at=self.merge_at)
+
+    def test_workspace_consumes_transferred_paid_and_bonus_lots_in_acquisition_order(self):
+        telegram_charge = dict(user_id=1, charge_id="telegram", tokens=2, model="Suno",
+                               charged_at=self.merge_at - timedelta(hours=1))
+        workspace_charge = dict(user_id=2, charge_id="workspace", tokens=6, model="Kling",
+                                charged_at=self.merge_at + timedelta(hours=1))
+        result = attribute_paid_token_revenue(
+            paid_topups=[self.workspace_topup, self.telegram_topup],
+            bonus_credits=[dict(user_id=1, bonus_id="grant", tokens=2,
+                                credited_at=self.start + timedelta(days=1))],
+            token_debits=[workspace_charge, telegram_charge],
+            verified_balance_transfers=[self.transfer],
+        )
+        self.assertEqual(
+            [(row["charge_id"], row["payment_id"], row["tokens"]) for row in result["allocations"]],
+            [("telegram", "telegram-topup", 2), ("workspace", "telegram-topup", 3),
+             ("workspace", "workspace-topup", 1)],
+        )
+        self.assertEqual(result["models"][0]["attributed_revenue_rub"], Decimal("11"))
+        self.assertEqual(result["bonus_tokens_used"], 2)
+        self.assertEqual(result["unconsumed_paid_tokens"], 3)
+
+    def test_period_replays_opening_transfer_and_excludes_transfer_at_end(self):
+        charge_at = self.merge_at + timedelta(hours=2)
+        events = dict(
+            paid_topups=[self.telegram_topup],
+            token_debits=[dict(user_id=2, charge_id="workspace", tokens=3, model="Suno",
+                               charged_at=charge_at)],
+            verified_balance_transfers=[self.transfer], full_history_verified=True,
+        )
+        invalid_at_boundary = {**events, "verified_balance_transfers": [{**self.transfer, "tokens": 4}]}
+        before_merge = attribute_paid_token_revenue_for_period(
+            **invalid_at_boundary, start_at=self.start, end_at=self.merge_at,
+        )
+        after_merge = attribute_paid_token_revenue_for_period(
+            **events, start_at=charge_at, end_at=charge_at + timedelta(hours=1),
+        )
+        self.assertEqual(before_merge["period_revenue_rub"], Decimal("0"))
+        self.assertEqual(after_merge["period_revenue_rub"], Decimal("6"))
+
+    def test_inconsistent_transfer_evidence_is_rejected(self):
+        for transfer, message in (
+            ({**self.transfer, "tokens": 4}, "full remaining source balance"),
+            ({**self.transfer, "transferred_at": self.start}, "transfer order is ambiguous"),
+            ({**self.transfer, "target_user_id": 1}, "distinct owners"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                attribute_paid_token_revenue(paid_topups=[self.telegram_topup], token_debits=[],
+                                             verified_balance_transfers=[transfer])
+        tied_topup = {**self.workspace_topup, "credited_at": self.start}
+        with self.assertRaisesRegex(ValueError, "merged lots is ambiguous"):
+            attribute_paid_token_revenue(paid_topups=[self.telegram_topup, tied_topup], token_debits=[],
+                                         verified_balance_transfers=[self.transfer])
+
+    def test_transfer_rejects_unexplained_history_and_a_refund_spanning_the_transfer(self):
+        charge = dict(user_id=1, charge_id="telegram", tokens=1, model="Suno",
+                      charged_at=self.merge_at - timedelta(hours=1))
+        refund = dict(user_id=1, charge_id="telegram", tokens=1,
+                      refunded_at=self.merge_at + timedelta(hours=1))
+        with self.assertRaisesRegex(ValueError, "held refund lots"):
+            attribute_paid_token_revenue(
+                paid_topups=[self.telegram_topup], token_debits=[charge], token_refunds=[refund],
+                verified_balance_transfers=[{**self.transfer, "tokens": 4}],
+            )
+        with self.assertRaisesRegex(ValueError, "complete FIFO history"):
+            attribute_paid_token_revenue(
+                paid_topups=[self.telegram_topup], token_debits=[{**charge, "user_id": 2}],
+                verified_balance_transfers=[self.transfer],
+            )
 
 
 if __name__ == "__main__":

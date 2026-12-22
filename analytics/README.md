@@ -37,6 +37,8 @@ For full-history replay, `verified_bonus_credits` accepts independently verified
 
 An unambiguous linked Telegram ID with a zero closing balance can be included when every event on both balances is classified. Each balance replays its own credits and debits, in the order they were recorded. A balance transfer remains unresolved until its source, destination, amount and timing can be verified from the ledger.
 
+The standalone FIFO calculation can replay a fully verified balance transfer through `verified_balance_transfers`. It moves the entire remaining source balance, keeping each paid or bonus lot's original acquisition time and value. It rejects a quantity mismatch, ambiguous ordering, incomplete balance history, or a refund held across the move. The database reader does not pass transfer events to the calculator until the deployed merge contract is verified.
+
 For YooKassa top-ups, the source connection must also be able to read the monetary refund ledger. Any recorded successful cash refund, including a partial one, leaves the selected token-revenue reconciliation unresolved. Confirming completeness of refunds against YooKassa data is part of the separate cash reconciliation.
 
 `analytics.tbank_receipts.reconcile_tbank_receipts` reads applied T-Bank top-ups and subscriptions for an explicit list of order IDs. Under one read-only source snapshot it matches `nabex_tbank_orders` to the corresponding token credit and converts the original kopeck amount to exact RUB. The internal result provides gross receipts for the selection. Net receipts and model profitability require separately reconciled T-Bank refunds and fees.
