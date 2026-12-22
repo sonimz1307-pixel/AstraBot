@@ -79,9 +79,10 @@ class BillingStagingTests(unittest.TestCase):
                 return admin.execute("""
                     WITH recorded AS (
                         INSERT INTO public.bot_balance_ledger
-                            (telegram_user_id, delta_tokens, reason, ref_id, created_at)
+                            (telegram_user_id, delta_tokens, reason, ref_id, created_at, meta)
                         SELECT target_user_id, 1, 'suno_refund', 'cross-owner-refund',
-                               transferred_at + interval '50 milliseconds'
+                               transferred_at + interval '50 milliseconds',
+                               '{"refund_event_id":"cross-owner-refund","refund_charge_ref":"cross-owner-refund"}'
                           FROM billing_stage.balance_merges WHERE ref_id = %s::uuid
                         ON CONFLICT DO NOTHING
                         RETURNING telegram_user_id, delta_tokens
@@ -234,7 +235,7 @@ class BillingStagingTests(unittest.TestCase):
             with psycopg.connect(dsn) as admin:
                 admin.execute("""
                     UPDATE public.bot_balance_ledger
-                       SET meta = '{"refund_event_id":"cross-owner-refund"}'
+                       SET meta = '{"refund_event_id":"cross-owner-refund","refund_charge_ref":"cross-owner-refund"}'
                      WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund'
                     """)
 
@@ -246,7 +247,8 @@ class BillingStagingTests(unittest.TestCase):
                                 (telegram_user_id, delta_tokens, reason, ref_id, created_at, meta)
                             SELECT telegram_user_id, 1, reason, 'second-partial-refund',
                                    created_at - interval '2 milliseconds',
-                                   '{"ref_tag":"staged-telegram-debit","refund_event_id":"second-partial-refund"}'
+                                   '{"ref_tag":"staged-telegram-debit","refund_event_id":"second-partial-refund",
+                                     "refund_charge_ref":"cross-owner-refund"}'
                               FROM public.bot_balance_ledger
                              WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund'
                             ON CONFLICT DO NOTHING
@@ -432,7 +434,7 @@ class BillingStagingTests(unittest.TestCase):
             wrong_charge_args = {**args, "generation_entries": [*args["generation_entries"], other_charge],
                                  "verified_bonus_credits": [*args["verified_bonus_credits"], other_bonus]}
             try:
-                with self.assertRaisesRegex(ValueError, "unless a verified transfer matches"):
+                with self.assertRaisesRegex(ValueError, "Staging refund evidence does not match the original charge reference"):
                     reconcile_token_revenue(reader, **wrong_charge_args, replay_staging_merges=True)
             finally:
                 with psycopg.connect(dsn) as admin:
@@ -442,6 +444,25 @@ class BillingStagingTests(unittest.TestCase):
                         """, ('"staged-telegram-debit"',))
                     admin.execute("DELETE FROM public.bot_balance_ledger WHERE telegram_user_id = 20")
                     admin.execute("DELETE FROM public.bot_user_balance WHERE telegram_user_id = 20")
+            self.assertEqual(reconcile_token_revenue(reader, **args, replay_staging_merges=True), split)
+            with psycopg.connect(dsn) as admin:
+                admin.execute("""
+                    UPDATE public.bot_balance_ledger SET meta = '{"ref_tag":"other-charge-same-owner"}'
+                     WHERE ref_id = 'telegram-charge' AND reason = 'suno_generation'
+                    """)
+                admin.execute("""
+                    UPDATE public.bot_balance_ledger SET meta = jsonb_set(meta, '{ref_tag}', '"other-charge-same-owner"')
+                     WHERE ref_id = 'second-partial-refund'
+                    """)
+            try:
+                with self.assertRaisesRegex(ValueError, "Staging refund evidence does not match the original charge reference"):
+                    reconcile_token_revenue(reader, **args, replay_staging_merges=True)
+            finally:
+                with psycopg.connect(dsn) as admin:
+                    admin.execute("""
+                        UPDATE public.bot_balance_ledger SET meta = jsonb_set(meta, '{ref_tag}', '"staged-telegram-debit"')
+                         WHERE ref_id = 'second-partial-refund'
+                        """)
             self.assertEqual(reconcile_token_revenue(reader, **args, replay_staging_merges=True), split)
             with psycopg.connect(dsn) as admin:
                 admin.execute("UPDATE public.bot_balance_ledger SET delta_tokens = 2 WHERE ref_id = 'second-partial-refund'")

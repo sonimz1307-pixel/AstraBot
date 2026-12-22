@@ -193,15 +193,19 @@ def reconcile_token_revenue(connection, *, payment_ids=(), generation_entries,
                     cursor, owners, aliases, credit_ids | debit_ids, refunds_by_id, bonus_by_id,
                     transfer_ids=transfer_ids, active_aliases=active_aliases, refund_event_ids=refund_event_ids,
                 )
-                debit_tokens = {debit["charge_id"]: debit["tokens"] for debit in token_debits}
+                debits_by_charge = {debit["charge_id"]: debit for debit in token_debits}
                 refunded_totals = {}
                 for refund in token_refunds:
                     charge_id = refund["charge_id"]
+                    if (replay_staging_merges and refund["user_id"] != debits_by_charge[charge_id]["user_id"]
+                            and "refund_event_id" not in refund):
+                        raise ValueError("Staging cross-balance refund requires original charge evidence")
                     refunded_totals[charge_id] = refunded_totals.get(charge_id, 0) + refund["tokens"]
                 for charge_id, total in refunded_totals.items():
-                    if total > debit_tokens[charge_id]:
+                    charged = debits_by_charge[charge_id]["tokens"]
+                    if total > charged:
                         raise ValueError("Total token refunds exceed the original debit")
-                    if generations[charge_id][2] in _ABORTED and total != debit_tokens[charge_id]:
+                    if generations[charge_id][2] in _ABORTED and total != charged:
                         raise ValueError("Aborted generation requires a linked full token refund")
 
     events = dict(paid_topups=paid_topups, token_debits=token_debits,
@@ -444,16 +448,23 @@ def _verified_staging_merges(cursor, owners, aliases):
 
 def _staging_refund_event_ids(cursor, refunds_by_id):
     multiple = {charge for charge, count in Counter(refunds_by_id.values()).items() if count > 1}
-    if not multiple:
+    if not refunds_by_id:
         return {}
     requested = {ledger_id for ledger_id, charge in refunds_by_id.items() if charge in multiple}
     cursor.execute("""
-        SELECT id::text, ref_id, meta->>'refund_event_id'
+        SELECT id::text, ref_id, meta->>'refund_event_id', meta->>'refund_charge_ref'
           FROM public.bot_balance_ledger WHERE id::text = ANY(%s::text[])
-        """, (list(requested),))
-    events = {ledger_id: event_id for ledger_id, ref, event_id in cursor.fetchall()
-              if event_id and event_id.strip() and ref == event_id}
-    if events.keys() != requested or len(set(events.values())) != len(events):
+        """, (list(refunds_by_id),))
+    events = {}
+    for ledger_id, ref, event_id, charge_ref in cursor.fetchall():
+        if event_id is None and charge_ref is None:
+            continue
+        if not event_id or not event_id.strip() or ref != event_id:
+            raise ValueError("Generation token refund is ambiguous")
+        if charge_ref != refunds_by_id[ledger_id]:
+            raise ValueError("Staging refund evidence does not match the original charge reference")
+        events[ledger_id] = event_id
+    if not requested <= events.keys() or len(set(events.values())) != len(events):
         raise ValueError("Generation token refund is ambiguous")
     return events
 
