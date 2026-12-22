@@ -24,7 +24,7 @@ This verifies file completeness and hashes, article count, title uniqueness, one
 
 ## Publication boundaries
 
-The baseline is a source reconciliation. The theme revision is published separately using `scripts/publish_blog_release.py`, pinned to a full reviewed commit. Its default mode is read-only preflight; `--apply` checks live baseline hashes, backs up changed blog files, writes shared assets before HTML, and verifies that nabex-payments.js is unchanged. It rolls back its own writes on failure. Do not upload the repository's whole `web_workspace_frontend` folder: the live homepage, app loader, theme and T-Bank payment files have independent production changes.
+The baseline is a source reconciliation. The theme revision is published separately using `scripts/publish_blog_release.py`, pinned to a full reviewed commit. Its default mode is read-only preflight; `--apply` checks live baseline hashes, backs up changed blog files, writes shared assets before HTML, and verifies that nabex-payments.js is unchanged. It rolls back its own writes on failure. A single size-bounded GitHub archive avoids repeated HTTPS requests; only regular, named blog members are read into memory, and no archive files are extracted to the filesystem. Do not upload the repository's whole `web_workspace_frontend` folder: the live homepage, app loader, theme and T-Bank payment files have independent production changes.
 
 For a future blog-only release:
 
@@ -44,3 +44,5 @@ For a future blog-only release:
 - Public app.js was fetched on 2026-12-22 and contained `HAPPYWAN_PREVIEW = true`. The HappyWan article and blog cards now state that paid website generations are disabled in Preview. Telegram availability is deferred to the actual bot menu, not asserted from the website flag.
 
 No database, workers, model switches, tariffs or payment logic are changed by this revision.
+
+Publisher tests cover dry runs, normal and repeated publication, live-edit conflicts and rollback after an injected write failure. All four passed locally without network calls, and run in the blog workflow.

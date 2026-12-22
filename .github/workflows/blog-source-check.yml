@@ -5,6 +5,8 @@ on:
       - 'web_workspace_frontend/blog/**'
       - 'docs/blog-*'
       - 'scripts/check_blog_snapshot.py'
+      - 'scripts/publish_blog_release.py'
+      - 'tests/test_blog_publisher.py'
       - '.github/workflows/blog-source-check.yml'
       - '.gitattributes'
   push:
@@ -12,6 +14,8 @@ on:
       - 'web_workspace_frontend/blog/**'
       - 'docs/blog-*'
       - 'scripts/check_blog_snapshot.py'
+      - 'scripts/publish_blog_release.py'
+      - 'tests/test_blog_publisher.py'
       - '.github/workflows/blog-source-check.yml'
       - '.gitattributes'
 permissions:
@@ -25,3 +29,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: python scripts/check_blog_snapshot.py
+      - run: python -m unittest discover -s tests -p test_blog_publisher.py -v

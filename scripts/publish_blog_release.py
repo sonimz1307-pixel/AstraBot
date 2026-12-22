@@ -6,10 +6,12 @@ from pathlib import Path, PurePosixPath
 from urllib.request import urlopen
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
 import shutil
+import tarfile
 import tempfile
 
 ROOT = Path('/var/www/nabex-site')
@@ -50,10 +52,23 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch('[0-9a-f]{40}', args.commit):
         parser.error('Provide the full reviewed commit SHA')
-    base = f'https://raw.githubusercontent.com/sonimz1307-pixel/AstraBot/{args.commit}/'
+    url = f'https://codeload.github.com/sonimz1307-pixel/AstraBot/tar.gz/{args.commit}'
+    print('FETCHING PINNED BLOG ARCHIVE', args.commit, flush=True)
+    with urlopen(url, timeout=30) as response:
+        data = response.read(64 * 1024 * 1024 + 1)
+    if len(data) > 64 * 1024 * 1024:
+        raise RuntimeError('Release archive exceeds the size limit')
+    archive = tarfile.open(fileobj=io.BytesIO(data), mode='r:gz')
+    roots = {PurePosixPath(member.name).parts[0] for member in archive.getmembers() if member.name}
+    if len(roots) != 1:
+        raise RuntimeError('Unexpected repository archive structure')
+    prefix = next(iter(roots)) + '/'
     def fetch(path):
-        with urlopen(base + path, timeout=30) as response:
-            return response.read()
+        member = archive.getmember(prefix + path)
+        if not member.isfile() or member.size > 2 * 1024 * 1024:
+            raise RuntimeError(f'Invalid blog archive member: {path}')
+        with archive.extractfile(member) as stream:
+            return stream.read()
     manifest = json.loads(fetch('docs/blog-source-manifest.json'))
     payment = ROOT / 'nabex-payments.js'
     payment_before = digest(payment.read_bytes())
@@ -74,6 +89,7 @@ def main():
         if current != data:
             release[relative] = data
             previous[relative] = current
+    archive.close()
     if digest(payment.read_bytes()) != payment_before:
         raise RuntimeError('Payment file changed during preflight; no blog writes performed')
     print('PREFLIGHT OK', len(release), 'changed blog files', flush=True)
