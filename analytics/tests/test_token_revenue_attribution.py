@@ -165,7 +165,7 @@ class TokenRevenueAttributionTests(unittest.TestCase):
             paid_topups=[{"user_id": 1, "payment_id": "november-topup", "tokens": 10,
                           "amount_rub": "100", "credited_at": datetime(2026, 11, 20, tzinfo=timezone.utc)}],
             token_debits=[
-                {"user_id": 1, "charge_id": "at-start", "tokens": 4, "model": "Seedance",
+                {"user_id": 1, "charge_id": "at-start", "tokens": 4, "model": " Seedance ",
                  "charged_at": start},
                 {"user_id": 1, "charge_id": "at-end", "tokens": 2, "model": "Kling",
                  "charged_at": end},

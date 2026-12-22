@@ -515,6 +515,8 @@ def _verify_full_history(cursor, owners, aliases, debit_and_credit_ids, refunds_
         if totals[user_id] < 0:
             raise ValueError("Full balance history requires a verified zero opening balance")
         if ledger_id in refunds_by_id:
+            if delta <= 0:
+                raise ValueError("Token refund must credit a positive quantity")
             refund = dict(charge_id=refunds_by_id[ledger_id], user_id=user_id, tokens=delta, refunded_at=created_at)
             if refund_event_ids and ledger_id in refund_event_ids:
                 refund["refund_event_id"] = refund_event_ids[ledger_id]

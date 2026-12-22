@@ -367,8 +367,9 @@ def attribute_paid_token_revenue_for_period(
     ]
     by_model = {}
     for debit in selected_debits.values():
-        row = by_model.setdefault(debit["model"], {
-            "model": debit["model"],
+        model = debit["model"].strip()
+        by_model.setdefault(model, {
+            "model": model,
             "attributed_revenue_rub": Decimal("0"),
             "attributed_tokens": 0,
             "unattributed_tokens": None if replay["unattributed_tokens"] else 0,
