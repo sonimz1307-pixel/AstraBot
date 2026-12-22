@@ -23,3 +23,80 @@ jobs:
           name: seedance-staging-image
           path: seedance-staging.tar.gz
           retention-days: 3
+  live-delivery:
+    if: >-
+      github.event.pull_request.number == 156 &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'fix/seedance-kie-restart-delivery' &&
+      github.run_attempt == 1
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: nabex-timeweb-staging
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: seedance-staging-image
+      - name: Deliver the existing KIE video after container restart
+        env:
+          KIE_API_TOKEN: ${{ secrets.KIE_API_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.STAGING_TELEGRAM_BOT_TOKEN }}
+          STAGING_GROUP_PEER_ID: ${{ secrets.STAGING_TELEGRAM_GROUP_PEER_ID }}
+          IMAGE_TAG: ${{ github.event.pull_request.head.sha }}
+          REDIS_URL: redis://seedance-smoke-redis:6379/0
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$KIE_API_TOKEN"
+          test -n "$TELEGRAM_BOT_TOKEN"
+          trap 'docker rm -f seedance-smoke-redis >/dev/null 2>&1 || true; docker network rm seedance-smoke >/dev/null 2>&1 || true' EXIT
+          docker load -i seedance-staging.tar.gz
+          docker network create seedance-smoke
+          docker run -d --name seedance-smoke-redis --network seedance-smoke redis:7-alpine
+          for attempt in {1..15}; do
+            if docker exec seedance-smoke-redis redis-cli ping | grep -qx PONG; then break; fi
+            sleep 1
+          done
+          docker exec seedance-smoke-redis redis-cli ping | grep -qx PONG
+          chat_id=$(python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          token = os.environ["TELEGRAM_BOT_TOKEN"]
+          peer = os.environ["STAGING_GROUP_PEER_ID"]
+          if not peer.isascii() or not peer.isdecimal():
+              raise SystemExit("Invalid staging peer ID")
+
+          def call(method, data):
+              request = urllib.request.Request(
+                  f"https://api.telegram.org/bot{token}/{method}",
+                  json.dumps(data).encode(), {"Content-Type": "application/json"})
+              try:
+                  with urllib.request.urlopen(request, timeout=15) as response:
+                      return json.load(response).get("result")
+              except (OSError, ValueError):
+                  return None
+
+          bot = call("getMe", {})
+          if not bot or bot.get("id") != 8844331436:
+              raise SystemExit("Staging bot identity did not match")
+          matches = []
+          for candidate in (int("-100" + peer), -int(peer)):
+              chat = call("getChat", {"chat_id": candidate})
+              if (chat and chat.get("id") == candidate and chat.get("type") in ("group", "supergroup")
+                      and chat.get("title") == "NABEX · Seedance staging" and not chat.get("username")):
+                  matches.append(candidate)
+          if len(matches) != 1:
+              raise SystemExit("Could not uniquely verify the private staging group")
+          print(matches[0])
+          PY
+          )
+          echo "::add-mask::$chat_id"
+          echo "Verified private group NABEX · Seedance staging with @NabexStageBot"
+          options=(--rm --network seedance-smoke -e REDIS_URL -e KIE_API_TOKEN -e TELEGRAM_BOT_TOKEN)
+          args=(--run-id "gh${GITHUB_RUN_ID}" --redis-host seedance-smoke-redis --bot-id 8844331436
+                --chat-id "$chat_id" --task-id a6d1d95357aacc180bcb190de00f2d6f)
+          docker run "${options[@]}" --name seedance-smoke-before "seedance-staging:$IMAGE_TAG" stage "${args[@]}"
+          docker run "${options[@]}" --name seedance-smoke-after "seedance-staging:$IMAGE_TAG" recover "${args[@]}"
