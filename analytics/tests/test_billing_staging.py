@@ -301,6 +301,21 @@ class BillingStagingTests(unittest.TestCase):
                         """, (second_delivery[3],))
             self.assertEqual(reconcile_token_revenue(reader, **args, replay_staging_merges=True), split)
             with psycopg.connect(dsn) as admin:
+                admin.execute("""
+                    UPDATE public.bot_balance_ledger SET created_at = %s
+                     WHERE ref_id = 'workspace-charge' AND reason = 'workspace_music'
+                    """, (first_delivery[3],))
+            try:
+                with self.assertRaisesRegex(ValueError, "ambiguous same-timestamp entries"):
+                    reconcile_token_revenue(reader, **args, replay_staging_merges=True)
+            finally:
+                with psycopg.connect(dsn) as admin:
+                    admin.execute("""
+                        UPDATE public.bot_balance_ledger SET created_at = %s
+                         WHERE ref_id = 'workspace-charge' AND reason = 'workspace_music'
+                        """, (charge_at,))
+            self.assertEqual(reconcile_token_revenue(reader, **args, replay_staging_merges=True), split)
+            with psycopg.connect(dsn) as admin:
                 admin.execute("UPDATE public.bot_balance_ledger SET delta_tokens = 2 WHERE ref_id = 'second-partial-refund'")
                 admin.execute("UPDATE public.bot_user_balance SET balance_tokens = balance_tokens + 1 WHERE telegram_user_id = 99")
             try:
