@@ -31,12 +31,14 @@ async def main():
             response = await client.post(f"{worker_gen.TG_API}/{method}", json=data)
             body = response.json()
             if not response.is_success or not body.get("ok"):
-                raise RuntimeError(f"Telegram {method} failed (HTTP {response.status_code})")
+                description = body.get("description", "No description")
+                raise RuntimeError(f"Telegram {method} failed (HTTP {response.status_code}): {description}")
             return body["result"]
 
         bot = await telegram("getMe")
         if bot["id"] != args.bot_id:
             raise RuntimeError("Telegram bot differs from the verified staging bot")
+        print(f"Verified staging bot @{bot['username']}", flush=True)
         chat = await telegram("getChat", {"chat_id": args.chat_id})
         if chat["id"] != args.chat_id:
             raise RuntimeError("Telegram chat differs from the approved target")
