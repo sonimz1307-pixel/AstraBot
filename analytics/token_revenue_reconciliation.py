@@ -34,7 +34,7 @@ _NON_BONUS_REASON_MARKERS = (
 
 def reconcile_token_revenue(connection, *, payment_ids=(), generation_entries,
                             replay_full_history=False, verified_bonus_credits=(), tbank_manifest_path=None,
-                            reporting_start_at=None, reporting_end_at=None):
+                            reporting_start_at=None, reporting_end_at=None, replay_staging_merges=False):
     """Apply FIFO to an explicitly selected set of confirmed source records.
 
     The caller supplies payment IDs and independently verified generation
@@ -47,10 +47,13 @@ def reconcile_token_revenue(connection, *, payment_ids=(), generation_entries,
     T-Bank top-ups require full-history replay and verified absence of cash refunds.
     Optional timezone-aware reporting bounds select generation debits by ledger time.
     Verified bonus evidence must come from an independently checked non-sale source.
+    Transfer replay is available only with the synthetic billing staging contract.
     This staging entry point requires an idle source connection.
     """
     if type(replay_full_history) is not bool:
         raise ValueError("Full-history replay must be explicitly enabled")
+    if type(replay_staging_merges) is not bool or (replay_staging_merges and not replay_full_history):
+        raise ValueError("Staging transfer replay requires explicit full-history replay")
     reporting_window = reporting_start_at is not None or reporting_end_at is not None
     if reporting_window:
         if not replay_full_history:
@@ -103,6 +106,10 @@ def reconcile_token_revenue(connection, *, payment_ids=(), generation_entries,
         with connection.cursor() as cursor:
             cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             cursor.execute("SET LOCAL statement_timeout = '3s'")
+            if replay_staging_merges:
+                cursor.execute("SELECT current_database()")
+                if cursor.fetchone() != ("nabex_billing_staging",):
+                    raise ValueError("Staging transfer replay requires the synthetic billing database")
             payment_rows = []
             if payment_refs:
                 cursor.execute(
@@ -172,15 +179,23 @@ def reconcile_token_revenue(connection, *, payment_ids=(), generation_entries,
                     event["user_id"] = billing_owner
             token_refunds = []
             bonus_credits = []
+            transfers = []
             if replay_full_history:
                 owners = set(canonical_owners.values())
                 aliases = _verified_history_aliases(cursor, owners)
+                transfer_ids = set()
+                if replay_staging_merges:
+                    transfers, transfer_ids = _verified_staging_merges(cursor, owners, aliases)
+                active_aliases = {transfer["source_user_id"] for transfer in transfers}
                 token_refunds, bonus_credits = _verify_full_history(
                     cursor, owners, aliases, credit_ids | debit_ids, refunds_by_id, bonus_by_id,
+                    transfer_ids=transfer_ids, active_aliases=active_aliases,
                 )
 
     events = dict(paid_topups=paid_topups, token_debits=token_debits,
                   token_refunds=token_refunds, bonus_credits=bonus_credits)
+    if transfers:
+        events["verified_balance_transfers"] = transfers
     history_verified = replay_full_history and bool(paid_topups or token_debits or bonus_credits)
     if reporting_window:
         result = attribute_paid_token_revenue_for_period(**events, start_at=start, end_at=end,
@@ -372,11 +387,57 @@ def _confirmed_debits(charge_rows, generations, replay_full_history):
     return list(token_debits.values()), debit_ids, refunds_by_id
 
 
-def _verify_full_history(cursor, owners, aliases, debit_and_credit_ids, refunds_by_id, bonus_by_id):
+def _verified_staging_merges(cursor, owners, aliases):
+    cursor.execute(
+        """
+        SELECT m.ref_id::text, m.source_user_id, m.target_user_id,
+               m.tokens, m.transferred_at, account.telegram_user_id
+          FROM billing_stage.balance_merges m
+          LEFT JOIN public.workspace_accounts account ON account.id = m.target_user_id
+         WHERE m.source_user_id = ANY(%s::bigint[]) OR m.target_user_id = ANY(%s::bigint[])
+        """,
+        (list(owners | aliases), list(owners | aliases)),
+    )
+    merges = cursor.fetchall()
+    if not merges:
+        return [], set()
+    cursor.execute(
+        """
+        SELECT ref_id, id::text, telegram_user_id, delta_tokens, created_at, reason
+          FROM public.bot_balance_ledger
+         WHERE ref_id = ANY(%s::text[])
+        """,
+        ([row[0] for row in merges],),
+    )
+    rows_by_ref = {}
+    for ref, ledger_id, user_id, delta, at, reason in cursor.fetchall():
+        rows_by_ref.setdefault(ref, {})[ledger_id] = (user_id, delta, at, reason)
+
+    transfers = []
+    ledger_ids = set()
+    for ref, source, target, tokens, at, linked_telegram in merges:
+        expected_ref = str(uuid5(NAMESPACE_URL, f"astrabot:balance-merge:{source}->{target}"))
+        rows = rows_by_ref.get(ref, {})
+        if (source not in aliases or target not in owners or linked_telegram != source
+                or ref != expected_ref or type(tokens) is not int or tokens <= 0 or len(rows) != 2
+                or set(rows.values()) != {(source, -tokens, at, "balance_merge_debit"),
+                                          (target, tokens, at, "balance_merge_credit")}):
+            raise ValueError("Staging merge does not match the linked ledger debit and credit")
+        transfers.append(dict(transfer_id=ref, source_user_id=source, target_user_id=target,
+                              tokens=tokens, transferred_at=at))
+        ledger_ids.update(rows)
+    return transfers, ledger_ids
+
+
+def _verify_full_history(cursor, owners, aliases, debit_and_credit_ids, refunds_by_id, bonus_by_id,
+                         *, transfer_ids=frozenset(), active_aliases=frozenset()):
     history_owners = owners | aliases
     ordinary_ids = debit_and_credit_ids | refunds_by_id.keys()
     if ordinary_ids & bonus_by_id.keys():
         raise ValueError("Bonus credit overlaps another classified ledger event")
+    classified_ids = ordinary_ids | bonus_by_id.keys()
+    if classified_ids & transfer_ids:
+        raise ValueError("Balance transfer overlaps another classified ledger event")
     cursor.execute(
         """
         SELECT id::text, telegram_user_id, delta_tokens, created_at, reason,
@@ -388,12 +449,12 @@ def _verify_full_history(cursor, owners, aliases, debit_and_credit_ids, refunds_
         (list(history_owners),),
     )
     history = cursor.fetchall()
-    alias_history = [row for row in history if row[1] in aliases]
-    if alias_history:
+    unresolved_aliases = aliases - active_aliases
+    if any(row[1] in unresolved_aliases for row in history):
         raise ValueError(
             "Linked account alias history requires canonical FIFO replay"
         )
-    if {row[0] for row in history} != ordinary_ids | bonus_by_id.keys():
+    if {row[0] for row in history} != classified_ids | transfer_ids:
         raise ValueError("Full balance history has missing or unclassified ledger entries")
 
     totals = dict.fromkeys(history_owners, 0)

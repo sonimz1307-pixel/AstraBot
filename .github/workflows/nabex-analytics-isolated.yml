@@ -66,3 +66,31 @@ jobs:
           assert client.ping()
           print("Disposable Redis 7: reachable.")
           PY
+  billing-staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: billing_fixture_only
+          POSTGRES_DB: nabex_billing_staging
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nabex_billing_staging"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install billing verification dependencies
+        run: python -m pip install -r analytics/requirements.txt
+      - name: Deploy synthetic RPC and verify read-only FIFO
+        env:
+          NABEX_BILLING_STAGING_DSN: postgresql://postgres:billing_fixture_only@127.0.0.1:${{ job.services.postgres.ports[5432] }}/nabex_billing_staging
+        run: python -m unittest analytics.tests.test_billing_staging -v

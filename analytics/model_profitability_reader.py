@@ -15,7 +15,7 @@ def read_selected_model_profitability(
     billing, staging, *, payment_ids=(), generation_entries,
     provider_invoices=None, verified_bonus_credits=(), tbank_manifest_path=None,
     payment_fee_entries=None, expected_payment_fee_ids=None,
-    reporting_start_at=None, reporting_end_at=None,
+    reporting_start_at=None, reporting_end_at=None, replay_staging_merges=False,
 ):
     """Read selected evidence without assuming shared fee allocation or coverage.
 
@@ -37,6 +37,7 @@ def read_selected_model_profitability(
         replay_full_history=True, verified_bonus_credits=verified_bonus_credits,
         tbank_manifest_path=tbank_manifest_path,
         reporting_start_at=reporting_start_at, reporting_end_at=reporting_end_at,
+        replay_staging_merges=replay_staging_merges,
     )
     fees = _verified_model_payment_fees(fifo, payment_fee_entries, expected_payment_fee_ids)
     summaries = {}

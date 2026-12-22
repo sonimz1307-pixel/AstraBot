@@ -1,0 +1,143 @@
+import os
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+from threading import Barrier
+from uuid import NAMESPACE_URL, uuid5
+
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
+
+from analytics.model_profitability_reader import read_selected_model_profitability
+from analytics.token_revenue_reconciliation import reconcile_token_revenue
+
+
+@unittest.skipUnless(os.getenv("NABEX_BILLING_STAGING_DSN"), "Requires isolated billing staging")
+class BillingStagingTests(unittest.TestCase):
+    def test_rpc_retries_and_read_only_fifo_replay(self):
+        dsn = os.environ["NABEX_BILLING_STAGING_DSN"]
+        connection_settings = conninfo_to_dict(dsn)
+        if (connection_settings.get("host") != "127.0.0.1"
+                or connection_settings.get("dbname") != "nabex_billing_staging"):
+            self.fail("Billing staging writes require the dedicated loopback database")
+        merge_ref = str(uuid5(NAMESPACE_URL, "astrabot:balance-merge:10->99"))
+        telegram_ref = str(uuid5(NAMESPACE_URL, "nabex:yookassa:telegram-paid"))
+        workspace_ref = str(uuid5(NAMESPACE_URL, "nabex:yookassa:workspace-paid"))
+        fixtures = Path(__file__).resolve().parents[1] / "fixtures" / "billing_staging.sql"
+        bonus_at = datetime(2026, 1, 2, tzinfo=timezone.utc)
+
+        with psycopg.connect(dsn) as admin:
+            admin.execute(fixtures.read_text(encoding="utf-8"))
+            admin.execute("INSERT INTO public.workspace_accounts VALUES (99,10)")
+            admin.execute("INSERT INTO public.bot_user_balance VALUES (10,5),(99,4)")
+            admin.execute("""
+                INSERT INTO public.yookassa_payment_intents VALUES
+                    ('telegram-paid', 10, 5, 10, 'applied', 'succeeded', 'topup'),
+                    ('workspace-paid', 99, 4, 20, 'applied', 'succeeded', 'topup')
+                """)
+            admin.execute("""
+                INSERT INTO public.bot_balance_ledger
+                    (telegram_user_id, delta_tokens, reason, ref_id, created_at, meta)
+                VALUES (10, 5, 'yookassa_topup', %s, '2026-01-01T00:00:00Z', '{"payment_id":"telegram-paid"}'),
+                       (99, 4, 'yookassa_topup', %s, '2026-01-03T00:00:00Z', '{"payment_id":"workspace-paid"}')
+                """, (telegram_ref, workspace_ref))
+            bonus_id = admin.execute("""
+                INSERT INTO public.bot_balance_ledger (telegram_user_id, delta_tokens, reason, ref_id, created_at)
+                VALUES (10, 2, 'welcome_bonus', 'telegram-grant', %s) RETURNING id::text
+                """, (bonus_at,)).fetchone()[0]
+            admin.execute("""
+                INSERT INTO public.bot_balance_ledger (telegram_user_id, delta_tokens, reason, ref_id, created_at)
+                VALUES (10, -2, 'suno_generation', 'telegram-charge', '2026-01-04T00:00:00Z')
+                """)
+
+        start_together = Barrier(2, timeout=15)
+
+        def merge():
+            with psycopg.connect(dsn, options="-c statement_timeout=10s") as admin:
+                start_together.wait()
+                return admin.execute("SELECT public.nabex_balance_merge(10,99,%s::uuid)", (merge_ref,)).fetchone()[0]
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = [future.result(timeout=20) for future in (executor.submit(merge), executor.submit(merge))]
+        self.assertCountEqual(outcomes, [
+            {"ok": True, "merged": True, "tokens": 5},
+            {"ok": True, "merged": False, "reason": "already_applied"},
+        ])
+
+        with psycopg.connect(dsn) as admin:
+            admin.execute("UPDATE public.bot_user_balance SET balance_tokens = 3 WHERE telegram_user_id = 99")
+            charge_at = admin.execute("""
+                INSERT INTO public.bot_balance_ledger (telegram_user_id, delta_tokens, reason, ref_id, created_at)
+                SELECT 99, -6, 'workspace_music', 'workspace-charge', transferred_at + interval '1 second'
+                  FROM billing_stage.balance_merges WHERE ref_id = %s::uuid
+                RETURNING created_at
+                """, (merge_ref,)).fetchone()[0]
+
+        args = dict(
+            payment_ids=["telegram-paid", "workspace-paid"],
+            generation_entries=[
+                dict(status="success", charge_ref="telegram-charge", charge_reason="suno_generation", model="Suno"),
+                dict(status="success", charge_ref="workspace-charge", charge_reason="workspace_music", model="Workspace"),
+            ],
+            verified_bonus_credits=[dict(ledger_id=bonus_id, user_id=10, tokens=2, reason="welcome_bonus",
+                                         credited_at=bonus_at)],
+            replay_full_history=True,
+        )
+        with psycopg.connect(dsn, autocommit=True) as reader:
+            reader.execute("SET ROLE billing_stage_reader")
+            with reader.transaction():
+                reader.execute("SET TRANSACTION READ ONLY")
+                permissions = reader.execute("""
+                    SELECT current_setting('transaction_read_only'),
+                           has_table_privilege(current_user, 'public.bot_balance_ledger', 'INSERT'),
+                           has_function_privilege(current_user, 'public.nabex_balance_merge(bigint,bigint,uuid)', 'EXECUTE')
+                    """).fetchone()
+                self.assertEqual(permissions, ("on", False, False))
+                movements = reader.execute("""
+                    SELECT telegram_user_id, delta_tokens, reason, created_at
+                      FROM public.bot_balance_ledger WHERE ref_id = %s ORDER BY delta_tokens
+                    """, (merge_ref,)).fetchall()
+                self.assertEqual([row[:3] for row in movements], [
+                    (10, -5, "balance_merge_debit"), (99, 5, "balance_merge_credit"),
+                ])
+                self.assertEqual(movements[0][3], movements[1][3])
+                self.assertEqual(reader.execute("SELECT COUNT(*) FROM billing_stage.balance_merges").fetchone()[0], 1)
+
+            with self.assertRaisesRegex(ValueError, "alias history requires canonical FIFO"):
+                reconcile_token_revenue(reader, **args)
+            result = reconcile_token_revenue(reader, **args, replay_staging_merges=True)
+            self.assertTrue(result["full_history_verified"])
+            self.assertEqual(result["bonus_tokens_used"], 2)
+            self.assertEqual(result["unconsumed_paid_tokens"], 3)
+            self.assertEqual([(a["charge_id"], a["payment_id"], a["tokens"]) for a in result["allocations"]], [
+                ("telegram-charge", "telegram-paid", 2),
+                ("workspace-charge", "telegram-paid", 3),
+                ("workspace-charge", "workspace-paid", 1),
+            ])
+            period = reconcile_token_revenue(
+                reader, **args, replay_staging_merges=True,
+                reporting_start_at=charge_at, reporting_end_at=charge_at + timedelta(seconds=1),
+            )
+            self.assertTrue(period["period_complete"])
+            self.assertEqual(period["period_revenue_rub"], Decimal("11"))
+            profitability_args = {key: value for key, value in args.items() if key != "replay_full_history"}
+            profitability = read_selected_model_profitability(
+                reader, reader, **profitability_args, replay_staging_merges=True,
+                reporting_start_at=charge_at, reporting_end_at=charge_at + timedelta(seconds=1),
+            )
+            self.assertEqual([(row["model"], row["revenue_rub"]) for row in profitability["models"]],
+                             [("Workspace", Decimal("11"))])
+            print("Read-only billing staging: Telegram -5, Workspace +5; concurrent retry wrote one transfer; Workspace FIFO 11 RUB.")
+
+            with psycopg.connect(dsn) as admin:
+                admin.execute("UPDATE public.bot_balance_ledger SET reason = 'wrong_credit' WHERE ref_id = %s AND delta_tokens > 0",
+                              (merge_ref,))
+            try:
+                with self.assertRaisesRegex(ValueError, "does not match the linked ledger debit and credit"):
+                    reconcile_token_revenue(reader, **args, replay_staging_merges=True)
+            finally:
+                with psycopg.connect(dsn) as admin:
+                    admin.execute("UPDATE public.bot_balance_ledger SET reason = 'balance_merge_credit' WHERE ref_id = %s AND delta_tokens > 0",
+                                  (merge_ref,))
