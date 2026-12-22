@@ -1,0 +1,178 @@
+{
+  "source": "https://nabex.ru/blog/",
+  "capture_date": "2026-12-22",
+  "article_count": 26,
+  "sitemap_url_count": 41,
+  "files": {
+    "index.html": {
+      "sha256": "1b48e5cfe0f6e4951ca3f1657a405ee3b09c876eff9100c338e74b04af7c7edb",
+      "bytes": 28513,
+      "url": "https://nabex.ru/blog/"
+    },
+    "ai-video-dlya-reklamy-i-marketpleysov-kak-bystro-sdelat-product-video/index.html": {
+      "sha256": "7bd1960e29d9010a60b7fe95397aaa37e4c2827b9ba8838fd1c50ed2155330b3",
+      "bytes": 16382,
+      "url": "https://nabex.ru/blog/ai-video-dlya-reklamy-i-marketpleysov-kak-bystro-sdelat-product-video/"
+    },
+    "baza-promptov-dlya-neirosetey-gde-brat-gotovye-prompty-na-russkom/index.html": {
+      "sha256": "3f5a03af083153ad8fd3d7c9d2aa4d01c0d2bfb19750196fd4e532c1e3de9b17",
+      "bytes": 15376,
+      "url": "https://nabex.ru/blog/baza-promptov-dlya-neirosetey-gde-brat-gotovye-prompty-na-russkom/"
+    },
+    "besplatnyy-ai-chat-na-russkom-kak-pisat-teksty-prompty-i-idei-v-nabex/index.html": {
+      "sha256": "b9e29bdcfbfcac5a0947f35d393fcbbb8ed5d70289640cf6c70b332233e2c06f",
+      "bytes": 15019,
+      "url": "https://nabex.ru/blog/besplatnyy-ai-chat-na-russkom-kak-pisat-teksty-prompty-i-idei-v-nabex/"
+    },
+    "blog.css": {
+      "sha256": "379f537653771cc84622dda7fe7f6c9e462b10429e24ce17ca20bd39bf25e165",
+      "bytes": 7949,
+      "url": "https://nabex.ru/blog/blog.css"
+    },
+    "chatgpt-besplatno-v-rossii-bez-vpn-kak-polzovatsya-neirosetyu-online/index.html": {
+      "sha256": "ba58092734e698e4e025b03daab93826a14f94bc5b51ba1647ff60d9617ebe5a",
+      "bytes": 15182,
+      "url": "https://nabex.ru/blog/chatgpt-besplatno-v-rossii-bez-vpn-kak-polzovatsya-neirosetyu-online/"
+    },
+    "gde-polzovatsya-chatgpt-v-rossii-bez-zarubezhnoy-karty-i-vpn/index.html": {
+      "sha256": "9a84fe84dcb6a9c4c927be5ebf10cd53749a2ad6bc4419817495b304b3f49fce",
+      "bytes": 15205,
+      "url": "https://nabex.ru/blog/gde-polzovatsya-chatgpt-v-rossii-bez-zarubezhnoy-karty-i-vpn/"
+    },
+    "gde-polzovatsya-neirosetyami-bez-vpn-i-zarubezhnoy-karty/index.html": {
+      "sha256": "9868f9b95039ff17067fbe49a379fc16397a2ef4f612b9854d59f9a39f028dd1",
+      "bytes": 15894,
+      "url": "https://nabex.ru/blog/gde-polzovatsya-neirosetyami-bez-vpn-i-zarubezhnoy-karty/"
+    },
+    "gde-sgenerirovat-video-neirosetyu-s-oplatoy-kartoy-rf/index.html": {
+      "sha256": "caaff0d3b4fa0d7d70ebb67799ddacdbd4d9a844c9d9fb165f758bbb7aae7a0f",
+      "bytes": 15970,
+      "url": "https://nabex.ru/blog/gde-sgenerirovat-video-neirosetyu-s-oplatoy-kartoy-rf/"
+    },
+    "generaciya-video-v-telegram-bote-kak-sozdavat-ai-roliki-s-telefona/index.html": {
+      "sha256": "a65bf603e9448c0a08dccd44ebbf306fd2f6c53b36743828fb158490be7107c9",
+      "bytes": 15530,
+      "url": "https://nabex.ru/blog/generaciya-video-v-telegram-bote-kak-sozdavat-ai-roliki-s-telefona/"
+    },
+    "gpt-image-26-flare-sunburst/index.html": {
+      "sha256": "fae82d17b164448f4bdde46d4898a4c25eb861413897ee5a9353350efa8d5a17",
+      "bytes": 6623,
+      "url": "https://nabex.ru/blog/gpt-image-26-flare-sunburst/"
+    },
+    "happywan-standard/index.html": {
+      "sha256": "8fc57dfe717cf3b98a467f3ff1facde1642ccabc1713d9b449e3c8619b8eab0d",
+      "bytes": 18544,
+      "url": "https://nabex.ru/blog/happywan-standard/"
+    },
+    "kak-napisat-prompt-dlya-generacii-foto-struktura-i-primery/index.html": {
+      "sha256": "67e16525c10d6d8128b914edcb7a384eb8f29e7b83f0674d55a01a884a42448e",
+      "bytes": 15507,
+      "url": "https://nabex.ru/blog/kak-napisat-prompt-dlya-generacii-foto-struktura-i-primery/"
+    },
+    "kak-napisat-prompt-dlya-generacii-video-neirosetyu/index.html": {
+      "sha256": "c8c92d70aefda74432ba8432035f405def595d94f60ea2d95bf6e64bb89f0a96",
+      "bytes": 15604,
+      "url": "https://nabex.ru/blog/kak-napisat-prompt-dlya-generacii-video-neirosetyu/"
+    },
+    "kak-oplatit-nabex-iz-stran-sng/index.html": {
+      "sha256": "d85e8ea7d12ee537ea13b3254fc9c4da5da9162330c98f89bba9fa4607189f3d",
+      "bytes": 4201,
+      "url": "https://nabex.ru/blog/kak-oplatit-nabex-iz-stran-sng/"
+    },
+    "kak-pravilno-pisat-prompty-dlya-neirosetey-prostaya-formula/index.html": {
+      "sha256": "12676fa4a0b0b2685e0749d8d11c9ab1b7c09ea4172f41512f54501c84e599d9",
+      "bytes": 15725,
+      "url": "https://nabex.ru/blog/kak-pravilno-pisat-prompty-dlya-neirosetey-prostaya-formula/"
+    },
+    "kak-sdelat-foto-tovara-neirosetyu/index.html": {
+      "sha256": "00b56549f470a83ad9e3bc5b00738adb932491f5db8bb679b7c05779d67ee79f",
+      "bytes": 9623,
+      "url": "https://nabex.ru/blog/kak-sdelat-foto-tovara-neirosetyu/"
+    },
+    "kak-sozdat-video-iz-kartinki-neirosetyu-image-to-video-na-russkom/index.html": {
+      "sha256": "d6ae4c5b10f602937c98c4c80a607023983d821280bd5ad297ac7f0c0feaf7f9",
+      "bytes": 15494,
+      "url": "https://nabex.ru/blog/kak-sozdat-video-iz-kartinki-neirosetyu-image-to-video-na-russkom/"
+    },
+    "kak-uluchshit-prompt-7-priemov-dlya-gpt-midjourney-kling-i-veo/index.html": {
+      "sha256": "df5386ff73f5c37b0849ee986f8909c6cec09d3de401c7d6ffc7c1ec4e0c14ad",
+      "bytes": 13987,
+      "url": "https://nabex.ru/blog/kak-uluchshit-prompt-7-priemov-dlya-gpt-midjourney-kling-i-veo/"
+    },
+    "kak-zastavit-chatgpt-pisat-prompty-kreativnee-rabochiy-layfhak/index.html": {
+      "sha256": "208224ada95fadbc2b79b759b85f052722547d93b2ad6dd485f87db62530f56f",
+      "bytes": 15542,
+      "url": "https://nabex.ru/blog/kak-zastavit-chatgpt-pisat-prompty-kreativnee-rabochiy-layfhak/"
+    },
+    "kak-zastavit-gpt-pisat-prompty-v-2-raza-kreativnee-prostoy-priem/index.html": {
+      "sha256": "9f8bf73533453665595dc63dadaf6cb06671b905fd19f12e308e991df7895dfa",
+      "bytes": 15791,
+      "url": "https://nabex.ru/blog/kak-zastavit-gpt-pisat-prompty-v-2-raza-kreativnee-prostoy-priem/"
+    },
+    "kling-30-online-na-russkom-generaciya-video-bez-vpn/index.html": {
+      "sha256": "e93de1227e742e66e368e47b3ac22ac1675a0024fdbfeb17cbafa6e1f1749950",
+      "bytes": 15415,
+      "url": "https://nabex.ru/blog/kling-30-online-na-russkom-generaciya-video-bez-vpn/"
+    },
+    "luchshie-neiroseti-dlya-generacii-video-v-rossii/index.html": {
+      "sha256": "abdf7460a791ae73e90593b066437411396f4842b98511fcffaf7e54e94b287c",
+      "bytes": 22785,
+      "url": "https://nabex.ru/blog/luchshie-neiroseti-dlya-generacii-video-v-rossii/"
+    },
+    "nano-banana-3-kartochki-tovarov/index.html": {
+      "sha256": "137398125fb0df753ab9b95548a84ecd3295ffb784a6b8aff39a88296c793b20",
+      "bytes": 10296,
+      "url": "https://nabex.ru/blog/nano-banana-3-kartochki-tovarov/"
+    },
+    "pochemu-neiroset-vydaet-skuchnye-otvety-i-kak-sdelat-rezultat-luchshe/index.html": {
+      "sha256": "971e80a81d1ce5e20c823734704a038860c2540eece264f5bf5e9c5d09ce866b",
+      "bytes": 15125,
+      "url": "https://nabex.ru/blog/pochemu-neiroset-vydaet-skuchnye-otvety-i-kak-sdelat-rezultat-luchshe/"
+    },
+    "seedance-20-dlya-generacii-video-kak-sdelat-rolik-iz-teksta-ili-kartinki/index.html": {
+      "sha256": "c63ef38d60483ee90fb50fab5d7cf6452c43a67f2a2a4e4924768150399e1d69",
+      "bytes": 15547,
+      "url": "https://nabex.ru/blog/seedance-20-dlya-generacii-video-kak-sdelat-rolik-iz-teksta-ili-kartinki/"
+    },
+    "seedance-25-video-iz-teksta-ili-izobrazheniya/index.html": {
+      "sha256": "fd66d0743c3768f82ed30d80883d15c40e459b543dc1ee418f0d542fef0558d2",
+      "bytes": 6969,
+      "url": "https://nabex.ru/blog/seedance-25-video-iz-teksta-ili-izobrazheniya/"
+    },
+    "veo-31-s-oplatoy-rossiyskoy-kartoy-kak-sozdat-ai-video-online/index.html": {
+      "sha256": "ef0923927c173a931d560fb60a3f6128b82f317a96ff68db2ec210e5101438ae",
+      "bytes": 15934,
+      "url": "https://nabex.ru/blog/veo-31-s-oplatoy-rossiyskoy-kartoy-kak-sozdat-ai-video-online/"
+    },
+    "happywan-standard/cover.webp": {
+      "sha256": "292067d1b5addf613b273fba87bf4e2ee28807703eadd5a7193c11589b065643",
+      "bytes": 59776,
+      "url": "https://nabex.ru/blog/happywan-standard/cover.webp"
+    },
+    "luchshie-neiroseti-dlya-generacii-video-v-rossii/video-cost-v1.js": {
+      "sha256": "f707efd20a7d0eb55046f159072d5ea32ff6e19e8017806a0e9c784bddbe8545",
+      "bytes": 1496,
+      "url": "https://nabex.ru/blog/luchshie-neiroseti-dlya-generacii-video-v-rossii/video-cost-v1.js"
+    },
+    "nano-banana-3-kartochki-tovarov/cover.webp": {
+      "sha256": "1ff30da9697bad5e4e8e503b216d848a613d260b158982144bb66e5ef9f08671",
+      "bytes": 53028,
+      "url": "https://nabex.ru/blog/nano-banana-3-kartochki-tovarov/cover.webp"
+    }
+  },
+  "external_site_paths": [
+    "/",
+    "/ai-advertising-video/",
+    "/ai-business/",
+    "/ai-marketplace/",
+    "/ai-music/",
+    "/ai-video-generator/",
+    "/ai-voice/",
+    "/animate-photo/",
+    "/consent-personal-data.html",
+    "/privacy.html",
+    "/product-photo/",
+    "/tariffs.html",
+    "/terms.html"
+  ]
+}
