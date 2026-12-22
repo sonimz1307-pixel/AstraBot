@@ -9242,6 +9242,9 @@ async def workspace_tts_run(payload: TTSGenerateIn, user: Dict[str, Any] = Depen
         raise HTTPException(status_code=400, detail="voice_id is not allowed")
     if payload.model_id not in _WORKSPACE_TTS_ALLOWED_MODELS:
         raise HTTPException(status_code=400, detail="model_id is not allowed")
+    # Older Voice Studio builds always sent 192 kbps. Store the format KIE can return.
+    if payload.output_format == "mp3_44100_192":
+        payload = payload.model_copy(update={"output_format": "mp3_44100_128"})
     if payload.output_format not in _WORKSPACE_TTS_ALLOWED_FORMATS:
         raise HTTPException(status_code=400, detail="output_format is not allowed")
 
