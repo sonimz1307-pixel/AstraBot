@@ -8,7 +8,7 @@ import sys
 import textwrap
 import tracemalloc
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1024 ** 2
@@ -80,7 +80,17 @@ class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
                      image_file_ids=images, video_file_ids=videos, audio_file_ids=audios,
                      job_mode="", user_id=1, prompt="test", duration=5, aspect_ratio="16:9",
                      charge_ref_id=None, task_type="seedance-2")
-        exec("async def run():\n    task_id = seedance_model = None\n" + branch +
+        async def redis_client(**kwargs):
+            return Mock(set=AsyncMock(), lock=Mock(return_value=Mock(acquire=AsyncMock(return_value=True))))
+
+        async def heartbeat(lock):
+            return None
+
+        scope.update(get_redis=redis_client, GEN_QUEUE_NAME="offline", chat_id=1,
+                     _seedance_recovery_prefix=lambda: "offline:",
+                     _seedance_delivery_lock_key=str, _renew_seedance_delivery_lock=heartbeat)
+        exec("async def run():\n    task_id = seedance_model = None\n"
+             "    recovery_key = recovery_lock = recovery_redis = recovery_heartbeat = None\n" + branch +
              "    return url, task_id\n", scope)
         tracemalloc.start()
         try:

@@ -13,7 +13,7 @@ import httpx
 
 from app.services.supabase_fallback import supabase_connection_fallback
 from app.services.workspace_storage_urls import workspace_storage_download_url, workspace_storage_public_url
-from queue_redis import dequeue_job
+from queue_redis import dequeue_job, get_redis
 
 from nano_banana_pro import handle_nano_banana_pro
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
@@ -1475,6 +1475,10 @@ async def handle_job(job: Dict[str, Any]) -> None:
                     continue
 
         prog_task = asyncio.create_task(_progress_loop_seedance())
+        recovery_key = None
+        recovery_lock = None
+        recovery_redis = None
+        recovery_heartbeat = None
 
         try:
             if use_seedance_kie:
@@ -1521,10 +1525,26 @@ async def handle_job(job: Dict[str, Any]) -> None:
                             seedance_model = "seedance-kie-480p" if task_type == "seedance-2-fast" else "seedance-kie-720p"
 
                     async def _remember_seedance_kie_task_id(created_task_id: str) -> None:
-                        nonlocal task_id
+                        nonlocal task_id, recovery_key, recovery_lock, recovery_redis, recovery_heartbeat
                         task_id_text = str(created_task_id or "").strip()
                         if task_id_text:
                             task_id = task_id_text
+                            recovery_redis = await get_redis(queue_name=GEN_QUEUE_NAME)
+                            key = f"{_seedance_recovery_prefix()}{task_id}"
+                            lock = recovery_redis.lock(
+                                _seedance_delivery_lock_key(task_id),
+                                timeout=180,
+                                thread_local=False,
+                            )
+                            if not await lock.acquire(blocking=False):
+                                raise RuntimeError("Seedance KIE task already has a delivery owner")
+                            recovery_key, recovery_lock = key, lock
+                            recovery_heartbeat = asyncio.create_task(_renew_seedance_delivery_lock(lock))
+                            await recovery_redis.set(key, json.dumps({
+                                "task_id": task_id,
+                                "chat_id": chat_id,
+                                "charge_ref_id": charge_ref_id,
+                            }))
                             if charge_ref_id and charge_tokens > 0:
                                 linked = await asyncio.to_thread(record_seedance_kie_task_id, charge_ref_id, task_id)
                                 if not linked:
@@ -1581,11 +1601,15 @@ async def handle_job(job: Dict[str, Any]) -> None:
                     except Exception:
                         pass
 
+                if recovery_lock is not None and not await recovery_lock.owned():
+                    return  # The recovery sweep now owns delivery.
                 try:
                     await tg_send_video_from_url(chat_id, url, caption="🎬 Seedance 2.0 видео")
                 except Exception:
                     if not await tg_send_message(chat_id, f"✅ Seedance 2.0 готово!\n🎬 {url}"):
                         raise RuntimeError("Telegram link delivery not confirmed")
+                if recovery_key:
+                    await recovery_redis.delete(recovery_key)
                 return
 
             # Preview / legacy path
@@ -1671,6 +1695,8 @@ async def handle_job(job: Dict[str, Any]) -> None:
 
             recovered = False
             recovery_error = None
+            if recovery_lock is not None and not await recovery_lock.owned():
+                return
             if use_seedance_kie and task_id and not isinstance(e, SeedanceKieTaskFailed):
                 try:
                     from seedance_kie import resume_seedance_kie_task
@@ -1723,6 +1749,8 @@ async def handle_job(job: Dict[str, Any]) -> None:
                     await asyncio.sleep(max(1.0, SEEDANCE_RECOVERY_DELAY_SEC))
 
             if recovered:
+                if recovery_key:
+                    await recovery_redis.delete(recovery_key)
                 return
 
             final_error = str(e)
@@ -1760,6 +1788,15 @@ async def handle_job(job: Dict[str, Any]) -> None:
             except Exception:
                 pass
             return
+        finally:
+            if recovery_heartbeat is not None:
+                recovery_heartbeat.cancel()
+                await asyncio.gather(recovery_heartbeat, return_exceptions=True)
+            if recovery_lock is not None:
+                try:
+                    await recovery_lock.release()
+                except Exception as exc:
+                    print(f"Seedance KIE delivery lock release failed: {type(exc).__name__}")
 
     # --- Default / unknown type ---
     else:
@@ -1767,6 +1804,69 @@ async def handle_job(job: Dict[str, Any]) -> None:
         return
 
 
+
+
+def _seedance_recovery_prefix() -> str:
+    return f"nabex:{GEN_QUEUE_NAME}:seedance-kie-delivery:"
+
+
+def _seedance_delivery_lock_key(task_id: str) -> str:
+    return f"nabex:{GEN_QUEUE_NAME}:seedance-kie-delivery-lock:{task_id}"
+
+
+async def _renew_seedance_delivery_lock(lock) -> None:
+    while True:
+        await asyncio.sleep(45)
+        await lock.extend(180, replace_ttl=True)
+
+
+async def recover_seedance_deliveries() -> None:
+    from seedance_kie import SeedanceKieTaskFailed, resume_seedance_kie_task
+
+    redis = await get_redis(queue_name=GEN_QUEUE_NAME)
+    async for key in redis.scan_iter(match=f"{_seedance_recovery_prefix()}*"):
+        task_id = key.removeprefix(_seedance_recovery_prefix())
+        lock = redis.lock(_seedance_delivery_lock_key(task_id), timeout=180)
+        if not await lock.acquire(blocking=False):
+            continue
+        try:
+            raw = await redis.get(key)
+            if not raw:
+                continue
+            pending = json.loads(raw)
+            url = await asyncio.wait_for(resume_seedance_kie_task(pending["task_id"]), timeout=60)
+            url = workspace_storage_public_url(url)
+            try:
+                await asyncio.wait_for(tg_send_video_from_url(pending["chat_id"], url), timeout=60)
+            except Exception:
+                if not await asyncio.wait_for(tg_send_message(pending["chat_id"], url), timeout=30):
+                    continue
+            await redis.delete(key)
+        except SeedanceKieTaskFailed:
+            # Retain the record for billing reconciliation and stop automatic video retries.
+            await redis.rename(key, f"nabex:{GEN_QUEUE_NAME}:seedance-kie-failed:{pending['task_id']}")
+        except Exception as exc:
+            print(f"Seedance KIE pending delivery: {type(exc).__name__}")
+        finally:
+            await lock.release()
+
+
+async def _seedance_recovery_loop() -> None:
+    while True:
+        try:
+            await recover_seedance_deliveries()
+        except Exception as exc:
+            print(f"Seedance KIE recovery sweep failed: {type(exc).__name__}")
+        await asyncio.sleep(30)
+
+
+async def run_generation_worker() -> None:
+    recovery = asyncio.create_task(_seedance_recovery_loop())
+    try:
+        await worker_loop()
+    finally:
+        recovery.cancel()
+        await asyncio.gather(recovery, return_exceptions=True)
 
 
 async def worker_loop() -> None:
@@ -1800,7 +1900,7 @@ def main() -> None:
     with supabase_connection_fallback(
         SUPABASE_URL, os.getenv("GEN_SUPABASE_FALLBACK_URL", ""), worker="gen",
     ):
-        asyncio.run(worker_loop())
+        asyncio.run(run_generation_worker())
 
 
 if __name__ == "__main__":

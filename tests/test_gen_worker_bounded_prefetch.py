@@ -4,7 +4,7 @@ import unittest
 
 SOURCE = pathlib.Path(__file__).resolve().parents[1] / "worker_gen.py"
 
-class BoundedPrefetchTests(unittest.TestCase):
+class BoundedPrefetchTests(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls):
         tree = ast.parse(SOURCE.read_text())
