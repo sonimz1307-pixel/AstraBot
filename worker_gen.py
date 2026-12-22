@@ -19,7 +19,7 @@ from nano_banana_pro import handle_nano_banana_pro
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
 from nano_banana_2_piapi import handle_nano_banana_2
 from billing_db import add_tokens, record_seedance_kie_task_id
-from seedance_kie import StagedReference, run_seedance_kie_image_to_video, run_seedance_kie_omni_reference, run_seedance_kie_text_to_video
+from seedance_kie import SeedanceKieTaskFailed, StagedReference, run_seedance_kie_image_to_video, run_seedance_kie_omni_reference, run_seedance_kie_text_to_video
 
 # --- Telegram ---
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")  # must be set in Render env
@@ -722,7 +722,8 @@ async def tg_send_video_from_url(chat_id: int, video_url: str, caption: str = ""
         return
     except Exception as e:
         # Last resort: send a plain link
-        await tg_send_message(chat_id, f"{caption}\n🎬 {video_url}\n(не удалось загрузить напрямую: {e})")
+        if not await tg_send_message(chat_id, f"{caption}\n🎬 {video_url}\n(не удалось загрузить напрямую)"):
+            raise RuntimeError("Telegram video and link delivery not confirmed") from e
 
 
 def _parse_progress_seq() -> list[int]:
@@ -1445,6 +1446,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
         charge_tokens = int(job.get("charge_tokens") or 0)
         charge_ref_id = str(job.get("charge_ref_id") or "").strip() if provider_kind == "seedance_kie" else ""
         task_id: Optional[str] = None
+        use_seedance_kie = provider_kind == "seedance_kie" or seedance_model == "seedance-kie-mini" or task_type == "seedance-2-mini"
 
         if not chat_id or not user_id:
             raise RuntimeError("seedance_video job missing chat_id/user_id")
@@ -1475,7 +1477,6 @@ async def handle_job(job: Dict[str, Any]) -> None:
         prog_task = asyncio.create_task(_progress_loop_seedance())
 
         try:
-            use_seedance_kie = provider_kind == "seedance_kie" or seedance_model == "seedance-kie-mini" or task_type == "seedance-2-mini"
             if use_seedance_kie:
                 job_mode = str(job.get("mode") or "").strip().lower()
                 video_file_ids = job.get("video_file_ids") or []
@@ -1583,7 +1584,8 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 try:
                     await tg_send_video_from_url(chat_id, url, caption="🎬 Seedance 2.0 видео")
                 except Exception:
-                    await tg_send_message(chat_id, f"✅ Seedance 2.0 готово!\n🎬 {url}")
+                    if not await tg_send_message(chat_id, f"✅ Seedance 2.0 готово!\n🎬 {url}"):
+                        raise RuntimeError("Telegram link delivery not confirmed")
                 return
 
             # Preview / legacy path
@@ -1669,6 +1671,21 @@ async def handle_job(job: Dict[str, Any]) -> None:
 
             recovered = False
             recovery_error = None
+            if use_seedance_kie and task_id and not isinstance(e, SeedanceKieTaskFailed):
+                try:
+                    from seedance_kie import resume_seedance_kie_task
+                    recovered_url = await resume_seedance_kie_task(task_id)
+                    recovered_url = workspace_storage_public_url(recovered_url)
+                    try:
+                        await tg_send_video_from_url(chat_id, recovered_url)
+                    except Exception:
+                        if not await tg_send_message(chat_id, recovered_url):
+                            raise RuntimeError("Recovered video delivery not confirmed")
+                    recovered = True
+                except Exception as recovery_exc:
+                    recovery_error = recovery_exc
+                    print(f"Seedance KIE recovery failed: {recovery_exc}")
+
             if (not use_seedance_kie) and task_id:
                 print(f"Seedance: exception after task creation, trying recovery task_id={task_id}: {e}")
                 for _ in range(max(0, SEEDANCE_RECOVERY_CHECKS)):
@@ -1713,6 +1730,15 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 final_error += f"\nTask ID: {task_id}"
             if recovery_error:
                 final_error += f"\nRecovery check: {recovery_error}"
+
+            if use_seedance_kie and task_id and not isinstance(e, SeedanceKieTaskFailed) and not isinstance(recovery_error, SeedanceKieTaskFailed):
+                # A known provider task may still succeed; do not refund an ambiguous outcome.
+                print(f"Seedance KIE unresolved task_id={task_id}; manual reconciliation required")
+                try:
+                    await tg_send_message(chat_id, f"Seedance: результат требует проверки. Обратитесь в поддержку. Task ID: {task_id}")
+                except Exception:
+                    pass
+                return
 
             if charge_tokens > 0:
                 try:

@@ -197,6 +197,14 @@ class SeedanceKieError(RuntimeError):
     pass
 
 
+class SeedanceKieTaskFailed(SeedanceKieError):
+    pass
+
+
+class SeedanceKieTimeout(SeedanceKieError):
+    pass
+
+
 def normalize_seedance_kie_model(value: Any, default: str = "seedance-kie-720p") -> str:
     raw = str(value or default).strip().lower().replace("_", "-")
     aliases = {
@@ -553,9 +561,9 @@ async def _wait_task(client: httpx.AsyncClient, task_id: str) -> Dict[str, Any]:
             return payload
         if state in {"fail", "failed", "error"}:
             detail = data.get("failMsg") or data.get("errorMessage") or data.get("msg") or data.get("message") or data
-            raise SeedanceKieError(f"KIE Seedance task failed: {detail}")
+            raise SeedanceKieTaskFailed(f"KIE Seedance task failed: {detail}")
         if (time.monotonic() - started) >= KIE_SEEDANCE_TIMEOUT_SECONDS:
-            raise SeedanceKieError(f"Seedance timeout. Last state: {last_state or 'unknown'}")
+            raise SeedanceKieTimeout(f"Seedance timeout. Last state: {last_state or 'unknown'}")
         await asyncio.sleep(max(1.0, KIE_SEEDANCE_POLL_SECONDS))
 
 
@@ -747,3 +755,27 @@ async def run_seedance_kie_omni_reference(
     if audio_urls:
         input_payload["reference_audio_urls"] = audio_urls
     return await _run_seedance_task(model=normalized_model, input_payload=input_payload, on_task_id=on_task_id)
+
+
+async def resume_seedance_kie_task(task_id: str) -> str:
+    """Recover an existing KIE task without creating a new generation."""
+    task_id = str(task_id or "").strip()
+    if not task_id:
+        raise ValueError("KIE task ID is required")
+
+    timeout = httpx.Timeout(
+        max(60.0, KIE_SEEDANCE_TIMEOUT_SECONDS + 120.0),
+        connect=60.0,
+    )
+    async with httpx.AsyncClient(
+        timeout=timeout, follow_redirects=True
+    ) as client:
+        done = await _wait_task(client, task_id)
+
+    data = done.get("data") if isinstance(done, dict) else None
+    data = data if isinstance(data, dict) else {}
+    result = data.get("resultJson") or data.get("result") or data.get("output")
+    video_url = _extract_video_url_from_result(result)
+    if not video_url:
+        raise SeedanceKieError("Recovered task has no video URL")
+    return video_url
