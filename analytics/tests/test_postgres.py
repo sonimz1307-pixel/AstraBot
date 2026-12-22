@@ -86,6 +86,48 @@ class PostgresTests(unittest.TestCase):
             """)
             c.execute("GRANT SELECT ON nabex_analytics.daily_tbank_receipts TO analytics_test_reader")
             c.execute("CREATE ROLE analytics_ledger_reader NOLOGIN; GRANT SELECT (ref_id, reason, delta_tokens, meta, created_at, telegram_user_id) ON public.bot_balance_ledger TO analytics_ledger_reader; GRANT USAGE ON SCHEMA nabex_analytics TO analytics_evidence_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_provider_generation_evidence(text, text, text, text, text, text, timestamptz, text, timestamptz, text) TO analytics_evidence_ingest; GRANT EXECUTE ON FUNCTION nabex_analytics.persist_provider_generation_usage_evidence(text, text, text, numeric, text, text, timestamptz, text) TO analytics_evidence_ingest")
+    def test_balance_merge_preflight_reports_missing_and_deployed_overloads(self):
+        from psycopg.rows import dict_row
+
+        path = Path(__file__).resolve().parents[1] / "balance_merge_contract_preflight.sql"
+        audit = path.read_text(encoding="utf-8")
+        with self.connect() as connection, connection.transaction(force_rollback=True):
+            with connection.cursor(row_factory=dict_row) as cursor:
+                cursor.execute("CREATE SCHEMA balance_merge_fixture")
+                cursor.execute("""
+                    CREATE FUNCTION balance_merge_fixture.nabex_balance_merge(p_source bigint)
+                    RETURNS bigint LANGUAGE sql AS 'SELECT p_source'
+                """)
+                cursor.execute(audit)
+                missing = cursor.fetchall()
+                self.assertEqual(len(missing), 1)
+                self.assertEqual(missing[0]["status"], "MISSING")
+                self.assertIsNone(missing[0]["function_definition"])
+
+                cursor.execute("""
+                    CREATE FUNCTION public.nabex_balance_merge(p_source bigint, p_target bigint, p_ref_id uuid)
+                    RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog
+                    AS $$ BEGIN RAISE EXCEPTION 'audit must not invoke the RPC'; END; $$;
+                    REVOKE EXECUTE ON FUNCTION public.nabex_balance_merge(bigint, bigint, uuid) FROM PUBLIC;
+                    GRANT EXECUTE ON FUNCTION public.nabex_balance_merge(bigint, bigint, uuid) TO service_role;
+                    CREATE FUNCTION public.nabex_balance_merge(p_source text)
+                    RETURNS text LANGUAGE sql AS 'SELECT p_source';
+                """)
+                cursor.execute(audit)
+                found = {row["arguments"]: row for row in cursor.fetchall()}
+
+        restricted = found["p_source bigint, p_target bigint, p_ref_id uuid"]
+        self.assertEqual(restricted["status"], "FOUND")
+        self.assertEqual(restricted["result_type"], "jsonb")
+        self.assertTrue(restricted["security_definer"])
+        self.assertEqual(restricted["search_path_setting"], "search_path=pg_catalog")
+        self.assertFalse(restricted["public_execute_granted"])
+        self.assertTrue(restricted["role_can_execute"]["service_role"])
+        self.assertFalse(restricted["role_can_execute"]["anon"])
+        self.assertFalse(restricted["role_can_execute"]["nabex_analytics_mcp"])
+        self.assertIn("audit must not invoke the RPC", restricted["function_definition"])
+        self.assertTrue(found["p_source text"]["public_execute_granted"])
+
     def test_query_budget_rejects_repeated_and_overlapping_periods(self):
         import hashlib
         fingerprint = hashlib.sha256(b"query-budget-overlap-test").digest()
