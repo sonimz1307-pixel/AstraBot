@@ -243,6 +243,27 @@ class TokenRevenueAttributionTests(unittest.TestCase):
 
 
 class BalanceTransferAttributionTests(unittest.TestCase):
+    def test_partial_cross_balance_refund_restores_last_lot_at_original_cost(self):
+        result = attribute_paid_token_revenue(
+            paid_topups=[
+                dict(user_id=1, payment_id="old", tokens=1, amount_rub="2", credited_at=self.start),
+                dict(user_id=1, payment_id="new", tokens=2, amount_rub="10",
+                     credited_at=self.start + timedelta(hours=1)),
+            ],
+            token_debits=[
+                dict(user_id=1, charge_id="telegram", tokens=2, model="Suno",
+                     charged_at=self.merge_at - timedelta(hours=1)),
+                dict(user_id=2, charge_id="workspace", tokens=1, model="Workspace",
+                     charged_at=self.merge_at + timedelta(hours=2)),
+            ],
+            token_refunds=[dict(user_id=2, charge_id="telegram", tokens=1,
+                                refunded_at=self.merge_at + timedelta(hours=1))],
+            verified_balance_transfers=[{**self.transfer, "tokens": 1}],
+        )
+        self.assertEqual({row["model"]: row["attributed_revenue_rub"] for row in result["models"]},
+                         {"Suno": Decimal("2"), "Workspace": Decimal("5")})
+        self.assertEqual(result["unconsumed_paid_tokens"], 1)
+
     def setUp(self):
         self.start = datetime(2026, 12, 1, tzinfo=timezone.utc)
         self.merge_at = self.start + timedelta(days=3)

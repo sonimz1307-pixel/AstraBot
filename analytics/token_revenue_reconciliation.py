@@ -191,6 +191,11 @@ def reconcile_token_revenue(connection, *, payment_ids=(), generation_entries,
                     cursor, owners, aliases, credit_ids | debit_ids, refunds_by_id, bonus_by_id,
                     transfer_ids=transfer_ids, active_aliases=active_aliases,
                 )
+                debit_tokens = {debit["charge_id"]: debit["tokens"] for debit in token_debits}
+                for refund in token_refunds:
+                    charge_id = refund["charge_id"]
+                    if generations[charge_id][2] in _ABORTED and refund["tokens"] != debit_tokens[charge_id]:
+                        raise ValueError("Aborted generation requires a linked full token refund")
 
     events = dict(paid_topups=paid_topups, token_debits=token_debits,
                   token_refunds=token_refunds, bonus_credits=bonus_credits)

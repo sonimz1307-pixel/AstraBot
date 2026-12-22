@@ -37,7 +37,7 @@ def _timestamp(value, field):
     return value.astimezone(timezone.utc)
 
 
-def _full_refund_times(token_refunds, debits, transfers):
+def _verified_refunds(token_refunds, debits, transfers):
     debit_times = {(debit["user_id"], debit["at"]) for debit in debits.values()}
     refunds = {}
     for refund in token_refunds:
@@ -51,7 +51,7 @@ def _full_refund_times(token_refunds, debits, transfers):
         debit = debits[charge_id]
         user_id = _positive_int(refund.get("user_id"), "refund user_id")
         tokens = _positive_int(refund.get("tokens"), "refund tokens")
-        if tokens != debit["tokens"]:
+        if tokens > debit["tokens"] or (tokens < debit["tokens"] and user_id == debit["user_id"]):
             raise ValueError("Full token refund must match the debit owner and quantity")
         at = _timestamp(refund.get("refunded_at"), "refunded_at")
         if at <= debit["at"] or (user_id, at) in debit_times:
@@ -64,7 +64,7 @@ def _full_refund_times(token_refunds, debits, transfers):
             if (len(relevant) != 1 or relevant[0]["user_id"] != source
                     or relevant[0]["target_user_id"] != user_id):
                 raise ValueError("Full token refund must match the debit owner and quantity unless a verified transfer matches")
-        refunds[charge_id] = (at, user_id)
+        refunds[charge_id] = (at, user_id, tokens)
     return refunds
 
 
@@ -156,9 +156,9 @@ def attribute_paid_token_revenue(
     events.extend((lot["at"], _TOP_UP, bonus_id, lot) for bonus_id, lot in bonus_lots.items())
     events.extend((debit["at"], _DEBIT, charge_id, debit) for charge_id, debit in debits.items())
     transfers = list(_balance_transfer_events(verified_balance_transfers, events)) if verified_balance_transfers else []
-    refunds = _full_refund_times(token_refunds, debits, transfers)
+    refunds = _verified_refunds(token_refunds, debits, transfers)
     refund_events = [(at, _REFUND, charge_id, {"user_id": owner})
-                     for charge_id, (at, owner) in refunds.items()]
+                     for charge_id, (at, owner, _) in refunds.items()]
     if transfers:
         transfers = list(_balance_transfer_events(verified_balance_transfers, events + refund_events))
     events.extend(refund_events)
@@ -201,6 +201,7 @@ def attribute_paid_token_revenue(
             continue
 
         held = held_by_charge.get(event_id)
+        refunded_tokens = refunds[event_id][2] if held is not None else 0
         remaining = item["tokens"]
         attributed = Decimal("0")
         used_bonus = 0
@@ -208,16 +209,18 @@ def attribute_paid_token_revenue(
             lot_entry = available[0]
             lot = lot_entry[2]
             take = min(remaining, lot["remaining"])
-            if held is not None:
-                held.append((lot_entry, take))
-            elif lot["payment_id"] is None:
-                used_bonus += take
-            else:
-                value = lot["unit_price"] * take
+            # A partial refund restores the tail of the original FIFO debit.
+            retained = min(take, max(0, remaining - refunded_tokens))
+            if retained < take:
+                held.append((lot_entry, take - retained))
+            if lot["payment_id"] is None:
+                used_bonus += retained
+            elif retained:
+                value = lot["unit_price"] * retained
                 attributed += value
                 allocations.append({
                     "charge_id": event_id, "payment_id": lot["payment_id"],
-                    "model": item["model"], "tokens": take, "attributed_revenue_rub": value,
+                    "model": item["model"], "tokens": retained, "attributed_revenue_rub": value,
                 })
             lot["remaining"] -= take
             remaining -= take
@@ -228,13 +231,16 @@ def attribute_paid_token_revenue(
         if held is not None:
             if refunds[event_id][1] == user_id:
                 pending_refunds[user_id] += 1
-            continue
+            if refunded_tokens == item["tokens"]:
+                continue
+            if remaining:
+                raise ValueError("Partial token refund requires a fully classified original debit")
         model = by_model.setdefault(item["model"], {
             "model": item["model"], "attributed_revenue_rub": Decimal("0"),
             "attributed_tokens": 0, "unattributed_tokens": 0,
         })
         model["attributed_revenue_rub"] += attributed
-        model["attributed_tokens"] += item["tokens"] - remaining - used_bonus
+        model["attributed_tokens"] += item["tokens"] - refunded_tokens - remaining - used_bonus
         model["unattributed_tokens"] += remaining
         if bonus_lots:
             model["bonus_tokens"] = model.get("bonus_tokens", 0) + used_bonus

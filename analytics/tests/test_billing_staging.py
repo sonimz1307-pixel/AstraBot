@@ -51,8 +51,8 @@ class BillingStagingTests(unittest.TestCase):
                 INSERT INTO public.bot_balance_ledger (telegram_user_id, delta_tokens, reason, ref_id, created_at)
                 VALUES (10, -1, 'suno_generation', 'telegram-failed', '2026-01-01T01:00:00Z'),
                        (10, 1, 'suno_refund', 'telegram-failed', '2026-01-01T02:00:00Z'),
-                       (10, -2, 'suno_generation', 'telegram-charge', '2026-01-04T00:00:00Z'),
-                       (10, -1, 'suno_generation', 'cross-owner-refund', '2026-01-05T00:00:00Z')
+                       (10, -1, 'suno_generation', 'telegram-charge', '2026-01-04T00:00:00Z'),
+                       (10, -2, 'suno_generation', 'cross-owner-refund', '2026-01-05T00:00:00Z')
                 """)
 
         start_together = Barrier(2, timeout=15)
@@ -119,7 +119,7 @@ class BillingStagingTests(unittest.TestCase):
             generation_entries=[
                 dict(status="failed", charge_ref="telegram-failed", charge_reason="suno_generation", model="Suno"),
                 dict(status="success", charge_ref="telegram-charge", charge_reason="suno_generation", model="Suno"),
-                dict(status="failed", charge_ref="cross-owner-refund", charge_reason="suno_generation", model="Suno"),
+                dict(status="success", charge_ref="cross-owner-refund", charge_reason="suno_generation", model="Suno"),
                 dict(status="failed", charge_ref="workspace-failed", charge_reason="workspace_music", model="Workspace"),
                 dict(status="success", charge_ref="workspace-charge", charge_reason="workspace_music", model="Workspace"),
             ],
@@ -158,10 +158,13 @@ class BillingStagingTests(unittest.TestCase):
             self.assertEqual(result["bonus_tokens_used"], 2)
             self.assertEqual(result["unconsumed_paid_tokens"], 3)
             self.assertEqual([(a["charge_id"], a["payment_id"], a["tokens"]) for a in result["allocations"]], [
-                ("telegram-charge", "telegram-paid", 2),
+                ("telegram-charge", "telegram-paid", 1),
+                ("cross-owner-refund", "telegram-paid", 1),
                 ("workspace-charge", "telegram-paid", 3),
                 ("workspace-charge", "workspace-paid", 1),
             ])
+            self.assertEqual({row["model"]: row["attributed_revenue_rub"] for row in result["models"]},
+                             {"Suno": Decimal("4"), "Workspace": Decimal("11")})
             period = reconcile_token_revenue(
                 reader, **args, replay_staging_merges=True,
                 reporting_start_at=charge_at, reporting_end_at=charge_at + timedelta(seconds=1),
