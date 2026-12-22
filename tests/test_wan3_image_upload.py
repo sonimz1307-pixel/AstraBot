@@ -47,6 +47,7 @@ class Wan3UploadTests(unittest.IsolatedAsyncioTestCase):
 
         env = patch.dict(os.environ, {
             "WAN3_KIE_IMAGE_UPLOAD_ENABLED": "1",
+            "SUPABASE_BUCKET": "test",
             "WORKSPACE_STORAGE_PUBLIC_URL": "https://storage.nabex.ru",
         })
         modules = patch.dict(sys.modules, {"kling3_motion_kie": fake})
@@ -111,6 +112,60 @@ class Wan3UploadTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(Wan3KieError):
             await self.prepare({"first_frame_url": self.url})
+
+    async def test_wrong_bucket(self):
+        url = self.url.replace(
+            "/public/test/", "/public/other/"
+        )
+        payload = {"first_frame_url": url}
+        self.assertEqual(await self.prepare(payload), payload)
+        self.assertFalse(self.requests)
+
+    async def test_missing_bucket(self):
+        import os
+        from unittest.mock import patch
+        with patch.dict(os.environ, {"SUPABASE_BUCKET": ""}):
+            with self.assertRaises(Wan3KieError):
+                await self.prepare({"first_frame_url": self.url})
+        self.assertFalse(self.requests)
+
+    async def test_disabled_without_bucket(self):
+        import os
+        from unittest.mock import patch
+        with patch.dict(os.environ, {
+            "SUPABASE_BUCKET": "",
+            "WAN3_KIE_IMAGE_UPLOAD_ENABLED": "0",
+        }):
+            payload = {"first_frame_url": self.url}
+            self.assertEqual(await self.prepare(payload), payload)
+        self.assertFalse(self.requests)
+
+    async def test_insecure_upload_url(self):
+        self.upload.return_value = "http://example.org/image.png"
+        with self.assertRaises(Wan3KieError):
+            await self.prepare({"first_frame_url": self.url})
+
+    async def test_upload_url_with_credentials(self):
+        self.upload.return_value = "https://user@example.org/image.png"
+        with self.assertRaises(Wan3KieError):
+            await self.prepare({"first_frame_url": self.url})
+
+    async def test_preserve_generation_parameters(self):
+        payload = {
+            "first_frame_url": self.url,
+            "last_frame_url": self.url,
+            "prompt": "Test prompt",
+            "duration": 15,
+            "resolution": "720p",
+            "reference_audio_urls": ["https://example.org/audio.mp3"],
+        }
+        original = dict(payload)
+        expected = dict(payload)
+        expected["first_frame_url"] = self.upload.return_value
+        expected["last_frame_url"] = self.upload.return_value
+        self.assertEqual(await self.prepare(payload), expected)
+        self.assertEqual(payload, original)
+        self.upload.assert_awaited_once()
 
     async def test_redirect(self):
         self.response = httpx.Response(

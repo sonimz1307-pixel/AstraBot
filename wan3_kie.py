@@ -300,10 +300,14 @@ def upload_wan3_file_reference_bytes(user_id: int, raw: bytes, *, filename: str)
 async def _prepare_kie_image_inputs(input_payload):
     import os
     from urllib.parse import urlsplit
-    from kling3_motion_kie import upload_kie_file_stream_bytes
-
     if os.getenv("WAN3_KIE_IMAGE_UPLOAD_ENABLED", "0") != "1":
         return input_payload
+
+    from kling3_motion_kie import upload_kie_file_stream_bytes
+
+    bucket = (os.getenv("SUPABASE_BUCKET") or "").strip()
+    if not bucket:
+        raise Wan3KieError("Wan 3.0 storage bucket is not configured")
 
     result = dict(input_payload)
     cache = {}
@@ -332,6 +336,8 @@ async def _prepare_kie_image_inputs(input_payload):
             return url
 
         relative = parsed.path[len(prefix):]
+        if relative.split("/", 1)[0] != bucket:
+            return url
         import re
         if not re.fullmatch(
             r"[A-Za-z0-9_-]+/wan3_inputs/[0-9]+/[0-9]+_[0-9]+_(image|frame)\.(jpg|jpeg|png|webp|bmp)",
@@ -365,6 +371,14 @@ async def _prepare_kie_image_inputs(input_payload):
                 content_type=content_type,
                 upload_path="wan3/inputs",
             )
+            uploaded_url = urlsplit(uploaded)
+            if (
+                uploaded_url.scheme != "https"
+                or not uploaded_url.hostname
+                or uploaded_url.username is not None
+                or uploaded_url.password is not None
+            ):
+                raise Wan3KieError("Invalid KIE upload URL")
             cache[url] = uploaded
             return uploaded
         except Exception:
