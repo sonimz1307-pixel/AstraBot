@@ -1,2 +1,0 @@
-# Preserve the exact, independently verified Timeweb release bytes.
-production/timeweb/site/** -text whitespace=-blank-at-eol

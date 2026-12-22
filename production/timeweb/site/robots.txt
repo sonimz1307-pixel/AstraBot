@@ -1,5 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://nabex.ru/sitemap.xml
-Sitemap: https://nabex.ru/trends-sitemap.xml
