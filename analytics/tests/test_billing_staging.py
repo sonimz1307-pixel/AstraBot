@@ -49,7 +49,9 @@ class BillingStagingTests(unittest.TestCase):
                 """, (bonus_at,)).fetchone()[0]
             admin.execute("""
                 INSERT INTO public.bot_balance_ledger (telegram_user_id, delta_tokens, reason, ref_id, created_at)
-                VALUES (10, -2, 'suno_generation', 'telegram-charge', '2026-01-04T00:00:00Z')
+                VALUES (10, -1, 'suno_generation', 'telegram-failed', '2026-01-01T01:00:00Z'),
+                       (10, 1, 'suno_refund', 'telegram-failed', '2026-01-01T02:00:00Z'),
+                       (10, -2, 'suno_generation', 'telegram-charge', '2026-01-04T00:00:00Z')
                 """)
 
         start_together = Barrier(2, timeout=15)
@@ -68,6 +70,15 @@ class BillingStagingTests(unittest.TestCase):
 
         with psycopg.connect(dsn) as admin:
             admin.execute("UPDATE public.bot_user_balance SET balance_tokens = 3 WHERE telegram_user_id = 99")
+            admin.execute("""
+                INSERT INTO public.bot_balance_ledger (telegram_user_id, delta_tokens, reason, ref_id, created_at)
+                SELECT 99, event.delta, event.reason, 'workspace-failed', m.transferred_at + event.delay
+                  FROM billing_stage.balance_merges m
+                 CROSS JOIN (VALUES (-5, 'workspace_music', interval '100 milliseconds'),
+                                    (5, 'workspace_music_refund', interval '200 milliseconds'))
+                       AS event(delta, reason, delay)
+                 WHERE m.ref_id = %s::uuid
+                """, (merge_ref,))
             charge_at = admin.execute("""
                 INSERT INTO public.bot_balance_ledger (telegram_user_id, delta_tokens, reason, ref_id, created_at)
                 SELECT 99, -6, 'workspace_music', 'workspace-charge', transferred_at + interval '1 second'
@@ -78,7 +89,9 @@ class BillingStagingTests(unittest.TestCase):
         args = dict(
             payment_ids=["telegram-paid", "workspace-paid"],
             generation_entries=[
+                dict(status="failed", charge_ref="telegram-failed", charge_reason="suno_generation", model="Suno"),
                 dict(status="success", charge_ref="telegram-charge", charge_reason="suno_generation", model="Suno"),
+                dict(status="failed", charge_ref="workspace-failed", charge_reason="workspace_music", model="Workspace"),
                 dict(status="success", charge_ref="workspace-charge", charge_reason="workspace_music", model="Workspace"),
             ],
             verified_bonus_credits=[dict(ledger_id=bonus_id, user_id=10, tokens=2, reason="welcome_bonus",
@@ -129,7 +142,8 @@ class BillingStagingTests(unittest.TestCase):
             )
             self.assertEqual([(row["model"], row["revenue_rub"]) for row in profitability["models"]],
                              [("Workspace", Decimal("11"))])
-            print("Read-only billing staging: Telegram -5, Workspace +5; concurrent retry wrote one transfer; Workspace FIFO 11 RUB.")
+            print("Read-only billing staging: Telegram -5, Workspace +5; concurrent retry wrote one transfer; "
+                  "refunds on both balances restored the original FIFO lots; Workspace FIFO 11 RUB.")
 
             with psycopg.connect(dsn) as admin:
                 admin.execute("UPDATE public.bot_balance_ledger SET reason = 'wrong_credit' WHERE ref_id = %s AND delta_tokens > 0",
