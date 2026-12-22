@@ -6,7 +6,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import patch, Mock
+from unittest.mock import AsyncMock, Mock, patch
 from typing import Any, Dict, Optional
 
 SOURCE = Path(__file__).resolve().parents[1] / "app" / "routers" / "web_workspace_api.py"
@@ -44,7 +44,7 @@ class HistoryCompatibility(unittest.TestCase):
         self.addCleanup(self.modules.stop)
         self.ns = dict(Any=Any, Dict=Dict, Optional=Optional, json=json, asyncio=asyncio,
                        supabase=self.db, Depends=lambda fn: None, get_current_workspace_user=lambda: None,
-                       HTTPException=RuntimeError, _WORKSPACE_VIDEO_GENERATIONS_TABLE="video",
+                       HTTPException=RuntimeError, TTSGenerateIn=object, _WORKSPACE_VIDEO_GENERATIONS_TABLE="video",
                        _WORKSPACE_IMAGE_GENERATIONS_TABLE="image", _WORKSPACE_VOICE_GENERATIONS_TABLE="voice",
                        _build_workspace_video_access_urls=self.sign,
                        normalize_midjourney_speed_mode=lambda value, default, model: default)
@@ -53,7 +53,7 @@ class HistoryCompatibility(unittest.TestCase):
                  "_serialize_workspace_image_history_card", "_serialize_workspace_voice_generation",
                  "_serialize_workspace_voice_history_card", "workspace_history", "workspace_history_item",
                  "workspace_image_history", "workspace_image_history_item", "workspace_tts_history",
-                 "workspace_tts_history_item"]
+                 "workspace_tts_history_item", "workspace_tts_run"]
         for name in names:
             node = FUNCTIONS[name]
             node.decorator_list = []
@@ -107,6 +107,39 @@ class HistoryCompatibility(unittest.TestCase):
                     "text", "status", "error_message", "created_at", "completed_at"):
             self.assertEqual(card[key], detail[key])
         self.assertLess(len(json.dumps(card)), len(json.dumps(detail)))
+
+    def test_voice_submission_keeps_legacy_browser_format_compatible(self):
+        insert_generation = Mock(return_value="fixture")
+        enqueue_job = AsyncMock()
+        self.ns.update(
+            ALLOWED_VOICE_IDS={"voice"},
+            ALLOWED_VOICES=[{"voice_id": "voice", "name": "Voice"}],
+            _WORKSPACE_TTS_ALLOWED_MODELS={"eleven_multilingual_v2"},
+            _WORKSPACE_TTS_ALLOWED_FORMATS={"mp3_44100_128"},
+            _workspace_consume_free_tts=Mock(return_value=None),
+            _utc_now_iso=lambda: "2026-01-01",
+            _insert_workspace_voice_generation=insert_generation,
+            enqueue_job=enqueue_job,
+            uuid4=lambda: types.SimpleNamespace(hex="job"),
+            WORKSPACE_MEDIA_QUEUE_NAME="workspace_media",
+        )
+        fields = dict(text="Example", voice_id="voice", model_id="eleven_multilingual_v2")
+        current = types.SimpleNamespace(
+            **fields,
+            output_format="mp3_44100_128",
+            model_dump=lambda: {**fields, "output_format": "mp3_44100_128"},
+        )
+        copy = Mock(return_value=current)
+        legacy = types.SimpleNamespace(**fields, output_format="mp3_44100_192", model_copy=copy)
+
+        for payload in (legacy, current):
+            with self.subTest(requested_format=payload.output_format):
+                result = self.call("workspace_tts_run", payload=payload)
+                self.assertEqual(result["output_format"], "mp3_44100_128")
+                self.assertEqual(insert_generation.call_args.args[0]["output_format"], "mp3_44100_128")
+                self.assertEqual(enqueue_job.await_args.args[0]["payload"]["output_format"], "mp3_44100_128")
+        copy.assert_called_once_with(update={"output_format": "mp3_44100_128"})
+        self.assertEqual(enqueue_job.await_count, 2)
 
 
 if __name__ == "__main__":
