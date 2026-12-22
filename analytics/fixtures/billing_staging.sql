@@ -35,6 +35,8 @@ CREATE TABLE public.bot_balance_ledger (
 CREATE INDEX ON public.bot_balance_ledger (ref_id);
 CREATE UNIQUE INDEX ON public.bot_balance_ledger (ref_id, reason)
     WHERE reason IN ('balance_merge_debit', 'balance_merge_credit');
+CREATE UNIQUE INDEX ON public.bot_balance_ledger (ref_id, reason)
+    WHERE reason IN ('suno_refund', 'workspace_music_refund');
 
 CREATE TABLE public.yookassa_payment_intents (
     payment_id text PRIMARY KEY,

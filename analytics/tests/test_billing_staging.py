@@ -69,13 +69,35 @@ class BillingStagingTests(unittest.TestCase):
             {"ok": True, "merged": False, "reason": "already_applied"},
         ])
 
+        # Each delivery is a separate transaction. An already recorded refund
+        # must never feed the balance update, even if delivered concurrently.
+        refund_barrier = Barrier(2, timeout=15)
+
+        def deliver_refund():
+            with psycopg.connect(dsn, options="-c statement_timeout=10s") as admin:
+                refund_barrier.wait()
+                return admin.execute("""
+                    WITH recorded AS (
+                        INSERT INTO public.bot_balance_ledger
+                            (telegram_user_id, delta_tokens, reason, ref_id, created_at)
+                        SELECT target_user_id, 1, 'suno_refund', 'cross-owner-refund',
+                               transferred_at + interval '50 milliseconds'
+                          FROM billing_stage.balance_merges WHERE ref_id = %s::uuid
+                        ON CONFLICT DO NOTHING
+                        RETURNING telegram_user_id, delta_tokens
+                    )
+                    UPDATE public.bot_user_balance b SET balance_tokens = b.balance_tokens + r.delta_tokens
+                      FROM recorded r WHERE b.telegram_user_id = r.telegram_user_id
+                    RETURNING b.balance_tokens
+                    """, (merge_ref,)).fetchone()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            deliveries = [result.result(timeout=20) for result in
+                          (executor.submit(deliver_refund), executor.submit(deliver_refund))]
+        self.assertCountEqual(deliveries, [None, (9,)])
+
         with psycopg.connect(dsn) as admin:
-            admin.execute("UPDATE public.bot_user_balance SET balance_tokens = 3 WHERE telegram_user_id = 99")
-            admin.execute("""
-                INSERT INTO public.bot_balance_ledger (telegram_user_id, delta_tokens, reason, ref_id, created_at)
-                SELECT 99, 1, 'suno_refund', 'cross-owner-refund', transferred_at + interval '50 milliseconds'
-                  FROM billing_stage.balance_merges WHERE ref_id = %s::uuid
-                """, (merge_ref,))
+            admin.execute("UPDATE public.bot_user_balance SET balance_tokens = balance_tokens - 6 WHERE telegram_user_id = 99")
             admin.execute("""
                 INSERT INTO public.bot_balance_ledger (telegram_user_id, delta_tokens, reason, ref_id, created_at)
                 SELECT 99, event.delta, event.reason, 'workspace-failed', m.transferred_at + event.delay
@@ -124,6 +146,10 @@ class BillingStagingTests(unittest.TestCase):
                 ])
                 self.assertEqual(movements[0][3], movements[1][3])
                 self.assertEqual(reader.execute("SELECT COUNT(*) FROM billing_stage.balance_merges").fetchone()[0], 1)
+                self.assertEqual(reader.execute("""
+                    SELECT COUNT(*), SUM(delta_tokens) FROM public.bot_balance_ledger
+                     WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund' AND telegram_user_id = 99
+                    """).fetchone(), (1, 1))
 
             with self.assertRaisesRegex(ValueError, "alias history requires canonical FIFO"):
                 reconcile_token_revenue(reader, **args)
@@ -150,7 +176,7 @@ class BillingStagingTests(unittest.TestCase):
             self.assertEqual([(row["model"], row["revenue_rub"]) for row in profitability["models"]],
                              [("Workspace", Decimal("11"))])
             print("Read-only billing staging: Telegram -4, Workspace +4; concurrent retry wrote one transfer; "
-                  "Telegram charge refunded in Workspace at original FIFO cost; Workspace FIFO 11 RUB.")
+                  "duplicate refund deliveries credited Workspace once; Workspace FIFO 11 RUB.")
 
             with psycopg.connect(dsn) as admin:
                 admin.execute("UPDATE public.bot_balance_ledger SET reason = 'wrong_credit' WHERE ref_id = %s AND delta_tokens > 0",
