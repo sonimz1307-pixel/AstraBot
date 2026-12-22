@@ -296,9 +296,99 @@ def upload_wan3_file_reference_bytes(user_id: int, raw: bytes, *, filename: str)
     return upload_bytes_to_supabase(path, bytes(raw), content_type)
 
 
+
+async def _prepare_kie_image_inputs(input_payload):
+    import os
+    from urllib.parse import urlsplit
+    from kling3_motion_kie import upload_kie_file_stream_bytes
+
+    if os.getenv("WAN3_KIE_IMAGE_UPLOAD_ENABLED", "0") != "1":
+        return input_payload
+
+    result = dict(input_payload)
+    cache = {}
+    limit = 20 * 1024 * 1024
+
+    async def prepare(url):
+        if url in cache:
+            return cache[url]
+
+        parsed = urlsplit(url)
+        trusted = urlsplit(
+            os.getenv("WORKSPACE_STORAGE_PUBLIC_URL")
+            or "https://storage.nabex.ru"
+        )
+        if (
+            parsed.scheme != "https"
+            or trusted.scheme != "https"
+            or parsed.netloc != trusted.netloc
+            or parsed.username is not None
+            or parsed.password is not None
+        ):
+            return url
+
+        prefix = trusted.path.rstrip("/") + "/storage/v1/object/public/"
+        if not parsed.path.startswith(prefix):
+            return url
+
+        relative = parsed.path[len(prefix):]
+        import re
+        if not re.fullmatch(
+            r"[A-Za-z0-9_-]+/wan3_inputs/[0-9]+/[0-9]+_[0-9]+_(image|frame)\.(jpg|jpeg|png|webp|bmp)",
+            relative,
+            flags=re.IGNORECASE,
+        ):
+            return url
+
+        try:
+            async with httpx.AsyncClient(
+                timeout=60.0,
+                follow_redirects=False,
+                trust_env=False,
+            ) as client:
+                async with client.stream("GET", url) as response:
+                    response.raise_for_status()
+                    data = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        if len(data) + len(chunk) > limit:
+                            raise Wan3KieError("Image exceeds 20 MB")
+                        data.extend(chunk)
+
+            raw = bytes(data)
+            if not raw:
+                raise Wan3KieError("Empty image reference")
+
+            ext, content_type = _guess_media(raw, "image", "")
+            uploaded = await upload_kie_file_stream_bytes(
+                raw,
+                filename=f"wan3_reference.{ext}",
+                content_type=content_type,
+                upload_path="wan3/inputs",
+            )
+            cache[url] = uploaded
+            return uploaded
+        except Exception:
+            raise Wan3KieError(
+                "Wan 3.0 image preparation failed"
+            ) from None
+
+    for key in ("first_frame_url", "last_frame_url"):
+        if result.get(key):
+            result[key] = await prepare(result[key])
+
+    if result.get("reference_image_urls"):
+        result["reference_image_urls"] = [
+            await prepare(url)
+            for url in result["reference_image_urls"]
+        ]
+
+    return result
+
+
 async def _run_task(*, input_payload: Dict[str, Any], on_task_id: Optional[Callable[[str], Any]] = None, resume_task_id: str = "") -> str:
     task_id = str(resume_task_id or "").strip()
     if not task_id:
+        input_payload = await _prepare_kie_image_inputs(input_payload)
         body: Dict[str, Any] = {"model": WAN3_MODEL_ID, "input": input_payload}
         if WAN3_CALLBACK_URL:
             body["callBackUrl"] = WAN3_CALLBACK_URL
