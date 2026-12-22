@@ -39,10 +39,10 @@ def reconcile_token_revenue(connection, *, payment_ids=(), generation_entries,
 
     The caller supplies payment IDs and independently verified generation
     evidence with persisted charge_ref, charge_reason and model. The default
-    accepts successful jobs and stops on a linked refund. Full-history replay
-    verifies all ledger rows and current balances for the selected owners and
-    their zero-balance Telegram aliases. It replays each historical balance
-    separately and requires a full refund for any failed or cancelled generation.
+    accepts successful jobs with no linked refund and requires a single source
+    ledger per billing owner. Full-history replay checks balances and all ledger
+    rows for the selected owners, requires empty Telegram alias histories, and
+    requires a full refund for any failed or cancelled generation.
     Recorded successful cash refunds leave the affected top-ups unresolved.
     T-Bank top-ups require full-history replay and verified absence of cash refunds.
     Optional timezone-aware reporting bounds select generation debits by ledger time.
@@ -155,17 +155,21 @@ def reconcile_token_revenue(connection, *, payment_ids=(), generation_entries,
             canonical_owners = _resolve_billing_owners(
                 cursor, payment_rows, charge_rows, bonus_by_id, tbank_topups,
             )
-            paid_topups, credit_ids = _confirmed_topups(
-                payment_rows, payment_refs, canonical_owners, replay_full_history,
-            )
+            paid_topups, credit_ids = _confirmed_topups(payment_rows, payment_refs, canonical_owners)
             paid_topups.extend(tbank_topups)
             credit_ids.update(tbank_credit_ids)
             token_debits, debit_ids, refunds_by_id = _confirmed_debits(
                 charge_rows, generations, replay_full_history,
             )
             if not replay_full_history:
-                for debit in token_debits:
-                    debit["user_id"] = canonical_owners[debit["user_id"]]
+                ledger_owner_by_billing_owner = {}
+                for event in (*paid_topups, *token_debits):
+                    ledger_owner = event["user_id"]
+                    billing_owner = canonical_owners[ledger_owner]
+                    previous_ledger_owner = ledger_owner_by_billing_owner.setdefault(billing_owner, ledger_owner)
+                    if previous_ledger_owner != ledger_owner:
+                        raise ValueError("Linked Telegram and Workspace ledgers require verified canonical FIFO replay")
+                    event["user_id"] = billing_owner
             token_refunds = []
             bonus_credits = []
             if replay_full_history:
@@ -315,7 +319,7 @@ def _indexed_bonus_evidence(credits):
     return indexed
 
 
-def _confirmed_topups(payment_rows, payment_refs, canonical_owners, replay_full_history):
+def _confirmed_topups(payment_rows, payment_refs, canonical_owners):
     paid_topups = {}
     credit_ids = set()
     for row in payment_rows:
@@ -329,8 +333,7 @@ def _confirmed_topups(payment_rows, payment_refs, canonical_owners, replay_full_
                 or tokens != credit_tokens or reason != "yookassa_topup"
                 or ref_id != payment_refs[payment_id] or ledger_payment_id != payment_id):
             raise ValueError("Payment and token credit evidence disagree")
-        billing_owner = credit_user if replay_full_history else canonical_owners[credit_user]
-        paid_topups[payment_id] = dict(payment_id=payment_id, user_id=billing_owner, tokens=tokens,
+        paid_topups[payment_id] = dict(payment_id=payment_id, user_id=credit_user, tokens=tokens,
                                        amount_rub=amount_rub, credited_at=credited_at)
         credit_ids.add(ledger_id)
     if paid_topups.keys() != payment_refs.keys():

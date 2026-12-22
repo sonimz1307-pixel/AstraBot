@@ -756,7 +756,7 @@ class PostgresTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "recorded cash refund"):
                         reconcile_yookassa_token_revenue(c, **args, replay_full_history=replay_full_history)
 
-    def test_yookassa_fifo_resolves_linked_telegram_owner_to_workspace_account(self):
+    def test_yookassa_fifo_distinguishes_linked_account_from_shared_ledger(self):
         payment_id = "linked-owner-fifo-payment"
         payment_ref = str(uuid5(NAMESPACE_URL, f"nabex:yookassa:{payment_id}"))
         generation = {
@@ -780,6 +780,15 @@ class PostgresTests(unittest.TestCase):
                     (95002, '2026-06-01 10:01Z', -5, 'seedance25_video',
                      '{}', 'linked-owner-charge', 9501)
                 """, (payment_id, payment_ref))
+            c.commit()
+
+            with self.assertRaisesRegex(ValueError, "verified canonical FIFO replay"):
+                reconcile_yookassa_token_revenue(
+                    c, payment_ids=[payment_id], generation_entries=[generation],
+                )
+
+            c.execute("UPDATE public.bot_balance_ledger SET telegram_user_id = 501 WHERE id = 95002")
+            c.execute("UPDATE public.yookassa_payment_intents SET user_id = 9501 WHERE payment_id = %s", (payment_id,))
             c.commit()
 
             result = reconcile_yookassa_token_revenue(
