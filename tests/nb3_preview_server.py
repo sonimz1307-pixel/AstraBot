@@ -71,3 +71,26 @@ async def validate(request: Request):
 if not staging:
     app.mount("/", StaticFiles(directory=Path(__file__).resolve().parents[1] / "web_workspace_frontend",
                            html=True))
+
+if staging:
+    @app.get("/staging/kling45/acceptance")
+    async def kling45_acceptance():
+        import io
+        import sys
+        import unittest
+        import asyncio
+        from kling45_staging import validate_environment
+
+        validate_environment({**os.environ, "KLING45_STAGING_ONLY": "1"})
+        def check():
+            suite = unittest.defaultTestLoader.discover(
+                str(Path(__file__).parent), pattern="test_kling45_staging.py"
+            )
+            result = unittest.TextTestRunner(stream=io.StringIO()).run(suite)
+            if not result.wasSuccessful() or result.testsRun != 7:
+                raise HTTPException(503, "Synthetic Kling acceptance failed")
+            return {"model": "Kling 4.5", "tests_passed": result.testsRun,
+                    "revision": os.environ.get("RENDER_GIT_COMMIT"),
+                    "synthetic_only": True, "paid_generation_enabled": False}
+
+        return await asyncio.to_thread(check)

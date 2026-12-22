@@ -1,0 +1,108 @@
+import json
+from contextlib import closing
+from pathlib import Path
+import tempfile
+import unittest
+
+from fastapi.testclient import TestClient
+from kling45_staging import Store, make_app, validate_environment
+
+
+class StagingTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='kling45-test-')
+        self.addCleanup(self.temp.cleanup)
+        self.store = Store(Path(self.temp.name) / 'stage.sqlite3')
+        self.client = TestClient(make_app(self.store, verify_env=False))
+        self.fields = {'provider': 'kling45', 'client_request_id': 'staging-request-001',
+                       'mode': 'text_to_video', 'prompt': 'A synthetic scene',
+                       'resolution': '1080p', 'duration': 5, 'max_tokens': 20}
+
+    def enqueue(self, **changes):
+        fields = {**self.fields, **changes}
+        response = self.client.post('/api/workspace/video/run', json=fields)
+        self.assertEqual(response.status_code, 200, response.text)
+        generation = response.json()['generation_id']
+        report = self.client.get('/staging/report/' + generation).json()
+        return generation, report['jobs'][0]['id']
+
+    def tick(self, job, scenario='success'):
+        result = self.client.post('/staging/process/' + job, json={'scenario': scenario})
+        self.assertEqual(result.status_code, 200, result.text)
+        return result.json()
+
+    def report(self, generation):
+        return self.client.get('/staging/report/' + generation).json()
+
+    def test_success_duplicate_submit_and_download(self):
+        generation, job = self.enqueue()
+        self.assertEqual(self.tick(job)['status'], 'completed')
+        again, same_job = self.enqueue()
+        self.assertEqual((again, same_job), (generation, job))
+        self.tick(job)
+        report = self.report(generation)
+        self.assertEqual(report['provider_creates'], 1)
+        self.assertEqual(report['ledger'], [{'amount': 20, 'refunded': 0}])
+        download = self.client.get(report['generation']['download_url'])
+        self.assertEqual(download.status_code, 200)
+        self.assertIn(b'ftyp', download.content[:32])
+
+    def test_failure_refunds_once_on_replayed_processing(self):
+        generation, job = self.enqueue()
+        self.assertEqual(self.tick(job, 'failed')['status'], 'failed')
+        self.tick(job, 'failed')
+        report = self.report(generation)
+        self.assertEqual(report['ledger'], [{'amount': 20, 'refunded': 1}])
+        self.assertEqual(report['provider_creates'], 1)
+        self.assertEqual(self.store.balance(1001), 100000)
+
+    def test_new_worker_resumes_saved_task_without_second_submit(self):
+        generation, job = self.enqueue()
+        self.assertEqual(self.tick(job, 'pause_once')['status'], 'pending')
+        self.assertTrue(self.report(generation)['jobs'][0]['task'])
+        # Each HTTP tick constructs a new worker against the durable SQLite state.
+        self.assertEqual(self.tick(job)['status'], 'completed')
+        self.assertEqual(self.report(generation)['provider_creates'], 1)
+
+    def test_accepted_task_with_lost_reply_is_not_resubmitted_or_refunded(self):
+        generation, job = self.enqueue()
+        self.assertEqual(self.tick(job, 'accepted_lost_reply')['status'], 'pending')
+        self.assertEqual(self.tick(job)['status'], 'needs_reconciliation')
+        report = self.report(generation)
+        self.assertEqual(report['provider_creates'], 1)
+        self.assertEqual(report['ledger'], [{'amount': 20, 'refunded': 0}])
+
+    def test_image_to_video_accepts_empty_prompt_and_preserves_both_frames(self):
+        generation, job = self.enqueue(mode='image_to_video', prompt='',
+                                       first_frame_url='https://fixtures.example.invalid/first.png',
+                                       last_frame_url='https://fixtures.example.invalid/last.png')
+        self.tick(job)
+        with closing(self.store.db()) as db:
+            payload = json.loads(db.execute('SELECT payload FROM provider_tasks').fetchone()['payload'])
+        self.assertEqual(payload['model'], 'kling-4.5-preview/image-to-video')
+        self.assertEqual(payload['input']['first_frame_url'], 'https://fixtures.example.invalid/first.png')
+        self.assertNotIn('aspect_ratio', payload['input'])
+
+    def test_invalid_inputs_are_rejected_before_ledger_or_queue(self):
+        for patch in [{'duration': 46}, {'duration': 5.5}, {'resolution': '4k'}, {'max_tokens': 1},
+                      {'client_request_id': ''}, {'mode': 'image_to_video'}, {'prompt': ''}]:
+            with self.subTest(patch=patch):
+                response = self.client.post('/api/workspace/video/run', json={**self.fields, **patch})
+                self.assertEqual(response.status_code, 400, response.text)
+        with closing(self.store.db()) as db:
+            for table in ['ledger', 'jobs', 'generations', 'provider_tasks']:
+                self.assertEqual(db.execute('SELECT count(*) FROM ' + table).fetchone()[0], 0)
+
+    def test_staging_refuses_external_connections_and_paid_switches(self):
+        validate_environment({'KLING45_STAGING_ONLY': '1'})
+        for key, value in [('KIE_API_TOKEN', 'not-a-real-key'), ('SUPABASE_URL', 'https://example.invalid'),
+                           ('REDIS_URL', 'redis://example.invalid'), ('KLING45_TG_ENABLED', '1'),
+                           ('KLING45_WORKSPACE_GENERATION_ENABLED', '1')]:
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                validate_environment({'KLING45_STAGING_ONLY': '1', key: value})
+        with self.assertRaises(RuntimeError):
+            validate_environment({})
+
+
+if __name__ == '__main__':
+    unittest.main()
