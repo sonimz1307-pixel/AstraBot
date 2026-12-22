@@ -79,10 +79,9 @@ class BillingStagingTests(unittest.TestCase):
                 return admin.execute("""
                     WITH recorded AS (
                         INSERT INTO public.bot_balance_ledger
-                            (telegram_user_id, delta_tokens, reason, ref_id, created_at, meta)
+                            (telegram_user_id, delta_tokens, reason, ref_id, created_at)
                         SELECT target_user_id, 1, 'suno_refund', 'cross-owner-refund',
-                               transferred_at + interval '50 milliseconds',
-                               '{"refund_event_id":"cross-owner-refund","refund_charge_ref":"cross-owner-refund"}'
+                               transferred_at + interval '50 milliseconds'
                           FROM billing_stage.balance_merges WHERE ref_id = %s::uuid
                         ON CONFLICT DO NOTHING
                         RETURNING telegram_user_id, delta_tokens
@@ -155,7 +154,20 @@ class BillingStagingTests(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "alias history requires canonical FIFO"):
                 reconcile_token_revenue(reader, **args)
+            with self.assertRaisesRegex(ValueError, "cross-balance refund requires original charge evidence"):
+                reconcile_token_revenue(reader, **args, replay_staging_merges=True)
+            confirmation = """
+                UPDATE public.bot_balance_ledger
+                   SET meta = meta || '{"refund_event_id":"cross-owner-refund","refund_charge_ref":"cross-owner-refund"}'
+                 WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund'
+                   AND NOT (meta ? 'refund_charge_ref')
+                """
+            with psycopg.connect(dsn) as admin:
+                self.assertEqual(admin.execute(confirmation).rowcount, 1)
             result = reconcile_token_revenue(reader, **args, replay_staging_merges=True)
+            with psycopg.connect(dsn) as admin:
+                self.assertEqual(admin.execute(confirmation).rowcount, 0)
+            self.assertEqual(reconcile_token_revenue(reader, **args, replay_staging_merges=True), result)
             self.assertTrue(result["full_history_verified"])
             self.assertEqual(result["bonus_tokens_used"], 2)
             self.assertEqual(result["unconsumed_paid_tokens"], 3)
