@@ -452,11 +452,14 @@ def _staging_refund_event_ids(cursor, refunds_by_id):
         return {}
     requested = {ledger_id for ledger_id, charge in refunds_by_id.items() if charge in multiple}
     cursor.execute("""
-        SELECT id::text, ref_id, meta->>'refund_event_id', meta->>'refund_charge_ref'
+        SELECT id::text, ref_id, meta->>'refund_event_id', meta->>'refund_charge_ref',
+               meta ? 'refund_confirmation_conflict'
           FROM public.bot_balance_ledger WHERE id::text = ANY(%s::text[])
         """, (list(refunds_by_id),))
     events = {}
-    for ledger_id, ref, event_id, charge_ref in cursor.fetchall():
+    for ledger_id, ref, event_id, charge_ref, confirmation_conflict in cursor.fetchall():
+        if confirmation_conflict:
+            raise ValueError("Staging refund has conflicting original charge confirmations")
         if event_id is None and charge_ref is None:
             continue
         if not event_id or not event_id.strip() or ref != event_id:

@@ -114,6 +114,41 @@ END;
 $$;
 
 REVOKE EXECUTE ON FUNCTION public.nabex_balance_merge(bigint, bigint, uuid) FROM PUBLIC;
+
+CREATE FUNCTION billing_stage.confirm_cross_balance_refund(p_event_id text, p_charge_ref text)
+RETURNS text
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+    refund_id bigint;
+    original_ref text;
+BEGIN
+    IF NULLIF(btrim(p_event_id), '') IS NULL OR NULLIF(btrim(p_charge_ref), '') IS NULL THEN
+        RAISE EXCEPTION 'A confirmation requires a refund event and charge reference';
+    END IF;
+    SELECT id, meta->>'refund_charge_ref' INTO STRICT refund_id, original_ref
+      FROM public.bot_balance_ledger
+     WHERE ref_id = p_event_id AND reason = 'suno_refund'
+     FOR UPDATE;
+    IF original_ref IS NULL THEN
+        UPDATE public.bot_balance_ledger
+           SET meta = meta || jsonb_build_object('refund_event_id', p_event_id, 'refund_charge_ref', p_charge_ref)
+         WHERE id = refund_id;
+        RETURN 'confirmed';
+    END IF;
+    IF original_ref = p_charge_ref THEN
+        RETURN 'already_confirmed';
+    END IF;
+    UPDATE public.bot_balance_ledger
+       SET meta = meta || '{"refund_confirmation_conflict":true}'::jsonb
+     WHERE id = refund_id;
+    RETURN 'conflict';
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION billing_stage.confirm_cross_balance_refund(text, text) FROM PUBLIC;
 CREATE ROLE billing_stage_reader NOLOGIN;
 GRANT USAGE ON SCHEMA billing_stage TO billing_stage_reader;
 GRANT SELECT ON public.workspace_accounts, public.bot_user_balance, public.bot_balance_ledger,

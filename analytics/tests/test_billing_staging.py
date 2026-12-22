@@ -156,17 +156,35 @@ class BillingStagingTests(unittest.TestCase):
                 reconcile_token_revenue(reader, **args)
             with self.assertRaisesRegex(ValueError, "cross-balance refund requires original charge evidence"):
                 reconcile_token_revenue(reader, **args, replay_staging_merges=True)
-            confirmation = """
-                UPDATE public.bot_balance_ledger
-                   SET meta = meta || '{"refund_event_id":"cross-owner-refund","refund_charge_ref":"cross-owner-refund"}'
-                 WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund'
-                   AND NOT (meta ? 'refund_charge_ref')
-                """
+            confirmation = "SELECT billing_stage.confirm_cross_balance_refund('cross-owner-refund', %s)"
             with psycopg.connect(dsn) as admin:
-                self.assertEqual(admin.execute(confirmation).rowcount, 1)
+                self.assertEqual(admin.execute(confirmation, ("cross-owner-refund",)).fetchone(), ("confirmed",))
             result = reconcile_token_revenue(reader, **args, replay_staging_merges=True)
             with psycopg.connect(dsn) as admin:
-                self.assertEqual(admin.execute(confirmation).rowcount, 0)
+                self.assertEqual(admin.execute(confirmation, ("cross-owner-refund",)).fetchone(), ("already_confirmed",))
+            self.assertEqual(reconcile_token_revenue(reader, **args, replay_staging_merges=True), result)
+            with psycopg.connect(dsn) as admin:
+                self.assertEqual(admin.execute(confirmation, ("telegram-charge",)).fetchone(), ("conflict",))
+                self.assertEqual(admin.execute(confirmation, ("cross-owner-refund",)).fetchone(), ("already_confirmed",))
+            try:
+                with reader.transaction():
+                    reader.execute("SET TRANSACTION READ ONLY")
+                    self.assertEqual(reader.execute("""
+                        SELECT delta_tokens, meta->>'refund_charge_ref'
+                          FROM public.bot_balance_ledger
+                         WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund'
+                        """).fetchall(), [(1, "cross-owner-refund")])
+                    self.assertEqual(reader.execute("""
+                        SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id = 99
+                        """).fetchone(), (3,))
+                with self.assertRaisesRegex(ValueError, "conflicting original charge confirmations"):
+                    reconcile_token_revenue(reader, **args, replay_staging_merges=True)
+            finally:
+                with psycopg.connect(dsn) as admin:
+                    admin.execute("""
+                        UPDATE public.bot_balance_ledger SET meta = meta - 'refund_confirmation_conflict'
+                         WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund'
+                        """)
             self.assertEqual(reconcile_token_revenue(reader, **args, replay_staging_merges=True), result)
             self.assertTrue(result["full_history_verified"])
             self.assertEqual(result["bonus_tokens_used"], 2)
