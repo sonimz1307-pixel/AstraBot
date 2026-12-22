@@ -37,7 +37,7 @@ def _timestamp(value, field):
     return value.astimezone(timezone.utc)
 
 
-def _full_refund_times(token_refunds, debits):
+def _full_refund_times(token_refunds, debits, transfers):
     debit_times = {(debit["user_id"], debit["at"]) for debit in debits.values()}
     refunds = {}
     for refund in token_refunds:
@@ -51,12 +51,20 @@ def _full_refund_times(token_refunds, debits):
         debit = debits[charge_id]
         user_id = _positive_int(refund.get("user_id"), "refund user_id")
         tokens = _positive_int(refund.get("tokens"), "refund tokens")
-        if user_id != debit["user_id"] or tokens != debit["tokens"]:
+        if tokens != debit["tokens"]:
             raise ValueError("Full token refund must match the debit owner and quantity")
         at = _timestamp(refund.get("refunded_at"), "refunded_at")
         if at <= debit["at"] or (user_id, at) in debit_times:
             raise ValueError("Token refund order is ambiguous or precedes the debit")
-        refunds[charge_id] = at
+        if user_id != debit["user_id"]:
+            source = debit["user_id"]
+            relevant = [item for moved_at, _, _, item in transfers
+                        if debit["at"] < moved_at <= at
+                        and {source, user_id} & {item["user_id"], item["target_user_id"]}]
+            if (len(relevant) != 1 or relevant[0]["user_id"] != source
+                    or relevant[0]["target_user_id"] != user_id):
+                raise ValueError("Full token refund must match the debit owner and quantity unless a verified transfer matches")
+        refunds[charge_id] = (at, user_id)
     return refunds
 
 
@@ -144,13 +152,17 @@ def attribute_paid_token_revenue(
                              "user_id": _positive_int(item.get("user_id"), "debit user_id"),
                              "tokens": _positive_int(item.get("tokens"), "debit tokens")}
 
-    refunds = _full_refund_times(token_refunds, debits) if token_refunds else {}
     events = [(lot["at"], _TOP_UP, lot["payment_id"], lot) for lot in lots]
     events.extend((lot["at"], _TOP_UP, bonus_id, lot) for bonus_id, lot in bonus_lots.items())
     events.extend((debit["at"], _DEBIT, charge_id, debit) for charge_id, debit in debits.items())
-    events.extend((at, _REFUND, charge_id, debits[charge_id]) for charge_id, at in refunds.items())
-    if verified_balance_transfers:
-        events.extend(_balance_transfer_events(verified_balance_transfers, events))
+    transfers = list(_balance_transfer_events(verified_balance_transfers, events)) if verified_balance_transfers else []
+    refunds = _full_refund_times(token_refunds, debits, transfers)
+    refund_events = [(at, _REFUND, charge_id, {"user_id": owner})
+                     for charge_id, (at, owner) in refunds.items()]
+    if transfers:
+        transfers = list(_balance_transfer_events(verified_balance_transfers, events + refund_events))
+    events.extend(refund_events)
+    events.extend(transfers)
     events.sort(key=itemgetter(0, 1, 2))
     available_by_user = defaultdict(list)
     incomplete_owners = set()
@@ -168,9 +180,13 @@ def attribute_paid_token_revenue(
             heappush(available, (at, event_id, item))
             continue
         if kind == _REFUND:
-            pending_refunds[user_id] -= 1
+            crosses_balances = user_id != debits[event_id]["user_id"]
+            if not crosses_balances:
+                pending_refunds[user_id] -= 1
             for lot_entry, tokens in held_by_charge.pop(event_id):
                 lot = lot_entry[2]
+                if crosses_balances and any(entry[0] == lot_entry[0] and entry is not lot_entry for entry in available):
+                    raise ValueError("FIFO order of restored lots is ambiguous")
                 if lot["remaining"] == 0:
                     heappush(available, lot_entry)
                 lot["remaining"] += tokens
@@ -210,7 +226,8 @@ def attribute_paid_token_revenue(
         if remaining:
             incomplete_owners.add(user_id)
         if held is not None:
-            pending_refunds[user_id] += 1
+            if refunds[event_id][1] == user_id:
+                pending_refunds[user_id] += 1
             continue
         model = by_model.setdefault(item["model"], {
             "model": item["model"], "attributed_revenue_rub": Decimal("0"),
