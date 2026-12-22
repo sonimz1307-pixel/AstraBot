@@ -243,6 +243,37 @@ class TokenRevenueAttributionTests(unittest.TestCase):
 
 
 class BalanceTransferAttributionTests(unittest.TestCase):
+    def test_partial_refunds_replay_by_timestamp_when_supplied_in_reverse(self):
+        result = attribute_paid_token_revenue(
+            paid_topups=[
+                dict(user_id=1, payment_id="old", tokens=1, amount_rub="2", credited_at=self.start),
+                dict(user_id=1, payment_id="middle", tokens=1, amount_rub="5",
+                     credited_at=self.start + timedelta(hours=1)),
+                dict(user_id=1, payment_id="new", tokens=2, amount_rub="14",
+                     credited_at=self.start + timedelta(hours=2)),
+            ],
+            token_debits=[
+                dict(user_id=1, charge_id="telegram", tokens=3, model="Suno",
+                     charged_at=self.merge_at - timedelta(hours=1)),
+                dict(user_id=2, charge_id="between", tokens=2, model="Workspace",
+                     charged_at=self.merge_at + timedelta(hours=2)),
+                dict(user_id=2, charge_id="after", tokens=1, model="Workspace",
+                     charged_at=self.merge_at + timedelta(hours=4)),
+            ],
+            token_refunds=[
+                dict(user_id=2, charge_id="telegram", refund_event_id="later", tokens=1,
+                     refunded_at=self.merge_at + timedelta(hours=3)),
+                dict(user_id=2, charge_id="telegram", refund_event_id="earlier", tokens=1,
+                     refunded_at=self.merge_at + timedelta(hours=1)),
+            ],
+            verified_balance_transfers=[{**self.transfer, "tokens": 1}],
+        )
+        self.assertEqual(
+            [(row["charge_id"], row["payment_id"], row["attributed_revenue_rub"]) for row in result["allocations"]],
+            [("telegram", "old", Decimal("2")), ("between", "new", Decimal("14")),
+             ("after", "middle", Decimal("5"))],
+        )
+
     def test_partial_cross_balance_refund_restores_last_lot_at_original_cost(self):
         result = attribute_paid_token_revenue(
             paid_topups=[

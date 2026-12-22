@@ -245,7 +245,7 @@ class BillingStagingTests(unittest.TestCase):
                             INSERT INTO public.bot_balance_ledger
                                 (telegram_user_id, delta_tokens, reason, ref_id, created_at, meta)
                             SELECT telegram_user_id, 1, reason, 'second-partial-refund',
-                                   created_at + interval '2 milliseconds',
+                                   created_at - interval '2 milliseconds',
                                    '{"ref_tag":"staged-telegram-debit","refund_event_id":"second-partial-refund"}'
                               FROM public.bot_balance_ledger
                              WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund'
@@ -263,11 +263,14 @@ class BillingStagingTests(unittest.TestCase):
             with reader.transaction():
                 reader.execute("SET TRANSACTION READ ONLY")
                 refunds = reader.execute("""
-                    SELECT ref_id, delta_tokens FROM public.bot_balance_ledger
+                    SELECT id, ref_id, delta_tokens, created_at FROM public.bot_balance_ledger
                      WHERE reason = 'suno_refund' AND ref_id IN ('cross-owner-refund', 'second-partial-refund')
                      ORDER BY ref_id
                     """).fetchall()
-                self.assertEqual(refunds, [("cross-owner-refund", 1), ("second-partial-refund", 1)])
+                self.assertEqual([row[1:3] for row in refunds], [("cross-owner-refund", 1), ("second-partial-refund", 1)])
+                first_delivery, second_delivery = refunds
+                self.assertLess(first_delivery[0], second_delivery[0])
+                self.assertGreater(first_delivery[3], second_delivery[3])
                 self.assertEqual(reader.execute("""
                     SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id = 99
                     """).fetchone(), (4,))
@@ -276,6 +279,12 @@ class BillingStagingTests(unittest.TestCase):
             self.assertEqual({row["model"]: row["attributed_revenue_rub"] for row in split["models"]},
                              {"Suno": Decimal("2"), "Workspace": Decimal("8")})
             self.assertEqual(split["unconsumed_paid_tokens"], 4)
+            between_refunds = reconcile_token_revenue(
+                reader, **args, replay_staging_merges=True,
+                reporting_start_at=bonus_at - timedelta(days=1), reporting_end_at=first_delivery[3],
+            )
+            self.assertTrue(between_refunds["period_complete"])
+            self.assertEqual(between_refunds["period_revenue_rub"], Decimal("4"))
             with psycopg.connect(dsn) as admin:
                 admin.execute("UPDATE public.bot_balance_ledger SET delta_tokens = 2 WHERE ref_id = 'second-partial-refund'")
                 admin.execute("UPDATE public.bot_user_balance SET balance_tokens = balance_tokens + 1 WHERE telegram_user_id = 99")
