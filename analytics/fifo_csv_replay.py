@@ -41,7 +41,16 @@ def replay_staging_csv(root):
     }
     movement_totals = {key: Counter() for key in accounts}
     ledger_counts = Counter()
-    for row in sorted(ledger.values(), key=lambda row: datetime.fromisoformat(row["at"])):
+    timed_entries = []
+    seen_times = set()
+    for row in ledger.values():
+        at = datetime.fromisoformat(row["at"])
+        require(at.tzinfo is not None and at.utcoffset() is not None, "Ledger timestamps require a time zone")
+        owner_time = (row["owner"], at)
+        require(owner_time not in seen_times, "Ledger has ambiguous same-owner event timestamps")
+        seen_times.add(owner_time)
+        timed_entries.append((at, row))
+    for _, row in sorted(timed_entries, key=lambda event: event[0]):
         owner, kind, delta = row["owner"], row["kind"], int(row["delta_tokens"])
         require(owner in accounts and kind in movement_fields, "Ledger contains unclassified entries")
         field, sign = movement_fields[kind]
@@ -65,6 +74,7 @@ def replay_staging_csv(root):
     classified = set()
 
     def match(entry_id, kind, owner, delta, at, ref=None):
+        require(entry_id in ledger, f"Missing ledger entry: {entry_id}")
         entry = ledger[entry_id]
         require(entry_id not in classified and (entry["kind"], entry["owner"], int(entry["delta_tokens"]), entry["at"])
                 == (kind, owner, delta, at) and (ref is None or entry["reference"] == ref),
@@ -90,7 +100,7 @@ def replay_staging_csv(root):
         ledger_refund = ledger[r["refund_entry"]]
         direct_charge = ledger_refund["reference"] if ledger_refund["reference"] in debits else None
         documented_charge = ledger_refund.get("confirmed_charge")
-        require((direct_charge or documented_charge) and r["original_charge"] == (direct_charge or documented_charge)
+        require(r["original_charge"] in debits and r["original_charge"] == (direct_charge or documented_charge)
                 and (not documented_charge or documented_charge == r["original_charge"]),
                 "Refund does not match the original charge in ledger evidence")
         require(debits[r["original_charge"]]["owner"] == r["charge_owner"], "Refund charge owner mismatch")
