@@ -757,6 +757,19 @@ const VIDEO_REGISTRY = {
       },
     },
   },
+  kling45: {
+    name: 'Kling 4.5 · Preview',
+    models: {
+      'kling-4.5-preview': {
+        name: 'Kling 4.5 Preview',
+        backend: 'preview',
+        modes: {
+          text_to_video: { name: 'Text → Video', fields: ['prompt'] },
+          image_to_video: { name: 'Image → Video', fields: ['startFrame', 'prompt'] },
+        },
+      },
+    },
+  },
   happywan: {
     name: 'HappyWan · Preview',
     models: {
@@ -3328,10 +3341,11 @@ function getVideoRunCost() {
 
 function isVideoRunLocked() {
   const status = String(state.video.lastStatus || '').toLowerCase();
-  return !!state.video.isGenerating || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
+  return !!state.video.isGenerating || state.video.provider === 'kling45' || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
 }
 
 function videoRunButtonLabel() {
+  if (state.video.provider === 'kling45') return 'Preview · Генерация недоступна';
   if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) return getVideoRunCost().label;
   if (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) return getVideoRunCost().label;
   if (isVideoRunLocked()) return '⏳ Генерация...';
@@ -7941,6 +7955,7 @@ function renderKling3NewWorkspaceMultiShotBlock() {
 }
 
 function renderVideoModeFields(model) {
+  if (state.video.provider === 'kling45') return '<div class="inspector-card"><div class="help-text">Kling 4.5 в режиме Preview. Генерации и списания отключены.</div></div>';
   const parts = [];
   const mode = state.video.mode;
 
@@ -9785,6 +9800,7 @@ function renderVideoHistoryShelf() {
 }
 
 async function runVideo() {
+  if (state.video.provider === 'kling45') return;
   if (!requireAuth()) return;
   syncVideoSelection();
   if (state.video.isGenerating) return;
