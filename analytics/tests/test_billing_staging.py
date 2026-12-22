@@ -232,6 +232,25 @@ class BillingStagingTests(unittest.TestCase):
                              [("Workspace", Decimal("11"))])
             print("After duplicate refund removal and balance correction, read-only Workspace FIFO recovered to 11 RUB.")
 
+            # Even a single cross-balance refund needs original charge evidence.
+            # Its ledger reference still resolves to the correct Telegram debit.
+            with psycopg.connect(dsn) as admin:
+                admin.execute("""
+                    UPDATE public.bot_balance_ledger SET meta = meta - 'refund_event_id' - 'refund_charge_ref'
+                     WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund'
+                    """)
+            try:
+                with self.assertRaisesRegex(ValueError, "cross-balance refund requires original charge evidence"):
+                    reconcile_token_revenue(reader, **args, replay_staging_merges=True)
+            finally:
+                with psycopg.connect(dsn) as admin:
+                    admin.execute("""
+                        UPDATE public.bot_balance_ledger
+                           SET meta = '{"refund_event_id":"cross-owner-refund","refund_charge_ref":"cross-owner-refund"}'
+                         WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund'
+                        """)
+            self.assertEqual(reconcile_token_revenue(reader, **args, replay_staging_merges=True), result)
+
             with psycopg.connect(dsn) as admin:
                 admin.execute("""
                     UPDATE public.bot_balance_ledger
