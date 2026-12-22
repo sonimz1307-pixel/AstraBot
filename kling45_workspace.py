@@ -94,7 +94,10 @@ class Ports:
 
 
 async def submit(fields, uid, ports: Ports):
-    request = parse_request(fields)  # All validation precedes reservation/debit.
+    try:
+        request = parse_request(fields)
+    except Kling45KieError as exc:
+        raise ValueError(str(exc)) from exc
     generation, job_id, ref = submission_ids(uid, request['client_request_id'])
     existing = await call(ports.find, uid, generation)
     if existing:
