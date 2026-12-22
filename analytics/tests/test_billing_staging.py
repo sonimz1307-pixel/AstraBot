@@ -146,10 +146,11 @@ class BillingStagingTests(unittest.TestCase):
                 ])
                 self.assertEqual(movements[0][3], movements[1][3])
                 self.assertEqual(reader.execute("SELECT COUNT(*) FROM billing_stage.balance_merges").fetchone()[0], 1)
-                self.assertEqual(reader.execute("""
-                    SELECT COUNT(*), SUM(delta_tokens) FROM public.bot_balance_ledger
+                refund_count, refunded_tokens, refund_at = reader.execute("""
+                    SELECT COUNT(*), SUM(delta_tokens), MAX(created_at) FROM public.bot_balance_ledger
                      WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund' AND telegram_user_id = 99
-                    """).fetchone(), (1, 1))
+                    """).fetchone()
+                self.assertEqual((refund_count, refunded_tokens), (1, 1))
 
             with self.assertRaisesRegex(ValueError, "alias history requires canonical FIFO"):
                 reconcile_token_revenue(reader, **args)
@@ -165,6 +166,19 @@ class BillingStagingTests(unittest.TestCase):
             ])
             self.assertEqual({row["model"]: row["attributed_revenue_rub"] for row in result["models"]},
                              {"Suno": Decimal("4"), "Workspace": Decimal("11")})
+            before_refund = reconcile_token_revenue(
+                reader, **args, replay_staging_merges=True,
+                reporting_start_at=bonus_at - timedelta(days=1), reporting_end_at=refund_at,
+            )
+            after_refund = reconcile_token_revenue(
+                reader, **args, replay_staging_merges=True,
+                reporting_start_at=bonus_at - timedelta(days=1),
+                reporting_end_at=refund_at + timedelta(milliseconds=1),
+            )
+            self.assertTrue(before_refund["period_complete"])
+            self.assertTrue(after_refund["period_complete"])
+            self.assertEqual(before_refund["period_revenue_rub"], Decimal("6"))
+            self.assertEqual(after_refund["period_revenue_rub"], Decimal("4"))
             period = reconcile_token_revenue(
                 reader, **args, replay_staging_merges=True,
                 reporting_start_at=charge_at, reporting_end_at=charge_at + timedelta(seconds=1),
