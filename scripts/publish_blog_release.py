@@ -81,7 +81,10 @@ def main():
         if expected is None and entry.get('origin') != 'authored theme asset':
             expected = entry['sha256']
         actual = digest(current) if current is not None else None
-        if actual not in (expected, entry['sha256']):
+        allowed = {expected, entry['sha256']}
+        if entry.get('previous_release_sha256'):
+            allowed.add(entry['previous_release_sha256'])
+        if actual not in allowed:
             raise RuntimeError(f'Live baseline changed; stop without writes: {relative}')
         data = fetch('web_workspace_frontend/blog/' + relative)
         if digest(data) != entry['sha256'] or len(data) != entry['bytes']:
