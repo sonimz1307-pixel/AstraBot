@@ -8068,7 +8068,7 @@ function renderVideoModeFields(model) {
 
   if (state.video.provider === 'kling45') {
     if (mode === 'image_to_video') {
-      addUpload('Start frame', 'video_startFrame', 'Необязательный первый кадр. Поддерживаются PNG/JPG.');
+      addUpload('Start frame', 'video_startFrame', 'Первый кадр обязателен. PNG/JPG от 300×300.');
     }
     const durations = Array.from({ length: 43 }, (_, index) => {
       const value = index + 3;

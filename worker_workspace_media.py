@@ -558,7 +558,7 @@ async def _kling45_lease_heartbeat(job: Dict[str, Any]) -> None:
 
 
 async def _kling45_worker_slot(slot: int) -> None:
-    from kling45_billing import load_kling45_task_id, persist_kling45_task_id
+    from kling45_billing import load_kling45_task_id, persist_kling45_task_id, verify_kling45_source_charge
     from app.services.workspace_worker_jobs import process_tg_kling45_video_job
     consumer = f"workspace_media:kling45:{os.getpid()}:{slot}"
     print(f"[workspace_media] kling45 reliable slot={slot} queue={KLING45_QUEUE_NAME}", flush=True)
@@ -570,7 +570,7 @@ async def _kling45_worker_slot(slot: int) -> None:
             job = await dequeue_reliable_job(queue_name=KLING45_QUEUE_NAME, consumer_name=consumer, timeout_sec=10, stale_after_sec=KLING45_RELIABLE_STALE_SEC)
             if not job:
                 continue
-            if _job_kind(job) != "tg_kling45_video_run":
+            if _job_kind(job) not in {"tg_kling45_video_run", "workspace_kling45_video_run"}:
                 print(f"[workspace_media/kling45] unsupported job kind={_job_kind(job)}; leaving pending", flush=True)
                 continue
             job_id = str(job.get("job_id") or "").strip()
@@ -585,25 +585,40 @@ async def _kling45_worker_slot(slot: int) -> None:
             resume_task_id = str((state or {}).get("task_id") or job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
             user_id = int(job.get("user_id") or 0)
             charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+            await asyncio.to_thread(verify_kling45_source_charge, user_id, int(job.get("charge_tokens") or 0), charge_ref_id)
             if not resume_task_id and user_id and charge_ref_id:
                 resume_task_id = await asyncio.to_thread(load_kling45_task_id, user_id, charge_ref_id)
                 if resume_task_id:
                     await set_reliable_job_state(queue_name=KLING45_QUEUE_NAME, job_id=job_id, updates={"task_id": resume_task_id, "phase": "provider_running"})
-            if not resume_task_id and phase == "submission_uncertain":
+            if not resume_task_id and phase in {"submission_uncertain", "submission_inflight"}:
                 print(f"[workspace_media/kling45] needs review job={job_id}: ambiguous createTask without taskId", flush=True)
                 continue
             if resume_task_id:
                 job["resume_task_id"] = resume_task_id
                 job["provider_task_id"] = resume_task_id
+                await asyncio.to_thread(persist_kling45_task_id, user_id, charge_ref_id, resume_task_id)
+            else:
+                # Persist intent BEFORE createTask. If the process disappears
+                # after KIE accepts but before taskId is saved, recovery must
+                # reconcile rather than create a second billable task.
+                await set_reliable_job_state(queue_name=KLING45_QUEUE_NAME, job_id=job_id, updates={"phase": "submission_inflight"})
             async def _persist_task_id(task_id: str) -> None:
                 task = str(task_id or "").strip()
                 if not task:
                     raise RuntimeError("Kling 4.5 returned an empty provider taskId")
-                await asyncio.to_thread(persist_kling45_task_id, user_id, charge_ref_id, task)
-                await set_reliable_job_state(queue_name=KLING45_QUEUE_NAME, job_id=job_id, updates={"task_id": task, "phase": "provider_running"})
                 job["resume_task_id"] = task
                 job["provider_task_id"] = task
+                try:
+                    await set_reliable_job_state(queue_name=KLING45_QUEUE_NAME, job_id=job_id, updates={"task_id": task, "phase": "provider_running"})
+                finally:
+                    await asyncio.to_thread(persist_kling45_task_id, user_id, charge_ref_id, task)
             async def _run() -> bool:
+                if _job_kind(job) == "workspace_kling45_video_run":
+                    from kling45_workspace import process
+                    from kling45_billing import refund_kling45_once
+                    from app.routers.web_workspace_api import _update_workspace_generation, _finalize_workspace_generation_from_url
+                    return await process(job, on_task_id=_persist_task_id, refund=refund_kling45_once,
+                                         update=_update_workspace_generation, finalize=_finalize_workspace_generation_from_url)
                 return bool(await process_tg_kling45_video_job(job, on_provider_task_id=_persist_task_id))
             heartbeat = asyncio.create_task(_kling45_lease_heartbeat(job))
             handler_task = asyncio.create_task(_run())

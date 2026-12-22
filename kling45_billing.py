@@ -283,3 +283,9 @@ def load_kling45_task_id(user_id: int, ref_id: str) -> str:
     if row is None:
         return ""
     return str(row["meta"].get("provider_task_id") or "").strip()
+
+
+def verify_kling45_source_charge(user_id: int, tokens: int, ref_id: str) -> None:
+    uid = int(resolve_billing_user_id(int(user_id)))
+    if int(tokens) <= 0 or _verified_charge_row(uid, int(tokens), _uuid(ref_id)) is None:
+        raise RuntimeError("Kling 4.5 exact source debit is not confirmed; provider call refused")

@@ -30,10 +30,11 @@ class Kling45TaskFailedError(Kling45KieError):
     """KIE explicitly reported a terminal failed/cancelled task."""
 
 
-def _headers() -> Dict[str, str]:
-    if not KIE_API_TOKEN:
+def _headers(token: Optional[str] = None) -> Dict[str, str]:
+    token = KIE_API_TOKEN if token is None else token
+    if not token:
         raise Kling45KieError("KIE_API_TOKEN is not configured")
-    return {"Authorization": f"Bearer {KIE_API_TOKEN}", "Content-Type": "application/json"}
+    return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
 
 def normalize_kling45_resolution(value: Any) -> str:
@@ -130,8 +131,11 @@ async def create_kling45_task(
     start_frame_url: Optional[str] = None,
     end_frame_url: Optional[str] = None,
     request_id: Optional[str] = None,
+    transport: Optional[httpx.AsyncBaseTransport] = None,
+    api_token: Optional[str] = None,
 ) -> Dict[str, Any]:
-    prompt_text = normalize_kling45_prompt(prompt)
+    # KIE permits an empty prompt for first-frame Image-to-Video.
+    prompt_text = normalize_kling45_prompt(prompt) if str(prompt or '').strip() or not start_frame_url else ''
     duration_value = normalize_kling45_duration(duration)
     resolution_value = normalize_kling45_resolution(resolution)
     aspect_value = normalize_kling45_aspect_ratio(aspect_ratio)
@@ -155,12 +159,12 @@ async def create_kling45_task(
         if end_url:
             input_data["last_frame_url"] = end_url
 
-    headers = _headers()
+    headers = _headers(api_token)
     if request_id:
         headers["x-request-id"] = str(request_id)
     payload = {"model": model, "input": input_data}
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=120.0, transport=transport) as client:
             response = await client.post(f"{KIE_API_BASE}{CREATE_PATH}", headers=headers, json=payload)
     except Exception as exc:
         # A transport exception is ambiguous: KIE may have accepted the task.
@@ -191,13 +195,13 @@ async def create_kling45_task(
     return data
 
 
-async def get_kling45_task(task_id: str) -> Dict[str, Any]:
+async def get_kling45_task(task_id: str, *, transport=None, api_token=None) -> Dict[str, Any]:
     task_id_text = str(task_id or "").strip()
     if not task_id_text:
         raise Kling45KieError("Kling 4.5 taskId is required")
     try:
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            response = await client.get(f"{KIE_API_BASE}{STATUS_PATH}", headers=_headers(), params={"taskId": task_id_text})
+        async with httpx.AsyncClient(timeout=60.0, transport=transport) as client:
+            response = await client.get(f"{KIE_API_BASE}{STATUS_PATH}", headers=_headers(api_token), params={"taskId": task_id_text})
     except Exception as exc:
         raise Kling45TaskPendingError(f"Kling 4.5 status request failed: {redact_secrets(exc)}") from exc
     if not 200 <= response.status_code < 300:

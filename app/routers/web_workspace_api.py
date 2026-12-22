@@ -6611,6 +6611,9 @@ async def workspace_video_run(
             status_code=503,
             detail="Kling 4.5 Workspace preview is visible, but generation is disabled until the Workspace queue and billing settlement are verified. Tokens were not charged.",
         )
+    if provider == "kling45":
+        from kling45_workspace import submit_live_form
+        return await submit_live_form(form, uid)
     if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:
         raise HTTPException(
             status_code=503,

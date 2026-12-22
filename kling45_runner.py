@@ -29,10 +29,15 @@ async def run_kling45_task_and_wait(
     poll_interval_sec: float = 3.0,
     max_poll_interval_sec: float = 30.0,
     timeout_sec: int = 1800,
+    transport=None,
+    api_token=None,
 ) -> Tuple[str, Dict[str, Any], str]:
     """Create once, persist taskId before polling, and resume only by known taskId."""
     task_id = str(resume_task_id or "").strip()
     raw_task: Dict[str, Any] = {}
+    # Explicit injection is used by the non-billable staging app. Production
+    # continues to use the adapter's configured transport and credentials.
+    network = {"transport": transport, "api_token": api_token} if transport is not None else {}
 
     if not task_id and on_task_id is None:
         raise Kling45KieError("A durable taskId persistence callback is required before creating a Kling 4.5 task")
@@ -45,6 +50,7 @@ async def run_kling45_task_and_wait(
             aspect_ratio=aspect_ratio,
             start_frame_url=start_frame_url,
             end_frame_url=end_frame_url,
+            **network,
         )
         task_id = str(extract_kie_task_id(raw_task) or "").strip()
         if not task_id:
@@ -68,7 +74,7 @@ async def run_kling45_task_and_wait(
 
     while True:
         try:
-            last = await get_kling45_task(task_id)
+            last = await get_kling45_task(task_id, **network)
         except Kling45TaskPendingError:
             raise
         except Kling45KieError as exc:
