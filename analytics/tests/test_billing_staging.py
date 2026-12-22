@@ -232,6 +232,36 @@ class BillingStagingTests(unittest.TestCase):
             print("After duplicate refund removal and balance correction, read-only Workspace FIFO recovered to 11 RUB.")
 
             with psycopg.connect(dsn) as admin:
+                admin.execute("""
+                    UPDATE public.bot_balance_ledger
+                       SET meta = '{"refund_event_id":"cross-owner-refund"}'
+                     WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund'
+                    """)
+                admin.execute("""
+                    INSERT INTO public.bot_balance_ledger
+                        (telegram_user_id, delta_tokens, reason, ref_id, created_at, meta)
+                    SELECT telegram_user_id, 1, reason, 'second-partial-refund', created_at + interval '2 milliseconds',
+                           '{"ref_tag":"staged-telegram-debit","refund_event_id":"second-partial-refund"}'
+                      FROM public.bot_balance_ledger
+                     WHERE ref_id = 'cross-owner-refund' AND reason = 'suno_refund'
+                    """)
+                admin.execute("UPDATE public.bot_user_balance SET balance_tokens = balance_tokens + 1 WHERE telegram_user_id = 99")
+            split = reconcile_token_revenue(reader, **args, replay_staging_merges=True)
+            self.assertEqual({row["model"]: row["attributed_revenue_rub"] for row in split["models"]},
+                             {"Suno": Decimal("2"), "Workspace": Decimal("8")})
+            self.assertEqual(split["unconsumed_paid_tokens"], 4)
+            with psycopg.connect(dsn) as admin:
+                admin.execute("UPDATE public.bot_balance_ledger SET delta_tokens = 2 WHERE ref_id = 'second-partial-refund'")
+                admin.execute("UPDATE public.bot_user_balance SET balance_tokens = balance_tokens + 1 WHERE telegram_user_id = 99")
+            try:
+                with self.assertRaisesRegex(ValueError, "Total token refunds exceed the original debit"):
+                    reconcile_token_revenue(reader, **args, replay_staging_merges=True)
+            finally:
+                with psycopg.connect(dsn) as admin:
+                    admin.execute("DELETE FROM public.bot_balance_ledger WHERE ref_id = 'second-partial-refund'")
+                    admin.execute("UPDATE public.bot_user_balance SET balance_tokens = balance_tokens - 2 WHERE telegram_user_id = 99")
+
+            with psycopg.connect(dsn) as admin:
                 admin.execute("UPDATE public.bot_balance_ledger SET reason = 'wrong_credit' WHERE ref_id = %s AND delta_tokens > 0",
                               (merge_ref,))
             try:

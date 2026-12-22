@@ -1,5 +1,6 @@
 """Read-only staging reconciliation of paid top-ups and generation debits."""
 
+from collections import Counter
 from decimal import Decimal
 from uuid import NAMESPACE_URL, uuid5
 
@@ -166,7 +167,7 @@ def reconcile_token_revenue(connection, *, payment_ids=(), generation_entries,
             paid_topups.extend(tbank_topups)
             credit_ids.update(tbank_credit_ids)
             token_debits, debit_ids, refunds_by_id = _confirmed_debits(
-                charge_rows, generations, replay_full_history,
+                charge_rows, generations, replay_full_history, allow_multiple_refunds=replay_staging_merges,
             )
             if not replay_full_history:
                 ledger_owner_by_billing_owner = {}
@@ -186,15 +187,21 @@ def reconcile_token_revenue(connection, *, payment_ids=(), generation_entries,
                 transfer_ids = set()
                 if replay_staging_merges:
                     transfers, transfer_ids = _verified_staging_merges(cursor, owners, aliases)
+                refund_event_ids = _staging_refund_event_ids(cursor, refunds_by_id) if replay_staging_merges else {}
                 active_aliases = {transfer["source_user_id"] for transfer in transfers}
                 token_refunds, bonus_credits = _verify_full_history(
                     cursor, owners, aliases, credit_ids | debit_ids, refunds_by_id, bonus_by_id,
-                    transfer_ids=transfer_ids, active_aliases=active_aliases,
+                    transfer_ids=transfer_ids, active_aliases=active_aliases, refund_event_ids=refund_event_ids,
                 )
                 debit_tokens = {debit["charge_id"]: debit["tokens"] for debit in token_debits}
+                refunded_totals = {}
                 for refund in token_refunds:
                     charge_id = refund["charge_id"]
-                    if generations[charge_id][2] in _ABORTED and refund["tokens"] != debit_tokens[charge_id]:
+                    refunded_totals[charge_id] = refunded_totals.get(charge_id, 0) + refund["tokens"]
+                for charge_id, total in refunded_totals.items():
+                    if total > debit_tokens[charge_id]:
+                        raise ValueError("Total token refunds exceed the original debit")
+                    if generations[charge_id][2] in _ABORTED and total != debit_tokens[charge_id]:
                         raise ValueError("Aborted generation requires a linked full token refund")
 
     events = dict(paid_topups=paid_topups, token_debits=token_debits,
@@ -361,7 +368,7 @@ def _confirmed_topups(payment_rows, payment_refs, canonical_owners):
     return list(paid_topups.values()), credit_ids
 
 
-def _confirmed_debits(charge_rows, generations, replay_full_history):
+def _confirmed_debits(charge_rows, generations, replay_full_history, *, allow_multiple_refunds=False):
     linked_refunds = {refund_id for row in charge_rows for refund_id in row[-1]}
     if linked_refunds and not replay_full_history:
         raise ValueError("Generation has linked token refund evidence; attribution is unresolved")
@@ -380,7 +387,8 @@ def _confirmed_debits(charge_rows, generations, replay_full_history):
             raise ValueError("Generation charge does not match a token debit")
         if status in _ABORTED and not refund_ids:
             raise ValueError("Aborted generation requires a linked full token refund")
-        if len(refund_ids) > 1 or any(refund_id in refunds_by_id for refund_id in refund_ids):
+        if ((len(refund_ids) > 1 and not allow_multiple_refunds)
+                or any(refund_id in refunds_by_id for refund_id in refund_ids)):
             raise ValueError("Generation token refund is ambiguous")
         for refund_id in refund_ids:
             refunds_by_id[refund_id] = ref_id
@@ -434,8 +442,24 @@ def _verified_staging_merges(cursor, owners, aliases):
     return transfers, ledger_ids
 
 
+def _staging_refund_event_ids(cursor, refunds_by_id):
+    multiple = {charge for charge, count in Counter(refunds_by_id.values()).items() if count > 1}
+    if not multiple:
+        return {}
+    requested = {ledger_id for ledger_id, charge in refunds_by_id.items() if charge in multiple}
+    cursor.execute("""
+        SELECT id::text, ref_id, meta->>'refund_event_id'
+          FROM public.bot_balance_ledger WHERE id::text = ANY(%s::text[])
+        """, (list(requested),))
+    events = {ledger_id: event_id for ledger_id, ref, event_id in cursor.fetchall()
+              if event_id and event_id.strip() and ref == event_id}
+    if events.keys() != requested or len(set(events.values())) != len(events):
+        raise ValueError("Generation token refund is ambiguous")
+    return events
+
+
 def _verify_full_history(cursor, owners, aliases, debit_and_credit_ids, refunds_by_id, bonus_by_id,
-                         *, transfer_ids=frozenset(), active_aliases=frozenset()):
+                         *, transfer_ids=frozenset(), active_aliases=frozenset(), refund_event_ids=None):
     history_owners = owners | aliases
     ordinary_ids = debit_and_credit_ids | refunds_by_id.keys()
     if ordinary_ids & bonus_by_id.keys():
@@ -477,8 +501,10 @@ def _verify_full_history(cursor, owners, aliases, debit_and_credit_ids, refunds_
         if totals[user_id] < 0:
             raise ValueError("Full balance history requires a verified zero opening balance")
         if ledger_id in refunds_by_id:
-            refunds.append(dict(charge_id=refunds_by_id[ledger_id], user_id=user_id,
-                                tokens=delta, refunded_at=created_at))
+            refund = dict(charge_id=refunds_by_id[ledger_id], user_id=user_id, tokens=delta, refunded_at=created_at)
+            if refund_event_ids and ledger_id in refund_event_ids:
+                refund["refund_event_id"] = refund_event_ids[ledger_id]
+            refunds.append(refund)
         if ledger_id in bonus_by_id:
             evidence = bonus_by_id[ledger_id]
             if payment_id is not None or (user_id, delta, created_at, reason) != (

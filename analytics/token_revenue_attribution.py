@@ -39,15 +39,14 @@ def _timestamp(value, field):
 
 def _verified_refunds(token_refunds, debits, transfers):
     debit_times = {(debit["user_id"], debit["at"]) for debit in debits.values()}
-    refunds = {}
+    refunds = defaultdict(list)
+    seen_ids = set()
     for refund in token_refunds:
         if not isinstance(refund, dict):
             raise ValueError("Each token refund must be a mapping")
         charge_id = refund.get("charge_id")
         if not isinstance(charge_id, str) or charge_id not in debits:
             raise ValueError("Token refund requires a known charge_id")
-        if charge_id in refunds:
-            raise ValueError("Duplicate token refund for charge_id")
         debit = debits[charge_id]
         user_id = _positive_int(refund.get("user_id"), "refund user_id")
         tokens = _positive_int(refund.get("tokens"), "refund tokens")
@@ -64,7 +63,20 @@ def _verified_refunds(token_refunds, debits, transfers):
             if (len(relevant) != 1 or relevant[0]["user_id"] != source
                     or relevant[0]["target_user_id"] != user_id):
                 raise ValueError("Full token refund must match the debit owner and quantity unless a verified transfer matches")
-        refunds[charge_id] = (at, user_id, tokens)
+        refund_id = refund.get("refund_event_id")
+        if refund_id is not None:
+            if not isinstance(refund_id, str) or not refund_id.strip() or refund_id in seen_ids:
+                raise ValueError("Duplicate or invalid refund event ID")
+            seen_ids.add(refund_id)
+        refunds[charge_id].append((at, user_id, tokens, refund_id))
+    for charge_id, entries in refunds.items():
+        debit = debits[charge_id]
+        if len(entries) > 1 and (any(event_id is None or owner == debit["user_id"] for _, owner, _, event_id in entries)
+                                 or len({owner for _, owner, _, _ in entries}) != 1
+                                 or len({at for at, _, _, _ in entries}) != len(entries)):
+            raise ValueError("Duplicate token refund for charge_id or ambiguous refund evidence")
+        if sum(tokens for _, _, tokens, _ in entries) > debit["tokens"]:
+            raise ValueError("Total token refunds exceed the original debit")
     return refunds
 
 
@@ -157,8 +169,8 @@ def attribute_paid_token_revenue(
     events.extend((debit["at"], _DEBIT, charge_id, debit) for charge_id, debit in debits.items())
     transfers = list(_balance_transfer_events(verified_balance_transfers, events)) if verified_balance_transfers else []
     refunds = _verified_refunds(token_refunds, debits, transfers)
-    refund_events = [(at, _REFUND, charge_id, {"user_id": owner})
-                     for charge_id, (at, owner, _) in refunds.items()]
+    refund_events = [(at, _REFUND, charge_id, {"user_id": owner, "tokens": tokens})
+                     for charge_id, entries in refunds.items() for at, owner, tokens, _ in entries]
     if transfers:
         transfers = list(_balance_transfer_events(verified_balance_transfers, events + refund_events))
     events.extend(refund_events)
@@ -183,7 +195,14 @@ def attribute_paid_token_revenue(
             crosses_balances = user_id != debits[event_id]["user_id"]
             if not crosses_balances:
                 pending_refunds[user_id] -= 1
-            for lot_entry, tokens in held_by_charge.pop(event_id):
+            held = held_by_charge[event_id]
+            to_restore = item["tokens"]
+            while held and to_restore:
+                lot_entry, held_tokens = held.pop()
+                tokens = min(to_restore, held_tokens)
+                to_restore -= tokens
+                if tokens < held_tokens:
+                    held.append((lot_entry, held_tokens - tokens))
                 lot = lot_entry[2]
                 if crosses_balances and any(entry[0] == lot_entry[0] and entry is not lot_entry for entry in available):
                     raise ValueError("FIFO order of restored lots is ambiguous")
@@ -201,7 +220,7 @@ def attribute_paid_token_revenue(
             continue
 
         held = held_by_charge.get(event_id)
-        refunded_tokens = refunds[event_id][2] if held is not None else 0
+        refunded_tokens = sum(entry[2] for entry in refunds.get(event_id, ()))
         remaining = item["tokens"]
         attributed = Decimal("0")
         used_bonus = 0
@@ -229,7 +248,7 @@ def attribute_paid_token_revenue(
         if remaining:
             incomplete_owners.add(user_id)
         if held is not None:
-            if refunds[event_id][1] == user_id:
+            if refunds[event_id][0][1] == user_id:
                 pending_refunds[user_id] += 1
             if refunded_tokens == item["tokens"]:
                 continue
