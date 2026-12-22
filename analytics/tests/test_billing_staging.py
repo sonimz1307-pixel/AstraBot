@@ -202,6 +202,18 @@ class BillingStagingTests(unittest.TestCase):
                     admin.execute("DELETE FROM public.bot_balance_ledger WHERE ref_id = 'different-ref-same-refund'")
                     admin.execute("UPDATE public.bot_user_balance SET balance_tokens = balance_tokens - 1 WHERE telegram_user_id = 99")
 
+            recovered = reconcile_token_revenue(reader, **args, replay_staging_merges=True)
+            self.assertTrue(recovered["full_history_verified"])
+            self.assertEqual(recovered["allocations"], result["allocations"])
+            self.assertEqual(recovered["unconsumed_paid_tokens"], 3)
+            recovered_profitability = read_selected_model_profitability(
+                reader, reader, **profitability_args, replay_staging_merges=True,
+                reporting_start_at=charge_at, reporting_end_at=charge_at + timedelta(seconds=1),
+            )
+            self.assertEqual([(row["model"], row["revenue_rub"]) for row in recovered_profitability["models"]],
+                             [("Workspace", Decimal("11"))])
+            print("After duplicate refund removal and balance correction, read-only Workspace FIFO recovered to 11 RUB.")
+
             with psycopg.connect(dsn) as admin:
                 admin.execute("UPDATE public.bot_balance_ledger SET reason = 'wrong_credit' WHERE ref_id = %s AND delta_tokens > 0",
                               (merge_ref,))
