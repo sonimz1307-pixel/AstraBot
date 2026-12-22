@@ -3,6 +3,7 @@ import asyncio
 import json
 import base64
 import shutil
+import socket
 import subprocess
 import tempfile
 from contextlib import ExitStack
@@ -10,10 +11,13 @@ import uuid
 from typing import Any, BinaryIO, Dict, Optional
 
 import httpx
+from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from app.services.supabase_fallback import supabase_connection_fallback
 from app.services.workspace_storage_urls import workspace_storage_download_url, workspace_storage_public_url
-from queue_redis import dequeue_job, get_redis
+from gen_queue_control import GenQueueControl, WorkerActivity
+from queue_redis import get_redis
 
 from nano_banana_pro import handle_nano_banana_pro
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
@@ -1851,25 +1855,43 @@ async def recover_seedance_deliveries() -> None:
             await lock.release()
 
 
-async def _seedance_recovery_loop() -> None:
+async def _seedance_recovery_loop(control: GenQueueControl, activity: WorkerActivity) -> None:
     while True:
+        activity.recovery_active = True
         try:
-            await recover_seedance_deliveries()
+            if not await control.recovery_paused():
+                await recover_seedance_deliveries()
         except Exception as exc:
             print(f"Seedance KIE recovery sweep failed: {type(exc).__name__}")
+        finally:
+            activity.recovery_active = False
         await asyncio.sleep(30)
 
 
+async def _publish_activity(control: GenQueueControl, worker_id: str, activity: WorkerActivity) -> None:
+    while True:
+        try:
+            await control.publish(worker_id, activity)
+        except (RedisConnectionError, RedisTimeoutError) as exc:
+            print(f"Gen worker activity update failed: {type(exc).__name__}", flush=True)
+        await asyncio.sleep(2)
+
+
 async def run_generation_worker() -> None:
-    recovery = asyncio.create_task(_seedance_recovery_loop())
+    control = GenQueueControl(await get_redis(queue_name=GEN_QUEUE_NAME), GEN_QUEUE_NAME)
+    activity = WorkerActivity()
+    worker_id = f"{socket.gethostname()}-{uuid.uuid4().hex[:12]}"
+    recovery = asyncio.create_task(_seedance_recovery_loop(control, activity))
+    reporter = asyncio.create_task(_publish_activity(control, worker_id, activity))
     try:
-        await worker_loop()
+        await worker_loop(control, activity)
     finally:
         recovery.cancel()
-        await asyncio.gather(recovery, return_exceptions=True)
+        reporter.cancel()
+        await asyncio.gather(recovery, reporter, return_exceptions=True)
 
 
-async def worker_loop() -> None:
+async def worker_loop(control: GenQueueControl, activity: WorkerActivity) -> None:
     # Reserve capacity before removing a job from Redis. This bounds both
     # running jobs and tasks waiting to start, preventing unbounded prefetch.
     sem = asyncio.Semaphore(MAX_CONCURRENCY)
@@ -1880,18 +1902,23 @@ async def worker_loop() -> None:
         except Exception as e:
             print("Job failed:", e)
         finally:
+            activity.active_jobs -= 1
             sem.release()
 
     while True:
         await sem.acquire()
         try:
-            job = await dequeue_job(queue_name=GEN_QUEUE_NAME, timeout_sec=10)
-        except Exception:
+            activity.pause_id, job = await control.pop()
+        except (RedisConnectionError, RedisTimeoutError) as exc:
             sem.release()
-            raise
+            print(f"Gen worker queue check failed: {type(exc).__name__}", flush=True)
+            await asyncio.sleep(2)
+            continue
         if not job:
             sem.release()
+            await asyncio.sleep(1)
             continue
+        activity.active_jobs += 1
         asyncio.create_task(_run_one(job))
 
 
