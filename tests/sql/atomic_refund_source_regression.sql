@@ -9,33 +9,38 @@ DECLARE
     expected_refund text;
     debit_id uuid;
     meta jsonb := '{"provider":"kie","model":"fixture"}';
+    source_meta jsonb;
 BEGIN
     INSERT INTO public.bot_user_balance(telegram_user_id,balance_tokens,updated_at)
     VALUES(uid,100,now()),(other_uid,100,now());
     FOREACH reason_code IN ARRAY ARRAY[
         'seedance25_video','wan3_video','happywan_video','nano_banana_3',
-        'gpt_image_26_flare','gpt_image_26_sunburst'
+        'gpt_image_26_flare','gpt_image_26_sunburst','kling45_video'
     ] LOOP
         rid := gen_random_uuid();
         expected_refund := reason_code || '_refund';
+        source_meta := meta;
+        IF reason_code = 'kling45_video' THEN
+            source_meta := source_meta || jsonb_build_object('provider_kind', 'kling45');
+        END IF;
         UPDATE public.bot_user_balance SET balance_tokens=83 WHERE telegram_user_id=uid;
         INSERT INTO public.bot_balance_ledger(id,telegram_user_id,delta_tokens,reason,ref_id,meta)
-        VALUES(gen_random_uuid(),uid,-17,reason_code,rid,meta);
+        VALUES(gen_random_uuid(),uid,-17,reason_code,rid,source_meta);
         BEGIN
-            PERFORM public.nabex_seedance25_refund_once(uid,18,expected_refund,rid,meta,gen_random_uuid());
+            PERFORM public.nabex_seedance25_refund_once(uid,18,expected_refund,rid,source_meta,gen_random_uuid());
             RAISE EXCEPTION 'wrong amount accepted';
         EXCEPTION WHEN invalid_parameter_value THEN ASSERT SQLERRM='REFUND_SOURCE_CONFLICT'; END;
         BEGIN
-            PERFORM public.nabex_seedance25_refund_once(other_uid,17,expected_refund,rid,meta,gen_random_uuid());
+            PERFORM public.nabex_seedance25_refund_once(other_uid,17,expected_refund,rid,source_meta,gen_random_uuid());
             RAISE EXCEPTION 'wrong user accepted';
         EXCEPTION WHEN invalid_parameter_value THEN ASSERT SQLERRM='REFUND_SOURCE_CONFLICT'; END;
         BEGIN
-            PERFORM public.nabex_seedance25_refund_once(uid,17,expected_refund,rid,'{"model":"different"}',gen_random_uuid());
+            PERFORM public.nabex_seedance25_refund_once(uid,17,expected_refund,rid,source_meta || jsonb_build_object('model', 'different'),gen_random_uuid());
             RAISE EXCEPTION 'wrong metadata accepted';
         EXCEPTION WHEN invalid_parameter_value THEN ASSERT SQLERRM='REFUND_SOURCE_METADATA_CONFLICT'; END;
         ASSERT (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id=uid)=83;
-        ASSERT public.nabex_seedance25_refund_once(uid,17,expected_refund,rid,meta,gen_random_uuid());
-        ASSERT NOT public.nabex_seedance25_refund_once(uid,17,expected_refund,rid,meta,gen_random_uuid());
+        ASSERT public.nabex_seedance25_refund_once(uid,17,expected_refund,rid,source_meta,gen_random_uuid());
+        ASSERT NOT public.nabex_seedance25_refund_once(uid,17,expected_refund,rid,source_meta,gen_random_uuid());
         ASSERT (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id=uid)=100;
         ASSERT (SELECT count(*) FROM public.bot_balance_ledger WHERE ref_id=rid)=2;
     END LOOP;
@@ -76,6 +81,6 @@ BEGIN
     EXCEPTION WHEN invalid_parameter_value THEN ASSERT SQLERRM='REFUND_SOURCE_CONFLICT'; END;
     ASSERT (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id=uid)=83;
     ASSERT (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id=other_uid)=100;
-    RAISE NOTICE 'REFUND SQL CANDIDATE: six reasons and negative cases passed';
+    RAISE NOTICE 'REFUND SQL CANDIDATE: seven reasons and negative cases passed';
 END;
 $test$;

@@ -1,0 +1,35 @@
+name: Kling 4.5 isolated staging acceptance
+on:
+  pull_request:
+  push:
+    branches:
+      - feature/kling-4-5-preview-kie-20261219
+      - finish/kling45-staging
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.kling45-staging.txt
+      - run: python -m unittest discover -s tests -p test_kling45_staging.py -v
+      - name: Start isolated synthetic HTTP staging
+        env:
+          KLING45_STAGING_ONLY: '1'
+        run: |
+          python -m uvicorn kling45_staging:create_app --factory --host 127.0.0.1 --port 8766 > /tmp/kling45-stage.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8766/health > /dev/null; then break; fi
+            sleep 1
+          done
+          python scripts/kling45_staging_smoke.py --base-url http://127.0.0.1:8766 --output /tmp/kling45-stage-evidence.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kling45-isolated-staging-evidence
+          path: /tmp/kling45-stage-evidence.json
