@@ -1,0 +1,6 @@
+﻿debit_entry,charge,owner,charged_at,tokens,model,status
+entry_11,ref_9,owner_2,2026-12-22T23:00:07.356595+00:00,5,Workspace,failed
+entry_13,ref_8,owner_2,2026-12-22T23:00:08.256595+00:00,6,Workspace,success
+entry_2,ref_6,owner_1,2026-01-01T01:00:00+00:00,1,Suno,failed
+entry_6,ref_5,owner_1,2026-01-04T00:00:00+00:00,1,Suno,success
+entry_7,ref_4,owner_1,2026-01-05T00:00:00+00:00,2,Suno,success
