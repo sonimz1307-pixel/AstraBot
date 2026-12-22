@@ -44,7 +44,16 @@ class SeedanceKieBillingLinkTests(unittest.TestCase):
         table.update.assert_not_called()
 
 
-class SeedanceKieWorkerBillingTests(unittest.IsolatedAsyncioTestCase):
+class SeedanceRedisFixture(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.redis = AsyncMock()
+        self.redis.lock = MagicMock(return_value=AsyncMock())
+        patcher = patch.object(worker_gen, "get_redis", AsyncMock(return_value=self.redis))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+
+class SeedanceKieWorkerBillingTests(SeedanceRedisFixture):
     async def test_worker_links_task_and_uses_same_reference_for_refund(self):
         async def failure_after_submission(**kwargs):
             await kwargs["on_task_id"](TASK_ID)
@@ -73,7 +82,7 @@ class SeedanceKieWorkerBillingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refund.call_args.kwargs["ref_id"], CHARGE_REF)
         self.assertEqual(refund.call_args.kwargs["meta"]["task_id"], TASK_ID)
 
-class SeedanceRecoveryTests(unittest.IsolatedAsyncioTestCase):
+class SeedanceRecoveryTests(SeedanceRedisFixture):
     async def check_recovery(self, outcome, delivery_ok=True):
         async def interrupted(**kwargs):
             await kwargs["on_task_id"](TASK_ID)
