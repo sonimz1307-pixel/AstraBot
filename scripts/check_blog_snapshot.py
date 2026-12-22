@@ -75,7 +75,11 @@ def check():
         relative = file.parent.relative_to(BLOG).as_posix()
         path = '/blog/' + (relative + '/' if relative != '.' else '')
         page = Page()
-        page.feed(file.read_text(encoding='utf-8'))
+        source = file.read_text(encoding='utf-8')
+        page.feed(source)
+        assert source.count('id="nabex-blog-theme-boot-v1"') == 1, (path, 'theme boot')
+        assert source.index('id="nabex-blog-theme-boot-v1"') < source.index('rel="stylesheet"'), (path, 'theme applied too late')
+        assert '/blog/blog-theme.css?v=' in source and '/blog/blog-theme.js?v=' in source, (path, 'missing shared theme')
         assert page.h1 == 1, (path, 'H1 count', page.h1)
         assert page.title.strip() and page.description.strip(), (path, 'missing metadata')
         assert page.canonical == ['https://nabex.ru' + path], (path, 'canonical')
@@ -100,7 +104,8 @@ def check():
             if path == '/blog/' and url.path in pages and url.path != '/blog/':
                 linked_articles.add(url.path)
     assert len(linked_articles) == manifest['article_count'], 'Some articles are absent from blog index'
-    print(f"Blog source verified: {len(pages)-1} articles, {len(expected)} files, {len(sitemap)} sitemap URLs; metadata, JSON-LD, local links, anchors and assets passed.")
+    assert 'Модель доступна на сайте и в Telegram-боте.' not in (BLOG/'happywan-standard/index.html').read_text(encoding='utf-8')
+    print(f"Blog source verified: {len(pages)-1} articles, {len(expected)} files, {len(sitemap)} sitemap URLs; theme hooks, metadata, JSON-LD, local links, anchors and assets passed.")
 
 if __name__ == '__main__':
     check()

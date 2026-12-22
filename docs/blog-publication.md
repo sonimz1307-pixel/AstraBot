@@ -1,8 +1,8 @@
-# Published NABEX blog sources
+# NABEX blog: preserved sources and shared appearance
 
-The blog was served from Timeweb but absent from this repository. This change preserves the public production files fetched on 2026-12-22, including all 26 articles, the index, shared CSS, two covers and the existing browser calculator. No article text, styling, prices, payment code or live server files were changed.
+The blog was served from Timeweb but absent from this repository. This change preserves the public production files fetched on 2026-12-22, including all 26 articles, the index, shared CSS, two covers and the existing browser calculator. The original unmodified capture is retained in commit `663f665`. This revision adds shared appearance controls to all 27 pages and clarifies HappyWan Preview status, confirmed in the public production app.js. Tariff numbers and payment code are unchanged.
 
-The raw SHA-256 and size of each file are recorded in `blog-source-manifest.json`. Blog files are marked `-text` in `.gitattributes` so Git's Windows newline conversion cannot silently invalidate this baseline. Existing trailing spaces are retained in the snapshot; only blank-at-end-of-line warnings are disabled for this preserved directory. The sitemap and robots files in `docs/` are reference copies for the audit, not deployment replacements for the site's root files.
+The current SHA-256 and size of each file are recorded in `blog-source-manifest.json`; `captured_sha256` retains the original public bytes for revised files. New authored theme assets are marked separately. Blog files are marked `-text` in `.gitattributes` so Git's Windows newline conversion cannot silently invalidate this baseline. Existing trailing spaces are retained in the snapshot; only blank-at-end-of-line warnings are disabled for this preserved directory. The sitemap and robots files in `docs/` are reference copies for the audit, not deployment replacements for the site's root files.
 
 Run from the repository root:
 
@@ -12,7 +12,7 @@ python scripts/check_blog_snapshot.py
 
 This verifies file completeness and hashes, article count, title uniqueness, one H1 per page, descriptions, canonical URLs, JSON-LD syntax, sitemap membership, blog links, anchors and local assets. A path-scoped GitHub Actions workflow runs the same checks without a database, API key, payment or generation request.
 
-## Live validation
+## Validation
 
 - Index and 26 articles: HTTP 200; 26 unique titles; every page has its expected canonical and one H1.
 - Sitemap: 41 unique URLs including the index and every article.
@@ -24,7 +24,7 @@ This verifies file completeness and hashes, article count, title uniqueness, one
 
 ## Publication boundaries
 
-This commit is a source reconciliation, not a production deployment. Preserve the currently published Timeweb files. Do not upload the repository's whole `web_workspace_frontend` folder: the live homepage, app loader, theme and T-Bank payment files have independent production changes.
+The baseline is a source reconciliation. The theme revision is published separately using `scripts/publish_blog_release.py`, pinned to a full reviewed commit. Its default mode is read-only preflight; `--apply` checks live baseline hashes, backs up changed blog files, writes shared assets before HTML, and verifies that nabex-payments.js is unchanged. It rolls back its own writes on failure. Do not upload the repository's whole `web_workspace_frontend` folder: the live homepage, app loader, theme and T-Bank payment files have independent production changes.
 
 For a future blog-only release:
 
@@ -35,4 +35,12 @@ For a future blog-only release:
 5. If article URLs change, update and review the live sitemap separately; the `docs/` reference copy is not an automatic deployment input.
 6. Verify public pages and assets, retaining a rollback copy.
 
-Remaining editorial work should be a separate change: review content relevance, actual model availability and conversion into the relevant studio. For example, the HappyWan launch article says the model is available, while the older comparison article describes it as a blocked preview. Confirm the current product state before reconciling those statements. The blog's global theme integration also needs a separate reviewed implementation; this preservation commit does not claim to fix it.
+## Shared theme and availability revision
+
+- All 27 pages read `nabex:interfaceTheme` before styles load; the fallback is dark, matching the main header.
+- A labelled keyboard-accessible button changes the same preference. Reload, navigation, pageshow and cross-tab storage changes are supported.
+- The light palette covers common article layouts, the custom HappyWan layout, quotes, related links, tables and calculator controls. Dark styling is retained.
+- Local browser validation covered every article at 390×844 in light mode: the saved theme, one toggle and no horizontal page overflow. HappyWan reload and both themes were checked separately. The calculator at 320px still returned 24 tokens / 216 rubles for the existing Veo sound 8-second example; horizontal scrolling remains inside its table.
+- Public app.js was fetched on 2026-12-22 and contained `HAPPYWAN_PREVIEW = true`. The HappyWan article and blog cards now state that paid website generations are disabled in Preview. Telegram availability is deferred to the actual bot menu, not asserted from the website flag.
+
+No database, workers, model switches, tariffs or payment logic are changed by this revision.
