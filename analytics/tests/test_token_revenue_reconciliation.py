@@ -1,7 +1,25 @@
 import unittest
 from datetime import datetime, timezone
+from unittest.mock import MagicMock, call
 
-from analytics.token_revenue_reconciliation import _verify_full_history
+from analytics.token_revenue_reconciliation import _verify_full_history, reconcile_token_revenue
+
+
+class StagingReplayIsolationTests(unittest.TestCase):
+    def test_staging_replay_rejects_other_databases_before_reading_the_ledger(self):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = ("other_billing_database",)
+
+        with self.assertRaisesRegex(ValueError, "requires the synthetic billing database"):
+            reconcile_token_revenue(connection, generation_entries=[], replay_full_history=True,
+                                    replay_staging_merges=True)
+
+        self.assertEqual(cursor.execute.call_args_list, [
+            call("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"),
+            call("SET LOCAL statement_timeout = '3s'"),
+            call("SELECT current_database()"),
+        ])
 
 
 class _ReadOnlyCursor:
