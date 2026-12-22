@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Каталог нейросетей для фото, видео и текста — NABEX</title>
+<meta name="description" content="Каталог AI-моделей NABEX: Nano Banana, GPT Image, Seedance, Kling, Veo, Midjourney, Claude, Suno и другие инструменты.">
+<link rel="canonical" href="https://nabex.ru/models/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Каталог нейросетей NABEX">
+<meta property="og:url" content="https://nabex.ru/models/">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101014;color:#f5f2ee;font:16px/1.7 system-ui,sans-serif}
+main,header,footer{max-width:1120px;margin:auto;padding:24px}
+header{display:flex;gap:24px;align-items:center;flex-wrap:wrap}
+a{color:#ffb44d}
+nav{display:flex;gap:18px;flex-wrap:wrap}
+h1{font-size:clamp(34px,6vw,64px);line-height:1.12;max-width:900px}
+h2{font-size:clamp(23px,3vw,32px)}
+p{color:#c3c0c6}
+section{margin:28px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.card,details{background:#1b1b22;border:1px solid #34343b;border-radius:20px;padding:24px}
+.btn{display:inline-block;background:#ffb44d;color:#181818;font-weight:700;text-decoration:none;padding:14px 22px;border-radius:12px;margin:6px 6px 6px 0}
+.secondary{background:#292931;color:white}
+details{margin:12px 0}
+summary{cursor:pointer;font-weight:600}
+.brand{font-size:24px;font-weight:800;text-decoration:none}
+</style>
+<style>
+:root{
+ --mp-bg:#101014;--mp-card:#1c1c23;
+ --mp-text:#f5f2ee;--mp-muted:#b8b5bd;
+ --mp-border:#34343b;--mp-accent:#ffb44d;
+ --mp-link:#ffb44d;
+}
+html[data-mp-theme="light"]{
+ --mp-bg:#f8f5ef;--mp-card:#fff;
+ --mp-text:#242126;--mp-muted:#625d63;
+ --mp-border:#ded8ce;--mp-accent:#ffb44d;
+ --mp-link:#825000;
+}
+body{
+ background:var(--mp-bg);
+ color:var(--mp-text);
+}
+p{color:var(--mp-muted)}
+a{color:var(--mp-link)}
+header,main,footer{max-width:1220px}
+header{
+ border-bottom:1px solid var(--mp-border);
+ padding-top:20px;padding-bottom:20px;
+}
+header nav a{text-decoration:none}
+.brand{color:var(--mp-link)}
+.mp-hero{
+ display:grid;
+ grid-template-columns:1.15fr 1fr;
+ gap:36px;align-items:center;
+ padding:30px 0;
+}
+.mp-hero h1{
+ font-size:clamp(34px,4.2vw,56px);
+ line-height:1.12;
+ margin:18px 0 24px;
+ letter-spacing:-.035em;
+}
+.mp-hero p{max-width:620px}
+.card,details,.mp-demo{
+ background:var(--mp-card);
+ border:1px solid var(--mp-border);
+ border-radius:20px;
+}
+.card{transition:border-color .2s}
+.card:hover{border-color:var(--mp-accent)}
+.grid{
+ grid-template-columns:
+ repeat(auto-fit,minmax(min(100%,240px),1fr));
+}
+.mp-demo{padding:18px}
+.mp-examples{
+ display:grid;
+ grid-template-columns:1fr 1fr;
+ gap:12px;
+}
+.mp-shot{
+ aspect-ratio:4/5;
+ border-radius:14px;
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ overflow:hidden;
+}
+.mp-before{background:#39393d}
+.mp-after{
+ background:radial-gradient(
+ circle at 78% 15%,#fdf0dc,#b58d65 85%
+ );
+}
+.mp-product{
+ width:38%;height:46%;
+ background:linear-gradient(100deg,#a69786,#e6dbcd,#b7a593);
+ border-radius:12px;
+ position:relative;
+ display:grid;place-items:center;
+ box-shadow:8px 18px 22px #0005;
+}
+.mp-product:before{
+ content:"";position:absolute;
+ width:58%;height:25%;bottom:100%;
+ background:#b39d80;
+ border-radius:4px 4px 0 0;
+}
+.mp-product span{
+ background:#f4eadb;color:#39332c;
+ width:90%;text-align:center;
+ font-size:clamp(7px,1vw,12px);
+ padding:8px 0;
+}
+.mp-demo small{
+ display:block;color:var(--mp-muted);
+ font-size:12px;margin-top:8px;
+}
+.mp-control{
+ background:var(--mp-card);
+ color:var(--mp-text);
+ border:1px solid var(--mp-border);
+ border-radius:10px;padding:10px 15px;
+ cursor:pointer;font:inherit;
+}
+.mp-control:hover{
+ border-color:var(--mp-accent);
+}
+.mp-control:focus-visible,a:focus-visible{
+ outline:3px solid var(--mp-link);
+ outline-offset:3px;
+}
+.mp-theme{margin-left:auto}
+.mp-copy{margin-top:10px}
+.mp-status{font-size:13px;min-height:20px}
+@media(max-width:850px){
+ .mp-hero{grid-template-columns:1fr;gap:22px}
+}
+@media(max-width:480px){
+ header,main,footer{padding:16px}
+ .mp-hero{padding:10px 0}
+ .mp-hero h1{font-size:34px}
+ .card{padding:18px}
+ .mp-hero .btn{display:block;text-align:center}
+ .mp-theme{margin-left:0}
+}
+@media(prefers-reduced-motion:reduce){
+ .card{transition:none}
+}
+</style>
+<style id="nabex-ai-navigation-style">
+#nabex-ai-tools{
+ max-width:1220px;
+ margin:40px auto;
+ padding:24px;
+ color:inherit;
+ box-sizing:border-box;
+}
+#nabex-ai-tools h2{
+ font-size:clamp(24px,3vw,34px);
+ line-height:1.2;
+ margin:0 0 12px;
+}
+#nabex-ai-tools .nt-intro{
+ opacity:.8;
+ margin:0 0 24px;
+}
+#nabex-ai-tools .nt-grid{
+ display:grid;
+ grid-template-columns:
+ repeat(auto-fit,minmax(min(100%,230px),1fr));
+ gap:14px;
+}
+#nabex-ai-tools .nt-card{
+ display:flex;
+ flex-direction:column;
+ gap:8px;
+ padding:22px;
+ border:1px solid #8885;
+ border-radius:18px;
+ background:rgba(128,128,128,.05);
+ color:inherit;
+ text-decoration:none;
+ box-sizing:border-box;
+}
+#nabex-ai-tools a.nt-card:hover{
+ border-color:#ffb44d;
+ background:rgba(255,180,77,.07);
+}
+#nabex-ai-tools .nt-number{
+ font-size:22px;
+ font-weight:700;
+ opacity:.8;
+}
+#nabex-ai-tools .nt-card strong{
+ font-size:18px;
+}
+#nabex-ai-tools .nt-description{
+ font-size:14px;
+ line-height:1.5;
+ opacity:.8;
+}
+#nabex-ai-tools .nt-card:last-child{
+ grid-column:1/-1;
+}
+#nabex-ai-tools a:focus-visible{
+ outline:3px solid #c88b32;
+ outline-offset:3px;
+}
+@media(max-width:480px){
+ #nabex-ai-tools{padding:16px;margin:24px auto}
+ #nabex-ai-tools .nt-card{padding:18px}
+}
+</style>
+<style>
+.model-tabs{
+ display:flex;flex-wrap:wrap;gap:12px;
+ margin:24px 0;
+}
+.model-tabs a{
+ padding:12px 16px;
+ border:1px solid #8885;
+ border-radius:12px;
+ text-decoration:none;
+ color:inherit;
+}
+.model-tabs a:hover{
+ border-color:#ffb44d;
+}
+.model-tabs a:focus-visible{
+ outline:3px solid #c88b32;
+ outline-offset:3px;
+}
+main section[id]{scroll-margin-top:24px}
+</style>
+</head>
+<body>
+<!-- NABEX_MODEL_CATALOG_V1 -->
+<header>
+<a class="brand" href="/">NABEX</a>
+<nav aria-label="Навигация">
+<a href="/blog/">Блог</a>
+<a href="/ai-business/">Для бизнеса</a>
+<a href="/tariffs.html">Тарифы</a>
+</nav>
+<button type="button" class="mp-control mp-theme"
+id="mp-theme" aria-pressed="false">Светлая тема</button>
+</header>
+<main>
+<section>
+<p>AI MODEL CATALOG</p>
+<h1>Каталог нейросетей NABEX</h1>
+<p>Модели для генерации изображений, видео,
+текстов, музыки и озвучки в одном рабочем пространстве.</p>
+
+<p>В каталоге представлены инструменты интерфейса.
+Фактическая доступность моделей и режимов
+определяется в рабочей студии.</p>
+
+<a class="btn" href="/#workspace">Открыть NABEX</a>
+<a class="btn secondary" href="https://t.me/NeiroAstraBot?start=seo_models">Telegram-бот</a>
+
+<nav class="model-tabs" aria-label="Категории моделей">
+<a href="#image">Изображения</a>
+<a href="#video">Видео</a>
+<a href="#edit">Редактирование</a>
+<a href="#chat">AI-чат</a>
+<a href="#audio">Музыка и голос</a>
+</nav>
+</section>
+<section id="image"><h2>Нейросети для изображений</h2><div class="grid"><article class="card"><h3>Nano Banana</h3><p>Редактирование изображений.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Nano Banana 2</h3><p>Генерация и обработка изображений.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Nano Banana 3</h3><p>Генерация и редактирование. Доступность проверяется сервером.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Nano Banana Pro</h3><p>Работа с изображениями и референсами.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Midjourney V7</h3><p>Иллюстрации и визуальные концепции.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Seedream 4.5</h3><p>Создание и обработка изображений.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>GPT Image 2.0</h3><p>Изображения по тексту и референсам.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>GPT Image 2.6 Flare</h3><p>Генерация и редактирование.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>GPT Image 2.6 Sunburst</h3><p>Премиальный режим генерации изображений.</p><a href="/#workspace">Открыть студию</a></article></div></section>
+<section id="video"><h2>Нейросети для видео</h2><div class="grid"><article class="card"><h3>Kling 1.6</h3><p>Видео из изображений.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Kling 2.5</h3><p>Видео по тексту и изображениям.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Kling 3.0</h3><p>Видео, звук и работа со сценами.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Kling 3.0 New</h3><p>Расширенные настройки видеосцен.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Veo Fast</h3><p>Создание коротких видеороликов.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Veo 3.1</h3><p>Видео по тексту и референсам.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Seedance 2.0</h3><p>Генерация видео с референсами.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Seedance 2.0 Fast</h3><p>Быстрый режим генерации.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Seedance 2.5</h3><p>Видео в 480p и 720p. Проверяйте доступность в студии.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Grok Imagine Video</h3><p>Видео из текста и изображений.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>PixVerse C1</h3><p>Видео, переходы и референсы.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Sora 2</h3><p>Создание видео по описанию.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>HappyWan Standard</h3><p>Preview. Генерации на сайте заблокированы.</p><a href="/#workspace">Открыть студию</a></article></div></section>
+<section id="edit"><h2>Редактирование и улучшение</h2><div class="grid"><article class="card"><h3>Topaz Photo AI</h3><p>Увеличение разрешения фотографий.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>SwitchX</h3><p>Замена и стилизация объектов в видео.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Motion Control</h3><p>Управление движением по референсу.</p><a href="/#workspace">Открыть студию</a></article></div></section>
+<section id="chat"><h2>Текстовые нейросети</h2><div class="grid"><article class="card"><h3>GPT-6.2 Sol</h3><p>Тексты, идеи и сценарии.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Claude Sonnet 5</h3><p>Работа с текстами и документами.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Claude Opus 4.7</h3><p>Анализ и сложные текстовые задачи.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Claude Fable 5</h3><p>Текстовые и творческие задачи.</p><a href="/#workspace">Открыть студию</a></article></div></section>
+<section id="audio"><h2>Музыка и озвучка</h2><div class="grid"><article class="card"><h3>Suno</h3><p>Создание песен и музыки.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Udio</h3><p>Генерация музыкальных композиций.</p><a href="/#workspace">Открыть студию</a></article>
+<article class="card"><h3>Voice Studio</h3><p>Озвучка и синтез речи.</p><a href="/#workspace">Открыть студию</a></article></div></section>
+<section class="card">
+<h2>Стоимость генераций</h2>
+<p>Цена зависит от модели, режима и настроек.
+Проверяйте итоговую стоимость перед запуском.</p>
+<p><a href="/tariffs.html">Тарифы и пакеты токенов</a></p>
+<p><a href="/blog/luchshie-neiroseti-dlya-generacii-video-v-rossii/#nabex-video-cost">
+Калькулятор стоимости AI-видео</a></p>
+</section>
+<section>
+<h2>Полезные инструкции</h2>
+<p><a href="/ai-video-generator/">Генерация видео</a></p>
+<p><a href="/product-photo/">Фотографии товаров</a></p>
+<p><a href="/ai-marketplace/">AI для маркетплейсов</a></p>
+<p><a href="/ai-music/">Создание музыки</a></p>
+<p><a href="/ai-voice/">Озвучка текста</a></p>
+<p><a href="/ai-business/">Нейросети для бизнеса</a></p>
+</section>
+</main>
+<footer>
+<a href="/">NABEX</a> |
+<a href="/blog/">Блог</a> |
+<a href="/tariffs.html">Тарифы</a>
+</footer>
+<script>
+(function(){
+ const root=document.documentElement;
+ const theme=document.getElementById('mp-theme');
+ let light=false;
+ try{
+  light=localStorage.getItem('nabex-marketplace-theme')==='light';
+ }catch(e){}
+
+ function applyTheme(){
+  root.dataset.mpTheme=light?'light':'dark';
+  theme.textContent=light?'Тёмная тема':'Светлая тема';
+  theme.setAttribute('aria-pressed',String(light));
+ }
+
+ theme.addEventListener('click',function(){
+  light=!light;
+  applyTheme();
+  try{
+   localStorage.setItem('nabex-marketplace-theme',light?'light':'dark');
+  }catch(e){}
+ });
+
+ applyTheme();
+
+ document.querySelectorAll('#mp-prompts article').forEach(function(card){
+  const prompt=card.querySelector('p');
+  if(!prompt)return;
+
+  const btn=document.createElement('button');
+  btn.type='button';
+  btn.className='mp-control mp-copy';
+  btn.textContent='Копировать промпт';
+
+  const status=document.createElement('div');
+  status.className='mp-status';
+  status.setAttribute('aria-live','polite');
+
+  btn.addEventListener('click',async function(){
+   try{
+    await navigator.clipboard.writeText(prompt.textContent.trim());
+    status.textContent='Промпт скопирован';
+   }catch(e){
+    status.textContent='Выделите текст промпта и нажмите Ctrl+C';
+   }
+  });
+
+  card.append(btn,status);
+ });
+})();
+</script>
+</body>
+</html>
