@@ -47,13 +47,15 @@ def main():
         assert health['revision'] == args.expected_revision, health['revision']
     results = []
     for scenario in ['success', 'image_success', 'pause_once', 'failed', 'accepted_lost_reply']:
+        resolution, expected_cost = ('480p', 5) if scenario in {'image_success', 'failed'} else ('1080p', 20)
         fields = {'provider': 'kling45', 'mode': 'text_to_video', 'prompt': 'Synthetic staging acceptance scene',
-                  'duration': 5, 'resolution': '1080p', 'max_tokens': 20,
+                  'duration': 5, 'resolution': resolution, 'max_tokens': expected_cost,
                   'client_request_id': 'acceptance-' + uuid4().hex}
         if scenario == 'image_success':
             fields.update(mode='image_to_video', prompt='', first_frame_url='https://fixtures.example.invalid/first.png',
                           last_frame_url='https://fixtures.example.invalid/last.png')
         accepted = request('/api/workspace/video/run', fields)
+        assert accepted['cost_tokens'] == expected_cost, accepted
         ident = accepted['generation_id']
         report = request('/staging/report/' + ident)
         job = report['jobs'][0]['id']
@@ -65,12 +67,13 @@ def main():
         assert report['provider_creates'] == 1, report
         expected = 'failed' if scenario == 'failed' else 'needs_reconciliation' if scenario == 'accepted_lost_reply' else 'completed'
         assert second['status'] == expected, second
-        assert report['ledger'] == [{'amount': 20, 'refunded': int(scenario == 'failed')}], report
+        assert report['ledger'] == [{'amount': expected_cost, 'refunded': int(scenario == 'failed')}], report
         if scenario == 'pause_once':
             assert first['status'] == 'pending' and report['jobs'][0]['task']
         if scenario == 'accepted_lost_reply':
             assert first['status'] == 'pending' and report['jobs'][0]['task'] is None
-        results.append({'scenario': scenario, 'status': expected, 'provider_creates': 1, 'debit_rows': 1,
+        results.append({'scenario': scenario, 'status': expected, 'resolution': resolution,
+                        'cost_tokens': expected_cost, 'provider_creates': 1, 'debit_rows': 1,
                         'refund_rows': int(scenario == 'failed'), 'request_replay_deduplicated': True})
     fields['client_request_id'] = 'invalid-' + uuid4().hex
     fields['duration'] = 46

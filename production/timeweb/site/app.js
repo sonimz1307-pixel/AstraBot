@@ -3209,6 +3209,17 @@ function getKling3NewElements() {
 
 function getVideoRunCost() {
   syncVideoSelection();
+  if (state.video.provider === 'kling45') {
+    const resolution = state.video.resolution === '480p' ? '480p' : '1080p';
+    const duration = Number(state.video.duration);
+    const seconds = Number.isInteger(duration) && duration >= 3 && duration <= 45 ? duration : 5;
+    const rate = resolution === '480p' ? 1 : 4;
+    return {
+      known: true,
+      label: `Preview · ${seconds * rate} ток.`,
+      helper: `${resolution} · ${seconds} сек. · ${rate} ток./с. Генерации отключены.`,
+    };
+  }
   if (state.video.provider === 'happywan') {
     const resolution = String(state.video.resolution || '720P').toUpperCase();
     const rate = HAPPYWAN_NABEX_TOKENS_PER_SECOND[resolution] || HAPPYWAN_NABEX_TOKENS_PER_SECOND['720P'];
@@ -3345,7 +3356,7 @@ function isVideoRunLocked() {
 }
 
 function videoRunButtonLabel() {
-  if (state.video.provider === 'kling45') return 'Preview · Генерация недоступна';
+  if (state.video.provider === 'kling45') return getVideoRunCost().label;
   if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) return getVideoRunCost().label;
   if (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) return getVideoRunCost().label;
   if (isVideoRunLocked()) return '⏳ Генерация...';
@@ -7955,7 +7966,16 @@ function renderKling3NewWorkspaceMultiShotBlock() {
 }
 
 function renderVideoModeFields(model) {
-  if (state.video.provider === 'kling45') return '<div class="inspector-card"><div class="help-text">Kling 4.5 в режиме Preview. Генерации и списания отключены.</div></div>';
+  if (state.video.provider === 'kling45') {
+    const duration = Number(state.video.duration);
+    const selected = Number.isInteger(duration) && duration >= 3 && duration <= 45 ? String(duration) : '5';
+    const durations = Array.from({length: 43}, (_, index) => [String(index + 3), `${index + 3} сек.`]);
+    const resolution = state.video.resolution === '480p' ? '480p' : '1080p';
+    return `<div class="inspector-card"><div class="field-grid two">
+      ${fieldSelect('Длительность', 'video_durationKling45', selected, durations)}
+      ${fieldSelect('Разрешение', 'video_resolutionKling45', resolution, [['480p', '480p'], ['1080p', '1080p']])}
+      </div><div class="help-text">480p — 1 ток./с, 1080p — 4 ток./с. Генерации и списания отключены.</div></div>`;
+  }
   const parts = [];
   const mode = state.video.mode;
 
@@ -11621,8 +11641,10 @@ function handleInputChange(target, eventType = 'change') {
     case 'video_durationSeedance':
     case 'video_durationSora':
     case 'video_durationGrok':
+    case 'video_durationKling45':
     case 'video_durationPixVerse':
     case 'video_durationHappyWan': state.video.duration = value; break;
+    case 'video_resolutionKling45': state.video.resolution = value; break;
     case 'video_resolution':
     case 'video_resolutionGrok':
     case 'video_resolutionSwitchx':
