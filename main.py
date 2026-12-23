@@ -252,7 +252,10 @@ from app.services.eleven_tts import (
 )
 from app.services.video_editor_service import create_workspace_upload_record, probe_media
 
+from kling45_production_pilot import deliver_production_fixture, production_pilot
+
 app = FastAPI()
+kling45_fixture = production_pilot()
 
 # CORS: production must allow only real frontends.
 # Website frontend: https://nabex.ru / https://www.nabex.ru
@@ -5285,6 +5288,10 @@ async def _handle_kling45_entry_message(message: Dict[str, Any]) -> bool:
     if chat.get("type") != "private" or user_id <= 0 or chat_id != user_id:
         if chat_id:
             await tg_send_message(chat_id, "Kling 4.5 доступен только в личном чате с ботом: /kling45")
+        return True
+    if kling45_fixture is not None:
+        fixture_message = {**message, "text": "/kling45"}
+        await deliver_production_fixture(kling45_fixture, fixture_message, TELEGRAM_API_BASE)
         return True
     tariff = f"480p — {KLING45_TOKENS_PER_SEC['480p']} ток./с, 1080p — {KLING45_TOKENS_PER_SEC['1080p']} ток./с."
     pilot_cost = calculate_kling45_price("1080p", 5)
