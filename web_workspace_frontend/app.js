@@ -3246,7 +3246,7 @@ function getVideoRunCost() {
   syncVideoSelection();
   if (state.video.provider === 'kling45') {
     if (state.me?.kling45_pilot_enabled === true) {
-      return { known: true, tokens: 5, label: '5 ток.', helper: 'Одна попытка для сайта и Telegram, 480p и 5 секунд.' };
+      return { known: true, tokens: 5, label: '5 ток.', helper: '480p, 5 секунд. Лимит общий для сайта и Telegram.' };
     }
     const resolution = String(state.video.resolution || '1080p').toLowerCase();
     const durationValue = Math.max(3, Math.min(45, Number(state.video.duration || 5)));
@@ -8142,7 +8142,7 @@ function renderVideoModeFields(model) {
       addUpload('Start frame', 'video_startFrame', 'Первый кадр обязателен. PNG/JPG от 300×300.');
     }
     if (state.me?.kling45_pilot_enabled === true) {
-      parts.push('<div class="inspector-card"><div class="help-text">Одна попытка для сайта и Telegram. 480p, 5 секунд, 5 токенов.</div></div>');
+      parts.push('<div class="inspector-card"><div class="help-text">480p, 5 секунд, 5 токенов. Лимит общий для сайта и Telegram.</div></div>');
       return parts.join('');
     }
     const durations = Array.from({ length: 43 }, (_, index) => {

@@ -170,7 +170,7 @@ from kling3_pricing import calculate_kling3_price
 from kling3_telegram_handler import handle_kling3_wait_prompt
 from kling3_kie_telegram_handler import handle_kling3_kie_wait_prompt
 from kling45_telegram_handler import handle_kling45_wait_prompt, kling45_telegram_enabled
-from kling45_pilot_access import kling45_pilot_allowed
+from kling45_first_attempt import kling45_generation_allowed
 from kling45_production_pilot import deliver_production_fixture, production_pilot
 from kling45_pricing import KLING45_TOKENS_PER_SEC, calculate_kling45_price
 from kling3_turbo_telegram_handler import handle_kling3_turbo_wait_prompt
@@ -5305,14 +5305,14 @@ async def _handle_kling45_entry_message(message: Dict[str, Any]) -> bool:
             f"{tariff}\nРежим пилота в Telegram: 1080p · 5 сек · {pilot_cost} ток.",
         )
         return True
-    if not kling45_pilot_allowed(user_id):
+    if not kling45_generation_allowed(user_id):
         await tg_send_message(chat_id, "Доступ к закрытому пилоту Kling 4.5 ограничен.")
         return True
     _set_mode(chat_id, user_id, "kling45_wait_prompt")
     await tg_send_message(
         chat_id,
         f"🎬 Kling 4.5 Preview\n{tariff}\n"
-        "Первая попытка: 480p · 5 сек · 5 ток. Пришли текстовый prompt.",
+        "480p · 5 сек · 5 ток. Лимит общий для сайта и Telegram. Пришли текстовый prompt, чтобы запустить генерацию.",
         reply_markup=_main_menu_for(user_id),
     )
     return True

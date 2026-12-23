@@ -1375,9 +1375,9 @@ def _find_existing_bot_user(telegram_user_id: int) -> Optional[Dict[str, Any]]:
 
 
 def _workspace_kling45_pilot_enabled(linked_telegram_id: Any) -> bool:
-    from kling45_pilot_access import kling45_pilot_allowed
+    from kling45_first_attempt import kling45_generation_allowed
 
-    return KLING45_WORKSPACE_GENERATION_ENABLED and kling45_pilot_allowed(linked_telegram_id)
+    return KLING45_WORKSPACE_GENERATION_ENABLED and kling45_generation_allowed(linked_telegram_id)
 
 
 def _workspace_user_payload(user: Dict[str, Any]) -> Dict[str, Any]:
@@ -6622,8 +6622,7 @@ async def workspace_video_run(
             detail="Kling 4.5 Workspace preview is visible, but generation is disabled until the Workspace queue and billing settlement are verified. Tokens were not charged.",
         )
     if provider == "kling45":
-        from kling45_pilot_access import kling45_pilot_allowed
-        if not kling45_pilot_allowed(user.get("linked_telegram_user_id")):
+        if not _workspace_kling45_pilot_enabled(user.get("linked_telegram_user_id")):
             raise HTTPException(403, "Kling 4.5 is available only to the closed pilot account.")
         from kling45_workspace import submit_live_form
         return await submit_live_form(form, uid, user.get("linked_telegram_user_id"))

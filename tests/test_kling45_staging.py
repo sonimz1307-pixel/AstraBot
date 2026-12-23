@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from kling45_first_attempt import FirstAttemptRejected, reserve_first_attempt
+from kling45_first_attempt import FirstAttemptRejected, reserve_first_attempt, reserve_generation
 from kling45_staging import Store, make_app, validate_environment
 from kling45_staging_limit import StagingPilotLimit
 from kling45_staging_pilot import Pilot
@@ -42,6 +42,29 @@ class FixturePilotTests(unittest.IsolatedAsyncioTestCase):
                 await reserve_first_attempt(restarted_bot, 101, 'telegram-attempt', **budget)
             self.assertEqual(second.exception.status, 409)
             self.assertEqual(list(state.values()), ['workspace-attempt'])
+
+    async def test_public_daily_reservation_is_shared_by_account(self):
+        state = {}
+
+        def reserve(key, request_id, *, nx, ex):
+            self.assertTrue(nx)
+            self.assertEqual(ex, 86400)
+            return state.setdefault(key, request_id) == request_id
+
+        site = SimpleNamespace(set=AsyncMock(side_effect=reserve))
+        bot = SimpleNamespace(set=AsyncMock(side_effect=reserve))
+        quote = dict(duration=5, resolution='480p', max_tokens=5)
+        with patch.dict(os.environ, {'KLING45_PUBLIC_ENABLED': '1'}):
+            with self.assertRaises(FirstAttemptRejected) as over_limit:
+                await reserve_generation(site, None, 100, 'over-limit', **{**quote, 'max_tokens': 6})
+            self.assertEqual(over_limit.exception.status, 400)
+            site.set.assert_not_awaited()
+            await reserve_generation(site, None, 100, 'site', **quote)
+            with self.assertRaises(FirstAttemptRejected) as repeat:
+                await reserve_generation(bot, 200, 100, 'bot', **quote)
+            self.assertEqual(repeat.exception.status, 409)
+            await reserve_generation(bot, 300, 300, 'other-account', **quote)
+        self.assertEqual(set(state.values()), {'site', 'other-account'})
 
     async def test_site_and_telegram_share_one_zero_spend_staging_slot(self):
         state = {}

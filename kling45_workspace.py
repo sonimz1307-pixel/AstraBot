@@ -18,7 +18,7 @@ from kling45_kie import (Kling45TaskFailedError, Kling45TaskPendingError,
                         normalize_kling45_duration, normalize_kling45_resolution,
                         normalize_kling45_aspect_ratio)
 from kling45_pricing import calculate_kling45_price
-from kling45_first_attempt import FirstAttemptRejected, reserve_first_attempt
+from kling45_first_attempt import FirstAttemptRejected, kling45_public_enabled, reserve_generation
 from kling45_runner import run_kling45_task_and_wait
 
 
@@ -192,6 +192,8 @@ async def submit_live_form(form, uid, telegram_id):
     if api.supabase is None:
         raise HTTPException(503, 'Kling 4.5 generation storage is unavailable; tokens were not charged')
     fields = dict(form)
+    if kling45_public_enabled() and (fields.get('first_frame_url') or fields.get('last_frame_url')):
+        raise HTTPException(400, 'Upload an image file instead of supplying a frame URL')
     for key, target in [('start_frame', 'first_frame_url'), ('last_frame', 'last_frame_url')]:
         upload = form.get(key)
         if upload and getattr(upload, 'filename', None):
@@ -213,8 +215,10 @@ async def submit_live_form(form, uid, telegram_id):
 
     async def admit(job_id, request, fields):
         try:
-            await reserve_first_attempt(
-                await get_redis(queue), telegram_id, job_id, duration=request['duration'],
+            if kling45_public_enabled() and await call(get_balance, uid) < request['tokens']:
+                raise HTTPException(402, 'Недостаточно токенов NABEX для Kling 4.5')
+            await reserve_generation(
+                await get_redis(queue), telegram_id, uid, job_id, duration=request['duration'],
                 resolution=request['resolution'], max_tokens=int(str(fields['max_tokens']).strip()),
             )
         except FirstAttemptRejected as exc:
