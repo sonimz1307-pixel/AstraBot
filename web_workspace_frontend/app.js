@@ -2793,7 +2793,7 @@ function syncVideoSelection() {
   }
   if (provider === 'kling45' && state.me?.kling45_pilot_enabled === true) {
     state.video.duration = '5';
-    state.video.resolution = '480p';
+    state.video.resolution = state.me.kling45_1080p_enabled === true && state.video.resolution === '1080p' ? '1080p' : '480p';
   }
   if (provider === 'kling45') {
     const duration = Number(state.video.duration || 5);
@@ -3246,7 +3246,9 @@ function getVideoRunCost() {
   syncVideoSelection();
   if (state.video.provider === 'kling45') {
     if (state.me?.kling45_pilot_enabled === true) {
-      return { known: true, tokens: 5, label: '5 ток.', helper: '480p, 5 секунд. Одна генерация за 24 часа на сайте и в Telegram.' };
+      const resolution = state.video.resolution;
+      const tokens = resolution === '1080p' ? 20 : 5;
+      return { known: true, tokens, label: `${tokens} ток.`, helper: `${resolution}, 5 секунд. Одна генерация за 24 часа на сайте и в Telegram.` };
     }
     const resolution = String(state.video.resolution || '1080p').toLowerCase();
     const durationValue = Math.max(3, Math.min(45, Number(state.video.duration || 5)));
@@ -8142,7 +8144,10 @@ function renderVideoModeFields(model) {
       addUpload('Start frame', 'video_startFrame', 'Первый кадр обязателен. PNG/JPG от 300×300.');
     }
     if (state.me?.kling45_pilot_enabled === true) {
-      parts.push('<div class="inspector-card"><div class="help-text">480p, 5 секунд, 5 токенов. Одна генерация за 24 часа на сайте и в Telegram.</div></div>');
+      if (state.me.kling45_1080p_enabled === true) {
+        addFields(fieldSelect('Разрешение', 'video_resolutionKling45', state.video.resolution, [['480p', '480p — 5 ток.'], ['1080p', '1080p — 20 ток.']]));
+      }
+      parts.push('<div class="inspector-card"><div class="help-text">5 секунд. Одна генерация за 24 часа на сайте и в Telegram.</div></div>');
       return parts.join('');
     }
     const durations = Array.from({ length: 43 }, (_, index) => {
@@ -10138,7 +10143,7 @@ async function runVideo() {
       form.append('max_tokens', String(authorizedCost.tokens));
     }
   }
-  if (state.video.provider === 'kling45') form.append('max_tokens', '5');
+  if (state.video.provider === 'kling45') form.append('max_tokens', String(getVideoRunCost().tokens));
   if (state.video.provider === 'grok') form.append('provider_mode', String(state.video.providerMode || 'normal'));
 
   if (state.video.model === 'kling-3.0-new') {

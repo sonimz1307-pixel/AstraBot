@@ -170,7 +170,7 @@ from kling3_pricing import calculate_kling3_price
 from kling3_telegram_handler import handle_kling3_wait_prompt
 from kling3_kie_telegram_handler import handle_kling3_kie_wait_prompt
 from kling45_telegram_handler import handle_kling45_wait_prompt, kling45_telegram_enabled
-from kling45_first_attempt import kling45_generation_allowed
+from kling45_first_attempt import kling45_1080p_enabled, kling45_generation_allowed
 from kling45_production_pilot import deliver_production_fixture, production_pilot
 from kling45_pricing import KLING45_TOKENS_PER_SEC, calculate_kling45_price
 from kling3_turbo_telegram_handler import handle_kling3_turbo_wait_prompt
@@ -5308,11 +5308,20 @@ async def _handle_kling45_entry_message(message: Dict[str, Any]) -> bool:
     if not kling45_generation_allowed(user_id):
         await tg_send_message(chat_id, "Доступ к закрытому пилоту Kling 4.5 ограничен.")
         return True
+    resolution = parts[1] if command == "/kling45" and len(parts) == 2 else "480p"
+    supports_hd = kling45_1080p_enabled()
+    if resolution != "480p" and (resolution != "1080p" or not supports_hd):
+        await tg_send_message(chat_id, "Выберите /kling45 или /kling45 1080p." if supports_hd else "Доступно 480p. Используйте /kling45.")
+        return True
+    cost = calculate_kling45_price(resolution, 5)
     _set_mode(chat_id, user_id, "kling45_wait_prompt")
+    _ensure_state(chat_id, user_id)["kling45_settings"] = {"duration": 5, "resolution": resolution}
+    quality_hint = "\nДля 1080p используйте /kling45 1080p (20 токенов)." if supports_hd and resolution == "480p" else ""
     await tg_send_message(
         chat_id,
         f"🎬 Kling 4.5 Preview\n{tariff}\n"
-        "480p · 5 сек · 5 ток. Лимит общий для сайта и Telegram. Пришли текстовый prompt, чтобы запустить генерацию.",
+        f"{resolution} · 5 сек · {cost} ток. Одна генерация за 24 часа на сайте и в Telegram. "
+        f"Пришли текстовый prompt, чтобы запустить генерацию.{quality_hint}",
         reply_markup=_main_menu_for(user_id),
     )
     return True

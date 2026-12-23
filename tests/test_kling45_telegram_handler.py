@@ -108,6 +108,30 @@ class Kling45TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job_capture["prompt"], "cinematic city")
         self.assertEqual(job_capture["charge_tokens"], 5)
 
+    async def test_public_1080p_uses_twenty_tokens_and_canonical_account_limit(self):
+        state = self._state()
+        state["kling45_settings"]["resolution"] = "1080p"
+        deps = self._deps()
+        switches = {"KLING45_TG_ENABLED": "1", "KLING45_TG_BILLING_READY": "1",
+                    "KLING45_PUBLIC_ENABLED": "1", "KLING45_1080P_ENABLED": "1"}
+        with patch.dict(os.environ, switches), patch(
+            "app.services.workspace_account_service.get_workspace_account_by_telegram", return_value={"id": 100}
+        ), patch("billing_db.get_balance", return_value=20), patch.object(
+            handler, "charge_kling45_once", return_value={"ok": True}
+        ) as charge, patch.object(handler, "enqueue_reliable_job", new=AsyncMock()) as enqueue, patch.object(
+            handler, "ensure_user_row"
+        ):
+            self.assertTrue(await handler.handle_kling45_wait_prompt(
+                chat_id=10, user_id=10, incoming_text="synthetic video", st=state, deps=deps
+            ))
+        charge.assert_called_once()
+        self.assertEqual(charge.call_args.args, (10, 20))
+        job = enqueue.await_args.args[0]
+        self.assertEqual((job["resolution"], job["duration"], job["charge_tokens"]), ("1080p", 5, 20))
+        handler.get_redis.return_value.set.assert_awaited_once_with(
+            "nabex:kling45:daily:v1:100", job["job_id"], nx=True, ex=86400
+        )
+
     async def test_uncertain_enqueue_keeps_charge_and_warns_do_not_retry(self):
         deps = self._deps()
         state = self._state()

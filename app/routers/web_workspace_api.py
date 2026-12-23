@@ -281,7 +281,7 @@ def _workspace_auth_payload(response: Response, *, account: Dict[str, Any]) -> D
         "expires_in": WORKSPACE_SESSION_TTL_SEC,
         "user": {
             **token_user,
-            "kling45_pilot_enabled": _workspace_kling45_pilot_enabled(token_user.get("linked_telegram_user_id")),
+            **_workspace_kling45_capabilities(token_user.get("linked_telegram_user_id")),
         },
         "balance_tokens": int(get_balance(int(account["id"])) or 0),
         "subscription": _workspace_subscription_payload(int(account["id"])),
@@ -1380,6 +1380,16 @@ def _workspace_kling45_pilot_enabled(linked_telegram_id: Any) -> bool:
     return KLING45_WORKSPACE_GENERATION_ENABLED and kling45_generation_allowed(linked_telegram_id)
 
 
+def _workspace_kling45_capabilities(linked_telegram_id: Any) -> Dict[str, bool]:
+    from kling45_first_attempt import kling45_1080p_enabled
+
+    enabled = _workspace_kling45_pilot_enabled(linked_telegram_id)
+    return {
+        "kling45_pilot_enabled": enabled,
+        "kling45_1080p_enabled": enabled and kling45_1080p_enabled(),
+    }
+
+
 def _workspace_user_payload(user: Dict[str, Any]) -> Dict[str, Any]:
     account_id = int(user.get("workspace_user_id") or user.get("telegram_user_id") or user.get("id") or 0)
     linked_tg = user.get("linked_telegram_user_id")
@@ -1388,7 +1398,7 @@ def _workspace_user_payload(user: Dict[str, Any]) -> Dict[str, Any]:
     except Exception:
         linked_tg = None
     return {
-        "kling45_pilot_enabled": _workspace_kling45_pilot_enabled(linked_tg),
+        **_workspace_kling45_capabilities(linked_tg),
         "workspace_user_id": account_id,
         "telegram_user_id": account_id,
         "linked_telegram_user_id": linked_tg,

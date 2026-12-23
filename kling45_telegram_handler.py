@@ -6,7 +6,7 @@ from typing import Any, Awaitable, Callable, Dict
 from uuid import uuid4
 
 from billing_db import ensure_user_row
-from kling45_first_attempt import DURATION, MAX_TOKENS, RESOLUTION, FirstAttemptRejected, kling45_generation_allowed, kling45_public_enabled, reserve_generation
+from kling45_first_attempt import DURATION, MAX_TOKENS, RESOLUTION, FirstAttemptRejected, kling45_1080p_enabled, kling45_generation_allowed, kling45_public_enabled, reserve_generation
 from kling45_kie import normalize_kling45_prompt
 from kling45_billing import (
     Kling45InsufficientBalanceError,
@@ -84,6 +84,7 @@ async def handle_kling45_wait_prompt(
     ref_id = str(uuid4())
     job_id = str(uuid4())
     charge = None
+    max_tokens = 20 if kling45_1080p_enabled() and resolution == "1080p" else MAX_TOKENS
     queue_name = str(deps.get("queue_name") or os.getenv("KLING45_QUEUE_NAME", "kling45"))
     try:
         account_id = user_id
@@ -99,7 +100,7 @@ async def handle_kling45_wait_prompt(
                                       reply_markup=main_menu(user_id))
                 return True
         await reserve_generation(await get_redis(queue_name), user_id, account_id, job_id,
-                                 duration=duration, resolution=resolution, max_tokens=MAX_TOKENS)
+                                 duration=duration, resolution=resolution, max_tokens=max_tokens)
     except FirstAttemptRejected as exc:
         await tg_send_message(chat_id, str(exc), reply_markup=main_menu(user_id))
         return True
