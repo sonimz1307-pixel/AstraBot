@@ -1,0 +1,210 @@
+"""Dedicated Render entry points for the synthetic Kling 4.5 acceptance run."""
+import asyncio
+import hmac
+import json
+import os
+import sys
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
+
+import httpx
+from fastapi import HTTPException, Request
+from redis import Redis
+
+from kling45_staging import Worker, make_app
+from kling45_workspace import Ports
+
+
+SUPABASE_URL = 'https://hdvxbqublximmgbmmybl.supabase.co'
+REDIS_HOST = 'red-d8mcur3bc2fs73dr2d4g'
+SCENARIOS = {'success', 'pause_once', 'failed', 'accepted_lost_reply'}
+
+
+class RenderStore:
+    def __init__(self):
+        if os.environ.get('KLING45_RENDER_SYNTHETIC') != '1':
+            raise RuntimeError('Explicit synthetic Render mode required')
+        if os.environ['SUPABASE_URL'].rstrip('/') != SUPABASE_URL:
+            raise RuntimeError('Unexpected Supabase project')
+        redis_url = os.environ['REDIS_URL']
+        if urlsplit(redis_url).hostname != REDIS_HOST:
+            raise RuntimeError('Unexpected Redis instance')
+        run = UUID(os.environ['KLING45_STAGING_RUN_ID'])
+        self.run_id = str(run)
+        self.prefix = f'nabex:kling45:synthetic:{run}:'
+        self.queue = self.key('queue', 'worker')
+        self.redis = Redis.from_url(redis_url, decode_responses=True, socket_timeout=8)
+        self.redis.ping()
+        credential = os.environ['KLING45_STAGING_SUPABASE_SERVICE_KEY']
+        self.db = httpx.Client(base_url=SUPABASE_URL + '/rest/v1/', timeout=8,
+                               headers={'apikey': credential, 'Authorization': f'Bearer {credential}'},
+                               trust_env=False)
+        self.balance(1001)
+
+    def key(self, group, ident):
+        return f'{self.prefix}{group}:{ident}'
+
+    def get(self, group, ident):
+        value = self.redis.get(self.key(group, ident))
+        return json.loads(value) if value else None
+
+    def put(self, group, ident, value, *, nx=False):
+        return self.redis.set(self.key(group, ident), json.dumps(value), nx=nx, ex=86400)
+
+    def rpc(self, action, ref, amount):
+        response = self.db.post(f'rpc/kling45_staging_{action}',
+                                json={'p_run': self.run_id, 'p_ref': ref, 'p_amount': amount})
+        response.raise_for_status()
+        return response.json()
+
+    def charge(self, uid, tokens, *, ref_id, meta):
+        return self.rpc('debit', ref_id, tokens)
+
+    def refund(self, uid, tokens, *, ref_id, meta):
+        return self.rpc('refund', ref_id, tokens)
+
+    def balance(self, uid):
+        response = self.db.get('kling45_staging_wallet',
+                               params={'run_id': f'eq.{self.run_id}', 'select': 'balance'})
+        response.raise_for_status()
+        rows = response.json()
+        return rows[0]['balance'] if rows else 100000
+
+    def find(self, uid, ident):
+        row = self.get('gen', ident)
+        return row if row and row['user_id'] == str(uid) else None
+
+    def reserve(self, row):
+        if not self.put('gen', row['id'], row, nx=True):
+            raise ValueError('Synthetic generation already exists')
+
+    def update(self, ident, patch):
+        row = self.get('gen', ident)
+        row.update(patch)
+        self.put('gen', ident, row)
+
+    def enqueue(self, job):
+        ident = job['job_id']
+        with self.redis.pipeline() as pipe:
+            pipe.set(self.key('job', ident), json.dumps({'id': ident, 'phase': 'queued',
+                     'task': None, 'terminal': None, 'job': json.dumps(job)}), ex=86400, nx=True)
+            pipe.set(self.key('job_for', job['generation_id']), json.dumps(ident), ex=86400)
+            pipe.execute()
+
+    def enqueue_proof(self, ident):
+        return self.job(ident) is not None
+
+    def job(self, ident):
+        return self.get('job', ident)
+
+    def job_state(self, ident, **updates):
+        job = self.job(ident)
+        job.update(updates)
+        self.put('job', ident, job)
+
+    def create_provider_task(self, task, ident, scenario, payload):
+        # The worker lock serializes provider requests for each job.
+        with self.redis.pipeline() as pipe:
+            pipe.set(self.key('task', task), json.dumps({'scenario': scenario, 'polls': 0}), ex=86400)
+            pipe.incr(self.key('creates', ident))
+            pipe.expire(self.key('creates', ident), 86400)
+            pipe.execute()
+
+    def poll_provider_task(self, task):
+        row = self.get('task', task)
+        if row:
+            self.put('task', task, {**row, 'polls': row['polls'] + 1})
+        return row
+
+    def ports(self):
+        return Ports(find=self.find, reserve=self.reserve, charge=self.charge, refund=self.refund,
+                     update=self.update, balance=self.balance, enqueue=self.enqueue,
+                     enqueue_proof=self.enqueue_proof)
+
+    def report(self, ident):
+        row = self.find(1001, ident)
+        if not row:
+            raise HTTPException(404, 'Unknown synthetic generation')
+        job_id = self.get('job_for', ident)
+        saved = self.job(job_id) if job_id else None
+        if not saved:
+            return {'generation': row, 'jobs': [], 'ledger': [], 'provider_creates': 0}
+        response = self.db.get('kling45_staging_ledger', params={
+            'run_id': f'eq.{self.run_id}', 'ref_id': 'eq.' + json.loads(saved['job'])['charge_ref_id'],
+            'select': 'amount,refunded'})
+        response.raise_for_status()
+        return {'generation': row, 'jobs': [{k: saved[k] for k in ('id', 'phase', 'task', 'terminal')}],
+                'ledger': response.json(), 'provider_creates': int(self.redis.get(self.key('creates', job_id)) or 0),
+                'synthetic_only': True}
+
+
+def create_app():
+    secret = os.environ['KLING45_STAGING_ACCESS_TOKEN']
+    if len(secret) < 32:
+        raise RuntimeError('A dedicated acceptance token is required')
+    store = RenderStore()
+    app = make_app(store, verify_env=False)
+    app.router.routes[:] = [r for r in app.router.routes if r.path not in ('/health', '/staging/process/{job_id}')]
+
+    @app.middleware('http')
+    async def require_token(request, call_next):
+        if request.url.path != '/health' and not hmac.compare_digest(
+                request.headers.get('authorization', '').encode(), f'Bearer {secret}'.encode()):
+            from fastapi.responses import JSONResponse
+            return JSONResponse({'detail': 'Acceptance token required'}, status_code=401)
+        return await call_next(request)
+
+    @app.get('/health')
+    async def health():
+        return {'ok': True, 'synthetic_only': True, 'paid_generation_enabled': False,
+                'provider_transport': 'httpx.MockTransport', 'database': 'nabex-trends-staging',
+                'redis': 'nabex-redis-stage', 'revision': os.environ.get('RENDER_GIT_COMMIT', 'local'),
+                'worker_ready': bool(store.redis.exists(store.key('worker', 'heartbeat')))}
+
+    @app.post('/staging/process/{job_id}')
+    async def dispatch(job_id: UUID, request: Request):
+        ident = str(job_id)
+        body = await request.json()
+        scenario = body.get('scenario', 'success') if isinstance(body, dict) else None
+        if scenario not in SCENARIOS:
+            raise HTTPException(400, 'Unknown scenario')
+        if not store.job(ident):
+            raise HTTPException(404, 'Unknown job')
+        if not store.redis.exists(store.key('worker', 'heartbeat')):
+            raise HTTPException(503, 'Synthetic worker unavailable')
+        ticket = uuid4().hex
+        with store.redis.pipeline() as pipe:
+            pipe.lpush(store.queue, json.dumps({'ticket': ticket, 'job': ident, 'scenario': scenario}))
+            pipe.expire(store.queue, 86400)
+            pipe.execute()
+        for _ in range(100):
+            result = store.get('result', ticket)
+            if result:
+                if result.get('status') == 'worker_error':
+                    raise HTTPException(502, 'Synthetic worker failed')
+                return result
+            await asyncio.sleep(0.2)
+        raise HTTPException(504, 'Synthetic worker did not answer')
+
+    return app
+
+
+async def worker():
+    store = RenderStore()
+    while True:
+        store.redis.set(store.key('worker', 'heartbeat'), '1', ex=30)
+        item = store.redis.brpop(store.queue, timeout=4)
+        if not item:
+            continue
+        task = json.loads(item[1])
+        try:
+            with store.redis.lock(store.key('lock', task['job']), timeout=90, blocking_timeout=10):
+                result = await asyncio.wait_for(Worker(store).run(task['job'], task['scenario']), timeout=18)
+        except Exception as exc:
+            print(f'Synthetic worker error: {type(exc).__name__}', file=sys.stderr, flush=True)
+            result = {'status': 'worker_error'}
+        store.put('result', task['ticket'], result)
+
+
+if __name__ == '__main__':
+    asyncio.run(worker())

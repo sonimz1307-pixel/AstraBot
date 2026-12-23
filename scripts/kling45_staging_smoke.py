@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -18,13 +19,20 @@ def main():
     base = args.base_url.rstrip('/')
     parsed = urlsplit(base)
     host = parsed.hostname or ''
-    if not ((parsed.scheme == 'https' and host.startswith('nabex-kling45-staging') and host.endswith('.onrender.com'))
+    render = base == 'https://nabex-backend-stage.onrender.com'
+    token = os.environ.get('KLING45_STAGING_ACCESS_TOKEN')
+    if render and not token:
+        raise ValueError('The existing Render backend requires the dedicated acceptance token')
+    if not (render or (parsed.scheme == 'https' and host.startswith('nabex-kling45-staging') and host.endswith('.onrender.com'))
             or (parsed.scheme == 'http' and host in {'localhost', '127.0.0.1'})):
         raise ValueError('Only the dedicated Kling 4.5 synthetic staging host is allowed')
 
     def request(path, data=None, *, json_result=True):
         body = json.dumps(data).encode() if data is not None else None
-        req = Request(base + path, data=body, headers={'Content-Type': 'application/json'})
+        headers = {'Content-Type': 'application/json'}
+        if render:
+            headers['Authorization'] = f'Bearer {token}'
+        req = Request(base + path, data=body, headers=headers)
         with urlopen(req, timeout=50) as response:
             raw = response.read()
             return json.loads(raw) if json_result else raw
@@ -32,6 +40,9 @@ def main():
     health = request('/health')
     assert health['synthetic_only'] is True and health['paid_generation_enabled'] is False
     assert health['provider_transport'] == 'httpx.MockTransport'
+    if render:
+        assert health['database'] == 'nabex-trends-staging'
+        assert health['redis'] == 'nabex-redis-stage' and health['worker_ready'] is True
     if args.expected_revision:
         assert health['revision'] == args.expected_revision, health['revision']
     results = []
