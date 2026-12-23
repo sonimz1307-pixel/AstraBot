@@ -3248,7 +3248,7 @@ function getVideoRunCost() {
     if (state.me?.kling45_pilot_enabled === true) {
       const resolution = state.video.resolution;
       const tokens = resolution === '1080p' ? 20 : 5;
-      return { known: true, tokens, label: `${tokens} ток.`, helper: `${resolution}, 5 секунд. Одна генерация за 24 часа на сайте и в Telegram.` };
+      return { known: true, tokens, label: `${tokens} ток.`, helper: `${resolution}, 5 секунд.` };
     }
     const resolution = String(state.video.resolution || '1080p').toLowerCase();
     const durationValue = Math.max(3, Math.min(45, Number(state.video.duration || 5)));
@@ -8147,7 +8147,7 @@ function renderVideoModeFields(model) {
       if (state.me.kling45_1080p_enabled === true) {
         addFields(fieldSelect('Разрешение', 'video_resolutionKling45', state.video.resolution, [['480p', '480p — 5 ток.'], ['1080p', '1080p — 20 ток.']]));
       }
-      parts.push('<div class="inspector-card"><div class="help-text">5 секунд. Одна генерация за 24 часа на сайте и в Telegram.</div></div>');
+      parts.push('<div class="inspector-card"><div class="help-text">Длительность: 5 секунд.</div></div>');
       return parts.join('');
     }
     const durations = Array.from({ length: 43 }, (_, index) => {

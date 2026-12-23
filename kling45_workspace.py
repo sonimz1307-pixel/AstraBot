@@ -1,4 +1,5 @@
 """Workspace enqueue/result path; production activation remains explicitly locked."""
+import asyncio
 from dataclasses import dataclass
 import hashlib
 import inspect
@@ -18,7 +19,7 @@ from kling45_kie import (Kling45TaskFailedError, Kling45TaskPendingError,
                         normalize_kling45_duration, normalize_kling45_resolution,
                         normalize_kling45_aspect_ratio)
 from kling45_pricing import calculate_kling45_price
-from kling45_first_attempt import FirstAttemptRejected, kling45_public_enabled, reserve_generation
+from kling45_first_attempt import FirstAttemptRejected, kling45_public_enabled, reserve_first_attempt, validate_public_generation
 from kling45_runner import run_kling45_task_and_wait
 
 
@@ -215,12 +216,14 @@ async def submit_live_form(form, uid, telegram_id):
 
     async def admit(job_id, request, fields):
         try:
-            if kling45_public_enabled() and await call(get_balance, uid) < request['tokens']:
-                raise HTTPException(402, 'Недостаточно токенов NABEX для Kling 4.5')
-            await reserve_generation(
-                await get_redis(queue), telegram_id, uid, job_id, duration=request['duration'],
-                resolution=request['resolution'], max_tokens=int(str(fields['max_tokens']).strip()),
-            )
+            quote = dict(duration=request['duration'], resolution=request['resolution'],
+                         max_tokens=int(str(fields['max_tokens']).strip()))
+            if kling45_public_enabled():
+                validate_public_generation(uid, **quote)
+                if await asyncio.to_thread(get_balance, uid) < request['tokens']:
+                    raise HTTPException(402, 'Недостаточно токенов NABEX для Kling 4.5')
+            else:
+                await reserve_first_attempt(await get_redis(queue), telegram_id, job_id, **quote)
         except FirstAttemptRejected as exc:
             raise HTTPException(exc.status, str(exc)) from exc
 

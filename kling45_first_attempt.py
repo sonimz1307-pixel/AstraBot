@@ -8,7 +8,6 @@ from kling45_pricing import calculate_kling45_price
 RESOLUTION = '480p'
 DURATION = 5
 MAX_TOKENS = 5
-DAILY_WINDOW_SECONDS = 24 * 60 * 60
 
 
 class FirstAttemptRejected(ValueError):
@@ -29,16 +28,10 @@ def kling45_generation_allowed(telegram_id):
     return kling45_public_enabled() or kling45_pilot_allowed(telegram_id)
 
 
-async def reserve_generation(redis, telegram_id, account_id, request_id, *, duration, resolution, max_tokens):
-    if not kling45_public_enabled():
-        return await reserve_first_attempt(redis, telegram_id, request_id, duration=duration,
-                                           resolution=resolution, max_tokens=max_tokens)
+def validate_public_generation(account_id, *, duration, resolution, max_tokens):
     _validate_quote(duration, resolution, max_tokens, allow_1080p=kling45_1080p_enabled())
     if type(account_id) is not int or account_id <= 0:
         raise FirstAttemptRejected(403, 'Войдите в аккаунт NABEX.')
-    key = f'nabex:kling45:daily:v1:{account_id}'
-    if not await redis.set(key, request_id, nx=True, ex=DAILY_WINDOW_SECONDS):
-        raise FirstAttemptRejected(409, 'Для Kling 4.5 доступна одна генерация за 24 часа на сайте и в Telegram.')
 
 
 async def reserve_first_attempt(redis, telegram_id, request_id, *, duration, resolution, max_tokens,

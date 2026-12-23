@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from kling45_first_attempt import FirstAttemptRejected, reserve_first_attempt, reserve_generation
+from kling45_first_attempt import FirstAttemptRejected, reserve_first_attempt, validate_public_generation
 from kling45_staging import Store, make_app, validate_environment
 from kling45_staging_limit import StagingPilotLimit
 from kling45_staging_pilot import Pilot
@@ -43,36 +43,17 @@ class FixturePilotTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(second.exception.status, 409)
             self.assertEqual(list(state.values()), ['workspace-attempt'])
 
-    async def test_public_daily_reservation_is_shared_by_account(self):
-        state = {}
-
-        def reserve(key, request_id, *, nx, ex):
-            self.assertTrue(nx)
-            self.assertEqual(ex, 86400)
-            return state.setdefault(key, request_id) == request_id
-
-        site = SimpleNamespace(set=AsyncMock(side_effect=reserve))
-        bot = SimpleNamespace(set=AsyncMock(side_effect=reserve))
-        quote = dict(duration=5, resolution='480p', max_tokens=5)
-        hd_quote = dict(duration=5, resolution='1080p', max_tokens=20)
+    def test_public_quotes_allow_multiple_generations_at_both_qualities(self):
+        sd = dict(duration=5, resolution='480p', max_tokens=5)
+        hd = dict(duration=5, resolution='1080p', max_tokens=20)
         with patch.dict(os.environ, {'KLING45_PUBLIC_ENABLED': '1', 'KLING45_1080P_ENABLED': '0'}):
-            with self.assertRaises(FirstAttemptRejected) as disabled:
-                await reserve_generation(site, None, 100, 'hd-disabled', **hd_quote)
-            self.assertEqual(disabled.exception.status, 400)
+            with self.assertRaises(FirstAttemptRejected):
+                validate_public_generation(1001, **hd)
         with patch.dict(os.environ, {'KLING45_PUBLIC_ENABLED': '1', 'KLING45_1080P_ENABLED': '1'}):
-            with self.assertRaises(FirstAttemptRejected) as over_limit:
-                await reserve_generation(site, None, 100, 'wrong-hd-quote', **{**hd_quote, 'max_tokens': 5})
-            self.assertEqual(over_limit.exception.status, 400)
-            site.set.assert_not_awaited()
-            await reserve_generation(site, None, 100, 'site', **hd_quote)
-            with self.assertRaises(FirstAttemptRejected) as repeat:
-                await reserve_generation(bot, 200, 100, 'bot', **quote)
-            self.assertEqual(repeat.exception.status, 409)
-            await reserve_generation(bot, 300, 300, 'other-account', **quote)
-            with self.assertRaises(FirstAttemptRejected) as reverse_repeat:
-                await reserve_generation(site, None, 300, 'second-site', **hd_quote)
-            self.assertEqual(reverse_repeat.exception.status, 409)
-        self.assertEqual(set(state.values()), {'site', 'other-account'})
+            with self.assertRaises(FirstAttemptRejected):
+                validate_public_generation(1001, **{**hd, 'max_tokens': 5})
+            for quote in (sd, hd, sd, hd):
+                validate_public_generation(1001, **quote)
 
     async def test_site_and_telegram_share_one_zero_spend_staging_slot(self):
         state = {}
@@ -202,6 +183,20 @@ class StagingTests(unittest.TestCase):
             payload = json.loads(db.execute('SELECT payload FROM provider_tasks').fetchone()['payload'])
         self.assertEqual(payload['input']['resolution'], '1080p')
         self.assertEqual(str(payload['input']['duration']), '5')
+
+    def test_distinct_workspace_requests_succeed_for_the_same_account(self):
+        accepted = []
+        for i, (resolution, cost) in enumerate((('480p', 5), ('1080p', 20), ('480p', 5))):
+            fields = dict(client_request_id=f'staging-distinct-{i}', resolution=resolution, max_tokens=cost)
+            generation, job = self.enqueue(**fields)
+            self.assertEqual(self.tick(job)['status'], 'completed')
+            self.assertEqual(self.enqueue(**fields), (generation, job))
+            report = self.report(generation)
+            self.assertEqual(report['ledger'], [{'amount': cost, 'refunded': 0}])
+            self.assertEqual(report['provider_creates'], 1)
+            accepted.append(generation)
+        self.assertEqual(len(set(accepted)), 3)
+        self.assertEqual(self.store.balance(1001), 100000 - 30)
 
     def test_failure_refunds_once_on_replayed_processing(self):
         generation, job = self.enqueue()
