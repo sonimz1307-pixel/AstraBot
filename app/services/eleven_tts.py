@@ -69,8 +69,9 @@ class ElevenTTS:
             "similarity_boost": settings.get("similarity_boost", 0.75),
             "style": settings.get("style", 0),
             "speed": settings.get("speed", 1),
-            "language_code": language_code or "",
         }
+        if model_id == "eleven_turbo_v2_5" and language_code:
+            inputs["language_code"] = language_code
 
         async with httpx.AsyncClient(timeout=60) as client:
             if not task_id:

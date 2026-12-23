@@ -10,6 +10,10 @@ const DEFAULT_VIDEO_STATE = JSON.parse(localStorage.getItem('astrabot:videoState
 const DEFAULT_IMAGE_STATE = JSON.parse(localStorage.getItem('astrabot:imageState') || '{}');
 const DEFAULT_VOICE_STATE = JSON.parse(localStorage.getItem('astrabot:voiceState') || '{}');
 const VOICE_FIXED_OUTPUT_FORMAT = 'mp3_44100_128';
+const VOICE_MODEL_OPTIONS = [
+  ['eleven_multilingual_v2', 'Eleven Multilingual v2'],
+  ['eleven_turbo_v2_5', 'Eleven Turbo v2.5'],
+];
 const DEFAULT_VOICE_HISTORY_STATE = JSON.parse(localStorage.getItem('astrabot:voiceHistoryState') || '{}');
 const DEFAULT_MUSIC_STATE = JSON.parse(localStorage.getItem('astrabot:musicState') || '{}');
 const DEFAULT_MUSIC_HISTORY_STATE = JSON.parse(localStorage.getItem('astrabot:musicHistoryState') || '{}');
@@ -413,7 +417,7 @@ video: {
   },
   voice: {
     voiceId: DEFAULT_VOICE_STATE.voiceId || '',
-    modelId: DEFAULT_VOICE_STATE.modelId || 'eleven_multilingual_v2',
+    modelId: supportedVoiceModel(DEFAULT_VOICE_STATE.modelId),
     outputFormat: VOICE_FIXED_OUTPUT_FORMAT,
     languageCode: DEFAULT_VOICE_STATE.languageCode || 'ru',
     manualVoiceSettings: !!DEFAULT_VOICE_STATE.manualVoiceSettings,
@@ -1738,6 +1742,14 @@ function voiceSettingsBadge(value, digits = 2) {
   return num.toFixed(digits).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
 }
 
+function supportedVoiceModel(modelId) {
+  return VOICE_MODEL_OPTIONS.some(([id]) => id === modelId) ? modelId : VOICE_MODEL_OPTIONS[0][0];
+}
+
+function voiceLanguageForRequest() {
+  return state.voice.modelId === 'eleven_turbo_v2_5' ? (state.voice.languageCode || 'auto') : 'auto';
+}
+
 function voiceLanguageLabel(languageCode = '') {
   const map = {
     auto: 'Авто',
@@ -1859,7 +1871,7 @@ function applyVoiceHistoryItemToWorkspace(item, options = {}) {
   state.voice.lastGeneratedAt = item.completed_at || item.created_at || '';
   state.voice.isGenerating = false;
   if (item.voice_id) state.voice.voiceId = item.voice_id;
-  if (item.model) state.voice.modelId = item.model;
+  if (item.model) state.voice.modelId = supportedVoiceModel(item.model);
   state.voice.outputFormat = VOICE_FIXED_OUTPUT_FORMAT;
   if (item.text) state.voice.text = item.text;
   saveState();
@@ -6072,10 +6084,7 @@ function renderVoiceInspector() {
   const voices = Array.isArray(state.voice.voices) ? state.voice.voices : [];
   const historyItems = Array.isArray(state.voiceHistory.items) ? state.voiceHistory.items : [];
   const selectedHistoryId = String(state.voiceHistory.selectedId || '').trim();
-  const modelOptions = [
-    ['eleven_multilingual_v2', 'Eleven Multilingual v2'],
-    ['eleven_turbo_v2_5', 'Eleven Turbo v2.5'],
-  ];
+  const languageCode = voiceLanguageForRequest();
   const languageOptions = [
     ['auto', 'Авто'],
     ['ru', 'Русский'],
@@ -6113,10 +6122,10 @@ function renderVoiceInspector() {
 
     <div class="inspector-card voice-config-card">
       <div class="voice-config-grid">
-        ${fieldSelect('Модель', 'voice_modelId', state.voice.modelId, modelOptions)}
-        ${fieldSelect('Язык', 'voice_languageCode', state.voice.languageCode || 'auto', languageOptions)}
+        ${fieldSelect('Модель', 'voice_modelId', state.voice.modelId, VOICE_MODEL_OPTIONS)}
+        ${state.voice.modelId === 'eleven_turbo_v2_5' ? fieldSelect('Язык', 'voice_languageCode', languageCode, languageOptions) : ''}
       </div>
-      <div class="help-text" style="margin-top:12px;">Текущий голос: <strong>${escapeHtml(selectedVoice?.name || 'не выбран')}</strong> · Язык: <strong>${escapeHtml(voiceLanguageLabel(state.voice.languageCode || 'auto'))}</strong></div>
+      <div class="help-text" style="margin-top:12px;">Текущий голос: <strong>${escapeHtml(selectedVoice?.name || 'не выбран')}</strong> · Язык: <strong>${escapeHtml(voiceLanguageLabel(languageCode))}</strong></div>
     </div>
 
     <div class="inspector-card voice-advanced-card ${state.voice.showAdvancedPanel ? 'open' : ''}">
@@ -9293,8 +9302,7 @@ async function loadVoices() {
       const res = await apiFetch('/api/tts/voices');
       const data = await res.json();
       state.voice.voices = Array.isArray(data) ? data : [];
-      const hasCurrentVoice = state.voice.voices.some((item) => item.voice_id === state.voice.voiceId);
-      if ((!state.voice.voiceId || !hasCurrentVoice) && state.voice.voices[0]) state.voice.voiceId = state.voice.voices[0].voice_id;
+      if (!state.voice.voiceId && state.voice.voices[0]) state.voice.voiceId = state.voice.voices[0].voice_id;
       saveState();
       render();
     } catch (e) {
@@ -10834,8 +10842,8 @@ async function runVoice() {
     toast('error', 'Нужен текст', 'Введи текст для озвучки.');
     return;
   }
-  if (!state.voice.voiceId) {
-    toast('error', 'Нужен голос', 'Сначала загрузи и выбери voice.');
+  if (!selectedVoiceData()) {
+    toast('error', 'Нужен голос', 'Выбери доступный голос в списке.');
     return;
   }
   state.voice.isGenerating = true;
@@ -10850,7 +10858,7 @@ async function runVoice() {
         voice_id: state.voice.voiceId,
         model_id: state.voice.modelId,
         output_format: VOICE_FIXED_OUTPUT_FORMAT,
-        language_code: state.voice.languageCode || 'auto',
+        language_code: voiceLanguageForRequest(),
         manual_voice_settings: !!state.voice.manualVoiceSettings,
         stability: Number(state.voice.stability),
         similarity_boost: Number(state.voice.similarityBoost),

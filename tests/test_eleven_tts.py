@@ -33,6 +33,10 @@ class ElevenTTSContractTests(unittest.IsolatedAsyncioTestCase):
                         body = json.loads(request.content)
                         self.assertEqual(body["model"], provider_model)
                         self.assertEqual(body["input"]["voice"], voice)
+                        if model == "eleven_turbo_v2_5":
+                            self.assertEqual(body["input"]["language_code"], "ru")
+                        else:
+                            self.assertNotIn("language_code", body["input"])
                         return httpx.Response(200, json={"code": 200, "data": {"taskId": "tts-fixture"}})
                     if request.url.path == "/api/v1/jobs/recordInfo":
                         self.assertEqual(request.url.params["taskId"], "tts-fixture")
@@ -48,6 +52,7 @@ class ElevenTTSContractTests(unittest.IsolatedAsyncioTestCase):
                            side_effect=lambda **kwargs: client_factory(transport=transport, **kwargs)):
                     audio = await ElevenTTS(api_key="mock-key").tts(
                         text="Проверка", voice_id=voice, model_id=model, output_format="mp3_44100_128",
+                        language_code="ru",
                     )
 
                 self.assertEqual(audio, b"test audio")
