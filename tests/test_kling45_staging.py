@@ -54,16 +54,24 @@ class FixturePilotTests(unittest.IsolatedAsyncioTestCase):
         site = SimpleNamespace(set=AsyncMock(side_effect=reserve))
         bot = SimpleNamespace(set=AsyncMock(side_effect=reserve))
         quote = dict(duration=5, resolution='480p', max_tokens=5)
-        with patch.dict(os.environ, {'KLING45_PUBLIC_ENABLED': '1'}):
+        hd_quote = dict(duration=5, resolution='1080p', max_tokens=20)
+        with patch.dict(os.environ, {'KLING45_PUBLIC_ENABLED': '1', 'KLING45_1080P_ENABLED': '0'}):
+            with self.assertRaises(FirstAttemptRejected) as disabled:
+                await reserve_generation(site, None, 100, 'hd-disabled', **hd_quote)
+            self.assertEqual(disabled.exception.status, 400)
+        with patch.dict(os.environ, {'KLING45_PUBLIC_ENABLED': '1', 'KLING45_1080P_ENABLED': '1'}):
             with self.assertRaises(FirstAttemptRejected) as over_limit:
-                await reserve_generation(site, None, 100, 'over-limit', **{**quote, 'max_tokens': 6})
+                await reserve_generation(site, None, 100, 'wrong-hd-quote', **{**hd_quote, 'max_tokens': 5})
             self.assertEqual(over_limit.exception.status, 400)
             site.set.assert_not_awaited()
-            await reserve_generation(site, None, 100, 'site', **quote)
+            await reserve_generation(site, None, 100, 'site', **hd_quote)
             with self.assertRaises(FirstAttemptRejected) as repeat:
                 await reserve_generation(bot, 200, 100, 'bot', **quote)
             self.assertEqual(repeat.exception.status, 409)
             await reserve_generation(bot, 300, 300, 'other-account', **quote)
+            with self.assertRaises(FirstAttemptRejected) as reverse_repeat:
+                await reserve_generation(site, None, 300, 'second-site', **hd_quote)
+            self.assertEqual(reverse_repeat.exception.status, 409)
         self.assertEqual(set(state.values()), {'site', 'other-account'})
 
     async def test_site_and_telegram_share_one_zero_spend_staging_slot(self):
@@ -190,6 +198,10 @@ class StagingTests(unittest.TestCase):
         download = self.client.get(report['generation']['download_url'])
         self.assertEqual(download.status_code, 200)
         self.assertIn(b'ftyp', download.content[:32])
+        with closing(self.store.db()) as db:
+            payload = json.loads(db.execute('SELECT payload FROM provider_tasks').fetchone()['payload'])
+        self.assertEqual(payload['input']['resolution'], '1080p')
+        self.assertEqual(str(payload['input']['duration']), '5')
 
     def test_failure_refunds_once_on_replayed_processing(self):
         generation, job = self.enqueue()
