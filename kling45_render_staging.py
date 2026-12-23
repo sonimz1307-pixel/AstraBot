@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import sys
+from contextlib import suppress
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
@@ -15,6 +16,7 @@ from redis import Redis
 from kling45_pilot_access import kling45_pilot_account_id
 from kling45_pricing import KLING45_TOKENS_PER_SEC, calculate_kling45_price
 from kling45_staging import Worker, make_app
+from kling45_staging_pilot import Pilot
 from kling45_workspace import Ports
 
 
@@ -151,11 +153,30 @@ def create_app():
     store = RenderStore()
     app = make_app(store, verify_env=False, account_id=store.account_id)
     app.router.routes[:] = [r for r in app.router.routes if r.path not in ('/health', '/staging/process/{job_id}')]
+    pilot = Pilot(store)
+    pilot.mount(app)
+
+    @app.on_event('startup')
+    async def start_telegram():
+        token = os.environ.get('KLING45_STAGE_BOT_TOKEN') or os.environ.get('TELEGRAM_BOT_TOKEN')
+        app.state.pilot_telegram = asyncio.create_task(pilot.poll(token)) if token else None
+
+    @app.on_event('shutdown')
+    async def stop_telegram():
+        task = app.state.pilot_telegram
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
     @app.middleware('http')
     async def require_token(request, call_next):
         read_only_preview = request.method == 'GET' and request.url.path in ('/health', '/staging/quote')
-        if not read_only_preview and not hmac.compare_digest(
+        pilot_routes = {
+            ('GET', '/staging/pilot'), ('GET', '/staging/pilot/login.js'),
+            ('POST', '/staging/pilot/session'), ('GET', '/staging/pilot/video'),
+        }
+        if not (read_only_preview or (request.method, request.url.path) in pilot_routes) and not hmac.compare_digest(
                 request.headers.get('authorization', '').encode(), f'Bearer {secret}'.encode()):
             return JSONResponse({'detail': 'Acceptance token required'}, status_code=401)
         return await call_next(request)
@@ -189,7 +210,8 @@ form{{display:grid;gap:.8rem}} label{{display:grid;gap:.25rem}} input,select,but
 <label>Длительность, сек.<input name="duration" type="number" min="3" max="45" required value="{duration}"></label>
 <button type="submit">Рассчитать цену</button></form>
 <p>Итого <strong>{tokens} ток.</strong> за {duration} сек. в {resolution}</p>
-<button disabled>Генерация отключена</button></html>'''
+<button disabled>Генерация отключена</button>
+<p><a href="/staging/pilot">Войти в закрытый пилот</a></p></html>'''
 
     @app.post('/staging/process/{job_id}')
     async def dispatch(job_id: UUID, request: Request):
