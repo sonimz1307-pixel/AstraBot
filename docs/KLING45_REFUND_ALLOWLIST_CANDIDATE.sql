@@ -5,76 +5,12 @@
 DO $guard$
 DECLARE
     rpc regprocedure := 'public.nabex_seedance25_refund_once(bigint,integer,text,uuid,jsonb,uuid)'::regprocedure;
-    old_body text := $old$
-declare
-    v_lock_key bigint;
-begin
-    if p_telegram_user_id is null or p_telegram_user_id <= 0 then
-        raise exception 'invalid telegram_user_id';
-    end if;
-    if p_amount is null or p_amount <= 0 then
-        raise exception 'refund amount must be positive';
-    end if;
-    if p_reason is null or btrim(p_reason) = '' then
-        raise exception 'refund reason is required';
-    end if;
-    if p_ref_id is null then
-        raise exception 'refund ref_id is required';
-    end if;
-    if p_ledger_id is null then
-        raise exception 'ledger id is required';
-    end if;
-
-    -- Serialize concurrent retries of the same refund without changing the
-    -- schema or adding a global unique index that could affect other generators.
-    v_lock_key := hashtextextended(
-        p_telegram_user_id::text || ':' || p_reason || ':' || p_ref_id::text,
-        0
-    );
-    perform pg_advisory_xact_lock(v_lock_key);
-
-    if exists (
-        select 1
-        from public.bot_balance_ledger
-        where reason = p_reason
-          and ref_id = p_ref_id
-        limit 1
-    ) then
-        return false;
-    end if;
-
-    insert into public.bot_user_balance (telegram_user_id, balance_tokens, updated_at)
-    values (p_telegram_user_id, p_amount, now())
-    on conflict (telegram_user_id) do update
-    set balance_tokens = coalesce(public.bot_user_balance.balance_tokens, 0) + excluded.balance_tokens,
-        updated_at = now();
-
-    insert into public.bot_balance_ledger (
-        id,
-        telegram_user_id,
-        delta_tokens,
-        reason,
-        ref_id,
-        meta
-    ) values (
-        p_ledger_id,
-        p_telegram_user_id,
-        p_amount,
-        p_reason,
-        p_ref_id,
-        coalesce(p_meta, '{}'::jsonb)
-    );
-
-    return true;
-end;
-$old$;
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = rpc
         AND p.prosecdef AND p.prorettype = 'boolean'::regtype
-        AND p.proconfig = ARRAY['search_path=public']
-        AND btrim(replace(p.prosrc, chr(13), ''), E'\n\t ') =
-            btrim(replace(old_body, chr(13), ''), E'\n\t ')
+        AND p.proconfig = ARRAY['search_path=pg_catalog, public, pg_temp']
+        AND md5(p.prosrc) = 'd2e4205a101b42d123c2cb32003868ee'
     ) THEN
         RAISE EXCEPTION 'REFUND_CANDIDATE_BASELINE_MISMATCH';
     END IF;
