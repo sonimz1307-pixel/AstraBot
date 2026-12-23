@@ -20,8 +20,11 @@ LOG = logging.getLogger(__name__)
 
 
 class Pilot:
-    def __init__(self, store):
+    def __init__(self, store, *, origin=ORIGIN, path='/staging/pilot', bot_name=BOT_NAME):
         self.store = store
+        self.origin = origin
+        self.path = path
+        self.bot_name = bot_name
 
     def key(self, purpose, value):
         digest = hashlib.sha256(value.encode()).hexdigest()
@@ -39,31 +42,31 @@ class Pilot:
         return read(self.key(purpose, value)) == str(self.store.account_id)
 
     def mount(self, app):
-        @app.get('/staging/pilot', response_class=HTMLResponse)
+        @app.get(self.path, response_class=HTMLResponse)
         async def page(request: Request):
             signed_in = self.allowed('pilot-session', request.cookies.get(COOKIE))
             content = (
                 '<video controls playsinline preload="metadata" style="max-width:100%" '
-                'src="/staging/pilot/video"></video>' if signed_in else
-                '<p>Откройте <a href="https://t.me/NabexStageBot?start=kling45">Nabex Stage Bot</a>'
+                f'src="{self.path}/video"></video>' if signed_in else
+                f'<p>Откройте <a href="https://t.me/{self.bot_name}?start=kling45">Telegram-бот NABEX</a>'
                 ' и отправьте /kling45. Бот пришлёт одноразовую ссылку для входа.</p>'
-                '<p id="status" role="status"></p><script src="/staging/pilot/login.js" defer></script>'
             )
             return HTMLResponse(
                 '<!doctype html><html lang="ru"><meta charset="utf-8">'
                 '<meta name="viewport" content="width=device-width, initial-scale=1">'
                 '<title>Kling 4.5 — закрытый пилот</title><h1>Kling 4.5 — закрытый пилот</h1>'
-                '<p>Тестовое видео без генерации и списаний.</p>' + content + '</html>',
+                '<p>Тестовое видео без генерации и списаний.</p>' + content
+                + f'<p id="status" role="status"></p><script src="{self.path}/login.js" defer></script></html>',
                 headers={'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'},
             )
 
-        @app.get('/staging/pilot/login.js')
+        @app.get(self.path + '/login.js')
         async def login_script():
             return Response("""
 const code = location.hash.slice(1);
 if (code) {
     history.replaceState(null, '', location.pathname);
-    fetch('/staging/pilot/session', {
+    fetch(location.pathname + '/session', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({code})
@@ -77,9 +80,9 @@ if (code) {
 }
 """, media_type='application/javascript')
 
-        @app.post('/staging/pilot/session')
+        @app.post(self.path + '/session')
         async def login(request: Request):
-            if request.headers.get('origin') != ORIGIN:
+            if request.headers.get('origin') != self.origin:
                 raise HTTPException(403, 'Access denied')
             try:
                 body = await request.json()
@@ -93,7 +96,7 @@ if (code) {
                                 max_age=3600, secure=True, httponly=True, samesite='strict')
             return response
 
-        @app.get('/staging/pilot/video')
+        @app.get(self.path + '/video')
         async def video(request: Request):
             if not self.allowed('pilot-session', request.cookies.get(COOKIE)):
                 raise HTTPException(403, 'Access denied')
@@ -105,7 +108,7 @@ if (code) {
         if not parts or message.get('chat', {}).get('type') != 'private':
             return
         command = parts[0].lower()
-        if command not in ('/kling45', f'/kling45@{BOT_NAME}') and parts != ['/start', 'kling45']:
+        if command not in ('/kling45', f'/kling45@{self.bot_name.lower()}') and parts != ['/start', 'kling45']:
             return
         sender = message.get('from', {})
         chat = message['chat'].get('id')
@@ -119,8 +122,8 @@ if (code) {
         with FIXTURE.open('rb') as video:
             await call('sendVideo', data={**params, 'caption': 'Kling 4.5 · тестовый MP4. Без списаний.'},
                        files={'video': ('kling45-test.mp4', video, 'video/mp4')})
-        await call('sendMessage', data={**params, 'text': 'Одноразовый вход на staging, 5 минут:\n'
-                                       + ORIGIN + '/staging/pilot#' + code,
+        await call('sendMessage', data={**params, 'text': 'Одноразовый вход, 5 минут:\n'
+                                       + self.origin + self.path + '#' + code,
                                        'disable_web_page_preview': 'true'})
 
     async def poll(self, token):

@@ -1,11 +1,56 @@
 import json
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
+from unittest.mock import Mock
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from kling45_staging import Store, make_app, validate_environment
+from kling45_staging_pilot import Pilot
+
+
+class FixturePilotTests(unittest.IsolatedAsyncioTestCase):
+    async def test_working_bot_delivers_mp4_and_single_use_link_only_to_owner(self):
+        grants = {}
+        redis = Mock()
+        redis.set.side_effect = lambda key, value, ex: grants.update({key: value})
+        redis.get.side_effect = grants.get
+        redis.getdel.side_effect = lambda key: grants.pop(key, None)
+        store = SimpleNamespace(account_id=101, redis=redis, key=lambda group, key: f'{group}:{key}')
+        origin = 'https://nabex.ru'
+        path = '/api/workspace/kling45-pilot'
+        pilot = Pilot(store, origin=origin, path=path, bot_name='NeiroAstraBot')
+        sent = []
+
+        async def send(method, *, data, files=None):
+            sent.append((method, data))
+            if files:
+                self.assertIn(b'ftyp', files['video'][1].read(32))
+
+        for user in (202, 101):
+            await pilot.command(send, {'text': '/kling45', 'from': {'id': user},
+                                       'chat': {'id': user, 'type': 'private'}})
+            if user == 202:
+                self.assertEqual(len(sent), 1)
+                self.assertIn('запрещён', sent[0][1]['text'])
+                self.assertFalse(grants)
+        self.assertEqual([method for method, _ in sent], ['sendMessage', 'sendVideo', 'sendMessage'])
+        link = sent[-1][1]['text'].splitlines()[-1]
+        self.assertTrue(link.startswith(origin + path + '#'))
+        code = {'code': link.split('#', 1)[1]}
+        app = FastAPI()
+        pilot.mount(app)
+        with TestClient(app, base_url=origin) as owner, TestClient(app, base_url=origin) as visitor:
+            self.assertEqual(visitor.get(path + '/video').status_code, 403)
+            response = owner.post(path + '/session', json=code, headers={'Origin': origin})
+            self.assertEqual(response.status_code, 204)
+            self.assertIn('HttpOnly', response.headers['set-cookie'])
+            self.assertIn(b'ftyp', owner.get(path + '/video').content[:32])
+            self.assertEqual(visitor.post(path + '/session', json=code,
+                                          headers={'Origin': origin}).status_code, 403)
 
 
 class StagingTests(unittest.TestCase):
