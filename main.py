@@ -244,6 +244,12 @@ from happywan_billing import (
     mark_happywan_refund_pending, mark_happywan_refund_reconciled,
 )
 from app.routers.tts import router as tts_router
+from app.services.eleven_tts import (
+    KIE_TTS_FEMALE_VOICES,
+    KIE_TTS_MALE_VOICES,
+    KIE_TTS_VOICE_IDS,
+    KIE_TTS_VOICE_UNAVAILABLE,
+)
 from app.services.video_editor_service import create_workspace_upload_record, probe_media
 
 app = FastAPI()
@@ -5478,29 +5484,14 @@ def _tts_gender_keyboard() -> dict:
         "one_time_keyboard": False,
         "selective": False,
     }
-# ---- TTS voices (curated) ----
-_TTS_VOICES_MALE = [
-    {"voice_id": "huXlXYhtMIZkTYxM93t6", "name": "Масон"},
-    {"voice_id": "kwajW3Xh5svCeKU5ky2S", "name": "Дмитрий"},
-    {"voice_id": "gJEfHTTiifXEDmO687lC", "name": "Принц Нур"},
-    {"voice_id": "oKxkBkm5a8Bmrd1Whf2c", "name": "Нур"},
-    {"voice_id": "3EuKHIEZbSzrHGNmdYsx", "name": "Николай"},
-]
-
-_TTS_VOICES_FEMALE = [
-    {"voice_id": "IO0VLmDxIb8N5msewtV4", "name": "Анна"},
-    {"voice_id": "gCqVHuQpLDMkHrGiG95I", "name": "Татьяна"},
-    {"voice_id": "OowtKaZH9N7iuGbsd00l", "name": "Вероника"},
-]
-
 # Быстрый индекс по названию кнопки -> voice
 _TTS_BY_BTN = {}
-for _v in (_TTS_VOICES_MALE + _TTS_VOICES_FEMALE):
+for _v in (KIE_TTS_MALE_VOICES + KIE_TTS_FEMALE_VOICES):
     _TTS_BY_BTN[f"🎙 {_v['name']}"] = _v
 
 
 def _tts_voices_keyboard(gender: str) -> dict:
-    voices = _TTS_VOICES_MALE if gender == "male" else _TTS_VOICES_FEMALE
+    voices = KIE_TTS_MALE_VOICES if gender == "male" else KIE_TTS_FEMALE_VOICES
 
     rows = []
     row = []
@@ -14703,6 +14694,11 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         )
         return {"ok": True}
         
+    if st.get("mode") == "tts_choose_voice" and incoming_text.startswith("🎙 "):
+        gender = (st.get("tts") or {}).get("gender", "male")
+        await tg_send_message(chat_id, KIE_TTS_VOICE_UNAVAILABLE, reply_markup=_tts_voices_keyboard(gender))
+        return {"ok": True}
+
     if incoming_text in ("Фото будущего", "📸 Фото будущего"):
         # Подменю: объединённая точка входа в фото-режимы
         st.pop("photo_submenu", None)
@@ -21004,6 +21000,12 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             tts = st.get("tts") or {}
             voice_id = (tts.get("voice_id") or "").strip()
             voice_name = (tts.get("name") or "голос").strip()
+            if voice_id not in KIE_TTS_VOICE_IDS:
+                st["mode"] = "tts_choose_gender"
+                st["tts"] = {}
+                st["ts"] = _now()
+                await tg_send_message(chat_id, KIE_TTS_VOICE_UNAVAILABLE, reply_markup=_tts_gender_keyboard())
+                return {"ok": True}
 
             user_text = (incoming_text or "").strip()
             if not user_text:

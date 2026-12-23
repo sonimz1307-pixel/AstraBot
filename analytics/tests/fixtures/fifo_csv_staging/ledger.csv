@@ -1,0 +1,14 @@
+﻿entry,owner,at,kind,reason,delta_tokens,reference
+entry_1,owner_1,2026-01-01T00:00:00+00:00,purchase,yookassa_topup,5,ref_1
+entry_2,owner_1,2026-01-01T01:00:00+00:00,debit,suno_generation,-1,ref_6
+entry_3,owner_1,2026-01-01T02:00:00+00:00,refund,suno_refund,1,ref_6
+entry_4,owner_1,2026-01-02T00:00:00+00:00,bonus,welcome_bonus,2,ref_7
+entry_5,owner_2,2026-01-03T00:00:00+00:00,purchase,yookassa_topup,4,ref_3
+entry_6,owner_1,2026-01-04T00:00:00+00:00,debit,suno_generation,-1,ref_5
+entry_7,owner_1,2026-01-05T00:00:00+00:00,debit,suno_generation,-2,ref_4
+entry_8,owner_1,2026-12-22T23:00:07.256595+00:00,transfer_out,balance_merge_debit,-4,ref_2
+entry_9,owner_2,2026-12-22T23:00:07.256595+00:00,transfer_in,balance_merge_credit,4,ref_2
+entry_10,owner_2,2026-12-22T23:00:07.306595+00:00,refund,suno_refund,1,ref_4
+entry_11,owner_2,2026-12-22T23:00:07.356595+00:00,debit,workspace_music,-5,ref_9
+entry_12,owner_2,2026-12-22T23:00:07.456595+00:00,refund,workspace_music_refund,5,ref_9
+entry_13,owner_2,2026-12-22T23:00:08.256595+00:00,debit,workspace_music,-6,ref_8

@@ -55,7 +55,7 @@ from kie_claude_chat import (
     normalize_kie_claude_model,
 )
 from app.routers.tts import ALLOWED_VOICE_IDS, ALLOWED_VOICES
-from app.services.eleven_tts import ElevenTTS
+from app.services.eleven_tts import ElevenTTS, KIE_TTS_VOICE_UNAVAILABLE
 from app.services.google_auth import GoogleAuthError, get_google_client_id, verify_google_id_token
 from app.services.telegram_webauth import TelegramWebAuthError, validate_telegram_login_data
 from app.services.max_webauth import (
@@ -9250,7 +9250,7 @@ async def workspace_tts_voices(user: Dict[str, Any] = Depends(get_current_worksp
 @router.post("/tts/run")
 async def workspace_tts_run(payload: TTSGenerateIn, user: Dict[str, Any] = Depends(get_current_workspace_user)) -> Dict[str, Any]:
     if payload.voice_id not in ALLOWED_VOICE_IDS:
-        raise HTTPException(status_code=400, detail="voice_id is not allowed")
+        raise HTTPException(status_code=400, detail=KIE_TTS_VOICE_UNAVAILABLE)
     if payload.model_id not in _WORKSPACE_TTS_ALLOWED_MODELS:
         raise HTTPException(status_code=400, detail="model_id is not allowed")
     # Older Voice Studio builds always sent 192 kbps. Store the format KIE can return.
@@ -10223,7 +10223,7 @@ async def workspace_image_action(
 
 async def workspace_tts_generate(payload: TTSGenerateIn, user: Dict[str, Any] = Depends(get_current_workspace_user)) -> Response:
     if payload.voice_id not in ALLOWED_VOICE_IDS:
-        raise HTTPException(status_code=400, detail="voice_id is not allowed")
+        raise HTTPException(status_code=400, detail=KIE_TTS_VOICE_UNAVAILABLE)
     if payload.model_id not in _WORKSPACE_TTS_ALLOWED_MODELS:
         raise HTTPException(status_code=400, detail="model_id is not allowed")
     if payload.output_format not in _WORKSPACE_TTS_ALLOWED_FORMATS:

@@ -7,24 +7,16 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from app.services.eleven_tts import ElevenTTS
+from app.services.eleven_tts import (
+    ElevenTTS,
+    KIE_TTS_VOICES as ALLOWED_VOICES,
+    KIE_TTS_VOICE_IDS as ALLOWED_VOICE_IDS,
+    KIE_TTS_VOICE_UNAVAILABLE,
+)
 from app.routers.prompts_admin import _check_telegram_init_data
 from free_plan_limits import FEATURE_TTS, FreePlanLimitError, consume_free_usage, free_limit_http_detail, release_free_usage, validate_free_tts_text
 
 router = APIRouter(prefix="/api/tts", tags=["tts"])
-
-# ---- Your curated catalog (shown to users) ----
-ALLOWED_VOICES: List[Dict[str, Any]] = [
-    {"voice_id": "huXlXYhtMIZkTYxM93t6", "name": "Масон"},
-    {"voice_id": "IO0VLmDxIb8N5msewtV4", "name": "Анна"},
-    {"voice_id": "gCqVHuQpLDMkHrGiG95I", "name": "Татьяна"},
-    {"voice_id": "OowtKaZH9N7iuGbsd00l", "name": "Вероника"},
-    {"voice_id": "kwajW3Xh5svCeKU5ky2S", "name": "Дмитрий"},
-    {"voice_id": "gJEfHTTiifXEDmO687lC", "name": "Принц Нур"},
-    {"voice_id": "oKxkBkm5a8Bmrd1Whf2c", "name": "Нур"},
-    {"voice_id": "3EuKHIEZbSzrHGNmdYsx", "name": "Николай"},
-]
-ALLOWED_VOICE_IDS = {v["voice_id"] for v in ALLOWED_VOICES}
 
 # Lazy init: don't crash on import if env isn't set (tests, etc.)
 _tts: Optional[ElevenTTS] = None
@@ -101,7 +93,7 @@ async def generate(
 ):
     """Generate TTS audio bytes (mp3 by default)."""
     if payload.voice_id not in ALLOWED_VOICE_IDS:
-        raise HTTPException(status_code=400, detail="voice_id is not allowed")
+        raise HTTPException(status_code=400, detail=KIE_TTS_VOICE_UNAVAILABLE)
 
     user_id = _uid_from_initdata(x_tg_initdata) if str(x_tg_initdata or "").strip() else _safe_uid(payload.uid, uid, x_uid)
     _consume_tts_limit(user_id, payload.text)
