@@ -251,7 +251,12 @@ from app.services.eleven_tts import (
 )
 from app.services.video_editor_service import create_workspace_upload_record, probe_media
 
+from kling45_production_pilot import production_pilot
+
 app = FastAPI()
+kling45_fixture = production_pilot()
+if kling45_fixture is not None:
+    kling45_fixture.mount(app)
 
 # CORS: production must allow only real frontends.
 # Website frontend: https://nabex.ru / https://www.nabex.ru
