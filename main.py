@@ -5282,7 +5282,19 @@ async def _handle_kling45_entry_message(message: Dict[str, Any]) -> bool:
     parts = text.split(maxsplit=1)
     command = parts[0].split("@", 1)[0] if parts else ""
     requested = command == "/kling45" or text in {"kling 4.5", "🎬 kling 4.5"}
-    requested = requested or (command == "/start" and len(parts) == 2 and parts[1] == "kling45")
+    resolution = parts[1] if command == "/kling45" and len(parts) == 2 else "480p"
+    if command == "/start" and len(parts) == 2 and parts[1] in {"kling45", "kling45_1080p"}:
+        requested = True
+        resolution = "1080p" if parts[1] == "kling45_1080p" else "480p"
+    web_data = message.get("web_app_data")
+    if isinstance(web_data, dict):
+        try:
+            payload = json.loads(web_data.get("data") or "")
+        except (ValueError, TypeError):
+            payload = None
+        if isinstance(payload, dict) and payload.get("action") == "open_kling45":
+            requested = True
+            resolution = payload.get("resolution")
     if not requested:
         return False
     chat, sender = message.get("chat") or {}, message.get("from") or {}
@@ -5308,7 +5320,6 @@ async def _handle_kling45_entry_message(message: Dict[str, Any]) -> bool:
     if not kling45_generation_allowed(user_id):
         await tg_send_message(chat_id, "Доступ к закрытому пилоту Kling 4.5 ограничен.")
         return True
-    resolution = parts[1] if command == "/kling45" and len(parts) == 2 else "480p"
     supports_hd = kling45_1080p_enabled()
     if resolution != "480p" and (resolution != "1080p" or not supports_hd):
         await tg_send_message(chat_id, "Выберите /kling45 или /kling45 1080p." if supports_hd else "Доступно 480p. Используйте /kling45.")

@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import ast
+import json
 import os
+from pathlib import Path
+from typing import Any, Dict
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -29,6 +33,40 @@ class Kling45TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
 
     def _state(self):
         return {"mode": "kling45_wait_prompt", "kling45_settings": {"duration": 5, "resolution": "480p"}}
+
+    async def test_miniapp_and_deep_link_select_quality_without_starting_generation(self):
+        main = Path(__file__).resolve().parents[1] / "main.py"
+        entry = next(node for node in ast.parse(main.read_text(encoding="utf-8")).body
+                     if getattr(node, "name", None) == "_handle_kling45_entry_message")
+        state = {}
+        send = AsyncMock()
+        from kling45_pricing import KLING45_TOKENS_PER_SEC, calculate_kling45_price
+
+        namespace = {
+            "Dict": Dict, "Any": Any, "json": json,
+            "_telegram_message_text": lambda message: message.get("text", ""),
+            "tg_send_message": send, "_main_menu_for": lambda _: None,
+            "_set_mode": lambda _chat, _user, mode: state.update(mode=mode),
+            "_ensure_state": lambda _chat, _user: state,
+            "kling45_fixture": None, "kling45_telegram_enabled": lambda: True,
+            "kling45_1080p_enabled": lambda: True, "kling45_generation_allowed": lambda _: True,
+            "KLING45_TOKENS_PER_SEC": KLING45_TOKENS_PER_SEC, "calculate_kling45_price": calculate_kling45_price,
+        }
+        exec(compile(ast.Module(body=[entry], type_ignores=[]), str(main), "exec"), namespace)
+        handle = namespace[entry.name]
+        message = {"chat": {"type": "private", "id": 10}, "from": {"id": 10}}
+        for resolution, cost in [("480p", 5), ("1080p", 20)]:
+            payload = json.dumps({"action": "open_kling45", "resolution": resolution, "max_tokens": 0})
+            self.assertTrue(await handle({**message, "web_app_data": {"data": payload}}))
+            self.assertEqual(state["mode"], "kling45_wait_prompt")
+            self.assertEqual(state["kling45_settings"], {"duration": 5, "resolution": resolution})
+            self.assertIn(f"{resolution} · 5 сек · {cost} ток.", send.await_args.args[1])
+        self.assertTrue(await handle({**message, "text": "/start kling45_1080p"}))
+        self.assertEqual(state["kling45_settings"]["resolution"], "1080p")
+        state.clear()
+        rejected = json.dumps({"action": "open_kling45", "resolution": "4k"})
+        self.assertTrue(await handle({**message, "web_app_data": {"data": rejected}}))
+        self.assertEqual(state, {})
 
     async def test_disabled_flag_never_charges_or_enqueues(self):
         deps = self._deps()
