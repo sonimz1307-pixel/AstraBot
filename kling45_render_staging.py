@@ -12,6 +12,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from redis import Redis
 
+from kling45_pilot_access import kling45_pilot_account_id
 from kling45_pricing import KLING45_TOKENS_PER_SEC, calculate_kling45_price
 from kling45_staging import Worker, make_app
 from kling45_workspace import Ports
@@ -26,6 +27,9 @@ class RenderStore:
     def __init__(self):
         if os.environ.get('KLING45_RENDER_SYNTHETIC') != '1':
             raise RuntimeError('Explicit synthetic Render mode required')
+        self.account_id = kling45_pilot_account_id()
+        if self.account_id is None:
+            raise RuntimeError('A single verified pilot Telegram account is required')
         if os.environ['SUPABASE_URL'].rstrip('/') != SUPABASE_URL:
             raise RuntimeError('Unexpected Supabase project')
         redis_url = os.environ['REDIS_URL']
@@ -41,7 +45,7 @@ class RenderStore:
         self.db = httpx.Client(base_url=SUPABASE_URL + '/rest/v1/', timeout=8,
                                headers={'apikey': credential, 'Authorization': f'Bearer {credential}'},
                                trust_env=False)
-        self.balance(1001)
+        self.balance(self.account_id)
 
     def key(self, group, ident):
         return f'{self.prefix}{group}:{ident}'
@@ -124,7 +128,7 @@ class RenderStore:
                      enqueue_proof=self.enqueue_proof)
 
     def report(self, ident):
-        row = self.find(1001, ident)
+        row = self.find(self.account_id, ident)
         if not row:
             raise HTTPException(404, 'Unknown synthetic generation')
         job_id = self.get('job_for', ident)
@@ -145,7 +149,7 @@ def create_app():
     if len(secret) < 32:
         raise RuntimeError('A dedicated acceptance token is required')
     store = RenderStore()
-    app = make_app(store, verify_env=False)
+    app = make_app(store, verify_env=False, account_id=store.account_id)
     app.router.routes[:] = [r for r in app.router.routes if r.path not in ('/health', '/staging/process/{job_id}')]
 
     @app.middleware('http')

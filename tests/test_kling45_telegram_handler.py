@@ -8,6 +8,11 @@ import kling45_telegram_handler as handler
 
 
 class Kling45TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        context = patch.dict(os.environ, {"KLING45_PILOT_TELEGRAM_ID": "10"})
+        context.start()
+        self.addCleanup(context.stop)
+
     def _deps(self):
         return {
             "tg_send_message": AsyncMock(),
@@ -33,6 +38,19 @@ class Kling45TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(handled)
         charge.assert_not_called()
         enqueue.assert_not_awaited()
+
+    async def test_other_account_cannot_reuse_pilot_prompt_state(self):
+        deps = self._deps()
+        with patch.dict(os.environ, {"KLING45_TG_ENABLED": "1", "KLING45_TG_BILLING_READY": "1"}), \
+             patch.object(handler, "charge_kling45_once") as charge, \
+             patch.object(handler, "enqueue_reliable_job", new=AsyncMock()) as enqueue:
+            handled = await handler.handle_kling45_wait_prompt(
+                chat_id=11, user_id=11, incoming_text="cinematic city", st=self._state(), deps=deps
+            )
+        self.assertTrue(handled)
+        charge.assert_not_called()
+        enqueue.assert_not_awaited()
+        self.assertIn("ограничен", deps["tg_send_message"].await_args.args[1])
 
     async def test_feature_flag_alone_never_charges_without_billing_readiness(self):
         deps = self._deps()

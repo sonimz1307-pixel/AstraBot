@@ -209,7 +209,7 @@ class Worker:
         return {'status': terminal}
 
 
-def make_app(store=None, *, verify_env=True):
+def make_app(store=None, *, verify_env=True, account_id=1001):
     if verify_env:
         validate_environment()
     if store is None:
@@ -241,7 +241,7 @@ def make_app(store=None, *, verify_env=True):
         if fields.get('provider', 'kling45') != 'kling45':
             raise HTTPException(400, 'This isolated staging accepts Kling 4.5 only')
         try:
-            return await submit(fields, 1001, store.ports())
+            return await submit(fields, account_id, store.ports())
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 

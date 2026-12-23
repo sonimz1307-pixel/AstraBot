@@ -43,6 +43,14 @@ def main():
     if render:
         assert health['database'] == 'nabex-trends-staging'
         assert health['redis'] == 'nabex-redis-stage' and health['worker_ready'] is True
+        denied = Request(base + '/api/workspace/video/run',
+                         data=b'{"provider":"kling45","user_id":1001}',
+                         headers={'Content-Type': 'application/json', 'Authorization': 'Bearer unauthorized'})
+        try:
+            with urlopen(denied, timeout=15):
+                raise AssertionError('An untrusted account reached the staging generation endpoint')
+        except HTTPError as error:
+            assert error.code == 401
     if args.expected_revision:
         assert health['revision'] == args.expected_revision, health['revision']
     results = []
@@ -58,6 +66,8 @@ def main():
         assert accepted['cost_tokens'] == expected_cost, accepted
         ident = accepted['generation_id']
         report = request('/staging/report/' + ident)
+        if render:
+            assert report['generation']['user_id'] == os.environ['KLING45_PILOT_TELEGRAM_ID']
         job = report['jobs'][0]['id']
         first = request('/staging/process/' + job, {'scenario': 'success' if scenario == 'image_success' else scenario})
         second = request('/staging/process/' + job, {'scenario': 'success'})
