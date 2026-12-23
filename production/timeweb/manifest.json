@@ -47,9 +47,9 @@
       "bytes": 18514
     },
     "app.js": {
-      "sha256": "6ce245928c01602eb75cdcd3d24277c044c39fecbbc2cf05b1ee87ed80fa2982",
-      "bytes": 626779,
-      "previous_sha256": "3c2dbcc9ba287d9dbd17de24b9377975bd07febb3c807db40747e82d0606dfd8"
+      "sha256": "f6d96604ac8f6520ec5a89e8b697a912b1d3619abb393d5ea2cefce3747f953a",
+      "bytes": 626966,
+      "previous_sha256": "6ce245928c01602eb75cdcd3d24277c044c39fecbbc2cf05b1ee87ed80fa2982"
     },
     "blog/ai-video-dlya-reklamy-i-marketpleysov-kak-bystro-sdelat-product-video/index.html": {
       "sha256": "429d6a3026a8a5365bdff333b66579c465c7c36e91c040c6b28e226e1c41cd64",
@@ -200,9 +200,9 @@
       "bytes": 54
     },
     "index.html": {
-      "sha256": "f126315930ec4c66856571746b9128cec3e32aaafc765b2c0ac0bd86399d831c",
-      "bytes": 97003,
-      "previous_sha256": "1fe99c19d271570dfa0090bcbf067d533c7ceb5a7483bdce9af019cd0dc0a011"
+      "sha256": "1bb8c970b78bcc90fc2895391e1165085e06d7526ac78792994d4c445e05389a",
+      "bytes": 97011,
+      "previous_sha256": "f126315930ec4c66856571746b9128cec3e32aaafc765b2c0ac0bd86399d831c"
     },
     "kling4/app.js": {
       "sha256": "7b6372c65d489af9968aefc1cfc9a48b2071d11df56aa41b9783041474a3787d",
