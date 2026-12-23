@@ -6,6 +6,7 @@ from typing import Any, Awaitable, Callable, Dict
 from uuid import uuid4
 
 from billing_db import ensure_user_row
+from kling45_first_attempt import DURATION, MAX_TOKENS, RESOLUTION, FirstAttemptRejected, reserve_first_attempt
 from kling45_kie import normalize_kling45_prompt
 from kling45_pilot_access import kling45_pilot_allowed
 from kling45_billing import (
@@ -14,7 +15,7 @@ from kling45_billing import (
     refund_kling45_once,
 )
 from kling45_pricing import calculate_kling45_price, normalize_kling45_price_duration, normalize_kling45_price_resolution
-from queue_redis import enqueue_reliable_job, reliable_job_was_enqueued
+from queue_redis import enqueue_reliable_job, get_redis, reliable_job_was_enqueued
 
 
 def kling45_telegram_enabled() -> bool:
@@ -74,8 +75,8 @@ async def handle_kling45_wait_prompt(
 
     settings = st.get("kling45_settings") if isinstance(st.get("kling45_settings"), dict) else {}
     try:
-        duration = normalize_kling45_price_duration(settings.get("duration") or 5)
-        resolution = normalize_kling45_price_resolution(settings.get("resolution") or "1080p")
+        duration = normalize_kling45_price_duration(settings.get("duration") or DURATION)
+        resolution = normalize_kling45_price_resolution(settings.get("resolution") or RESOLUTION)
         tokens = calculate_kling45_price(resolution, duration)
     except (TypeError, ValueError) as exc:
         await tg_send_message(chat_id, f"Проверь параметры Kling 4.5: {exc}", reply_markup=main_menu(user_id))
@@ -85,6 +86,16 @@ async def handle_kling45_wait_prompt(
     job_id = str(uuid4())
     charge = None
     queue_name = str(deps.get("queue_name") or os.getenv("KLING45_QUEUE_NAME", "kling45"))
+    try:
+        await reserve_first_attempt(await get_redis(queue_name), user_id, job_id,
+                                    duration=duration, resolution=resolution, max_tokens=MAX_TOKENS)
+    except FirstAttemptRejected as exc:
+        await tg_send_message(chat_id, str(exc), reply_markup=main_menu(user_id))
+        return True
+    except Exception:
+        await tg_send_message(chat_id, "Kling 4.5 недоступен. Списание не выполнялось.",
+                              reply_markup=main_menu(user_id))
+        return True
     try:
         await asyncio.to_thread(ensure_user_row, int(user_id))
         charge = await asyncio.to_thread(

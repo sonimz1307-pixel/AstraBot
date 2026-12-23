@@ -1,18 +1,94 @@
+import asyncio
 import json
+import os
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from kling45_first_attempt import FirstAttemptRejected, reserve_first_attempt
 from kling45_staging import Store, make_app, validate_environment
+from kling45_staging_limit import StagingPilotLimit
 from kling45_staging_pilot import Pilot
 
 
 class FixturePilotTests(unittest.IsolatedAsyncioTestCase):
+    async def test_first_billable_attempt_reservation_survives_handler_restart(self):
+        state = {}
+        def reserve(key, request_id, *, nx):
+            self.assertTrue(nx)
+            if key in state:
+                return False
+            state[key] = request_id
+            return True
+
+        website = SimpleNamespace(set=AsyncMock(side_effect=reserve))
+        restarted_bot = SimpleNamespace(set=AsyncMock(side_effect=reserve))
+        budget = dict(duration=5, resolution='480p', max_tokens=5)
+        with patch.dict(os.environ, {'KLING45_PILOT_TELEGRAM_ID': '101'}):
+            with self.assertRaises(FirstAttemptRejected) as outsider:
+                await reserve_first_attempt(website, 202, 'outsider', **budget)
+            self.assertEqual(outsider.exception.status, 403)
+            with self.assertRaises(FirstAttemptRejected) as over_limit:
+                await reserve_first_attempt(website, 101, 'expensive', **{**budget, 'max_tokens': 6})
+            self.assertEqual(over_limit.exception.status, 400)
+            website.set.assert_not_awaited()
+            await reserve_first_attempt(website, 101, 'workspace-attempt', **budget)
+            with self.assertRaises(FirstAttemptRejected) as second:
+                await reserve_first_attempt(restarted_bot, 101, 'telegram-attempt', **budget)
+            self.assertEqual(second.exception.status, 409)
+            self.assertEqual(list(state.values()), ['workspace-attempt'])
+
+    async def test_site_and_telegram_share_one_zero_spend_staging_slot(self):
+        state = {}
+        redis = Mock()
+        def reserve(key, value, *, nx, ex):
+            self.assertTrue(nx)
+            self.assertEqual(ex, 30)
+            if key in state:
+                return False
+            state[key] = value
+            return True
+        def release(script, count, key, attempt):
+            if state.get(key) == attempt:
+                state.pop(key)
+        redis.set.side_effect = reserve
+        redis.eval.side_effect = release
+        store = SimpleNamespace(account_id=101, redis=redis, key=lambda group, key: f'{group}:{key}')
+        limit = StagingPilotLimit(store)
+        entered, finish = asyncio.Event(), asyncio.Event()
+        async def hold():
+            entered.set()
+            await finish.wait()
+        limit.simulate = hold
+        pilot = Pilot(store, staging_limit=limit)
+        sent = []
+        async def send(method, *, data):
+            sent.append(data['text'])
+        def message(user):
+            return {'text': '/kling45_pilot', 'from': {'id': user},
+                    'chat': {'id': user, 'type': 'private'}}
+        await pilot.command(send, message(202))
+        self.assertIn('запрещён', sent.pop())
+        self.assertEqual((await limit.submit(101, resolution='1080p'))[0], 400)
+        self.assertEqual((await limit.submit(101, duration=6))[0], 400)
+        self.assertEqual((await limit.submit(101, max_tokens=6))[0], 400)
+        self.assertFalse(state)
+        bot = asyncio.create_task(pilot.command(send, message(101)))
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            self.assertEqual((await limit.submit(101))[0], 409)
+        finally:
+            finish.set()
+            await bot
+        self.assertIn('Списано 0', sent.pop())
+        self.assertFalse(state)
+        self.assertEqual((await limit.submit(101))[0], 200)
+
     async def test_working_bot_delivers_mp4_and_single_use_link_only_to_owner(self):
         grants = {}
         redis = Mock()

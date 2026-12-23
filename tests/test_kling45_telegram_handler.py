@@ -12,6 +12,9 @@ class Kling45TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
         context = patch.dict(os.environ, {"KLING45_PILOT_TELEGRAM_ID": "10"})
         context.start()
         self.addCleanup(context.stop)
+        redis = patch.object(handler, "get_redis", new=AsyncMock())
+        self.addCleanup(redis.stop)
+        redis.start().return_value.set.return_value = True
 
     def _deps(self):
         return {
@@ -25,7 +28,7 @@ class Kling45TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
         }
 
     def _state(self):
-        return {"mode": "kling45_wait_prompt", "kling45_settings": {"duration": 5, "resolution": "1080p"}}
+        return {"mode": "kling45_wait_prompt", "kling45_settings": {"duration": 5, "resolution": "480p"}}
 
     async def test_disabled_flag_never_charges_or_enqueues(self):
         deps = self._deps()
@@ -103,7 +106,7 @@ class Kling45TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
         charge.assert_called_once()
         self.assertEqual(job_capture["kind"], "tg_kling45_video_run")
         self.assertEqual(job_capture["prompt"], "cinematic city")
-        self.assertEqual(job_capture["charge_tokens"], 20)
+        self.assertEqual(job_capture["charge_tokens"], 5)
 
     async def test_uncertain_enqueue_keeps_charge_and_warns_do_not_retry(self):
         deps = self._deps()

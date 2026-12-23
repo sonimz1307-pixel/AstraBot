@@ -5312,7 +5312,7 @@ async def _handle_kling45_entry_message(message: Dict[str, Any]) -> bool:
     await tg_send_message(
         chat_id,
         f"🎬 Kling 4.5 Preview\n{tariff}\n"
-        f"Режим пилота: 1080p · 5 сек · {pilot_cost} ток. Пришли текстовый prompt.",
+        "Первая попытка: 480p · 5 сек · 5 ток. Пришли текстовый prompt.",
         reply_markup=_main_menu_for(user_id),
     )
     return True

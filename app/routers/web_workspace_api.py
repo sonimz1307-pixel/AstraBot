@@ -6616,7 +6616,7 @@ async def workspace_video_run(
         if not kling45_pilot_allowed(user.get("linked_telegram_user_id")):
             raise HTTPException(403, "Kling 4.5 is available only to the closed pilot account.")
         from kling45_workspace import submit_live_form
-        return await submit_live_form(form, uid)
+        return await submit_live_form(form, uid, user.get("linked_telegram_user_id"))
     if provider == "seedance25" and not SEEDANCE25_WORKSPACE_GENERATION_ENABLED:
         raise HTTPException(
             status_code=503,
