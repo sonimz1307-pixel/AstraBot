@@ -546,6 +546,13 @@
       }
     }
 
+    .kling-launcher {
+      width: 100%; margin: 0 0 14px; padding: 15px; border: 1px solid #d6ba86;
+      border-radius: 14px; background: #252018; color: #f4dfb8; text-align: left;
+      font: inherit; cursor: pointer;
+    }
+    #kling45Settings { margin: 0 0 14px; }
+    #continueKling45 { margin: 12px 0 0; }
   </style>
 
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -644,9 +651,21 @@
     <div id="klingBlock" style="display:none;">
       <div class="card">
         <h3>Kling — версия</h3>
-        <button type="button" id="openKling4" style="width:100%;margin:0 0 14px;padding:15px;border:1px solid #d6ba86;border-radius:14px;background:#252018;color:#f4dfb8;text-align:left;font:inherit;cursor:pointer;">
+        <button type="button" id="openKling4" class="kling-launcher">
           <strong>Kling 4.0</strong><br><small>Текст, референсы и ключевые кадры · 3–30 сек · 720p / 1080p →</small>
         </button>
+        <button type="button" id="openKling45" class="kling-launcher" aria-expanded="false" aria-controls="kling45Settings">
+          <strong>Kling 4.5</strong><br><small>Текст → видео · 5 сек · 480p / 1080p</small>
+        </button>
+        <div id="kling45Settings" hidden>
+          <div class="seg" role="radiogroup" aria-label="Разрешение Kling 4.5">
+            <input id="kling45_480p" type="radio" name="kling45_resolution" value="480p" checked>
+            <label for="kling45_480p"><span class="name">480p</span><span class="desc">5 токенов · 5 сек</span></label>
+            <input id="kling45_1080p" type="radio" name="kling45_resolution" value="1080p">
+            <label for="kling45_1080p"><span class="name">1080p</span><span class="desc">20 токенов · 5 сек</span></label>
+          </div>
+          <button type="button" id="continueKling45" class="kling-launcher">Продолжить в чате</button>
+        </div>
         <div class="seg cols4" role="radiogroup" aria-label="Версия Kling">
           <input id="kling_v16" type="radio" name="kling_version" value="1_6" checked>
           <label for="kling_v16">
@@ -2388,6 +2407,28 @@ qsa('input[name="veo_model"]').forEach(el => el.addEventListener('change', () =>
         tg.close();
       } else {
         window.location.href = '/api/kling4/studio';
+      }
+    });
+    document.getElementById('openKling45').addEventListener('click', event => {
+      const settings = document.getElementById('kling45Settings');
+      settings.hidden = !settings.hidden;
+      event.currentTarget.setAttribute('aria-expanded', String(!settings.hidden));
+      if (!settings.hidden) settings.querySelector('input:checked').focus();
+    });
+    document.getElementById('continueKling45').addEventListener('click', () => {
+      const resolution = document.querySelector('input[name="kling45_resolution"]:checked').value;
+      if (tg && !tg.initData && tg.platform && tg.platform !== 'unknown') {
+        tg.sendData(JSON.stringify({ action: 'open_kling45', resolution }));
+        tg.close();
+        return;
+      }
+      const start = resolution === '1080p' ? 'kling45_1080p' : 'kling45';
+      const link = 'https://t.me/NeiroAstraBot?start=' + start;
+      if (tg && typeof tg.openTelegramLink === 'function') {
+        tg.openTelegramLink(link);
+        tg.close();
+      } else {
+        window.location.href = link;
       }
     });
     // Mark desktop environments (Telegram Desktop often has a narrow viewport, so we can't rely on min-width media queries)
