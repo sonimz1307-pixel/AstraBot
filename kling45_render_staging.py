@@ -9,8 +9,10 @@ from uuid import UUID, uuid4
 
 import httpx
 from fastapi import HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
 from redis import Redis
 
+from kling45_pricing import KLING45_TOKENS_PER_SEC, calculate_kling45_price
 from kling45_staging import Worker, make_app
 from kling45_workspace import Ports
 
@@ -148,9 +150,9 @@ def create_app():
 
     @app.middleware('http')
     async def require_token(request, call_next):
-        if request.url.path != '/health' and not hmac.compare_digest(
+        read_only_preview = request.method == 'GET' and request.url.path in ('/health', '/staging/quote')
+        if not read_only_preview and not hmac.compare_digest(
                 request.headers.get('authorization', '').encode(), f'Bearer {secret}'.encode()):
-            from fastapi.responses import JSONResponse
             return JSONResponse({'detail': 'Acceptance token required'}, status_code=401)
         return await call_next(request)
 
@@ -160,6 +162,30 @@ def create_app():
                 'provider_transport': 'httpx.MockTransport', 'database': 'nabex-trends-staging',
                 'redis': 'nabex-redis-stage', 'revision': os.environ.get('RENDER_GIT_COMMIT', 'local'),
                 'worker_ready': bool(store.redis.exists(store.key('worker', 'heartbeat')))}
+
+    @app.get('/staging/quote', response_class=HTMLResponse)
+    async def quote_preview(resolution: str = '1080p', duration: int = 5):
+        if resolution not in KLING45_TOKENS_PER_SEC:
+            raise HTTPException(400, 'Unsupported resolution')
+        try:
+            tokens = calculate_kling45_price(resolution, duration)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        sizes = ''.join(f'<option{" selected" if size == resolution else ""}>{size}</option>'
+                        for size in KLING45_TOKENS_PER_SEC)
+        rates = ', '.join(f'{size} — {rate} ток./с' for size, rate in KLING45_TOKENS_PER_SEC.items())
+        return f'''<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kling 4.5 Preview — NABEX staging</title>
+<style>body{{font:1rem system-ui;max-width:36rem;margin:3rem auto;padding:0 1rem}}
+form{{display:grid;gap:.8rem}} label{{display:grid;gap:.25rem}} input,select,button{{font:inherit;padding:.45rem}}</style>
+<h1>Kling 4.5 Preview</h1><p>{rates}</p>
+<form method="get">
+<label>Разрешение<select name="resolution">{sizes}</select></label>
+<label>Длительность, сек.<input name="duration" type="number" min="3" max="45" required value="{duration}"></label>
+<button type="submit">Рассчитать цену</button></form>
+<p>Итого <strong>{tokens} ток.</strong> за {duration} сек. в {resolution}</p>
+<button disabled>Генерация отключена</button></html>'''
 
     @app.post('/staging/process/{job_id}')
     async def dispatch(job_id: UUID, request: Request):
