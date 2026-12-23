@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from billing_db import ensure_user_row
 from kling45_kie import normalize_kling45_prompt
+from kling45_pilot_access import kling45_pilot_allowed
 from kling45_billing import (
     Kling45InsufficientBalanceError,
     charge_kling45_once,
@@ -61,6 +62,14 @@ async def handle_kling45_wait_prompt(
             reply_markup=main_menu(user_id),
         )
         set_mode(chat_id, user_id, "chat")
+        return True
+
+    if chat_id != user_id or not kling45_pilot_allowed(user_id):
+        set_mode(chat_id, user_id, "chat")
+        st.pop("kling45_settings", None)
+        clear_state(user_id)
+        await tg_send_message(chat_id, "Доступ к закрытому пилоту Kling 4.5 ограничен.",
+                              reply_markup=main_menu(user_id))
         return True
 
     settings = st.get("kling45_settings") if isinstance(st.get("kling45_settings"), dict) else {}
