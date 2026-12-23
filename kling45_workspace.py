@@ -18,6 +18,7 @@ from kling45_kie import (Kling45TaskFailedError, Kling45TaskPendingError,
                         normalize_kling45_duration, normalize_kling45_resolution,
                         normalize_kling45_aspect_ratio)
 from kling45_pricing import calculate_kling45_price
+from kling45_first_attempt import FirstAttemptRejected, reserve_first_attempt
 from kling45_runner import run_kling45_task_and_wait
 
 
@@ -91,6 +92,7 @@ class Ports:
     refund: Callable
     update: Callable
     balance: Callable
+    admit: Callable | None = None
 
 
 async def submit(fields, uid, ports: Ports):
@@ -104,6 +106,8 @@ async def submit(fields, uid, ports: Ports):
         return dict(ok=True, generation_id=generation, task_id=generation,
                     status=existing['status'], idempotent_replay=True,
                     cost_tokens=0, balance_tokens=await call(ports.balance, uid))
+    if ports.admit is not None:
+        await call(ports.admit, job_id, request, fields)
     row = dict(id=generation, user_id=str(uid), provider='kling45', model='kling-4.5-preview',
                mode=request['mode'], prompt=request['prompt'], status='queued',
                aspect_ratio=request['aspect_ratio'], duration_sec=request['duration'],
@@ -178,12 +182,12 @@ async def process(job, *, on_task_id, refund, update, finalize, runner=None):
     return True
 
 
-async def submit_live_form(form, uid):
+async def submit_live_form(form, uid, telegram_id):
     """Bindings for the existing Workspace API; caller retains its hard off-switch."""
     from app.routers import web_workspace_api as api
     from billing_db import get_balance
     from kling45_billing import charge_kling45_once, refund_kling45_once
-    from queue_redis import enqueue_reliable_job, reliable_job_was_enqueued
+    from queue_redis import enqueue_reliable_job, get_redis, reliable_job_was_enqueued
     import os
     if api.supabase is None:
         raise HTTPException(503, 'Kling 4.5 generation storage is unavailable; tokens were not charged')
@@ -206,11 +210,22 @@ async def submit_live_form(form, uid):
     queue = os.getenv('KLING45_QUEUE_NAME', 'kling45')
     from worker_workspace_media import _assert_kling45_queue_isolated
     _assert_kling45_queue_isolated()
+
+    async def admit(job_id, request, fields):
+        try:
+            await reserve_first_attempt(
+                await get_redis(queue), telegram_id, job_id, duration=request['duration'],
+                resolution=request['resolution'], max_tokens=int(str(fields['max_tokens']).strip()),
+            )
+        except FirstAttemptRejected as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+
     ports = Ports(find=api.get_workspace_generation_row, reserve=api._insert_workspace_generation,
                   charge=charge_kling45_once, refund=refund_kling45_once,
                   update=api._update_workspace_generation, balance=get_balance,
                   enqueue=lambda job: enqueue_reliable_job(job, queue_name=queue, dedupe_ttl_sec=0),
-                  enqueue_proof=lambda job: reliable_job_was_enqueued(queue_name=queue, job_id=job))
+                  enqueue_proof=lambda job: reliable_job_was_enqueued(queue_name=queue, job_id=job),
+                  admit=admit)
     try:
         return await submit(fields, uid, ports)
     except ValueError as exc:

@@ -1,20 +1,48 @@
 import asyncio
 import json
+import os
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from kling45_first_attempt import FirstAttemptRejected, reserve_first_attempt
 from kling45_staging import Store, make_app, validate_environment
 from kling45_staging_limit import StagingPilotLimit
 from kling45_staging_pilot import Pilot
 
 
 class FixturePilotTests(unittest.IsolatedAsyncioTestCase):
+    async def test_first_billable_attempt_reservation_survives_handler_restart(self):
+        state = {}
+        def reserve(key, request_id, *, nx):
+            self.assertTrue(nx)
+            if key in state:
+                return False
+            state[key] = request_id
+            return True
+
+        website = SimpleNamespace(set=AsyncMock(side_effect=reserve))
+        restarted_bot = SimpleNamespace(set=AsyncMock(side_effect=reserve))
+        budget = dict(duration=5, resolution='480p', max_tokens=5)
+        with patch.dict(os.environ, {'KLING45_PILOT_TELEGRAM_ID': '101'}):
+            with self.assertRaises(FirstAttemptRejected) as outsider:
+                await reserve_first_attempt(website, 202, 'outsider', **budget)
+            self.assertEqual(outsider.exception.status, 403)
+            with self.assertRaises(FirstAttemptRejected) as over_limit:
+                await reserve_first_attempt(website, 101, 'expensive', **{**budget, 'max_tokens': 6})
+            self.assertEqual(over_limit.exception.status, 400)
+            website.set.assert_not_awaited()
+            await reserve_first_attempt(website, 101, 'workspace-attempt', **budget)
+            with self.assertRaises(FirstAttemptRejected) as second:
+                await reserve_first_attempt(restarted_bot, 101, 'telegram-attempt', **budget)
+            self.assertEqual(second.exception.status, 409)
+            self.assertEqual(list(state.values()), ['workspace-attempt'])
+
     async def test_site_and_telegram_share_one_zero_spend_staging_slot(self):
         state = {}
         redis = Mock()
