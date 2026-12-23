@@ -1,7 +1,30 @@
 import asyncio
 import json
+import logging
 import time
+
 import httpx
+
+
+logger = logging.getLogger(__name__)
+
+# These IDs are shown in the KIE ElevenLabs voice catalog. The old
+# direct-ElevenLabs library IDs cannot be assumed to work with KIE.
+KIE_TTS_MALE_VOICES = (
+    {"voice_id": "nPczCjzI2devNBz1zQrb", "name": "Брайан"},
+    {"voice_id": "pNInz6obpgDQGcFmaJgB", "name": "Адам"},
+    {"voice_id": "onwK4e9ZLuTAKqWW03F9", "name": "Дэниел"},
+    {"voice_id": "JBFqnCBsd6RMkjVDRZzb", "name": "Джордж"},
+    {"voice_id": "CwhRBWXzGAHq8TQ4Fs17", "name": "Роджер"},
+)
+KIE_TTS_FEMALE_VOICES = (
+    {"voice_id": "EXAVITQu4vr4xnSDxMaL", "name": "Сара"},
+    {"voice_id": "Xb7hH8MSUJpSbSDYk0k2", "name": "Алиса"},
+    {"voice_id": "pFZP5JQG7iQjIQuC4Bku", "name": "Лили"},
+)
+KIE_TTS_VOICES = [*KIE_TTS_MALE_VOICES, *KIE_TTS_FEMALE_VOICES]
+KIE_TTS_VOICE_IDS = frozenset(voice["voice_id"] for voice in KIE_TTS_VOICES)
+KIE_TTS_VOICE_UNAVAILABLE = "Этот голос недоступен. Обновите список голосов и выберите доступный."
 
 
 class ElevenTTS:
@@ -24,6 +47,9 @@ class ElevenTTS:
             "eleven_multilingual_v2": "elevenlabs/text-to-speech-multilingual-v2",
             "eleven_turbo_v2_5": "elevenlabs/text-to-speech-turbo-2-5",
         }
+        task_id = (resume_task_id or "").strip()
+        if not task_id and voice_id not in KIE_TTS_VOICE_IDS:
+            raise ValueError(KIE_TTS_VOICE_UNAVAILABLE)
         if model_id not in models:
             raise ValueError("Unsupported TTS model")
         if output_format != "mp3_44100_128":
@@ -47,7 +73,6 @@ class ElevenTTS:
         }
 
         async with httpx.AsyncClient(timeout=60) as client:
-            task_id = (resume_task_id or "").strip()
             if not task_id:
                 response = await client.post(
                     f"{base}/createTask",
@@ -93,7 +118,11 @@ class ElevenTTS:
                     return audio.content
 
                 if state == "fail":
-                    raise RuntimeError("KIE TTS generation failed")
+                    code = str(data.get("failCode") or "")
+                    if not (code.isascii() and code.isdigit() and len(code) <= 6):
+                        code = "unknown"
+                    logger.warning("KIE TTS task failed model=%s code=%s", model, code)
+                    raise RuntimeError("Провайдер не смог завершить озвучку.")
 
                 await asyncio.sleep(3)
 
