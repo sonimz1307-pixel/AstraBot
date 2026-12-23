@@ -108,29 +108,39 @@ class Kling45TelegramHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(job_capture["prompt"], "cinematic city")
         self.assertEqual(job_capture["charge_tokens"], 5)
 
-    async def test_public_1080p_uses_twenty_tokens_and_canonical_account_limit(self):
-        state = self._state()
-        state["kling45_settings"]["resolution"] = "1080p"
-        deps = self._deps()
+    async def test_public_accepts_distinct_messages_but_deduplicates_redelivery(self):
         switches = {"KLING45_TG_ENABLED": "1", "KLING45_TG_BILLING_READY": "1",
                     "KLING45_PUBLIC_ENABLED": "1", "KLING45_1080P_ENABLED": "1"}
-        with patch.dict(os.environ, switches), patch(
-            "app.services.workspace_account_service.get_workspace_account_by_telegram", return_value={"id": 100}
-        ), patch("billing_db.get_balance", return_value=20), patch.object(
+        saved = set()
+
+        async def reserve(key, _job_id, *, nx, ex):
+            self.assertTrue(nx)
+            self.assertGreater(ex, 0)
+            if key in saved:
+                return False
+            saved.add(key)
+            return True
+
+        handler.get_redis.return_value.set.side_effect = reserve
+        with patch.dict(os.environ, switches), patch("billing_db.get_balance", return_value=100), patch.object(
             handler, "charge_kling45_once", return_value={"ok": True}
         ) as charge, patch.object(handler, "enqueue_reliable_job", new=AsyncMock()) as enqueue, patch.object(
             handler, "ensure_user_row"
         ):
-            self.assertTrue(await handler.handle_kling45_wait_prompt(
-                chat_id=10, user_id=10, incoming_text="synthetic video", st=state, deps=deps
-            ))
-        charge.assert_called_once()
-        self.assertEqual(charge.call_args.args, (10, 20))
-        job = enqueue.await_args.args[0]
-        self.assertEqual((job["resolution"], job["duration"], job["charge_tokens"]), ("1080p", 5, 20))
-        handler.get_redis.return_value.set.assert_awaited_once_with(
-            "nabex:kling45:daily:v1:100", job["job_id"], nx=True, ex=86400
+            for message_id, resolution in [(81, "480p"), (82, "1080p"), (82, "1080p"), (83, "480p")]:
+                state = self._state()
+                state["kling45_settings"]["resolution"] = resolution
+                self.assertTrue(await handler.handle_kling45_wait_prompt(
+                    chat_id=10, user_id=10, message_id=message_id, incoming_text="synthetic video",
+                    st=state, deps=self._deps(),
+                ))
+        self.assertEqual([call.args for call in charge.call_args_list], [(10, 5), (10, 20), (10, 5)])
+        self.assertEqual(
+            [(call.args[0]["resolution"], call.args[0]["duration"], call.args[0]["charge_tokens"])
+             for call in enqueue.await_args_list],
+            [("480p", 5, 5), ("1080p", 5, 20), ("480p", 5, 5)],
         )
+        self.assertEqual(len(saved), 3)
 
     async def test_uncertain_enqueue_keeps_charge_and_warns_do_not_retry(self):
         deps = self._deps()

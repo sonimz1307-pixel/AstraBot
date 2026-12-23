@@ -3,10 +3,10 @@ from __future__ import annotations
 import asyncio
 import os
 from typing import Any, Awaitable, Callable, Dict
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from billing_db import ensure_user_row
-from kling45_first_attempt import DURATION, MAX_TOKENS, RESOLUTION, FirstAttemptRejected, kling45_1080p_enabled, kling45_generation_allowed, kling45_public_enabled, reserve_generation
+from kling45_first_attempt import DURATION, MAX_TOKENS, RESOLUTION, FirstAttemptRejected, kling45_1080p_enabled, kling45_generation_allowed, kling45_public_enabled, reserve_first_attempt, validate_public_generation
 from kling45_kie import normalize_kling45_prompt
 from kling45_billing import (
     Kling45InsufficientBalanceError,
@@ -29,6 +29,7 @@ async def handle_kling45_wait_prompt(
     chat_id: int,
     user_id: int,
     incoming_text: str,
+    message_id: int = 0,
     st: Dict[str, Any],
     deps: Dict[str, Any],
 ) -> bool:
@@ -81,26 +82,38 @@ async def handle_kling45_wait_prompt(
         await tg_send_message(chat_id, f"Проверь параметры Kling 4.5: {exc}", reply_markup=main_menu(user_id))
         return True
 
-    ref_id = str(uuid4())
-    job_id = str(uuid4())
+    public = kling45_public_enabled()
+    if public and (type(message_id) is not int or message_id <= 0):
+        await tg_send_message(chat_id, "Не удалось определить сообщение. Отправьте промпт ещё раз.",
+                              reply_markup=main_menu(user_id))
+        return True
+    if public:
+        request_key = f"nabex:kling45:telegram:{chat_id}:{message_id}"
+        job_id = str(uuid5(NAMESPACE_URL, request_key + ":job"))
+        ref_id = str(uuid5(NAMESPACE_URL, request_key + ":charge"))
+    else:
+        job_id, ref_id = str(uuid4()), str(uuid4())
     charge = None
     max_tokens = 20 if kling45_1080p_enabled() and resolution == "1080p" else MAX_TOKENS
     queue_name = str(deps.get("queue_name") or os.getenv("KLING45_QUEUE_NAME", "kling45"))
     try:
-        account_id = user_id
-        if kling45_public_enabled():
-            from app.services.workspace_account_service import get_workspace_account_by_telegram
+        quote = dict(duration=duration, resolution=resolution, max_tokens=max_tokens)
+        if public:
             from billing_db import get_balance
 
-            account = await asyncio.to_thread(get_workspace_account_by_telegram, user_id)
-            account_id = int(account['id']) if account else user_id
-            balance = await asyncio.to_thread(get_balance, account_id)
+            validate_public_generation(user_id, **quote)
+            balance = await asyncio.to_thread(get_balance, user_id)
             if balance < tokens:
                 await tg_send_message(chat_id, f"Недостаточно токенов для Kling 4.5. Нужно: {tokens}, баланс: {balance}.",
                                       reply_markup=main_menu(user_id))
                 return True
-        await reserve_generation(await get_redis(queue_name), user_id, account_id, job_id,
-                                 duration=duration, resolution=resolution, max_tokens=max_tokens)
+            # Suppress redelivery of this message across worker processes. Different
+            # messages have independent keys and can each enqueue a generation.
+            redis = await get_redis(queue_name)
+            if not await redis.set(request_key, job_id, nx=True, ex=7 * 24 * 60 * 60):
+                return True
+        else:
+            await reserve_first_attempt(await get_redis(queue_name), user_id, job_id, **quote)
     except FirstAttemptRejected as exc:
         await tg_send_message(chat_id, str(exc), reply_markup=main_menu(user_id))
         return True

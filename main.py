@@ -5320,7 +5320,7 @@ async def _handle_kling45_entry_message(message: Dict[str, Any]) -> bool:
     await tg_send_message(
         chat_id,
         f"🎬 Kling 4.5 Preview\n{tariff}\n"
-        f"{resolution} · 5 сек · {cost} ток. Одна генерация за 24 часа на сайте и в Telegram. "
+        f"{resolution} · 5 сек · {cost} ток. "
         f"Пришли текстовый prompt, чтобы запустить генерацию.{quality_hint}",
         reply_markup=_main_menu_for(user_id),
     )
@@ -14917,6 +14917,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             chat_id=chat_id,
             user_id=user_id,
             incoming_text=incoming_text,
+            message_id=message_id,
             st=st,
             deps={
                 "tg_send_message": tg_send_message,
