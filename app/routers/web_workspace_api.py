@@ -279,7 +279,10 @@ def _workspace_auth_payload(response: Response, *, account: Dict[str, Any]) -> D
         "access_token": access_token,
         "token_type": "Bearer",
         "expires_in": WORKSPACE_SESSION_TTL_SEC,
-        "user": token_user,
+        "user": {
+            **token_user,
+            "kling45_pilot_enabled": _workspace_kling45_pilot_enabled(token_user.get("linked_telegram_user_id")),
+        },
         "balance_tokens": int(get_balance(int(account["id"])) or 0),
         "subscription": _workspace_subscription_payload(int(account["id"])),
     }
@@ -563,7 +566,7 @@ SEEDANCE25_QUEUE_NAME = (os.getenv("SEEDANCE25_QUEUE_NAME", "seedance25") or "se
 SEEDANCE25_WORKSPACE_TARIFF_APPROVED = True
 
 # Workspace preview only: Kling 4.5 has no Workspace queue/settlement path yet.
-KLING45_WORKSPACE_GENERATION_ENABLED = False
+KLING45_WORKSPACE_GENERATION_ENABLED = os.getenv("KLING45_WORKSPACE_GENERATION_ENABLED", "0") == "1"
 # Explicit production opt-in. All staging and unconfigured services stay locked.
 def _seedance25_workspace_generation_enabled() -> bool:
     return os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0").strip() == "1"
@@ -1371,6 +1374,12 @@ def _find_existing_bot_user(telegram_user_id: int) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _workspace_kling45_pilot_enabled(linked_telegram_id: Any) -> bool:
+    from kling45_first_attempt import kling45_generation_allowed
+
+    return KLING45_WORKSPACE_GENERATION_ENABLED and kling45_generation_allowed(linked_telegram_id)
+
+
 def _workspace_user_payload(user: Dict[str, Any]) -> Dict[str, Any]:
     account_id = int(user.get("workspace_user_id") or user.get("telegram_user_id") or user.get("id") or 0)
     linked_tg = user.get("linked_telegram_user_id")
@@ -1379,6 +1388,7 @@ def _workspace_user_payload(user: Dict[str, Any]) -> Dict[str, Any]:
     except Exception:
         linked_tg = None
     return {
+        "kling45_pilot_enabled": _workspace_kling45_pilot_enabled(linked_tg),
         "workspace_user_id": account_id,
         "telegram_user_id": account_id,
         "linked_telegram_user_id": linked_tg,
@@ -6612,8 +6622,7 @@ async def workspace_video_run(
             detail="Kling 4.5 Workspace preview is visible, but generation is disabled until the Workspace queue and billing settlement are verified. Tokens were not charged.",
         )
     if provider == "kling45":
-        from kling45_pilot_access import kling45_pilot_allowed
-        if not kling45_pilot_allowed(user.get("linked_telegram_user_id")):
+        if not _workspace_kling45_pilot_enabled(user.get("linked_telegram_user_id")):
             raise HTTPException(403, "Kling 4.5 is available only to the closed pilot account.")
         from kling45_workspace import submit_live_form
         return await submit_live_form(form, uid, user.get("linked_telegram_user_id"))

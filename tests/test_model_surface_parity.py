@@ -122,8 +122,8 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertIn("kling45: {", frontend)
         self.assertIn("name: 'Kling 4.5 · Preview'", frontend)
         self.assertIn("state.video.provider === 'kling45'", frontend)
-        self.assertIn("state.video.provider === 'kling45' ||", frontend)
-        self.assertIn("KLING45_WORKSPACE_GENERATION_ENABLED = False", api)
+        self.assertIn("state.me?.kling45_pilot_enabled !== true", frontend)
+        self.assertIn('os.getenv("KLING45_WORKSPACE_GENERATION_ENABLED", "0") == "1"', api)
         self.assertIn('if provider == "kling45" and not KLING45_WORKSPACE_GENERATION_ENABLED:', api)
         video_run = api.split('@router.post("/video/run")', 1)[1]
         self.assertLess(
@@ -238,8 +238,8 @@ class ModelSurfaceParityTests(unittest.TestCase):
         run_video = _read("web_workspace_frontend/app.js").split("async function runVideo()", 1)[1].split("async function runImage()", 1)[0]
         accepted = "state.video.providerTaskId = data.task_id || data.generation_id || '';"
         generation_guard = "if (!state.video.generationId)"
-        request_key = "if (state.video.provider === 'happywan' || state.video.provider === 'seedance25') {"
-        rotate = "if (['happywan', 'seedance25'].includes(state.video.provider)) state.video.clientRequestId = '';"
+        request_key = "if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) {"
+        rotate = "if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) state.video.clientRequestId = '';"
         self.assertIn(request_key, run_video)
         self.assertIn("form.append('client_request_id', state.video.clientRequestId);", run_video)
         self.assertIn(accepted, run_video)

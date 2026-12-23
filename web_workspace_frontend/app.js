@@ -2791,6 +2791,10 @@ function syncVideoSelection() {
     state.video.resolution = state.video.model === 'seedance25-480p' ? '480p' : '720p';
     state.video.enableAudio = true;
   }
+  if (provider === 'kling45' && state.me?.kling45_pilot_enabled === true) {
+    state.video.duration = '5';
+    state.video.resolution = '480p';
+  }
   if (provider === 'kling45') {
     const duration = Number(state.video.duration || 5);
     state.video.duration = String(Number.isInteger(duration) && duration >= 3 && duration <= 45 ? duration : 5);
@@ -3241,6 +3245,9 @@ function getKling3NewElements() {
 function getVideoRunCost() {
   syncVideoSelection();
   if (state.video.provider === 'kling45') {
+    if (state.me?.kling45_pilot_enabled === true) {
+      return { known: true, tokens: 5, label: '5 ток.', helper: '480p, 5 секунд. Одна генерация за 24 часа на сайте и в Telegram.' };
+    }
     const resolution = String(state.video.resolution || '1080p').toLowerCase();
     const durationValue = Math.max(3, Math.min(45, Number(state.video.duration || 5)));
     const rate = resolution === '480p' ? 1 : 4;
@@ -3397,7 +3404,7 @@ function getVideoRunCost() {
 
 function isVideoRunLocked() {
   const status = String(state.video.lastStatus || '').toLowerCase();
-  return !!state.video.isGenerating || state.video.provider === 'kling45' || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
+  return !!state.video.isGenerating || (state.video.provider === 'kling45' && state.me?.kling45_pilot_enabled !== true) || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
 }
 
 function videoRunButtonLabel() {
@@ -8134,6 +8141,10 @@ function renderVideoModeFields(model) {
     if (mode === 'image_to_video') {
       addUpload('Start frame', 'video_startFrame', 'Первый кадр обязателен. PNG/JPG от 300×300.');
     }
+    if (state.me?.kling45_pilot_enabled === true) {
+      parts.push('<div class="inspector-card"><div class="help-text">480p, 5 секунд, 5 токенов. Одна генерация за 24 часа на сайте и в Telegram.</div></div>');
+      return parts.join('');
+    }
     const durations = Array.from({ length: 43 }, (_, index) => {
       const value = index + 3;
       return [String(value), `${value} sec`];
@@ -10084,7 +10095,7 @@ function renderVideoHistoryShelf() {
 }
 
 async function runVideo() {
-  if (state.video.provider === 'kling45') return;
+  if (state.video.provider === 'kling45' && state.me?.kling45_pilot_enabled !== true) return;
   if (!requireAuth()) return;
   syncVideoSelection();
   if (state.video.isGenerating) return;
@@ -10115,7 +10126,7 @@ async function runVideo() {
   form.append('resolution', String(state.video.resolution || ''));
   form.append('aspect_ratio', String(state.video.aspectRatio || ''));
   form.append('enable_audio', state.video.enableAudio ? '1' : '0');
-  if (state.video.provider === 'happywan' || state.video.provider === 'seedance25') {
+  if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) {
     state.video.clientRequestId = state.video.clientRequestId || (window.crypto?.randomUUID ? window.crypto.randomUUID() : ('workspace-video-' + Date.now() + '-' + Math.random().toString(16).slice(2)));
     form.append('client_request_id', state.video.clientRequestId);
   }
@@ -10127,6 +10138,7 @@ async function runVideo() {
       form.append('max_tokens', String(authorizedCost.tokens));
     }
   }
+  if (state.video.provider === 'kling45') form.append('max_tokens', '5');
   if (state.video.provider === 'grok') form.append('provider_mode', String(state.video.providerMode || 'normal'));
 
   if (state.video.model === 'kling-3.0-new') {
@@ -10366,7 +10378,7 @@ async function runVideo() {
     }
     // The accepted request is now durable server-side. Rotate the key so a
     // deliberate later run with identical settings creates a new generation.
-    if (['happywan', 'seedance25'].includes(state.video.provider)) state.video.clientRequestId = '';
+    if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) state.video.clientRequestId = '';
     state.video.statusText = data.status_text || 'Генерация началась.';
     if (data.source_video_upload_id) state.video.switchxSourceUploadId = data.source_video_upload_id;
     if (state.video.provider === 'switchx' && hasManualRef) {
