@@ -10,7 +10,7 @@ BEGIN
         AND p.prosecdef AND p.prorettype = 'jsonb'::regtype
         AND p.proconfig = ARRAY['search_path=public, pg_temp']
         AND md5(p.prosrc) IN (
-            'a3d56ca20c6f38cb6d31547db0be06bc', -- audited working RPC
+            'a3d56ca20c6f38cb6d31547db0be0b6c', -- audited working RPC
             '520c240f5ae72b6a2eff4ec54f9ff59d'  -- equivalent disposable fixture
         )
     ) THEN
