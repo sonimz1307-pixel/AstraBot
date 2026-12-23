@@ -5291,7 +5291,7 @@ async def _handle_kling45_entry_message(message: Dict[str, Any]) -> bool:
         if chat_id:
             await tg_send_message(chat_id, "Kling 4.5 доступен только в личном чате с ботом: /kling45")
         return True
-    if kling45_fixture is not None:
+    if kling45_fixture is not None and not kling45_telegram_enabled():
         # This path only delivers the prerecorded file and never enters generation.
         fixture_message = {**message, "text": "/kling45"}
         await deliver_production_fixture(kling45_fixture, fixture_message, TELEGRAM_API_BASE)

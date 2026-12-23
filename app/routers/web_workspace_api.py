@@ -563,7 +563,7 @@ SEEDANCE25_QUEUE_NAME = (os.getenv("SEEDANCE25_QUEUE_NAME", "seedance25") or "se
 SEEDANCE25_WORKSPACE_TARIFF_APPROVED = True
 
 # Workspace preview only: Kling 4.5 has no Workspace queue/settlement path yet.
-KLING45_WORKSPACE_GENERATION_ENABLED = False
+KLING45_WORKSPACE_GENERATION_ENABLED = os.getenv("KLING45_WORKSPACE_GENERATION_ENABLED", "0") == "1"
 # Explicit production opt-in. All staging and unconfigured services stay locked.
 def _seedance25_workspace_generation_enabled() -> bool:
     return os.getenv("SEEDANCE25_WORKSPACE_GENERATION_ENABLED", "0").strip() == "1"
@@ -1378,7 +1378,10 @@ def _workspace_user_payload(user: Dict[str, Any]) -> Dict[str, Any]:
         linked_tg = int(linked_tg) if linked_tg not in (None, "") else None
     except Exception:
         linked_tg = None
+    from kling45_pilot_access import kling45_pilot_allowed
+
     return {
+        "kling45_pilot_enabled": KLING45_WORKSPACE_GENERATION_ENABLED and kling45_pilot_allowed(linked_tg),
         "workspace_user_id": account_id,
         "telegram_user_id": account_id,
         "linked_telegram_user_id": linked_tg,
