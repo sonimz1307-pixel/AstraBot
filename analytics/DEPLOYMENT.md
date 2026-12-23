@@ -133,9 +133,12 @@ Staging verification should use the deployed source schema and test linked and u
 
 The NABEX web app serves `/admin/analytics.html` and
 `/api/admin/analytics/fifo-snapshot` through the existing admin session check.
-When using the Timeweb front door, route these two exact paths to the NABEX web
-app and preserve the session cookie. Keep the existing routing for
-`/api/admin/analytics/metrics`.
+For Timeweb, include the [FIFO nginx configuration](../production/timeweb/nginx/admin-analytics-fifo.conf)
+inside the NABEX HTTPS server and replace the old exact `/admin/analytics.html`
+location. An exact location would otherwise override this fragment.
+Keep the existing `/api/admin/analytics/metrics` and `/api/admin-auth/` routing.
+The FIFO routes forward the session cookie and depend on the web app to
+authorize each request. Responses are private and non-cacheable.
 
 Set `NABEX_FIFO_SNAPSHOT_DIR` to an immutable, verified CSV export directory
 including `period_platforms.csv`. To switch snapshots, atomically switch a
