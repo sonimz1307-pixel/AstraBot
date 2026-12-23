@@ -10084,6 +10084,7 @@ function renderVideoHistoryShelf() {
 }
 
 async function runVideo() {
+  if (state.video.provider === 'kling45') return;
   if (!requireAuth()) return;
   syncVideoSelection();
   if (state.video.isGenerating) return;

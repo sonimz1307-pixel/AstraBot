@@ -125,6 +125,19 @@ class Store:
         return Ports(find=self.find, reserve=self.reserve, charge=self.charge, enqueue=self.enqueue,
                      enqueue_proof=self.enqueue_proof, refund=self.refund, update=self.update, balance=self.balance)
 
+    def create_provider_task(self, task, ident, scenario, payload):
+        with closing(self.db()) as db, db:
+            db.execute('INSERT INTO provider_tasks(id,job_id,scenario,payload) VALUES(?,?,?,?)',
+                       (task, ident, scenario, payload))
+
+    def poll_provider_task(self, task):
+        with closing(self.db()) as db, db:
+            row = db.execute('SELECT * FROM provider_tasks WHERE id=?', (task,)).fetchone()
+            if row:
+                db.execute('UPDATE provider_tasks SET polls=polls+1 WHERE id=?', (task,))
+                return dict(row)
+        return None
+
     def report(self, generation):
         row = self.find(1001, generation)
         if not row:
@@ -159,19 +172,15 @@ class Worker:
             # MockTransport handles every request; no socket, DNS, proxy or KIE call.
             if request.url.path.endswith('/createTask'):
                 task = 'synthetic-' + uuid4().hex
-                with closing(self.store.db()) as db, db:
-                    db.execute('INSERT INTO provider_tasks(id,job_id,scenario,payload) VALUES(?,?,?,?)',
-                               (task, ident, scenario, request.content.decode()))
+                self.store.create_provider_task(task, ident, scenario, request.content.decode())
                 if scenario == 'accepted_lost_reply':
                     return httpx.Response(502, json={'code': 502})
                 return httpx.Response(200, json={'code': 200, 'data': {'taskId': task}})
             if request.url.path.endswith('/recordInfo'):
                 task = request.url.params['taskId']
-                with closing(self.store.db()) as db, db:
-                    row = db.execute('SELECT * FROM provider_tasks WHERE id=?', (task,)).fetchone()
-                    if not row:
-                        return httpx.Response(404)
-                    db.execute('UPDATE provider_tasks SET polls=polls+1 WHERE id=?', (task,))
+                row = self.store.poll_provider_task(task)
+                if not row:
+                    return httpx.Response(404)
                 if row['scenario'] == 'pause_once' and row['polls'] == 0:
                     return httpx.Response(503)
                 failed = row['scenario'] == 'failed'

@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -18,13 +19,20 @@ def main():
     base = args.base_url.rstrip('/')
     parsed = urlsplit(base)
     host = parsed.hostname or ''
-    if not ((parsed.scheme == 'https' and host.startswith('nabex-kling45-staging') and host.endswith('.onrender.com'))
+    render = base == 'https://nabex-backend-stage.onrender.com'
+    token = os.environ.get('KLING45_STAGING_ACCESS_TOKEN')
+    if render and not token:
+        raise ValueError('The existing Render backend requires the dedicated acceptance token')
+    if not (render or (parsed.scheme == 'https' and host.startswith('nabex-kling45-staging') and host.endswith('.onrender.com'))
             or (parsed.scheme == 'http' and host in {'localhost', '127.0.0.1'})):
         raise ValueError('Only the dedicated Kling 4.5 synthetic staging host is allowed')
 
     def request(path, data=None, *, json_result=True):
         body = json.dumps(data).encode() if data is not None else None
-        req = Request(base + path, data=body, headers={'Content-Type': 'application/json'})
+        headers = {'Content-Type': 'application/json'}
+        if render:
+            headers['Authorization'] = f'Bearer {token}'
+        req = Request(base + path, data=body, headers=headers)
         with urlopen(req, timeout=50) as response:
             raw = response.read()
             return json.loads(raw) if json_result else raw
@@ -32,17 +40,22 @@ def main():
     health = request('/health')
     assert health['synthetic_only'] is True and health['paid_generation_enabled'] is False
     assert health['provider_transport'] == 'httpx.MockTransport'
+    if render:
+        assert health['database'] == 'nabex-trends-staging'
+        assert health['redis'] == 'nabex-redis-stage' and health['worker_ready'] is True
     if args.expected_revision:
         assert health['revision'] == args.expected_revision, health['revision']
     results = []
     for scenario in ['success', 'image_success', 'pause_once', 'failed', 'accepted_lost_reply']:
+        resolution, expected_cost = ('480p', 5) if scenario in {'image_success', 'failed'} else ('1080p', 20)
         fields = {'provider': 'kling45', 'mode': 'text_to_video', 'prompt': 'Synthetic staging acceptance scene',
-                  'duration': 5, 'resolution': '1080p', 'max_tokens': 20,
+                  'duration': 5, 'resolution': resolution, 'max_tokens': expected_cost,
                   'client_request_id': 'acceptance-' + uuid4().hex}
         if scenario == 'image_success':
             fields.update(mode='image_to_video', prompt='', first_frame_url='https://fixtures.example.invalid/first.png',
                           last_frame_url='https://fixtures.example.invalid/last.png')
         accepted = request('/api/workspace/video/run', fields)
+        assert accepted['cost_tokens'] == expected_cost, accepted
         ident = accepted['generation_id']
         report = request('/staging/report/' + ident)
         job = report['jobs'][0]['id']
@@ -54,12 +67,13 @@ def main():
         assert report['provider_creates'] == 1, report
         expected = 'failed' if scenario == 'failed' else 'needs_reconciliation' if scenario == 'accepted_lost_reply' else 'completed'
         assert second['status'] == expected, second
-        assert report['ledger'] == [{'amount': 20, 'refunded': int(scenario == 'failed')}], report
+        assert report['ledger'] == [{'amount': expected_cost, 'refunded': int(scenario == 'failed')}], report
         if scenario == 'pause_once':
             assert first['status'] == 'pending' and report['jobs'][0]['task']
         if scenario == 'accepted_lost_reply':
             assert first['status'] == 'pending' and report['jobs'][0]['task'] is None
-        results.append({'scenario': scenario, 'status': expected, 'provider_creates': 1, 'debit_rows': 1,
+        results.append({'scenario': scenario, 'status': expected, 'resolution': resolution,
+                        'cost_tokens': expected_cost, 'provider_creates': 1, 'debit_rows': 1,
                         'refund_rows': int(scenario == 'failed'), 'request_replay_deduplicated': True})
     fields['client_request_id'] = 'invalid-' + uuid4().hex
     fields['duration'] = 46
