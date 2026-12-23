@@ -5,6 +5,9 @@ DECLARE
     uid bigint := 860381;
     other_uid bigint := 860382;
     rid uuid := '00000000-0000-0000-0000-000000000381';
+    happy_ref uuid := gen_random_uuid();
+    happy_meta jsonb := jsonb_build_object('provider','kie','model','happywan/video',
+        'origin','workspace_video','resolution','480P','request_fingerprint',repeat('a',64));
     result jsonb;
 BEGIN
     INSERT INTO public.bot_user_balance(telegram_user_id,balance_tokens,updated_at)
@@ -73,6 +76,19 @@ BEGIN
         ASSERT SQLERRM LIKE 'KLING45_INSUFFICIENT_BALANCE:5:10';
     END;
     ASSERT (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id=other_uid)=5;
+    result := public.nabex_wan3_charge_once(uid,10,'happywan_video',happy_ref,happy_meta,gen_random_uuid());
+    ASSERT result->>'charged' = 'true';
+    result := public.nabex_wan3_charge_once(uid,10,'happywan_video',happy_ref,happy_meta,gen_random_uuid());
+    ASSERT result->>'already_charged' = 'true';
+    ASSERT (SELECT meta->>'happywan_atomic_charge_v1' FROM public.bot_balance_ledger WHERE ref_id=happy_ref)='true';
+    BEGIN
+        PERFORM public.nabex_wan3_charge_once(uid,10,'happywan_video',happy_ref,
+            happy_meta || jsonb_build_object('resolution','720P'),gen_random_uuid());
+        RAISE EXCEPTION 'HappyWan replay with changed resolution accepted';
+    EXCEPTION WHEN unique_violation THEN
+        ASSERT SQLERRM='WAN3_IDEMPOTENCY_CONFLICT';
+    END;
+    ASSERT (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id=uid)=70;
     RAISE NOTICE 'KLING45 CHARGE CANDIDATE: atomic debit, idempotency, metadata and balance guards passed';
 END;
 $test$;

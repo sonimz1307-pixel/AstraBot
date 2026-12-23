@@ -5,8 +5,15 @@ DO $guard$
 DECLARE
     rpc regprocedure := 'public.nabex_wan3_charge_once(bigint,integer,text,uuid,jsonb,uuid)'::regprocedure;
 BEGIN
-    IF md5(regexp_replace(btrim(replace(pg_get_functiondef(rpc), chr(13), ''), E'\n '), E'\n+', E'\n', 'g')) NOT IN
-       ('c4ddc70292934b48afc4d3cd2925529d', 'e6b2609ea28e3c76b378301c085c1b26') THEN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_proc p WHERE p.oid = rpc
+        AND p.prosecdef AND p.prorettype = 'jsonb'::regtype
+        AND p.proconfig = ARRAY['search_path=public, pg_temp']
+        AND md5(p.prosrc) IN (
+            'a3d56ca20c6f38cb6d31547db0be06bc', -- audited working RPC
+            '520c240f5ae72b6a2eff4ec54f9ff59d'  -- equivalent disposable fixture
+        )
+    ) THEN
         RAISE EXCEPTION 'Unexpected charge definition. Review the current RPC before applying.';
     END IF;
     IF has_function_privilege('anon', rpc, 'EXECUTE')
@@ -38,7 +45,7 @@ begin
     if p_amount is null or p_amount <= 0 then
         raise exception 'WAN3_INVALID_AMOUNT' using errcode = '22023';
     end if;
-    if p_reason is null or p_reason not in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling45_video') then
+    if p_reason is null or p_reason not in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'happywan_video', 'kling45_video') then
         raise exception 'WAN3_INVALID_REASON:%', coalesce(p_reason, '<null>') using errcode = '22023';
     end if;
     if p_ref_id is null then
@@ -58,6 +65,16 @@ begin
         raise exception 'NB3_INVALID_METADATA' using errcode = '22023';
     end if;
 
+    if p_reason = 'happywan_video' and (
+        p_meta->>'provider' is distinct from 'kie'
+        or (p_meta->>'model' is distinct from 'happywan/video' and p_meta->>'model' is distinct from 'happywan/video-prime')
+        or coalesce(p_meta->>'origin', '') not in ('workspace_video', 'telegram_video')
+        or coalesce(p_meta->>'resolution', '') not in ('480P', '720P', '1080P')
+        or coalesce(p_meta->>'request_fingerprint', '') !~ '^[0-9a-f]{64}$'
+    ) then
+        raise exception 'HAPPYWAN_INVALID_METADATA' using errcode = '22023';
+    end if;
+
     -- Keep the original advisory-lock namespace so calls already deployed for
     -- Wan 3.0 and new Seedance 2.5 calls serialize on the same ref boundary.
     perform pg_advisory_xact_lock(hashtextextended('nabex:wan3:ref:' || p_ref_id::text, 0));
@@ -67,7 +84,7 @@ begin
     select l.id, l.telegram_user_id, l.delta_tokens, l.reason, l.meta
       into v_existing_id, v_existing_user, v_existing_delta, v_existing_reason, v_existing_meta
       from public.bot_balance_ledger l
-     where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling45_video')
+     where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'happywan_video', 'kling45_video')
        and l.ref_id = p_ref_id
      order by l.created_at asc nulls last, l.id asc
      limit 1;
@@ -82,6 +99,13 @@ begin
                or v_existing_meta->>'provider' is distinct from 'kie'
                or v_existing_meta->>'model' is distinct from 'nano-banana-3'
                or v_existing_meta->>'origin' is distinct from 'workspace_image'
+           ))
+           or (p_reason = 'happywan_video' and (
+               v_existing_meta->>'request_fingerprint' is distinct from p_meta->>'request_fingerprint'
+               or v_existing_meta->>'resolution' is distinct from p_meta->>'resolution'
+               or v_existing_meta->>'provider' is distinct from 'kie'
+               or v_existing_meta->>'model' is distinct from p_meta->>'model'
+               or v_existing_meta->>'origin' is distinct from p_meta->>'origin'
            )) then
             raise exception 'WAN3_IDEMPOTENCY_CONFLICT' using errcode = '23505';
         end if;
@@ -119,6 +143,8 @@ begin
     if v_balance < p_amount then
         if p_reason = 'seedance25_video' then
             raise exception 'SEEDANCE25_INSUFFICIENT_BALANCE:%:%', v_balance, p_amount using errcode = 'P0001';
+        elsif p_reason = 'happywan_video' then
+            raise exception 'HAPPYWAN_INSUFFICIENT_BALANCE:%:%', v_balance, p_amount using errcode = 'P0001';
         elsif p_reason = 'kling45_video' then
             raise exception 'KLING45_INSUFFICIENT_BALANCE:%:%', v_balance, p_amount using errcode = 'P0001';
         end if;
@@ -133,6 +159,10 @@ begin
                 'seedance25_recovery_open', true,
                 'seedance25_atomic_charge_v8', true
             );
+    elsif p_reason = 'happywan_video' then
+        v_meta := coalesce(p_meta, '{}'::jsonb) || jsonb_build_object(
+            'happywan_recovery_open', true, 'happywan_atomic_charge_v1', true
+        );
     elsif p_reason = 'kling45_video' then
         IF p_meta->>'provider_kind' IS DISTINCT FROM 'kling45' THEN
             RAISE EXCEPTION 'KLING45_INVALID_METADATA' USING ERRCODE = '22023';

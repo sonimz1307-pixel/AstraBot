@@ -10,9 +10,19 @@ DECLARE
     debit_id uuid;
     meta jsonb := '{"provider":"kie","model":"fixture"}';
     source_meta jsonb;
+    kling_ref uuid;
 BEGIN
     INSERT INTO public.bot_user_balance(telegram_user_id,balance_tokens,updated_at)
     VALUES(uid,100,now()),(other_uid,100,now());
+    -- Use the actual candidate to debit, then refund twice against the same source.
+    kling_ref := gen_random_uuid();
+    source_meta := '{"provider_kind":"kling45","origin":"telegram_kling45"}'::jsonb;
+    ASSERT (public.nabex_wan3_charge_once(uid,20,'kling45_video',kling_ref,source_meta,gen_random_uuid())->>'charged')::boolean;
+    ASSERT (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id=uid)=80;
+    ASSERT public.nabex_seedance25_refund_once(uid,20,'kling45_video_refund',kling_ref,source_meta,gen_random_uuid());
+    ASSERT NOT public.nabex_seedance25_refund_once(uid,20,'kling45_video_refund',kling_ref,source_meta,gen_random_uuid());
+    ASSERT (SELECT balance_tokens FROM public.bot_user_balance WHERE telegram_user_id=uid)=100;
+    ASSERT (SELECT count(*) FROM public.bot_balance_ledger WHERE ref_id=kling_ref)=2;
     FOREACH reason_code IN ARRAY ARRAY[
         'seedance25_video','wan3_video','happywan_video','nano_banana_3',
         'gpt_image_26_flare','gpt_image_26_sunburst','kling45_video'

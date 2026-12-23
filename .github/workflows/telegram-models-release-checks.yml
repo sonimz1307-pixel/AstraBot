@@ -93,6 +93,8 @@ jobs:
           trap 'pg_ctl -m fast -w stop' EXIT
           createdb "$PGDATABASE"
           psql -X -v ON_ERROR_STOP=1 -f tests/sql/nb3_billing_fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/sql/kling45_working_charge_baseline.sql
+          psql -X --single-transaction -v ON_ERROR_STOP=1 -f docs/ATOMIC_REFUND_SOURCE_CANDIDATE.sql
           psql -X -v ON_ERROR_STOP=1 -f docs/KLING45_CHARGE_ALLOWLIST_CANDIDATE.sql -f tests/sql/kling45_charge_allowlist_regression.sql
           psql -X --single-transaction -v ON_ERROR_STOP=1 -f docs/KLING45_REFUND_ALLOWLIST_CANDIDATE.sql -f tests/sql/atomic_refund_source_regression.sql
       - name: Test shared Seedance 2.5 prompt limit for Telegram, Workspace API and KIE adapter
