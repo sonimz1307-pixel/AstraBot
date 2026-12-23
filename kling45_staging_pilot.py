@@ -20,11 +20,12 @@ LOG = logging.getLogger(__name__)
 
 
 class Pilot:
-    def __init__(self, store, *, origin=ORIGIN, path='/staging/pilot', bot_name=BOT_NAME):
+    def __init__(self, store, *, origin=ORIGIN, path='/staging/pilot', bot_name=BOT_NAME, staging_limit=None):
         self.store = store
         self.origin = origin
         self.path = path
         self.bot_name = bot_name
+        self.staging_limit = staging_limit
 
     def key(self, purpose, value):
         digest = hashlib.sha256(value.encode()).hexdigest()
@@ -51,6 +52,9 @@ class Pilot:
                 f'<p>Откройте <a href="https://t.me/{self.bot_name}?start=kling45">Telegram-бот NABEX</a>'
                 ' и отправьте /kling45. Бот пришлёт одноразовую ссылку для входа.</p>'
             )
+            if signed_in and self.staging_limit is not None:
+                content += (f'<form method="post" action="{self.path}/attempt">'
+                            '<button>Проверить лимит · 480p · 5 секунд</button></form>')
             return HTMLResponse(
                 '<!doctype html><html lang="ru"><meta charset="utf-8">'
                 '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -103,18 +107,34 @@ if (code) {
             return FileResponse(FIXTURE, media_type='video/mp4',
                                 headers={'Cache-Control': 'private, no-store'})
 
+        if self.staging_limit is not None:
+            @app.post(self.path + '/attempt')
+            async def attempt(request: Request):
+                if (request.headers.get('origin') != self.origin
+                        or not self.allowed('pilot-session', request.cookies.get(COOKIE))):
+                    raise HTTPException(403, 'Access denied')
+                status, message = await self.staging_limit.submit(self.store.account_id)
+                return Response(message, status_code=status, media_type='text/plain',
+                                headers={'Cache-Control': 'no-store'})
+
     async def command(self, call, message):
         parts = (message.get('text') or '').split()
         if not parts or message.get('chat', {}).get('type') != 'private':
             return
         command = parts[0].lower()
-        if command not in ('/kling45', f'/kling45@{self.bot_name.lower()}') and parts != ['/start', 'kling45']:
+        limit_command = self.staging_limit is not None and command in (
+            '/kling45_pilot', f'/kling45_pilot@{self.bot_name.lower()}')
+        if not limit_command and command not in ('/kling45', f'/kling45@{self.bot_name.lower()}') and parts != ['/start', 'kling45']:
             return
         sender = message.get('from', {})
         chat = message['chat'].get('id')
         if not chat or chat != sender.get('id'):
             return
         params = {'chat_id': chat}
+        if limit_command:
+            _, result = await self.staging_limit.submit(chat)
+            await call('sendMessage', data={**params, 'text': result})
+            return
         if str(chat) != str(self.store.account_id):
             await call('sendMessage', data={**params, 'text': 'Доступ к закрытому пилоту Kling 4.5 запрещён.'})
             return

@@ -1,3 +1,4 @@
+import asyncio
 import json
 from contextlib import closing
 from pathlib import Path
@@ -9,10 +10,57 @@ from unittest.mock import Mock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from kling45_staging import Store, make_app, validate_environment
+from kling45_staging_limit import StagingPilotLimit
 from kling45_staging_pilot import Pilot
 
 
 class FixturePilotTests(unittest.IsolatedAsyncioTestCase):
+    async def test_site_and_telegram_share_one_zero_spend_staging_slot(self):
+        state = {}
+        redis = Mock()
+        def reserve(key, value, *, nx, ex):
+            self.assertTrue(nx)
+            self.assertEqual(ex, 30)
+            if key in state:
+                return False
+            state[key] = value
+            return True
+        def release(script, count, key, attempt):
+            if state.get(key) == attempt:
+                state.pop(key)
+        redis.set.side_effect = reserve
+        redis.eval.side_effect = release
+        store = SimpleNamespace(account_id=101, redis=redis, key=lambda group, key: f'{group}:{key}')
+        limit = StagingPilotLimit(store)
+        entered, finish = asyncio.Event(), asyncio.Event()
+        async def hold():
+            entered.set()
+            await finish.wait()
+        limit.simulate = hold
+        pilot = Pilot(store, staging_limit=limit)
+        sent = []
+        async def send(method, *, data):
+            sent.append(data['text'])
+        def message(user):
+            return {'text': '/kling45_pilot', 'from': {'id': user},
+                    'chat': {'id': user, 'type': 'private'}}
+        await pilot.command(send, message(202))
+        self.assertIn('запрещён', sent.pop())
+        self.assertEqual((await limit.submit(101, resolution='1080p'))[0], 400)
+        self.assertEqual((await limit.submit(101, duration=6))[0], 400)
+        self.assertEqual((await limit.submit(101, max_tokens=6))[0], 400)
+        self.assertFalse(state)
+        bot = asyncio.create_task(pilot.command(send, message(101)))
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            self.assertEqual((await limit.submit(101))[0], 409)
+        finally:
+            finish.set()
+            await bot
+        self.assertIn('Списано 0', sent.pop())
+        self.assertFalse(state)
+        self.assertEqual((await limit.submit(101))[0], 200)
+
     async def test_working_bot_delivers_mp4_and_single_use_link_only_to_owner(self):
         grants = {}
         redis = Mock()
