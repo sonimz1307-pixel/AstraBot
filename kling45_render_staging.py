@@ -16,6 +16,7 @@ from redis import Redis
 from kling45_pilot_access import kling45_pilot_account_id
 from kling45_pricing import KLING45_TOKENS_PER_SEC, calculate_kling45_price
 from kling45_staging import Worker, make_app
+from kling45_staging_limit import StagingPilotLimit
 from kling45_staging_pilot import Pilot
 from kling45_workspace import Ports
 
@@ -153,7 +154,7 @@ def create_app():
     store = RenderStore()
     app = make_app(store, verify_env=False, account_id=store.account_id)
     app.router.routes[:] = [r for r in app.router.routes if r.path not in ('/health', '/staging/process/{job_id}')]
-    pilot = Pilot(store)
+    pilot = Pilot(store, staging_limit=StagingPilotLimit(store))
     pilot.mount(app)
 
     @app.on_event('startup')
@@ -175,6 +176,7 @@ def create_app():
         pilot_routes = {
             ('GET', '/staging/pilot'), ('GET', '/staging/pilot/login.js'),
             ('POST', '/staging/pilot/session'), ('GET', '/staging/pilot/video'),
+            ('POST', '/staging/pilot/attempt'),
         }
         if not (read_only_preview or (request.method, request.url.path) in pilot_routes) and not hmac.compare_digest(
                 request.headers.get('authorization', '').encode(), f'Bearer {secret}'.encode()):
