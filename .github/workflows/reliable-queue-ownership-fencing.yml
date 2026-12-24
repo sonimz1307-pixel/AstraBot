@@ -1,0 +1,33 @@
+name: Reliable queue ownership fencing
+on:
+  pull_request:
+    paths:
+      - queue_redis.py
+      - tests/test_reliable_queue_ownership_fencing.py
+      - .github/workflows/reliable-queue-ownership-fencing.yml
+permissions:
+  contents: read
+jobs:
+  ownership-fencing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      REDIS_URL: redis://127.0.0.1:6379/15
+      NABEX_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start isolated Redis
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          sudo redis-server --daemonize yes --port 6379 --save "" --appendonly no
+          redis-cli -n 15 ping
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install queue dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile queue module
+        run: python -m py_compile queue_redis.py
+      - name: Test reliable queue ownership fencing
+        run: python -m unittest discover -s tests -p 'test_reliable_queue_ownership_fencing.py' -v
