@@ -1,0 +1,79 @@
+name: Workshop private Storage QA
+on:
+  push:
+    branches: [staging/workshop-full-workspace-qa]
+    paths: ['.github/workflows/workshop-storage-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  storage:
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/staging/workshop-full-workspace-qa'
+    environment: nabex-workspace-qa
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      STORAGE_PASSWORD: ${{ secrets.WORKSHOP_ONCE_STORAGE_PASSWORD }}
+      STORAGE_API_KEY: ${{ secrets.WORKSHOP_ONCE_STORAGE_API_KEY }}
+      STORAGE_MP4_A: ${{ secrets.WORKSHOP_ONCE_STORAGE_MP4_A }}
+      STORAGE_MP4_B: ${{ secrets.WORKSHOP_ONCE_STORAGE_MP4_B }}
+    steps:
+      - name: Verify scoped upload, download and cleanup
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          base = "https://hdvxbqublximmgbmmybl.supabase.co"
+          prefix = "qa-once/c82bd360-64cd-4f0c-b4b2-b564bb72ea7a"
+          headers = {"apikey": os.environ["STORAGE_API_KEY"]}
+          if not all(os.environ.get(name) for name in ("STORAGE_PASSWORD", "STORAGE_API_KEY", "STORAGE_MP4_A", "STORAGE_MP4_B")):
+              raise SystemExit("The four temporary staging secrets are required")
+
+          def request(path, *, method="GET", content=None, media=None):
+              req = urllib.request.Request(base + path, data=content, headers=headers, method=method)
+              if media:
+                  req.add_header("Content-Type", media)
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as response:
+                      return response.status, response.read()
+              except urllib.error.HTTPError as error:
+                  return error.code, b""
+
+          status, data = request("/auth/v1/token?grant_type=password", method="POST", media="application/json",
+              content=json.dumps({"email":"workshop-storage-once@example.invalid","password":os.environ["STORAGE_PASSWORD"]}).encode())
+          assert status == 200, f"Staging Auth HTTP {status}"
+          headers["Authorization"] = "Bearer " + json.loads(data)["access_token"]
+          mp4 = base64.b64decode(os.environ["STORAGE_MP4_A"] + os.environ["STORAGE_MP4_B"], validate=True)
+          assert hashlib.sha256(mp4).hexdigest() == "8f372189743b37ade9748ef402ebc5ca370db3baa01cfb552b695f1f86efce17"
+          png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBh0AAAAASUVORK5CYII=")
+          uploaded = []
+          try:
+              for bucket, name, payload, media in (
+                  ("trend-private", "input.png", png, "image/png"),
+                  ("trend-beta-results", "result.mp4", mp4, "video/mp4"),
+              ):
+                  key = f"{bucket}/{prefix}/{name}"
+                  status, _ = request("/storage/v1/object/" + key, method="POST", content=payload, media=media)
+                  assert status == 200, f"{name} upload HTTP {status}"
+                  uploaded.append(key)
+                  status, body = request("/storage/v1/object/authenticated/" + key)
+                  assert status == 200 and body == payload, f"{name} download HTTP {status} or digest mismatch"
+                  print(f"{name} downloaded; SHA-256 {hashlib.sha256(body).hexdigest()}")
+              key = f"trend-private/{prefix}/other.png"
+              status, _ = request("/storage/v1/object/" + key, method="POST", content=png, media="image/png")
+              if status < 300:
+                  uploaded.append(key)
+              assert status in (400, 401, 403), f"Unexpected upload response outside scope: HTTP {status}"
+              print(f"Out-of-scope upload denied: HTTP {status}")
+          finally:
+              for key in uploaded:
+                  status, _ = request("/storage/v1/object/" + key, method="DELETE")
+                  print(f"Object cleanup: HTTP {status}")
+              request("/auth/v1/logout", method="POST")
+          PY
