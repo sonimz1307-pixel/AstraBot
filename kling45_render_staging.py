@@ -1,264 +1,88 @@
-"""Dedicated Render entry points for the synthetic Kling 4.5 acceptance run."""
+"""Fixture-only cloud rehearsal, temporarily launched by the staging worker."""
 import asyncio
-import hmac
-import json
+import logging
 import os
-import sys
-from contextlib import suppress
-from urllib.parse import urlsplit
-from uuid import UUID, uuid4
+from types import SimpleNamespace
 
-import httpx
-from fastapi import HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
-from redis import Redis
+import psycopg
 
-from kling45_pilot_access import kling45_pilot_account_id
-from kling45_pricing import KLING45_TOKENS_PER_SEC, calculate_kling45_price
-from kling45_staging import Worker, make_app
-from kling45_staging_limit import StagingPilotLimit
-from kling45_staging_pilot import Pilot
-from kling45_workspace import Ports
+logging.basicConfig(level=logging.INFO)
+LOG = logging.getLogger("workshop-cloud-worker-qa")
+UID = "be81070b-50a3-4b0c-9f0d-29ff72f87a71"
+SCHEMA = "workshop_cloud_worker_qa"
+LEASE_SECONDS = 60
+POLL_SECONDS = 20
 
+def connect():
+    return psycopg.connect(
+        host="aws-1-eu-west-3.pooler.supabase.com", port=5432, dbname="postgres",
+        user="workshop_cloud_worker_qa.hdvxbqublximmgbmmybl", password=os.environ["NABEX_WORKSHOP_CLOUD_QA_DB_PASSWORD"],
+        sslmode="verify-full", sslrootcert="system", connect_timeout=8
+    )
 
-SUPABASE_URL = 'https://hdvxbqublximmgbmmybl.supabase.co'
-REDIS_HOST = 'red-d8mcur3bc2fs73dr2d4g'
-SCENARIOS = {'success', 'pause_once', 'failed', 'accepted_lost_reply'}
-
-
-class RenderStore:
-    def __init__(self):
-        if os.environ.get('KLING45_RENDER_SYNTHETIC') != '1':
-            raise RuntimeError('Explicit synthetic Render mode required')
-        self.account_id = kling45_pilot_account_id()
-        if self.account_id is None:
-            raise RuntimeError('A single verified pilot Telegram account is required')
-        if os.environ['SUPABASE_URL'].rstrip('/') != SUPABASE_URL:
-            raise RuntimeError('Unexpected Supabase project')
-        redis_url = os.environ['REDIS_URL']
-        if urlsplit(redis_url).hostname != REDIS_HOST:
-            raise RuntimeError('Unexpected Redis instance')
-        run = UUID(os.environ['KLING45_STAGING_RUN_ID'])
-        self.run_id = str(run)
-        self.prefix = f'nabex:kling45:synthetic:{run}:'
-        self.queue = self.key('queue', 'worker')
-        self.redis = Redis.from_url(redis_url, decode_responses=True, socket_timeout=8)
-        self.redis.ping()
-        credential = os.environ['KLING45_STAGING_SUPABASE_SERVICE_KEY']
-        self.db = httpx.Client(base_url=SUPABASE_URL + '/rest/v1/', timeout=8,
-                               headers={'apikey': credential, 'Authorization': f'Bearer {credential}'},
-                               trust_env=False)
-        self.balance(self.account_id)
-
-    def key(self, group, ident):
-        return f'{self.prefix}{group}:{ident}'
-
-    def get(self, group, ident):
-        value = self.redis.get(self.key(group, ident))
-        return json.loads(value) if value else None
-
-    def put(self, group, ident, value, *, nx=False):
-        return self.redis.set(self.key(group, ident), json.dumps(value), nx=nx, ex=86400)
-
-    def rpc(self, action, ref, amount):
-        response = self.db.post(f'rpc/kling45_staging_{action}',
-                                json={'p_run': self.run_id, 'p_ref': ref, 'p_amount': amount})
-        response.raise_for_status()
-        return response.json()
-
-    def charge(self, uid, tokens, *, ref_id, meta):
-        return self.rpc('debit', ref_id, tokens)
-
-    def refund(self, uid, tokens, *, ref_id, meta):
-        return self.rpc('refund', ref_id, tokens)
-
-    def balance(self, uid):
-        response = self.db.get('kling45_staging_wallet',
-                               params={'run_id': f'eq.{self.run_id}', 'select': 'balance'})
-        response.raise_for_status()
-        rows = response.json()
-        return rows[0]['balance'] if rows else 100000
-
-    def find(self, uid, ident):
-        row = self.get('gen', ident)
-        return row if row and row['user_id'] == str(uid) else None
-
-    def reserve(self, row):
-        if not self.put('gen', row['id'], row, nx=True):
-            raise ValueError('Synthetic generation already exists')
-
-    def update(self, ident, patch):
-        row = self.get('gen', ident)
-        row.update(patch)
-        self.put('gen', ident, row)
-
-    def enqueue(self, job):
-        ident = job['job_id']
-        with self.redis.pipeline() as pipe:
-            pipe.set(self.key('job', ident), json.dumps({'id': ident, 'phase': 'queued',
-                     'task': None, 'terminal': None, 'job': json.dumps(job)}), ex=86400, nx=True)
-            pipe.set(self.key('job_for', job['generation_id']), json.dumps(ident), ex=86400)
-            pipe.execute()
-
-    def enqueue_proof(self, ident):
-        return self.job(ident) is not None
-
-    def job(self, ident):
-        return self.get('job', ident)
-
-    def job_state(self, ident, **updates):
-        job = self.job(ident)
-        job.update(updates)
-        self.put('job', ident, job)
-
-    def create_provider_task(self, task, ident, scenario, payload):
-        # The worker lock serializes provider requests for each job.
-        with self.redis.pipeline() as pipe:
-            pipe.set(self.key('task', task), json.dumps({'scenario': scenario, 'polls': 0}), ex=86400)
-            pipe.incr(self.key('creates', ident))
-            pipe.expire(self.key('creates', ident), 86400)
-            pipe.execute()
-
-    def poll_provider_task(self, task):
-        row = self.get('task', task)
+def claim_run(**unused):
+    with connect() as db:
+        row = db.execute(
+            "SELECT id FROM workshop_cloud_worker_qa.queue WHERE id=%s AND ready AND state='queued' FOR UPDATE SKIP LOCKED",
+            (UID,)
+        ).fetchone()
         if row:
-            self.put('task', task, {**row, 'polls': row['polls'] + 1})
-        return row
+            db.execute("UPDATE workshop_cloud_worker_qa.queue SET state='claimed',attempts=attempts+1 WHERE id=%s", (UID,))
+    return {"id": UID} if row else None
 
-    def ports(self):
-        return Ports(find=self.find, reserve=self.reserve, charge=self.charge, refund=self.refund,
-                     update=self.update, balance=self.balance, enqueue=self.enqueue,
-                     enqueue_proof=self.enqueue_proof)
+def complete_fixture(run):
+    assert run["id"] == UID
+    with connect() as db:
+        result = db.execute("UPDATE workshop_cloud_worker_qa.queue SET state='completed' WHERE id=%s AND state='claimed'", (UID,))
+        if result.rowcount != 1:
+            raise RuntimeError("Fixture state changed")
+        db.execute("INSERT INTO workshop_cloud_worker_qa.history VALUES (%s,%s,%s)", (
+            UID, "qa-v4/3675cf0b-fd08-4cb9-9d06-401f63a57f33/staging-beta-tabletop-pan.mp4",
+            "300575dcc4e48cd3fcf8d53b9dcb31eec949832528a941b75118b9b308b77e93"))
+    LOG.info("Synthetic fixture completed; no provider or billing invocation")
 
-    def report(self, ident):
-        row = self.find(self.account_id, ident)
-        if not row:
-            raise HTTPException(404, 'Unknown synthetic generation')
-        job_id = self.get('job_for', ident)
-        saved = self.job(job_id) if job_id else None
-        if not saved:
-            return {'generation': row, 'jobs': [], 'ledger': [], 'provider_creates': 0}
-        response = self.db.get('kling45_staging_ledger', params={
-            'run_id': f'eq.{self.run_id}', 'ref_id': 'eq.' + json.loads(saved['job'])['charge_ref_id'],
-            'select': 'amount,refunded'})
-        response.raise_for_status()
-        return {'generation': row, 'jobs': [{k: saved[k] for k in ('id', 'phase', 'task', 'terminal')}],
-                'ledger': response.json(), 'provider_creates': int(self.redis.get(self.key('creates', job_id)) or 0),
-                'synthetic_only': True}
+async def _with_lease(run, worker_id):
+    await asyncio.to_thread(complete_fixture, run)
 
+async def reconcile_completed(worker_id, **unused):
+    return None
 
-def create_app():
-    secret = os.environ['KLING45_STAGING_ACCESS_TOKEN']
-    if len(secret) < 32:
-        raise RuntimeError('A dedicated acceptance token is required')
-    store = RenderStore()
-    app = make_app(store, verify_env=False, account_id=store.account_id)
-    app.router.routes[:] = [r for r in app.router.routes if r.path not in ('/health', '/staging/process/{job_id}')]
-    pilot = Pilot(store, staging_limit=StagingPilotLimit(store))
-    pilot.mount(app)
+assets = SimpleNamespace(reconcile_uploads=lambda **unused: None)
+finance = SimpleNamespace(worker_state=lambda: {"shared_workers_enabled": False},
+                          release_rewards=lambda **unused: None, claim_run=claim_run)
 
-    @app.on_event('startup')
-    async def start_telegram():
-        token = os.environ.get('KLING45_STAGE_BOT_TOKEN') or os.environ.get('TELEGRAM_BOT_TOKEN')
-        app.state.pilot_telegram = asyncio.create_task(pilot.poll(token)) if token else None
-
-    @app.on_event('shutdown')
-    async def stop_telegram():
-        task = app.state.pilot_telegram
-        if task:
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
-
-    @app.middleware('http')
-    async def require_token(request, call_next):
-        read_only_preview = request.method == 'GET' and request.url.path in ('/health', '/staging/quote')
-        pilot_routes = {
-            ('GET', '/staging/pilot'), ('GET', '/staging/pilot/login.js'),
-            ('POST', '/staging/pilot/session'), ('GET', '/staging/pilot/video'),
-            ('POST', '/staging/pilot/attempt'),
-        }
-        if not (read_only_preview or (request.method, request.url.path) in pilot_routes) and not hmac.compare_digest(
-                request.headers.get('authorization', '').encode(), f'Bearer {secret}'.encode()):
-            return JSONResponse({'detail': 'Acceptance token required'}, status_code=401)
-        return await call_next(request)
-
-    @app.get('/health')
-    async def health():
-        return {'ok': True, 'synthetic_only': True, 'paid_generation_enabled': False,
-                'provider_transport': 'httpx.MockTransport', 'database': 'nabex-trends-staging',
-                'redis': 'nabex-redis-stage', 'revision': os.environ.get('RENDER_GIT_COMMIT', 'local'),
-                'worker_ready': bool(store.redis.exists(store.key('worker', 'heartbeat')))}
-
-    @app.get('/staging/quote', response_class=HTMLResponse)
-    async def quote_preview(resolution: str = '1080p', duration: int = 5):
-        if resolution not in KLING45_TOKENS_PER_SEC:
-            raise HTTPException(400, 'Unsupported resolution')
-        try:
-            tokens = calculate_kling45_price(resolution, duration)
-        except ValueError as exc:
-            raise HTTPException(400, str(exc)) from exc
-        sizes = ''.join(f'<option{" selected" if size == resolution else ""}>{size}</option>'
-                        for size in KLING45_TOKENS_PER_SEC)
-        rates = ', '.join(f'{size} — {rate} ток./с' for size, rate in KLING45_TOKENS_PER_SEC.items())
-        return f'''<!doctype html><html lang="ru"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kling 4.5 Preview — NABEX staging</title>
-<style>body{{font:1rem system-ui;max-width:36rem;margin:3rem auto;padding:0 1rem}}
-form{{display:grid;gap:.8rem}} label{{display:grid;gap:.25rem}} input,select,button{{font:inherit;padding:.45rem}}</style>
-<h1>Kling 4.5 Preview</h1><p>{rates}</p>
-<form method="get">
-<label>Разрешение<select name="resolution">{sizes}</select></label>
-<label>Длительность, сек.<input name="duration" type="number" min="3" max="45" required value="{duration}"></label>
-<button type="submit">Рассчитать цену</button></form>
-<p>Итого <strong>{tokens} ток.</strong> за {duration} сек. в {resolution}</p>
-<button disabled>Генерация отключена</button>
-<p><a href="/staging/pilot">Войти в закрытый пилот</a></p></html>'''
-
-    @app.post('/staging/process/{job_id}')
-    async def dispatch(job_id: UUID, request: Request):
-        ident = str(job_id)
-        body = await request.json()
-        scenario = body.get('scenario', 'success') if isinstance(body, dict) else None
-        if scenario not in SCENARIOS:
-            raise HTTPException(400, 'Unknown scenario')
-        if not store.job(ident):
-            raise HTTPException(404, 'Unknown job')
-        if not store.redis.exists(store.key('worker', 'heartbeat')):
-            raise HTTPException(503, 'Synthetic worker unavailable')
-        ticket = uuid4().hex
-        with store.redis.pipeline() as pipe:
-            pipe.lpush(store.queue, json.dumps({'ticket': ticket, 'job': ident, 'scenario': scenario}))
-            pipe.expire(store.queue, 86400)
-            pipe.execute()
-        for _ in range(100):
-            result = store.get('result', ticket)
-            if result:
-                if result.get('status') == 'worker_error':
-                    raise HTTPException(502, 'Synthetic worker failed')
-                return result
-            await asyncio.sleep(0.2)
-        raise HTTPException(504, 'Synthetic worker did not answer')
-
-    return app
-
-
-async def worker():
-    store = RenderStore()
+async def _trend_loop(worker_id: str, *, once: bool = False) -> None:
+    last_mode = None
     while True:
-        store.redis.set(store.key('worker', 'heartbeat'), '1', ex=30)
-        item = store.redis.brpop(store.queue, timeout=4)
-        if not item:
-            continue
-        task = json.loads(item[1])
         try:
-            with store.redis.lock(store.key('lock', task['job']), timeout=90, blocking_timeout=10):
-                result = await asyncio.wait_for(Worker(store).run(task['job'], task['scenario']), timeout=18)
+            state = await asyncio.to_thread(finance.worker_state)
+            shared = state.get('shared_workers_enabled') is True
+            if shared != last_mode:
+                LOG.warning('Trend execution mode: %s', 'model_workers (maintenance only here)' if shared else 'legacy (awaiting SQL cutover)')
+                last_mode = shared
+            try:
+                await asyncio.to_thread(assets.reconcile_uploads, limit=2)
+            except Exception as exc:
+                LOG.warning("Upload recovery deferred: %s", type(exc).__name__)
+            await reconcile_completed(worker_id, execute_recovered=not shared)
+            await asyncio.to_thread(finance.release_rewards, limit=100)
+            run = None if shared else await asyncio.to_thread(finance.claim_run, worker_id=worker_id, lease_seconds=LEASE_SECONDS)
+            if run:
+                await _with_lease(run, worker_id)
+            elif not once:
+                await asyncio.sleep(POLL_SECONDS)
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
-            print(f'Synthetic worker error: {type(exc).__name__}', file=sys.stderr, flush=True)
-            result = {'status': 'worker_error'}
-        store.put('result', task['ticket'], result)
+            LOG.error("Trend worker iteration deferred: %s", type(exc).__name__)
+            if not once:
+                await asyncio.sleep(POLL_SECONDS)
+            else:
+                raise
+        if once:
+            return
 
-
-if __name__ == '__main__':
-    asyncio.run(worker())
+if __name__ == "__main__":
+    if not os.environ.get("NABEX_WORKSHOP_CLOUD_QA_DB_PASSWORD"):
+        raise RuntimeError("Isolated database role is required")
+    asyncio.run(_trend_loop("cloud-staging-fixture"))
