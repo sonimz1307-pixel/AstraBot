@@ -26,10 +26,18 @@ def main():
         page.goto(ORIGIN + "/#workspace", wait_until="domcontentloaded")
         page.get_by_role("button", name="Video Studio", exact=False).filter(visible=True).first.click(timeout=30000)
         panel = page.get_by_role("button", name="История видео", exact=True).filter(visible=True).first
+        cards = page.locator('[data-action="use-history-item"]').filter(visible=True)
+        page.locator('button[data-action="show-video-library"]:visible, .history-item.compact:visible').first.wait_for(
+            state="visible", timeout=30000)
         if panel.is_visible():
             panel.click()
-        cards = page.locator('[data-action="use-history-item"]').filter(visible=True)
-        expect(cards).to_have_count(6, timeout=30000)
+        try:
+            expect(cards).to_have_count(6, timeout=30000)
+        except AssertionError:
+            print("History panel visible:", page.get_by_role("heading", name="Библиотека видео").is_visible())
+            for text in ("Пока нет сохранённых видео.", "Не удалось загрузить историю видео.", "Загружаем историю видео…"):
+                print(text, page.get_by_text(text, exact=True).is_visible())
+            raise
         assert set(cards.evaluate_all("(nodes) => nodes.map(node => node.dataset.generationId)")) == set(fixtures)
         target = sorted(fixtures)[0]
         cards.and_(page.locator(f'[data-generation-id="{target}"]')).click()
