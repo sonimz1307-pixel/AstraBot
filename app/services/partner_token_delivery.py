@@ -51,6 +51,8 @@ async def deliver_token_reward(provider: str, payment_id: str, *, order_id: str 
 
     await refresh()
     prepared = await rpc("nabex_prepare_partner_token_purchase")
+    if provider == "tbank" and prepared.get("status") == "skipped" and prepared.get("reason") == "no_referral":
+        return {"ok": True, "status": "skipped", "reason": "no_referral"}
     if prepared.get("status") not in {"prepared", "already_prepared"}:
         return {"ok": False, "status": "review_required"}
     event_id = str(UUID(str(prepared.get("event_id"))))
