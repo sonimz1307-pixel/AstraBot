@@ -307,6 +307,32 @@ def check_token_purchase_events(db):
         db.execute(Path(__file__).with_name("partner_cutover_guard.sql").read_text())
     db.execute("INSERT INTO partner_rewards_private.cutover(starts_at) VALUES ('2026-01-01 00:00Z')")
 
+    with db.transaction(force_rollback=True):
+        db.execute("UPDATE partner_rewards_private.cutover SET starts_at='2026-12-21 21:50:00.752873+00'")
+        for payment_id, amount, tokens, applied in (
+            ("no-referral-large", 180000, 200, "2026-12-24 09:23:01.78931+00"),
+            ("no-referral-small", 6500, 5, "2026-12-24 09:55:57.379405+00"),
+        ):
+            db.execute("""
+                INSERT INTO public.nabex_tbank_orders
+                    (id,user_id,bank_payment_id,state,amount_kopecks,tokens,applied_at)
+                VALUES (%s,99901,%s,'applied',%s,%s,%s)
+            """, (uuid4(), payment_id, amount, tokens, applied))
+            for _ in range(2):
+                result = db.execute(
+                    "SELECT public.nabex_prepare_partner_token_purchase('tbank',%s)", (payment_id,)
+                ).fetchone()[0]
+                assert result == {"status": "skipped", "reason": "no_referral"}, result
+            assert db.execute("""
+                SELECT count(*) FROM partner_rewards_private.token_purchase_events
+                WHERE provider='tbank' AND payment_id=%s
+            """, (payment_id,)).fetchone() == (0,)
+            assert db.execute("""
+                SELECT count(*) FROM partner_rewards_private.approved
+                WHERE provider='tbank' AND payment_id=%s
+            """, (payment_id,)).fetchone() == (0,)
+        print("PASS both T-Bank orders without referrals skip repeatedly without creating awards")
+
     def stage(provider, partner, buyer, account_id):
         payment_id = str(700000000 + partner) if provider == "tbank" else f"yk-token-{partner}"
         order_id = uuid4() if provider == "tbank" else None
