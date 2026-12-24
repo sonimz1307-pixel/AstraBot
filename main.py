@@ -4355,6 +4355,10 @@ async def _ai_maybe_summarize(st: Dict[str, Any]):
 
 def _set_mode(chat_id: int, user_id: int, mode: str):
     st = _ensure_state(chat_id, user_id)
+    if mode != "kling_i2v":
+        kling_draft = st.get("kling_i2v")
+        if isinstance(kling_draft, dict):
+            kling_draft.pop("image_bytes", None)
     st["mode"] = mode
     st["ts"] = _now()
 
