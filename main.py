@@ -4158,6 +4158,50 @@ def _now() -> float:
     return time.time()
 
 
+def _expire_downloads(now: float) -> None:
+    for _k, _v in list(STATE.items()):
+        dl = _v.get("dl")
+        if isinstance(dl, dict):
+            expired_tokens = []
+            for tok, meta in dl.items():
+                try:
+                    ts2 = float((meta or {}).get("ts", 0) or 0)
+                except Exception:
+                    ts2 = 0.0
+                if now - ts2 > STATE_TTL_SECONDS:
+                    expired_tokens.append(tok)
+            for tok in expired_tokens:
+                dl.pop(tok, None)
+
+
+_download_sweeper: Optional[asyncio.Task] = None
+
+
+async def _sweep_downloads() -> None:
+    while True:
+        await asyncio.sleep(60)
+        _expire_downloads(_now())
+
+
+@app.on_event("startup")
+async def _start_download_sweeper() -> None:
+    global _download_sweeper
+    if _download_sweeper is None or _download_sweeper.done():
+        _download_sweeper = asyncio.create_task(_sweep_downloads(), name="expire-originals")
+
+
+@app.on_event("shutdown")
+async def _stop_download_sweeper() -> None:
+    global _download_sweeper
+    task, _download_sweeper = _download_sweeper, None
+    if task is not None:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
 def _cleanup_state():
     now = _now()
 
@@ -4194,21 +4238,8 @@ def _cleanup_state():
     for k in expired_state:
         STATE.pop(k, None)
 
-    # Cleanup download slots stored in per-user state
+    _expire_downloads(now)
     for _k, _v in list(STATE.items()):
-        dl = _v.get("dl")
-        if isinstance(dl, dict):
-            expired_tokens = []
-            for tok, meta in dl.items():
-                try:
-                    ts2 = float((meta or {}).get("ts", 0) or 0)
-                except Exception:
-                    ts2 = 0.0
-                if now - ts2 > STATE_TTL_SECONDS:
-                    expired_tokens.append(tok)
-            for tok in expired_tokens:
-                dl.pop(tok, None)
-
         mj_sessions = _v.get("midjourney_sessions")
         if isinstance(mj_sessions, dict):
             expired_mj = []
