@@ -3,6 +3,7 @@ import ast
 import asyncio
 import re
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from threading import Thread
 from typing import Any, Dict
 import base64
@@ -31,7 +32,7 @@ import uvicorn
 BASE = "https://hdvxbqublximmgbmmybl.supabase.co"
 TREND = "a0517e62-5850-4b0d-aade-163ae790fe01"
 VERSION = "a0517e62-5850-4b0d-aade-163ae790fe02"
-ASSET = "a0517e62-5850-4b0d-aade-163ae790fe03"
+ASSET = "a0517e62-5850-4b0d-aade-163ae790fe05"
 SLOT = "a0517e62-5850-4b0d-aade-163ae790fe04"
 BUYER = 994800107002
 WORKER = "staging-beta-worker-once"
@@ -355,7 +356,8 @@ try:
                 run = queued.value.json()
                 run_id, generation = run["id"], run["generation_id"]
                 print(f"Browser uploaded PNG and submitted stock API run={run_id} generation={generation}", flush=True)
-                asyncio.run(run_worker())
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    pool.submit(lambda: asyncio.run(run_worker())).result(timeout=145)
                 page.locator("#tw-run-status .tw-success").wait_for(timeout=20000)
                 path = f"/api/workspace/history/{generation}/download"
                 with page.expect_download(timeout=25000) as download:
@@ -376,3 +378,4 @@ finally:
         print(f"Storage cleanup HTTP {response.status_code}")
     client.post("/auth/v1/logout")
     client.close()
+
