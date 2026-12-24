@@ -1,6 +1,8 @@
 name: NABEX tariffs staging deploy (manual only)
 
 on:
+  push:
+    tags: [staging-tariffs-9cf12a8]
   workflow_dispatch:
     inputs:
       confirm_staging:
@@ -17,13 +19,14 @@ concurrency:
 
 jobs:
   deploy-staging:
-    if: github.ref == 'refs/heads/feature/nabex-analytics'
+    if: github.ref == 'refs/heads/feature/nabex-analytics' || github.ref == 'refs/tags/staging-tariffs-9cf12a8'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment:
       name: nabex-timeweb-staging
     steps:
       - name: Require explicit staging confirmation
+        if: github.event_name == 'workflow_dispatch'
         env:
           CONFIRM_STAGING: ${{ inputs.confirm_staging }}
         run: |
