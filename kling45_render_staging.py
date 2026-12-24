@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import psycopg
@@ -17,7 +18,7 @@ def connect():
     return psycopg.connect(
         host="aws-1-eu-west-3.pooler.supabase.com", port=5432, dbname="postgres",
         user="workshop_cloud_worker_qa.hdvxbqublximmgbmmybl", password=os.environ["NABEX_WORKSHOP_CLOUD_QA_DB_PASSWORD"],
-        sslmode="verify-full", sslrootcert="system", connect_timeout=8
+        sslmode="verify-full", sslrootcert=str(Path(__file__).with_name("supabase-prod-ca.crt")), connect_timeout=8
     )
 
 def claim_run(**unused):
