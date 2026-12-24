@@ -36,7 +36,7 @@ jobs:
       - run: git diff --exit-code 8e4a18b06c8a5bdd55456c2b14b68405a3425dce HEAD -- production/timeweb/site
       - run: python -m pip install -r requirements.txt playwright==1.57.0
       - run: python -m playwright install --with-deps chromium
-      - name: Exercise release Workspace and private staging Storage
+      - name: Exercise full Workspace in Chromium with private staging Storage
         env:
           NABEX_WORKSPACE_QA_SUPABASE_SERVICE_KEY: ${{ secrets.NABEX_WORKSPACE_QA_SUPABASE_SERVICE_KEY }}
           WORKSPACE_QA_EMAIL_A: ${{ vars.WORKSPACE_QA_EMAIL_A }}
