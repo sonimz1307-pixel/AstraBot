@@ -51,13 +51,16 @@ def restore_fixture_previews():
         raise RuntimeError("Unexpected preview repair scope")
     headers = {"apikey": key, "Authorization": "Bearer " + key}
     with httpx.Client(base_url=STAGING_ORIGIN, headers=headers, timeout=18, follow_redirects=False) as client:
-        bucket = client.get("/storage/v1/bucket/trend-public")
-        if bucket.status_code == 404:
+        buckets = client.get("/storage/v1/bucket")
+        buckets.raise_for_status()
+        bucket = next((entry for entry in buckets.json() if entry.get("id") == "trend-public"), None)
+        if bucket is None:
             created = client.post("/storage/v1/bucket", json={"id": "trend-public", "name": "trend-public", "public": False})
             created.raise_for_status()
-            bucket = client.get("/storage/v1/bucket/trend-public")
-        bucket.raise_for_status()
-        if bucket.json().get("public") is not False:
+            info = client.get("/storage/v1/bucket/trend-public")
+            info.raise_for_status()
+            bucket = info.json()
+        if bucket.get("public") is not False:
             raise RuntimeError("Preview bucket must be private")
         for row in manifest:
             source = row["source"]
