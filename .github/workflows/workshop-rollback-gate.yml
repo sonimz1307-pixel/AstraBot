@@ -1,0 +1,119 @@
+name: Workshop staged accounts and rollback gate
+on:
+  push:
+    branches: [staging/workshop-full-workspace-qa]
+    paths: ['.github/workflows/workshop-rollback-gate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  admission:
+    if: github.event.repository.visibility == 'public' && github.ref == 'refs/heads/staging/workshop-full-workspace-qa'
+    environment: nabex-workspace-qa
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install fastapi==0.115.0 httpx==0.27.2 pillow==10.4.0 python-multipart
+      - name: Exercise the site and real route admission with temporary isolated sessions
+        run: |
+          python - <<'PY'
+          import os
+          import secrets
+          import sys
+          import subprocess
+          from pathlib import Path
+          from types import ModuleType, SimpleNamespace
+          from unittest.mock import patch
+
+          from fastapi import FastAPI
+          from fastapi.testclient import TestClient
+          from starlette.staticfiles import StaticFiles
+
+          a, b, outsider = 990000100003, 990000100004, 994800106013
+          os.environ["TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS"] = f"{a},{b}"
+          os.environ["WORKSPACE_AUTH_SECRET"] = secrets.token_urlsafe(48)
+          os.environ["CREATOR_PAYOUTS_ENABLED"] = "0"
+          settings = {"marketplace_enabled": True, "creation_enabled": True,
+                      "rewards_enabled": False, "payouts_enabled": False, "allow_zero_markup": True}
+
+          def database_call(name, params):
+              assert name == "nabex_trend_worker_state"
+              return SimpleNamespace(execute=lambda: SimpleNamespace(data={"shared_workers_enabled": False}))
+
+          disabled_network_database = ModuleType("db_supabase")
+          disabled_network_database.supabase = SimpleNamespace(rpc=database_call)
+          billing = ModuleType("billing_db")
+          billing.supabase = disabled_network_database.supabase
+          billing.resolve_billing_user_id = int
+          sys.modules["db_supabase"] = disabled_network_database
+          sys.modules["billing_db"] = billing
+
+          from app.routers import trend_marketplace_api as routes
+          from app.services import workspace_auth
+          from app.services import trend_finance
+
+          routes.ROOT = Path("production/timeweb/site").resolve()
+          app = FastAPI()
+          app.include_router(routes.router)
+          app.include_router(routes.page_router)
+          app.mount("/", StaticFiles(directory=routes.ROOT, html=True))
+
+          def cookie(identity):
+              token = workspace_auth.create_access_token(user={"workspace_user_id":identity,"telegram_user_id":identity})
+              return {workspace_auth.WORKSPACE_SESSION_COOKIE_NAME:token}
+
+          def one_setting(table, **filters):
+              assert table == "trend_settings" and filters == {"singleton": True}
+              return {"config":settings}
+
+          with patch.object(routes.svc, "one", side_effect=one_setting), \
+               patch.object(routes.svc, "list_public", return_value={"items":[]}), \
+               patch.object(workspace_auth, "current_legal_acceptance_status", return_value={"complete":True}), \
+               patch.object(routes.svc, "start_generation", side_effect=AssertionError("Provider dispatch is disabled in this admission check")) as start:
+              with TestClient(app) as client:
+                  for label, identity in (("A",a),("B",b)):
+                      client.cookies.update(cookie(identity))
+                      assert client.get("/api/trends").status_code == 200
+                      page = client.get("/trends")
+                      assert page.status_code == 200 and "trends.js" in page.text
+                      assert client.get("/trends.js").status_code == 200
+                      print(f"{label}: stock site, JS asset and API catalogue HTTP 200")
+                  for label, identity in (("anonymous",None),("unlisted",outsider)):
+                      client.cookies.clear()
+                      if identity is not None:
+                          client.cookies.update(cookie(identity))
+                      assert client.get("/trends").status_code == 403
+                      assert client.get("/api/trends").status_code == 403
+                      assert client.post("/api/trends/86314a0a-5850-4b0d-aade-163ae790fe01/run",json={},
+                                         headers={"Origin":"http://testserver"}).status_code == 403
+                      print(f"{label}: site, catalogue and start HTTP 403")
+                  flags = client.get("/api/trends/config").json()
+                  for flag in ("marketplace_enabled","creation_enabled","rewards_enabled","payouts_enabled"):
+                      assert flags[flag] == settings[flag]
+                  assert trend_finance.worker_state() == {"shared_workers_enabled": False}
+                  assert not start.called
+                  print("Release-gate fixture: marketplace and creation on; rewards and payouts off; shared workers off")
+          baseline = "1d90b854a0cfd9d1360c9e55564dd5cd1df3abe9"
+          previous = ModuleType("workshop_rollback_baseline")
+          previous.__file__ = routes.__file__
+          raw = subprocess.check_output(["git", "show", f"{baseline}:app/routers/trend_marketplace_api.py"])
+          exec(compile(raw, previous.__file__, "exec"), previous.__dict__)
+          previous.ROOT = routes.ROOT
+          previous_app = FastAPI()
+          previous_app.include_router(previous.router)
+          previous_app.include_router(previous.page_router)
+          with patch.object(routes.svc, "one", side_effect=one_setting), \
+               patch.object(routes.svc, "list_public", return_value={"items":[]}):
+              with TestClient(previous_app) as client:
+                  assert client.get("/api/trends").status_code == 200
+                  assert client.get("/trends").status_code == 200
+                  print("Rollback rejected: prior site and API admitted anonymous catalogue access")
+          PY
+
