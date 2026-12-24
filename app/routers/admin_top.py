@@ -237,13 +237,21 @@ def list_jobs(
     if sb is None:
         raise HTTPException(status_code=500, detail="Supabase client is not configured")
 
-    r = (
+    query = (
         sb.table("mi_job_state")
         .select("job_id,status,total,done,failed,updated_at,meta")
         .order("updated_at", desc=True)
         .limit(limit)
-        .execute()
     )
+    try:
+        r = query.execute()
+    except httpx.ReadError:
+        # This SELECT is safe to retry once after a transient transport error.
+        try:
+            r = query.execute()
+        except httpx.ReadError as exc:
+            LOG.warning("Admin jobs query failed after retry", exc_info=True)
+            raise HTTPException(status_code=503, detail="Job list temporarily unavailable") from exc
     return {"ok": True, "jobs": r.data or []}
 
 
