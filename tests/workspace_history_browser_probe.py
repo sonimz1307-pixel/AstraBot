@@ -20,11 +20,11 @@ def main():
         result = login.json()
         assert not result.get("legal_consent_required")
         assert int(result["user"]["workspace_user_id"]) == 990000100003
-        context.add_init_script("localStorage.setItem('astrabot:authToken', " + json.dumps(result["access_token"]) + ")")
+        context.add_init_script("localStorage.setItem('astrabot:studio', 'video'); localStorage.setItem('astrabot:authToken', " + json.dumps(result["access_token"]) + ")")
         context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(ORIGIN + "/") else route.abort())
         page = context.new_page()
         page.goto(ORIGIN + "/#workspace", wait_until="domcontentloaded")
-        page.get_by_role("button", name="Video Studio", exact=False).filter(visible=True).first.click(timeout=30000)
+        page.wait_for_function("typeof setVideoPanel === 'function'", timeout=15000)
         panel = page.get_by_role("button", name="История видео", exact=True).filter(visible=True).first
         cards = page.locator('[data-action="use-history-item"]').filter(visible=True)
         page.locator('button[data-action="show-video-library"]:visible, .history-item.compact:visible').first.wait_for(

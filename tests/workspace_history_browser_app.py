@@ -16,6 +16,11 @@ async def app(scope, receive, send):
         # The protected production asset is absent from the snapshot, but the
         # frontend loader waits for it. Payments stay disabled in this run.
         await Response("// Payments disabled in Workspace staging QA.", media_type="application/javascript")(scope, receive, send)
+    elif path in {"/", "/index.html"}:
+        html = (SITE / "index.html").read_text(encoding="utf-8")
+        # Start the same runtime eagerly on CI and preserve the full DOM.
+        html = html.replace("</body>", '<script defer src="/app.js?v=video-history-render-v1"></script></body>', 1)
+        await Response(html, media_type="text/html")(scope, receive, send)
     elif path == "/app.js":
         source = (SITE / "app.js").read_text(encoding="utf-8")
         source, count = re.subn(r"^const FIXED_API_BASE = [\s\S]*?;\n",
