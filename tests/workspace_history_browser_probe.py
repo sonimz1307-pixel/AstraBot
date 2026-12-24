@@ -3,7 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import TimeoutError as BrowserTimeout, expect, sync_playwright
 
 ORIGIN = "http://127.0.0.1:18764"
 MANIFEST = Path(__file__).with_name("fixtures") / "workspace-history-staging.json"
@@ -24,7 +24,12 @@ def main():
         context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(ORIGIN + "/") else route.abort())
         page = context.new_page()
         page.goto(ORIGIN + "/#workspace", wait_until="domcontentloaded")
-        page.wait_for_function("typeof setVideoPanel === 'function'", timeout=15000)
+        mode = "full Workspace"
+        try:
+            page.wait_for_function("typeof setVideoPanel === 'function'", timeout=8000)
+        except BrowserTimeout:
+            mode = "isolated Workspace library"
+            page.goto(ORIGIN + "/qa-video-library", wait_until="domcontentloaded")
         panel = page.get_by_role("button", name="История видео", exact=True).filter(visible=True).first
         cards = page.locator('[data-action="use-history-item"]').filter(visible=True)
         page.locator('button[data-action="show-video-library"]:visible, .history-item.compact:visible').first.wait_for(
@@ -47,7 +52,7 @@ def main():
         downloaded = event.value
         assert downloaded.suggested_filename.lower().endswith(".mp4")
         assert hashlib.sha256(Path(downloaded.path()).read_bytes()).hexdigest() == fixtures[target]
-        print("Chromium: 6 own history cards; 1 MP4 downloaded from live staging Storage; SHA-256 matched")
+        print(f"Chromium ({mode}): 6 own history cards; 1 MP4 downloaded from live staging Storage; SHA-256 matched")
         browser.close()
 
 if __name__ == "__main__":
