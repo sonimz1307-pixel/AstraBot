@@ -42,6 +42,24 @@ if len(os.environ.get("WORKSPACE_AUTH_SECRET", "")) < 32:
 from main import app as release_app
 
 READ = re.compile(r"/api/workspace/(?:health|me|legal/status|history(?:/[^/]+(?:/download)?)?)|/api/trends(?:/config|/[^/]+|/media/[^/]+)?")
+FIXTURE_RUN = None
+if os.environ.get("NABEX_QA_QUEUE_PASSWORD"):
+    from fastapi import HTTPException
+    from app.services import trend_service
+    from workshop_cloud_queue import TEST_CARD, enqueue
+
+    FIXTURE_RUN = f"/api/trends/{TEST_CARD}/run"
+
+    def start_fixture(card, buyer, payload):
+        if payload.get("synthetic") is not True or set(payload) != {"synthetic", "idempotency_key"}:
+            raise HTTPException(400, "Only a synthetic request is accepted")
+        try:
+            return enqueue(card, buyer, payload["idempotency_key"])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(409, "Fixture rejected") from exc
+
+    # Normal route, session, and admission checks, with no balance or provider writes.
+    trend_service.start_generation = start_fixture
 
 
 def restore_fixture_previews():
@@ -102,10 +120,10 @@ async def app(scope, receive, send):
                 await send({"type": "lifespan.shutdown.complete"})
                 return
     path, method = scope.get("path", ""), scope.get("method", "")
-    if (method == "POST" and path == "/api/workspace/auth/email-login") or (
+    if (method in {"POST", "OPTIONS"} and path in {"/api/workspace/auth/email-login", FIXTURE_RUN}) or (
         method in {"GET", "OPTIONS"} and READ.fullmatch(path)
-    ) or (method == "OPTIONS" and path == "/api/workspace/auth/email-login"):
+    ):
         return await release_app(scope, receive, send)
     if path == "/qa-health" and method == "GET":
-        return await JSONResponse({"fixture": "full-workspace-staging", "writes": "login-only"})(scope, receive, send)
+        return await JSONResponse({"fixture": "full-workspace-staging", "writes": "synthetic-only" if FIXTURE_RUN else "login-only"})(scope, receive, send)
     return await JSONResponse({"detail": "Operation disabled on staging"}, status_code=403)(scope, receive, send)
