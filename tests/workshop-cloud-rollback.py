@@ -1,6 +1,7 @@
 """Staging-only rollback rehearsal. The ingress guard outlives the app versions."""
 import ast
 import asyncio
+from contextlib import closing
 import hashlib
 import os
 from pathlib import Path
@@ -247,7 +248,7 @@ def main():
     assert baseline[0] == [{"id":"retained-queue", "buyer":A, "status":"queued"}]
     assert len(baseline[1]) == 2 and {row["storage_path"] for row in baseline[1]} == PATHS
     assert not baseline[2]
-    with storage_client() as storage:
+    with closing(storage_client()) as storage:
         try:
             for label, site, api, worker in (("Candidate", new_site, api_new, worker_new),
                                             ("Rollback", old_site, api_old, worker_old),
@@ -261,5 +262,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
 
