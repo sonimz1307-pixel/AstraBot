@@ -26,7 +26,10 @@ class TrendRoute(APIRoute):
         original = super().get_route_handler()
         async def handler(request: Request):
             try:
-                return await original(request)
+                response = await original(request)
+                if workshop_is_closed():
+                    response.headers["Cache-Control"] = "private, no-store"
+                return response
             except svc.TrendError as exc:
                 raise HTTPException(exc.status, str(exc)) from exc
             except assets.TrendAssetError as exc:
@@ -100,25 +103,47 @@ def payload_object(payload):
     return payload
 
 
+def workshop_is_closed() -> bool:
+    return "TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS" in os.environ
+
+
+def require_workshop_admission(user: dict | None = Depends(get_optional_workspace_user)):
+    if not workshop_is_closed():
+        return
+    account_id = str((user or {}).get("workspace_user_id") or (user or {}).get("telegram_user_id") or "")
+    allowed = {value.strip() for value in os.environ["TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS"].split(",")}
+    if not account_id.isdecimal() or account_id == "0" or account_id not in allowed:
+        raise HTTPException(403, "Мастерская доступна участникам закрытой беты.")
+
+
+def require_workshop_generation():
+    value = os.getenv("TREND_GENERATION_ENABLED")
+    # Closed previews must opt in before either generation endpoint can enqueue.
+    if value is None and not workshop_is_closed():
+        return
+    if (value or "").strip().lower() not in {"1", "true", "on", "yes"}:
+        raise HTTPException(503, "Новые генерации в Мастерской временно отключены.")
+
+
 @router.get("/api/trends/config")
 def public_config():
     result = svc.public_config()
     return result
 
 
-@router.get("/api/trends/models")
+@router.get("/api/trends/models", dependencies=[Depends(require_workshop_admission)])
 def model_registry(user: dict = Depends(get_current_workspace_user)):
     svc.require_creation()
     return {"items": svc.registry(creator=True)}
 
 
-@router.get("/api/trends")
+@router.get("/api/trends", dependencies=[Depends(require_workshop_admission)])
 def catalog(type: str = "", sort: str = "trending", q: str = "", category: str = "", offset: int = 0, cursor: int | None = None, limit: int = 24):
     sorts = {"all": "trending", "newest": "new", "most_liked": "loved", "favorites": "loved", "nabex": "featured"}
     return svc.list_public(media_type=type, sort=sorts.get(sort, sort), q=q, category="", offset=cursor if cursor is not None else offset, limit=limit)
 
 
-@router.post("/api/trends/assets", dependencies=[Depends(mutation_guard)])
+@router.post("/api/trends/assets", dependencies=[Depends(require_workshop_admission), Depends(mutation_guard)])
 async def upload_asset(file: UploadFile = File(...), trend_id: str = Form(...), kind: str = Form(...), result_type: str = Form("image"), trend_version_id: str | None = Form(None), user: dict = Depends(get_current_workspace_user)):
     try:
         if kind not in assets.UPLOAD_KINDS:
@@ -144,7 +169,7 @@ async def upload_asset(file: UploadFile = File(...), trend_id: str = Form(...), 
     return {key: row.get(key) for key in ("id", "kind", "result_type", "content_type", "size_bytes", "metadata")}
 
 
-@router.get("/api/trends/media/{asset_id}")
+@router.get("/api/trends/media/{asset_id}", dependencies=[Depends(require_workshop_admission)])
 def published_media(asset_id: str, request: Request, display: str = ""):
     svc.config(required=True)
     row = svc.one("trend_assets", id=svc.entity_id(asset_id))
@@ -198,7 +223,7 @@ def operation_status(idempotency_key: str, user: dict = Depends(get_current_work
     return svc.safe_run(row)
 
 
-@router.get("/api/trends/creators/{creator_id}")
+@router.get("/api/trends/creators/{creator_id}", dependencies=[Depends(require_workshop_admission)])
 def public_creator(creator_id: int):
     svc.config(required=True)
     profile = svc.creator_profile(creator_id)
@@ -207,19 +232,19 @@ def public_creator(creator_id: int):
     return {**profile, "published_trends": len(rows), "likes_count": sum(int(r["likes_count"]) for r in rows), "successful_runs": sum(int(r["successful_runs"]) for r in rows), "items": [svc.public_trend(row, cache=cache) for row in rows]}
 
 
-@router.get("/api/trends/{slug}")
+@router.get("/api/trends/{slug}", dependencies=[Depends(require_workshop_admission)])
 def public_detail(slug: str, user: dict | None = Depends(get_optional_workspace_user)):
     svc.config(required=True)
     return svc.public_trend(svc.get_trend(slug), viewer_id=svc.uid(user) if user else None, detailed=True)
 
 
-@router.post("/api/trends/{trend_id}/quote", dependencies=[Depends(mutation_guard)])
+@router.post("/api/trends/{trend_id}/quote", dependencies=[Depends(require_workshop_admission), Depends(mutation_guard)])
 def quote(trend_id: str, payload: dict, user: dict = Depends(get_current_workspace_user)):
     payload_object(payload)
     return svc.create_quote(svc.entity_id(trend_id), svc.uid(user), is_test=payload.get("test") is True)
 
 
-@router.post("/api/trends/{trend_id}/run", dependencies=[Depends(mutation_guard)])
+@router.post("/api/trends/{trend_id}/run", dependencies=[Depends(require_workshop_admission), Depends(require_workshop_generation), Depends(mutation_guard)])
 def run_trend(trend_id: str, payload: dict, user: dict = Depends(get_current_workspace_user)):
     return svc.start_generation(trend_id, svc.uid(user), payload_object(payload))
 
@@ -288,7 +313,7 @@ def edit_trend(trend_id: str, payload: dict, user: dict = Depends(get_current_wo
     return svc.save_trend(user, payload_object(payload), trend_id=trend_id)
 
 
-@router.post("/api/creator/trends/{trend_id}/test-generate", dependencies=[Depends(mutation_guard)])
+@router.post("/api/creator/trends/{trend_id}/test-generate", dependencies=[Depends(require_workshop_admission), Depends(require_workshop_generation), Depends(mutation_guard)])
 def test_trend(trend_id: str, payload: dict, user: dict = Depends(get_current_workspace_user)):
     return svc.start_generation(trend_id, svc.uid(user), payload_object(payload), is_test=True)
 
@@ -565,15 +590,15 @@ def shell(*, trend: dict | None = None, admin_page: bool = False, unavailable: s
         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin"})
 
 
-@page_router.get("/trends")
-@page_router.get("/trends.html")
+@page_router.get("/trends", dependencies=[Depends(require_workshop_admission)])
+@page_router.get("/trends.html", dependencies=[Depends(require_workshop_admission)])
 def trend_catalog_page():
     if not svc.public_config().get("marketplace_enabled"):
         return shell(unavailable="Мастерская трендов пока недоступна.")
     return shell()
 
 
-@page_router.get("/trend/{slug}")
+@page_router.get("/trend/{slug}", dependencies=[Depends(require_workshop_admission)])
 def trend_page(slug: str):
     try:
         svc.config(required=True)
@@ -590,7 +615,7 @@ def trend_admin_page():
 
 @page_router.get("/trends-sitemap.xml")
 def sitemap():
-    if not svc.public_config().get("marketplace_enabled"):
+    if workshop_is_closed() or not svc.public_config().get("marketplace_enabled"):
         return Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"/>', media_type="application/xml")
     rows = []
     last_id = None
