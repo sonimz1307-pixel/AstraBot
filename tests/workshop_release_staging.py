@@ -3,6 +3,11 @@ import base64
 import json
 import os
 import re
+import asyncio
+import hashlib
+from uuid import UUID
+
+import httpx
 
 from fastapi.responses import JSONResponse
 
@@ -29,6 +34,7 @@ os.environ.update(
     CREATOR_PAYOUTS_ENABLED="0",
     TREND_CREATION_ENABLED="0",
     NABEX_STAGING_GENERATION_DISABLED="1",
+    TREND_PUBLIC_ORIGIN="https://" + API_HOST,
 )
 if len(os.environ.get("WORKSPACE_AUTH_SECRET", "")) < 32:
     raise RuntimeError("Missing isolated Workspace session secret")
@@ -38,12 +44,56 @@ from main import app as release_app
 READ = re.compile(r"/api/workspace/(?:health|me|legal/status|history(?:/[^/]+(?:/download)?)?)|/api/trends(?:/config|/[^/]+|/media/[^/]+)?")
 
 
+def restore_fixture_previews():
+    """Copy the approved staging objects using Storage API, never SQL metadata."""
+    manifest = json.loads(os.environ["NABEX_WORKSHOP_PREVIEW_REPAIR"])
+    if len(manifest) != 9 or sum(row["kind"] == "preview" for row in manifest) != 6:
+        raise RuntimeError("Unexpected preview repair scope")
+    headers = {"apikey": key, "Authorization": "Bearer " + key}
+    with httpx.Client(base_url=STAGING_ORIGIN, headers=headers, timeout=18, follow_redirects=False) as client:
+        bucket = client.get("/storage/v1/bucket/trend-public")
+        if bucket.status_code == 404:
+            created = client.post("/storage/v1/bucket", json={"id": "trend-public", "name": "trend-public", "public": False})
+            created.raise_for_status()
+            bucket = client.get("/storage/v1/bucket/trend-public")
+        bucket.raise_for_status()
+        if bucket.json().get("public") is not False:
+            raise RuntimeError("Preview bucket must be private")
+        for row in manifest:
+            source = row["source"]
+            if not re.fullmatch(r"qa-v4/[a-f0-9-]{36}/staging-beta-[a-z-]+\.(png|mp4)", source):
+                raise RuntimeError("Unexpected staging fixture path")
+            suffix = source.rsplit(".", 1)[1]
+            destination = "/".join(("trends", str(UUID(row["trend"])), "versions", str(UUID(row["version"])), str(UUID(row["id"])) + "." + suffix))
+            existing = client.get("/storage/v1/object/authenticated/trend-beta-results/" + source)
+            existing.raise_for_status()
+            if hashlib.sha256(existing.content).hexdigest() != row["sha256"]:
+                raise RuntimeError("Staging fixture checksum mismatch")
+            result = client.get("/storage/v1/object/authenticated/trend-public/" + destination)
+            if result.status_code in {400, 404}:
+                mime = "image/png" if suffix == "png" else "video/mp4"
+                uploaded = client.post("/storage/v1/object/trend-public/" + destination,
+                                       content=existing.content, headers={"Content-Type": mime, "x-upsert": "false"})
+                uploaded.raise_for_status()
+                result = client.get("/storage/v1/object/authenticated/trend-public/" + destination)
+            result.raise_for_status()
+            if hashlib.sha256(result.content).hexdigest() != row["sha256"]:
+                raise RuntimeError("Repaired object checksum mismatch")
+    print("Nine staging media objects verified", flush=True)
+
+
 async def app(scope, receive, send):
     if scope["type"] == "lifespan":
         # Do not start payment recovery, bot polling, or task consumers.
         while True:
             message = await receive()
             if message["type"] == "lifespan.startup":
+                if os.environ.get("NABEX_WORKSHOP_PREVIEW_REPAIR"):
+                    try:
+                        await asyncio.to_thread(restore_fixture_previews)
+                    except Exception as exc:
+                        await send({"type": "lifespan.startup.failed", "message": "Staging preview repair failed: " + type(exc).__name__})
+                        return
                 await send({"type": "lifespan.startup.complete"})
             else:
                 await send({"type": "lifespan.shutdown.complete"})
