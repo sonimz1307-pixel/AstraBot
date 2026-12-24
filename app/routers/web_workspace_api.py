@@ -1837,6 +1837,8 @@ def _absolutize_supabase_url(url: Optional[str]) -> Optional[str]:
 
 def _build_workspace_video_access_urls(*, storage_path: Optional[str], fallback_url: Optional[str], expires_in: int = 3600) -> Dict[str, Optional[str]]:
     storage_path_text = str(storage_path or "").strip()
+    if _WORKSPACE_VIDEOS_BUCKET == "trend-beta-results":
+        storage_path_text = storage_path_text.removeprefix(_WORKSPACE_VIDEOS_BUCKET + "/")
     fallback_text = str(fallback_url or "").strip() or None
     signed_url: Optional[str] = None
 

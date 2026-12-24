@@ -5735,7 +5735,9 @@ function renderVideoWorkspace() {
     <div class="video-stage-result">
       <video class="preview-media" src="${escapeHtml(previewUrl)}" controls playsinline poster="${escapeHtml(state.video.coverUrl || '')}"></video>
       <div class="actions compact-gap" style="justify-content:center; flex-wrap:wrap; margin-top:14px;">
-        <a class="btn primary" href="${escapeHtml(state.video.downloadUrl || previewUrl)}" download>Скачать видео</a>
+        ${state.video.generationId
+          ? `<button class="btn primary" data-action="download-video-result" data-generation-id="${escapeHtml(state.video.generationId)}">Скачать видео</button>`
+          : `<a class="btn primary" href="${escapeHtml(state.video.downloadUrl || previewUrl)}" download>Скачать видео</a>`}
         <button class="btn outline" data-action="clear-video-run">Очистить</button>
       </div>
     </div>
@@ -7403,6 +7405,31 @@ async function runSiteBuilderRevision(projectId) {
     await loadSiteBuilderProjects({ silent: true, keepSelection: true, selectId: projectIdText });
   } catch (e) {
     toast('error', 'Не удалось запустить правки', String(e.message || e));
+  }
+}
+
+async function downloadWorkspaceVideo(generationId) {
+  if (!requireAuth()) return;
+  const id = String(generationId || '').trim();
+  if (!id) return;
+
+  try {
+    const response = await apiFetch(`/api/workspace/history/${encodeURIComponent(id)}/download`);
+    const blob = await response.blob();
+    const disposition = response.headers.get('Content-Disposition') || '';
+    const filename = disposition.match(/filename="(nabex-[a-z0-9_-]+\.[a-z0-9]+)"/i)?.[1];
+    const fallbackId = id.replace(/[^a-z0-9_-]+/gi, '-').slice(0, 80) || 'video';
+    const extension = { 'video/webm': 'webm', 'video/quicktime': 'mov' }[blob.type] || 'mp4';
+    const href = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = filename || `nabex-${fallbackId}.${extension}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 1200);
+  } catch (error) {
+    toast('error', 'Не удалось скачать видео', String(error.message || error));
   }
 }
 
@@ -12311,6 +12338,7 @@ function handleAction(action, dataset = {}) {
       saveState();
       render();
       break;
+    case 'download-video-result': downloadWorkspaceVideo(dataset.generationId); break;
     case 'clear-video-run': clearVideoRunState({ keepPrompt: true }); render(); break;
     case 'refresh-site-projects':
       loadSiteBuilderProjects({ silent: false, keepSelection: true });
