@@ -26,7 +26,7 @@ async def app(scope, receive, send):
     elif path == "/app.js":
         source = (SITE / "app.js").read_text(encoding="utf-8")
         source, count = re.subn(r"^const FIXED_API_BASE = [\s\S]*?;\n",
-                                "const FIXED_API_BASE = window.location.origin;\n", source, count=1)
+                                "const FIXED_API_BASE = window.location.origin;\n", source, count=1, flags=re.MULTILINE)
         assert count == 1
         await Response(source, media_type="application/javascript")(scope, receive, send)
     else:
