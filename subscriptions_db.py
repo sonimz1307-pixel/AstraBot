@@ -28,7 +28,7 @@ DEFAULT_SUBSCRIPTION_PLANS: List[Dict[str, Any]] = [
             "benefits": [
                 "120 токенов",
                 "Промты без лимита",
-                "GPT/Claude чат безлимит",
+                "GPT/Claude-чаты — безлимит. Claude Fable 5 оплачивается токенами",
                 "TTS/голоса безлимит",
                 "Seedream 4.5 Text-to-Image бесплатно",
             ],
@@ -44,9 +44,9 @@ DEFAULT_SUBSCRIPTION_PLANS: List[Dict[str, Any]] = [
         "features": {
             "label": "Оптимальный тариф",
             "benefits": [
-                "Всё из Spark",
+                "Всё из Spark. Claude Fable 5 оплачивается токенами",
                 "Seedream 4.5 Text-to-Image бесплатно",
-                "Nano Banana basic + Nano Banana 2 Lite безлимит",
+                "Nano Banana basic и Nano Banana 2 Lite без 4K — безлимит",
                 "Midjourney V7/V8.1 без Turbo/4K безлимит",
                 "250 токенов",
             ],
@@ -62,10 +62,12 @@ DEFAULT_SUBSCRIPTION_PLANS: List[Dict[str, Any]] = [
         "features": {
             "label": "Максимальный тариф",
             "benefits": [
-                "Всё из Pulse",
+                "Всё из Pulse. Claude Fable 5 оплачивается токенами",
                 "Seedream 4.5 Text-to-Image бесплатно",
-                "Nano Banana basic + Nano Banana 2 Lite безлимит",
+                "Nano Banana basic и Nano Banana 2 Lite без 4K — безлимит",
                 "Midjourney V7/V8.1 без Turbo/4K безлимит",
+                "GPT Image 2.0 (KIE), 2K — безлимит. GPT Image 2.6 и 4K оплачиваются токенами",
+                "Veo 3.1 Fast Relax — 0 токенов, запуск через отложенную очередь",
                 "620 токенов",
             ],
         },
@@ -131,6 +133,15 @@ def _default_plan(code: str) -> Optional[Dict[str, Any]]:
         if plan["code"] == code:
             return dict(plan)
     return None
+
+
+def public_subscription_features(plan_code: str, plan: Dict[str, Any]) -> Dict[str, Any]:
+    """Use the published benefits for public plans while preserving other metadata."""
+    features = dict(plan.get("features") or {})
+    if plan_code in {"spark", "pulse", "nexus"}:
+        default = _default_plan(plan_code)
+        features["benefits"] = list(default["features"]["benefits"])
+    return features
 
 
 def ensure_default_subscription_plans() -> None:

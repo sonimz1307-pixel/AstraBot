@@ -155,7 +155,7 @@ from yookassa_accounts import any_shop_configured
 from fastapi.responses import JSONResponse
 from yookassa_recovery import reconcile_yookassa_payment, reconcile_yookassa_refund
 from yookassa_store import list_recoverable_yookassa_payments
-from subscriptions_db import get_current_subscription, get_subscription_plan, set_user_subscription, extend_user_subscription
+from subscriptions_db import get_current_subscription, get_subscription_plan, public_subscription_features, set_user_subscription, extend_user_subscription
 from kling3_pricing import calculate_kling3_price
 from kling3_telegram_handler import handle_kling3_wait_prompt
 from kling3_kie_telegram_handler import handle_kling3_kie_wait_prompt
@@ -1963,7 +1963,7 @@ def _subscription_public_payload_for_tg(user_id: int) -> Dict[str, Any]:
             "tokens": int(float(plan.get("tokens") or 0)),
             "price_rub": int(float(plan.get("price_rub") or 0)),
             "duration_days": int(float(plan.get("duration_days") or 0)),
-            "features": plan.get("features") or {},
+            "features": public_subscription_features(plan_code, plan),
         },
         "starts_at": raw.get("starts_at"),
         "expires_at": raw.get("expires_at"),

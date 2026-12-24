@@ -115,7 +115,7 @@ from happywan_kie import (
     normalize_happywan_resolution, happywan_tokens_for_seconds, validate_happywan_image_bytes,
     validate_happywan_reference_counts,
 )
-from subscriptions_db import get_current_subscription, get_subscription_plan
+from subscriptions_db import get_current_subscription, get_subscription_plan, public_subscription_features
 from free_plan_limits import (
     FEATURE_CHAT,
     FEATURE_TTS,
@@ -1379,7 +1379,7 @@ def _workspace_subscription_public_payload(raw: Optional[Dict[str, Any]], user_i
             "tokens": _safe_public_int(plan.get("tokens"), 0),
             "price_rub": _safe_public_int(plan.get("price_rub"), 0),
             "duration_days": _safe_public_int(plan.get("duration_days"), 0),
-            "features": plan.get("features") or {},
+            "features": public_subscription_features(plan_code, plan),
         },
         "starts_at": item.get("starts_at"),
         "expires_at": item.get("expires_at"),
