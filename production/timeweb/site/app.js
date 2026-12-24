@@ -7856,7 +7856,11 @@ function renderVideoInspector() {
               <small>${escapeHtml(formatDate(item.completed_at || item.created_at))}</small>
               <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;"><button class="btn outline small" data-action="use-history-item" data-generation-id="${escapeHtml(item.id || '')}">В рабочую зону</button></div>
             </div>
-          `).join('') : `<div class="empty-state">Пока нет сохранённых видео.</div>`}
+          `).join('') : state.history.loading
+            ? `<div class="empty-state" role="status">Загружаем историю видео…</div>`
+            : state.history.lastError
+              ? `<div class="empty-state" role="status">Не удалось загрузить историю видео. <button class="btn ghost small" data-action="refresh-history">Повторить</button></div>`
+              : `<div class="empty-state">Пока нет сохранённых видео.</div>`}
         </div>
       </div>
     `;
@@ -9525,7 +9529,7 @@ async function loadVideoHistory(options = {}) {
     } finally {
       if (state.authToken === readToken) {
         state.history.loading = false;
-        if (!silent) render();
+        if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
       }
     }
   }, state.history.offset || 0);
