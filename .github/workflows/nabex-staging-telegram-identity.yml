@@ -1,0 +1,35 @@
+name: Verify staging Telegram identity
+on:
+  push:
+    tags: [staging-telegram-identity-9cf12a8]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    if: github.ref == 'refs/tags/staging-telegram-identity-9cf12a8'
+    runs-on: ubuntu-latest
+    environment: nabex-timeweb-staging
+    steps:
+      - name: Read bot identity and webhook hostname
+        env:
+          STAGING_TELEGRAM_BOT_TOKEN: ${{ secrets.STAGING_TELEGRAM_BOT_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from urllib.parse import urlsplit
+          from urllib.request import urlopen
+          token = os.environ.get("STAGING_TELEGRAM_BOT_TOKEN")
+          if not token:
+              raise SystemExit("Staging bot token is missing")
+          def get(method):
+              try:
+                  with urlopen("https://api.telegram.org/bot" + token + "/" + method, timeout=10) as response:
+                      result = json.load(response)
+                      return result["result"]
+              except Exception:
+                  raise SystemExit("Telegram read failed for " + method) from None
+          bot = get("getMe")
+          webhook = get("getWebhookInfo")
+          print(json.dumps(dict(username=bot["username"], webhook_host=urlsplit(webhook["url"]).hostname)))
+          PY
