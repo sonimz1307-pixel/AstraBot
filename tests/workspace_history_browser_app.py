@@ -12,6 +12,10 @@ async def app(scope, receive, send):
     path = scope.get("path", "")
     if scope["type"] == "lifespan" or path.startswith("/api/") or path == "/qa-health":
         await staging_api(scope, receive, send)
+    elif path == "/nabex-payments.js":
+        # The protected production asset is absent from the snapshot, but the
+        # frontend loader waits for it. Payments stay disabled in this run.
+        await Response("// Payments disabled in Workspace staging QA.", media_type="application/javascript")(scope, receive, send)
     elif path == "/app.js":
         source = (SITE / "app.js").read_text(encoding="utf-8")
         source, count = re.subn(r"^const FIXED_API_BASE = [\s\S]*?;\n",
