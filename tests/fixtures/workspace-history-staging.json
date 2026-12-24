@@ -1,0 +1,62 @@
+[
+  {
+    "buyer": "A",
+    "id": "ac9402ec-1c66-4ea7-961d-aea6303600bf",
+    "sha256": "8f372189743b37ade9748ef402ebc5ca370db3baa01cfb552b695f1f86efce17"
+  },
+  {
+    "buyer": "A",
+    "id": "40732cb6-de08-4dc7-b6da-04fb2a6194ea",
+    "sha256": "300575dcc4e48cd3fcf8d53b9dcb31eec949832528a941b75118b9b308b77e93"
+  },
+  {
+    "buyer": "A",
+    "id": "1a350641-2211-4f87-9a18-c1a303a5c405",
+    "sha256": "8f372189743b37ade9748ef402ebc5ca370db3baa01cfb552b695f1f86efce17"
+  },
+  {
+    "buyer": "A",
+    "id": "d6af7215-3e2f-47c5-825c-d6e5316363be",
+    "sha256": "8f372189743b37ade9748ef402ebc5ca370db3baa01cfb552b695f1f86efce17"
+  },
+  {
+    "buyer": "A",
+    "id": "5c32c76e-0937-4571-8847-9da1224ea3f0",
+    "sha256": "8f372189743b37ade9748ef402ebc5ca370db3baa01cfb552b695f1f86efce17"
+  },
+  {
+    "buyer": "A",
+    "id": "393c9c01-54b2-4bc8-a40b-e586d7ffb470",
+    "sha256": "300575dcc4e48cd3fcf8d53b9dcb31eec949832528a941b75118b9b308b77e93"
+  },
+  {
+    "buyer": "B",
+    "id": "43ac8bf2-6805-4d82-95d2-e8891719cd72",
+    "sha256": "8f372189743b37ade9748ef402ebc5ca370db3baa01cfb552b695f1f86efce17"
+  },
+  {
+    "buyer": "B",
+    "id": "059681a5-8930-4f58-b52f-76afdad9d86c",
+    "sha256": "8f372189743b37ade9748ef402ebc5ca370db3baa01cfb552b695f1f86efce17"
+  },
+  {
+    "buyer": "B",
+    "id": "44715b8a-4b9f-4025-911c-8a490e860ebd",
+    "sha256": "8f372189743b37ade9748ef402ebc5ca370db3baa01cfb552b695f1f86efce17"
+  },
+  {
+    "buyer": "B",
+    "id": "6bea0059-2904-47de-92fe-9c42a9e25cb2",
+    "sha256": "300575dcc4e48cd3fcf8d53b9dcb31eec949832528a941b75118b9b308b77e93"
+  },
+  {
+    "buyer": "B",
+    "id": "4d104cc0-213b-42eb-8094-841a6754905d",
+    "sha256": "300575dcc4e48cd3fcf8d53b9dcb31eec949832528a941b75118b9b308b77e93"
+  },
+  {
+    "buyer": "B",
+    "id": "4fb5840b-4119-46be-a8ec-6e3268e359e7",
+    "sha256": "8f372189743b37ade9748ef402ebc5ca370db3baa01cfb552b695f1f86efce17"
+  }
+]
