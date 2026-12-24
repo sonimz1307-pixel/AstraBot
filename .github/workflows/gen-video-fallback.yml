@@ -1,0 +1,20 @@
+name: Gen video fallback
+on:
+  pull_request:
+    paths:
+      - worker_gen.py
+      - tests/test_gen_video_fallback.py
+      - .github/workflows/gen-video-fallback.yml
+permissions:
+  contents: read
+jobs:
+  video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install httpx==0.27.2
+      - run: python -m unittest discover -s tests -p test_gen_video_fallback.py
