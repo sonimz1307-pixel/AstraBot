@@ -1,0 +1,22 @@
+"""Serve the pinned frontend and restricted Workspace API on one CI origin."""
+import re
+from pathlib import Path
+from fastapi.responses import Response
+from starlette.staticfiles import StaticFiles
+from workshop_release_staging import app as staging_api
+
+SITE = Path(__file__).resolve().parents[1] / "production/timeweb/site"
+static = StaticFiles(directory=SITE, html=True)
+
+async def app(scope, receive, send):
+    path = scope.get("path", "")
+    if scope["type"] == "lifespan" or path.startswith("/api/") or path == "/qa-health":
+        await staging_api(scope, receive, send)
+    elif path == "/app.js":
+        source = (SITE / "app.js").read_text(encoding="utf-8")
+        source, count = re.subn(r"^const FIXED_API_BASE = [\s\S]*?;\n",
+                                "const FIXED_API_BASE = window.location.origin;\n", source, count=1)
+        assert count == 1
+        await Response(source, media_type="application/javascript")(scope, receive, send)
+    else:
+        await static(scope, receive, send)
