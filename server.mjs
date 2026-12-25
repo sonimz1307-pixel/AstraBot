@@ -1,21 +1,24 @@
 import { createServer } from "node:http";
+import { Pool } from "pg";
 
-const supabase = "https://hdvxbqublximmgbmmybl.supabase.co";
-const apiKey = process.env.WORKSHOP_STAGING_PUBLISHABLE_KEY;
+const host = "aws-1-eu-west-3.pooler.supabase.com";
+const password = process.env.WORKSHOP_CATALOG_DB_PASSWORD;
+const pool = new Pool({
+  host, port: 5432, database: "postgres",
+  user: "workshop_catalog_render.hdvxbqublximmgbmmybl", password,
+  ssl: { rejectUnauthorized: true },
+  max: 2, connectionTimeoutMillis: 5000, statement_timeout: 5000,
+});
 const rates = { "480p": 1, "720p": 2, "1080p": 4 };
 const slugs = new Set(["qa-wan3-osoat", "qa-wan3-panda"]);
 
-if (!apiKey || process.env.TREND_GENERATION_ENABLED !== "0") {
-  throw new Error("Staging catalog requires a publishable key and explicit generation pause");
+if (!password || process.env.TREND_GENERATION_ENABLED !== "0") {
+  throw new Error("Staging catalog requires a scoped database credential and explicit generation pause");
 }
 
 async function catalog() {
-  const response = await fetch(supabase + "/rest/v1/rpc/workshop_qa_catalog", {
-    headers: { apikey: apiKey },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!response.ok) throw new Error("Staging catalog query failed");
-  return (await response.json()).map((row) => {
+  const { rows } = await pool.query("SELECT * FROM workshop_catalog_qa.catalog ORDER BY slug");
+  return rows.map((row) => {
     const rate = rates[row.resolution];
     const validRecipe = row.model_key === "wan3" && rate &&
       Number.isInteger(row.duration) && row.duration >= 2 && row.duration <= 30;
