@@ -74,12 +74,12 @@
     }
     return data;
   }
-  async function publicRead(path) {
+  async function publicRead(path, timeoutMs = 12000) {
     try {
-      return await api(path, undefined, 'GET', AbortSignal.timeout(12000));
+      return await api(path, undefined, 'GET', AbortSignal.timeout(timeoutMs));
     } catch (error) {
       if (!(error instanceof TypeError || error.name === 'TimeoutError' || [502, 503, 504].includes(error.status))) throw error;
-      return api(path, undefined, 'GET', AbortSignal.timeout(12000));
+      return api(path, undefined, 'GET', AbortSignal.timeout(timeoutMs));
     }
   }
   function errorPanel(error) { app.innerHTML = `<div class="tw-empty"><h2>${error.status === 401 ? 'Войдите в Nabex' : error.status === 404 || error.status === 410 ? 'Этот тренд недоступен' : 'Не удалось загрузить'}</h2><p>${esc(error.message)}</p><div class="tw-actions"><a class="tw-button" href="/index.html#workspace">${error.status === 401 ? 'Войти' : 'Открыть Nabex'}</a><a class="tw-button tw-quiet" href="/trends">В каталог</a></div></div>`; }
@@ -205,11 +205,18 @@
   function detailMedia(item) {
     return media(item,true).replace('>Открыть оригинал</a>',` aria-label="Открыть оригинал в полном размере">${editorIcon('expand')}</a>`);
   }
-  async function detail(slug) {
+  function detailSlug() {
+    const slug = location.pathname.match(/^\/trend\/([^/]+)\/?$/)?.[1];
+    return slug ? decodeURIComponent(slug) : null;
+  }
+  function readDetail(slug) {
+    return publicRead(`${API}/${encodeURIComponent(slug)}`, 20000);
+  }
+  async function detail(slug, initialData) {
     releaseBuyerPreviews();
     state.view='detail';
     markNav('catalog'); state.inputs = {}; state.quote = null;
-    const data = await publicRead(`${API}/${encodeURIComponent(slug)}`); const item = data.trend || data; state.detail = item;
+    const data = initialData ?? await readDetail(slug); const item = data.trend || data; state.detail = item;
     document.title = `${item.title} — Мастерская Nabex`;
     const slots=item.slots || item.input_slots || [], author=creatorName(item), authorId=creatorId(item);
     const uses=Number(item.successful_runs ?? item.successful_uses ?? item.successful_count ?? 0);
@@ -801,7 +808,7 @@
   async function route() {
     releaseBuyerPreviews();
     state.polls.forEach(clearTimeout);state.polls.clear(); app.setAttribute('aria-busy','true');
-    try {const p=new URLSearchParams(location.search),slug=location.pathname.match(/^\/trend\/([^/]+)\/?$/)?.[1];if(slug)await detail(decodeURIComponent(slug));else if(p.has('creator'))await creatorProfile(p.get('creator'));else if(p.has('create'))await edit();else if(p.has('edit'))await edit(p.get('edit'));else if(p.has('studio'))await studio();else await catalog();}finally{app.setAttribute('aria-busy','false');}
+    try {const p=new URLSearchParams(location.search),slug=detailSlug();if(slug)await detail(slug);else if(p.has('creator'))await creatorProfile(p.get('creator'));else if(p.has('create'))await edit();else if(p.has('edit'))await edit(p.get('edit'));else if(p.has('studio'))await studio();else await catalog();}finally{app.setAttribute('aria-busy','false');}
   }
   async function boot() {
     const account = api('/api/workspace/me', undefined, 'GET', AbortSignal.timeout(12000)).then(result => {
@@ -812,10 +819,24 @@
         updateQuote(false).then(current => current && resumeIntent(state.detail, false)).catch(error => toast(error.message, true));
       }
     }, () => {});
-    state.config = await publicRead(`${API}/config`);
+    const configRequest = publicRead(`${API}/config`);
+    const slug = detailSlug();
+    // Start the public card request while the marketplace configuration loads.
+    const initialDetail = slug && readDetail(slug).then(data => ({data}), error => ({error}));
+    state.config = await configRequest;
     if(!state.config.marketplace_enabled){app.innerHTML='<div class="tw-empty"><h2>Мастерская скоро откроется</h2><p>Пока вы можете создавать фото и видео в обычных студиях Nabex.</p><div class="tw-actions"><a class="tw-button" href="/index.html#workspace">Открыть Nabex</a></div></div>';app.setAttribute('aria-busy','false');return;}
     const params = new URLSearchParams(location.search);
     if (['create', 'edit', 'studio'].some(key => params.has(key))) await account;
+    if (initialDetail && detailSlug() === slug) {
+      const result = await initialDetail;
+      if (result.error) throw result.error;
+      try {
+        await detail(slug, result.data);
+      } finally {
+        app.setAttribute('aria-busy', 'false');
+      }
+      return;
+    }
     await route();
   }
   boot().catch(errorPanel);
