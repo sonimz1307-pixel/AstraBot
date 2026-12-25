@@ -90,21 +90,34 @@
   function creatorName(item) { const c = item.creator || {}; return c.display_name || (c.username ? `@${c.username}` : '') || item.creator_name || 'Автор Nabex'; }
   function creatorId(item) { return item.creator?.id || item.creator?.user_id || item.creator_id; }
   function trendUrl(item) { return `/trend/${encodeURIComponent(item.slug || item.id)}`; }
+  const publicPreviews = {
+    'trend-170b9b299659488699fc743547c4fbaf': {
+      'f5396fd5-b7a4-5e54-836f-dd060d59406d': 'panda-high-five.mp4',
+    },
+    'trend-99d8fd4bc5224507bec4a15cbcc9fe97': {
+      'adb3c1de-6b87-595c-9d48-99cca9724375': 'osoat.mp4',
+      'f657c129-d97b-47af-8a81-3bd3575d4173': 'osoat-cover.png',
+    },
+  };
+  function publicPreviewUrl(item, value) {
+    const url = safeUrl(value);
+    const assets = Object.hasOwn(publicPreviews, item.slug) ? publicPreviews[item.slug] : null;
+    if (!url || !assets || (item.type || item.trend_type) !== 'video') return url;
+    const source = new URL(url);
+    if (source.origin !== location.origin) return url;
+    const id = source.pathname.match(/^\/api\/trends\/media\/([a-f0-9-]+)$/)?.[1];
+    const filename = id && assets[id];
+    return filename ? new URL('/studio-previews-h264-v1/' + filename, location.origin).href : url;
+  }
   function previewUrl(item) {
-    const url = safeUrl(item.preview_url || item.preview_asset_url);
-    if (url && item.type === 'video' && item.slug === 'trend-170b9b299659488699fc743547c4fbaf') {
-      const source = new URL(url);
-      if (source.origin === location.origin && source.pathname === '/api/trends/media/f5396fd5-b7a4-5e54-836f-dd060d59406d') {
-        return new URL('/studio-previews-h264-v1/panda-high-five.mp4', location.origin).href;
-      }
-    }
-    return url;
+    return publicPreviewUrl(item, item.preview_url || item.preview_asset_url);
   }
   function media(item, detail = false) {
     const type = item.type || item.trend_type;
-    const src = type === 'video' && !detail ? safeUrl(item.cover_url) : previewUrl(item);
+    const cover = publicPreviewUrl(item, item.cover_url);
+    const src = type === 'video' && !detail ? cover : previewUrl(item);
     if (!src) return '<div class="tw-media-empty">Результат появится после тестовой генерации</div>';
-    if (type === 'video' && detail) return window.NabexTrendMedia.video(src, item.cover_url);
+    if (type === 'video' && detail) return window.NabexTrendMedia.video(src, cover);
     return window.NabexTrendMedia.image(src, {alt:item.title || 'Результат генерации', variant:detail ? 'preview' : 'thumb', lazy:!detail});
   }
   function catalogMedia(item) {
