@@ -14,7 +14,6 @@ KIE_TTS_MALE_VOICES = (
     {"voice_id": "nPczCjzI2devNBz1zQrb", "name": "Брайан"},
     {"voice_id": "pNInz6obpgDQGcFmaJgB", "name": "Адам"},
     {"voice_id": "onwK4e9ZLuTAKqWW03F9", "name": "Дэниел"},
-    {"voice_id": "JBFqnCBsd6RMkjVDRZzb", "name": "Джордж"},
     {"voice_id": "CwhRBWXzGAHq8TQ4Fs17", "name": "Роджер"},
 )
 KIE_TTS_FEMALE_VOICES = (
@@ -54,6 +53,9 @@ class ElevenTTS:
             raise ValueError("Unsupported TTS model")
         if output_format != "mp3_44100_128":
             raise ValueError("Unsupported TTS output format")
+
+        if voice_id == "JBFqnCBsd6RMkjVDRZzb" and not resume_task_id:
+            raise ValueError("Голос George недоступен. Выберите другой голос.")
 
         base = "https://api.kie.ai/api/v1/jobs"
         model = models[model_id]
