@@ -10491,6 +10491,8 @@ async def yookassa_new_health():
 @app.post("/api/yookassa/webhook")
 @app.post("/yookassa/webhook")
 async def yookassa_webhook(request: Request):
+    if not _yookassa_enabled():
+        return {"ok": True}
     """YooKassa notification entrypoint with durable recovery and atomic credit."""
     account = "new" if request.url.path.endswith("/new/webhook") else "legacy"
     new_secret = os.getenv("YOOKASSA_NEW_WEBHOOK_SECRET", "").strip()
@@ -10629,6 +10631,7 @@ _YOOKASSA_RECOVERY_TASK: Optional[asyncio.Task] = None
 async def _start_yookassa_recovery_loop() -> None:
     global _YOOKASSA_RECOVERY_TASK
     if not _yookassa_enabled():
+        print("[yookassa] periodic reconciliation disabled", flush=True)
         return
     if _YOOKASSA_RECOVERY_TASK is None or _YOOKASSA_RECOVERY_TASK.done():
         # Keep a strong reference to the long-running task for the lifetime of

@@ -73,7 +73,8 @@ def get_shop(account: str = "legacy") -> YooKassaShop:
 
 
 def any_shop_configured() -> bool:
-    return get_shop("legacy").configured or get_shop("new").configured
+    enabled = _env("YOOKASSA_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
+    return enabled and (get_shop("legacy").configured or get_shop("new").configured)
 
 
 def _new_checkout_allowed(user_id: int, authenticated: bool) -> bool:
@@ -97,6 +98,8 @@ def _new_checkout_allowed(user_id: int, authenticated: bool) -> bool:
 
 
 def payment_methods(user_id: int, *, authenticated: bool = False) -> Dict[str, Any]:
+    if not any_shop_configured():
+        return {"ok": True, "methods": [], "default": "", "user_id": int(user_id) if authenticated else None}
     methods = []
     legacy_on = _env("YOOKASSA_LEGACY_CHECKOUT_ENABLED", "true").lower() in {"1", "true", "yes", "on"}
     if legacy_on and get_shop("legacy").configured:

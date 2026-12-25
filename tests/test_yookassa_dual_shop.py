@@ -53,6 +53,7 @@ def tearDownModule():
 
 
 ENV = {
+    'YOOKASSA_ENABLED': 'true',
     'YOOKASSA_SHOP_ID': '10001', 'YOOKASSA_SECRET_KEY': 'live_fake_old',
     'YOOKASSA_NEW_SHOP_ID': '1485446', 'YOOKASSA_NEW_SECRET_KEY': 'live_fake_new',
     'YOOKASSA_NEW_TAX_SYSTEM_CODE': '2', 'YOOKASSA_NEW_VAT_CODE': '1',
@@ -178,6 +179,17 @@ class FlowTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_disabled_provider_skips_recovery_with_credentials_present(self):
+        with patch.dict(os.environ, {'YOOKASSA_ENABLED': 'false'}):
+            self.assertFalse(accounts.any_shop_configured())
+            self.assertEqual(accounts.payment_methods(42, authenticated=True)['methods'], [])
+            with patch.object(recovery, 'get_yookassa_payment_intent') as lookup, \
+                 patch.object(recovery, 'fetch_yookassa_payment', new_callable=AsyncMock) as fetch:
+                result = await recovery.reconcile_yookassa_payment('payment-1')
+            self.assertEqual(result['status'], 'disabled')
+            lookup.assert_not_called()
+            fetch.assert_not_awaited()
+
     def setUp(self):
         self.env = patch.dict(os.environ, ENV, clear=True); self.env.start(); self.addCleanup(self.env.stop)
         self.intent = row(); self.payment = provider(); self.credits = {}; self.applications = set(); self.saved = []
@@ -477,9 +489,14 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
         reconcile = AsyncMock(return_value={'status': 'pending'})
         scope = extract_functions({'yookassa_webhook'}, dict(Request=object, os=os, hmac=hmac, Response=Response,
             YOOKASSA_WEBHOOK_REQUIRE_SECRET=True, YOOKASSA_WEBHOOK_SECRET='old-token', ADMIN_IDS=set(),
-            reconcile_yookassa_payment=reconcile, _yookassa_post_apply_side_effects=AsyncMock()))
+            reconcile_yookassa_payment=reconcile, _yookassa_post_apply_side_effects=AsyncMock(),
+            _yookassa_enabled=accounts.any_shop_configured))
         req = types.SimpleNamespace(url=types.SimpleNamespace(path='/api/yookassa/new/webhook'), headers={}, query_params={},
             json=AsyncMock(return_value={'event': 'payment.succeeded', 'object': {'id': 'payment-1'}}))
+        with patch.dict(os.environ, dict(ENV, YOOKASSA_ENABLED='false'), clear=True):
+            self.assertEqual(await scope['yookassa_webhook'](req), {'ok': True})
+            req.json.assert_not_awaited()
+            reconcile.assert_not_awaited()
         with patch.dict(os.environ, ENV, clear=True):
             self.assertTrue((await scope['yookassa_webhook'](req))['ok'])
             self.assertEqual(reconcile.call_args.kwargs['expected_account'], 'new')

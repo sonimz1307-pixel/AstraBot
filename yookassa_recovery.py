@@ -11,7 +11,7 @@ from billing_db import resolve_billing_user_id
 from app.services.partner_program import apply_topup_event
 from subscriptions_db import get_subscription_plan
 from yookassa_flow import fetch_yookassa_payment
-from yookassa_accounts import account_name, get_shop, intent_account, validate_provider_shop
+from yookassa_accounts import account_name, any_shop_configured, get_shop, intent_account, validate_provider_shop
 from yookassa_store import (
     claim_yookassa_payment,
     claim_yookassa_subscription_user_lock,
@@ -125,6 +125,8 @@ async def reconcile_yookassa_payment(
     pid = str(payment_id or "").strip()
     if not pid:
         raise ValueError("payment_id is required")
+    if not any_shop_configured():
+        return {"status": "disabled", "payment_id": pid}
 
     intent = await asyncio.to_thread(get_yookassa_payment_intent, pid)
     account = intent_account(intent) if intent else account_name(expected_account)
