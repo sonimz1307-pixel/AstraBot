@@ -1,12 +1,7 @@
 name: Seedance RAM comparison on Ubuntu
 on:
-  pull_request:
-    paths:
-      - .github/workflows/seedance-ram-ubuntu.yml
-      - kling_flow.py
-      - scripts/media_load_probe.py
-      - seedance_kie.py
-      - worker_gen.py
+  push:
+    branches: [test/seedance-ram-ubuntu-9c4dbd8]
 permissions:
   contents: read
 jobs:
@@ -16,6 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: 9c4dbd8f76d832d41c4489d14bfd8d257eca6e68
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -30,6 +26,8 @@ jobs:
         shell: bash
         run: |
           baseline=59656b8241a2289580487a4baecb808e89837129
+          test "$(git rev-parse HEAD)" = 9c4dbd8f76d832d41c4489d14bfd8d257eca6e68
+          git show --no-patch --format='Testing %H'
           before="$RUNNER_TEMP/before"
           mkdir -p "$before/scripts"
           for file in seedance_kie.py worker_gen.py media_files.py; do
