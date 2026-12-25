@@ -116,12 +116,16 @@ def require_workshop_admission(user: dict | None = Depends(get_optional_workspac
         raise HTTPException(403, "Мастерская доступна участникам закрытой беты.")
 
 
-def require_workshop_generation():
+def workshop_generation_enabled() -> bool:
     value = os.getenv("TREND_GENERATION_ENABLED")
-    # Closed previews must opt in before either generation endpoint can enqueue.
+    # Closed previews require an explicit generation opt-in.
     if value is None and not workshop_is_closed():
-        return
-    if (value or "").strip().lower() not in {"1", "true", "on", "yes"}:
+        return True
+    return (value or "").strip().lower() in {"1", "true", "on", "yes"}
+
+
+def require_workshop_generation():
+    if not workshop_generation_enabled():
         raise HTTPException(503, "Новые генерации в Мастерской временно отключены.")
 
 
@@ -235,7 +239,8 @@ def public_creator(creator_id: int):
 @router.get("/api/trends/{slug}", dependencies=[Depends(require_workshop_admission)])
 def public_detail(slug: str, user: dict | None = Depends(get_optional_workspace_user)):
     svc.config(required=True)
-    return svc.public_trend(svc.get_trend(slug), viewer_id=svc.uid(user) if user else None, detailed=True)
+    result = svc.public_trend(svc.get_trend(slug), viewer_id=svc.uid(user) if user else None, detailed=True)
+    return {**result, "generation_paused": not workshop_generation_enabled()}
 
 
 @router.post("/api/trends/{trend_id}/quote", dependencies=[Depends(require_workshop_admission), Depends(mutation_guard)])
