@@ -7,11 +7,12 @@ import os
 import re
 import time
 from datetime import datetime, timezone
+from io import BufferedReader
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Sequence
 
 import httpx
 
-from kling_flow import KlingFlowError, upload_bytes_to_supabase
+from kling_flow import KlingFlowError, upload_bytes_to_supabase, upload_file_to_supabase
 
 KIE_API_BASE = (os.getenv("KIE_API_BASE") or "https://api.kie.ai").strip().rstrip("/")
 KIE_API_TOKEN = (
@@ -417,14 +418,27 @@ def _max_prompt_audio_ref_index(prompt: Any) -> int:
     return max_idx
 
 
-def _upload_public_file(user_id: int, kind: str, idx: int, raw: bytes) -> str:
-    if not raw:
-        raise SeedanceKieError("Empty upload payload")
-    ext = _guess_ext(raw, default="bin")
-    mime = _guess_mime(ext, raw)
-    path = f"workspace_refs/{int(user_id)}/seedance_kie/{kind}/{int(time.time())}_{os.urandom(4).hex()}_{idx}.{ext}"
+def _upload_public_file(user_id: int, kind: str, idx: int, raw: bytes | StagedReference) -> str:
+    def upload(data, head: bytes) -> str:
+        if not head:
+            raise SeedanceKieError("Empty upload payload")
+        ext = _guess_ext(head, default="bin")
+        mime = _guess_mime(ext, head)
+        path = f"workspace_refs/{int(user_id)}/seedance_kie/{kind}/{int(time.time())}_{os.urandom(4).hex()}_{idx}.{ext}"
+        if isinstance(data, bytes):
+            return upload_bytes_to_supabase(path, data, mime)
+        return upload_file_to_supabase(path, data, mime)
+
     try:
-        return upload_bytes_to_supabase(path, raw, mime)
+        if isinstance(raw, StagedReference):
+            with raw.open_reader() as reader:
+                reader.seek(0)
+                head = reader.read(32)
+                reader.seek(0)
+                return upload(reader, head)
+        return upload(raw, raw[:32])
+    except SeedanceKieError:
+        raise
     except KlingFlowError as exc:
         raise SeedanceKieError(str(exc)) from exc
     except Exception as exc:
@@ -432,14 +446,16 @@ def _upload_public_file(user_id: int, kind: str, idx: int, raw: bytes) -> str:
 
 
 class StagedReference:
-    """A job-owned temporary file. Only materialize bytes for the current upload."""
+    """A job-owned temporary file that can be streamed to storage."""
 
     def __init__(self, stream: BinaryIO):
         self.stream = stream
 
-    def read(self) -> bytes:
+    def open_reader(self) -> BufferedReader:
+        self.stream.flush()
         self.stream.seek(0)
-        return self.stream.read()
+        # storage3 accepts BufferedReader but not the TemporaryFile wrapper on Windows.
+        return os.fdopen(os.dup(self.stream.fileno()), "rb")
 
 
 def _reference(value: bytes | StagedReference) -> bytes | StagedReference:
@@ -450,9 +466,7 @@ async def _upload_files(user_id: int, files: Sequence[bytes | StagedReference] |
     urls: List[str] = []
     for idx, raw in enumerate(list(files or [])[:limit], start=1):
         if raw:
-            payload = raw.read() if isinstance(raw, StagedReference) else raw
-            urls.append(_upload_public_file(int(user_id), kind, idx, payload))
-            del payload
+            urls.append(_upload_public_file(int(user_id), kind, idx, raw))
     return urls
 
 
