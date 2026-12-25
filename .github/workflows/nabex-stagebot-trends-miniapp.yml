@@ -1,7 +1,7 @@
 name: Enable the StageBot Workshop Mini App menu
 on:
   push:
-    tags: [staging-stagebot-trends-miniapp-v1]
+    tags: [staging-stagebot-workshop-preview-v1]
 permissions:
   contents: read
 jobs:
@@ -17,6 +17,7 @@ jobs:
           python3 - <<'PY'
           import json
           import os
+          import time
           from urllib.request import Request, urlopen
 
           token = os.environ["BOT_TOKEN"]
@@ -36,9 +37,20 @@ jobs:
           button = {
               "type": "web_app",
               "text": "Мастерская трендов",
-              "web_app": {"url": "https://sonimz1307-pixel.github.io/closed-stage-viewer/"},
+              "web_app": {"url": "https://nabex-backend-stage.onrender.com/staging/trends-preview"},
           }
+          for attempt in range(24):
+              try:
+                  with urlopen(button["web_app"]["url"], timeout=8) as response:
+                      if response.status == 200 and "Временный код" in response.read().decode():
+                          break
+              except Exception:
+                  pass
+              time.sleep(5)
+          else:
+              raise SystemExit("Isolated preview not ready")
           assert api("setChatMenuButton", menu_button=button)
           assert api("getChatMenuButton") == button
           print("NabexStageBot: Mini App menu verified")
           PY
+
