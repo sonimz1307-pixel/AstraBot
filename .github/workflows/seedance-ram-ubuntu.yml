@@ -1,7 +1,12 @@
 name: Seedance RAM comparison on Ubuntu
 on:
-  push:
-    branches: [test/seedance-ram-ubuntu-59656b8]
+  pull_request:
+    paths:
+      - .github/workflows/seedance-ram-ubuntu.yml
+      - kling_flow.py
+      - scripts/media_load_probe.py
+      - seedance_kie.py
+      - worker_gen.py
 permissions:
   contents: read
 jobs:
@@ -11,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
