@@ -491,12 +491,23 @@ def _encode(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode().rstrip("=")
 
 
-def create_quote(trend_id: str, user_id: int, *, is_test: bool = False) -> dict:
+def require_pilot_recipe(version: dict, pilot_version: str, pilot_model: str | None) -> None:
+    if version.get("id") != pilot_version:
+        raise TrendError("Эта версия тренда недоступна в пилоте Мастерской.", 403)
+    if version.get("model_key") != pilot_model or (version.get("recipe_json") or {}).get("model_key") != pilot_model:
+        raise TrendError("Эта модель недоступна в пилоте Мастерской.", 403)
+
+
+def create_quote(
+    trend_id: str, user_id: int, *, is_test: bool = False, pilot: tuple[str, str] | None = None,
+) -> dict:
     config(required=True)
     trend = get_trend(trend_id, owner_id=user_id if is_test else None)
     version = version_for(trend, creator=is_test)
     if not version:
         raise TrendError("Сначала сохраните рецепт.")
+    if pilot is not None:
+        require_pilot_recipe(version, *pilot)
     price = current_price(trend, version, buyer_id=user_id, is_test=is_test)
     body = {k: price[k] for k in ("base_tokens", "markup_tokens", "total_tokens")}
     body.update(trend_id=trend["id"], trend_version_id=version["id"], buyer_user_id=user_id,
@@ -530,12 +541,17 @@ def decode_quote(value: str, *, trend_id: str, user_id: int, is_test: bool) -> d
         raise TrendError("Расчёт цены недействителен. Обновите цену.", 409)
 
 
-def start_generation(trend_id: str, user_id: int, payload: dict, *, is_test: bool = False) -> dict:
+def start_generation(
+    trend_id: str, user_id: int, payload: dict, *, is_test: bool = False,
+    pilot_version: str | None = None, pilot_model: str | None = None,
+) -> dict:
     from app.services import trend_finance
     from app.services.trend_assets import get_owned_asset
     trend_id = entity_id(trend_id)
     idem = entity_id(payload.get("idempotency_key"))
     quote = decode_quote(str(payload.get("quote_id") or ""), trend_id=trend_id, user_id=user_id, is_test=is_test)
+    if pilot_version is not None and quote["trend_version_id"] != pilot_version:
+        raise TrendError("Эта версия тренда недоступна в пилоте Мастерской.", 403)
     inputs = payload.get("slot_assets")
     if not isinstance(inputs, dict) or len(inputs) > 16:
         raise TrendError("Проверьте загруженные материалы.")
@@ -558,6 +574,8 @@ def start_generation(trend_id: str, user_id: int, payload: dict, *, is_test: boo
     version = version_for(trend, creator=is_test)
     if version.get("id") != quote["trend_version_id"]:
         raise TrendError("Рецепт изменился. Обновите страницу.", 409)
+    if pilot_version is not None:
+        require_pilot_recipe(version, pilot_version, pilot_model)
     # Quotes have no wall-clock TTL. Revalidate all actual terms before debit,
     # including legacy signed quotes containing a numeric expires_at.
     price = current_price(trend, version, buyer_id=user_id, is_test=is_test)
