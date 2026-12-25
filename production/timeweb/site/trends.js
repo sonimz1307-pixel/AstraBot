@@ -63,7 +63,10 @@
     const options = {method: method || (body === undefined ? 'GET' : 'POST'), credentials:'include', cache:'no-store', headers:{Accept:'application/json'}, signal};
     if (body !== undefined) { options.body = body instanceof FormData ? body : JSON.stringify(body); if (!(body instanceof FormData)) options.headers['Content-Type'] = 'application/json'; }
     const response = await fetch(path, options);
-    const data = await response.json().catch(() => ({}));
+    const data = await response.json().catch(() => {
+      if (signal && response.ok) throw new TypeError('Сервер не вернул данные Мастерской.');
+      return {};
+    });
     if (!response.ok) {
       const detail = data.detail || data.message || data.error;
       const message = typeof detail === 'string' ? detail : detail?.message || (Array.isArray(detail) ? 'Проверьте заполнение полей.' : `Не удалось выполнить действие (${response.status}).`);
@@ -87,15 +90,25 @@
   function creatorName(item) { const c = item.creator || {}; return c.display_name || (c.username ? `@${c.username}` : '') || item.creator_name || 'Автор Nabex'; }
   function creatorId(item) { return item.creator?.id || item.creator?.user_id || item.creator_id; }
   function trendUrl(item) { return `/trend/${encodeURIComponent(item.slug || item.id)}`; }
+  function previewUrl(item) {
+    const url = safeUrl(item.preview_url || item.preview_asset_url);
+    if (url && item.type === 'video' && item.slug === 'trend-170b9b299659488699fc743547c4fbaf') {
+      const source = new URL(url);
+      if (source.origin === location.origin && source.pathname === '/api/trends/media/f5396fd5-b7a4-5e54-836f-dd060d59406d') {
+        return new URL('/studio-previews-h264-v1/panda-high-five.mp4', location.origin).href;
+      }
+    }
+    return url;
+  }
   function media(item, detail = false) {
     const type = item.type || item.trend_type;
-    const src = safeUrl(type === 'video' && !detail ? item.cover_url : item.preview_url || item.preview_asset_url);
+    const src = type === 'video' && !detail ? safeUrl(item.cover_url) : previewUrl(item);
     if (!src) return '<div class="tw-media-empty">Результат появится после тестовой генерации</div>';
     if (type === 'video' && detail) return window.NabexTrendMedia.video(src, item.cover_url);
     return window.NabexTrendMedia.image(src, {alt:item.title || 'Результат генерации', variant:detail ? 'preview' : 'thumb', lazy:!detail});
   }
   function catalogMedia(item) {
-    const src=safeUrl(item.preview_url || item.preview_asset_url);
+    const src=previewUrl(item);
     if (item.type!=='video' || !src) return `<a class="tw-card-media" href="${trendUrl(item)}">${media(item)}<span class="tw-badge">${item.type==='video' ? 'Видео' : 'Фото'}</span></a>`;
     return `<div class="tw-card-media tw-catalog-preview" data-catalog-src="${attr(src)}" data-catalog-title="${attr(item.title || 'Видеотренд')}">
       <span class="tw-catalog-poster">${media(item)}</span>
