@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from httpx import ReadError, RemoteProtocolError
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -262,8 +263,36 @@ def check_public_card_generation_pause():
     print("Public card keeps price and preview and separately reports the generation pause")
 
 
+def check_public_transport_recovery():
+    card = {"price_tokens": 2, "available": True, "preview_url": "/fixture.mp4"}
+    interrupted_rpc = routes.svc.TrendError("Temporary catalogue failure", 503)
+    interrupted_rpc.__cause__ = RemoteProtocolError("fixture disconnect")
+    with (
+        patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "0", "TREND_WAN3_PILOT": "{}"}),
+        patch.object(routes.svc, "list_public", side_effect=[interrupted_rpc, {"items": [card]}]) as catalog,
+        patch.object(routes.svc, "config", side_effect=[ReadError("fixture disconnect"), {}, ReadError("fixture disconnect"), {}]) as config,
+        patch.object(routes.svc, "get_trend", return_value={}),
+        patch.object(routes.svc, "public_trend", return_value=card),
+        patch.object(routes.svc, "start_generation") as dispatch,
+        TestClient(app) as client,
+    ):
+        os.environ.pop("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", None)
+        result = client.get("/api/trends")
+        assert result.status_code == 200 and result.json() == {"items": [card]} and catalog.call_count == 2
+        assert client.get("/api/trends/config").status_code == 200
+        detail = client.get("/api/trends/fixture")
+        assert detail.status_code == 200 and detail.json() == {**card, "generation_paused": True}
+        assert config.call_count == 4
+        assert client.post(run_paths[0], json={}, headers=post_headers).status_code == 503
+        dispatch.assert_not_called()
+        with patch.object(routes.svc, "list_public", side_effect=ReadError("fixture outage")) as unavailable:
+            assert client.get("/api/trends").status_code == 503 and unavailable.call_count == 2
+    print("Public reads recover once from transient transport errors; launch remains paused")
+
+
 if __name__ == "__main__":
     main()
     check_seedance_pilot()
     check_wan3_pilot()
     check_public_card_generation_pause()
+    check_public_transport_recovery()

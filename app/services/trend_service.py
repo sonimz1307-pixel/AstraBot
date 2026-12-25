@@ -9,14 +9,21 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
+from httpx import TransportError
+
 from db_supabase import supabase
 from billing_db import resolve_billing_user_id
+
+
+LOG = logging.getLogger(__name__)
 
 
 class TrendError(ValueError):
@@ -95,9 +102,29 @@ def config(*, required: bool = False) -> dict:
     return settings
 
 
+def public_read(operation: str, read: Callable[[], dict]) -> dict:
+    """Retry one transport failure on a public read, never on a mutation."""
+    for attempt in (1, 2):
+        try:
+            return read()
+        except Exception as exc:
+            cause = exc.__cause__ if isinstance(exc, TrendError) and exc.__cause__ else exc
+            retry = isinstance(cause, TransportError) and attempt == 1
+            if not isinstance(exc, TrendError) or exc.status >= 500:
+                code = str(getattr(cause, "code", "") or "")
+                code = code if re.fullmatch(r"PGRST[0-9]{3}|[A-Z0-9]{5}", code) else "-"
+                LOG.warning(
+                    "Workshop public read failed operation=%s error_type=%s error_code=%s attempt=%d retry=%s",
+                    operation, type(cause).__name__, code, attempt, retry,
+                )
+            if not retry:
+                raise
+    raise AssertionError("Public read retry exhausted")
+
+
 def public_config() -> dict:
     try:
-        settings = config()
+        settings = public_read("config", config)
     except Exception:
         return {"marketplace_enabled": False, "creation_enabled": False, "payouts_enabled": False}
     return {key: settings.get(key, False) for key in

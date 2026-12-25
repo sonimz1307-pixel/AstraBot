@@ -181,7 +181,10 @@ def model_registry(user: dict = Depends(get_current_workspace_user)):
 @router.get("/api/trends", dependencies=[Depends(require_workshop_admission)])
 def catalog(type: str = "", sort: str = "trending", q: str = "", category: str = "", offset: int = 0, cursor: int | None = None, limit: int = 24):
     sorts = {"all": "trending", "newest": "new", "most_liked": "loved", "favorites": "loved", "nabex": "featured"}
-    return svc.list_public(media_type=type, sort=sorts.get(sort, sort), q=q, category="", offset=cursor if cursor is not None else offset, limit=limit)
+    return svc.public_read("catalog", lambda: svc.list_public(
+        media_type=type, sort=sorts.get(sort, sort), q=q, category="",
+        offset=cursor if cursor is not None else offset, limit=limit,
+    ))
 
 
 @router.post("/api/trends/assets", dependencies=[Depends(require_workshop_admission), Depends(mutation_guard)])
@@ -281,8 +284,13 @@ def public_creator(creator_id: int):
 
 @router.get("/api/trends/{slug}", dependencies=[Depends(require_workshop_admission)])
 def public_detail(slug: str, user: dict | None = Depends(get_optional_workspace_user)):
-    svc.config(required=True)
-    result = svc.public_trend(svc.get_trend(slug), viewer_id=svc.uid(user) if user else None, detailed=True)
+    viewer_id = svc.uid(user) if user else None
+
+    def read():
+        svc.config(required=True)
+        return svc.public_trend(svc.get_trend(slug), viewer_id=viewer_id, detailed=True)
+
+    result = svc.public_read("detail", read)
     return {**result, "generation_paused": not workshop_generation_enabled()}
 
 
