@@ -1,0 +1,63 @@
+name: Connect permanent Trends StageBot webhook
+on:
+  push:
+    tags: [staging-stagebot-trends-webhook-v1]
+permissions:
+  contents: read
+jobs:
+  connect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: nabex-timeweb-staging
+    steps:
+      - name: Verify isolated route and register webhook
+        env:
+          BOT_TOKEN: ${{ secrets.STAGING_TELEGRAM_BOT_TOKEN }}
+          WEBHOOK_SECRET: ${{ secrets.STAGING_TRENDS_WEBHOOK_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          endpoint = "https://nabex-backend-stage.onrender.com/staging/telegram/trends"
+          token = os.environ["BOT_TOKEN"]
+          secret = os.environ["WEBHOOK_SECRET"]
+          assert token and len(secret) == 64
+
+          def post(url, body, headers=None):
+              try:
+                  req = Request(url, json.dumps(body).encode(),
+                                {"Content-Type": "application/json", **(headers or {})})
+                  with urlopen(req, timeout=12) as response:
+                      return response.status, json.load(response)
+              except HTTPError as error:
+                  return error.code, {}
+              except Exception:
+                  return 0, {}
+
+          def api(method, **body):
+              status, result = post("https://api.telegram.org/bot" + token + "/" + method, body)
+              if status != 200 or not result.get("ok"):
+                  raise SystemExit(f"{method} failed, HTTP {status}")
+              return result["result"]
+
+          assert api("getMe")["username"].lower() == "nabexstagebot"
+          current = api("getWebhookInfo")["url"]
+          assert current in ("", endpoint), "Another webhook is configured"
+          headers = {"X-Telegram-Bot-Api-Secret-Token": secret}
+          for _ in range(24):
+              status, _ = post(endpoint, {}, headers)
+              if status == 200:
+                  break
+              time.sleep(5)
+          assert status == 200, f"Staging route unavailable, HTTP {status}"
+          assert post(endpoint, {})[0] == 403
+          for text in ("/trends", "🎨 Мастерская трендов"):
+              status, response = post(endpoint, {"message": {"chat": {"id": 1, "type": "private"}, "text": text}}, headers)
+              assert status == 200 and response["method"] == "sendMessage"
+              assert "https://sonimz1307-pixel.github.io/closed-stage-viewer/" in json.dumps(response)
+          assert api("setWebhook", url=endpoint, secret_token=secret, allowed_updates=["message"])
+          assert api("getWebhookInfo")["url"] == endpoint
+          print("NabexStageBot: webhook verified; command and menu fixtures passed")
+          PY
