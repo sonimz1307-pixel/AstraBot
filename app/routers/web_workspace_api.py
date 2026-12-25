@@ -9390,6 +9390,7 @@ async def workspace_tts_run(payload: TTSGenerateIn, user: Dict[str, Any] = Depen
             {
                 "job_id": uuid4().hex,
                 "kind": "workspace_tts_run",
+                "free_tts_consumed": free_limit is not None,
                 "generation_id": generation_id,
                 "user_id": uid,
                 "payload": payload.model_dump(),

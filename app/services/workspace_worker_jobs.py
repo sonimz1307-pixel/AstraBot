@@ -1671,6 +1671,8 @@ async def process_workspace_tts_job(job: Dict[str, Any]) -> None:
             },
         )
     except Exception as e:
+        if job.get("free_tts_consumed") is True:
+            release_free_usage(user_id, FEATURE_TTS)
         ww._mark_workspace_voice_generation_failed(generation_id, str(e), error_code="provider_error")
 
 
