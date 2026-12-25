@@ -8,7 +8,7 @@ import os
 import re
 from pathlib import Path
 from urllib.parse import urlparse
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -116,13 +116,54 @@ def require_workshop_admission(user: dict | None = Depends(get_optional_workspac
         raise HTTPException(403, "Мастерская доступна участникам закрытой беты.")
 
 
-def require_workshop_generation():
+_SEEDANCE_PILOT_ENV = "TREND_SEEDANCE_PILOT"
+_WAN3_PILOT_ENV = "TREND_WAN3_PILOT"
+_PILOT_FLAGS = {_SEEDANCE_PILOT_ENV: "seedance25", _WAN3_PILOT_ENV: "wan3"}
+
+
+def workshop_generation_enabled() -> bool:
     value = os.getenv("TREND_GENERATION_ENABLED")
-    # Closed previews must opt in before either generation endpoint can enqueue.
-    if value is None and not workshop_is_closed():
-        return
-    if (value or "").strip().lower() not in {"1", "true", "on", "yes"}:
+    # Closed previews and limited pilots require an explicit generation opt-in.
+    if value is None and not workshop_is_closed() and not _PILOT_FLAGS.keys() & os.environ.keys():
+        return True
+    return (value or "").strip().lower() in {"1", "true", "on", "yes"}
+
+
+def require_workshop_generation():
+    if not workshop_generation_enabled():
         raise HTTPException(503, "Новые генерации в Мастерской временно отключены.")
+
+
+def workshop_pilot(trend_id: str, user: dict) -> tuple[str, str] | None:
+    configured = _PILOT_FLAGS.keys() & os.environ.keys()
+    if not configured:
+        return None
+    if len(configured) != 1:
+        raise HTTPException(503, "Пилот Мастерской временно недоступен.")
+    flag = configured.pop()
+    raw = os.environ[flag]
+    try:
+        config = json.loads(raw)
+        accounts = config["workspace_account_ids"]
+        if not isinstance(accounts, list) or not accounts or any(
+            not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]*", value)
+            for value in accounts
+        ):
+            raise ValueError("invalid pilot accounts")
+        cards = config["cards"] if flag == _WAN3_PILOT_ENV else {config["trend_id"]: config["version_id"]}
+        if not isinstance(cards, dict) or not cards:
+            raise ValueError("invalid pilot cards")
+        versions = {str(UUID(card)): str(UUID(version)) for card, version in cards.items()}
+        if flag == _WAN3_PILOT_ENV and (
+            len(accounts) != 2 or len(set(accounts)) != 2
+            or len(cards) != 2 or len(versions) != 2 or len(set(versions.values())) != 2
+        ):
+            raise ValueError("Wan3 pilot requires two distinct accounts and two distinct card versions")
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise HTTPException(503, "Пилот Мастерской временно недоступен.") from exc
+    if str(user.get("workspace_user_id") or "") not in accounts or trend_id not in versions:
+        raise HTTPException(403, "Запуск доступен только участникам пилота Мастерской.")
+    return versions[trend_id], _PILOT_FLAGS[flag]
 
 
 @router.get("/api/trends/config")
@@ -150,6 +191,12 @@ async def upload_asset(file: UploadFile = File(...), trend_id: str = Form(...), 
             raise svc.TrendError("Загрузка демонстрационного результата запрещена.")
         if result_type not in {"image", "video", "audio"}:
             raise svc.TrendError("Неподдерживаемый тип файла.")
+        if kind == "input" and _WAN3_PILOT_ENV in os.environ:
+            require_workshop_generation()
+            pinned_version, _ = workshop_pilot(svc.entity_id(trend_id), user)
+            if trend_version_id and svc.entity_id(trend_version_id) != pinned_version:
+                raise svc.TrendError("Эта версия тренда недоступна в пилоте Мастерской.", 403)
+            trend_version_id = pinned_version
         await asyncio.to_thread(svc.config, required=True)
         if kind != "input":
             await asyncio.to_thread(svc.require_creation)
@@ -235,17 +282,31 @@ def public_creator(creator_id: int):
 @router.get("/api/trends/{slug}", dependencies=[Depends(require_workshop_admission)])
 def public_detail(slug: str, user: dict | None = Depends(get_optional_workspace_user)):
     svc.config(required=True)
-    return svc.public_trend(svc.get_trend(slug), viewer_id=svc.uid(user) if user else None, detailed=True)
+    result = svc.public_trend(svc.get_trend(slug), viewer_id=svc.uid(user) if user else None, detailed=True)
+    return {**result, "generation_paused": not workshop_generation_enabled()}
 
 
 @router.post("/api/trends/{trend_id}/quote", dependencies=[Depends(require_workshop_admission), Depends(mutation_guard)])
 def quote(trend_id: str, payload: dict, user: dict = Depends(get_current_workspace_user)):
     payload_object(payload)
-    return svc.create_quote(svc.entity_id(trend_id), svc.uid(user), is_test=payload.get("test") is True)
+    trend_id = svc.entity_id(trend_id)
+    is_test = payload.get("test") is True
+    if not is_test and _WAN3_PILOT_ENV in os.environ:
+        require_workshop_generation()
+        pilot = workshop_pilot(trend_id, user)
+        return svc.create_quote(trend_id, svc.uid(user), pilot=pilot)
+    return svc.create_quote(trend_id, svc.uid(user), is_test=is_test)
 
 
 @router.post("/api/trends/{trend_id}/run", dependencies=[Depends(require_workshop_admission), Depends(require_workshop_generation), Depends(mutation_guard)])
 def run_trend(trend_id: str, payload: dict, user: dict = Depends(get_current_workspace_user)):
+    trend_id = svc.entity_id(trend_id)
+    pilot = workshop_pilot(trend_id, user)
+    if pilot is not None:
+        version, model = pilot
+        return svc.start_generation(
+            trend_id, svc.uid(user), payload_object(payload), pilot_version=version, pilot_model=model,
+        )
     return svc.start_generation(trend_id, svc.uid(user), payload_object(payload))
 
 
@@ -315,6 +376,8 @@ def edit_trend(trend_id: str, payload: dict, user: dict = Depends(get_current_wo
 
 @router.post("/api/creator/trends/{trend_id}/test-generate", dependencies=[Depends(require_workshop_admission), Depends(require_workshop_generation), Depends(mutation_guard)])
 def test_trend(trend_id: str, payload: dict, user: dict = Depends(get_current_workspace_user)):
+    if _PILOT_FLAGS.keys() & os.environ.keys():
+        raise HTTPException(403, "Авторские тестовые запуски в пилоте отключены.")
     return svc.start_generation(trend_id, svc.uid(user), payload_object(payload), is_test=True)
 
 

@@ -1,4 +1,5 @@
 """Exercise the release routes without connecting to any service."""
+import json
 import os
 import secrets
 import sys
@@ -80,5 +81,189 @@ def main():
     print("A/B admission, outsider refusal, closed-mode default, explicit pause and legacy default verified")
 
 
+def check_seedance_pilot():
+    version = "a0517e62-5850-4b0d-aade-163ae790fe02"
+    pilot = json.dumps({"workspace_account_ids": [str(A)], "trend_id": TREND, "version_id": version})
+    with patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "1", "TREND_SEEDANCE_PILOT": pilot}), \
+         patch.object(routes.svc, "list_public", return_value={"items": []}), \
+         patch.object(workspace_auth, "current_legal_acceptance_status", return_value={"complete": True}), \
+         patch.object(routes.svc, "start_generation", return_value={"id": "fixture"}) as dispatch, \
+         TestClient(app) as client:
+        os.environ.pop("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", None)
+        session(client, None)
+        assert client.get("/api/trends").status_code == 200
+        assert client.post(run_paths[0], json={}, headers=post_headers).status_code == 401
+        session(client, OUTSIDER)
+        assert client.post(run_paths[0], json={}, headers=post_headers).status_code == 403
+        session(client, A)
+        other_trend = "/api/trends/a0517e62-5850-4b0d-aade-163ae790fe03/run"
+        assert client.post(other_trend, json={}, headers=post_headers).status_code == 403
+        assert client.post(run_paths[1], json={}, headers=post_headers).status_code == 403
+        with patch.dict(os.environ, {"TREND_SEEDANCE_PILOT": "{}"}):
+            assert client.post(run_paths[0], json={}, headers=post_headers).status_code == 503
+        with patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "0"}):
+            assert client.post(run_paths[0], json={}, headers=post_headers).status_code == 503
+        with patch.dict(os.environ):
+            os.environ.pop("TREND_GENERATION_ENABLED")
+            assert client.post(run_paths[0], json={}, headers=post_headers).status_code == 503
+        assert not dispatch.called
+        assert client.post(run_paths[0], json={}, headers=post_headers).status_code == 200
+        dispatch.assert_called_once_with(TREND, A, {}, pilot_version=version, pilot_model="seedance25")
+
+    with patch.object(routes.svc, "decode_quote", return_value={"trend_version_id": version}), \
+         patch.object(routes.svc, "one", return_value=None), \
+         patch.object(routes.svc, "config"), patch.object(routes.svc, "get_trend"), \
+         patch.object(routes.svc, "version_for", return_value={
+             "id": version, "model_key": "wan3", "recipe_json": {"model_key": "wan3"},
+         }), patch.object(routes.svc, "current_price") as price:
+        payload = {"idempotency_key": TREND, "slot_assets": {}}
+        for pinned_version in (TREND, version):
+            try:
+                routes.svc.start_generation(TREND, A, payload, pilot_version=pinned_version, pilot_model="seedance25")
+            except routes.svc.TrendError as error:
+                assert error.status == 403
+            else:
+                raise AssertionError("Unapproved version or model reached the generation path")
+        assert not price.called
+    print("Seedance pilot: public catalog, account, card, version, model and pause verified")
+
+
+def check_wan3_pilot():
+    cards = {
+        "2f5f2c11-6f38-4ae1-ba77-28a040833b8e": "5205fe43-4aec-49ec-aae4-a81d0f9eee00",
+        "2a835a67-bdd3-4081-9e21-2a9e33d1c258": "981c7e4f-9865-46e5-a0a6-b7690e6c550a",
+    }
+    pilot = json.dumps({"workspace_account_ids": [str(A), str(B)], "cards": cards})
+    with (
+        patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "1", "TREND_WAN3_PILOT": pilot}),
+        patch.object(routes.svc, "list_public", return_value={"items": []}),
+        patch.object(workspace_auth, "current_legal_acceptance_status", return_value={"complete": True}),
+        patch.object(routes.svc, "start_generation", return_value={"id": "fixture"}) as dispatch,
+        patch.object(routes.svc, "create_quote", return_value={"total_tokens": 2}) as create_quote,
+        patch.object(routes.svc, "config"),
+        patch.object(routes.svc, "rpc"),
+        patch.object(routes.assets, "preflight_upload", return_value=64) as preflight,
+        patch.object(routes.assets, "upload_asset", return_value={"id": "fixture"}) as upload,
+        TestClient(app) as client,
+    ):
+        os.environ.pop("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", None)
+        os.environ.pop("TREND_SEEDANCE_PILOT", None)
+        session(client, None)
+        assert client.get("/api/trends").status_code == 200
+        for card, version in cards.items():
+            path = f"/api/trends/{card}/run"
+            quote_path = f"/api/trends/{card}/quote"
+            form = {"trend_id": card, "kind": "input"}
+            file = {"file": ("fixture.png", b"fixture", "image/png")}
+            session(client, None)
+            assert client.post(path, json={}, headers=post_headers).status_code == 401
+            session(client, OUTSIDER)
+            assert client.post(path, json={}, headers=post_headers).status_code == 403
+            assert client.post(quote_path, json={}, headers=post_headers).status_code == 403
+            assert client.post("/api/trends/assets", data=form, files=file, headers=post_headers).status_code == 403
+            create_quote.assert_not_called()
+            preflight.assert_not_called()
+            upload.assert_not_called()
+            for account in (A, B):
+                session(client, account)
+                assert client.post(path, json={}, headers=post_headers).status_code == 200
+                dispatch.assert_called_once_with(card, account, {}, pilot_version=version, pilot_model="wan3")
+                dispatch.reset_mock()
+                assert client.post(quote_path, json={}, headers=post_headers).status_code == 200
+                create_quote.assert_called_once_with(card, account, pilot=(version, "wan3"))
+                create_quote.reset_mock()
+                wrong = {**form, "trend_version_id": TREND}
+                assert client.post("/api/trends/assets", data=wrong, files=file, headers=post_headers).status_code == 403
+                preflight.assert_not_called()
+                assert client.post("/api/trends/assets", data=form, files=file, headers=post_headers).status_code == 200
+                assert upload.call_args.kwargs["version_id"] == version
+                preflight.reset_mock()
+                upload.reset_mock()
+            with patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "0"}):
+                assert client.post(path, json={}, headers=post_headers).status_code == 503
+                assert client.post(quote_path, json={}, headers=post_headers).status_code == 503
+                assert client.post("/api/trends/assets", data=form, files=file, headers=post_headers).status_code == 503
+            with patch.dict(os.environ, {"TREND_SEEDANCE_PILOT": "{}"}):
+                assert client.post(path, json={}, headers=post_headers).status_code == 503
+            with patch.dict(os.environ):
+                os.environ.pop("TREND_GENERATION_ENABLED")
+                assert client.post(path, json={}, headers=post_headers).status_code == 503
+        assert client.post(run_paths[0], json={}, headers=post_headers).status_code == 403
+        assert client.post(run_paths[1], json={}, headers=post_headers).status_code == 403
+        card, version = next(iter(cards.items()))
+        accounts = [str(A), str(B)]
+        invalid_cohorts = (
+            ([str(A)], cards),
+            ([str(A), str(A)], cards),
+            ([*accounts, str(OUTSIDER)], cards),
+            (accounts, {**cards, TREND: TREND}),
+            (accounts, {card: version, card.upper(): version}),
+            (accounts, dict.fromkeys(cards, version)),
+        )
+        for invalid_accounts, invalid_cards in invalid_cohorts:
+            invalid = json.dumps({"workspace_account_ids": invalid_accounts, "cards": invalid_cards})
+            with patch.dict(os.environ, {"TREND_WAN3_PILOT": invalid}):
+                assert client.post(f"/api/trends/{card}/run", json={}, headers=post_headers).status_code == 503
+                assert client.get("/api/trends").status_code == 200
+        assert not dispatch.called
+        create_quote.assert_not_called()
+        preflight.assert_not_called()
+        upload.assert_not_called()
+    card, version = next(iter(cards.items()))
+    for quoted_version, row_model, recipe_model in (
+        (TREND, "wan3", "wan3"),
+        (version, "seedance25", "wan3"),
+        (version, "wan3", "seedance25"),
+    ):
+        with (
+            patch.object(routes.svc, "decode_quote", return_value={"trend_version_id": quoted_version}),
+            patch.object(routes.svc, "one", return_value=None),
+            patch.object(routes.svc, "config"),
+            patch.object(routes.svc, "get_trend"),
+            patch.object(routes.svc, "version_for", return_value={
+                "id": quoted_version, "model_key": row_model, "recipe_json": {"model_key": recipe_model},
+            }),
+            patch.object(routes.svc, "current_price") as price,
+        ):
+            try:
+                routes.svc.create_quote(card, A, pilot=(version, "wan3"))
+            except routes.svc.TrendError as error:
+                assert error.status == 403
+            else:
+                raise AssertionError("Unapproved Wan3 version or model received a quote")
+            try:
+                routes.svc.start_generation(
+                    card, A, {"idempotency_key": TREND, "slot_assets": {}},
+                    pilot_version=version, pilot_model="wan3",
+                )
+            except routes.svc.TrendError as error:
+                assert error.status == 403
+            else:
+                raise AssertionError("Unapproved Wan3 version or model reached pricing")
+            assert not price.called
+    print("Wan3 pilot: admission on quote, input upload and run, pinned version/model and pause verified")
+
+
+def check_public_card_generation_pause():
+    card = {"price_tokens": 20, "available": True, "preview_url": "/preview.mp4"}
+    with (
+        patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "0"}),
+        patch.object(routes.svc, "config"),
+        patch.object(routes.svc, "get_trend", return_value={}),
+        patch.object(routes.svc, "public_trend", return_value=card),
+        TestClient(app) as client,
+    ):
+        os.environ.pop("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", None)
+        for flag, paused in (("0", True), ("1", False)):
+            os.environ["TREND_GENERATION_ENABLED"] = flag
+            response = client.get("/api/trends/example")
+            assert response.status_code == 200
+            assert response.json() == {**card, "generation_paused": paused}
+    print("Public card keeps price and preview and separately reports the generation pause")
+
+
 if __name__ == "__main__":
     main()
+    check_seedance_pilot()
+    check_wan3_pilot()
+    check_public_card_generation_pause()
