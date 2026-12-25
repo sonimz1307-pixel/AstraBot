@@ -93,6 +93,7 @@
   const publicPreviews = {
     'trend-170b9b299659488699fc743547c4fbaf': {
       'f5396fd5-b7a4-5e54-836f-dd060d59406d': 'panda-high-five.mp4',
+      '71b07af0-09f4-41e0-a0a5-9eef11ddeb39': 'panda-cover.webp',
     },
     'trend-99d8fd4bc5224507bec4a15cbcc9fe97': {
       'adb3c1de-6b87-595c-9d48-99cca9724375': 'osoat.mp4',
