@@ -213,11 +213,11 @@
   function readDetail(slug) {
     return publicRead(`${API}/${encodeURIComponent(slug)}`, 20000);
   }
-  async function detail(slug, initialData) {
+  async function detail(slug) {
     releaseBuyerPreviews();
     state.view='detail';
     markNav('catalog'); state.inputs = {}; state.quote = null;
-    const data = initialData ?? await readDetail(slug); const item = data.trend || data; state.detail = item;
+    const data = await readDetail(slug); const item = data.trend || data; state.detail = item;
     document.title = `${item.title} — Мастерская Nabex`;
     const slots=item.slots || item.input_slots || [], author=creatorName(item), authorId=creatorId(item);
     const uses=Number(item.successful_runs ?? item.successful_uses ?? item.successful_count ?? 0);
@@ -820,24 +820,15 @@
         updateQuote(false).then(current => current && resumeIntent(state.detail, false)).catch(error => toast(error.message, true));
       }
     }, () => {});
-    const configRequest = publicRead(`${API}/config`);
-    const slug = detailSlug();
-    // Start the public card request while the marketplace configuration loads.
-    const initialDetail = slug && readDetail(slug).then(data => ({data}), error => ({error}));
-    state.config = await configRequest;
+    // The detail endpoint already enforces marketplace access and publication.
+    if (detailSlug()) {
+      await route();
+      return;
+    }
+    state.config = await publicRead(`${API}/config`);
     if(!state.config.marketplace_enabled){app.innerHTML='<div class="tw-empty"><h2>Мастерская скоро откроется</h2><p>Пока вы можете создавать фото и видео в обычных студиях Nabex.</p><div class="tw-actions"><a class="tw-button" href="/index.html#workspace">Открыть Nabex</a></div></div>';app.setAttribute('aria-busy','false');return;}
     const params = new URLSearchParams(location.search);
     if (['create', 'edit', 'studio'].some(key => params.has(key))) await account;
-    if (initialDetail && detailSlug() === slug) {
-      const result = await initialDetail;
-      if (result.error) throw result.error;
-      try {
-        await detail(slug, result.data);
-      } finally {
-        app.setAttribute('aria-busy', 'false');
-      }
-      return;
-    }
     await route();
   }
   boot().catch(errorPanel);
