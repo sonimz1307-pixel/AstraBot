@@ -123,6 +123,9 @@ def create_app():
             await asyncio.sleep(0.25)
         raise HTTPException(504, 'Synthetic worker did not finish')
 
+    from staging_trends_telegram import register
+
+    register(app)
     return app
 
 
