@@ -18,7 +18,7 @@ class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
     async def exercise(self, images, videos, audios, *, failure=None):
         spec = importlib.util.spec_from_file_location("isolated_kie", ROOT / "seedance_kie.py")
         kie = importlib.util.module_from_spec(spec)
-        with patch.dict(sys.modules, {"kling_flow": Mock()}):
+        with patch.dict(sys.modules, {"kling_flow": Mock(KlingFlowError=type("KlingFlowError", (RuntimeError,), {}))}):
             spec.loader.exec_module(kie)
 
         uploaded = []
@@ -49,11 +49,15 @@ class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
             stream.seek(0)
             return 4 * MIB
 
-        def upload(uid, kind, idx, raw):
+        def upload(path, raw, mime):
             if failure == "upload":
                 raise RuntimeError("offline")
-            self.assertEqual(len(raw), 4 * MIB)
-            uploaded.append(raw[:1].decode())
+            first = raw.read(1)
+            size = 1
+            while chunk := raw.read(64 * 1024):
+                size += len(chunk)
+            self.assertEqual(size, 4 * MIB)
+            uploaded.append(first.decode())
             return "https://example.invalid/" + uploaded[-1]
 
         async def create(client, *, model, input_payload):
@@ -67,7 +71,7 @@ class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
             return {"data": {"result": {"resultUrls": ["https://example.invalid/out"]}}}
 
         kie.httpx = Mock(AsyncClient=lambda **kwargs: nullcontext(None))
-        kie._upload_public_file = upload
+        kie.upload_file_to_supabase = upload
         kie._create_task = create
         kie._wait_task = wait
         source = (ROOT / "worker_gen.py").read_text(encoding="utf8")
@@ -101,7 +105,7 @@ class ReferenceLifetime(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(uploaded, [fid.strip() for fid in images + videos + audios])
         self.assertEqual(len(created), 1)
         if uploaded:
-            self.assertLess(self.peak, 6 * MIB)
+            self.assertLess(self.peak, (6 if audios else 2) * MIB)
             self.assertLess(self.retained, 2 * MIB)
         return created[0]
 

@@ -1,0 +1,42 @@
+name: Seedance RAM comparison on Ubuntu
+on:
+  push:
+    branches: [test/seedance-ram-ubuntu-59656b8]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install httpx==0.27.2 Pillow
+      - name: Check offline reference handling
+        run: |
+          python -m unittest discover -s tests -p test_gen_reference_memory.py
+          python -m unittest discover -s tests -p test_seedance_restart_delivery.py
+      - name: Compare 100 mocked Seedance tasks per revision
+        shell: bash
+        run: |
+          baseline=59656b8241a2289580487a4baecb808e89837129
+          before="$RUNNER_TEMP/before"
+          mkdir -p "$before/scripts"
+          for file in seedance_kie.py worker_gen.py media_files.py; do
+            git show "$baseline:$file" > "$before/$file"
+          done
+          cp scripts/media_load_probe.py "$before/scripts/"
+          python "$before/scripts/media_load_probe.py" --child seed 5 ok 20 | tee "$RUNNER_TEMP/before.json"
+          python scripts/media_load_probe.py --child seed 5 ok 20 | tee "$RUNNER_TEMP/after.json"
+          {
+            echo '| Revision | Start RSS (MiB) | Peak RSS (MiB) | End RSS (MiB) | End minus start (MiB) |'
+            echo '| --- | ---: | ---: | ---: | ---: |'
+            for version in before after; do
+              jq -r --arg version "$version" '"| \($version) | \(.rss_start) | \(.rss_peak) | \(.rss_end) | \(((.rss_end - .rss_start) * 100 | round) / 100) |"' "$RUNNER_TEMP/$version.json"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"

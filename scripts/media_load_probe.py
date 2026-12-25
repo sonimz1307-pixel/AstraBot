@@ -171,8 +171,14 @@ class Probe:
             await asyncio.sleep(0)
             return {"data": {"result": {"resultUrls": ["https://offline.invalid/out"]}}}
 
+        def upload(path, payload, mime):
+            if not isinstance(payload, bytes):
+                while payload.read(64 * 1024):
+                    pass
+            return "https://offline.invalid/ref"
+
         kie.update(httpx=Mock(AsyncClient=lambda **kw: nullcontext(None)),
-                   _upload_public_file=lambda *args: "https://offline.invalid/ref",
+                   upload_bytes_to_supabase=upload, upload_file_to_supabase=upload,
                    _create_task=create, _wait_task=wait)
         source = self.source("worker_gen.py")
         marker = "reference_images: list[bytes] = []" if self.kind == "base" else "with ExitStack() as staged:"
