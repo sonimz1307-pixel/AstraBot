@@ -1,0 +1,44 @@
+name: Enable the StageBot Workshop Mini App menu
+on:
+  push:
+    tags: [staging-stagebot-trends-miniapp-v1]
+permissions:
+  contents: read
+jobs:
+  configure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: nabex-timeweb-staging
+    steps:
+      - name: Configure and verify the staging bot menu
+        env:
+          BOT_TOKEN: ${{ secrets.STAGING_TELEGRAM_BOT_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from urllib.request import Request, urlopen
+
+          token = os.environ["BOT_TOKEN"]
+          def api(method, **body):
+              try:
+                  request = Request("https://api.telegram.org/bot" + token + "/" + method,
+                                    json.dumps(body).encode(), {"Content-Type": "application/json"})
+                  with urlopen(request, timeout=12) as response:
+                      result = json.load(response)
+                  if result.get("ok"):
+                      return result["result"]
+              except Exception:
+                  pass
+              raise SystemExit(f"{method} failed")
+
+          assert api("getMe")["username"].lower() == "nabexstagebot"
+          button = {
+              "type": "web_app",
+              "text": "Мастерская трендов",
+              "web_app": {"url": "https://sonimz1307-pixel.github.io/closed-stage-viewer/"},
+          }
+          assert api("setChatMenuButton", menu_button=button)
+          assert api("getChatMenuButton") == button
+          print("NabexStageBot: Mini App menu verified")
+          PY
