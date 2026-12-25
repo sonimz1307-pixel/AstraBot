@@ -147,7 +147,7 @@
     if (append && state.cursor) query.set('cursor',state.cursor);
     const data = await publicRead(`${API}?${query}`);
     state.items = append ? [...state.items,...list(data)] : list(data); state.cursor = data.next_cursor;
-    app.innerHTML = `<div class="tw-heading"><div><div class="tw-eyebrow">Nabex / Мастерская</div><h1>Выберите эффект.<br>Сделайте его своим.</h1><p>Готовые рецепты фото и видео: загрузите свои материалы и создайте результат.</p></div>${state.config.creation_enabled ? '<a class="tw-button" href="/trends?create=1">+ Создать тренд</a>' : ''}</div><div class="tw-filters"><div class="tw-tabs" aria-label="Тип тренда">${[['','Все'],['video','Видео'],['photo','Фото']].map(([v,t])=>`<button class="tw-tab" data-action="filter-type" data-type="${v}" aria-pressed="${(params.get('type') || '') === v}">${t}</button>`).join('')}</div><form class="tw-search" id="tw-search"><input aria-label="Поиск тренда" name="q" type="search" value="${attr(params.get('q') || '')}" placeholder="Найти тренд…"></form><select id="tw-sort" aria-label="Сортировка">${sorts.map(([v,t])=>`<option value="${v}"${selected(v,query.get('sort'))}>${t}</option>`).join('')}</select></div>${state.items.length ? `<div class="tw-grid">${state.items.map(i=>card(i)).join('')}</div>` : '<div class="tw-empty"><h2>Трендов пока нет</h2><p>Здесь появятся опубликованные рецепты авторов.</p></div>'}${state.cursor ? '<div class="tw-pager"><button class="tw-button tw-quiet" data-action="load-more">Показать ещё</button></div>' : ''}`;
+    app.innerHTML = `<div class="tw-heading"><div><div class="tw-eyebrow">Nabex / Мастерская</div><h1>Выберите эффект.<br>Сделайте его своим.</h1><p>Готовые рецепты фото и видео: загрузите свои материалы и создайте результат.</p></div><span id="tw-catalog-create"${state.config.marketplace_enabled && state.config.creation_enabled ? '' : ' hidden'}><a class="tw-button" href="/trends?create=1">+ Создать тренд</a></span></div><div class="tw-filters"><div class="tw-tabs" aria-label="Тип тренда">${[['','Все'],['video','Видео'],['photo','Фото']].map(([v,t])=>`<button class="tw-tab" data-action="filter-type" data-type="${v}" aria-pressed="${(params.get('type') || '') === v}">${t}</button>`).join('')}</div><form class="tw-search" id="tw-search"><input aria-label="Поиск тренда" name="q" type="search" value="${attr(params.get('q') || '')}" placeholder="Найти тренд…"></form><select id="tw-sort" aria-label="Сортировка">${sorts.map(([v,t])=>`<option value="${v}"${selected(v,query.get('sort'))}>${t}</option>`).join('')}</select></div>${state.items.length ? `<div class="tw-grid">${state.items.map(i=>card(i)).join('')}</div>` : '<div class="tw-empty"><h2>Трендов пока нет</h2><p>Здесь появятся опубликованные рецепты авторов.</p></div>'}${state.cursor ? '<div class="tw-pager"><button class="tw-button tw-quiet" data-action="load-more">Показать ещё</button></div>' : ''}`;
   }
   function inputSlots(slots, test = false) { return (slots || []).map(s => `<div class="tw-upload"><strong>${esc(s.title || 'Ваш файл')}${s.required ? ' <span class="tw-required">*</span>' : ''}</strong>${s.instruction ? `<p>${esc(s.instruction)}</p>` : ''}<input type="file" data-slot="${attr(s.id)}" data-input-type="${attr(s.input_type || 'image')}" data-test="${test}" aria-label="${attr(s.title || 'Ваш файл')}" accept="${(s.input_type || 'image')==='image' ? 'image/jpeg,image/png,image/webp' : `${attr(s.input_type)}/*`}"${Number(s.max_files || 1) > 1 ? ' multiple' : ''}><p>Файлов: ${Number(s.min_files ?? (s.required ? 1 : 0))}–${Number(s.max_files || 1)}. ${s.input_type === 'video' ? 'Видео' : s.input_type === 'audio' ? 'Аудио' : 'JPG, PNG, WEBP'}.${s.validation_json?.max_bytes ? ` До ${n(s.validation_json.max_bytes/1048576)} МБ.` : ''}${s.validation_json?.min_width || s.validation_json?.min_height ? ` Минимум ${n(s.validation_json.min_width || 1)} × ${n(s.validation_json.min_height || 1)} px.` : ''}</p><div id="tw-slot-${attr(s.id)}" class="tw-file-list"></div></div>`).join(''); }
   function buyerRunLabel() { return state.quote ? `Создать за ${tokens(state.quote.total_tokens)}` : 'Уточняем стоимость…'; }
@@ -825,10 +825,21 @@
       await route();
       return;
     }
+    const params = new URLSearchParams(location.search);
+    const needsAccount = ['create', 'edit', 'studio'].some(key => params.has(key));
+    if (!needsAccount && !params.has('creator')) {
+      // The catalog endpoint enforces the marketplace gate. Config supplies only optional controls here.
+      void publicRead(`${API}/config`).then(config => {
+        state.config = config;
+        const create = $('#tw-catalog-create');
+        if (create) create.hidden = !(config.marketplace_enabled && config.creation_enabled);
+      }, () => {});
+      await route();
+      return;
+    }
     state.config = await publicRead(`${API}/config`);
     if(!state.config.marketplace_enabled){app.innerHTML='<div class="tw-empty"><h2>Мастерская скоро откроется</h2><p>Пока вы можете создавать фото и видео в обычных студиях Nabex.</p><div class="tw-actions"><a class="tw-button" href="/index.html#workspace">Открыть Nabex</a></div></div>';app.setAttribute('aria-busy','false');return;}
-    const params = new URLSearchParams(location.search);
-    if (['create', 'edit', 'studio'].some(key => params.has(key))) await account;
+    if (needsAccount) await account;
     await route();
   }
   boot().catch(errorPanel);
