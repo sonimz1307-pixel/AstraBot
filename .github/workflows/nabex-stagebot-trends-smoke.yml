@@ -1,0 +1,76 @@
+name: Test Trend Workshop Telegram entry
+on:
+  push:
+    tags: [staging-trends-telegram-smoke-v1]
+permissions:
+  contents: read
+concurrency:
+  group: nabex-stagebot-polling
+  cancel-in-progress: false
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: nabex-timeweb-staging
+    steps:
+      - name: Serve temporary staging entry
+        env:
+          BOT_TOKEN: ${{ secrets.STAGING_TELEGRAM_BOT_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          token = os.environ["BOT_TOKEN"]
+          url = "https://sonimz1307-pixel.github.io/closed-stage-viewer/"
+          label = "🎨 Мастерская трендов"
+
+          def call(method, **params):
+              try:
+                  req = Request("https://api.telegram.org/bot" + token + "/" + method,
+                                json.dumps(params).encode(), {"Content-Type": "application/json"})
+                  with urlopen(req, timeout=22) as response:
+                      result = json.load(response)
+                  if result.get("ok"):
+                      return result["result"]
+              except HTTPError as exc:
+                  raise SystemExit(f"{method} failed HTTP {exc.code}") from None
+              except Exception:
+                  pass
+              raise SystemExit(f"{method} failed")
+
+          if call("getMe")["username"].lower() != "nabexstagebot" or call("getWebhookInfo")["url"]:
+              raise SystemExit("Unexpected bot or active webhook")
+          started = time.time()
+          offset = 0
+          checked = set()
+          for _ in range(50):
+              if time.time() - started > 380:
+                  break
+              for update in call("getUpdates", offset=offset, timeout=8, allowed_updates=["message"]):
+                  offset = max(offset, update["update_id"] + 1)
+                  msg = update.get("message", {})
+                  chat = msg.get("chat", {})
+                  value = msg.get("text", "")
+                  if chat.get("type") != "private" or msg.get("date", 0) < int(started):
+                      continue
+                  command = value.split("@", 1)[0]
+                  if command == "/trends":
+                      call("sendMessage", chat_id=chat["id"], text="Тестовое меню Мастерской",
+                           reply_markup={"keyboard": [[{"text": label}]], "resize_keyboard": True})
+                      kind = "command"
+                  elif value == label:
+                      kind = "button"
+                  else:
+                      continue
+                  call("sendMessage", chat_id=chat["id"], text="Закрытая тестовая витрина NABEX",
+                       reply_markup={"inline_keyboard": [[{"text": "Открыть Мастерскую трендов", "url": url}]]})
+                  checked.add(kind)
+                  print(kind + " delivered", flush=True)
+              if checked == {"command", "button"}:
+                  call("getUpdates", offset=offset, timeout=0)
+                  break
+          if checked != {"command", "button"}:
+              raise SystemExit("Both Telegram interactions were not observed within the test window")
+          PY
