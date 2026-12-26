@@ -14505,10 +14505,19 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         if granted is True:
             welcome_text += "\n\n🎁 Приветственный бонус начислен! Проверь его в разделе «Баланс»."
 
+        welcome_keyboard = _help_menu_for(user_id)
+        if chat.get("type") == "private":
+            try:
+                with open(os.path.join(os.path.dirname(__file__), "app", "telegram", "start-welcome.png"), "rb") as image:
+                    await tg_send_photo_bytes(chat_id, image.read(), caption=welcome_text, reply_markup=welcome_keyboard)
+                return {"ok": True}
+            except Exception as exc:
+                UVICORN_LOGGER.warning("Telegram welcome photo unavailable (%s)", type(exc).__name__)
+
         await tg_send_message(
             chat_id,
             welcome_text,
-            reply_markup=_help_menu_for(user_id),
+            reply_markup=welcome_keyboard,
         )
         return {"ok": True}
 
