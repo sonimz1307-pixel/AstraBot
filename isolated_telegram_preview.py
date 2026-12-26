@@ -8,6 +8,7 @@ from starlette.requests import Request
 
 PREFIX = "/staging/trends-preview"
 CARDS = {
+    "product-hero": ("Карточка товара на чистом фоне", "product-hero.png", "image/png", None),
     "osoat": ("Осоат", "osoat-cover.png", "image/png", "osoat.mp4"),
     "panda-high-five": ("Панда дает Пять", "panda-cover.webp", "image/webp", "panda-high-five.mp4"),
 }
@@ -31,6 +32,7 @@ STYLE = """
                        padding: 11px 14px; background: #b7c7ff; color: #15223c;
                        font: 600 1rem system-ui, sans-serif; text-align: center; cursor: pointer; }
     button { width: 100%; margin-bottom: 12px; }
+    .photo { display: block; width: 100%; height: auto; border-radius: 12px; }
     video { display: block; width: 100%; max-height: 60vh; background: #0d1117; border-radius: 12px; }
 """
 
@@ -91,16 +93,19 @@ def register(app, *, fixtures: Path):
         links = "".join(
             f'<li><a class="card" href="{PREFIX}/scenario/{slug}">'
             f'<img width="320" src="{PREFIX}/preview/{slug}" alt="">'
-            f'<strong>{label}</strong><span class="action">Смотреть ролик</span></a></li>'
-            for slug, (label, _, _, _) in CARDS.items()
+            f'<strong>{label}</strong><span class="action">{"Смотреть ролик" if video else "Смотреть фото"}</span></a></li>'
+            for slug, (label, _, _, video) in CARDS.items()
         )
         return html(f'<h1>Мастерская трендов · Staging</h1><ul>{links}</ul>')
 
     @app.get(PREFIX + "/scenario/{slug}")
     async def scenario(slug: str):
-        label, _, _, _ = card(slug)
+        label, _, _, video_filename = card(slug)
+        header = f'<a class="back" href="{PREFIX}">← Все карточки</a><h1>{label}</h1>'
+        if video_filename is None:
+            return html(header + f'<img class="photo" width="320" src="{PREFIX}/preview/{slug}" alt="{label}">')
         return html(
-            f'<a class="back" href="{PREFIX}">← Все карточки</a><h1>{label}</h1>'
+            header +
             '<button id="play" type="button" aria-controls="preview-video">Смотреть ролик</button>'
             f'<video id="preview-video" width="320" controls playsinline preload="metadata" '
             f'aria-label="{label}" poster="{PREFIX}/preview/{slug}">'
@@ -122,6 +127,8 @@ def register(app, *, fixtures: Path):
     @app.get(PREFIX + "/video/{slug}")
     async def video(slug: str, request: Request):
         _, _, _, filename = card(slug)
+        if filename is None:
+            raise HTTPException(404)
         file = asset(filename)
         headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
         range_header = request.headers.get("range")
