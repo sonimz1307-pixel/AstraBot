@@ -5300,13 +5300,15 @@ async def _handle_account_entry_message(message: Dict[str, Any]) -> bool:
             await tg_send_message(chat_id, "Откройте кабинет в личном чате с ботом: /cabinet")
         return True
 
-    await tg_send_message(
+    await _send_telegram_menu_message(
         chat_id,
         "Личный кабинет — баланс, пополнение и тарифы.\nНажмите кнопку ниже:",
         reply_markup={"inline_keyboard": [[{
             "text": "👤 Открыть кабинет",
             "web_app": {"url": _with_uid(WEBAPP_ACCOUNT_URL, user_id)},
         }]]},
+        image_name="cabinet-secretary.png",
+        photo_caption="",
     )
     return True
 
@@ -8560,13 +8562,21 @@ async def tg_send_document_bytes(
         if r.status_code >= 400:
             raise RuntimeError(f"Telegram sendDocument HTTP {r.status_code}: {r.text[:1200]}")
 
-async def _send_telegram_menu_message(chat_id: int, text: str, reply_markup: dict, image_name: str | None = None) -> None:
+async def _send_telegram_menu_message(
+    chat_id: int,
+    text: str,
+    reply_markup: dict,
+    image_name: str | None = None,
+    *,
+    photo_caption: str | None = None,
+) -> None:
     if image_name:
         try:
             image_path = os.path.join(os.path.dirname(__file__), "app", "telegram", image_name)
             with open(image_path, "rb") as image:
                 image_bytes = image.read()
-            await tg_send_photo_bytes(chat_id, image_bytes, caption=text, reply_markup=reply_markup)
+            caption = text if photo_caption is None else photo_caption
+            await tg_send_photo_bytes(chat_id, image_bytes, caption=caption, reply_markup=reply_markup)
             return
         except Exception as exc:
             UVICORN_LOGGER.warning("Telegram menu photo unavailable (%s)", type(exc).__name__)
