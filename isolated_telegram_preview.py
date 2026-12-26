@@ -43,6 +43,10 @@ STYLE = """
     .photo { display: block; width: 100%; height: auto; border-radius: 12px; }
     a.action { display: flex; align-items: center; justify-content: center; text-decoration: none; margin: 14px 0; }
     .prompt { background: #202938; padding: 16px; border-radius: 12px; line-height: 1.55; }
+    details.prompt { margin-top: 16px; }
+    details.prompt summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+    .prompt-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .prompt-actions .action { width: auto; margin: 0; flex: 1 1 160px; }
     textarea { box-sizing: border-box; display: block; width: 100%; margin-top: 8px;
                padding: 12px; border: 1px solid #64718b; border-radius: 9px;
                background: #202938; color: inherit; font: inherit; resize: vertical; }
@@ -71,6 +75,18 @@ PLAYER = """
     video.addEventListener('play', sync);
     video.addEventListener('pause', sync);
     video.addEventListener('ended', sync);
+"""
+
+COPY_PROMPT = """
+    document.querySelector('#copy-prompt').addEventListener('click', async () => {
+        const status = document.querySelector('#copy-status');
+        try {
+            await navigator.clipboard.writeText(document.querySelector('#example-prompt').textContent);
+            status.textContent = 'Промт скопирован.';
+        } catch {
+            status.textContent = 'Не удалось скопировать автоматически. Выделите и скопируйте текст вручную.';
+        }
+    });
 """
 
 
@@ -144,6 +160,10 @@ def register(app, *, fixtures: Path):
     async def player_script():
         return Response(PLAYER, media_type="application/javascript", headers={"Cache-Control": "no-store"})
 
+    @app.get(PREFIX + "/copy-prompt.js")
+    async def copy_prompt_script():
+        return Response(COPY_PROMPT, media_type="application/javascript", headers={"Cache-Control": "no-store"})
+
     @app.get(PREFIX + "/telegram-back.js")
     async def telegram_back_script():
         return Response(TELEGRAM_BACK, media_type="application/javascript", headers={"Cache-Control": "no-store"})
@@ -180,11 +200,19 @@ def register(app, *, fixtures: Path):
         kind = kind if kind in FILTERS else "all"
         header = f'<a class="back" href="{PREFIX}?kind={kind}&amp;return=1">← В каталог</a><h1>{label}</h1>'
         if video_filename is None:
-            return html(
-                header + f'<img class="photo" width="320" src="{PREFIX}/preview/{slug}" alt="{label}">'
-                + (f'<a class="action" href="{PREFIX}/editor/{slug}?kind={kind}">Использовать промт</a>'
-                   if slug == PRODUCT_SLUG else "")
-            )
+            photo = f'<img class="photo" width="320" src="{PREFIX}/preview/{slug}" alt="{label}">'
+            if slug != PRODUCT_SLUG:
+                return html(header + photo)
+            return html(header + photo + (
+                '<details class="prompt"><summary>Показать промт</summary>'
+                '<p><strong>Что понадобится:</strong> одно фото товара.</p>'
+                f'<p id="example-prompt">{escape(PRODUCT_PROMPT)}</p>'
+                '<div class="prompt-actions">'
+                '<button class="action" id="copy-prompt" type="button">Скопировать промт</button>'
+                f'<a class="action" href="{PREFIX}/editor/{slug}?kind={kind}">Изменить промт</a></div>'
+                '<div id="copy-status" role="status"></div></details>'
+                f'<script defer src="{PREFIX}/copy-prompt.js"></script>'
+            ))
         return html(
             header +
             '<button id="play" type="button" aria-controls="preview-video">Смотреть ролик</button>'
