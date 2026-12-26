@@ -35,12 +35,14 @@ async def run():
     nonce = uuid.uuid4().hex
     messages = []
     invoices = []
+    unavailable_admins = set()
 
     async def get_redis():
         return redis
 
     async def send_message(user_id, message, **kwargs):
         messages.append((user_id, message, kwargs))
+        return None if user_id in unavailable_admins else len(messages)
 
     async def send_invoice(user_id, title, description, payload, stars):
         invoices.append((user_id, payload, stars))
@@ -75,8 +77,27 @@ async def run():
     await decide(902, 902, approve)
     assert len(invoices) == 1
     assert not await redis.exists(scope["_stars_request_key"](reject.rsplit(":", 1)[1]))
+    unavailable_admins.update((901, 902))
+    start = len(messages)
+    await request(123, pack, nonce + ":all-failed")
+    failed_messages = messages[start:]
+    assert [item[0] for item in failed_messages] == [901, 902, 123]
+    assert "Не удалось отправить заявку" in failed_messages[-1][1]
+    failed_approve = failed_messages[0][2]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    assert not await redis.exists(scope["_stars_request_key"](failed_approve.rsplit(":", 1)[1]))
+    await decide(901, 901, failed_approve)
+    assert len(invoices) == 1
+
+    unavailable_admins.remove(902)
+    start = len(messages)
+    await request(123, pack, nonce + ":partially-delivered")
+    assert "Заявка отправлена" in messages[-1][1]
+    partial_approve = messages[start + 1][2]["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+    await decide(902, 902, partial_approve)
+    assert len(invoices) == 2
+    assert invoices[-1][0] == 123 and invoices[-1][2] == 540
     await redis.aclose()
-    print("PASS: menu, duplicate request, admin authorization, concurrent approval, rejection, invoice amount")
+    print("PASS: menu, duplicate request, admin authorization, concurrent approval, rejection, invoice amount, all deliveries failed, one delivery confirmed")
 
 
 asyncio.run(run())

@@ -3007,12 +3007,12 @@ async def _request_stars_invoice(user_id: int, pack: dict, callback_id: str) -> 
     notified = False
     for admin_id in sorted(ADMIN_IDS):
         try:
-            await tg_send_message(
+            message_id = await tg_send_message(
                 admin_id,
                 f"Запрос на оплату Stars. Клиент {user_id}, {pack['tokens']} ток. за {pack['stars']} ⭐.",
                 reply_markup=actions,
             )
-            notified = True
+            notified = notified or message_id is not None
         except Exception:
             logging.exception("Failed to notify admin about Stars request %s", request_id)
     if notified:
