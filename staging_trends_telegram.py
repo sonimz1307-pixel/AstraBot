@@ -1,17 +1,50 @@
 from hashlib import sha256
 from hmac import compare_digest
+from pathlib import Path
+import re
 
 from fastapi import HTTPException, Request
+from fastapi.responses import HTMLResponse
 
 from app.telegram.workshop import is_workshop_entry, workshop_markup
 
 URL = "https://nabex-backend-stage.onrender.com/staging/trends-preview"
 PROMPTS_BUTTON = "📚 Промпты"
 WORKSHOP_BUTTON = "🎨 Мастерская трендов"
+ACCOUNT_BUTTON = "👤 Кабинет"
+ACCOUNT_URL = "https://nabex-backend-stage.onrender.com/staging/account"
 SECRET_HASH = "e7a13a3375699ad510e1d29d8cdb791789b6d68fa1117fcf85a4dc4435542aa8"
 
 
 def register(app):
+    def tariff_preview(source: str, title: str) -> HTMLResponse:
+        html = (Path(__file__).parent / source).read_text(encoding="utf-8")
+        articles = re.findall(r"<article\b[^>]*>(.*?)</article>", html, flags=re.S)
+        cards = []
+        for name in ("Pulse", "Nexus"):
+            article = next(item for item in articles if f">{name}<" in item)
+            benefits = re.search(r"<ul\b[^>]*>(.*?)</ul>", article, flags=re.S)
+            if benefits is None:
+                raise RuntimeError(f"Missing benefits for {name}")
+            cards.append(f"<section><h2>{name}</h2><ul>{benefits.group(1)}</ul></section>")
+        return HTMLResponse(
+            '<!doctype html><html lang="ru"><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f"<title>{title} · Staging</title>"
+            "<style>body{font:1rem/1.55 system-ui;margin:24px auto;padding:0 18px;"
+            "max-width:640px}section{border:1px solid #aaa;border-radius:12px;"
+            "padding:0 16px;margin:16px 0}</style>"
+            f"<main><h1>{title} · Staging</h1>{''.join(cards)}</main></html>"
+        )
+
+    @app.get("/staging/tariffs", response_class=HTMLResponse)
+    def staging_tariffs():
+        return tariff_preview("web_workspace_frontend/tariffs.html", "Тарифы NABEX")
+
+    @app.get("/staging/account", response_class=HTMLResponse)
+    def staging_account():
+        return tariff_preview("webapp_account.html", "Кабинет NABEX")
+
     @app.post("/staging/telegram/trends")
     async def trends_webhook(request: Request):
         header = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
@@ -29,7 +62,20 @@ def register(app):
                 "method": "sendMessage",
                 "chat_id": chat["id"],
                 "text": "Выберите раздел · Staging",
-                "reply_markup": {"keyboard": [[{"text": WORKSHOP_BUTTON}, {"text": PROMPTS_BUTTON}]], "resize_keyboard": True},
+                "reply_markup": {
+                    "keyboard": [[{"text": WORKSHOP_BUTTON}, {"text": PROMPTS_BUTTON}], [{"text": ACCOUNT_BUTTON}]],
+                    "resize_keyboard": True,
+                },
+            }
+        if command == "/account" or text.casefold() in {ACCOUNT_BUTTON.casefold(), "кабинет"}:
+            return {
+                "method": "sendMessage",
+                "chat_id": chat["id"],
+                "text": "Кабинет · Staging",
+                "reply_markup": {"inline_keyboard": [[{
+                    "text": "Открыть кабинет",
+                    "web_app": {"url": ACCOUNT_URL},
+                }]]},
             }
         if command == "/prompts" or text.casefold() in {PROMPTS_BUTTON.casefold(), "промпты", "готовые промты"}:
             return {
