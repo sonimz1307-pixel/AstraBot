@@ -25,6 +25,7 @@ from safe_errors import redact_secrets, public_error_text, safe_print as print, 
 install_secret_log_redaction()
 
 from queue_redis import (
+    get_redis,
     acquire_generation_lock,
     claim_reliable_submission,
     claim_reliable_user_settlement_reconciliation,
@@ -2970,6 +2971,7 @@ def _topup_packs_kb() -> dict:
         [{"text": "Выбери пакет токенов:", "callback_data": "noop"}],
     ]
     kb += chunk(btns, 2)
+    kb.append([{"text": "⭐ Запросить оплату Stars", "callback_data": "topup:stars"}])
     return {"inline_keyboard": kb}
 
 def _stars_packs_kb() -> dict:
@@ -2981,6 +2983,77 @@ def _stars_packs_kb() -> dict:
 
 # Amounts on invoices issued before signed quotes were introduced.
 _LEGACY_STARS_PRICES = {5: 33, 20: 110, 60: 302, 100: 489, 200: 934}
+
+
+_STARS_REQUEST_TTL = 24 * 60 * 60
+
+
+def _stars_request_key(request_id: str) -> str:
+    return f"nabex:stars:approval:{request_id}"
+
+
+async def _request_stars_invoice(user_id: int, pack: dict, callback_id: str) -> None:
+    request_id = hashlib.sha256(callback_id.encode("utf-8")).hexdigest()[:32]
+    request = {"user_id": user_id, "tokens": pack["tokens"], "stars": pack["stars"]}
+    redis = await get_redis()
+    key = _stars_request_key(request_id)
+    if not await redis.set(key, json.dumps(request), ex=_STARS_REQUEST_TTL, nx=True):
+        return
+
+    actions = {"inline_keyboard": [[
+        {"text": "Одобрить", "callback_data": f"starsreq:approve:{request_id}"},
+        {"text": "Отклонить", "callback_data": f"starsreq:reject:{request_id}"},
+    ]]}
+    notified = False
+    for admin_id in sorted(ADMIN_IDS):
+        try:
+            message_id = await tg_send_message(
+                admin_id,
+                f"Запрос на оплату Stars. Клиент {user_id}, {pack['tokens']} ток. за {pack['stars']} ⭐.",
+                reply_markup=actions,
+            )
+            notified = notified or message_id is not None
+        except Exception:
+            logging.exception("Failed to notify admin about Stars request %s", request_id)
+    if notified:
+        await tg_send_message(user_id, "Заявка отправлена. После одобрения бот пришлёт счёт.")
+    else:
+        await redis.delete(key)
+        await tg_send_message(user_id, "Не удалось отправить заявку. Попробуй позже.")
+
+
+async def _decide_stars_invoice(admin_id: int, chat_id: int, data: str) -> None:
+    if admin_id != chat_id or not _is_admin(admin_id):
+        return
+    parts = data.split(":")
+    if len(parts) != 3 or parts[1] not in {"approve", "reject"} or not re.fullmatch(r"[0-9a-f]{32}", parts[2]):
+        return
+
+    # Consume once before calling Telegram. On an ambiguous transport failure
+    # never retry sendInvoice for the same approval.
+    redis = await get_redis()
+    raw = await redis.getdel(_stars_request_key(parts[2]))
+    if raw is None:
+        await tg_send_message(chat_id, "Заявка уже обработана или истекла.")
+        return
+
+    request = json.loads(raw)
+    user_id, tokens, stars = request["user_id"], request["tokens"], request["stars"]
+    if parts[1] == "reject":
+        await tg_send_message(user_id, "Администратор отклонил заявку на оплату Stars.")
+        await tg_send_message(chat_id, "Заявка отклонена.")
+        return
+
+    try:
+        await tg_send_stars_invoice(
+            user_id, f"NABEX · {tokens} ток.", "Разовое пополнение баланса NABEX",
+            _stars_invoice_payload(request, user_id), stars,
+        )
+    except Exception:
+        logging.exception("Failed to confirm Stars invoice delivery for request %s", parts[2])
+        await tg_send_message(chat_id, "Telegram не подтвердил доставку счёта. Проверь с клиентом.")
+        return
+    await tg_send_message(chat_id, "Счёт отправлен клиенту.")
 
 
 def _stars_invoice_signature(quote: str) -> str:
@@ -12484,6 +12557,10 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             )
             return {"ok": True}
             
+        if data.startswith("starsreq:"):
+            await _decide_stars_invoice(user_id, chat_id, data)
+            return {"ok": True}
+
         # --- Balance topup ---
         if chat_id and user_id and data.startswith("topup:"):
             # topup:menu
@@ -12503,16 +12580,8 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     await tg_send_message(chat_id, "Выбери пакет для разовой оплаты Stars.", reply_markup=_stars_packs_kb())
                     return {"ok": True}
                 pack = _find_pack_by_tokens(parts[2]) if len(parts) == 3 else None
-                if pack:
-                    tokens = pack["tokens"]
-                    try:
-                        await tg_send_stars_invoice(
-                            chat_id, f"NABEX · {tokens} ток.", "Разовое пополнение баланса NABEX",
-                            _stars_invoice_payload(pack, user_id), pack["stars"],
-                        )
-                    except Exception:
-                        logging.exception("Failed to send NABEX Stars top-up invoice")
-                        await tg_send_message(chat_id, "Не удалось выставить счёт. Попробуй ещё раз.", reply_markup=_stars_packs_kb())
+                if pack and cq_id:
+                    await _request_stars_invoice(user_id, pack, str(cq_id))
                 return {"ok": True}
 
             # topup:pack:<tokens>
