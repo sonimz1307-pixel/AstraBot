@@ -20,12 +20,17 @@ const browser = await chromium.launch({
   ...(process.env.NABEX_TEST_BROWSER_CHANNEL && {channel: process.env.NABEX_TEST_BROWSER_CHANNEL}),
 });
 try {
-  for (const [sessionStatus, heading, control] of [
+  for (const [sessionStatus, heading, control, mobileViews = false] of [
     [401, 'Войдите, чтобы продолжить', 'Войти в Nabex'],
     [503, 'Не удалось проверить вход', 'Обновить страницу'],
     [200],
+    [401, null, null, true],
   ]) {
-    const page = await browser.newPage();
+    const page = await browser.newPage(mobileViews ? {
+      viewport: {width: 400, height: 850},
+      isMobile: true,
+      hasTouch: true,
+    } : {});
     const mutations = [];
     const likeMethods = [];
     const unexpected = [];
@@ -49,7 +54,7 @@ try {
           return route.fulfill({json: {liked, likes_count: Number(liked)}});
         }
         if (url.pathname === '/api/trends/' + trend.id + '/view' && request.method() === 'POST') {
-          if (sessionStatus !== 200) return route.fulfill({json: {recorded: false}});
+          if (sessionStatus !== 200 && !mobileViews) return route.fulfill({json: {recorded: false}});
           viewRequests++;
           if (viewRequests >= 3) return route.fulfill({status: 503, json: {detail: 'Test view outage'}});
           const recorded = viewRequests === 1;
@@ -79,13 +84,47 @@ try {
       if (url.pathname === '/api/trends/' + trend.slug) {
         return route.fulfill({json: sessionStatus === 200
           ? {...trend, liked, views_count: views, likes_count: Number(liked)}
-          : {...trend, liked: sessionStatus === 503}});
+          : {...trend, views_count: views, liked: sessionStatus === 503}});
       }
       if (/^\/trends[\w-]*\.(css|js)$/.test(url.pathname)) {
         return route.fulfill({path: fileURLToPath(new URL(url.pathname.slice(1), site))});
       }
       return route.fulfill({status: 404, body: ''});
     });
+
+    const viewBadge = count => page.getByRole('img', {name: 'Просмотры: ' + count, exact: true});
+    const viewResponse = () => page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/trends/' + trend.id + '/view' &&
+      response.request().method() === 'POST');
+
+    if (mobileViews) {
+      const titleLink = page.getByRole('link', {name: trend.title, exact: true});
+      const catalog = page.getByRole('link', {name: 'Каталог', exact: true});
+      const guestSession = page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/api/workspace/me');
+      await page.goto(origin + '/trends');
+      assert.equal((await guestSession).status(), 401);
+      assert.equal(await page.evaluate(() => window.innerWidth), 400);
+      await viewBadge(4).waitFor();
+
+      for (const recorded of [true, false]) {
+        const view = viewResponse();
+        await titleLink.tap();
+        const response = await view;
+        assert.equal(response.status(), 200);
+        assert.equal((await response.json()).recorded, recorded);
+        await viewBadge(5).waitFor();
+        await catalog.tap();
+        await titleLink.waitFor();
+        await viewBadge(5).waitFor();
+      }
+      assert.equal(viewRequests, 2);
+      assert.deepEqual(mutations, []);
+      assert.deepEqual(unexpected, []);
+      console.log('Workshop mobile guest views: catalog and detail agree; repeat visit leaves count unchanged');
+      await page.close();
+      continue;
+    }
 
     if (sessionStatus === 200) {
       const catalogHeart = page.getByRole('button', {name: 'Нравится: ' + trend.title, exact: true});
@@ -94,10 +133,6 @@ try {
       const favorites = page.getByRole('link', {name: 'Понравившиеся', exact: true});
       const catalog = page.getByRole('link', {name: 'Каталог', exact: true});
       const emptyList = page.getByRole('heading', {name: 'Здесь пока пусто', exact: true});
-      const viewBadge = count => page.getByRole('img', {name: 'Просмотры: ' + count, exact: true});
-      const viewResponse = () => page.waitForResponse(response =>
-        new URL(response.url()).pathname === '/api/trends/' + trend.id + '/view' &&
-        response.request().method() === 'POST');
 
       await page.goto(origin + '/trends');
       await catalogHeart.and(page.locator('[aria-pressed="false"]')).waitFor();
