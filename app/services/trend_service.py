@@ -17,7 +17,8 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
-from httpx import TransportError
+from time import sleep
+from httpx import ReadError, TransportError
 
 from db_supabase import supabase
 from billing_db import resolve_billing_user_id
@@ -103,13 +104,15 @@ def config(*, required: bool = False) -> dict:
 
 
 def public_read(operation: str, read: Callable[[], dict]) -> dict:
-    """Retry one transport failure on a public read, never on a mutation."""
-    for attempt in (1, 2):
+    """Retry public reads once, with one extra attempt for detail ReadError."""
+    for attempt in (1, 2, 3):
         try:
             return read()
         except Exception as exc:
             cause = exc.__cause__ if isinstance(exc, TrendError) and exc.__cause__ else exc
-            retry = isinstance(cause, TransportError) and attempt == 1
+            retry = (isinstance(cause, TransportError) and attempt == 1) or (
+                operation == "detail" and isinstance(cause, ReadError) and attempt == 2
+            )
             if not isinstance(exc, TrendError) or exc.status >= 500:
                 code = str(getattr(cause, "code", "") or "")
                 code = code if re.fullmatch(r"PGRST[0-9]{3}|[A-Z0-9]{5}", code) else "-"
@@ -119,6 +122,7 @@ def public_read(operation: str, read: Callable[[], dict]) -> dict:
                 )
             if not retry:
                 raise
+            sleep(0.15 * attempt)
     raise AssertionError("Public read retry exhausted")
 
 

@@ -264,6 +264,17 @@ def check_public_card_generation_pause():
 
 
 def check_public_transport_recovery():
+    with patch.object(routes.svc, "sleep") as delay:
+        with patch.object(routes.svc, "config", side_effect=[ReadError("first"), ReadError("second"), {"ok": True}]) as read:
+            assert routes.svc.public_read("detail", read) == {"ok": True}
+            assert read.call_count == 3 and delay.call_count == 2
+        with patch.object(routes.svc, "config", side_effect=ReadError("offline")) as read:
+            try:
+                routes.svc.public_read("detail", read)
+            except ReadError:
+                assert read.call_count == 3
+            else:
+                raise AssertionError("Outage must propagate")
     card = {"price_tokens": 2, "available": True, "preview_url": "/fixture.mp4"}
     interrupted_rpc = routes.svc.TrendError("Temporary catalogue failure", 503)
     interrupted_rpc.__cause__ = RemoteProtocolError("fixture disconnect")
