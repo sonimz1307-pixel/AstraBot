@@ -170,7 +170,6 @@ def register(app, *, fixtures: Path):
         return html(
             '<h1>Мастерская трендов · Staging</h1>'
             f'<nav class="filters" aria-label="Тип карточек">{"".join(options)}</nav>'
-            f'<a class="back" href="{PREFIX}/prompts?kind={kind}">Готовые промты</a>'
             f'<ul data-catalog-filter="{kind}">{links}</ul>'
             f'<script defer src="{PREFIX}/catalog.js"></script>'
         )
