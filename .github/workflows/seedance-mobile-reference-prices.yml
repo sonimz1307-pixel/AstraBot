@@ -1,0 +1,31 @@
+name: Seedance mobile reference prices
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/seedance-mobile-reference-prices.yml'
+      - 'production/timeweb/site/**'
+      - 'seedance_kie.py'
+      - 'tests/fixtures/kling45-staging-result.mp4'
+      - 'tests/test_seedance_reference_prices_mobile.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  mobile-edge:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --package-lock=false playwright@1.62.1
+      - run: node tests/test_seedance_reference_prices_mobile.mjs
