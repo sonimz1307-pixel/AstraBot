@@ -245,10 +245,11 @@ def _pilot_cover_version(user: dict, trend_id: str, version_id: str | None, resu
         raise denied
     trend = svc.get_trend(card, owner_id=owner)
     if (trend.get("draft_version_id") != pin or trend.get("current_version_id")
-            or trend.get("type") != "video" or trend.get("status") != "ready_for_review"):
+            or trend.get("type") != "video" or trend.get("status") in {"published", "moderation", "hidden", "suspended"}):
         raise denied
     version = svc.version_for(trend, creator=True)
-    if version.get("id") != pin or not version.get("preview_asset_id"):
+    if (version.get("id") != pin or version.get("status") != "ready_for_review"
+            or not version.get("preview_asset_id")):
         raise denied
     return pin
 
