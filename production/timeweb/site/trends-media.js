@@ -22,6 +22,10 @@
   function video(value, cover = '') {
     const src = displayUrl(value, '');
     if (!src) return '';
+    const poster = cover && displayUrl(cover);
+    if (poster && publicMedia(src) && publicMedia(poster)) {
+      return frame(`<video data-trend-media data-preview-src="${escape(src)}" controls playsinline preload="metadata" aria-label="Превью тренда"></video><img hidden style="display:none" data-preview-cover src="${escape(poster)}" alt="">`);
+    }
     return frame(`<video data-trend-media src="${escape(src)}"${cover ? ` poster="${escape(displayUrl(cover))}"` : ''} controls playsinline preload="metadata" controlslist="nodownload" aria-label="Результат тестовой генерации"></video>`);
   }
   function status(el, value) {
@@ -36,7 +40,40 @@
   document.addEventListener('load', e => status(e.target, 'ready'), true);
   document.addEventListener('loadeddata', e => status(e.target, 'ready'), true);
   document.addEventListener('loadedmetadata', e => status(e.target, 'ready'), true);
-  document.addEventListener('error', e => status(e.target, 'error'), true);
+  function publicMedia(url) {
+    return url.startsWith(location.origin + '/api/trends/media/');
+  }
+  function startPreview(img, loaded) {
+    const player = img.previousElementSibling;
+    if (!player?.dataset.previewSrc) return;
+    if (loaded) player.poster = img.src;
+    player.src = player.dataset.previewSrc;
+    delete player.dataset.previewSrc;
+    img.remove();
+  }
+  document.addEventListener('load', ({target}) => {
+    if (target.matches?.('[data-preview-cover]')) startPreview(target, true);
+  }, true);
+  const attempts = new WeakMap();
+  document.addEventListener('error', ({target: el}) => {
+    const cover = el.matches?.('[data-preview-cover]');
+    if ((cover || el.matches?.('[data-trend-media]')) && publicMedia(el.src)) {
+      const n = attempts.get(el) || 0;
+      if (n < 2 && !el.currentTime) {
+        attempts.set(el, n + 1);
+        const url = el.src;
+        setTimeout(() => {
+          if (!el.isConnected || el.src !== url) return;
+          if (el.tagName === 'VIDEO') {
+            if (el.error) el.load();
+          } else el.src = url;
+        }, 1000 * (n + 1));
+        return;
+      }
+      if (cover) return startPreview(el, false);
+    }
+    status(el, 'error');
+  }, true);
   function retry(event) {
     const button = event.target.closest?.('[data-media-retry]');
     if (!button || event.type === 'keydown' && !['Enter',' '].includes(event.key)) return;
