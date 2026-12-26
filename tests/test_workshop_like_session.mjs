@@ -5,6 +5,11 @@ import { fileURLToPath } from 'node:url';
 const { chromium } = createRequire(import.meta.url)('playwright');
 const origin = 'http://127.0.0.1:18432';
 const site = new URL('../production/timeweb/site/', import.meta.url);
+const mobileContextOptions = {
+  viewport: {width: 400, height: 850},
+  isMobile: true,
+  hasTouch: true,
+};
 const trend = {
   id: 'workshop-like-session-fixture',
   slug: 'workshop-like-session-fixture',
@@ -27,11 +32,7 @@ try {
     [401, null, null, true],
     [401, null, null, true, true],
   ]) {
-    const context = await browser.newContext(mobileViews ? {
-      viewport: {width: 400, height: 850},
-      isMobile: true,
-      hasTouch: true,
-    } : {});
+    const context = await browser.newContext(mobileViews ? mobileContextOptions : {});
     const page = await context.newPage();
     const mutations = [];
     const likeMethods = [];
@@ -188,7 +189,7 @@ try {
       assert.equal(guestSessions.size, 1);
       console.log('Workshop mobile guest views: catalog and detail agree; repeat visit and second tab leave count unchanged');
 
-      const independentContext = await browser.newContext();
+      const independentContext = await browser.newContext(mobileContextOptions);
       await independentContext.route('**/*', handleRoute);
       assert.deepEqual(await independentContext.cookies(), []);
       const independentPage = await independentContext.newPage();
@@ -197,6 +198,7 @@ try {
       const firstIndependentView = viewResponse(independentPage);
       await independentPage.goto(origin + '/trend/' + trend.slug);
       assert.equal((await independentSession).status(), 401);
+      assert.equal(await independentPage.evaluate(() => window.innerWidth), 400);
       const confirmedView = await firstIndependentView;
       assert.equal(confirmedView.status(), 200);
       assert.equal((await confirmedView.json()).recorded, true);
@@ -213,7 +215,7 @@ try {
       assert.equal(views, 6);
       assert.deepEqual(mutations, []);
       assert.deepEqual(unexpected, []);
-      console.log('Workshop independent guest views: two sessions record one view each; repeat opens do not count');
+      console.log('Workshop independent mobile guest views: two sessions at 400 px record one view each; repeat opens do not count');
       await independentContext.close();
       await context.close();
       continue;
