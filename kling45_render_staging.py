@@ -128,8 +128,7 @@ def create_app():
     register(app)
     from isolated_telegram_preview import register as register_workshop_preview
     register_workshop_preview(
-        app, code_hash="f6895f50af8a0105f39e6676734b81b788adaf2d72ca776413732f3839f2634e",
-        expires_at=1798243333, fixtures=Path(__file__).parent / "workshop_preview_fixtures",
+        app, fixtures=Path(__file__).parent / "workshop_preview_fixtures",
     )
     return app
 
