@@ -20,18 +20,11 @@ def register(app):
         if chat.get("type") != "private" or not chat.get("id"):
             return {"ok": True}
         text = str(message.get("text") or "").strip()
-        if text in {"/trends", "/trends@NabexStageBot"}:
+        if text in {"/trends", "/trends@NabexStageBot", LABEL}:
             return {
                 "method": "sendMessage",
                 "chat_id": chat["id"],
-                "text": f"Закрытая тестовая витрина NABEX\n{URL}",
-                "reply_markup": {"keyboard": [[{"text": LABEL}]], "resize_keyboard": True},
-            }
-        if text == LABEL:
-            return {
-                "method": "sendMessage",
-                "chat_id": chat["id"],
-                "text": "Закрытая тестовая витрина NABEX",
+                "text": "Мастерская трендов · Staging",
                 "reply_markup": {"inline_keyboard": [[{"text": "Открыть Мастерскую трендов", "web_app": {"url": URL}}]]},
             }
         return {"ok": True}

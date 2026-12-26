@@ -1,7 +1,7 @@
 name: Enable the StageBot Workshop Mini App menu
 on:
   push:
-    tags: [staging-stagebot-workshop-preview-v1]
+    tags: [staging-stagebot-workshop-preview-v2]
 permissions:
   contents: read
 jobs:
@@ -13,11 +13,11 @@ jobs:
       - name: Configure and verify the staging bot menu
         env:
           BOT_TOKEN: ${{ secrets.STAGING_TELEGRAM_BOT_TOKEN }}
+          TEST_CHAT_ID: ${{ secrets.STAGING_WORKSHOP_TEST_CHAT_ID }}
         run: |
           python3 - <<'PY'
           import json
           import os
-          import time
           from urllib.request import Request, urlopen
 
           token = os.environ["BOT_TOKEN"]
@@ -39,18 +39,18 @@ jobs:
               "text": "Мастерская трендов",
               "web_app": {"url": "https://nabex-backend-stage.onrender.com/staging/trends-preview"},
           }
-          for attempt in range(24):
-              try:
-                  with urlopen(button["web_app"]["url"], timeout=8) as response:
-                      if response.status == 200 and "Временный код" in response.read().decode():
-                          break
-              except Exception:
-                  pass
-              time.sleep(5)
-          else:
-              raise SystemExit("Isolated preview not ready")
+          with urlopen(button["web_app"]["url"], timeout=12) as response:
+              page = response.read().decode()
+              assert "product-detail" in page and "<form" not in page
+
           assert api("setChatMenuButton", menu_button=button)
           assert api("getChatMenuButton") == button
+
+          # Update the existing private staging chat as well as the bot default.
+          test_chat = int(os.environ["TEST_CHAT_ID"])
+          assert api("getChat", chat_id=test_chat)["type"] == "private"
+          assert api("setChatMenuButton", chat_id=test_chat, menu_button=button)
+          assert api("getChatMenuButton", chat_id=test_chat) == button
           print("NabexStageBot: Mini App menu verified")
           PY
 
