@@ -46,6 +46,7 @@ class TrendRoute(APIRoute):
                     "TREND_CASH_BACKED_TOKENS_REQUIRED": (402, "Для авторской наценки нужны токены, купленные за деньги. Бонусные токены не подходят."),
                     "TREND_PRICE_CHANGED": (409, "Цена изменилась. Обновите расчёт."),
                     "TREND_FINANCIAL_CONFIG_CHANGED": (409, "Условия изменились. Обновите расчёт."),
+                    "workshop_wan3_active_buyer_card": (409, "Этот тренд уже запущен. Проверьте историю в Nabex и дождитесь завершения задачи."),
                     "TREND_IDEMPOTENCY_CONFLICT": (409, "Ключ запуска уже использован для другой операции."),
                     "TREND_UNAVAILABLE": (409, "Этот тренд временно недоступен."),
                     "TREND_MODEL_DISABLED": (409, "Этот тренд временно недоступен."),
@@ -283,15 +284,32 @@ def public_creator(creator_id: int):
 
 
 @router.get("/api/trends/{slug}", dependencies=[Depends(require_workshop_admission)])
-def public_detail(slug: str, user: dict | None = Depends(get_optional_workspace_user)):
+def public_detail(slug: str, response: Response, user: dict | None = Depends(get_optional_workspace_user)):
     viewer_id = svc.uid(user) if user else None
 
     def read():
-        svc.config(required=True)
-        return svc.public_trend(svc.get_trend(slug), viewer_id=viewer_id, detailed=True)
+        cache = {"settings": svc.config(required=True)}
+        trend = svc.get_trend(slug)
+        result = svc.public_trend(trend, viewer_id=viewer_id, detailed=True, cache=cache)
+        version = cache.get("versions", {}).get(result.get("current_version_id")) or {}
+        return result, version
 
-    result = svc.public_read("detail", read)
-    return {**result, "generation_paused": not workshop_generation_enabled()}
+    result, version = svc.public_read("detail", read)
+    paused = not workshop_generation_enabled()
+    if _WAN3_PILOT_ENV in os.environ and not paused:
+        response.headers["Cache-Control"] = "private, no-store"
+        allowed = False
+        if user and result.get("available"):
+            try:
+                pilot = workshop_pilot(result["id"], user)
+                if pilot is not None:
+                    svc.require_pilot_recipe(version, *pilot)
+                    allowed = True
+            except (HTTPException, svc.TrendError):
+                # Admission is private. Denial must not hide the public preview.
+                pass
+        result = {**result, "generation_allowed": allowed}
+    return {**result, "generation_paused": paused}
 
 
 @router.post("/api/trends/{trend_id}/quote", dependencies=[Depends(require_workshop_admission), Depends(mutation_guard)])

@@ -59,17 +59,28 @@
     try { return await operation(); }
     finally { state.formTask = null; syncFormTask(); }
   }
-  async function api(path, body, method) {
-    const options = {method: method || (body === undefined ? 'GET' : 'POST'), credentials:'include', cache:'no-store', headers:{Accept:'application/json'}};
+  async function api(path, body, method, signal) {
+    const options = {method: method || (body === undefined ? 'GET' : 'POST'), credentials:'include', cache:'no-store', headers:{Accept:'application/json'}, signal};
     if (body !== undefined) { options.body = body instanceof FormData ? body : JSON.stringify(body); if (!(body instanceof FormData)) options.headers['Content-Type'] = 'application/json'; }
     const response = await fetch(path, options);
-    const data = await response.json().catch(() => ({}));
+    const data = await response.json().catch(() => {
+      if (signal && response.ok) throw new TypeError('Сервер не вернул данные Мастерской.');
+      return {};
+    });
     if (!response.ok) {
       const detail = data.detail || data.message || data.error;
       const message = typeof detail === 'string' ? detail : detail?.message || (Array.isArray(detail) ? 'Проверьте заполнение полей.' : `Не удалось выполнить действие (${response.status}).`);
       const error = new Error(message); error.status = response.status; error.data = data; throw error;
     }
     return data;
+  }
+  async function publicRead(path, timeoutMs = 12000) {
+    try {
+      return await api(path, undefined, 'GET', AbortSignal.timeout(timeoutMs));
+    } catch (error) {
+      if (!(error instanceof TypeError || error.name === 'TimeoutError' || [502, 503, 504].includes(error.status))) throw error;
+      return api(path, undefined, 'GET', AbortSignal.timeout(timeoutMs));
+    }
   }
   function errorPanel(error) { app.innerHTML = `<div class="tw-empty"><h2>${error.status === 401 ? 'Войдите в Nabex' : error.status === 404 || error.status === 410 ? 'Этот тренд недоступен' : 'Не удалось загрузить'}</h2><p>${esc(error.message)}</p><div class="tw-actions"><a class="tw-button" href="/index.html#workspace">${error.status === 401 ? 'Войти' : 'Открыть Nabex'}</a><a class="tw-button tw-quiet" href="/trends">В каталог</a></div></div>`; }
   function needAuth() { if (state.user) return true; showDialog('<h2>Войдите, чтобы продолжить</h2><p class="tw-muted">Используйте свой аккаунт Nabex. После входа вернитесь к этому тренду.</p><div class="tw-spacer"></div><a class="tw-button" href="/index.html#workspace">Войти в Nabex</a>'); return false; }
@@ -79,15 +90,39 @@
   function creatorName(item) { const c = item.creator || {}; return c.display_name || (c.username ? `@${c.username}` : '') || item.creator_name || 'Автор Nabex'; }
   function creatorId(item) { return item.creator?.id || item.creator?.user_id || item.creator_id; }
   function trendUrl(item) { return `/trend/${encodeURIComponent(item.slug || item.id)}`; }
+  const publicPreviews = {
+    'trend-170b9b299659488699fc743547c4fbaf': {
+      'f5396fd5-b7a4-5e54-836f-dd060d59406d': 'panda-high-five.mp4',
+      '71b07af0-09f4-41e0-a0a5-9eef11ddeb39': 'panda-cover.webp',
+    },
+    'trend-99d8fd4bc5224507bec4a15cbcc9fe97': {
+      'adb3c1de-6b87-595c-9d48-99cca9724375': 'osoat.mp4',
+      'f657c129-d97b-47af-8a81-3bd3575d4173': 'osoat-cover.png',
+    },
+  };
+  function publicPreviewUrl(item, value) {
+    const url = safeUrl(value);
+    const assets = Object.hasOwn(publicPreviews, item.slug) ? publicPreviews[item.slug] : null;
+    if (!url || !assets || (item.type || item.trend_type) !== 'video') return url;
+    const source = new URL(url);
+    if (source.origin !== location.origin) return url;
+    const id = source.pathname.match(/^\/api\/trends\/media\/([a-f0-9-]+)$/)?.[1];
+    const filename = id && assets[id];
+    return filename ? new URL('/studio-previews-h264-v1/' + filename, location.origin).href : url;
+  }
+  function previewUrl(item) {
+    return publicPreviewUrl(item, item.preview_url || item.preview_asset_url);
+  }
   function media(item, detail = false) {
     const type = item.type || item.trend_type;
-    const src = safeUrl(type === 'video' && !detail ? item.cover_url : item.preview_url || item.preview_asset_url);
+    const cover = publicPreviewUrl(item, item.cover_url);
+    const src = type === 'video' && !detail ? cover : previewUrl(item);
     if (!src) return '<div class="tw-media-empty">Результат появится после тестовой генерации</div>';
-    if (type === 'video' && detail) return window.NabexTrendMedia.video(src, item.cover_url);
+    if (type === 'video' && detail) return window.NabexTrendMedia.video(src, cover);
     return window.NabexTrendMedia.image(src, {alt:item.title || 'Результат генерации', variant:detail ? 'preview' : 'thumb', lazy:!detail});
   }
   function catalogMedia(item) {
-    const src=safeUrl(item.preview_url || item.preview_asset_url);
+    const src=previewUrl(item);
     if (item.type!=='video' || !src) return `<a class="tw-card-media" href="${trendUrl(item)}">${media(item)}<span class="tw-badge">${item.type==='video' ? 'Видео' : 'Фото'}</span></a>`;
     return `<div class="tw-card-media tw-catalog-preview" data-catalog-src="${attr(src)}" data-catalog-title="${attr(item.title || 'Видеотренд')}">
       <span class="tw-catalog-poster">${media(item)}</span>
@@ -99,7 +134,7 @@
   }
   function card(item, own = false) {
     const ownStatus = item.review_pending ? 'moderation' : item.draft_status || item.status;
-    return `<article class="tw-card">${own ? `<a class="tw-card-media" href="/trends?edit=${encodeURIComponent(item.id)}">${media(item)}<span class="tw-badge">${item.type==='video' ? 'Видео' : 'Фото'}</span></a>` : catalogMedia(item)}<div class="tw-card-body"><h3><a href="${own ? `/trends?edit=${encodeURIComponent(item.id)}` : trendUrl(item)}">${esc(item.title || 'Без названия')}</a></h3>${own ? `<div>${badge(ownStatus)}</div>` : `<a class="tw-card-author" href="/trends?creator=${encodeURIComponent(creatorId(item) || '')}">${esc(creatorName(item))}</a>`}<div class="tw-card-bottom"><span>♡ ${n(item.likes_count ?? item.likes)} · Сделали ${n(item.successful_runs ?? item.successful_uses ?? item.successful_count)}</span><span class="tw-price">${(item.price_tokens ?? item.price?.total_tokens) != null ? `${n(item.price_tokens ?? item.price.total_tokens)} ток.` : '—'}</span></div>${own ? `<span class="tw-muted tw-text-small">Доход: ${item.earned_kopecks == null ? 'в статистике' : rub(item.earned_kopecks)}</span><div class="tw-actions"><a class="tw-button tw-quiet tw-small" href="/trends?edit=${encodeURIComponent(item.id)}">Редактировать</a><button class="tw-button tw-quiet tw-small" data-action="stats" data-id="${attr(item.id)}">Статистика</button>${item.status === 'hidden' && item.current_version_id ? `<button class="tw-button tw-quiet tw-small" data-action="restore" data-id="${attr(item.id)}">Вернуть в каталог</button>` : ''}${item.status === 'published' ? `<button class="tw-button tw-quiet tw-small" data-action="share" data-id="${attr(item.id)}">Поделиться</button><button class="tw-button tw-quiet tw-small" data-action="hide" data-id="${attr(item.id)}">Скрыть</button>` : ''}<button class="tw-button tw-danger tw-small" data-action="delete" data-id="${attr(item.id)}">Удалить</button></div>` : `<a class="tw-button tw-quiet tw-small tw-card-create" href="${trendUrl(item)}">Создать такой</a>`}</div></article>`;
+    return `<article class="tw-card">${own ? `<a class="tw-card-media" href="/trends?edit=${encodeURIComponent(item.id)}">${media(item)}<span class="tw-badge">${item.type==='video' ? 'Видео' : 'Фото'}</span></a>` : catalogMedia(item)}<div class="tw-card-body"><h3><a href="${own ? `/trends?edit=${encodeURIComponent(item.id)}` : trendUrl(item)}">${esc(item.title || 'Без названия')}</a></h3>${own ? `<div>${badge(ownStatus)}</div>` : `<a class="tw-card-author" href="/trends?creator=${encodeURIComponent(creatorId(item) || '')}">${esc(creatorName(item))}</a>`}<div class="tw-card-bottom"><span>♡ ${n(item.likes_count ?? item.likes)} · Сделали ${n(item.successful_runs ?? item.successful_uses ?? item.successful_count)}</span><span class="tw-price">${(item.price_tokens ?? item.price?.total_tokens) != null ? `${n(item.price_tokens ?? item.price.total_tokens)} ток.` : '—'}</span></div>${own ? `<span class="tw-muted tw-text-small">Доход: ${item.earned_kopecks == null ? 'в статистике' : rub(item.earned_kopecks)}</span><div class="tw-actions"><a class="tw-button tw-quiet tw-small" href="/trends?edit=${encodeURIComponent(item.id)}">Редактировать</a><button class="tw-button tw-quiet tw-small" data-action="stats" data-id="${attr(item.id)}">Статистика</button>${item.status === 'hidden' && item.current_version_id ? `<button class="tw-button tw-quiet tw-small" data-action="restore" data-id="${attr(item.id)}">Вернуть в каталог</button>` : ''}${item.status === 'published' ? `<button class="tw-button tw-quiet tw-small" data-action="share" data-id="${attr(item.id)}">Поделиться</button><button class="tw-button tw-quiet tw-small" data-action="hide" data-id="${attr(item.id)}">Скрыть</button>` : ''}<button class="tw-button tw-danger tw-small" data-action="delete" data-id="${attr(item.id)}">Удалить</button></div>` : `<a class="tw-button tw-quiet tw-small tw-card-create" href="${trendUrl(item)}">Смотреть тренд</a>`}</div></article>`;
   }
   async function catalog(append = false) {
     state.view='catalog';
@@ -110,27 +145,31 @@
     if (params.get('q')) query.set('q',params.get('q'));
     
     if (append && state.cursor) query.set('cursor',state.cursor);
-    const data = await api(`${API}?${query}`);
+    const data = await publicRead(`${API}?${query}`);
     state.items = append ? [...state.items,...list(data)] : list(data); state.cursor = data.next_cursor;
-    app.innerHTML = `<div class="tw-heading"><div><div class="tw-eyebrow">Nabex / Мастерская</div><h1>Выберите эффект.<br>Сделайте его своим.</h1><p>Готовые рецепты фото и видео: загрузите свои материалы и создайте результат.</p></div>${state.config.creation_enabled ? '<a class="tw-button" href="/trends?create=1">+ Создать тренд</a>' : ''}</div><div class="tw-filters"><div class="tw-tabs" aria-label="Тип тренда">${[['','Все'],['video','Видео'],['photo','Фото']].map(([v,t])=>`<button class="tw-tab" data-action="filter-type" data-type="${v}" aria-pressed="${(params.get('type') || '') === v}">${t}</button>`).join('')}</div><form class="tw-search" id="tw-search"><input aria-label="Поиск тренда" name="q" type="search" value="${attr(params.get('q') || '')}" placeholder="Найти тренд…"></form><select id="tw-sort" aria-label="Сортировка">${sorts.map(([v,t])=>`<option value="${v}"${selected(v,query.get('sort'))}>${t}</option>`).join('')}</select></div>${state.items.length ? `<div class="tw-grid">${state.items.map(i=>card(i)).join('')}</div>` : '<div class="tw-empty"><h2>Трендов пока нет</h2><p>Здесь появятся опубликованные рецепты авторов.</p></div>'}${state.cursor ? '<div class="tw-pager"><button class="tw-button tw-quiet" data-action="load-more">Показать ещё</button></div>' : ''}`;
+    app.innerHTML = `<div class="tw-heading"><div><div class="tw-eyebrow">Nabex / Мастерская</div><h1>Выберите эффект.<br>Сделайте его своим.</h1><p>Готовые рецепты фото и видео: загрузите свои материалы и создайте результат.</p></div><span id="tw-catalog-create"${state.config.marketplace_enabled && state.config.creation_enabled ? '' : ' hidden'}><a class="tw-button" href="/trends?create=1">+ Создать тренд</a></span></div><div class="tw-filters"><div class="tw-tabs" aria-label="Тип тренда">${[['','Все'],['video','Видео'],['photo','Фото']].map(([v,t])=>`<button class="tw-tab" data-action="filter-type" data-type="${v}" aria-pressed="${(params.get('type') || '') === v}">${t}</button>`).join('')}</div><form class="tw-search" id="tw-search"><input aria-label="Поиск тренда" name="q" type="search" value="${attr(params.get('q') || '')}" placeholder="Найти тренд…"></form><select id="tw-sort" aria-label="Сортировка">${sorts.map(([v,t])=>`<option value="${v}"${selected(v,query.get('sort'))}>${t}</option>`).join('')}</select></div>${state.items.length ? `<div class="tw-grid">${state.items.map(i=>card(i)).join('')}</div>` : '<div class="tw-empty"><h2>Трендов пока нет</h2><p>Здесь появятся опубликованные рецепты авторов.</p></div>'}${state.cursor ? '<div class="tw-pager"><button class="tw-button tw-quiet" data-action="load-more">Показать ещё</button></div>' : ''}`;
   }
   function inputSlots(slots, test = false) { return (slots || []).map(s => `<div class="tw-upload"><strong>${esc(s.title || 'Ваш файл')}${s.required ? ' <span class="tw-required">*</span>' : ''}</strong>${s.instruction ? `<p>${esc(s.instruction)}</p>` : ''}<input type="file" data-slot="${attr(s.id)}" data-input-type="${attr(s.input_type || 'image')}" data-test="${test}" aria-label="${attr(s.title || 'Ваш файл')}" accept="${(s.input_type || 'image')==='image' ? 'image/jpeg,image/png,image/webp' : `${attr(s.input_type)}/*`}"${Number(s.max_files || 1) > 1 ? ' multiple' : ''}><p>Файлов: ${Number(s.min_files ?? (s.required ? 1 : 0))}–${Number(s.max_files || 1)}. ${s.input_type === 'video' ? 'Видео' : s.input_type === 'audio' ? 'Аудио' : 'JPG, PNG, WEBP'}.${s.validation_json?.max_bytes ? ` До ${n(s.validation_json.max_bytes/1048576)} МБ.` : ''}${s.validation_json?.min_width || s.validation_json?.min_height ? ` Минимум ${n(s.validation_json.min_width || 1)} × ${n(s.validation_json.min_height || 1)} px.` : ''}</p><div id="tw-slot-${attr(s.id)}" class="tw-file-list"></div></div>`).join(''); }
   function buyerRunLabel() { return state.quote ? `Создать за ${tokens(state.quote.total_tokens)}` : 'Уточняем стоимость…'; }
   function buyerQuoteMarkup(quote, disabled=true) {
-    return `<button class="tw-button" id="tw-generate" data-action="run"${disabled ? ' disabled' : ''}>${quote?.total_tokens != null ? `Создать за ${tokens(quote.total_tokens)}` : 'Уточняем стоимость…'}</button><p class="tw-buyer-price-note">Стоимость одного запуска</p><p id="tw-buyer-input-hint" class="tw-buyer-input-hint" role="status" hidden></p>`;
+    const price = quote?.total_tokens;
+    const priceNote = (!state.user || state.detail?.generation_paused === true) && price != null
+      ? `Стоимость одного запуска — ${tokens(price)}` : 'Стоимость одного запуска';
+    return `<button class="tw-button" id="tw-generate" data-action="run"${disabled ? ' disabled' : ''}>${price != null ? `Создать за ${tokens(price)}` : 'Уточняем стоимость…'}</button><p class="tw-buyer-price-note">${priceNote}</p><p id="tw-buyer-input-hint" class="tw-buyer-input-hint" role="status" hidden></p>`;
   }
   function syncBuyerControls() {
     if (!app.querySelector('.tw-trend-page')) return;
     const button=$('#tw-generate'), item=state.detail;
     if (!button || !item) return;
     const occupied=!!(state.busy || state.formTask || button.dataset.locked==='true');
-    app.querySelectorAll('.tw-buyer-upload input, .tw-buyer-upload button').forEach(el=>{el.disabled=occupied || item.available===false;});
+    const unavailable=item.available===false || item.generation_paused===true;
+    app.querySelectorAll('.tw-buyer-upload input, .tw-buyer-upload button').forEach(el=>{el.disabled=occupied || unavailable;});
     if (button.dataset.action!=='run') return;
     const slots=item.slots || item.input_slots || [];
     const complete=slots.every(slot=>{const count=(state.inputs[slot.id] || []).length;return count>=Number(slot.min_files ?? (slot.required ? 1 : 0)) && count<=Number(slot.max_files || 1);});
-    button.disabled=occupied || item.available===false || !!state.user && (!state.quote || !complete);
+    button.disabled=occupied || unavailable || !!state.user && (!state.quote || !complete);
     const hint=$('#tw-buyer-input-hint');
-    if (hint) {hint.hidden=occupied || !state.user || item.available===false || complete;hint.textContent=complete ? '' : 'Сначала загрузите все обязательные материалы.';}
+    if (hint) {hint.hidden=occupied || !state.user || unavailable || complete;hint.textContent=complete ? '' : 'Сначала загрузите все обязательные материалы.';}
   }
   function detailInputSlots(slots) {
     return (slots || []).map(slot=>{
@@ -171,16 +210,25 @@
   function detailMedia(item) {
     return media(item,true).replace('>Открыть оригинал</a>',` aria-label="Открыть оригинал в полном размере">${editorIcon('expand')}</a>`);
   }
+  function detailSlug() {
+    const slug = location.pathname.match(/^\/trend\/([^/]+)\/?$/)?.[1];
+    return slug ? decodeURIComponent(slug) : null;
+  }
+  function readDetail(slug) {
+    return publicRead(`${API}/${encodeURIComponent(slug)}`, 20000);
+  }
   async function detail(slug) {
     releaseBuyerPreviews();
     state.view='detail';
     markNav('catalog'); state.inputs = {}; state.quote = null;
-    const data = await api(`${API}/${encodeURIComponent(slug)}`); const item = data.trend || data; state.detail = item;
+    const data = await readDetail(slug); const item = data.trend || data; state.detail = item;
     document.title = `${item.title} — Мастерская Nabex`;
     const slots=item.slots || item.input_slots || [], author=creatorName(item), authorId=creatorId(item);
     const uses=Number(item.successful_runs ?? item.successful_uses ?? item.successful_count ?? 0);
     const authorContent=`<span class="tw-buyer-avatar" aria-hidden="true">${esc(Array.from(author.trim())[0]?.toUpperCase() || 'N')}</span><span>Автор <b>${esc(author)}</b></span>`;
     const photoSlot=slots.length===1 && (slots[0].input_type || 'image')==='image';
+    const pilotOnly = item.generation_paused !== true && item.generation_allowed === false;
+    const price = item.price_tokens ?? item.price?.total_tokens;
     app.innerHTML = `<div class="tw-trend-page">
       <a class="tw-trend-back" href="/trends">${editorIcon('back')}Все тренды</a>
       <div class="tw-trend-layout">
@@ -190,19 +238,32 @@
           <h1>${esc(item.title)}</h1>
           ${item.description ? `<p class="tw-description">${esc(item.description)}</p>` : ''}
           <div class="tw-trend-social"><button type="button" class="tw-button tw-quiet tw-small" data-action="like" aria-pressed="${!!item.liked}" aria-label="Нравится"><span id="tw-like-label">${item.liked ? '♥' : '♡'} ${n(item.likes_count ?? item.likes)}</span></button><button type="button" class="tw-button tw-quiet tw-small" data-action="share-detail">${editorIcon('share')}Поделиться</button>${uses>0 ? `<span class="tw-trend-uses">Создано: ${n(uses)}</span>` : ''}</div>
-          <section class="tw-buyer-panel" aria-labelledby="tw-buyer-title"><h2 id="tw-buyer-title">${photoSlot ? 'Попробовать со своим фото' : slots.length ? 'Создать со своими материалами' : 'Создать такой же'}</h2>
+          ${pilotOnly ? `<section class="tw-buyer-panel" aria-label="Доступ к запуску">
+            <p class="tw-note">Запуск доступен только участникам пилота.</p>
+            ${price != null ? `<p class="tw-buyer-price-note">Стоимость одного запуска — ${tokens(price)}</p>` : ''}
+          </section>` : `<section class="tw-buyer-panel" aria-labelledby="tw-buyer-title"><h2 id="tw-buyer-title">${photoSlot ? 'Попробовать со своим фото' : slots.length ? 'Создать со своими материалами' : 'Создать такой же'}</h2>
             <div class="tw-buyer-inputs">${detailInputSlots(slots)}</div>
             ${!slots.length ? '<p class="tw-buyer-no-inputs">Загружать файлы не нужно — всё уже настроено автором.</p>' : ''}
             <div id="tw-form-progress" class="tw-note" role="status" hidden></div>
-            <div id="tw-quote" class="tw-buyer-quote">${buyerQuoteMarkup({total_tokens:item.price_tokens ?? item.price?.total_tokens})}</div>
+            <div id="tw-quote" class="tw-buyer-quote">${buyerQuoteMarkup({total_tokens:price})}</div>
             <div id="tw-run-status" aria-live="polite"></div>
-          </section>
+          </section>`}
           <div class="tw-trend-report-row"><button type="button" class="tw-trend-report" data-action="report">${editorIcon('flag')}Пожаловаться</button></div>
         </div>
       </div>
     </div>`;
     api(`${API}/${encodeURIComponent(item.id)}/view`, {session_id:sessionId(),utm_source:new URLSearchParams(location.search).get('utm_source') || null,utm_medium:new URLSearchParams(location.search).get('utm_medium') || null,utm_campaign:new URLSearchParams(location.search).get('utm_campaign') || null,ref:new URLSearchParams(location.search).get('ref') || null,referrer:document.referrer || null}).catch(()=>{});
-    if (item.available === false) { $('#tw-run-status').innerHTML='<div class="tw-note">Этот тренд временно недоступен.</div>'; } else if (state.user) await updateQuote(false).then(current=>current && resumeIntent(item,false)).catch(error=>toast(error.message,true)); else { $('#tw-generate').disabled = false; $('#tw-generate').textContent = 'Войти и создать'; }
+    if (pilotOnly) return;
+    if (item.generation_paused === true) {
+      $('#tw-generate').textContent = 'Новые запуски на паузе';
+    } else if (item.available === false) {
+      $('#tw-run-status').innerHTML='<div class="tw-note">Этот тренд временно недоступен.</div>';
+    } else if (state.user) {
+      await updateQuote(false).then(current=>current && resumeIntent(item,false)).catch(error=>toast(error.message,true));
+    } else {
+      $('#tw-generate').disabled = false;
+      $('#tw-generate').textContent = 'Войти и создать';
+    }
     syncBuyerControls();
   }
   function sessionId() { try { let value = sessionStorage.getItem('nabex:trend-view-session'); if (!value) { value = uid(); sessionStorage.setItem('nabex:trend-view-session',value); } return value; } catch { return uid(); } }
@@ -276,10 +337,22 @@
     if ([...document.querySelectorAll('input[data-slot]')].some(i=>i.disabled)) throw new Error('Дождитесь завершения загрузки файлов.');
   }
   function intentStorageKey(id,test=false) {return `nabex:trend-intent:${state.user?.id || state.user?.workspace_user_id || state.user?.telegram_user_id || 'anonymous'}:${test ? 'test' : 'run'}:${id}`;}
+  // Persist only the opaque operation key. Resolve it through the buyer-scoped API.
+  function recoveryKey(id,test=false) {
+    const owner=state.user?.id || state.user?.workspace_user_id || state.user?.telegram_user_id;
+    return owner && !test && !String(id).startsWith('payout:') ? 'pending:'+intentStorageKey(id,false) : null;
+  }
   function savedIntent(id,test=false) {
     const key=intentStorageKey(id,test);
     let record=intentMemory.get(key);
     if (!record) try {record=JSON.parse(sessionStorage.getItem(key) || 'null');} catch {}
+    const durable=recoveryKey(id,test);
+    if (durable) {
+      try {
+        const pending=localStorage.getItem(durable);
+        if (pending && pending!==record?.id) return {id:pending};
+      } catch {}
+    }
     // V1's unscoped key is only recovered by an authenticated, buyer-scoped API
     // lookup. Never assume a run belongs to the newly signed-in account.
     if (!record) try {const legacy=JSON.parse(sessionStorage.getItem(`nabex:trend-intent:${id}`) || 'null');if(legacy)record={...legacy,legacy:true};} catch {}
@@ -293,10 +366,17 @@
     const fingerprint=JSON.stringify({version:quote.current_version_id || quote.trend_version_id || quote.quote_id,slots:slotAssets});
     const old=savedIntent(item.id,test);
     if (old?.fingerprint===fingerprint) {storeIntent(item.id,old,test);return old.id;}
-    const record={fingerprint,id:uid()};storeIntent(item.id,record,test);return record.id;
+    // A fresh tab can receive 404 while the original POST is still committing.
+    // Reuse its key so a late commit cannot be charged twice.
+    const record={fingerprint,id:old && !old.fingerprint && !old.legacy && !test && recoveryKey(item.id) ? old.id : uid()};storeIntent(item.id,record,test);return record.id;
   }
   function forgetIntent(id,test=false) {
-    const key=intentStorageKey(id,test);intentMemory.delete(key);
+    const key=intentStorageKey(id,test), durable=recoveryKey(id,test);
+    const previous=intentMemory.get(key);
+    if (durable && previous) {
+      try {if (localStorage.getItem(durable)===previous.id) localStorage.removeItem(durable);} catch {}
+    }
+    intentMemory.delete(key);
     try {sessionStorage.removeItem(key);sessionStorage.removeItem(`nabex:trend-intent:${id}`);} catch {}
   }
   async function resumeIntent(item,test=false) {
@@ -327,6 +407,7 @@
         // The request may still be in flight. Keep its key and saved asset IDs
         // for an explicit retry; never create a new automatic paid operation.
         if (record.slot_assets && !state.formTask && JSON.stringify(state.inputs)===inputs) state.inputs=Object.fromEntries(Object.entries(record.slot_assets).map(([k,ids])=>[k,ids.map(id=>({id}))]));
+        if (btn && !test) btn.dataset.action='run';
         setButton(false,'Повторить запрос');
         return false;
       }
@@ -337,6 +418,30 @@
   async function run(test) {
     if (!needAuth() || state.busy) return;
     requireIdleForm();
+    if (test) return submitRun(true);
+    const item=state.detail, key=recoveryKey(item.id), button=$('#tw-generate');
+    if (!key || !globalThis.navigator?.locks?.request) {
+      throw new Error('Для безопасного запуска откройте Мастерскую в современном браузере через HTTPS.');
+    }
+    // Hold the buyer/card lock through the POST. A waiting tab must look up
+    // the winner before it can allocate an operation key of its own.
+    return navigator.locks.request(key,async()=>{
+      if (item!==state.detail || key!==recoveryKey(item.id) || button!==$('#tw-generate') ||
+          button?.dataset.locked==='true' || state.busy) return;
+      requireIdleForm();
+      const pending=localStorage.getItem(key);
+      if (pending) {
+        const found=await resumeIntent(item,false);
+        if (found || item!==state.detail || key!==recoveryKey(item.id) ||
+            button!==$('#tw-generate') || button?.dataset.action!=='run') return;
+        // Only an explicit retry of a missing operation can proceed, with
+        // the original key even if the other tab uploaded a separate file.
+        if (localStorage.getItem(key)!==pending) return;
+      }
+      return submitRun(false,pending);
+    });
+  }
+  async function submitRun(test,pending=null) {
     const existingItem=test ? state.editor : state.detail;
     if (savedIntent(existingItem.id,test)?.run_id) {await resumeIntent(existingItem,test);return;}
     validateInputs(test);
@@ -346,8 +451,17 @@
     syncBuyerControls();
     let accepted = false;
     try {
-      const payload = {quote_id:state.quote.quote_id,slot_assets:slotAssets,idempotency_key:intentKey(item,state.quote,slotAssets,test)};
+      const payload = {quote_id:state.quote.quote_id,slot_assets:slotAssets,idempotency_key:pending || intentKey(item,state.quote,slotAssets,test)};
       const record=savedIntent(item.id,test);record.slot_assets=slotAssets;storeIntent(item.id,record,test);
+      const durable=recoveryKey(item.id,test);
+      if (durable) {
+        try {
+          localStorage.setItem(durable,record.id);
+          if (localStorage.getItem(durable)!==record.id) throw new Error();
+        } catch {
+          throw new Error('Не удалось сохранить ключ запуска. Разрешите хранение данных сайта и проверьте историю.');
+        }
+      }
       const result = await api(test ? `${CREATOR}/trends/${encodeURIComponent(item.id)}/test-generate` : `${API}/${encodeURIComponent(item.id)}/run`,payload);
       accepted = true; if (test) {item._testPending=true;syncTestNavigation();} if (btn) btn.dataset.locked='true'; const runItem = result.run || result; const runId = runItem.id || runItem.trend_run_id || runItem.run_id;
       if (!runId) { $('#tw-run-status').innerHTML='<div class="tw-note tw-success">Запрос принят. Результат появится в истории генераций.</div>'; return; }
@@ -377,7 +491,7 @@
         const target = $('#tw-run-status'); if (!target) return;
         target.innerHTML = `<div class="tw-note${['completed','success'].includes(status) ? ' tw-success' : ['failed','refunded','cancelled'].includes(status) ? ' tw-error' : ''}">${esc(item.message || statuses[status] || 'Генерация выполняется')}${['failed','refunded'].includes(status) ? '. Возврат списанных токенов обрабатывается автоматически.' : ''}</div><div class="tw-spacer"></div><a class="tw-button tw-quiet tw-small" href="/index.html#workspace">Открыть историю в Nabex</a>`;
         if (['completed','success','failed','cancelled','refunded'].includes(status)) {
-          if (!test) forgetIntent(trendId,false);
+          if (!test && savedIntent(trendId,false)?.run_id===id) forgetIntent(trendId,false);
           if (test && ['completed','success'].includes(status)) {
             await edit(trendId,3,id,current);
             toast('Тест готов. Посмотрите результат и нажмите «Далее».');
@@ -767,13 +881,37 @@
   async function route() {
     releaseBuyerPreviews();
     state.polls.forEach(clearTimeout);state.polls.clear(); app.setAttribute('aria-busy','true');
-    try {const p=new URLSearchParams(location.search),slug=location.pathname.match(/^\/trend\/([^/]+)\/?$/)?.[1];if(slug)await detail(decodeURIComponent(slug));else if(p.has('creator'))await creatorProfile(p.get('creator'));else if(p.has('create'))await edit();else if(p.has('edit'))await edit(p.get('edit'));else if(p.has('studio'))await studio();else await catalog();}finally{app.setAttribute('aria-busy','false');}
+    try {const p=new URLSearchParams(location.search),slug=detailSlug();if(slug)await detail(slug);else if(p.has('creator'))await creatorProfile(p.get('creator'));else if(p.has('create'))await edit();else if(p.has('edit'))await edit(p.get('edit'));else if(p.has('studio'))await studio();else await catalog();}finally{app.setAttribute('aria-busy','false');}
   }
   async function boot() {
-    const results=await Promise.allSettled([api(`${API}/config`),api('/api/workspace/me')]);
-    if(results[0].status==='fulfilled')state.config=results[0].value;else throw results[0].reason;
-    if(results[1].status==='fulfilled'){state.user=results[1].value.user || results[1].value.account || null;if(state.user)$('#tw-account').textContent='Мой Nabex';}
+    const account = api('/api/workspace/me', undefined, 'GET', AbortSignal.timeout(12000)).then(result => {
+      state.user = result.user || result.account || null;
+      if (!state.user) return;
+      $('#tw-account').textContent = 'Мой Nabex';
+      if (state.view === 'detail' && state.detail?.available !== false && state.detail?.generation_paused !== true && state.detail?.generation_allowed !== false && $('#tw-generate')) {
+        updateQuote(false).then(current => current && resumeIntent(state.detail, false)).catch(error => toast(error.message, true));
+      }
+    }, () => {});
+    // The detail endpoint already enforces marketplace access and publication.
+    if (detailSlug()) {
+      await route();
+      return;
+    }
+    const params = new URLSearchParams(location.search);
+    const needsAccount = ['create', 'edit', 'studio'].some(key => params.has(key));
+    if (!needsAccount && !params.has('creator')) {
+      // The catalog endpoint enforces the marketplace gate. Config supplies only optional controls here.
+      void publicRead(`${API}/config`).then(config => {
+        state.config = config;
+        const create = $('#tw-catalog-create');
+        if (create) create.hidden = !(config.marketplace_enabled && config.creation_enabled);
+      }, () => {});
+      await route();
+      return;
+    }
+    state.config = await publicRead(`${API}/config`);
     if(!state.config.marketplace_enabled){app.innerHTML='<div class="tw-empty"><h2>Мастерская скоро откроется</h2><p>Пока вы можете создавать фото и видео в обычных студиях Nabex.</p><div class="tw-actions"><a class="tw-button" href="/index.html#workspace">Открыть Nabex</a></div></div>';app.setAttribute('aria-busy','false');return;}
+    if (needsAccount) await account;
     await route();
   }
   boot().catch(errorPanel);
