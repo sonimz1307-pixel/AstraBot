@@ -2236,6 +2236,9 @@
       }
     }
 
+    #tariffOverlay .tariff-preview-card:is([data-plan-code="pulse"], [data-plan-code="nexus"]) :is(.tariff-preview-name, .tariff-preview-subtitle, .tariff-preview-list) {
+      color: #f5f7fa;
+    }
   </style>
   <script src="/static/nabex-payments.js?v=accd2e34cba3"></script>
   <script src="/static/nabex-tg-payment-status.js?v=1"></script>
@@ -2555,6 +2558,7 @@
           <div class="tariff-preview-tokens"><strong>250</strong><span>токенов / месяц</span></div>
           <ul class="tariff-preview-list">
             <li>Всё из Spark</li>
+            <li>Claude Fable 5 оплачивается токенами</li>
             <li>Seedream 4.5 Text-to-Image бесплатно</li>
             <li>Безлимит Nano Banana basic</li>
             <li>Безлимит Midjourney V7/V8.1 без Turbo/4K</li>
@@ -2573,8 +2577,9 @@
           <div class="tariff-preview-tokens"><strong>620</strong><span>токенов / месяц</span></div>
           <ul class="tariff-preview-list">
             <li>Всё из Pulse</li>
+            <li>Claude Fable 5 оплачивается токенами</li>
             <li>Безлимит GPT Image 2.0 2K</li>
-            <li>Безлимит Veo 3.1 Fast Relax</li>
+            <li>Veo 3.1 Fast Relax — 0 токенов через отложенную очередь</li>
           </ul>
           <div class="tariff-preview-note">В Nabex токены не сгорают и остаются с вами.</div>
           <button class="tariff-preview-action" type="button" data-buy-plan="nexus">Подключить за 5 250 ₽</button>
