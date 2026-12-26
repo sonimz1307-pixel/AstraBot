@@ -13,7 +13,6 @@ CARDS = {
 }
 
 STYLE = """
-<style>
     :root { font-family: system-ui, sans-serif; background: #131820; color: #f4f6fb; }
     body { margin: 0; }
     main { box-sizing: border-box; max-width: 720px; margin: auto; padding: 18px 16px 24px; }
@@ -33,11 +32,9 @@ STYLE = """
                        font: 600 1rem system-ui, sans-serif; text-align: center; cursor: pointer; }
     button { width: 100%; margin-bottom: 12px; }
     video { display: block; width: 100%; max-height: 60vh; background: #0d1117; border-radius: 12px; }
-</style>
 """
 
 PLAYER = """
-<script>
     const video = document.querySelector('video');
     const toggle = document.querySelector('#play');
     const status = document.querySelector('#play-status');
@@ -59,7 +56,6 @@ PLAYER = """
     video.addEventListener('play', sync);
     video.addEventListener('pause', sync);
     video.addEventListener('ended', sync);
-</script>
 """
 
 
@@ -72,6 +68,7 @@ def register(app, *, fixtures: Path):
             '<!doctype html><html lang="ru"><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta name="color-scheme" content="dark">'
+            f'<link rel="stylesheet" href="{PREFIX}/catalog.css">'
             f'<title>Мастерская трендов · Staging</title><main>{body}</main></html>',
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
@@ -81,11 +78,19 @@ def register(app, *, fixtures: Path):
             raise HTTPException(404)
         return CARDS[slug]
 
+    @app.get(PREFIX + "/catalog.css")
+    async def stylesheet():
+        return Response(STYLE, media_type="text/css", headers={"Cache-Control": "no-store"})
+
+    @app.get(PREFIX + "/player.js")
+    async def player_script():
+        return Response(PLAYER, media_type="application/javascript", headers={"Cache-Control": "no-store"})
+
     @app.get(PREFIX)
     async def index():
         links = "".join(
             f'<li><a class="card" href="{PREFIX}/scenario/{slug}">'
-            f'<img src="{PREFIX}/preview/{slug}" alt="">'
+            f'<img width="320" src="{PREFIX}/preview/{slug}" alt="">'
             f'<strong>{label}</strong><span class="action">Смотреть ролик</span></a></li>'
             for slug, (label, _, _, _) in CARDS.items()
         )
@@ -97,10 +102,10 @@ def register(app, *, fixtures: Path):
         return html(
             f'<a class="back" href="{PREFIX}">← Все карточки</a><h1>{label}</h1>'
             '<button id="play" type="button" aria-controls="preview-video">Смотреть ролик</button>'
-            f'<video id="preview-video" controls playsinline preload="metadata" '
+            f'<video id="preview-video" width="320" controls playsinline preload="metadata" '
             f'aria-label="{label}" poster="{PREFIX}/preview/{slug}">'
             f'<source src="{PREFIX}/video/{slug}" type="video/mp4"></video>'
-            f'<div id="play-status" role="status"></div>{PLAYER}'
+            f'<div id="play-status" role="status"></div><script defer src="{PREFIX}/player.js"></script>'
         )
 
     def asset(filename):
