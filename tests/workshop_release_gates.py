@@ -297,6 +297,22 @@ def check_personal_like_cache_headers():
     print("Public card keeps personal likes separate and disables shared caching")
 
 
+def check_public_views_count():
+    trend = {"id": TREND, "slug": "views-fixture", "type": "photo", "creator_id": A,
+             "current_version_id": "fixture-version"}
+    version = {"id": "fixture-version", "trend_id": TREND, "model_key": "fixture-model"}
+    cache = {
+        "settings": flags,
+        "versions": {version["id"]: version},
+        "models": {version["model_key"]: {"enabled": True}},
+        "creators": {A: {}},
+    }
+    with patch.object(routes.svc, "current_price", return_value={"total_tokens": 2}):
+        assert routes.svc.public_trend(trend, cache=cache)["views_count"] == 0
+        assert routes.svc.public_trend({**trend, "views_count": 4}, cache=cache)["views_count"] == 4
+    print("Public trend projection exposes the aggregate view count")
+
+
 def check_public_transport_recovery():
     with patch.object(routes.svc, "sleep") as delay:
         with patch.object(routes.svc, "config", side_effect=[ReadError("first"), ReadError("second"), {"ok": True}]) as read:
@@ -487,6 +503,7 @@ if __name__ == "__main__":
     check_wan3_pilot(single=True)
     check_public_card_generation_pause()
     check_personal_like_cache_headers()
+    check_public_views_count()
     check_public_transport_recovery()
     check_media_recovery("f657c129-d97b-47af-8a81-3bd3575d4173", "cover")
     check_media_recovery("71b07af0-09f4-41e0-a0a5-9eef11ddeb39", "cover")

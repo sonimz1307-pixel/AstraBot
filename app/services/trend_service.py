@@ -299,6 +299,7 @@ def public_trend(trend: dict, *, viewer_id: int | None = None, detailed: bool = 
               ("id", "slug", "type", "title", "description", "category", "tags", "language", "published_at")}
     result.update({"preview_url": preview, "cover_url": cover, "image_url": cover or preview,
         "creator": creators[creator_id], "price_tokens": price,
+        "views_count": int(trend.get("views_count") or 0),
         "likes_count": int(trend.get("likes_count") or 0), "successful_runs": int(trend.get("successful_runs") or 0),
         "available": available, "url": "/trend/" + trend["slug"], "liked": False,
         "current_version_id": version["id"]})
