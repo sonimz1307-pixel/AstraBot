@@ -1,3 +1,4 @@
+import math
 import os
 import time
 from dataclasses import dataclass, asdict
@@ -320,7 +321,7 @@ async def fetch_sunoapi_balance() -> ProviderBalance:
         return balance
 
     credits = payload.get("data") if isinstance(payload, dict) and payload.get("code") == 200 else None
-    if type(credits) is not int or credits < 0:
+    if type(credits) not in (int, float) or not math.isfinite(credits) or credits < 0:
         balance.message = "SunoAPI не вернул корректный остаток кредитов."
         return balance
 
