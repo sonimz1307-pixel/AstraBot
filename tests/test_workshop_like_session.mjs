@@ -31,6 +31,8 @@ try {
     const unexpected = [];
     let sessionReads = 0;
     let liked = false;
+    let views = trend.views_count;
+    let viewRequests = 0;
 
     await page.route('**/*', async route => {
       const request = route.request();
@@ -47,7 +49,12 @@ try {
           return route.fulfill({json: {liked, likes_count: Number(liked)}});
         }
         if (url.pathname === '/api/trends/' + trend.id + '/view' && request.method() === 'POST') {
-          return route.fulfill({json: {recorded: false}});
+          if (sessionStatus !== 200) return route.fulfill({json: {recorded: false}});
+          viewRequests++;
+          if (viewRequests >= 3) return route.fulfill({status: 503, json: {detail: 'Test view outage'}});
+          const recorded = viewRequests === 1;
+          if (recorded) views++;
+          return route.fulfill({json: {recorded}});
         }
         mutations.push(request.method() + ' ' + url.pathname);
         return route.abort();
@@ -65,12 +72,13 @@ try {
       }
       if (url.pathname === '/api/trends') {
         return route.fulfill({
-          json: {items: [{...trend, liked: false, likes_count: sessionStatus === 200 ? Number(liked) : 1}]},
+          json: {items: [{...trend, liked: false, views_count: views,
+            likes_count: sessionStatus === 200 ? Number(liked) : 1}]},
         });
       }
       if (url.pathname === '/api/trends/' + trend.slug) {
         return route.fulfill({json: sessionStatus === 200
-          ? {...trend, liked, likes_count: Number(liked)}
+          ? {...trend, liked, views_count: views, likes_count: Number(liked)}
           : {...trend, liked: sessionStatus === 503}});
       }
       if (/^\/trends[\w-]*\.(css|js)$/.test(url.pathname)) {
@@ -86,23 +94,33 @@ try {
       const favorites = page.getByRole('link', {name: 'Понравившиеся', exact: true});
       const catalog = page.getByRole('link', {name: 'Каталог', exact: true});
       const emptyList = page.getByRole('heading', {name: 'Здесь пока пусто', exact: true});
+      const viewBadge = count => page.getByRole('img', {name: 'Просмотры: ' + count, exact: true});
+      const viewResponse = () => page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/api/trends/' + trend.id + '/view' &&
+        response.request().method() === 'POST');
 
       await page.goto(origin + '/trends');
       await catalogHeart.and(page.locator('[aria-pressed="false"]')).waitFor();
-      await page.getByRole('img', {name: 'Просмотры: 4', exact: true}).waitFor();
+      await viewBadge(4).waitFor();
       await catalogHeart.click();
       await catalogHeart.and(page.locator('[aria-pressed="true"]')).waitFor();
       await titleLink.click();
       await detailHeart.and(page.locator('[aria-pressed="true"]')).waitFor();
-      await page.getByRole('img', {name: 'Просмотры: 4', exact: true}).waitFor();
+      await viewBadge(5).waitFor();
       await favorites.click();
       await catalogHeart.and(page.locator('[aria-pressed="true"]')).waitFor();
-      await page.getByRole('img', {name: 'Просмотры: 4', exact: true}).waitFor();
+      await viewBadge(5).waitFor();
+      const duplicateView = viewResponse();
       await titleLink.click();
+      assert.equal((await (await duplicateView).json()).recorded, false);
+      await viewBadge(5).waitFor();
       await detailHeart.and(page.locator('[aria-pressed="true"]')).click();
       await detailHeart.and(page.locator('[aria-pressed="false"]')).waitFor();
 
+      const failedView = viewResponse();
       await page.reload();
+      assert.equal((await failedView).status(), 503);
+      await viewBadge(5).waitFor();
       await detailHeart.and(page.locator('[aria-pressed="false"]')).waitFor();
       await catalog.click();
       await catalogHeart.and(page.locator('[aria-pressed="false"]')).waitFor();
@@ -111,9 +129,11 @@ try {
       await page.reload();
       await emptyList.waitFor();
       assert.deepEqual(likeMethods, ['POST', 'DELETE']);
+      assert.equal(viewRequests, 3);
       assert.deepEqual(mutations, []);
       assert.deepEqual(unexpected, []);
       console.log('Workshop like sync: catalog, detail, favorites; no POST after removal and reload');
+      console.log('Workshop views: count increases only on confirmation; duplicate and 503 leave it unchanged');
       await page.close();
       continue;
     }
