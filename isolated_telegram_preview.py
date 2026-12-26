@@ -66,6 +66,18 @@ PLAYER = """
 """
 
 
+TELEGRAM_BACK = """
+    const telegramBack = window.Telegram?.WebApp?.BackButton;
+    const catalogLink = document.querySelector('a.back');
+
+    if (telegramBack && catalogLink) {
+        telegramBack.onClick(() => location.assign(catalogLink.href));
+        window.addEventListener('pageshow', () => telegramBack.show());
+        window.addEventListener('pagehide', () => telegramBack.hide());
+    }
+"""
+
+
 CATALOG = """
     const list = document.querySelector('[data-catalog-filter]');
     const key = 'nabex-workshop-scroll:' + list.dataset.catalogFilter;
@@ -105,7 +117,9 @@ def register(app, *, fixtures: Path):
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta name="color-scheme" content="dark">'
             f'<link rel="stylesheet" href="{PREFIX}/catalog.css">'
-            f'<title>Мастерская трендов · Staging</title><main>{body}</main></html>',
+            '<title>Мастерская трендов · Staging</title>'
+            '<script defer src="https://telegram.org/js/telegram-web-app.js?65"></script>'
+            f'<script defer src="{PREFIX}/telegram-back.js"></script><main>{body}</main></html>',
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
 
@@ -121,6 +135,10 @@ def register(app, *, fixtures: Path):
     @app.get(PREFIX + "/player.js")
     async def player_script():
         return Response(PLAYER, media_type="application/javascript", headers={"Cache-Control": "no-store"})
+
+    @app.get(PREFIX + "/telegram-back.js")
+    async def telegram_back_script():
+        return Response(TELEGRAM_BACK, media_type="application/javascript", headers={"Cache-Control": "no-store"})
 
     @app.get(PREFIX + "/catalog.js")
     async def catalog_script():
