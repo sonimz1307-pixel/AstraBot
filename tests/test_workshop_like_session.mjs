@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const origin = 'http://127.0.0.1:18432';
+const site = new URL('../production/timeweb/site/', import.meta.url);
+const trend = {
+  id: 'workshop-like-session-fixture',
+  slug: 'workshop-like-session-fixture',
+  title: 'Когда перестарался с реализмом',
+  type: 'video',
+  available: true,
+  generation_paused: true,
+  likes_count: 1,
+};
+
+const browser = await chromium.launch({
+  ...(process.env.NABEX_TEST_BROWSER_CHANNEL && {channel: process.env.NABEX_TEST_BROWSER_CHANNEL}),
+});
+try {
+  for (const [sessionStatus, heading, control] of [
+    [401, 'Войдите, чтобы продолжить', 'Войти в Nabex'],
+    [503, 'Не удалось проверить вход', 'Обновить страницу'],
+    [200],
+  ]) {
+    const page = await browser.newPage();
+    const mutations = [];
+    const likeMethods = [];
+    const unexpected = [];
+    let sessionReads = 0;
+    let liked = false;
+
+    await page.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) {
+        unexpected.push(request.url());
+        return route.abort();
+      }
+      if (request.method() !== 'GET') {
+        if (sessionStatus === 200 && url.pathname === '/api/trends/' + trend.id + '/like'
+          && ['POST', 'DELETE'].includes(request.method())) {
+          likeMethods.push(request.method());
+          liked = request.method() === 'POST';
+          return route.fulfill({json: {liked, likes_count: Number(liked)}});
+        }
+        if (url.pathname === '/api/trends/' + trend.id + '/view' && request.method() === 'POST') {
+          return route.fulfill({json: {recorded: false}});
+        }
+        mutations.push(request.method() + ' ' + url.pathname);
+        return route.abort();
+      }
+      if (url.pathname === '/trends' || url.pathname === '/trend/' + trend.slug) {
+        return route.fulfill({path: fileURLToPath(new URL('trends.html', site))});
+      }
+      if (url.pathname === '/api/workspace/me') {
+        sessionReads++;
+        if (sessionStatus === 200) return route.fulfill({json: {user: {id: 'test-account'}}});
+        return route.fulfill({status: sessionStatus, json: {detail: 'Test session response'}});
+      }
+      if (url.pathname === '/api/trends/config') {
+        return route.fulfill({json: {marketplace_enabled: true}});
+      }
+      if (url.pathname === '/api/trends') {
+        return route.fulfill({
+          json: {items: [{...trend, liked: false, likes_count: sessionStatus === 200 ? Number(liked) : 1}]},
+        });
+      }
+      if (url.pathname === '/api/trends/' + trend.slug) {
+        return route.fulfill({json: sessionStatus === 200
+          ? {...trend, liked, likes_count: Number(liked)}
+          : {...trend, liked: sessionStatus === 503}});
+      }
+      if (/^\/trends[\w-]*\.(css|js)$/.test(url.pathname)) {
+        return route.fulfill({path: fileURLToPath(new URL(url.pathname.slice(1), site))});
+      }
+      return route.fulfill({status: 404, body: ''});
+    });
+
+    if (sessionStatus === 200) {
+      const catalogHeart = page.getByRole('button', {name: 'Нравится: ' + trend.title, exact: true});
+      const detailHeart = page.getByRole('button', {name: 'Нравится', exact: true});
+      const titleLink = page.getByRole('link', {name: trend.title, exact: true});
+      const favorites = page.getByRole('link', {name: 'Понравившиеся', exact: true});
+      const catalog = page.getByRole('link', {name: 'Каталог', exact: true});
+      const emptyList = page.getByRole('heading', {name: 'Здесь пока пусто', exact: true});
+
+      await page.goto(origin + '/trends');
+      await catalogHeart.and(page.locator('[aria-pressed="false"]')).waitFor();
+      await catalogHeart.click();
+      await catalogHeart.and(page.locator('[aria-pressed="true"]')).waitFor();
+      await titleLink.click();
+      await detailHeart.and(page.locator('[aria-pressed="true"]')).waitFor();
+      await favorites.click();
+      await catalogHeart.and(page.locator('[aria-pressed="true"]')).waitFor();
+      await titleLink.click();
+      await detailHeart.and(page.locator('[aria-pressed="true"]')).click();
+      await detailHeart.and(page.locator('[aria-pressed="false"]')).waitFor();
+
+      await page.reload();
+      await detailHeart.and(page.locator('[aria-pressed="false"]')).waitFor();
+      await catalog.click();
+      await catalogHeart.and(page.locator('[aria-pressed="false"]')).waitFor();
+      await favorites.click();
+      await emptyList.waitFor();
+      await page.reload();
+      await emptyList.waitFor();
+      assert.deepEqual(likeMethods, ['POST', 'DELETE']);
+      assert.deepEqual(mutations, []);
+      assert.deepEqual(unexpected, []);
+      console.log('Workshop like sync: catalog, detail, favorites; no POST after removal and reload');
+      await page.close();
+      continue;
+    }
+
+    const dialog = page.getByRole('dialog');
+    for (const [path, buttonName, expectedPressed] of [
+      ['/trends', 'Нравится: ' + trend.title, 'false'],
+      ['/trend/' + trend.slug, 'Нравится', String(sessionStatus === 503)],
+    ]) {
+      const previousReads = sessionReads;
+      await page.goto(origin + path);
+      const heart = page.getByRole('button', {name: buttonName, exact: true});
+      await heart.click();
+      await dialog.getByRole('heading', {name: heading, exact: true}).waitFor();
+      assert.equal(await dialog.getByRole(sessionStatus === 401 ? 'link' : 'button', {
+        name: control, exact: true,
+      }).count(), 1);
+      await dialog.getByRole('button', {name: 'Закрыть', exact: true}).click();
+      assert.equal(await heart.getAttribute('aria-pressed'), expectedPressed);
+      assert.equal(sessionReads - previousReads, sessionStatus === 503 ? 2 : 1);
+      assert.deepEqual(mutations, []);
+    }
+    assert.deepEqual(unexpected, []);
+    console.log('Workshop like session ' + sessionStatus + ': expected prompt on both pages; no like mutations');
+    await page.close();
+  }
+} finally {
+  await browser.close();
+}

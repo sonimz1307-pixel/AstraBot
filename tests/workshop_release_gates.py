@@ -274,6 +274,29 @@ def check_public_card_generation_pause():
     print("Public card keeps price and preview and separately reports the generation pause")
 
 
+def check_personal_like_cache_headers():
+    def project(trend, *, viewer_id, detailed, cache):
+        return {"id": TREND, "liked": viewer_id == A}
+
+    with (
+        patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "0"}),
+        patch.object(routes.svc, "config", return_value=flags),
+        patch.object(routes.svc, "get_trend", return_value={"id": TREND}),
+        patch.object(routes.svc, "public_trend", side_effect=project),
+        patch.object(workspace_auth, "current_legal_acceptance_status", return_value={"complete": True}),
+        TestClient(app) as client,
+    ):
+        os.environ.pop("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", None)
+        for account, liked in ((A, True), (B, False), (None, False)):
+            session(client, account)
+            response = client.get("/api/trends/example")
+            assert response.status_code == 200
+            assert response.json()["liked"] is liked
+            assert response.headers["cache-control"] == "private, no-store"
+            assert set(response.headers["vary"].lower().split(", ")) == {"cookie", "authorization"}
+    print("Public card keeps personal likes separate and disables shared caching")
+
+
 def check_public_transport_recovery():
     with patch.object(routes.svc, "sleep") as delay:
         with patch.object(routes.svc, "config", side_effect=[ReadError("first"), ReadError("second"), {"ok": True}]) as read:
@@ -463,6 +486,7 @@ if __name__ == "__main__":
     check_wan3_pilot()
     check_wan3_pilot(single=True)
     check_public_card_generation_pause()
+    check_personal_like_cache_headers()
     check_public_transport_recovery()
     check_media_recovery("f657c129-d97b-47af-8a81-3bd3575d4173", "cover")
     check_media_recovery("71b07af0-09f4-41e0-a0a5-9eef11ddeb39", "cover")
