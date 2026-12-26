@@ -26,11 +26,12 @@ try {
     [200],
     [401, null, null, true],
   ]) {
-    const page = await browser.newPage(mobileViews ? {
+    const context = await browser.newContext(mobileViews ? {
       viewport: {width: 400, height: 850},
       isMobile: true,
       hasTouch: true,
     } : {});
+    const page = await context.newPage();
     const mutations = [];
     const likeMethods = [];
     const unexpected = [];
@@ -39,7 +40,7 @@ try {
     let views = trend.views_count;
     let viewRequests = 0;
 
-    await page.route('**/*', async route => {
+    await context.route('**/*', async route => {
       const request = route.request();
       const url = new URL(request.url());
       if (url.origin !== origin) {
@@ -56,6 +57,16 @@ try {
         if (url.pathname === '/api/trends/' + trend.id + '/view' && request.method() === 'POST') {
           if (sessionStatus !== 200 && !mobileViews) return route.fulfill({json: {recorded: false}});
           viewRequests++;
+          if (mobileViews) {
+            const sessionCookie = 'nabex_trend_session=workshop-test-guest';
+            const cookies = (await request.headerValue('cookie') ?? '').split(/;\s*/);
+            if (cookies.includes(sessionCookie)) return route.fulfill({json: {recorded: false}});
+            views++;
+            return route.fulfill({
+              headers: {'set-cookie': sessionCookie + '; Path=/; HttpOnly; SameSite=Lax'},
+              json: {recorded: true},
+            });
+          }
           if (viewRequests >= 3) return route.fulfill({status: 503, json: {detail: 'Test view outage'}});
           const recorded = viewRequests === 1;
           if (recorded) views++;
@@ -92,8 +103,8 @@ try {
       return route.fulfill({status: 404, body: ''});
     });
 
-    const viewBadge = count => page.getByRole('img', {name: 'Просмотры: ' + count, exact: true});
-    const viewResponse = () => page.waitForResponse(response =>
+    const viewBadge = (count, tab = page) => tab.getByRole('img', {name: 'Просмотры: ' + count, exact: true});
+    const viewResponse = (tab = page) => tab.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/trends/' + trend.id + '/view' &&
       response.request().method() === 'POST');
 
@@ -108,21 +119,32 @@ try {
       await viewBadge(4).waitFor();
 
       for (const recorded of [true, false]) {
+        if (!recorded) {
+          await catalog.tap();
+          await titleLink.waitFor();
+          await viewBadge(5).waitFor();
+        }
         const view = viewResponse();
         await titleLink.tap();
         const response = await view;
         assert.equal(response.status(), 200);
         assert.equal((await response.json()).recorded, recorded);
         await viewBadge(5).waitFor();
-        await catalog.tap();
-        await titleLink.waitFor();
-        await viewBadge(5).waitFor();
       }
-      assert.equal(viewRequests, 2);
+
+      const secondTab = await context.newPage();
+      const secondTabView = viewResponse(secondTab);
+      await secondTab.goto(origin + '/trend/' + trend.slug);
+      const response = await secondTabView;
+      assert.equal(response.status(), 200);
+      assert.equal((await response.json()).recorded, false);
+      await viewBadge(5, secondTab).waitFor();
+      await viewBadge(5).waitFor();
+      assert.equal(viewRequests, 3);
       assert.deepEqual(mutations, []);
       assert.deepEqual(unexpected, []);
-      console.log('Workshop mobile guest views: catalog and detail agree; repeat visit leaves count unchanged');
-      await page.close();
+      console.log('Workshop mobile guest views: catalog and detail agree; repeat visit and second tab leave count unchanged');
+      await context.close();
       continue;
     }
 
@@ -169,7 +191,7 @@ try {
       assert.deepEqual(unexpected, []);
       console.log('Workshop like sync: catalog, detail, favorites; no POST after removal and reload');
       console.log('Workshop views: count increases only on confirmation; duplicate and 503 leave it unchanged');
-      await page.close();
+      await context.close();
       continue;
     }
 
@@ -193,7 +215,7 @@ try {
     }
     assert.deepEqual(unexpected, []);
     console.log('Workshop like session ' + sessionStatus + ': expected prompt on both pages; no like mutations');
-    await page.close();
+    await context.close();
   }
 } finally {
   await browser.close();
