@@ -157,10 +157,11 @@ def workshop_pilot(trend_id: str, user: dict) -> tuple[str, str] | None:
             raise ValueError("invalid pilot cards")
         versions = {str(UUID(card)): str(UUID(version)) for card, version in cards.items()}
         if flag == _WAN3_PILOT_ENV and (
-            len(accounts) != 2 or len(set(accounts)) != 2
+            len(accounts) != (1 if config.get("single_account") is True else 2)
+            or len(set(accounts)) != len(accounts)
             or len(cards) != 2 or len(versions) != 2 or len(set(versions.values())) != 2
         ):
-            raise ValueError("Wan3 pilot requires two distinct accounts and two distinct card versions")
+            raise ValueError("Invalid Wan3 pilot audience or card versions")
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise HTTPException(503, "Пилот Мастерской временно недоступен.") from exc
     if str(user.get("workspace_user_id") or "") not in accounts or trend_id not in versions:

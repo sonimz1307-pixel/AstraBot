@@ -129,12 +129,16 @@ def check_seedance_pilot():
     print("Seedance pilot: public catalog, account, card, version, model and pause verified")
 
 
-def check_wan3_pilot():
+def check_wan3_pilot(single=False):
     cards = {
         "2f5f2c11-6f38-4ae1-ba77-28a040833b8e": "5205fe43-4aec-49ec-aae4-a81d0f9eee00",
         "2a835a67-bdd3-4081-9e21-2a9e33d1c258": "981c7e4f-9865-46e5-a0a6-b7690e6c550a",
     }
-    pilot = json.dumps({"workspace_account_ids": [str(A), str(B)], "cards": cards})
+    participants = (A,) if single else (A, B)
+    config = {"workspace_account_ids": list(map(str, participants)), "cards": cards}
+    if single:
+        config["single_account"] = True
+    pilot = json.dumps(config)
     with (
         patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "1", "TREND_WAN3_PILOT": pilot}),
         patch.object(routes.svc, "list_public", return_value={"items": []}),
@@ -158,14 +162,14 @@ def check_wan3_pilot():
             file = {"file": ("fixture.png", b"fixture", "image/png")}
             session(client, None)
             assert client.post(path, json={}, headers=post_headers).status_code == 401
-            session(client, OUTSIDER)
+            session(client, B if single else OUTSIDER)
             assert client.post(path, json={}, headers=post_headers).status_code == 403
             assert client.post(quote_path, json={}, headers=post_headers).status_code == 403
             assert client.post("/api/trends/assets", data=form, files=file, headers=post_headers).status_code == 403
             create_quote.assert_not_called()
             preflight.assert_not_called()
             upload.assert_not_called()
-            for account in (A, B):
+            for account in participants:
                 session(client, account)
                 assert client.post(path, json={}, headers=post_headers).status_code == 200
                 dispatch.assert_called_once_with(card, account, {}, pilot_version=version, pilot_model="wan3")
@@ -201,6 +205,13 @@ def check_wan3_pilot():
             (accounts, {card: version, card.upper(): version}),
             (accounts, dict.fromkeys(cards, version)),
         )
+        for invalid_config in (
+            {"workspace_account_ids": [], "single_account": True},
+            {"workspace_account_ids": accounts, "single_account": True},
+            {"workspace_account_ids": [str(A)], "single_account": "true"},
+        ):
+            with patch.dict(os.environ, {"TREND_WAN3_PILOT": json.dumps(dict(invalid_config, cards=cards))}):
+                assert client.post(f"/api/trends/{card}/run", json={}, headers=post_headers).status_code == 503
         for invalid_accounts, invalid_cards in invalid_cohorts:
             invalid = json.dumps({"workspace_account_ids": invalid_accounts, "cards": invalid_cards})
             with patch.dict(os.environ, {"TREND_WAN3_PILOT": invalid}):
@@ -350,9 +361,11 @@ def check_media_recovery(cover, kind):
     print("Public thumbnail recovery, WebP, ETag, revocation, outage and closed admission verified")
 
 
-def check_wan3_preview_admission():
+def check_wan3_preview_admission(single=False):
     participants = (810000001, 810000002)
     outsider = 810000003
+    if single:
+        participants, outsider = participants[:1], participants[1]
     cards = {
         "osoat": {
             "id": "2f5f2c11-6f38-4ae1-ba77-28a040833b8e",
@@ -366,6 +379,7 @@ def check_wan3_preview_admission():
         },
     }
     pilot = json.dumps({
+        **({"single_account": True} if single else {}),
         "workspace_account_ids": [str(account) for account in participants],
         "cards": {card["id"]: card["current_version_id"] for card in cards.values()},
     })
@@ -447,9 +461,11 @@ if __name__ == "__main__":
     main()
     check_seedance_pilot()
     check_wan3_pilot()
+    check_wan3_pilot(single=True)
     check_public_card_generation_pause()
     check_public_transport_recovery()
     check_media_recovery("f657c129-d97b-47af-8a81-3bd3575d4173", "cover")
     check_media_recovery("71b07af0-09f4-41e0-a0a5-9eef11ddeb39", "cover")
     check_media_recovery("31261c8d-ca08-5241-8250-ba50ab689d69", "preview")
     check_wan3_preview_admission()
+    check_wan3_preview_admission(single=True)
