@@ -163,6 +163,16 @@ def require_draft_access(user: dict):
         raise TrendError("Создание трендов временно недоступно.", 403)
 
 
+def private_test_version(settings: dict, owner: int, trend_id: str) -> str:
+    pins = settings.get("draft_test_versions")
+    if (not isinstance(pins, dict) or len(pins) != 5
+            or str(owner) != str(settings.get("draft_creator_id"))
+            or not draft_access(settings, {"workspace_user_id": owner})
+            or not isinstance(pins.get(trend_id), str)):
+        raise TrendError("Тест этой версии недоступен.", 403)
+    return entity_id(pins[trend_id])
+
+
 def require_creation():
     settings = config(required=True)
     if not settings.get("creation_enabled"):
@@ -620,7 +630,11 @@ def start_generation(
         if existing.get("request_hash") != request_hash:
             raise TrendError("Этот ключ уже использован для другого запуска.", 409)
         return safe_run(existing)
-    if is_test:
+    if is_test and pilot_version is not None:
+        settings = config(required=True)
+        if pilot_model != "wan3" or private_test_version(settings, user_id, trend_id) != pilot_version:
+            raise TrendError("Тест этой версии недоступен.", 403)
+    elif is_test:
         require_creation()
     else:
         config(required=True)
@@ -645,6 +659,8 @@ def start_generation(
             raise TrendError("Заполните обязательные слоты: " + str(slot.get("title") or "Референс"))
         for asset_id in files:
             asset = get_owned_asset(asset_id, user_id, trend_id=trend_id, kinds=["test_input"] if is_test else ["input"])
+            if is_test and pilot_version and asset.get("trend_version_id") != pilot_version:
+                raise TrendError("Фото относится к другой версии.", 403)
             if asset["result_type"] != slot["input_type"]:
                 raise TrendError("Тип загруженного файла не подходит для слота.")
             from app.services.trend_registry import get_model
