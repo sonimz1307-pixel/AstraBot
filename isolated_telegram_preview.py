@@ -12,6 +12,57 @@ CARDS = {
     "panda-high-five": ("Панда дает Пять", "panda-cover.webp", "image/webp", "panda-high-five.mp4"),
 }
 
+STYLE = """
+<style>
+    :root { font-family: system-ui, sans-serif; background: #131820; color: #f4f6fb; }
+    body { margin: 0; }
+    main { box-sizing: border-box; max-width: 720px; margin: auto; padding: 18px 16px 24px; }
+    h1 { font-size: clamp(1.45rem, 6vw, 2rem); line-height: 1.15; margin: 14px 0 18px; }
+    a { color: #aabfff; }
+    a:focus-visible, button:focus-visible { outline: 3px solid #d7e0ff; outline-offset: 3px; }
+    ul { list-style: none; padding: 0; display: grid; gap: 14px;
+         grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); }
+    .card { display: block; overflow: hidden; border-radius: 14px; background: #202938;
+            color: inherit; text-decoration: none; }
+    .card img { display: block; width: 100%; aspect-ratio: 16 / 10;
+                object-fit: contain; background: #0d1117; }
+    .card strong, .action { display: block; margin: 12px; }
+    .back { display: inline-flex; align-items: center; min-height: 44px; }
+    .action, button { box-sizing: border-box; border: 0; border-radius: 9px; min-height: 44px;
+                       padding: 11px 14px; background: #b7c7ff; color: #15223c;
+                       font: 600 1rem system-ui, sans-serif; text-align: center; cursor: pointer; }
+    button { width: 100%; margin-bottom: 12px; }
+    video { display: block; width: 100%; max-height: 60vh; background: #0d1117; border-radius: 12px; }
+</style>
+"""
+
+PLAYER = """
+<script>
+    const video = document.querySelector('video');
+    const toggle = document.querySelector('#play');
+    const status = document.querySelector('#play-status');
+    toggle.addEventListener('click', async () => {
+        if (!video.paused) {
+            video.pause();
+            return;
+        }
+        status.textContent = '';
+        try {
+            await video.play();
+        } catch {
+            status.textContent = 'Не удалось запустить ролик. Попробуйте ещё раз.';
+        }
+    });
+    const sync = () => {
+        toggle.textContent = video.paused ? 'Смотреть ролик' : 'Пауза';
+    };
+    video.addEventListener('play', sync);
+    video.addEventListener('pause', sync);
+    video.addEventListener('ended', sync);
+</script>
+"""
+
+
 
 def register(app, *, fixtures: Path):
     fixtures = fixtures.resolve(strict=True)
@@ -20,7 +71,7 @@ def register(app, *, fixtures: Path):
         return HTMLResponse(
             '<!doctype html><html lang="ru"><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<meta name="color-scheme" content="light dark">'
+            '<meta name="color-scheme" content="dark">'
             f'<title>Мастерская трендов · Staging</title><main>{body}</main></html>',
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
@@ -32,18 +83,25 @@ def register(app, *, fixtures: Path):
 
     @app.get(PREFIX)
     async def index():
-        links = "".join(f'<li><a href="{PREFIX}/scenario/{slug}">{label}</a></li>'
-                        for slug, (label, _, _, _) in CARDS.items())
-        return html('<h1>Мастерская трендов · Staging</h1>'
-                    f'<p>Готовые примеры для просмотра.</p><ul>{links}</ul>')
+        links = "".join(
+            f'<li><a class="card" href="{PREFIX}/scenario/{slug}">'
+            f'<img src="{PREFIX}/preview/{slug}" alt="">'
+            f'<strong>{label}</strong><span class="action">Смотреть ролик</span></a></li>'
+            for slug, (label, _, _, _) in CARDS.items()
+        )
+        return html(f'<h1>Мастерская трендов · Staging</h1><ul>{links}</ul>')
 
     @app.get(PREFIX + "/scenario/{slug}")
     async def scenario(slug: str):
         label, _, _, _ = card(slug)
-        return html(f'<a href="{PREFIX}">Все сценарии</a><h1>{label}</h1>'
-                    f'<video controls playsinline preload="metadata" width="320" style="max-width:100%" '
-                    f'aria-label="{label}" poster="{PREFIX}/preview/{slug}">'
-                    f'<source src="{PREFIX}/video/{slug}" type="video/mp4"></video>')
+        return html(
+            f'<a class="back" href="{PREFIX}">← Все карточки</a><h1>{label}</h1>'
+            '<button id="play" type="button" aria-controls="preview-video">Смотреть ролик</button>'
+            f'<video id="preview-video" controls playsinline preload="metadata" '
+            f'aria-label="{label}" poster="{PREFIX}/preview/{slug}">'
+            f'<source src="{PREFIX}/video/{slug}" type="video/mp4"></video>'
+            f'<div id="play-status" role="status"></div>{PLAYER}'
+        )
 
     def asset(filename):
         file = (fixtures / filename).resolve()
