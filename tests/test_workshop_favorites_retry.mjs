@@ -121,6 +121,41 @@ try {
   assert.equal(new URL(page.url()).searchParams.get('type'), 'video');
   assert.equal(viewRequests, 0);
 
+  async function recoverCatalogAfter(change, expectedParams) {
+    const readsBeforeChange = failedReads;
+    unavailable = true;
+    await change();
+    await readyRetry.waitFor();
+    assert.equal(failedReads, readsBeforeChange + 2);
+    unavailable = false;
+    const catalogResponse = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/trends');
+    await retry.click();
+    const response = await catalogResponse;
+    assert.equal(response.status(), 200);
+    assert.deepEqual(Object.fromEntries(new URL(response.url()).searchParams), expectedParams);
+    await availableLink.waitFor();
+    assert.equal(await page.evaluate(() => performance.timeOrigin), catalogTimeOrigin);
+  }
+
+  const sort = page.getByRole('combobox', {name: 'Сортировка'});
+  const search = page.getByRole('searchbox', {name: 'Поиск тренда'});
+  const allTypes = page.getByRole('button', {name: 'Все', exact: true});
+  const query = 'Когда перестарался';
+  await recoverCatalogAfter(() => sort.selectOption('new'), {sort: 'new', type: 'video'});
+  assert.equal(await sort.inputValue(), 'new');
+  await recoverCatalogAfter(async () => {
+    await search.fill(query);
+    await search.press('Enter');
+  }, {sort: 'new', type: 'video', q: query});
+  assert.equal(await search.inputValue(), query);
+  await recoverCatalogAfter(() => allTypes.click(), {sort: 'new', q: query});
+  assert.equal(await allTypes.getAttribute('aria-pressed'), 'true');
+  assert.equal(await sort.inputValue(), 'new');
+  assert.equal(await search.inputValue(), query);
+  assert.equal(viewRequests, 0);
+  console.log('Workshop catalog controls: sorting, search and type recover after 503 with the selected parameters');
+
   detailStatus = 503;
   await availableLink.click();
   await retry.waitFor();
