@@ -409,7 +409,41 @@ def check_wan3_preview_admission():
     print("Wan3 public previews and per-viewer admission verified with generation enabled and no dispatch")
 
 
+def check_parallel_thumbnails():
+    from uuid import UUID
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, Lock
+    from time import sleep
+    ids = [str(UUID(int=i)) for i in range(1, 4)]
+    start = Barrier(3)
+    upstream = Lock()
+    overlaps = []
+
+    def read(asset_id, request, display):
+        if not upstream.acquire(blocking=False):
+            overlaps.append(asset_id)
+            raise ReadError("concurrent upstream read")
+        try:
+            sleep(0.06)
+            return routes.Response(asset_id, media_type="image/webp")
+        finally:
+            upstream.release()
+
+    def get(asset_id):
+        start.wait(timeout=5)
+        return client.get(f"/api/trends/media/{asset_id}?display=thumb")
+
+    with patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "0"}), patch.object(
+        routes, "_read_published_media", read
+    ), patch.object(routes.svc, "sleep"), TestClient(app) as client, ThreadPoolExecutor(3) as pool:
+        os.environ.pop("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", None)
+        results = list(pool.map(get, ids))
+        assert [r.status_code for r in results] == [200]*3, [r.status_code for r in results]
+        assert [r.text for r in results] == ids and not overlaps
+
+
 if __name__ == "__main__":
+    check_parallel_thumbnails()
     main()
     check_seedance_pilot()
     check_wan3_pilot()
