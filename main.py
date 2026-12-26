@@ -8544,6 +8544,20 @@ async def tg_send_document_bytes(
         if r.status_code >= 400:
             raise RuntimeError(f"Telegram sendDocument HTTP {r.status_code}: {r.text[:1200]}")
 
+async def _send_telegram_menu_message(chat_id: int, text: str, reply_markup: dict, image_name: str | None = None) -> None:
+    if image_name:
+        try:
+            image_path = os.path.join(os.path.dirname(__file__), "app", "telegram", image_name)
+            with open(image_path, "rb") as image:
+                image_bytes = image.read()
+            await tg_send_photo_bytes(chat_id, image_bytes, caption=text, reply_markup=reply_markup)
+            return
+        except Exception as exc:
+            UVICORN_LOGGER.warning("Telegram menu photo unavailable (%s)", type(exc).__name__)
+
+    await tg_send_message(chat_id, text, reply_markup=reply_markup)
+
+
 async def tg_send_audio_bytes(
     chat_id: int,
     audio_bytes: bytes,
@@ -12765,7 +12779,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         and incoming_text.strip().lower() in {"помощь", "/help"}
         and not any(message.get(field) for field in ("photo", "document", "voice", "video", "audio", "web_app_data", "rich_message"))
     ):
-        await tg_send_message(chat_id, _tg_main_menu_v2_help_text(), reply_markup=_help_menu_for(user_id))
+        await _send_telegram_menu_message(chat_id, _tg_main_menu_v2_help_text(), _help_menu_for(user_id), "help-teacher.png")
         return {"ok": True}
 
     if is_workshop_entry(incoming_text):
@@ -14497,19 +14511,11 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         if granted is True:
             welcome_text += "\n\n🎁 Приветственный бонус начислен! Проверь его в разделе «Баланс»."
 
-        welcome_keyboard = _help_menu_for(user_id)
-        if chat.get("type") == "private":
-            try:
-                with open(os.path.join(os.path.dirname(__file__), "app", "telegram", "start-welcome.png"), "rb") as image:
-                    await tg_send_photo_bytes(chat_id, image.read(), caption=welcome_text, reply_markup=welcome_keyboard)
-                return {"ok": True}
-            except Exception as exc:
-                UVICORN_LOGGER.warning("Telegram welcome photo unavailable (%s)", type(exc).__name__)
-
-        await tg_send_message(
+        await _send_telegram_menu_message(
             chat_id,
             welcome_text,
-            reply_markup=welcome_keyboard,
+            _help_menu_for(user_id),
+            "start-welcome.png" if chat.get("type") == "private" else None,
         )
         return {"ok": True}
 
