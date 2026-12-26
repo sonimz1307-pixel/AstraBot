@@ -1,0 +1,48 @@
+{
+  "dance": {
+    "title": "Танцующее фото",
+    "description": "Два шага в сторону, короткая волна плечами и эффектная остановка. В финале вы возвращаетесь в исходную позу для повтора.",
+    "prompt": "One continuous locked full-body shot. Use the adult in reference 1. Keep the original clothes and location. Start immediately with a playful shoulder pop. Step right and tap the left foot, then mirror the move to the left. Bounce twice with relaxed elbows and hands below the shoulders. Smile and settle into the starting pose for a seamless loop. Keep both feet in frame, grounded with natural weight shifts. Preserve facial identity and natural anatomy. Vertical composition, no watermark.",
+    "model": "wan3",
+    "inputs": [
+      "Фото в полный рост"
+    ]
+  },
+  "new-year": {
+    "title": "Шаг в 2027",
+    "description": "Шагните из зимнего вечера в новогоднюю ночь. За поворотом камеры загораются золотые огни и вспыхивает салют.",
+    "prompt": "An adult matching reference 1 walks through a snowy blue-hour street toward a glowing arch. Track backward at eye level. At second 2 a dark pillar briefly wipes across the lens, revealing the same person in elegant evening wear on a golden rooftop. At second 4 fireworks bloom behind them. They glance back and smile. End with a single clear illuminated marquee reading 2027 above the skyline. No other lettering. Preserve facial identity and natural anatomy. Vertical composition, no watermark.",
+    "model": "wan3",
+    "inputs": [
+      "Фото в полный рост"
+    ]
+  },
+  "flight": {
+    "title": "Я лечу",
+    "description": "Лёгкий порыв ветра поднимает вас над улицей. Камера отлетает назад и открывает панораму города.",
+    "prompt": "Start close to the shoes of the adult from reference 1. Leaves spiral gently as both shoes lift off a pedestrian plaza. Tilt up and pull back smoothly in one unbroken shot. The person rises upright above the rooftops with arms slightly out for balance, fabric fluttering in the wind. Reveal a sunlit city far below and hold a delighted expression. Preserve wardrobe and scale. No jump, fall, wings or cuts. Preserve facial identity and natural anatomy. Vertical composition, no watermark.",
+    "model": "wan3",
+    "inputs": [
+      "Фото в полный рост"
+    ]
+  },
+  "winter": {
+    "title": "Зимняя фотосессия",
+    "description": "Портрет в мягком свете фонарей. Снежинки оседают на воротнике, вы поворачиваетесь к камере и улыбаетесь.",
+    "prompt": "Cinematic winter portrait of the person in reference 1 in a deep navy wool coat. Begin in three-quarter view against warm blurred street lamps at dusk. Drift slowly closer as fine snow settles on the collar. A small cloud of breath fades, then the subject turns their eyes toward the lens and smiles gently. Keep the eyes sharp, skin texture natural and the face unobstructed. No text. Preserve facial identity and natural anatomy. Vertical composition, no watermark.",
+    "model": "wan3",
+    "inputs": [
+      "Ваш портрет"
+    ]
+  },
+  "childhood": {
+    "title": "Встреча с детством",
+    "description": "Вы встречаете себя в детстве на знакомой дорожке. Взрослый приседает, и вы обнимаетесь. Загрузите два своих снимка в указанном порядке.",
+    "prompt": "A warm family memory in a sunlit garden. Reference 1 is the adult on the left. Reference 2 is their younger childhood self on the right. Keep exactly two separate people, fully clothed, age-appropriate everyday clothing, matching each face to its own reference throughout. In a continuous medium-wide side view, the adult kneels to eye level, smiling. The child walks forward and they share a gentle family hug. Hold the last two seconds in soft afternoon light. No age morphing, face swaps or extra people. Preserve facial identity and natural anatomy. Vertical composition, no watermark.",
+    "model": "wan3",
+    "inputs": [
+      "Вы сейчас",
+      "Вы в детстве"
+    ]
+  }
+}

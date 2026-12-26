@@ -1,6 +1,7 @@
 """Read-only staging catalog of bundled Workshop cards."""
 from pathlib import Path
 from html import escape
+import json
 import re
 
 from fastapi import HTTPException
@@ -134,6 +135,19 @@ CATALOG = """
 
 def register(app, *, fixtures: Path):
     fixtures = fixtures.resolve(strict=True)
+    ready_prompts = json.loads((fixtures / "ready-prompts.json").read_text(encoding="utf-8"))
+
+    def prompt_block(slug, kind, prompt, inputs):
+        return (
+            '<details class="prompt"><summary>Показать промт</summary>'
+            f'<p><strong>Что понадобится:</strong> {escape(inputs)}</p>'
+            f'<p id="example-prompt">{escape(prompt)}</p>'
+            '<div class="prompt-actions">'
+            '<button class="action" id="copy-prompt" type="button">Скопировать промт</button>'
+            f'<a class="action" href="{PREFIX}/editor/{slug}?kind={kind}">Изменить промт</a></div>'
+            '<div id="copy-status" role="status"></div></details>'
+            f'<script defer src="{PREFIX}/copy-prompt.js"></script>'
+        )
 
     def html(body):
         return HTMLResponse(
@@ -187,6 +201,12 @@ def register(app, *, fixtures: Path):
             for slug, (label, _, _, video) in CARDS.items()
             if kind == "all" or kind == ("video" if video else "photo")
         )
+        if kind != "photo":
+            links += "".join(
+                f'<li><a class="card" href="{PREFIX}/scenario/{slug}?kind={kind}">'
+                f'<strong>{escape(item["title"])}</strong><span class="action">Промт и материалы</span></a></li>'
+                for slug, item in ready_prompts.items()
+            )
         return html(
             '<h1>Мастерская трендов · Staging</h1>'
             f'<nav class="filters" aria-label="Тип карточек">{"".join(options)}</nav>'
@@ -196,23 +216,22 @@ def register(app, *, fixtures: Path):
 
     @app.get(PREFIX + "/scenario/{slug}")
     async def scenario(slug: str, kind: str = "all"):
-        label, _, _, video_filename = card(slug)
         kind = kind if kind in FILTERS else "all"
+        if slug in ready_prompts:
+            item = ready_prompts[slug]
+            return html(
+                f'<a class="back" href="{PREFIX}?kind={kind}&amp;return=1">← В каталог</a>'
+                f'<h1>{escape(item["title"])}</h1><p>{escape(item["description"])}</p>'
+                '<p>Wan 3.0 · Видеопример ещё не добавлен.</p>'
+                + prompt_block(slug, kind, item["prompt"], ", ".join(item["inputs"]))
+            )
+        label, _, _, video_filename = card(slug)
         header = f'<a class="back" href="{PREFIX}?kind={kind}&amp;return=1">← В каталог</a><h1>{label}</h1>'
         if video_filename is None:
             photo = f'<img class="photo" width="320" src="{PREFIX}/preview/{slug}" alt="{label}">'
             if slug != PRODUCT_SLUG:
                 return html(header + photo)
-            return html(header + photo + (
-                '<details class="prompt"><summary>Показать промт</summary>'
-                '<p><strong>Что понадобится:</strong> одно фото товара.</p>'
-                f'<p id="example-prompt">{escape(PRODUCT_PROMPT)}</p>'
-                '<div class="prompt-actions">'
-                '<button class="action" id="copy-prompt" type="button">Скопировать промт</button>'
-                f'<a class="action" href="{PREFIX}/editor/{slug}?kind={kind}">Изменить промт</a></div>'
-                '<div id="copy-status" role="status"></div></details>'
-                f'<script defer src="{PREFIX}/copy-prompt.js"></script>'
-            ))
+            return html(header + photo + prompt_block(slug, kind, PRODUCT_PROMPT, "одно фото товара"))
         return html(
             header +
             '<button id="play" type="button" aria-controls="preview-video">Смотреть ролик</button>'
@@ -226,20 +245,32 @@ def register(app, *, fixtures: Path):
     async def prompts(kind: str = "all"):
         kind = kind if kind in FILTERS else "all"
         label, _, _, _ = card(PRODUCT_SLUG)
+        video_prompts = "".join(
+            f'<article><h2>{escape(item["title"])}</h2><p class="prompt">{escape(item["prompt"])}</p>'
+            f'<a class="action" href="{PREFIX}/scenario/{slug}?kind=video">Открыть сценарий</a></article>'
+            for slug, item in ready_prompts.items()
+        )
         return html(
             f'<a class="back" href="{PREFIX}?kind={kind}">← В каталог</a>'
             f'<h1>Готовые промты</h1><article><h2>{label}</h2><p class="prompt">{escape(PRODUCT_PROMPT)}</p>'
             f'<a class="action" href="{PREFIX}/scenario/{PRODUCT_SLUG}?kind={kind}">Посмотреть результат</a></article>'
+            + video_prompts
         )
 
-    @app.get(PREFIX + "/editor/" + PRODUCT_SLUG)
-    async def editor(kind: str = "all"):
+    @app.get(PREFIX + "/editor/{slug}")
+    async def editor(slug: str, kind: str = "all"):
         kind = kind if kind in FILTERS else "all"
-        label, _, _, _ = card(PRODUCT_SLUG)
+        if slug == PRODUCT_SLUG:
+            label, _, _, _ = card(slug)
+            prompt = PRODUCT_PROMPT
+        elif slug in ready_prompts:
+            label, prompt = ready_prompts[slug]["title"], ready_prompts[slug]["prompt"]
+        else:
+            raise HTTPException(404)
         return html(
-            f'<a class="back" href="{PREFIX}/scenario/{PRODUCT_SLUG}?kind={kind}">← К карточке тренда</a>'
-            f'<h1>Редактор промта</h1><p>{label}</p><label for="product-prompt">Промт</label>'
-            f'<textarea id="product-prompt" rows="5">{escape(PRODUCT_PROMPT)}</textarea>'
+            f'<a class="back" href="{PREFIX}/scenario/{slug}?kind={kind}">← К карточке тренда</a>'
+            f'<h1>Редактор промта</h1><p>{escape(label)}</p><label for="product-prompt">Промт</label>'
+            f'<textarea id="product-prompt" rows="5">{escape(prompt)}</textarea>'
         )
 
     def asset(filename):
