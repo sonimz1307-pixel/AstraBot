@@ -129,18 +129,38 @@ def public_read(operation: str, read: Callable[[], _ReadResult]) -> _ReadResult:
     raise AssertionError("Public read retry exhausted")
 
 
-def public_config() -> dict:
+def draft_access(settings: dict, user: dict | None) -> bool:
+    if "draft_creator_id" not in settings:
+        return settings.get("creation_enabled") is True
+    if os.getenv("TREND_CREATION_ENABLED", "").lower() in {"0", "false", "off", "no"}:
+        return False
+    target = str(settings["draft_creator_id"])
+    return bool(settings.get("marketplace_enabled") and target.isdecimal()
+                and not target.startswith("0")
+                and str((user or {}).get("workspace_user_id")) == target)
+
+
+def public_config(user: dict | None = None) -> dict:
     try:
         settings = public_read("config", config)
     except Exception:
         return {"marketplace_enabled": False, "creation_enabled": False, "payouts_enabled": False}
     return {key: settings.get(key, False) for key in
             ("marketplace_enabled", "creation_enabled", "payouts_enabled", "rewards_enabled")} | {
+                "creation_enabled": draft_access(settings, user),
                 "min_markup_tokens": settings.get("min_markup_tokens", 0),
                 "max_markup_tokens": settings.get("max_markup_tokens", 1000),
                 "allow_zero_markup": settings.get("allow_zero_markup", True),
                 "min_payout_kopecks": settings.get("min_payout_kopecks", 100000),
             }
+
+
+def require_draft_access(user: dict):
+    settings = config(required=True)
+    if not draft_access(settings, user) or (
+        "draft_creator_id" in settings and str(uid(user)) != str(settings["draft_creator_id"])
+    ):
+        raise TrendError("Создание трендов временно недоступно.", 403)
 
 
 def require_creation():
@@ -442,7 +462,7 @@ def clean_metadata(payload: dict, *, media_type: str | None = None) -> dict:
 
 
 def save_trend(user: dict, payload: dict, *, trend_id: str | None = None) -> dict:
-    require_creation()
+    require_draft_access(user)
     owner = ensure_creator(user)
     old = get_trend(trend_id, owner_id=owner) if trend_id else None
     media_type = old["type"] if old else payload.get("type")

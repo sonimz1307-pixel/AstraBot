@@ -170,14 +170,16 @@ def workshop_pilot(trend_id: str, user: dict) -> tuple[str, str] | None:
 
 
 @router.get("/api/trends/config")
-def public_config():
-    result = svc.public_config()
+def public_config(response: Response, user: dict | None = Depends(get_optional_workspace_user)):
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Cookie, Authorization"
+    result = svc.public_config(user)
     return result
 
 
 @router.get("/api/trends/models", dependencies=[Depends(require_workshop_admission)])
 def model_registry(user: dict = Depends(get_current_workspace_user)):
-    svc.require_creation()
+    svc.require_draft_access(user)
     return {"items": svc.registry(creator=True)}
 
 
