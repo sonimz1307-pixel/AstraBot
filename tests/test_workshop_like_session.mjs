@@ -40,10 +40,11 @@ try {
     let liked = false;
     let views = trend.views_count;
     let viewRequests = 0;
+    const guestSessions = new Set();
     const firstViewRequest = Promise.withResolvers();
     const firstViewRelease = Promise.withResolvers();
 
-    await context.route('**/*', async route => {
+    const handleRoute = async route => {
       const request = route.request();
       const url = new URL(request.url());
       if (url.origin !== origin) {
@@ -61,13 +62,16 @@ try {
           if (sessionStatus !== 200 && !mobileViews) return route.fulfill({json: {recorded: false}});
           viewRequests++;
           if (mobileViews) {
-            const sessionCookie = 'nabex_trend_session=workshop-test-guest';
             const cookies = (await request.headerValue('cookie') ?? '').split(/;\s*/);
-            if (cookies.includes(sessionCookie)) return route.fulfill({json: {recorded: false}});
+            if (cookies.some(cookie => guestSessions.has(cookie))) {
+              return route.fulfill({json: {recorded: false}});
+            }
             if (concurrentViews && viewRequests === 1) {
               firstViewRequest.resolve();
               await firstViewRelease.promise;
             }
+            const sessionCookie = 'nabex_trend_session=workshop-test-guest-' + (guestSessions.size + 1);
+            guestSessions.add(sessionCookie);
             views++;
             return route.fulfill({
               headers: {'set-cookie': sessionCookie + '; Path=/; HttpOnly; SameSite=Lax'},
@@ -108,7 +112,8 @@ try {
         return route.fulfill({path: fileURLToPath(new URL(url.pathname.slice(1), site))});
       }
       return route.fulfill({status: 404, body: ''});
-    });
+    };
+    await context.route('**/*', handleRoute);
 
     const viewBadge = (count, tab = page) => tab.getByRole('img', {name: 'Просмотры: ' + count, exact: true});
     const viewResponse = (tab = page) => tab.waitForResponse(response =>
@@ -180,9 +185,36 @@ try {
       await viewBadge(5, secondTab).waitFor();
       await viewBadge(5).waitFor();
       assert.equal(viewRequests, 3);
+      assert.equal(guestSessions.size, 1);
+      console.log('Workshop mobile guest views: catalog and detail agree; repeat visit and second tab leave count unchanged');
+
+      const independentContext = await browser.newContext();
+      await independentContext.route('**/*', handleRoute);
+      assert.deepEqual(await independentContext.cookies(), []);
+      const independentPage = await independentContext.newPage();
+      const independentSession = independentPage.waitForResponse(response =>
+        new URL(response.url()).pathname === '/api/workspace/me');
+      const firstIndependentView = viewResponse(independentPage);
+      await independentPage.goto(origin + '/trend/' + trend.slug);
+      assert.equal((await independentSession).status(), 401);
+      const confirmedView = await firstIndependentView;
+      assert.equal(confirmedView.status(), 200);
+      assert.equal((await confirmedView.json()).recorded, true);
+      await viewBadge(6, independentPage).waitFor();
+
+      const repeatedIndependentView = viewResponse(independentPage);
+      await independentPage.reload();
+      const repeatedView = await repeatedIndependentView;
+      assert.equal(repeatedView.status(), 200);
+      assert.equal((await repeatedView.json()).recorded, false);
+      await viewBadge(6, independentPage).waitFor();
+      assert.equal(guestSessions.size, 2);
+      assert.equal(viewRequests, 5);
+      assert.equal(views, 6);
       assert.deepEqual(mutations, []);
       assert.deepEqual(unexpected, []);
-      console.log('Workshop mobile guest views: catalog and detail agree; repeat visit and second tab leave count unchanged');
+      console.log('Workshop independent guest views: two sessions record one view each; repeat opens do not count');
+      await independentContext.close();
       await context.close();
       continue;
     }
