@@ -33,3 +33,45 @@ class StarsInvoiceTests(unittest.TestCase):
         self.assertIsNone(validate(quote, 124, "XTR", 110))
         self.assertEqual(validate("stars_topup:20:123", 123, "XTR", 110, settled=True), current)
         self.assertIsNone(validate("stars_topup:20:123", 123, "XTR", 110))
+
+    def test_refund_uses_historic_credit_and_stable_debit_id(self):
+        from uuid import NAMESPACE_URL, uuid5
+
+        source = Path(__file__).resolve().parents[1] / "main.py"
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        update = next(node for node in tree.body
+                      if getattr(node, "name", None) == "_process_telegram_update_impl")
+        start = next(i for i, node in enumerate(update.body) if isinstance(node, ast.Assign)
+                     and any(isinstance(target, ast.Name) and target.id == "refund"
+                             for target in node.targets))
+        handler = ast.parse("def refund_update(message, user_id): pass").body[0]
+        handler.body = update.body[start:start + 2]
+        ledger_ref = next(node for node in tree.body
+                          if getattr(node, "name", None) == "_payment_ledger_ref")
+        calls = []
+        payload = "stars_topup:20:123"
+        historic_id = "historical-ledger-id"
+
+        def lookup(actual_payload, charge_id):
+            self.assertEqual((actual_payload, charge_id), (payload, "historic-charge"))
+            return dict(id=historic_id, telegram_user_id=123, delta_tokens=20)
+
+        scope = dict(
+            uuid5=uuid5, NAMESPACE_URL=NAMESPACE_URL,
+            get_stars_topup=lambda ref: None, get_legacy_stars_topup=lookup,
+            _stars_payment_pack=lambda *args, **kwargs: {"tokens": 20},
+            resolve_billing_user_id=int,
+            add_tokens=lambda user, delta, **kwargs: calls.append((user, delta, kwargs)),
+        )
+        module = ast.fix_missing_locations(ast.Module(body=[ledger_ref, handler], type_ignores=[]))
+        exec(compile(module, str(source), "exec"), scope)
+        message = {"refunded_payment": dict(invoice_payload=payload, total_amount=110,
+                                            currency="XTR", telegram_payment_charge_id="historic-charge")}
+        for _ in range(2):
+            self.assertEqual(scope["refund_update"](message, 123), {"ok": True})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0], calls[1])
+        user, delta, ledger = calls[0]
+        self.assertEqual((user, delta), (123, -20))
+        self.assertEqual(ledger["ledger_id"], ledger["ref_id"])
+        self.assertEqual(ledger["meta"]["purchase_ref"], historic_id)

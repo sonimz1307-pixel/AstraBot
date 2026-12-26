@@ -187,15 +187,18 @@ def get_stars_topup(ref_id: str) -> Optional[Dict[str, Any]]:
     )
     return (response.data or [None])[0]
 
-def legacy_stars_topup_exists(payload: str, charge_id: str) -> bool:
-    """Recognize a payment credited before Stars used stable ledger IDs."""
+def get_legacy_stars_topup(payload: str, charge_id: str) -> Optional[Dict[str, Any]]:
+    """Find the original credit from before Stars used stable ledger IDs."""
     _require_client()
     response = (
-        supabase.table("bot_balance_ledger").select("id")
+        supabase.table("bot_balance_ledger").select("id,telegram_user_id,delta_tokens")
         .eq("reason", "stars_topup").eq("meta->>payload", payload)
-        .eq("meta->>charge_id", charge_id).limit(1).execute()
+        .eq("meta->>charge_id", charge_id).limit(2).execute()
     )
-    return bool(response.data)
+    rows = response.data or []
+    if len(rows) > 1:
+        raise RuntimeError("Multiple ledger credits match the legacy Stars payment")
+    return rows[0] if rows else None
 
 
 def _public_balance_meta(reason: str, meta: Dict[str, Any]) -> Dict[str, Any]:

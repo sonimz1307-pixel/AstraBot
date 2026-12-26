@@ -85,7 +85,7 @@ from billing_db import (
     ensure_user_row,
     get_balance,
     get_stars_topup,
-    legacy_stars_topup_exists,
+    get_legacy_stars_topup,
     get_balance_history,
     add_tokens,
     ledger_ref_exists,
@@ -12618,18 +12618,36 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             return {"ok": True}
         purchase_ref = _payment_ledger_ref(provider="telegram_stars", charge_id=charge_id, payload=payload)
         purchase = get_stars_topup(purchase_ref)
-        if not purchase:
-            raise HTTPException(status_code=503, detail="Original Stars top-up not found")
-        meta = purchase.get("meta") or {}
-        if (meta.get("payer_id") != user_id or meta.get("payload") != payload
-                or meta.get("stars") != refund.get("total_amount") or purchase["delta_tokens"] <= 0):
+        if purchase:
+            meta = purchase.get("meta") or {}
+            matches_payment = (
+                meta.get("payer_id") == user_id
+                and meta.get("payload") == payload
+                and meta.get("stars") == refund.get("total_amount")
+                and purchase["delta_tokens"] > 0
+            )
+        else:
+            parts = payload.split(":")
+            pack = (
+                _stars_payment_pack(payload, user_id, "XTR", refund.get("total_amount"), settled=True)
+                if len(parts) == 3 else None
+            )
+            purchase = get_legacy_stars_topup(payload, charge_id) if pack else None
+            if not purchase:
+                raise HTTPException(status_code=503, detail="Original Stars top-up not found")
+            matches_payment = (
+                purchase["telegram_user_id"] in (user_id, resolve_billing_user_id(user_id))
+                and purchase["delta_tokens"] == pack["tokens"]
+            )
+            purchase_ref = purchase["id"]
+        if not matches_payment:
             logging.error("Stars refund does not match original top-up ref=%s", purchase_ref)
             return {"ok": True}
         refund_ref = _payment_ledger_ref(provider="telegram_stars_refund", charge_id=charge_id, payload=payload)
         add_tokens(
             user_id, -purchase["delta_tokens"], reason="stars_topup_refund",
             ref_id=refund_ref, ledger_id=refund_ref,
-            meta={"payer_id": user_id, "stars": meta["stars"], "currency": "XTR", "purchase_ref": purchase_ref},
+            meta={"payer_id": user_id, "stars": refund["total_amount"], "currency": "XTR", "purchase_ref": purchase_ref},
         )
         return {"ok": True}
 
@@ -12750,7 +12768,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
         ref_id = _payment_ledger_ref(provider="telegram_stars", charge_id=tg_charge_id, payload=payload)
         try:
-            if len(parts) == 3 and legacy_stars_topup_exists(payload, tg_charge_id):
+            if len(parts) == 3 and get_legacy_stars_topup(payload, tg_charge_id):
                 return {"ok": True}
             ensure_user_row(user_id)
             add_tokens(
