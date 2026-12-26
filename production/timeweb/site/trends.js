@@ -118,8 +118,13 @@
     const cover = publicPreviewUrl(item, item.cover_url);
     const src = type === 'video' && !detail ? cover : previewUrl(item);
     if (!src) return '<div class="tw-media-empty">Результат появится после тестовой генерации</div>';
-    if (type === 'video' && detail) return window.NabexTrendMedia.video(src, cover);
-    return window.NabexTrendMedia.image(src, {alt:item.title || 'Результат генерации', variant:detail ? 'preview' : 'thumb', lazy:!detail});
+    const renderer = window.NabexTrendMedia;
+    if (type === 'video' && detail) {
+      if (typeof renderer?.video === 'function') return renderer.video(src, cover);
+      return `<video controls playsinline preload="metadata" src="${attr(src)}"${cover ? ` poster="${attr(cover)}"` : ''}></video>`;
+    }
+    if (typeof renderer?.image !== 'function') return `<img src="${attr(src)}" alt="${attr(item.title || '')}">`;
+    return renderer.image(src, {alt:item.title || 'Результат генерации', variant:detail ? 'preview' : 'thumb', lazy:!detail});
   }
   function catalogMedia(item) {
     const src=previewUrl(item);
