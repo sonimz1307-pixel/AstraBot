@@ -1170,6 +1170,7 @@ def _read_balance_banner_bytes() -> Optional[bytes]:
     if BALANCE_BANNER_PATH:
         candidates.append(BALANCE_BANNER_PATH)
     candidates.extend([
+        os.path.join(BASE_DIR, "app", "telegram", "balance-robot.png"),
         os.path.join(BASE_DIR, "static", "img", "balance_banner.png"),
         os.path.join(BASE_DIR, "static", "img", "balance_banner.jpg"),
         os.path.join(BASE_DIR, "balance_banner.png"),
