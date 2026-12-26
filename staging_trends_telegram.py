@@ -31,9 +31,14 @@ def register(app):
             '<!doctype html><html lang="ru"><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f"<title>{title} · Staging</title>"
-            "<style>body{font:1rem/1.55 system-ui;margin:24px auto;padding:0 18px;"
-            "max-width:640px}section{border:1px solid #aaa;border-radius:12px;"
-            "padding:0 16px;margin:16px 0}</style>"
+            "<style>:root{color-scheme:light dark;--page:#fff;--card:#f5f7fa;"
+            "--ink:#182230;--line:#8793a2}"
+            "@media(prefers-color-scheme:dark){:root{--page:#17212b;--card:#202e3b;"
+            "--ink:#f5f7fa;--line:#6d8297}}"
+            "html{background:var(--page);color:var(--ink)}"
+            "body{font:1rem/1.55 system-ui;margin:24px auto;padding:0 18px;"
+            "max-width:640px}section{background:var(--card);border:1px solid var(--line);"
+            "border-radius:12px;padding:0 16px;margin:16px 0}</style>"
             f"<main><h1>{title} · Staging</h1>{''.join(cards)}</main></html>"
         )
 
