@@ -1007,7 +1007,14 @@
       renderBuyerFiles(slotId);syncBuyerControls();return;
     }
     if (name==='filter-type') return navigateCatalog('type',button.dataset.type);
-    if (name==='load-more') return catalog(true);
+    if (name==='load-more') {
+      try {
+        return await catalog(true);
+      } catch (error) {
+        if (isTemporaryReadFailure(error) && button.isConnected) button.textContent = 'Повторить';
+        throw error;
+      }
+    }
     if (name==='resume-run' || name==='resume-test') return resumeIntent(name==='resume-test' ? state.editor : state.detail,name==='resume-test');
     if (name==='run' || name==='test-run') return run(name==='test-run');
     if (name==='new-run') {releaseBuyerPreviews();state.inputs={};document.querySelectorAll('input[data-slot]').forEach(i=>{i.value='';const el=$(`#tw-slot-${CSS.escape(i.dataset.slot)}`);if(el)el.textContent='';if(i.dataset.test!=='true')renderBuyerFiles(i.dataset.slot);});await updateQuote(false);$('#tw-run-status').innerHTML='';return;}

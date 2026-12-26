@@ -19,6 +19,12 @@ const unavailableTrend = {
   slug: 'unavailable-trend-fixture',
   title: 'Недоступный тренд',
 };
+const nextPageTrend = {
+  ...trend,
+  id: 'next-page-fixture',
+  slug: 'next-page-fixture',
+  title: 'Когда перестарался с реализмом: продолжение',
+};
 
 const browser = await chromium.launch({
   ...(process.env.NABEX_TEST_BROWSER_CHANNEL && {channel: process.env.NABEX_TEST_BROWSER_CHANNEL}),
@@ -28,6 +34,7 @@ try {
   const unexpected = [];
   let unavailable = true;
   let failedReads = 0;
+  let paginatedCatalog = false;
   let missingStatus = 404;
   const missingReads = [];
   let guest = false;
@@ -37,7 +44,7 @@ try {
 
   async function handleRequest(route) {
     const request = route.request();
-    const { origin: requestOrigin, pathname } = new URL(request.url());
+    const { origin: requestOrigin, pathname, searchParams } = new URL(request.url());
     if (guest && requestOrigin === origin && pathname === `/api/trends/${trend.id}/view` && request.method() === 'POST') {
       viewRequests++;
       return route.fulfill({json: {recorded: false}});
@@ -56,9 +63,13 @@ try {
       case '/api/trends/config':
         return route.fulfill({json: {marketplace_enabled: true}});
       case '/api/trends':
-        if (!unavailable) return route.fulfill({json: {items: [unavailableTrend, trend]}});
-        failedReads++;
-        return route.fulfill({status: 503, json: {detail: 'Test service outage'}});
+        if (unavailable) {
+          failedReads++;
+          return route.fulfill({status: 503, json: {detail: 'Test service outage'}});
+        }
+        if (!paginatedCatalog) return route.fulfill({json: {items: [unavailableTrend, trend]}});
+        if (searchParams.get('cursor') === '42') return route.fulfill({json: {items: [nextPageTrend]}});
+        return route.fulfill({json: {items: [trend], next_cursor: 42}});
       case '/api/trends/workshop-retry-fixture':
         if (guest) detailReads.push(detailStatus);
         return route.fulfill({status: detailStatus, json: detailStatus === 200 ? {
@@ -187,6 +198,7 @@ try {
   console.log('Workshop guest catalog and detail: repeated 503, same-page recovery, terminal 404, no writes during outages');
 
   await page.close();
+  paginatedCatalog = true;
   const mobilePage = await browser.newPage({
     viewport: {width: 400, height: 850}, isMobile: true, hasTouch: true,
   });
@@ -227,6 +239,30 @@ try {
   assert.equal(viewRequests, 1);
   assert.deepEqual(unexpected, []);
   console.log('Workshop mobile guest catalog: two 503 responses, touch retry restores search, type and sort without reload or writes');
+
+  const firstPageLink = mobilePage.getByRole('link', {name: trend.title, exact: true});
+  const nextPageLink = mobilePage.getByRole('link', {name: nextPageTrend.title, exact: true});
+  const pageReadsStart = mobileReads.length;
+  unavailable = true;
+  await mobilePage.getByRole('button', {name: 'Показать ещё', exact: true}).tap();
+  await mobileRetry.waitFor();
+  const pageParams = {...params, cursor: '42'};
+  const failedPageRead = {status: 503, params: pageParams};
+  assert.deepEqual(mobileReads.slice(pageReadsStart), [failedPageRead, failedPageRead]);
+  assert.equal(await firstPageLink.count(), 1);
+  assert.equal(await nextPageLink.count(), 0);
+
+  unavailable = false;
+  await mobileRetry.tap();
+  await nextPageLink.waitFor();
+  assert.deepEqual(mobileReads.slice(pageReadsStart), [failedPageRead, failedPageRead, {status: 200, params: pageParams}]);
+  assert.equal(await firstPageLink.count(), 1);
+  assert.equal(await nextPageLink.count(), 1);
+  assert.equal(await mobileRetry.count(), 0);
+  assert.equal(await mobilePage.evaluate(() => performance.timeOrigin), mobileTimeOrigin);
+  assert.equal(viewRequests, 1);
+  assert.deepEqual(unexpected, []);
+  console.log('Workshop mobile catalog pagination: retry keeps existing cards and appends the same page once');
 } finally {
   await browser.close();
 }
