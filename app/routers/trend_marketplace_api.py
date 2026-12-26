@@ -7,6 +7,7 @@ import json
 import os
 import re
 from pathlib import Path
+from threading import Lock
 from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
@@ -220,10 +221,24 @@ async def upload_asset(file: UploadFile = File(...), trend_id: str = Form(...), 
     return {key: row.get(key) for key in ("id", "kind", "result_type", "content_type", "size_bytes", "metadata")}
 
 
+_thumbnail_read = Lock()
+
+
 @router.get("/api/trends/media/{asset_id}", dependencies=[Depends(require_workshop_admission)])
 def published_media(asset_id: str, request: Request, display: str = ""):
     # Recheck publication and ownership before every attempt, even on cache hits.
-    return svc.public_read("media", lambda: _read_published_media(asset_id, request, display))
+    def read():
+        if display != "thumb":
+            return _read_published_media(asset_id, request, display)
+        # Bound contention per API process. Release before retry backoff.
+        if not _thumbnail_read.acquire(timeout=5):
+            raise HTTPException(503, "Thumbnail busy", headers={"Retry-After": "1"})
+        try:
+            return _read_published_media(asset_id, request, display)
+        finally:
+            _thumbnail_read.release()
+
+    return svc.public_read("media", read)
 
 
 def _read_published_media(asset_id: str, request: Request, display: str) -> Response:
