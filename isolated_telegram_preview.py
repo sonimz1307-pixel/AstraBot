@@ -1,5 +1,6 @@
 """Read-only staging catalog of bundled Workshop cards."""
 from pathlib import Path
+from html import escape
 import re
 
 from fastapi import HTTPException
@@ -8,6 +9,8 @@ from starlette.requests import Request
 
 PREFIX = "/staging/trends-preview"
 FILTERS = {"all": "Все", "photo": "Фото", "video": "Видео"}
+PRODUCT_SLUG = "product-hero"
+PRODUCT_PROMPT = "Размести товар на белом фоне. Сохрани форму, цвет и этикетку. Добавь мягкую тень."
 CARDS = {
     "product-hero": ("Карточка товара на чистом фоне", "product-hero.png", "image/png", None),
     "osoat": ("Осоат", "osoat-cover.png", "image/png", "osoat.mp4"),
@@ -38,6 +41,11 @@ STYLE = """
                        font: 600 1rem system-ui, sans-serif; text-align: center; cursor: pointer; }
     button { width: 100%; margin-bottom: 12px; }
     .photo { display: block; width: 100%; height: auto; border-radius: 12px; }
+    a.action { display: flex; align-items: center; justify-content: center; text-decoration: none; margin: 14px 0; }
+    .prompt { background: #202938; padding: 16px; border-radius: 12px; line-height: 1.55; }
+    textarea { box-sizing: border-box; display: block; width: 100%; margin-top: 8px;
+               padding: 12px; border: 1px solid #64718b; border-radius: 9px;
+               background: #202938; color: inherit; font: inherit; resize: vertical; }
     video { display: block; width: 100%; max-height: 60vh; background: #0d1117; border-radius: 12px; }
 """
 
@@ -162,6 +170,7 @@ def register(app, *, fixtures: Path):
         return html(
             '<h1>Мастерская трендов · Staging</h1>'
             f'<nav class="filters" aria-label="Тип карточек">{"".join(options)}</nav>'
+            f'<a class="back" href="{PREFIX}/prompts?kind={kind}">Готовые промты</a>'
             f'<ul data-catalog-filter="{kind}">{links}</ul>'
             f'<script defer src="{PREFIX}/catalog.js"></script>'
         )
@@ -172,7 +181,11 @@ def register(app, *, fixtures: Path):
         kind = kind if kind in FILTERS else "all"
         header = f'<a class="back" href="{PREFIX}?kind={kind}&amp;return=1">← В каталог</a><h1>{label}</h1>'
         if video_filename is None:
-            return html(header + f'<img class="photo" width="320" src="{PREFIX}/preview/{slug}" alt="{label}">')
+            return html(
+                header + f'<img class="photo" width="320" src="{PREFIX}/preview/{slug}" alt="{label}">'
+                + (f'<a class="action" href="{PREFIX}/editor/{slug}?kind={kind}">Использовать промт</a>'
+                   if slug == PRODUCT_SLUG else "")
+            )
         return html(
             header +
             '<button id="play" type="button" aria-controls="preview-video">Смотреть ролик</button>'
@@ -180,6 +193,26 @@ def register(app, *, fixtures: Path):
             f'aria-label="{label}" poster="{PREFIX}/preview/{slug}">'
             f'<source src="{PREFIX}/video/{slug}" type="video/mp4"></video>'
             f'<div id="play-status" role="status"></div><script defer src="{PREFIX}/player.js"></script>'
+        )
+
+    @app.get(PREFIX + "/prompts")
+    async def prompts(kind: str = "all"):
+        kind = kind if kind in FILTERS else "all"
+        label, _, _, _ = card(PRODUCT_SLUG)
+        return html(
+            f'<a class="back" href="{PREFIX}?kind={kind}">← В каталог</a>'
+            f'<h1>Готовые промты</h1><article><h2>{label}</h2><p class="prompt">{escape(PRODUCT_PROMPT)}</p>'
+            f'<a class="action" href="{PREFIX}/scenario/{PRODUCT_SLUG}?kind={kind}">Посмотреть результат</a></article>'
+        )
+
+    @app.get(PREFIX + "/editor/" + PRODUCT_SLUG)
+    async def editor(kind: str = "all"):
+        kind = kind if kind in FILTERS else "all"
+        label, _, _, _ = card(PRODUCT_SLUG)
+        return html(
+            f'<a class="back" href="{PREFIX}/scenario/{PRODUCT_SLUG}?kind={kind}">← К карточке тренда</a>'
+            f'<h1>Редактор промта</h1><p>{label}</p><label for="product-prompt">Промт</label>'
+            f'<textarea id="product-prompt" rows="5">{escape(PRODUCT_PROMPT)}</textarea>'
         )
 
     def asset(filename):
