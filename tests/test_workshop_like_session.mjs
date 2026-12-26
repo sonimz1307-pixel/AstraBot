@@ -20,11 +20,12 @@ const browser = await chromium.launch({
   ...(process.env.NABEX_TEST_BROWSER_CHANNEL && {channel: process.env.NABEX_TEST_BROWSER_CHANNEL}),
 });
 try {
-  for (const [sessionStatus, heading, control, mobileViews = false] of [
+  for (const [sessionStatus, heading, control, mobileViews = false, concurrentViews = false] of [
     [401, 'Войдите, чтобы продолжить', 'Войти в Nabex'],
     [503, 'Не удалось проверить вход', 'Обновить страницу'],
     [200],
     [401, null, null, true],
+    [401, null, null, true, true],
   ]) {
     const context = await browser.newContext(mobileViews ? {
       viewport: {width: 400, height: 850},
@@ -39,6 +40,8 @@ try {
     let liked = false;
     let views = trend.views_count;
     let viewRequests = 0;
+    const firstViewRequest = Promise.withResolvers();
+    const firstViewRelease = Promise.withResolvers();
 
     await context.route('**/*', async route => {
       const request = route.request();
@@ -61,6 +64,10 @@ try {
             const sessionCookie = 'nabex_trend_session=workshop-test-guest';
             const cookies = (await request.headerValue('cookie') ?? '').split(/;\s*/);
             if (cookies.includes(sessionCookie)) return route.fulfill({json: {recorded: false}});
+            if (concurrentViews && viewRequests === 1) {
+              firstViewRequest.resolve();
+              await firstViewRelease.promise;
+            }
             views++;
             return route.fulfill({
               headers: {'set-cookie': sessionCookie + '; Path=/; HttpOnly; SameSite=Lax'},
@@ -107,6 +114,38 @@ try {
     const viewResponse = (tab = page) => tab.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/trends/' + trend.id + '/view' &&
       response.request().method() === 'POST');
+
+    if (concurrentViews) {
+      const secondTab = await context.newPage();
+      const first = viewResponse();
+      const second = viewResponse(secondTab);
+      const detailUrl = origin + '/trend/' + trend.slug;
+      try {
+        await page.goto(detailUrl);
+        await Promise.race([firstViewRequest.promise, first]);
+        await secondTab.goto(detailUrl);
+        await viewBadge(4, secondTab).waitFor();
+        await secondTab.waitForFunction(async () => (await navigator.locks.query()).pending
+          .some(lock => lock.name === 'nabex:trend-view-cookie'), undefined, {timeout: 5000});
+        assert.equal(viewRequests, 1);
+        assert.deepEqual(await context.cookies(), []);
+      } finally {
+        firstViewRelease.resolve();
+      }
+      const responses = await Promise.all([first, second]);
+      assert.deepEqual(responses.map(response => response.status()), [200, 200]);
+      const results = await Promise.all(responses.map(response => response.json()));
+      assert.deepEqual(results.map(result => result.recorded), [true, false]);
+      await viewBadge(5).waitFor();
+      await viewBadge(5, secondTab).waitFor();
+      assert.equal(viewRequests, 2);
+      assert.equal(views, 5);
+      assert.deepEqual(mutations, []);
+      assert.deepEqual(unexpected, []);
+      console.log('Workshop concurrent guest views: second tab waits for the cookie; exactly one view is recorded');
+      await context.close();
+      continue;
+    }
 
     if (mobileViews) {
       const titleLink = page.getByRole('link', {name: trend.title, exact: true});

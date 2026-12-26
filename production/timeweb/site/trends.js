@@ -393,13 +393,40 @@
       </div>
     </div>`;
     const preview = app.querySelector('.tw-trend-preview video');
-    const recordView = () => api(`${API}/${encodeURIComponent(item.id)}/view`, {session_id:sessionId(),utm_source:new URLSearchParams(location.search).get('utm_source') || null,utm_medium:new URLSearchParams(location.search).get('utm_medium') || null,utm_campaign:new URLSearchParams(location.search).get('utm_campaign') || null,ref:new URLSearchParams(location.search).get('ref') || null,referrer:document.referrer || null}).then(result => {
-      if (result?.recorded !== true || item.views_count == null || state.detail !== item) return;
-      item.views_count = Number(item.views_count) + 1;
+    const sendView = () => {
+      if (state.detail !== item || state.view !== 'detail') return;
+      const query = new URLSearchParams(location.search);
+      return api(`${API}/${encodeURIComponent(item.id)}/view`, {
+        session_id: sessionId(),
+        utm_source: query.get('utm_source') || null,
+        utm_medium: query.get('utm_medium') || null,
+        utm_campaign: query.get('utm_campaign') || null,
+        ref: query.get('ref') || null,
+        referrer: document.referrer || null,
+      }, 'POST', AbortSignal.timeout(20000));
+    };
+    const recordView = async () => {
+      // The guest cookie can only be shared after the first POST responds.
+      // Keep the lock origin-wide because the same cookie covers every trend.
+      const result = await (navigator.locks
+        ? navigator.locks.request('nabex:trend-view-cookie', sendView)
+        : sendView());
+      if (item.views_count == null || state.detail !== item || state.view !== 'detail') return;
+      if (result?.recorded === true) {
+        item.views_count = Number(item.views_count) + 1;
+      } else if (result?.recorded === false) {
+        const data = await readDetail(slug);
+        const count = (data.trend || data).views_count;
+        if (count == null || state.detail !== item || state.view !== 'detail') return;
+        item.views_count = count;
+      } else {
+        return;
+      }
       const badge = app.querySelector('.tw-trend-social .tw-views');
       if (badge) badge.outerHTML = viewBadge(item);
-    }).catch(()=>{});
-    if (!preview || preview.readyState || preview.error) recordView();
+    };
+    const trackView = () => recordView().catch(() => {});
+    if (!preview || preview.readyState || preview.error) trackView();
     else {
       // Avoid competing with cover/signing requests. Never replay a view POST.
       const events = new AbortController();
@@ -407,7 +434,7 @@
         if (events.signal.aborted) return;
         events.abort();
         clearTimeout(timer);
-        if (preview.isConnected && state.detail === item) recordView();
+        if (preview.isConnected && state.detail === item) trackView();
       };
       const timer = setTimeout(once, 10000);
       const opts = {signal: events.signal};
