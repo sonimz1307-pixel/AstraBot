@@ -126,6 +126,11 @@
     if (typeof renderer?.image !== 'function') return `<img src="${attr(src)}" alt="${attr(item.title || '')}">`;
     return renderer.image(src, {alt:item.title || 'Результат генерации', variant:detail ? 'preview' : 'thumb', lazy:!detail});
   }
+  function viewBadge(item) {
+    if (item.views_count == null) return '';
+    const count = n(item.views_count);
+    return `<span class="tw-views" role="img" title="Просмотры" aria-label="Просмотры: ${count}" style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap;vertical-align:middle;font-variant-numeric:tabular-nums"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>${count}</span>`;
+  }
   function catalogMedia(item) {
     const src=previewUrl(item);
     if (item.type!=='video' || !src) return `<a class="tw-card-media" href="${trendUrl(item)}">${media(item)}<span class="tw-badge">${item.type==='video' ? 'Видео' : 'Фото'}</span></a>`;
@@ -268,7 +273,7 @@
   }
   function card(item, own = false) {
     const ownStatus = item.review_pending ? 'moderation' : item.draft_status || item.status;
-    return `<article class="tw-card">${own ? `<a class="tw-card-media" href="/trends?edit=${encodeURIComponent(item.id)}">${media(item)}<span class="tw-badge">${item.type==='video' ? 'Видео' : 'Фото'}</span></a>` : catalogMedia(item)}<div class="tw-card-body"><h3><a href="${own ? `/trends?edit=${encodeURIComponent(item.id)}` : trendUrl(item)}">${esc(item.title || 'Без названия')}</a></h3>${own ? `<div>${badge(ownStatus)}</div>` : `<a class="tw-card-author" href="/trends?creator=${encodeURIComponent(creatorId(item) || '')}">${esc(creatorName(item))}</a>`}<div class="tw-card-bottom"><span>${own?'♡ '+n(item.likes_count):`<button type="button" data-action="card-like" data-id="${attr(item.id)}" aria-pressed="${!!item.liked}" aria-label="Нравится: ${attr(item.title)}" title="Поставить лайк" style="background:transparent;border:0;cursor:pointer;color:inherit;padding:7px 4px;min-width:42px;font:inherit;font-size:16px;white-space:nowrap">${item.liked?'♥':'♡'} ${n(item.likes_count)}</button>`}  · Сделали ${n(item.successful_runs ?? item.successful_uses ?? item.successful_count)}</span><span class="tw-price">${(item.price_tokens ?? item.price?.total_tokens) != null ? `${n(item.price_tokens ?? item.price.total_tokens)} ток.` : '—'}</span></div>${own ? `<span class="tw-muted tw-text-small">Доход: ${item.earned_kopecks == null ? 'в статистике' : rub(item.earned_kopecks)}</span><div class="tw-actions"><a class="tw-button tw-quiet tw-small" href="/trends?edit=${encodeURIComponent(item.id)}">Редактировать</a><button class="tw-button tw-quiet tw-small" data-action="stats" data-id="${attr(item.id)}">Статистика</button>${item.status === 'hidden' && item.current_version_id ? `<button class="tw-button tw-quiet tw-small" data-action="restore" data-id="${attr(item.id)}">Вернуть в каталог</button>` : ''}${item.status === 'published' ? `<button class="tw-button tw-quiet tw-small" data-action="share" data-id="${attr(item.id)}">Поделиться</button><button class="tw-button tw-quiet tw-small" data-action="hide" data-id="${attr(item.id)}">Скрыть</button>` : ''}<button class="tw-button tw-danger tw-small" data-action="delete" data-id="${attr(item.id)}">Удалить</button></div>` : `<a class="tw-button tw-quiet tw-small tw-card-create" href="${trendUrl(item)}">Смотреть тренд</a>`}</div></article>`;
+    return `<article class="tw-card">${own ? `<a class="tw-card-media" href="/trends?edit=${encodeURIComponent(item.id)}">${media(item)}<span class="tw-badge">${item.type==='video' ? 'Видео' : 'Фото'}</span></a>` : catalogMedia(item)}<div class="tw-card-body"><h3><a href="${own ? `/trends?edit=${encodeURIComponent(item.id)}` : trendUrl(item)}">${esc(item.title || 'Без названия')}</a></h3>${own ? `<div>${badge(ownStatus)}</div>` : `<a class="tw-card-author" href="/trends?creator=${encodeURIComponent(creatorId(item) || '')}">${esc(creatorName(item))}</a>`}<div class="tw-card-bottom"><span>${own?'♡ '+n(item.likes_count):`<button type="button" data-action="card-like" data-id="${attr(item.id)}" aria-pressed="${!!item.liked}" aria-label="Нравится: ${attr(item.title)}" title="Поставить лайк" style="background:transparent;border:0;cursor:pointer;color:inherit;padding:7px 4px;min-width:42px;font:inherit;font-size:16px;white-space:nowrap">${item.liked?'♥':'♡'} ${n(item.likes_count)}</button>`} ${viewBadge(item)} · Сделали ${n(item.successful_runs ?? item.successful_uses ?? item.successful_count)}</span><span class="tw-price">${(item.price_tokens ?? item.price?.total_tokens) != null ? `${n(item.price_tokens ?? item.price.total_tokens)} ток.` : '—'}</span></div>${own ? `<span class="tw-muted tw-text-small">Доход: ${item.earned_kopecks == null ? 'в статистике' : rub(item.earned_kopecks)}</span><div class="tw-actions"><a class="tw-button tw-quiet tw-small" href="/trends?edit=${encodeURIComponent(item.id)}">Редактировать</a><button class="tw-button tw-quiet tw-small" data-action="stats" data-id="${attr(item.id)}">Статистика</button>${item.status === 'hidden' && item.current_version_id ? `<button class="tw-button tw-quiet tw-small" data-action="restore" data-id="${attr(item.id)}">Вернуть в каталог</button>` : ''}${item.status === 'published' ? `<button class="tw-button tw-quiet tw-small" data-action="share" data-id="${attr(item.id)}">Поделиться</button><button class="tw-button tw-quiet tw-small" data-action="hide" data-id="${attr(item.id)}">Скрыть</button>` : ''}<button class="tw-button tw-danger tw-small" data-action="delete" data-id="${attr(item.id)}">Удалить</button></div>` : `<a class="tw-button tw-quiet tw-small tw-card-create" href="${trendUrl(item)}">Смотреть тренд</a>`}</div></article>`;
   }
   async function catalog(append = false) {
     state.view='catalog';
@@ -372,7 +377,7 @@
           <div class="tw-trend-meta"><span class="tw-trend-kind">${editorIcon(item.type==='video' ? 'video' : 'photo')}${item.type==='video' ? 'Видеотренд' : 'Фототренд'}</span>${authorId ? `<a class="tw-trend-author" href="/trends?creator=${encodeURIComponent(authorId)}">${authorContent}</a>` : `<span class="tw-trend-author">${authorContent}</span>`}</div>
           <h1>${esc(item.title)}</h1>
           ${item.description ? `<p class="tw-description">${esc(item.description)}</p>` : ''}
-          <div class="tw-trend-social"><button type="button" class="tw-button tw-quiet tw-small" data-action="like" aria-pressed="${!!item.liked}" aria-label="Нравится"><span id="tw-like-label">${item.liked ? '♥' : '♡'} ${n(item.likes_count ?? item.likes)}</span></button><button type="button" class="tw-button tw-quiet tw-small" data-action="share-detail">${editorIcon('share')}Поделиться</button>${uses>0 ? `<span class="tw-trend-uses">Создано: ${n(uses)}</span>` : ''}</div>
+          <div class="tw-trend-social"><button type="button" class="tw-button tw-quiet tw-small" data-action="like" aria-pressed="${!!item.liked}" aria-label="Нравится"><span id="tw-like-label">${item.liked ? '♥' : '♡'} ${n(item.likes_count ?? item.likes)}</span></button>${viewBadge(item)}<button type="button" class="tw-button tw-quiet tw-small" data-action="share-detail">${editorIcon('share')}Поделиться</button>${uses>0 ? `<span class="tw-trend-uses">Создано: ${n(uses)}</span>` : ''}</div>
           ${pilotOnly ? `<section class="tw-buyer-panel" aria-label="Доступ к запуску">
             <p class="tw-note">Запуск доступен только участникам пилота.</p>
             ${price != null ? `<p class="tw-buyer-price-note">Стоимость одного запуска — ${tokens(price)}</p>` : ''}
@@ -387,7 +392,29 @@
         </div>
       </div>
     </div>`;
-    api(`${API}/${encodeURIComponent(item.id)}/view`, {session_id:sessionId(),utm_source:new URLSearchParams(location.search).get('utm_source') || null,utm_medium:new URLSearchParams(location.search).get('utm_medium') || null,utm_campaign:new URLSearchParams(location.search).get('utm_campaign') || null,ref:new URLSearchParams(location.search).get('ref') || null,referrer:document.referrer || null}).catch(()=>{});
+    const preview = app.querySelector('.tw-trend-preview video');
+    const recordView = () => api(`${API}/${encodeURIComponent(item.id)}/view`, {session_id:sessionId(),utm_source:new URLSearchParams(location.search).get('utm_source') || null,utm_medium:new URLSearchParams(location.search).get('utm_medium') || null,utm_campaign:new URLSearchParams(location.search).get('utm_campaign') || null,ref:new URLSearchParams(location.search).get('ref') || null,referrer:document.referrer || null}).then(result => {
+      if (result?.recorded !== true || item.views_count == null || state.detail !== item) return;
+      item.views_count = Number(item.views_count) + 1;
+      const badge = app.querySelector('.tw-trend-social .tw-views');
+      if (badge) badge.outerHTML = viewBadge(item);
+    }).catch(()=>{});
+    if (!preview || preview.readyState || preview.error) recordView();
+    else {
+      // Avoid competing with cover/signing requests. Never replay a view POST.
+      const events = new AbortController();
+      const once = () => {
+        if (events.signal.aborted) return;
+        events.abort();
+        clearTimeout(timer);
+        if (preview.isConnected && state.detail === item) recordView();
+      };
+      const timer = setTimeout(once, 10000);
+      const opts = {signal: events.signal};
+      preview.addEventListener('loadedmetadata', once, opts);
+      preview.addEventListener('error', once, opts);
+      window.addEventListener('pagehide', once, opts);
+    }
     if (pilotOnly) return;
     if (item.generation_paused === true) {
       $('#tw-generate').textContent = 'Новые запуски на паузе';

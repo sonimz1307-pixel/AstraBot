@@ -13,6 +13,7 @@ const trend = {
   available: true,
   generation_paused: true,
   likes_count: 1,
+  views_count: 4,
 };
 
 const browser = await chromium.launch({
@@ -88,12 +89,15 @@ try {
 
       await page.goto(origin + '/trends');
       await catalogHeart.and(page.locator('[aria-pressed="false"]')).waitFor();
+      await page.getByRole('img', {name: 'Просмотры: 4', exact: true}).waitFor();
       await catalogHeart.click();
       await catalogHeart.and(page.locator('[aria-pressed="true"]')).waitFor();
       await titleLink.click();
       await detailHeart.and(page.locator('[aria-pressed="true"]')).waitFor();
+      await page.getByRole('img', {name: 'Просмотры: 4', exact: true}).waitFor();
       await favorites.click();
       await catalogHeart.and(page.locator('[aria-pressed="true"]')).waitFor();
+      await page.getByRole('img', {name: 'Просмотры: 4', exact: true}).waitFor();
       await titleLink.click();
       await detailHeart.and(page.locator('[aria-pressed="true"]')).click();
       await detailHeart.and(page.locator('[aria-pressed="false"]')).waitFor();

@@ -5,6 +5,7 @@ on:
     paths:
       - app/routers/trend_marketplace_api.py
       - app/services/trend_assets.py
+      - app/services/trend_service.py
       - production/timeweb/site/trends*
       - scripts/run_workshop_local_checks.py
       - tests/test_workshop_*.mjs
@@ -15,6 +16,7 @@ on:
     paths:
       - app/routers/trend_marketplace_api.py
       - app/services/trend_assets.py
+      - app/services/trend_service.py
       - production/timeweb/site/trends*
       - scripts/run_workshop_local_checks.py
       - tests/test_workshop_*.mjs
