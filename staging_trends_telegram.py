@@ -17,7 +17,7 @@ SECRET_HASH = "e7a13a3375699ad510e1d29d8cdb791789b6d68fa1117fcf85a4dc4435542aa8"
 
 
 def register(app):
-    def tariff_preview(source: str, title: str) -> HTMLResponse:
+    def tariff_preview(source: str, title: str, *, dark: bool = False) -> HTMLResponse:
         html = (Path(__file__).parent / source).read_text(encoding="utf-8")
         articles = re.findall(r"<article\b[^>]*>(.*?)</article>", html, flags=re.S)
         cards = []
@@ -27,12 +27,15 @@ def register(app):
             if benefits is None:
                 raise RuntimeError(f"Missing benefits for {name}")
             cards.append(f"<section><h2>{name}</h2><ul>{benefits.group(1)}</ul></section>")
+        theme = ' class="dark"' if dark else ''
         return HTMLResponse(
-            '<!doctype html><html lang="ru"><meta charset="utf-8">'
+            f'<!doctype html><html lang="ru"{theme}><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f"<title>{title} · Staging</title>"
             "<style>:root{color-scheme:light dark;--page:#fff;--card:#f5f7fa;"
             "--ink:#182230;--line:#8793a2}"
+            ":root.dark{color-scheme:dark;--page:#17212b;--card:#202e3b;"
+            "--ink:#f5f7fa;--line:#6d8297}"
             "@media(prefers-color-scheme:dark){:root{--page:#17212b;--card:#202e3b;"
             "--ink:#f5f7fa;--line:#6d8297}}"
             "html{background:var(--page);color:var(--ink)}"
@@ -48,7 +51,7 @@ def register(app):
 
     @app.get("/staging/account", response_class=HTMLResponse)
     def staging_account():
-        return tariff_preview("webapp_account.html", "Кабинет NABEX")
+        return tariff_preview("webapp_account.html", "Кабинет NABEX", dark=True)
 
     @app.post("/staging/telegram/trends")
     async def trends_webhook(request: Request):
