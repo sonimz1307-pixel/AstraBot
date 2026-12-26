@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from starlette.requests import Request
 
 PREFIX = "/staging/trends-preview"
+FILTERS = {"all": "Все", "photo": "Фото", "video": "Видео"}
 CARDS = {
     "product-hero": ("Карточка товара на чистом фоне", "product-hero.png", "image/png", None),
     "osoat": ("Осоат", "osoat-cover.png", "image/png", "osoat.mp4"),
@@ -20,6 +21,10 @@ STYLE = """
     h1 { font-size: clamp(1.45rem, 6vw, 2rem); line-height: 1.15; margin: 14px 0 18px; }
     a { color: #aabfff; }
     a:focus-visible, button:focus-visible { outline: 3px solid #d7e0ff; outline-offset: 3px; }
+    .filters { display: flex; flex-wrap: wrap; gap: 8px; }
+    .filters a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px;
+                 border-radius: 9px; background: #202938; color: #e3eaff; text-decoration: none; }
+    .filters [aria-current="page"] { background: #b7c7ff; color: #15223c; font-weight: 600; }
     ul { list-style: none; padding: 0; display: grid; gap: 14px;
          grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); }
     .card { display: block; overflow: hidden; border-radius: 14px; background: #202938;
@@ -61,6 +66,35 @@ PLAYER = """
 """
 
 
+CATALOG = """
+    const list = document.querySelector('[data-catalog-filter]');
+    const key = 'nabex-workshop-scroll:' + list.dataset.catalogFilter;
+    const save = () => {
+        try {
+            sessionStorage.setItem(key, String(window.scrollY));
+        } catch {
+            // Navigation still works when the WebView disables session storage.
+        }
+    };
+
+    list.addEventListener('click', (event) => {
+        if (event.target.closest('a.card')) save();
+    });
+    window.addEventListener('pagehide', save);
+    window.addEventListener('pageshow', (event) => {
+        if (event.persisted || !new URLSearchParams(location.search).has('return')) return;
+        try {
+            const offset = Number(sessionStorage.getItem(key));
+            if (Number.isFinite(offset) && offset > 0) {
+                requestAnimationFrame(() => window.scrollTo(0, offset));
+            }
+        } catch {
+            // The catalog remains available without scroll persistence.
+        }
+    });
+"""
+
+
 
 def register(app, *, fixtures: Path):
     fixtures = fixtures.resolve(strict=True)
@@ -88,20 +122,37 @@ def register(app, *, fixtures: Path):
     async def player_script():
         return Response(PLAYER, media_type="application/javascript", headers={"Cache-Control": "no-store"})
 
+    @app.get(PREFIX + "/catalog.js")
+    async def catalog_script():
+        return Response(CATALOG, media_type="application/javascript", headers={"Cache-Control": "no-store"})
+
     @app.get(PREFIX)
-    async def index():
+    async def index(kind: str = "all"):
+        kind = kind if kind in FILTERS else "all"
+        options = []
+        for option, label in FILTERS.items():
+            selected = ' aria-current="page"' if option == kind else ""
+            options.append(f'<a href="{PREFIX}?kind={option}"{selected}>{label}</a>')
+
         links = "".join(
-            f'<li><a class="card" href="{PREFIX}/scenario/{slug}">'
+            f'<li><a class="card" href="{PREFIX}/scenario/{slug}?kind={kind}">'
             f'<img width="320" src="{PREFIX}/preview/{slug}" alt="">'
             f'<strong>{label}</strong><span class="action">{"Смотреть ролик" if video else "Смотреть фото"}</span></a></li>'
             for slug, (label, _, _, video) in CARDS.items()
+            if kind == "all" or kind == ("video" if video else "photo")
         )
-        return html(f'<h1>Мастерская трендов · Staging</h1><ul>{links}</ul>')
+        return html(
+            '<h1>Мастерская трендов · Staging</h1>'
+            f'<nav class="filters" aria-label="Тип карточек">{"".join(options)}</nav>'
+            f'<ul data-catalog-filter="{kind}">{links}</ul>'
+            f'<script defer src="{PREFIX}/catalog.js"></script>'
+        )
 
     @app.get(PREFIX + "/scenario/{slug}")
-    async def scenario(slug: str):
+    async def scenario(slug: str, kind: str = "all"):
         label, _, _, video_filename = card(slug)
-        header = f'<a class="back" href="{PREFIX}">← Все карточки</a><h1>{label}</h1>'
+        kind = kind if kind in FILTERS else "all"
+        header = f'<a class="back" href="{PREFIX}?kind={kind}&amp;return=1">← В каталог</a><h1>{label}</h1>'
         if video_filename is None:
             return html(header + f'<img class="photo" width="320" src="{PREFIX}/preview/{slug}" alt="{label}">')
         return html(
