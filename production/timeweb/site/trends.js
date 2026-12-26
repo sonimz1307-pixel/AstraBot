@@ -74,15 +74,24 @@
     }
     return data;
   }
+  function isTemporaryReadFailure(error) {
+    return error instanceof TypeError || error.name === 'TimeoutError' || [502, 503, 504].includes(error.status);
+  }
   async function publicRead(path, timeoutMs = 12000) {
     try {
       return await api(path, undefined, 'GET', AbortSignal.timeout(timeoutMs));
     } catch (error) {
-      if (!(error instanceof TypeError || error.name === 'TimeoutError' || [502, 503, 504].includes(error.status))) throw error;
+      if (!isTemporaryReadFailure(error)) throw error;
       return api(path, undefined, 'GET', AbortSignal.timeout(timeoutMs));
     }
   }
-  function errorPanel(error) { app.innerHTML = `<div class="tw-empty"><h2>${error.status === 401 ? 'Войдите в Nabex' : error.status === 404 || error.status === 410 ? 'Этот тренд недоступен' : 'Не удалось загрузить'}</h2><p>${esc(error.message)}</p><div class="tw-actions"><a class="tw-button" href="/index.html#workspace">${error.status === 401 ? 'Войти' : 'Открыть Nabex'}</a><a class="tw-button tw-quiet" href="/trends">В каталог</a></div></div>`; }
+  function errorPanel(error, retry = false) {
+    const title = error.status === 401 ? 'Войдите в Nabex' : error.status === 404 || error.status === 410 ? 'Этот тренд недоступен' : 'Не удалось загрузить';
+    const primaryAction = retry
+      ? '<button type="button" class="tw-button" data-action="retry-public-page">Повторить</button>'
+      : `<a class="tw-button" href="/index.html#workspace">${error.status === 401 ? 'Войти' : 'Открыть Nabex'}</a>`;
+    app.innerHTML = `<div class="tw-empty"><h2>${title}</h2><p>${esc(error.message)}</p><div class="tw-actions">${primaryAction}<a class="tw-button tw-quiet" href="/trends">В каталог</a></div></div>`;
+  }
   function needAuth() { if (state.user) return true; showDialog('<h2>Войдите, чтобы продолжить</h2><p class="tw-muted">Используйте свой аккаунт Nabex. После входа вернитесь к этому тренду.</p><div class="tw-spacer"></div><a class="tw-button" href="/index.html#workspace">Войти в Nabex</a>'); return false; }
   function showDialog(html) { $('#tw-dialog-content').innerHTML = html; if (!dialog.open) dialog.showModal(); }
   function markNav(name) { document.querySelectorAll('[data-nav]').forEach(a => { if (a.dataset.nav === name) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current'); }); }
@@ -1004,7 +1013,7 @@
     if (name==='new-run') {releaseBuyerPreviews();state.inputs={};document.querySelectorAll('input[data-slot]').forEach(i=>{i.value='';const el=$(`#tw-slot-${CSS.escape(i.dataset.slot)}`);if(el)el.textContent='';if(i.dataset.test!=='true')renderBuyerFiles(i.dataset.slot);});await updateQuote(false);$('#tw-run-status').innerHTML='';return;}
     if (name==='card-like') return cardLike(button,id);
     if (name==='retry-account') return location.reload();
-    if (name==='retry-liked') return route();
+    if (name==='retry-liked' || name==='retry-public-page') return route();
     if (name==='like') return detailLike(button);
     if (name==='share-detail') return share(state.detail);
     if (name==='share') return share(state.items.find(i=>String(i.id)===String(id)) || {id});
@@ -1078,7 +1087,7 @@
       try {
         await likedPage();
       } catch (error) {
-        if (!(error instanceof TypeError || error.name === 'TimeoutError' || [502, 503, 504].includes(error.status))) throw error;
+        if (!isTemporaryReadFailure(error)) throw error;
         app.innerHTML = '<h1>Понравившиеся</h1><div class="tw-empty"><h2>Не удалось загрузить</h2><button type="button" class="tw-button" data-action="retry-liked">Повторить</button></div>';
       } finally {
         app.setAttribute('aria-busy', 'false');
@@ -1086,7 +1095,21 @@
       return;
     }
     state.polls.forEach(clearTimeout);state.polls.clear(); app.setAttribute('aria-busy','true');
-    try {const p=new URLSearchParams(location.search),slug=detailSlug();if(slug)await detail(slug);else if(p.has('creator'))await creatorProfile(p.get('creator'));else if(p.has('create'))await edit();else if(p.has('edit'))await edit(p.get('edit'));else if(p.has('studio'))await studio();else await catalog();}finally{app.setAttribute('aria-busy','false');}
+    const p = new URLSearchParams(location.search), slug = detailSlug();
+    const publicPage = slug || !['creator', 'create', 'edit', 'studio'].some(key => p.has(key));
+    try {
+      if (slug) await detail(slug);
+      else if (p.has('creator')) await creatorProfile(p.get('creator'));
+      else if (p.has('create')) await edit();
+      else if (p.has('edit')) await edit(p.get('edit'));
+      else if (p.has('studio')) await studio();
+      else await catalog();
+    } catch (error) {
+      if (!publicPage || !isTemporaryReadFailure(error)) throw error;
+      errorPanel(error, true);
+    } finally {
+      app.setAttribute('aria-busy','false');
+    }
   }
   async function boot() {
     const nav=$('[data-nav="catalog"]');

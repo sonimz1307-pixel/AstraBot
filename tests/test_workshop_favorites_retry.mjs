@@ -30,18 +30,28 @@ try {
   let failedReads = 0;
   let missingStatus = 404;
   const missingReads = [];
+  let guest = false;
+  let detailStatus = 200;
+  const detailReads = [];
+  let viewRequests = 0;
 
   await page.route('**/*', async route => {
     const request = route.request();
     const { origin: requestOrigin, pathname } = new URL(request.url());
+    if (guest && requestOrigin === origin && pathname === `/api/trends/${trend.id}/view` && request.method() === 'POST') {
+      viewRequests++;
+      return route.fulfill({json: {recorded: false}});
+    }
     if (requestOrigin !== origin || request.method() !== 'GET') {
       unexpected.push(request.method() + ' ' + request.url());
       return route.abort();
     }
     switch (pathname) {
       case '/trends':
+      case '/trend/workshop-retry-fixture':
         return route.fulfill({path: fileURLToPath(new URL('trends.html', site))});
       case '/api/workspace/me':
+        if (guest) return route.fulfill({status: 401, json: {detail: 'Test guest session'}});
         return route.fulfill({json: {user: {id: 'test-account'}}});
       case '/api/trends/config':
         return route.fulfill({json: {marketplace_enabled: true}});
@@ -50,7 +60,10 @@ try {
         failedReads++;
         return route.fulfill({status: 503, json: {detail: 'Test service outage'}});
       case '/api/trends/workshop-retry-fixture':
-        return route.fulfill({json: trend});
+        if (guest) detailReads.push(detailStatus);
+        return route.fulfill({status: detailStatus, json: detailStatus === 200 ? {
+          ...trend, generation_paused: true,
+        } : {detail: 'Test trend read failure'}});
       case '/api/trends/unavailable-trend-fixture':
         missingReads.push(missingStatus);
         return route.fulfill({status: missingStatus, json: {detail: 'Test unavailable trend'}});
@@ -64,6 +77,7 @@ try {
   await page.goto(origin + '/trends?liked=1');
   const error = page.getByRole('heading', {name: 'Не удалось загрузить', exact: true});
   const retry = page.getByRole('button', {name: 'Повторить', exact: true});
+  const readyRetry = retry.and(page.locator(':enabled'));
   await error.waitFor();
   const timeOrigin = await page.evaluate(() => performance.timeOrigin);
   assert.equal(failedReads, 2);
@@ -88,6 +102,52 @@ try {
   assert.deepEqual(missingReads, [404, 410]);
   assert.deepEqual(unexpected, []);
   console.log('Workshop favorites: repeated 503, same-page recovery, 404/410 skipped, read-only requests');
+
+  guest = true;
+  unavailable = true;
+  failedReads = 0;
+  await page.goto(origin + '/trends?type=video');
+  await retry.waitFor();
+  assert.equal(failedReads, 2);
+  const catalogTimeOrigin = await page.evaluate(() => performance.timeOrigin);
+  await retry.click();
+  await readyRetry.waitFor();
+  assert.equal(failedReads, 4);
+  assert.equal(await retry.isEnabled(), true);
+  unavailable = false;
+  await retry.click();
+  await availableLink.waitFor();
+  assert.equal(await page.evaluate(() => performance.timeOrigin), catalogTimeOrigin);
+  assert.equal(new URL(page.url()).searchParams.get('type'), 'video');
+  assert.equal(viewRequests, 0);
+
+  detailStatus = 503;
+  await availableLink.click();
+  await retry.waitFor();
+  assert.deepEqual(detailReads, [503, 503]);
+  const detailTimeOrigin = await page.evaluate(() => performance.timeOrigin);
+  await retry.click();
+  await readyRetry.waitFor();
+  assert.deepEqual(detailReads, [503, 503, 503, 503]);
+  assert.equal(await retry.isEnabled(), true);
+  assert.equal(viewRequests, 0);
+  detailStatus = 200;
+  const view = page.waitForResponse(response =>
+    new URL(response.url()).pathname === `/api/trends/${trend.id}/view`);
+  await retry.click();
+  await page.getByRole('heading', {name: trend.title, exact: true}).waitFor();
+  assert.equal((await view).status(), 200);
+  assert.equal(viewRequests, 1);
+  assert.equal(await page.evaluate(() => performance.timeOrigin), detailTimeOrigin);
+
+  detailStatus = 404;
+  await page.reload();
+  await page.getByRole('heading', {name: 'Этот тренд недоступен', exact: true}).waitFor();
+  assert.deepEqual(detailReads, [503, 503, 503, 503, 200, 404]);
+  assert.equal(await retry.count(), 0);
+  assert.equal(viewRequests, 1);
+  assert.deepEqual(unexpected, []);
+  console.log('Workshop guest catalog and detail: repeated 503, same-page recovery, terminal 404, no writes during outages');
 } finally {
   await browser.close();
 }
