@@ -3219,6 +3219,33 @@ function getKling3NewElements() {
   })).slice(0, 3);
 }
 
+function getSeedanceKieRunCost(model, duration) {
+  const fast = model === 'seedance-kie-fast';
+  const basePrices = fast ? { 5: 7, 10: 13, 15: 19 } : { 5: 13, 10: 25, 15: 34 };
+  const resolution = fast ? '480p Fast' : '720p';
+  const refs = state.video.mode === 'omni_reference' ? (getFile('video.referenceVideos') || []) : [];
+  const baseTokens = basePrices[duration] || basePrices[5];
+  let tokens = baseTokens;
+  let helper = `${resolution} · аудио включено.`;
+  if (refs.length) {
+    refs.forEach(probeSeedanceReferenceDuration);
+    if (refs.some((entry) => entry.seedanceDurationSec === null)) {
+      return { known: false, blocked: true, label: 'Длительность не определена', helper: 'Не удалось определить длительность видеореференса. Удалите его или выберите другой MP4 / MOV.' };
+    }
+    if (refs.some((entry) => entry.seedanceDurationSec === undefined)) {
+      return { known: false, blocked: true, label: 'Рассчитываем цену…', helper: 'Определяем длительность видеореференсов.' };
+    }
+    const total = refs.reduce((sum, entry) => sum + entry.seedanceDurationSec, 0);
+    // Match Seedance KIE backend defaults: round the total once, then apply the retail minimum.
+    const inputSeconds = Math.max(1, Math.ceil(total - 0.25));
+    const providerRate = fast ? 0.0575 : 0.125;
+    const providerTokens = Math.ceil(providerRate * (duration + inputSeconds) * 100 / 8);
+    tokens = Math.max(baseTokens, providerTokens + 1);
+    helper = `${resolution} · учтено ${inputSeconds} сек. входного видео.`;
+  }
+  return { known: true, tokens, label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`, helper };
+}
+
 function getVideoRunCost() {
   syncVideoSelection();
   if (state.video.provider === 'kling45') {
@@ -3326,21 +3353,8 @@ function getVideoRunCost() {
     const tokens = Math.max(1, duration) * rate;
     return { known: true, tokens, label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`, helper: 'Seedance 2.0 Preview Fast.' };
   }
-  if (model === 'seedance-kie') {
-    const priceMap = { 5: 10, 10: 20, 15: 30 };
-    const omniVideoRefs = getFile('video.referenceVideos');
-    const hasOmniVideoRef = state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference' && Array.isArray(omniVideoRefs) && omniVideoRefs.length > 0;
-    const surcharge = hasOmniVideoRef ? 20 : 0;
-    const tokens = (priceMap[duration] || 10) + surcharge;
-    return { known: true, tokens, label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`, helper: hasOmniVideoRef ? '720p · audio on · video ref +20 ток.' : '720p · аудио включено.' };
-  }
-  if (model === 'seedance-kie-fast') {
-    const priceMap = { 5: 5, 10: 10, 15: 15 };
-    const omniVideoRefs = getFile('video.referenceVideos');
-    const hasOmniVideoRef = state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference' && Array.isArray(omniVideoRefs) && omniVideoRefs.length > 0;
-    const surcharge = hasOmniVideoRef ? 13 : 0;
-    const tokens = (priceMap[duration] || 5) + surcharge;
-    return { known: true, tokens, label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`, helper: hasOmniVideoRef ? '480p Fast · audio on · video ref +13 ток.' : '480p Fast · аудио включено.' };
+  if (state.video.provider === 'seedance_kie') {
+    return getSeedanceKieRunCost(model, duration);
   }
   if (model === 'c1') {
     const pixVerseCost = getPixVerseRunCost(duration, state.video.resolution || '720p');
@@ -3614,6 +3628,27 @@ async function probeMotionDuration(fileObj) {
   };
 }
 
+
+function probeSeedanceReferenceDuration(entry) {
+  if (entry.seedanceDurationSec !== undefined || entry.seedanceDurationPending) return;
+  entry.seedanceDurationPending = true;
+  const video = document.createElement('video');
+  const timer = setTimeout(() => finish(null), 10000);
+  function finish(duration) {
+    clearTimeout(timer);
+    video.onloadedmetadata = video.onerror = null;
+    video.removeAttribute('src');
+    video.load();
+    entry.seedanceDurationSec = Number.isFinite(duration) && duration > 0 ? duration : null;
+    entry.seedanceDurationPending = false;
+    if (state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference'
+      && getFile('video.referenceVideos')?.includes(entry)) render();
+  }
+  video.preload = 'metadata';
+  video.onloadedmetadata = () => finish(video.duration);
+  video.onerror = () => finish(null);
+  video.src = entry.url;
+}
 
 async function probeSourceVideoDuration(fileObj) {
   if (!fileObj?.url) {
@@ -4356,8 +4391,8 @@ function mobilePrimaryRunMeta() {
   if (state.studio === 'video') {
     const locked = isVideoRunLocked();
     const cost = getVideoRunCost();
-    const label = locked ? 'Идёт…' : (cost.known ? `${cost.tokens} ток.` : 'Запуск');
-    return { label, icon: locked ? '⏳' : '✦', disabled: locked, runnable: true };
+    const label = locked ? 'Идёт…' : (cost.known ? `${cost.tokens} ток.` : (cost.blocked ? cost.label : 'Запуск'));
+    return { label, icon: locked ? '⏳' : '✦', disabled: locked || !!cost.blocked, runnable: true };
   }
   if (state.studio === 'image') {
     if (state.image.provider === 'nano_banana_3') {
@@ -5771,10 +5806,9 @@ function renderSeedanceFrameControls() {
 
 function renderSeedanceOmniVideoReference() {
   if (!(state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference')) return '';
-  const surcharge = state.video.model === 'seedance-kie-fast' ? 13 : 20;
   return `
     <div style="margin-top:16px;">
-      ${sectionUpload('Video reference', 'video_referenceVideos', `MP4 / MOV. Можно без видео, но если добавлен хотя бы один video reference, к запуску прибавляется +${surcharge} ток.`, true, 'video/mp4,video/quicktime,.mp4,.mov')}
+      ${sectionUpload('Video reference', 'video_referenceVideos', 'MP4 / MOV. Цена учитывает суммарную длину прикреплённых видео.', true, 'video/mp4,video/quicktime,.mp4,.mov')}
       <div class="help-text" style="margin-top:10px;">Суммарная длина всех video references — до 15.4 сек. Photo reference и audio reference остаются справа.</div>
     </div>
   `;
@@ -7888,7 +7922,7 @@ function renderVideoInspector() {
     </div>
     ${renderVideoModeFields(videoModelConfig())}
     <div class="inspector-card studio-run-card">
-      <button class="btn primary full video-run-btn ${isVideoRunLocked() ? 'loading' : ''}" id="videoRunPrimaryBtn" data-action="run-video" ${isVideoRunLocked() ? 'disabled' : ''}>${escapeHtml(videoRunButtonLabel())}</button>
+      <button class="btn primary full video-run-btn ${isVideoRunLocked() ? 'loading' : ''}" id="videoRunPrimaryBtn" data-action="run-video" ${isVideoRunLocked() || getVideoRunCost().blocked ? 'disabled' : ''}>${escapeHtml(videoRunButtonLabel())}</button>
       <div class="help-text" style="margin-top:10px;">${escapeHtml(getVideoRunCost().helper || 'Стоимость генерации пересчитывается прямо в кнопке.')}</div>
     </div>
     ${renderMobileSettingsSaveCard()}
@@ -9831,6 +9865,7 @@ async function runVideo() {
   if (!requireAuth()) return;
   syncVideoSelection();
   if (state.video.isGenerating) return;
+  if (state.video.provider === 'seedance_kie' && getVideoRunCost().blocked) return;
   if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) {
     toast('info', 'Тариф HappyWan утверждён', '480p — 1, 720p — 2, 1080p — 4 токена/сек. Генерации останутся отключёнными до завершения безопасной проверки.');
     return;
