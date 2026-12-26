@@ -14,7 +14,7 @@ import os
 import re
 from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, TypeVar
 from uuid import UUID, uuid4
 
 from time import sleep
@@ -103,15 +103,18 @@ def config(*, required: bool = False) -> dict:
     return settings
 
 
-def public_read(operation: str, read: Callable[[], dict]) -> dict:
-    """Retry public reads once, with one extra attempt for detail ReadError."""
+_ReadResult = TypeVar("_ReadResult")
+
+
+def public_read(operation: str, read: Callable[[], _ReadResult]) -> _ReadResult:
+    """Retry public reads once, with one extra attempt for detail/media ReadError."""
     for attempt in (1, 2, 3):
         try:
             return read()
         except Exception as exc:
             cause = exc.__cause__ if isinstance(exc, TrendError) and exc.__cause__ else exc
             retry = (isinstance(cause, TransportError) and attempt == 1) or (
-                operation == "detail" and isinstance(cause, ReadError) and attempt == 2
+                operation in {"detail", "media"} and isinstance(cause, ReadError) and attempt == 2
             )
             if not isinstance(exc, TrendError) or exc.status >= 500:
                 code = str(getattr(cause, "code", "") or "")

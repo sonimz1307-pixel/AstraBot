@@ -222,6 +222,11 @@ async def upload_asset(file: UploadFile = File(...), trend_id: str = Form(...), 
 
 @router.get("/api/trends/media/{asset_id}", dependencies=[Depends(require_workshop_admission)])
 def published_media(asset_id: str, request: Request, display: str = ""):
+    # Recheck publication and ownership before every attempt, even on cache hits.
+    return svc.public_read("media", lambda: _read_published_media(asset_id, request, display))
+
+
+def _read_published_media(asset_id: str, request: Request, display: str) -> Response:
     svc.config(required=True)
     row = svc.one("trend_assets", id=svc.entity_id(asset_id))
     if not row or row.get("deleted_at") or row.get("bucket") != assets.PUBLIC_BUCKET:

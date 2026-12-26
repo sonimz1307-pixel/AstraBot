@@ -301,6 +301,55 @@ def check_public_transport_recovery():
     print("Public reads recover once from transient transport errors; launch remains paused")
 
 
+def check_media_recovery(cover, kind):
+    import io
+    import tempfile
+    from PIL import Image
+    from app.services import trend_media
+
+    url = f"/api/trends/media/{cover}?display=thumb"
+    row = dict(id=cover, owner_id=A, trend_id=TREND, kind=kind, result_type="image",
+               bucket=routes.assets.PUBLIC_BUCKET, storage_key=f"trends/{TREND}/versions/test/image.png")
+    trend = dict(id=TREND, creator_id=A, status="published", type="video", video_cover_asset_id=cover)
+    metadata = [row, trend]
+    if kind == "preview":
+        trend.update(type="photo", current_version_id=TREND)
+        row.update(trend_version_id=TREND)
+        metadata.append(dict(id=TREND, preview_asset_id=cover))
+    raw = io.BytesIO()
+    Image.new("RGB", (640, 320)).save(raw, "PNG")
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        patch.object(trend_media, "CACHE_DIR", Path(tmp)),
+        patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "0"}),
+        patch.object(routes.svc, "sleep"),
+        patch.object(routes.svc, "config", return_value=flags),
+        patch.object(routes.svc, "one") as one,
+        patch.object(routes.assets, "_client") as storage,
+        TestClient(app) as client,
+    ):
+        os.environ.pop("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", None)
+        download = storage.return_value.storage.from_.return_value.download
+        download.side_effect = [FileNotFoundError(), ReadError("source"), FileNotFoundError(), raw.getvalue()]
+        one.side_effect = [ReadError("metadata"), *metadata, *metadata]
+        result = client.get(url)
+        assert result.status_code == 200 and result.headers["content-type"] == "image/webp"
+        with Image.open(io.BytesIO(result.content)) as image:
+            assert image.size == (480, 240)
+        assert one.call_count == 1 + 2 * len(metadata) and download.call_count == 4
+        one.side_effect = [*metadata, ReadError("metadata"), row, dict(trend, status="draft")]
+        conditional = {"If-None-Match": result.headers["etag"]}
+        assert client.get(url, headers=conditional).status_code == 304
+        assert client.get(url, headers=conditional).status_code == 404
+        one.reset_mock()
+        one.side_effect = ReadError("persistent")
+        assert client.get(url).status_code == 503 and one.call_count == 3
+        os.environ["TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS"] = ""
+        assert client.get(url).status_code == 403 and one.call_count == 3
+        assert download.call_count == 4
+    print("Public thumbnail recovery, WebP, ETag, revocation, outage and closed admission verified")
+
+
 def check_wan3_preview_admission():
     participants = (810000001, 810000002)
     outsider = 810000003
@@ -366,4 +415,7 @@ if __name__ == "__main__":
     check_wan3_pilot()
     check_public_card_generation_pause()
     check_public_transport_recovery()
+    check_media_recovery("f657c129-d97b-47af-8a81-3bd3575d4173", "cover")
+    check_media_recovery("71b07af0-09f4-41e0-a0a5-9eef11ddeb39", "cover")
+    check_media_recovery("31261c8d-ca08-5241-8250-ba50ab689d69", "preview")
     check_wan3_preview_admission()
