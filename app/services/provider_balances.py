@@ -285,9 +285,55 @@ async def fetch_kie_balance() -> ProviderBalance:
     )
 
 
+async def fetch_sunoapi_balance() -> ProviderBalance:
+    balance = ProviderBalance(
+        provider="sunoapi",
+        title="SunoAPI",
+        configured=False,
+        status="not_configured",
+        checked_at=_now_iso(),
+        currency="credits",
+        message="SUNOAPI_API_KEY не настроен.",
+    )
+    api_key = os.getenv("SUNOAPI_API_KEY", "").strip()
+    if not api_key:
+        return balance
+
+    base_url = (os.getenv("SUNOAPI_BASE_URL") or "https://api.sunoapi.org/api/v1").strip().rstrip("/")
+    if base_url == "https://api.sunoapi.org":
+        base_url += "/api/v1"
+    balance.configured = True
+    balance.status = "error"
+    try:
+        timeout = float(os.getenv("ADMIN_PROVIDER_BALANCE_TIMEOUT_SECONDS") or "20")
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.get(
+                f"{base_url}/generate/credit",
+                headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"},
+            )
+        if response.status_code != 200:
+            balance.message = f"SunoAPI HTTP {response.status_code}"
+            return balance
+        payload = response.json()
+    except (httpx.HTTPError, ValueError):
+        balance.message = "Не удалось прочитать баланс SunoAPI."
+        return balance
+
+    credits = payload.get("data") if isinstance(payload, dict) and payload.get("code") == 200 else None
+    if type(credits) is not int or credits < 0:
+        balance.message = "SunoAPI не вернул корректный остаток кредитов."
+        return balance
+
+    balance.status = "ok"
+    balance.credits = credits
+    balance.message = None
+    return balance
+
+
 _PROVIDER_FETCHERS: Dict[str, Fetcher] = {
     "piapi": fetch_piapi_balance,
     "kie": fetch_kie_balance,
+    "sunoapi": fetch_sunoapi_balance,
 }
 
 
