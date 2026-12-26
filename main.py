@@ -69,6 +69,13 @@ from fastapi import FastAPI, Request, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from db_supabase import track_user_activity, get_basic_stats, supabase as sb
+from app.telegram.workshop import (
+    MENU_LABEL as WORKSHOP_MENU_LABEL,
+    configured_url,
+    is_workshop_entry,
+    workshop_markup,
+)
+
 from app.services.telegram_generation_center import (
     is_generation_center_entry, read_workspace_generation_preview,
     format_workspace_generation_preview,
@@ -5196,6 +5203,10 @@ def _tg_main_menu_v2_help_text() -> str:
     )
 
 
+def _telegram_workshop_url() -> str:
+    return configured_url(os.getenv("TELEGRAM_WORKSHOP_WEBAPP_URL", "https://nabex.ru/trends"))
+
+
 def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -> dict:
     rows = [
         [{"text": "ИИ (чат)"}, {"text": "Фото будущего"}],
@@ -5225,6 +5236,8 @@ def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -
         ]
     if _tg_generation_center_enabled():
         rows.append([{"text": "📂 Мои генерации"}])
+    if _telegram_workshop_url():
+        rows.append([{"text": WORKSHOP_MENU_LABEL}])
     if is_admin:
         rows.append([{"text": "📊 Статистика"}, {"text": "📣 Рассылка"}])
         rows.append([{"text": ADMIN_STARS_200_BUTTON_TEXT}, {"text": "Для Pro"}])
@@ -12753,6 +12766,16 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         and not any(message.get(field) for field in ("photo", "document", "voice", "video", "audio", "web_app_data", "rich_message"))
     ):
         await tg_send_message(chat_id, _tg_main_menu_v2_help_text(), reply_markup=_help_menu_for(user_id))
+        return {"ok": True}
+
+    if is_workshop_entry(incoming_text):
+        workshop_url = _telegram_workshop_url()
+        if not workshop_url:
+            await tg_send_message(chat_id, "Мастерская трендов пока недоступна.")
+        elif chat.get("type") != "private":
+            await tg_send_message(chat_id, "Откройте /trends в личном чате с ботом.")
+        else:
+            await tg_send_message(chat_id, "Мастерская трендов", reply_markup=workshop_markup(workshop_url))
         return {"ok": True}
 
     # Красивая reply-кнопка должна вести себя как реальный /reset
