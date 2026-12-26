@@ -290,9 +290,69 @@ def check_public_transport_recovery():
     print("Public reads recover once from transient transport errors; launch remains paused")
 
 
+def check_wan3_preview_admission():
+    participants = (810000001, 810000002)
+    outsider = 810000003
+    cards = {
+        "osoat": {
+            "id": "2f5f2c11-6f38-4ae1-ba77-28a040833b8e",
+            "current_version_id": "5205fe43-4aec-49ec-aae4-a81d0f9eee00",
+            "price_tokens": 2, "available": True, "preview_url": "/osoat.mp4",
+        },
+        "panda": {
+            "id": "2a835a67-bdd3-4081-9e21-2a9e33d1c258",
+            "current_version_id": "981c7e4f-9865-46e5-a0a6-b7690e6c550a",
+            "price_tokens": 20, "available": True, "preview_url": "/panda.mp4",
+        },
+    }
+    pilot = json.dumps({
+        "workspace_account_ids": [str(account) for account in participants],
+        "cards": {card["id"]: card["current_version_id"] for card in cards.values()},
+    })
+
+    def project(card, *, viewer_id, detailed, cache):
+        version = card["current_version_id"]
+        cache["versions"] = {version: {
+            "id": version, "model_key": "wan3", "recipe_json": {"model_key": "wan3"},
+        }}
+        return dict(card)
+
+    with (
+        patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "1", "TREND_WAN3_PILOT": pilot}),
+        patch.object(routes.svc, "config", return_value={}),
+        patch.object(routes.svc, "get_trend", side_effect=cards.__getitem__),
+        patch.object(routes.svc, "public_trend", side_effect=project),
+        patch.object(routes.svc, "list_public", return_value={"items": list(cards.values())}),
+        patch.object(workspace_auth, "current_legal_acceptance_status", return_value={"complete": True}),
+        patch.object(routes.svc, "start_generation") as dispatch,
+        TestClient(app) as client,
+    ):
+        os.environ.pop("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", None)
+        os.environ.pop("TREND_SEEDANCE_PILOT", None)
+        for account, denial in ((None, 401), (outsider, 403), (participants[0], None)):
+            session(client, account)
+            result = client.get("/api/trends")
+            assert result.status_code == 200 and result.json() == {"items": list(cards.values())}
+            for slug, card in cards.items():
+                detail = client.get(f"/api/trends/{slug}")
+                assert detail.status_code == 200
+                assert detail.headers["cache-control"] == "private, no-store"
+                assert detail.json() == {
+                    **card, "generation_paused": False, "generation_allowed": denial is None,
+                }
+                if denial is not None:
+                    assert client.post(f"/api/trends/{card['id']}/run", json={}, headers=post_headers).status_code == denial
+        session(client, participants[0])
+        cards["osoat"]["current_version_id"] = TREND
+        assert client.get("/api/trends/osoat").json()["generation_allowed"] is False
+        dispatch.assert_not_called()
+    print("Wan3 public previews and per-viewer admission verified with generation enabled and no dispatch")
+
+
 if __name__ == "__main__":
     main()
     check_seedance_pilot()
     check_wan3_pilot()
     check_public_card_generation_pause()
     check_public_transport_recovery()
+    check_wan3_preview_admission()
