@@ -165,7 +165,7 @@ def require_draft_access(user: dict):
 
 def private_test_version(settings: dict, owner: int, trend_id: str) -> str:
     pins = settings.get("draft_test_versions")
-    if (not isinstance(pins, dict) or len(pins) != 5
+    if (not isinstance(pins, dict) or len(pins) not in (5, 6)
             or str(owner) != str(settings.get("draft_creator_id"))
             or not draft_access(settings, {"workspace_user_id": owner})
             or not isinstance(pins.get(trend_id), str)):
