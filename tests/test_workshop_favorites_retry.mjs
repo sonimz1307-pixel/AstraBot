@@ -35,7 +35,7 @@ try {
   const detailReads = [];
   let viewRequests = 0;
 
-  await page.route('**/*', async route => {
+  async function handleRequest(route) {
     const request = route.request();
     const { origin: requestOrigin, pathname } = new URL(request.url());
     if (guest && requestOrigin === origin && pathname === `/api/trends/${trend.id}/view` && request.method() === 'POST') {
@@ -72,7 +72,9 @@ try {
       return route.fulfill({path: fileURLToPath(new URL(pathname.slice(1), site))});
     }
     return route.fulfill({status: 404, body: ''});
-  });
+  }
+
+  await page.route('**/*', handleRequest);
 
   await page.goto(origin + '/trends?liked=1');
   const error = page.getByRole('heading', {name: 'Не удалось загрузить', exact: true});
@@ -183,6 +185,48 @@ try {
   assert.equal(viewRequests, 1);
   assert.deepEqual(unexpected, []);
   console.log('Workshop guest catalog and detail: repeated 503, same-page recovery, terminal 404, no writes during outages');
+
+  await page.close();
+  const mobilePage = await browser.newPage({
+    viewport: {width: 400, height: 850}, isMobile: true, hasTouch: true,
+  });
+  await mobilePage.route('**/*', handleRequest);
+  const mobileSession = mobilePage.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/workspace/me');
+  await mobilePage.goto(origin + '/trends?type=video&sort=new');
+  assert.equal((await mobileSession).status(), 401);
+  assert.equal(await mobilePage.evaluate(() => innerWidth), 400);
+  assert.equal(await mobilePage.evaluate(() => matchMedia('(pointer: coarse)').matches), true);
+
+  const mobileSearch = mobilePage.getByRole('searchbox', {name: 'Поиск тренда'});
+  const mobileRetry = mobilePage.getByRole('button', {name: 'Повторить', exact: true});
+  const mobileTimeOrigin = await mobilePage.evaluate(() => performance.timeOrigin);
+  const mobileReads = [];
+  mobilePage.on('response', response => {
+    const url = new URL(response.url());
+    if (url.pathname === '/api/trends' && url.searchParams.has('q')) {
+      mobileReads.push({status: response.status(), params: Object.fromEntries(url.searchParams)});
+    }
+  });
+  await mobileSearch.fill(query);
+  unavailable = true;
+  await mobileSearch.press('Enter');
+  await mobileRetry.waitFor();
+  const params = {sort: 'new', type: 'video', q: query};
+  const failedRead = {status: 503, params};
+  assert.deepEqual(mobileReads, [failedRead, failedRead]);
+
+  unavailable = false;
+  await mobileRetry.tap();
+  await mobilePage.getByRole('link', {name: trend.title, exact: true}).waitFor();
+  assert.deepEqual(mobileReads, [failedRead, failedRead, {status: 200, params}]);
+  assert.equal(await mobileSearch.inputValue(), query);
+  assert.equal(await mobilePage.getByRole('button', {name: 'Видео', exact: true}).getAttribute('aria-pressed'), 'true');
+  assert.equal(await mobilePage.getByRole('combobox', {name: 'Сортировка'}).inputValue(), 'new');
+  assert.equal(await mobilePage.evaluate(() => performance.timeOrigin), mobileTimeOrigin);
+  assert.equal(viewRequests, 1);
+  assert.deepEqual(unexpected, []);
+  console.log('Workshop mobile guest catalog: two 503 responses, touch retry restores search, type and sort without reload or writes');
 } finally {
   await browser.close();
 }
