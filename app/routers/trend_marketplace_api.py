@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html
 import json
 import os
@@ -231,6 +232,27 @@ def catalog(type: str = "", sort: str = "trending", q: str = "", category: str =
     ))
 
 
+def _pilot_cover_version(user: dict, trend_id: str, version_id: str | None, result_type: str) -> str:
+    denied = HTTPException(403, "Cover upload unavailable")
+    if result_type != "image" or _pilot_scope(user, single_author=True) is None:
+        raise denied
+    owner = svc.uid(user)
+    card = svc.entity_id(trend_id)
+    pin = svc.private_test_version(svc.config(required=True), owner, card)
+    # Restrict this exception to one approved author/card/version without publishing IDs.
+    scope = hashlib.sha256(f"{owner}:{card}:{pin}".encode()).hexdigest()
+    if scope != "35b67fb0cc64e47e92c7e9055786f92b8dcc94dfd3ae7c4ace4ba917e2c1868d" or (version_id and version_id != pin):
+        raise denied
+    trend = svc.get_trend(card, owner_id=owner)
+    if (trend.get("draft_version_id") != pin or trend.get("current_version_id")
+            or trend.get("type") != "video" or trend.get("status") != "ready_for_review"):
+        raise denied
+    version = svc.version_for(trend, creator=True)
+    if version.get("id") != pin or not version.get("preview_asset_id"):
+        raise denied
+    return pin
+
+
 @router.post("/api/trends/assets", dependencies=[Depends(require_workshop_admission), Depends(mutation_guard)])
 async def upload_asset(file: UploadFile = File(...), trend_id: str = Form(...), kind: str = Form(...), result_type: str = Form("image"), trend_version_id: str | None = Form(None), user: dict = Depends(get_current_workspace_user)):
     try:
@@ -249,6 +271,10 @@ async def upload_asset(file: UploadFile = File(...), trend_id: str = Form(...), 
             pin = await asyncio.to_thread(author_test_pin, trend_id, user)
             if pin and (result_type != "image" or trend_version_id != pin[0]):
                 raise HTTPException(403, "Недоступный материал теста.")
+        elif kind == "cover" and _WAN3_PILOT_ENV in os.environ:
+            trend_version_id = await asyncio.to_thread(
+                _pilot_cover_version, user, trend_id, trend_version_id, result_type
+            )
         elif kind != "input":
             await asyncio.to_thread(svc.require_creation)
         owner = await asyncio.to_thread(svc.uid, user)
