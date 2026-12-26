@@ -12817,7 +12817,13 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         elif chat.get("type") != "private":
             await tg_send_message(chat_id, "Откройте /trends в личном чате с ботом.")
         else:
-            await tg_send_message(chat_id, "Мастерская трендов", reply_markup=workshop_markup(workshop_url))
+            await _send_telegram_menu_message(
+                chat_id,
+                "Мастерская трендов",
+                workshop_markup(workshop_url),
+                image_name="workshop-artist.png",
+                photo_caption="",
+            )
         return {"ok": True}
 
     # Красивая reply-кнопка должна вести себя как реальный /reset
