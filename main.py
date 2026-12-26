@@ -147,6 +147,13 @@ from topaz_pricing import (
     calc_video_retail_tokens,
     get_video_preset_settings,
 )
+from app.telegram.workshop import (
+    MENU_LABEL as WORKSHOP_MENU_LABEL,
+    configured_url,
+    is_workshop_entry,
+    workshop_markup,
+)
+
 from app.services import tbank_chat, tbank_payments
 from app.services.checkout_options import checkout_options, select_checkout_account
 from app.services.music_pricing import music_cost_tokens, render_music_tariffs
@@ -5053,6 +5060,10 @@ def _clear_music_ctx(st: dict, chat_id: int, user_id: int) -> None:
     except Exception:
         pass
 
+def _telegram_workshop_url() -> str:
+    return configured_url(os.getenv("TELEGRAM_WORKSHOP_WEBAPP_URL", ""))
+
+
 def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -> dict:
     rows = [
         [{"text": "ИИ (чат)"}, {"text": "Фото будущего"}],
@@ -5069,6 +5080,8 @@ def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -
         [{"text": "💰 Баланс"}, {"text": "👤 Кабинет"}],
         [{"text": "🤝 Партнёрка"}],
     ]
+    if _telegram_workshop_url():
+        rows.append([{"text": WORKSHOP_MENU_LABEL}])
     if is_admin:
         rows.append([{"text": "📊 Статистика"}, {"text": "📣 Рассылка"}])
         rows.append([{"text": ADMIN_STARS_200_BUTTON_TEXT}, {"text": "Для Pro"}])
@@ -12437,6 +12450,16 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             if isinstance(message.get("rich_message"), dict)
             else 0,
         )
+
+    if is_workshop_entry(incoming_text):
+        workshop_url = _telegram_workshop_url()
+        if not workshop_url:
+            await tg_send_message(chat_id, "Мастерская трендов пока недоступна.")
+        elif chat.get("type") != "private":
+            await tg_send_message(chat_id, "Откройте /trends в личном чате с ботом.")
+        else:
+            await tg_send_message(chat_id, "Мастерская трендов", reply_markup=workshop_markup(workshop_url))
+        return {"ok": True}
 
     # Красивая reply-кнопка должна вести себя как реальный /reset
     if incoming_text == "🔄 Сбросить генерацию":
