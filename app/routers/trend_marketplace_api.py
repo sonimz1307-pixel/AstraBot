@@ -378,6 +378,8 @@ def public_creator(creator_id: int):
 
 @router.get("/api/trends/{slug}", dependencies=[Depends(require_workshop_admission)])
 def public_detail(slug: str, response: Response, user: dict | None = Depends(get_optional_workspace_user)):
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Cookie, Authorization"
     viewer_id = svc.uid(user) if user else None
 
     def read():
@@ -390,7 +392,6 @@ def public_detail(slug: str, response: Response, user: dict | None = Depends(get
     result, version = svc.public_read("detail", read)
     paused = not workshop_generation_enabled()
     if _WAN3_PILOT_ENV in os.environ and not paused:
-        response.headers["Cache-Control"] = "private, no-store"
         allowed = False
         if user and result.get("available"):
             try:
