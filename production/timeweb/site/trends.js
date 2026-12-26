@@ -9,6 +9,7 @@
   const intentMemory = new Map();
   const buyerFilePreviews = new Map();
   const state = {user: null, config: {}, models: [], items: [], detail: null, editor: null, step: 0, quote: null, quoteRequest: 0, inputs: {}, busy: false, formTask: null, view: '', polls: new Set()};
+  let catalogRequest = 0;
   const formTaskControls = new Map();
   const statuses = {draft:'Черновик',test_required:'Нужна тестовая генерация',test_running:'Тестовая генерация',ready_for_review:'Готов к модерации',moderation:'На модерации',published:'Опубликован',rejected:'Отклонён',hidden:'Скрыт',suspended:'Приостановлен',archived:'В архиве',deleted:'Удалён',queued:'В очереди',running:'Создаётся',processing:'Создаётся',completed:'Готово',success:'Готово',failed:'Ошибка',cancelled:'Отменено',refunded:'Возврат',reserved:'Запрос принят',submitting:'Отправляем на генерацию',needs_reconciliation:'Проверяем статус — повторная оплата не требуется',pending:'Ожидает',available:'Доступно',approved:'Одобрен',paid:'Выплачено'};
   const sorts = [['trending','В тренде'],['popular','Популярные'],['new','Новые'],['loved','Самые любимые'],['featured','Выбор Nabex']];
@@ -285,15 +286,23 @@
     return `<article class="tw-card">${own ? `<a class="tw-card-media" href="/trends?edit=${encodeURIComponent(item.id)}">${media(item)}<span class="tw-badge">${item.type==='video' ? 'Видео' : 'Фото'}</span></a>` : catalogMedia(item)}<div class="tw-card-body"><h3><a href="${own ? `/trends?edit=${encodeURIComponent(item.id)}` : trendUrl(item)}">${esc(item.title || 'Без названия')}</a></h3>${own ? `<div>${badge(ownStatus)}</div>` : `<a class="tw-card-author" href="/trends?creator=${encodeURIComponent(creatorId(item) || '')}">${esc(creatorName(item))}</a>`}<div class="tw-card-bottom"><span>${own?'♡ '+n(item.likes_count):`<button type="button" data-action="card-like" data-id="${attr(item.id)}" aria-pressed="${!!item.liked}" aria-label="Нравится: ${attr(item.title)}" title="Поставить лайк" style="background:transparent;border:0;cursor:pointer;color:inherit;padding:7px 4px;min-width:42px;font:inherit;font-size:16px;white-space:nowrap">${item.liked?'♥':'♡'} ${n(item.likes_count)}</button>`} ${viewBadge(item)} · Сделали ${n(item.successful_runs ?? item.successful_uses ?? item.successful_count)}</span><span class="tw-price">${(item.price_tokens ?? item.price?.total_tokens) != null ? `${n(item.price_tokens ?? item.price.total_tokens)} ток.` : '—'}</span></div>${own ? `<span class="tw-muted tw-text-small">Доход: ${item.earned_kopecks == null ? 'в статистике' : rub(item.earned_kopecks)}</span><div class="tw-actions"><a class="tw-button tw-quiet tw-small" href="/trends?edit=${encodeURIComponent(item.id)}">Редактировать</a><button class="tw-button tw-quiet tw-small" data-action="stats" data-id="${attr(item.id)}">Статистика</button>${item.status === 'hidden' && item.current_version_id ? `<button class="tw-button tw-quiet tw-small" data-action="restore" data-id="${attr(item.id)}">Вернуть в каталог</button>` : ''}${item.status === 'published' ? `<button class="tw-button tw-quiet tw-small" data-action="share" data-id="${attr(item.id)}">Поделиться</button><button class="tw-button tw-quiet tw-small" data-action="hide" data-id="${attr(item.id)}">Скрыть</button>` : ''}<button class="tw-button tw-danger tw-small" data-action="delete" data-id="${attr(item.id)}">Удалить</button></div>` : `<a class="tw-button tw-quiet tw-small tw-card-create" href="${trendUrl(item)}">Смотреть тренд</a>`}</div></article>`;
   }
   async function catalog(append = false) {
+    if (append && !state.cursor) return;
+    if (!append) state.cursor = null;
+    const request = ++catalogRequest;
+    const pageUrl = location.href;
+    const isCurrent = () => request === catalogRequest && pageUrl === location.href && state.view === 'catalog';
     state.view='catalog';
     markNav('catalog');
     const params = new URLSearchParams(location.search);
     const query = new URLSearchParams({sort: params.get('sort') || 'trending'});
     if (params.get('type')) query.set('type',params.get('type'));
     if (params.get('q')) query.set('q',params.get('q'));
-    
-    if (append && state.cursor) query.set('cursor',state.cursor);
-    const data = await publicRead(`${API}?${query}`);
+
+    if (append) query.set('cursor',state.cursor);
+    const data = await publicRead(`${API}?${query}`).catch(error => {
+      if (isCurrent()) throw error;
+    });
+    if (!isCurrent()) return;
     state.items = append ? [...state.items,...list(data)] : list(data); state.cursor = data.next_cursor;
     app.innerHTML = `<div class="tw-heading"><div><div class="tw-eyebrow">Nabex / Мастерская</div><h1>Выберите эффект.<br>Сделайте его своим.</h1><p>Готовые рецепты фото и видео: загрузите свои материалы и создайте результат.</p></div><span id="tw-catalog-create"${state.config.marketplace_enabled && state.config.creation_enabled ? '' : ' hidden'}><a class="tw-button" href="/trends?create=1">+ Создать тренд</a></span></div><div class="tw-filters"><div class="tw-tabs" aria-label="Тип тренда">${[['','Все'],['video','Видео'],['photo','Фото']].map(([v,t])=>`<button class="tw-tab" data-action="filter-type" data-type="${v}" aria-pressed="${(params.get('type') || '') === v}">${t}</button>`).join('')}</div><form class="tw-search" id="tw-search"><input aria-label="Поиск тренда" name="q" type="search" value="${attr(params.get('q') || '')}" placeholder="Найти тренд…"></form><select id="tw-sort" aria-label="Сортировка">${sorts.map(([v,t])=>`<option value="${v}"${selected(v,query.get('sort'))}>${t}</option>`).join('')}</select></div>${state.items.length ? `<div class="tw-grid">${state.items.map(i=>card(i)).join('')}</div>` : '<div class="tw-empty"><h2>Трендов пока нет</h2><p>Здесь появятся опубликованные рецепты авторов.</p></div>'}${state.cursor ? '<div class="tw-pager"><button class="tw-button tw-quiet" data-action="load-more">Показать ещё</button></div>' : ''}`;
     void loadLikes();

@@ -25,6 +25,13 @@ const nextPageTrend = {
   slug: 'next-page-fixture',
   title: 'Когда перестарался с реализмом: продолжение',
 };
+const photoTrend = {
+  ...trend,
+  id: 'photo-fixture',
+  slug: 'photo-fixture',
+  title: 'Тестовая фотокарточка',
+  type: 'photo',
+};
 
 const browser = await chromium.launch({
   ...(process.env.NABEX_TEST_BROWSER_CHANNEL && {channel: process.env.NABEX_TEST_BROWSER_CHANNEL}),
@@ -35,6 +42,7 @@ try {
   let unavailable = true;
   let failedReads = 0;
   let paginatedCatalog = false;
+  let pendingNextPage;
   let missingStatus = 404;
   const missingReads = [];
   let guest = false;
@@ -68,7 +76,11 @@ try {
           return route.fulfill({status: 503, json: {detail: 'Test service outage'}});
         }
         if (!paginatedCatalog) return route.fulfill({json: {items: [unavailableTrend, trend]}});
-        if (searchParams.get('cursor') === '42') return route.fulfill({json: {items: [nextPageTrend]}});
+        if (searchParams.get('cursor') === '42') {
+          if (pendingNextPage) await pendingNextPage;
+          return route.fulfill({json: {items: [nextPageTrend]}});
+        }
+        if (searchParams.get('type') === 'photo') return route.fulfill({json: {items: [photoTrend]}});
         return route.fulfill({json: {items: [trend], next_cursor: 42}});
       case '/api/trends/workshop-retry-fixture':
         if (guest) detailReads.push(detailStatus);
@@ -263,6 +275,31 @@ try {
   assert.equal(viewRequests, 1);
   assert.deepEqual(unexpected, []);
   console.log('Workshop mobile catalog pagination: retry keeps existing cards and appends the same page once');
+
+  await mobilePage.reload();
+  await firstPageLink.waitFor();
+  const pagination = Promise.withResolvers();
+  pendingNextPage = pagination.promise;
+  const isNextPage = url => new URL(url).searchParams.get('cursor') === '42';
+  const staleRequest = mobilePage.waitForRequest(request => isNextPage(request.url()));
+  const staleResponse = mobilePage.waitForResponse(response => isNextPage(response.url()));
+  await mobilePage.getByRole('button', {name: 'Показать ещё', exact: true}).tap();
+  await staleRequest;
+  const photoFilter = mobilePage.getByRole('button', {name: 'Фото', exact: true});
+  const photoLink = mobilePage.getByRole('link', {name: photoTrend.title, exact: true});
+  try {
+    await photoFilter.tap();
+    await photoLink.waitFor();
+  } finally {
+    pagination.resolve();
+  }
+  await (await staleResponse).finished();
+  await mobilePage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await photoFilter.getAttribute('aria-pressed'), 'true');
+  assert.equal(await photoLink.count(), 1);
+  assert.equal(await nextPageLink.count(), 0);
+  assert.deepEqual(unexpected, []);
+  console.log('Workshop mobile catalog navigation: an older page response cannot change the newly selected filter');
 } finally {
   await browser.close();
 }
