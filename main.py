@@ -84,6 +84,8 @@ from veo_billing import calc_veo_charge, format_veo_charge_line
 from billing_db import (
     ensure_user_row,
     get_balance,
+    get_stars_topup,
+    get_legacy_stars_topup,
     get_balance_history,
     add_tokens,
     ledger_ref_exists,
@@ -2911,11 +2913,11 @@ def sb_set_user_email(user_id: int, email: str) -> bool:
 # Токены — внутренняя единица сервиса
 # RUB prices updated 2026-09-19. Stars prices and their accounting RUB basis stay unchanged.
 TOPUP_PACKS = [
-    {"tokens": 5, "rub": 65, "stars_rub": 60, "stars": 33, "badge": "💰"},
-    {"tokens": 20, "rub": 210, "stars_rub": 200, "stars": 110, "badge": "⭐"},
-    {"tokens": 60, "rub": 580, "stars_rub": 550, "stars": 302, "badge": "🚀"},
-    {"tokens": 100, "rub": 940, "stars_rub": 890, "stars": 489, "badge": "👑"},
-    {"tokens": 200, "rub": 1800, "stars_rub": 1700, "stars": 934, "badge": "💎"},
+    {"tokens": 5, "rub": 65, "stars_rub": 60, "stars": 65, "badge": "💰"},
+    {"tokens": 20, "rub": 210, "stars_rub": 200, "stars": 200, "badge": "⭐"},
+    {"tokens": 60, "rub": 580, "stars_rub": 550, "stars": 540, "badge": "🚀"},
+    {"tokens": 100, "rub": 940, "stars_rub": 890, "stars": 900, "badge": "👑"},
+    {"tokens": 200, "rub": 1800, "stars_rub": 1700, "stars": 1710, "badge": "💎"},
 ]
 
 # Admin-only Stars invoice.
@@ -2969,6 +2971,52 @@ def _topup_packs_kb() -> dict:
     ]
     kb += chunk(btns, 2)
     return {"inline_keyboard": kb}
+
+def _stars_packs_kb() -> dict:
+    return {"inline_keyboard": [
+        [{"text": f"{pack['tokens']} ток. · {pack['stars']} ⭐",
+          "callback_data": f"topup:stars:{pack['tokens']}"}]
+        for pack in TOPUP_PACKS
+    ]}
+
+# Amounts on invoices issued before signed quotes were introduced.
+_LEGACY_STARS_PRICES = {5: 33, 20: 110, 60: 302, 100: 489, 200: 934}
+
+
+def _stars_invoice_signature(quote: str) -> str:
+    digest = hmac.new(
+        TELEGRAM_BOT_TOKEN.encode("utf-8"), quote.encode("ascii"), hashlib.sha256,
+    ).hexdigest()
+    return digest[:24]
+
+
+def _stars_invoice_payload(pack: dict, user_id: int) -> str:
+    if not TELEGRAM_BOT_TOKEN:
+        raise RuntimeError("Telegram bot token is required to sign Stars invoices")
+    quote = f"stars_topup:{pack['tokens']}:{user_id}:{pack['stars']}"
+    return f"{quote}:{_stars_invoice_signature(quote)}"
+
+
+def _stars_payment_pack(
+    payload: str, user_id: int, currency: str, amount: Any, *, settled: bool = False,
+):
+    parts = payload.split(":")
+    if len(parts) not in (3, 5) or parts[0] != "stars_topup" or parts[2] != str(user_id):
+        return None
+    pack = _find_pack_by_tokens(parts[1])
+    if currency != "XTR" or type(amount) is not int or amount <= 0 or not pack:
+        return None
+    if len(parts) == 3:
+        # Honor payments already approved before the price change.
+        expected = _LEGACY_STARS_PRICES.get(pack["tokens"]) if settled else None
+        return pack if expected is not None and amount == expected else None
+    if not TELEGRAM_BOT_TOKEN or parts[3] != str(amount) or not parts[4].isascii():
+        return None
+    quote = ":".join(parts[:4])
+    if not quote.isascii() or not hmac.compare_digest(parts[4], _stars_invoice_signature(quote)):
+        return None
+    return pack
+
 
 def _nano_banana_pro_aspect_inline_kb(current: str = "9:16") -> dict:
     values = ("1:1", "4:5", "9:16", "16:9")
@@ -12447,8 +12495,27 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 )
                 return {"ok": True}
 
-            # topup:pack:<tokens>
             parts = data.split(":")
+            if parts[1] == "stars":
+                if chat_id != user_id:
+                    return {"ok": True}
+                if len(parts) == 2:
+                    await tg_send_message(chat_id, "Выбери пакет для разовой оплаты Stars.", reply_markup=_stars_packs_kb())
+                    return {"ok": True}
+                pack = _find_pack_by_tokens(parts[2]) if len(parts) == 3 else None
+                if pack:
+                    tokens = pack["tokens"]
+                    try:
+                        await tg_send_stars_invoice(
+                            chat_id, f"NABEX · {tokens} ток.", "Разовое пополнение баланса NABEX",
+                            _stars_invoice_payload(pack, user_id), pack["stars"],
+                        )
+                    except Exception:
+                        logging.exception("Failed to send NABEX Stars top-up invoice")
+                        await tg_send_message(chat_id, "Не удалось выставить счёт. Попробуй ещё раз.", reply_markup=_stars_packs_kb())
+                return {"ok": True}
+
+            # topup:pack:<tokens>
             if len(parts) >= 3 and parts[1] == "pack":
                 try:
                     tokens = int(parts[2])
@@ -12510,6 +12577,10 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 ok = False
                 err = "Платёж создан для другого администратора."
 
+        elif not _stars_payment_pack(payload, pre_user_id, pre.get("currency"), pre.get("total_amount")):
+            ok = False
+            err = "Счёт недействителен. Открой пополнение и запроси новый счёт."
+
         if cq_id:
             await tg_answer_pre_checkout_query(str(cq_id), ok=ok, error_message=err)
         return {"ok": True}
@@ -12538,6 +12609,47 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
     if not chat_id or not user_id:
         return {"ok": True}
 
+
+    refund = message.get("refunded_payment")
+    if refund:
+        payload = str(refund.get("invoice_payload") or "")
+        charge_id = str(refund.get("telegram_payment_charge_id") or "").strip()
+        if not payload.startswith("stars_topup:") or refund.get("currency") != "XTR" or not charge_id:
+            return {"ok": True}
+        purchase_ref = _payment_ledger_ref(provider="telegram_stars", charge_id=charge_id, payload=payload)
+        purchase = get_stars_topup(purchase_ref)
+        if purchase:
+            meta = purchase.get("meta") or {}
+            matches_payment = (
+                meta.get("payer_id") == user_id
+                and meta.get("payload") == payload
+                and meta.get("stars") == refund.get("total_amount")
+                and purchase["delta_tokens"] > 0
+            )
+        else:
+            parts = payload.split(":")
+            pack = (
+                _stars_payment_pack(payload, user_id, "XTR", refund.get("total_amount"), settled=True)
+                if len(parts) == 3 else None
+            )
+            purchase = get_legacy_stars_topup(payload, charge_id) if pack else None
+            if not purchase:
+                raise HTTPException(status_code=503, detail="Original Stars top-up not found")
+            matches_payment = (
+                purchase["telegram_user_id"] in (user_id, resolve_billing_user_id(user_id))
+                and purchase["delta_tokens"] == pack["tokens"]
+            )
+            purchase_ref = purchase["id"]
+        if not matches_payment:
+            logging.error("Stars refund does not match original top-up ref=%s", purchase_ref)
+            return {"ok": True}
+        refund_ref = _payment_ledger_ref(provider="telegram_stars_refund", charge_id=charge_id, payload=payload)
+        add_tokens(
+            user_id, -purchase["delta_tokens"], reason="stars_topup_refund",
+            ref_id=refund_ref, ledger_id=refund_ref,
+            meta={"payer_id": user_id, "stars": refund["total_amount"], "currency": "XTR", "purchase_ref": purchase_ref},
+        )
+        return {"ok": True}
 
     # --- Stars: successful payment ---
     sp = (message.get("successful_payment") or {})
@@ -12649,16 +12761,26 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             await tg_send_message(chat_id, "Оплата прошла, но user_id не совпал. Напиши админу.", reply_markup=_main_menu_for(user_id))
             return {"ok": True}
 
+        pack_for_partner = _stars_payment_pack(payload, user_id, currency, total_amount, settled=True)
+        if not pack_for_partner or not tg_charge_id:
+            await tg_send_message(chat_id, "Не удалось сверить оплату. Обратись в поддержку NABEX.")
+            return {"ok": True}
+
+        ref_id = _payment_ledger_ref(provider="telegram_stars", charge_id=tg_charge_id, payload=payload)
         try:
+            if len(parts) == 3 and get_legacy_stars_topup(payload, tg_charge_id):
+                return {"ok": True}
             ensure_user_row(user_id)
             add_tokens(
                 user_id,
                 tokens,
                 reason="stars_topup",
-                meta={"tokens": tokens, "currency": "XTR", "payload": payload, "charge_id": tg_charge_id},
+                ref_id=ref_id,
+                ledger_id=ref_id,
+                meta={"tokens": tokens, "stars": total_amount, "payer_id": user_id,
+                      "currency": "XTR", "payload": payload, "charge_id": tg_charge_id},
             )
             try:
-                pack_for_partner = _find_pack_by_tokens(tokens) or {}
                 amount_rub_for_partner = float(pack_for_partner.get("stars_rub") or pack_for_partner.get("rub") or 0)
             except Exception:
                 amount_rub_for_partner = 0.0
@@ -12677,14 +12799,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 f"✅ Оплата прошла!\nНачислено: +{tokens} токенов\nБаланс: {bal}",
                 reply_markup=_help_menu_for(user_id),
             )
-        except Exception as e:
-            if ADMIN_IDS:
-                try:
-                    admin_id = next(iter(ADMIN_IDS))
-                    await tg_send_message(admin_id, f"❌ Stars начисление упало: {e}\nuser={user_id} payload={payload}")
-                except Exception:
-                    pass
-            await tg_send_message(chat_id, f"Оплата прошла, но не смог начислить токены: {e}", reply_markup=_main_menu_for(user_id))
+        except Exception:
+            logging.exception("Failed to process Stars top-up ref=%s", ref_id)
+            raise HTTPException(status_code=503, detail="Stars payment processing failed")
         return {"ok": True}
 
     message_id = int(message.get("message_id") or 0)

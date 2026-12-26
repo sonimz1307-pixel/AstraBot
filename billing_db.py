@@ -175,6 +175,32 @@ def ledger_ref_exists(*, reason: str, ref_id: str) -> bool:
     )
     return bool(getattr(r, "data", None))
 
+def get_stars_topup(ref_id: str) -> Optional[Dict[str, Any]]:
+    _require_client()
+    response = (
+        supabase.table("bot_balance_ledger")
+        .select("delta_tokens,meta")
+        .eq("id", ref_id)
+        .eq("reason", "stars_topup")
+        .limit(1)
+        .execute()
+    )
+    return (response.data or [None])[0]
+
+def get_legacy_stars_topup(payload: str, charge_id: str) -> Optional[Dict[str, Any]]:
+    """Find the original credit from before Stars used stable ledger IDs."""
+    _require_client()
+    response = (
+        supabase.table("bot_balance_ledger").select("id,telegram_user_id,delta_tokens")
+        .eq("reason", "stars_topup").eq("meta->>payload", payload)
+        .eq("meta->>charge_id", charge_id).limit(2).execute()
+    )
+    rows = response.data or []
+    if len(rows) > 1:
+        raise RuntimeError("Multiple ledger credits match the legacy Stars payment")
+    return rows[0] if rows else None
+
+
 def _public_balance_meta(reason: str, meta: Dict[str, Any]) -> Dict[str, Any]:
     """User history never exposes a Marketplace recipe or settlement internals."""
     if meta.get("source") != "trend_marketplace" and reason not in {"trend_generation", "trend_generation_refund"}:
@@ -294,6 +320,7 @@ def add_tokens(
     reason: str,
     meta: Optional[Dict[str, Any]] = None,
     ref_id: Optional[str] = None,
+    ledger_id: Optional[str] = None,
 ) -> str:
     """
     Универсальное изменение баланса + запись в ledger.
@@ -311,7 +338,7 @@ def add_tokens(
 
     # The UUID is stable across a transport retry of this invocation. Legacy
     # reason/ref semantics are preserved; only Marketplace uses unique op keys.
-    ledger_id = str(uuid4())
+    ledger_id = str(uuid.UUID(ledger_id)) if ledger_id is not None else str(uuid4())
     if ref_id:
         try:
             ref_id = str(uuid.UUID(str(ref_id)))
@@ -319,11 +346,24 @@ def add_tokens(
             meta = dict(meta or {})
             meta.setdefault("ref_tag", str(ref_id))
             ref_id = str(uuid4())
-    response = supabase.rpc(
-        "nabex_balance_change",
-        {"p_user_id": uid, "p_delta": delta, "p_reason": str(reason),
-         "p_ref_id": ref_id, "p_meta": meta or {}, "p_ledger_id": ledger_id},
-    ).execute()
+    try:
+        response = supabase.rpc(
+            "nabex_balance_change",
+            {"p_user_id": uid, "p_delta": delta, "p_reason": str(reason),
+             "p_ref_id": ref_id, "p_meta": meta or {}, "p_ledger_id": ledger_id},
+        ).execute()
+    except Exception:
+        if reason not in {"stars_topup", "stars_topup_refund"} or ref_id != ledger_id:
+            raise
+        existing = (
+            supabase.table("bot_balance_ledger").select("id")
+            .eq("id", ledger_id).eq("ref_id", ref_id).eq("reason", reason)
+            .eq("delta_tokens", delta).eq("meta->>payer_id", str(raw_uid))
+            .limit(1).execute()
+        )
+        if not existing.data:
+            raise
+        return ledger_id
     data = getattr(response, "data", response)
     if isinstance(data, list):
         data = data[0] if data else {}
