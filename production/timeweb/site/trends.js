@@ -488,7 +488,19 @@
       preview.addEventListener('error', once, opts);
       window.addEventListener('pagehide', once, opts);
     }
-    if (pilotOnly) return;
+    if (pilotOnly) {
+      if (item.id === 'de426c14-c2d8-40d3-a6b3-8eed0bd59d16' &&
+          item.current_version_id === '45fd7c42-8c89-4741-93cb-961e4887c1ee' && item.available) {
+        const notice = app.querySelector('.tw-buyer-panel .tw-note');
+        notice.textContent = 'Проверяем доступ…';
+        await accountReady;
+        if (!notice.isConnected) return;
+        if (state.user) notice.textContent = 'Запуск доступен только участникам пилота.';
+        else if (accountCheckFailed) notice.textContent = 'Не удалось проверить вход. Обновите страницу.';
+        else notice.innerHTML = '<a class="tw-button" href="/index.html?auth=login#workspace">Войти и создать</a>';
+      }
+      return;
+    }
     if (item.generation_paused === true) {
       $('#tw-generate').textContent = 'Новые запуски на паузе';
     } else if (item.available === false) {
@@ -509,7 +521,19 @@
     state.quote = null;
     const button = $('#tw-generate'); if (button) button.disabled=true;
     try {
-      const quote = await api(`${API}/${encodeURIComponent(item.id)}/quote`,{test:!!test});
+      // A quote only reads pricing and signs an estimate. Never retry a run here.
+      let quote;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          quote = await api(`${API}/${encodeURIComponent(item.id)}/quote`, {test:!!test}, 'POST', AbortSignal.timeout(20000));
+          break;
+        } catch (error) {
+          if (!current()) return false;
+          if (attempt >= 2 || !isTemporaryReadFailure(error)) throw error;
+          await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+          if (!current()) return false;
+        }
+      }
       if (!current()) return false;
       state.quote = quote;
       if (target) target.innerHTML = test ? `<div><span class="tw-muted tw-text-small">Тестовая генерация</span><br><strong>${tokens(state.quote.total_tokens)}</strong></div><button class="tw-button" id="tw-generate" data-action="test-run">Оплатить и запустить тест</button>` : buyerQuoteMarkup(state.quote,false);
