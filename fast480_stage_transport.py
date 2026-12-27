@@ -1,0 +1,51 @@
+"""Offline ToAPIs transport installed exclusively by the verified staging worker."""
+import json
+import os
+from hashlib import sha256
+from urllib.parse import urlsplit
+
+import httpx
+import seedance_standard_toapis as adapter
+from queue_redis import get_redis
+from seedance_toapis_stage import DATABASE_HOST, FAILURE_PROMPT, TRIAL_PROMPTS
+
+
+async def fixture(request):
+    redis = await get_redis()
+    prefix = "nabex:qa:fast480:mock:"
+    if request.method == "POST":
+        payload = json.loads(request.content)
+        prompt = payload.get("prompt")
+        if (payload.get("model") != "seedance-2-fast" or payload.get("resolution") != "480p"
+                or payload.get("duration") != 4 or prompt not in {*TRIAL_PROMPTS, FAILURE_PROMPT}):
+            return httpx.Response(422)
+        business = payload["client_business_id"]
+        task = "tsk_vid_" + sha256(business.encode()).hexdigest()[:32]
+        row = json.dumps({"id": task, "client_business_id": business, "prompt": prompt})
+        for key in (business, task):
+            await redis.set(prefix + key, row, ex=86400)
+        return httpx.Response(200, json={"id": task})
+    key = request.url.path.rsplit("/", 1)[-1]
+    value = await redis.get(prefix + key)
+    if not value:
+        return httpx.Response(404)
+    row = json.loads(value)
+    prompt = row.pop("prompt")
+    if prompt == FAILURE_PROMPT:
+        row["status"] = "failed"
+    else:
+        from billing_db import supabase
+        path = os.environ["KLING45_PILOT_TELEGRAM_ID"] + "/qa/nabex-fast480-bae8f19c8b.mp4"
+        bucket = supabase.storage.from_(os.getenv("WORKSPACE_VIDEOS_BUCKET", "workspace-videos"))
+        url = bucket.create_signed_url(path, 1800)["signedURL"]
+        if urlsplit(url).hostname != DATABASE_HOST:
+            raise RuntimeError("Fixture must come from staging Storage")
+        row.update(status="completed", result={"data": [{"url": url}]})
+    return httpx.Response(200, json=row)
+
+
+def install():
+    if os.environ.get("RENDER_SERVICE_ID") != "srv-d8md6pjtqb8s73bugts0":
+        raise RuntimeError("Staging worker required")
+    adapter.MEDIA_HOSTS = {DATABASE_HOST}
+    adapter._client = lambda model: httpx.AsyncClient(transport=httpx.MockTransport(fixture))
