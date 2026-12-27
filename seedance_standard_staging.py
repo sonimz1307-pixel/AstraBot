@@ -3,6 +3,8 @@
 import asyncio
 import json
 import os
+from hashlib import sha256
+from hmac import compare_digest
 from urllib.parse import urlsplit
 
 import httpx
@@ -49,12 +51,14 @@ async def run_worker():
     configure("srv-d8md6pjtqb8s73bugts0")
     from worker_gen import GEN_QUEUE_NAME, worker_loop
     from worker_workspace_media import WORKSPACE_MEDIA_QUEUE_NAME, _consume_queue
+    from kling45_render_staging import _run_worker
 
     if GEN_QUEUE_NAME == WORKSPACE_MEDIA_QUEUE_NAME:
         raise RuntimeError("Website and Telegram require distinct staging queues")
     await asyncio.gather(
         worker_loop(),
         _consume_queue(WORKSPACE_MEDIA_QUEUE_NAME, "seedance-standard-staging"),
+        _run_worker(),
     )
 
 
@@ -63,9 +67,13 @@ def create_app():
     from fastapi import Request
     from fastapi.responses import JSONResponse
     from app.services.workspace_auth import workspace_user_from_request
-    from main import app
+    from kling45_render_staging import create_app as create_existing_staging_app
+    from main import app, process_telegram_update
     from seedance_toapis_stage import FAILURE_PROMPT, TRIAL_PROMPTS
+    from staging_trends_telegram import SECRET_HASH
     from starlette.middleware.base import BaseHTTPMiddleware
+
+    app.include_router(create_existing_staging_app().router)
 
     def allowed_telegram_update(update):
         message = update.get("message") or {}
@@ -74,7 +82,18 @@ def create_app():
         if str(user.get("id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"] or chat.get("type") != "private":
             return False
         text = str(message.get("text") or "").strip().casefold()
-        if text in ("/start", FAILURE_PROMPT, "nabex standard telegram robot"):
+        if text == "/seedance_standard":
+            message.pop("text", None)
+            message["web_app_data"] = {"data": json.dumps({
+                "type": "seedance_settings",
+                "provider": "seedance_kie",
+                "seedance_model": "seedance-kie-720p",
+                "flow": "text",
+                "duration": 4,
+                "aspect_ratio": "16:9",
+            })}
+            return True
+        if text in (FAILURE_PROMPT, "nabex standard telegram robot"):
             return True
         try:
             selection = json.loads((message.get("web_app_data") or {}).get("data") or "{}")
@@ -91,6 +110,13 @@ def create_app():
 
     async def restrict(request: Request, call_next):
         path = request.url.path
+        if path == "/staging/telegram/trends" and request.method == "POST":
+            header = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+            if compare_digest(sha256(header.encode()).hexdigest(), SECRET_HASH):
+                update = await request.json()
+                if allowed_telegram_update(update):
+                    return JSONResponse(await process_telegram_update(update))
+            return await call_next(request)
         if path == "/api/workspace/video/run" and request.method == "POST":
             user = workspace_user_from_request(request)
             if not user or str(user.get("telegram_user_id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"]:
@@ -110,7 +136,7 @@ def create_app():
             if allowed_telegram_update(await request.json()):
                 return await call_next(request)
             return JSONResponse({"ok": True})
-        if path in {"/health", "/api/workspace/auth/telegram"} or path.startswith("/api/workspace/video/job/"):
+        if path in {"/health", "/api/workspace/auth/telegram"} or path.startswith(("/api/workspace/video/job/", "/staging/")):
             return await call_next(request)
         return JSONResponse({"detail": "Staging route unavailable"}, status_code=404)
 
@@ -120,3 +146,4 @@ def create_app():
 
 if __name__ == "__main__":
     asyncio.run(run_worker())
+
