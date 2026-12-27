@@ -2,6 +2,8 @@
 
 import argparse
 import asyncio
+from contextlib import nullcontext
+from itertools import cycle
 import os
 import re
 import uuid
@@ -67,7 +69,7 @@ async def enqueue(job, queue_name):
         raise
 
 
-async def consume(queue_name, handle_job):
+async def consume(queue_names, handle_job, *, admission=None):
     """Use the existing Redis Stream lease, leaving unconfirmed work recoverable."""
     from queue_redis import ack_reliable_job, dequeue_reliable_job, touch_reliable_job
 
@@ -79,23 +81,31 @@ async def consume(queue_name, handle_job):
             if await touch_reliable_job(queue_name=queue_name, job=job) is False:
                 raise ToAPIsPending("Seedance queue ownership changed")
 
-    while True:
+    queues = (queue_names,) if isinstance(queue_names, str) else queue_names
+    for queue_name in cycle(queues):
         try:
-            job = await dequeue_reliable_job(queue_name=queue_name, consumer_name=consumer, stale_after_sec=90)
-            if not job:
-                continue
-            lease = asyncio.create_task(heartbeat(job))
-            handler = asyncio.create_task(handle_job(job))
-            try:
-                done, _ = await asyncio.wait({lease, handler}, return_when=asyncio.FIRST_COMPLETED)
-                if lease in done:
-                    await lease
-                await handler
-                await ack_reliable_job(queue_name=queue_name, job=job)
-            finally:
-                lease.cancel()
-                handler.cancel()
-                await asyncio.gather(lease, handler, return_exceptions=True)
+            async with (admission() if admission else nullcontext(True)) as admitted:
+                if admitted:
+                    job = await dequeue_reliable_job(
+                        queue_name=queue_name, consumer_name=consumer,
+                        timeout_sec=1, stale_after_sec=90,
+                    )
+                    if not job:
+                        continue
+                    lease = asyncio.create_task(heartbeat(job))
+                    handler = asyncio.create_task(handle_job(job, queue_name))
+                    try:
+                        done, _ = await asyncio.wait({lease, handler}, return_when=asyncio.FIRST_COMPLETED)
+                        if lease in done:
+                            await lease
+                        await handler
+                        await ack_reliable_job(queue_name=queue_name, job=job)
+                    finally:
+                        lease.cancel()
+                        handler.cancel()
+                        await asyncio.gather(lease, handler, return_exceptions=True)
+            if not admitted:
+                await asyncio.sleep(0.25)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

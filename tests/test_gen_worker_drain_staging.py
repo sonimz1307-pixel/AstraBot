@@ -114,3 +114,74 @@ class GenWorkerDrainStagingTests(unittest.IsolatedAsyncioTestCase):
                 while "held" not in completed:
                     await asyncio.sleep(0.05)
             self.assertEqual((await self.control.status())["queued"], 0)
+
+    async def test_toapis_queues_share_gen_capacity_and_pause(self):
+        import queue_redis
+        import seedance_standard_toapis as toapis
+        import worker_gen
+
+        web_queue = self.queue_name + "-web"
+        telegram_queue = self.queue_name + "-telegram"
+        legacy_started, legacy_finish = asyncio.Event(), asyncio.Event()
+        web_started, web_finish = asyncio.Event(), asyncio.Event()
+        telegram_finished = asyncio.Event()
+
+        async def handle_legacy(job):
+            self.assertEqual(job["job_id"], "legacy")
+            legacy_started.set()
+            await legacy_finish.wait()
+
+        async def handle_toapis(job, queue_name):
+            if queue_name == web_queue:
+                self.assertEqual(job["job_id"], "web")
+                web_started.set()
+                await web_finish.wait()
+            else:
+                self.assertEqual((job["job_id"], queue_name), ("telegram", telegram_queue))
+                telegram_finished.set()
+
+        await self.push("legacy")
+        with (
+            patch.dict(os.environ, {"TOAPIS_SEEDANCE_KEY": "fixture-no-provider-calls"}),
+            patch.object(toapis, "WEB_QUEUE", web_queue),
+            patch.object(toapis, "TELEGRAM_QUEUE", telegram_queue),
+            patch.object(worker_gen, "GEN_QUEUE_NAME", self.queue_name),
+            patch.object(worker_gen, "MAX_CONCURRENCY", 1),
+            patch.object(queue_redis, "get_redis", AsyncMock(return_value=self.redis)),
+            patch.object(worker_gen, "get_redis", AsyncMock(return_value=self.redis)),
+            patch.object(worker_gen, "handle_job", side_effect=handle_legacy),
+            patch.object(worker_gen, "_handle_toapis_job", side_effect=handle_toapis),
+            patch.object(worker_gen, "recover_seedance_deliveries", new_callable=AsyncMock),
+        ):
+            worker = asyncio.create_task(worker_gen.run_generation_worker())
+            try:
+                await asyncio.wait_for(legacy_started.wait(), timeout=8)
+                await queue_redis.enqueue_reliable_job({"job_id": "web"}, queue_name=web_queue)
+                with self.assertRaises(TimeoutError):
+                    await asyncio.wait_for(web_started.wait(), timeout=1.2)
+                legacy_finish.set()
+                await asyncio.wait_for(web_started.wait(), timeout=8)
+                pause_id = await self.control.pause()
+                await queue_redis.enqueue_reliable_job({"job_id": "telegram"}, queue_name=telegram_queue)
+                with self.assertRaises(TimeoutError):
+                    await self.control.wait(pause_id, 1, 0.15)
+                web_finish.set()
+                await self.control.wait(pause_id, 1, 8)
+                telegram_stream = queue_redis._reliable_stream_key(telegram_queue)
+                self.assertEqual(await self.redis.xlen(telegram_stream), 1)
+                self.assertFalse(telegram_finished.is_set())
+                self.assertTrue(await self.control.resume(pause_id))
+                await asyncio.wait_for(telegram_finished.wait(), timeout=8)
+                async with asyncio.timeout(5):
+                    while await self.redis.xlen(telegram_stream):
+                        await asyncio.sleep(0.05)
+            finally:
+                legacy_finish.set()
+                web_finish.set()
+                worker.cancel()
+                await asyncio.gather(worker, return_exceptions=True)
+                for queue, name in ((web_queue, "web"), (telegram_queue, "telegram")):
+                    await self.redis.delete(
+                        queue_redis._reliable_stream_key(queue),
+                        queue_redis._reliable_dedupe_key(queue, name),
+                    )
