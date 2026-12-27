@@ -314,6 +314,7 @@ async def process_workspace_video_job(job: Dict[str, Any], on_provider_task_id: 
     }, flush=True)
 
     result = await ww._run_workspace_video_job(
+        seedance_backend=str(job.get("seedance_backend") or "kie"),
         generation_id=generation_id,
         user_id=user_id,
         provider=provider_name,
