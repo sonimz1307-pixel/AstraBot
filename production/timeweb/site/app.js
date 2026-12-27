@@ -2736,6 +2736,7 @@ function imageRunButtonLabel() {
 function syncVideoSelection() {
   const provider = VIDEO_REGISTRY[state.video.provider] ? state.video.provider : 'kling';
   state.video.provider = provider;
+  if (provider === 'kling45' && state.me?.kling45_pilot_enabled === true) { state.video.duration = '5'; state.video.resolution = state.me.kling45_1080p_enabled === true && state.video.resolution === '1080p' ? '1080p' : '480p'; }
   const providerConfig = VIDEO_REGISTRY[provider];
   if (!providerConfig.models[state.video.model]) {
     state.video.model = Object.keys(providerConfig.models)[0];
@@ -3249,6 +3250,7 @@ function getSeedanceKieRunCost(model, duration) {
 function getVideoRunCost() {
   syncVideoSelection();
   if (state.video.provider === 'kling45') {
+    if (state.me?.kling45_pilot_enabled === true) { const resolution = state.video.resolution; const tokens = resolution === '1080p' ? 20 : 5; return { known: true, tokens, label: tokens + ' ток.', helper: resolution + ', 5 секунд.' }; }
     const resolution = state.video.resolution === '480p' ? '480p' : '1080p';
     const duration = Number(state.video.duration);
     const seconds = Number.isInteger(duration) && duration >= 3 && duration <= 45 ? duration : 5;
@@ -3378,7 +3380,7 @@ function getVideoRunCost() {
 
 function isVideoRunLocked() {
   const status = String(state.video.lastStatus || '').toLowerCase();
-  return !!state.video.isGenerating || state.video.provider === 'kling45' || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
+  return !!state.video.isGenerating || (state.video.provider === 'kling45' && state.me?.kling45_pilot_enabled !== true) || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
 }
 
 function videoRunButtonLabel() {
@@ -4663,6 +4665,9 @@ function validateEmailValue(value) {
 
 
 function renderTelegramAuthSlot(targetId, variant = 'default') {
+  if (variant === 'popup') {
+    return `<button class="auth-social-btn" id="${targetId}" type="button" disabled>Продолжить с Telegram</button>`;
+  }
   if (variant === 'native-inline') {
     return `
       <div class="auth-social-btn auth-social-btn--telegram-native" style="min-height:56px; width:100%; padding:8px; display:flex; align-items:center; justify-content:center;">
@@ -4819,12 +4824,17 @@ function renderAuthModal() {
   document.body.classList.toggle('auth-modal-open', open);
   if (!open) {
     root.innerHTML = '';
+    delete root.dataset.authView;
     return;
   }
 
   const tab = state.authUi.modalTab || 'login';
   const registerPending = state.authUi.registerPendingEmail || '';
   const resetPending = state.authUi.resetPendingEmail || '';
+  // Keep the Telegram iframe and in-progress form alive during background renders.
+  const authView = JSON.stringify([tab, registerPending, resetPending]);
+  if (root.dataset.authView === authView) return;
+  root.dataset.authView = authView;
   root.innerHTML = `
     <div class="auth-modal-backdrop" id="authModalBackdrop">
       <div class="auth-modal-card" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
@@ -4835,7 +4845,7 @@ function renderAuthModal() {
         ${tab !== 'reset' ? `
           <div class="auth-modal-social-row">
             <div class="auth-modal-social-col">
-              ${renderTelegramAuthSlot('authModalTelegramMount')}
+              ${renderTelegramAuthSlot('authModalTelegramMount', botUsernameFromBase(state.apiBaseUrl) === PARTNER_BOT_USERNAME ? 'popup' : 'native-inline')}
             </div>
             <div class="auth-modal-social-col">
               <button class="auth-social-btn" type="button" data-action="google-auth-placeholder">
@@ -4912,6 +4922,24 @@ function mountTelegramLogin(targetId = 'telegramLoginMount', intent = 'login') {
   const box = document.getElementById(targetId);
   if (!box) return;
   if (intent === 'login' && state.authToken && state.me) return;
+  if (box instanceof HTMLButtonElement) {
+    const enable = () => {
+      box.disabled = false;
+      box.onclick = () => window.Telegram.Login.auth({ bot_id: 8470704793, request_access: 'write' }, (user) => {
+        if (user) void handleTelegramAuth(user, intent);
+      });
+    };
+    if (window.Telegram?.Login?.auth) {
+      enable();
+    } else {
+      const script = document.createElement('script');
+      script.src = 'https://telegram.org/js/telegram-widget.js?22';
+      script.onload = enable;
+      script.onerror = () => { box.textContent = 'Telegram недоступен. Откройте окно входа заново.'; };
+      box.after(script);
+    }
+    return;
+  }
   box.innerHTML = '';
   const script = document.createElement('script');
   script.async = true;
@@ -7896,7 +7924,11 @@ function renderVideoInspector() {
               <small>${escapeHtml(formatDate(item.completed_at || item.created_at))}</small>
               <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;"><button class="btn outline small" data-action="use-history-item" data-generation-id="${escapeHtml(item.id || '')}">В рабочую зону</button></div>
             </div>
-          `).join('') : `<div class="empty-state">Пока нет сохранённых видео.</div>`}
+          `).join('') : state.history.loading
+            ? `<div class="empty-state" role="status">Загружаем историю видео…</div>`
+            : state.history.lastError
+              ? `<div class="empty-state" role="status">Не удалось загрузить историю видео. <button class="btn ghost small" data-action="refresh-history">Повторить</button></div>`
+              : `<div class="empty-state">Пока нет сохранённых видео.</div>`}
         </div>
       </div>
     `;
@@ -8009,6 +8041,10 @@ function renderKling3NewWorkspaceMultiShotBlock() {
 
 function renderVideoModeFields(model) {
   if (state.video.provider === 'kling45') {
+    if (state.me?.kling45_pilot_enabled === true) {
+      const quality = state.me.kling45_1080p_enabled === true ? fieldSelect('Разрешение', 'video_resolutionKling45', state.video.resolution, [['480p', '480p — 5 ток.'], ['1080p', '1080p — 20 ток.']]) : '';
+      return '<div class="inspector-card">' + quality + '<div class="help-text">5 секунд.</div></div>';
+    }
     const duration = Number(state.video.duration);
     const selected = Number.isInteger(duration) && duration >= 3 && duration <= 45 ? String(duration) : '5';
     const durations = Array.from({length: 43}, (_, index) => [String(index + 3), `${index + 3} сек.`]);
@@ -9574,7 +9610,7 @@ async function loadVideoHistory(options = {}) {
     } finally {
       if (state.authToken === readToken) {
         state.history.loading = false;
-        if (!silent) render();
+        if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
       }
     }
   }, state.history.offset || 0);
@@ -9861,7 +9897,7 @@ function renderVideoHistoryShelf() {
 }
 
 async function runVideo() {
-  if (state.video.provider === 'kling45') return;
+  if (state.video.provider === 'kling45' && state.me?.kling45_pilot_enabled !== true) return;
   if (!requireAuth()) return;
   syncVideoSelection();
   if (state.video.isGenerating) return;
@@ -9893,7 +9929,7 @@ async function runVideo() {
   form.append('resolution', String(state.video.resolution || ''));
   form.append('aspect_ratio', String(state.video.aspectRatio || ''));
   form.append('enable_audio', state.video.enableAudio ? '1' : '0');
-  if (state.video.provider === 'happywan' || state.video.provider === 'seedance25') {
+  if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) {
     state.video.clientRequestId = state.video.clientRequestId || (window.crypto?.randomUUID ? window.crypto.randomUUID() : ('workspace-video-' + Date.now() + '-' + Math.random().toString(16).slice(2)));
     form.append('client_request_id', state.video.clientRequestId);
   }
@@ -9905,6 +9941,7 @@ async function runVideo() {
       form.append('max_tokens', String(authorizedCost.tokens));
     }
   }
+  if (state.video.provider === 'kling45') form.append('max_tokens', String(getVideoRunCost().tokens));
   if (state.video.provider === 'grok') form.append('provider_mode', String(state.video.providerMode || 'normal'));
 
   if (state.video.model === 'kling-3.0-new') {
@@ -10144,7 +10181,7 @@ async function runVideo() {
     }
     // The accepted request is now durable server-side. Rotate the key so a
     // deliberate later run with identical settings creates a new generation.
-    if (['happywan', 'seedance25'].includes(state.video.provider)) state.video.clientRequestId = '';
+    if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) state.video.clientRequestId = '';
     state.video.statusText = data.status_text || 'Генерация началась.';
     if (data.source_video_upload_id) state.video.switchxSourceUploadId = data.source_video_upload_id;
     if (state.video.provider === 'switchx' && hasManualRef) {

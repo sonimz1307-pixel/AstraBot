@@ -47,9 +47,9 @@
       "bytes": 18514
     },
     "app.js": {
-      "sha256": "de812003dd2021a9b94021e5db27eba49b1e698d9fd9ab0909fa7dc846931a2c",
-      "bytes": 629747,
-      "previous_sha256": "f6d96604ac8f6520ec5a89e8b697a912b1d3619abb393d5ea2cefce3747f953a"
+      "sha256": "ac24a98c0c9d4fe6a9f9592e0b2892aaec7c794d9d96e3507ecae44a9ba8c74b",
+      "bytes": 632503,
+      "previous_sha256": "ab87ac4cfc157402bd5bbdb70201914fed6297ff858b65285f0a9109db12d245"
     },
     "blog/ai-video-dlya-reklamy-i-marketpleysov-kak-bystro-sdelat-product-video/index.html": {
       "sha256": "429d6a3026a8a5365bdff333b66579c465c7c36e91c040c6b28e226e1c41cd64",
@@ -393,8 +393,9 @@
       "bytes": 1842
     },
     "trends.js": {
-      "sha256": "2ea0e312bfc09dab311c7100660ddbbe1d1e4613f98d8181e22d0e299aa8beb3",
-      "bytes": 116067
+      "sha256": "ee84778ee75513f29131d48ca5c1e30a2a87ac9984a170c906448bfaa80daf52",
+      "bytes": 118788,
+      "previous_sha256": "c8abc0012c7978b41c45ba7391aaeadb983427cf0b70c4f0bbf7263db83d2735"
     },
     "webapp_account.html": {
       "sha256": "514f7f9de88c785c68ece4cf57b842eb95100135c0af3dcfd6a0bf66b3f31b02",
