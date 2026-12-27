@@ -5,7 +5,7 @@ import re
 
 from fastapi import HTTPException, Request
 from starlette.concurrency import run_in_threadpool
-from staging_voice import install_model, voice_reply
+from staging_voice import install_model, send_voice_reply
 from fastapi.responses import HTMLResponse
 
 from app.telegram.workshop import is_workshop_entry, workshop_markup
@@ -79,11 +79,8 @@ def register(app):
             return {"ok": True}
         voice = message.get("voice")
         if isinstance(voice, dict):
-            return {
-                "method": "sendMessage",
-                "chat_id": chat["id"],
-                "text": await run_in_threadpool(voice_reply, voice),
-            }
+            await run_in_threadpool(send_voice_reply, chat["id"], voice)
+            return {"ok": True}
         text = str(message.get("text") or "").strip()
         command = text.split(maxsplit=1)[0].split("@", 1)[0].casefold() if text else ""
         if command == "/start":
