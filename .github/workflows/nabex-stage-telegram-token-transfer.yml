@@ -1,0 +1,52 @@
+name: Transfer StageBot token to Render Staging
+on:
+  push:
+    tags: [nabex-stage-telegram-token-transfer-v1]
+
+permissions: {}
+
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: nabex-timeweb-staging
+    steps:
+      - name: Verify test bot and set its Render secret
+        env:
+          BOT_TOKEN: ${{ secrets.STAGING_TELEGRAM_BOT_TOKEN }}
+          RENDER_KEY: ${{ secrets.NABEX_STAGE_RENDER_TRANSFER_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from urllib.error import HTTPError, URLError
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          client = build_opener(NoRedirect())
+          bot = os.environ['BOT_TOKEN']
+          key = os.environ['RENDER_KEY']
+          if not bot or not key:
+              raise SystemExit('Required staging secrets are missing.')
+          try:
+              with client.open(f'https://api.telegram.org/bot{bot}/getMe', timeout=15) as response:
+                  identity = json.load(response)
+              if identity.get('result', {}).get('username', '').casefold() != 'nabexstagebot':
+                  raise SystemExit('Telegram token does not belong to NabexStageBot.')
+              target = 'https://api.render.com/v1/services/srv-d8m6vjjsq97s73a41fhg/env-vars/STAGING_TELEGRAM_BOT_TOKEN'
+              request = Request(target, json.dumps({'value': bot}).encode(), {
+                  'Authorization': f'Bearer {key}',
+                  'Content-Type': 'application/json',
+              }, method='PUT')
+              with client.open(request, timeout=20) as response:
+                  if response.status != 200:
+                      raise SystemExit(f'Unexpected Render status: {response.status}.')
+          except HTTPError as error:
+              raise SystemExit(f'Transfer failed with HTTP {error.code}.') from None
+          except (URLError, OSError, ValueError):
+              raise SystemExit('Transfer failed before confirmation.') from None
+          print('NabexStageBot token saved to nabex-backend-stage.')
+          PY
