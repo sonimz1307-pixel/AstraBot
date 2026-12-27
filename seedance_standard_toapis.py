@@ -28,6 +28,8 @@ class Profile(NamedTuple):
 PROFILES = {
     STANDARD_MODEL: Profile("standard", "seedance-2", "720p", "TOAPIS_SEEDANCE_KEY"),
     STANDARD_1080_MODEL: Profile("standard-1080p", "seedance-2", "1080p", "TOAPIS_SEEDANCE_KEY"),
+    "seedance25-480p": Profile("2-5-480p", "seedance-2-5", "480p", "TOAPIS_SEEDANCE25_KEY"),
+    "seedance25-720p": Profile("2-5-720p", "seedance-2-5", "720p", "TOAPIS_SEEDANCE25_KEY"),
     FAST_MODEL: Profile("fast", "seedance-2-fast", "480p", "TOAPIS_SEEDANCE_FAST_KEY"),
 }
 WEB_QUEUE = "seedance-standard-toapis-web-v1"
@@ -56,7 +58,10 @@ async def _routing_backend(new_backend=None, *, model=STANDARD_MODEL):
 
 
 async def choose_backend(provider, model):
-    if provider != "seedance_kie" or model not in PROFILES:
+    if model not in PROFILES:
+        return "kie"
+    expected_provider = "seedance25" if PROFILES[model].api_model == "seedance-2-5" else "seedance_kie"
+    if provider != expected_provider:
         return "kie"
     try:
         return await asyncio.wait_for(_routing_backend(model=model), timeout=1)
@@ -144,6 +149,8 @@ def _payload(source, business_id, model=STANDARD_MODEL):
     if result["resolution"] != profile.resolution:
         raise ToAPIsFailed(f"{model} requires {profile.resolution}")
     result.update(model=profile.api_model, client_business_id=business_id)
+    if profile.api_model == "seedance-2-5" and result["duration"] == -1:
+        result["video_operation"] = "edit"
     images = [
         {"url": source[key], "role": role}
         for key, role in (("first_frame_url", "first_frame"), ("last_frame_url", "last_frame"))

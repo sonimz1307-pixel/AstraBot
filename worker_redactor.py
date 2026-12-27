@@ -988,6 +988,7 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
     model = str(job.get("seedance_model") or job.get("model") or "seedance25-720p").strip()
     duration = _safe_int(job.get("duration"), 5)
     aspect_ratio = str(job.get("aspect_ratio") or "adaptive").strip()
+    route = {"toapis_job_id": job_id} if job.get("seedance_backend") == "toapis" else {}
     video_url = str(state.get("video_url") or "").strip()
     provider_completed = bool(video_url)
 
@@ -1005,7 +1006,11 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
     if not provider_completed:
         try:
             if existing_task_id:
-                video_url = await wait_seedance25_task(existing_task_id)
+                if route:
+                    from seedance_25_kie import wait_seedance25_toapis_task
+                    video_url = await wait_seedance25_toapis_task(existing_task_id, model)
+                else:
+                    video_url = await wait_seedance25_task(existing_task_id)
             elif mode in {"image_to_video", "omni_reference"}:
                 image_urls = []
                 video_urls = []
@@ -1054,7 +1059,7 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
                     reference_image_urls=image_urls,
                     reference_video_urls=video_urls,
                     reference_audio_urls=audio_urls,
-                    on_task_id=_task_id_cb,
+                    on_task_id=_task_id_cb, **route,
                 )
             elif mode == "text_to_video":
                 video_url = await run_seedance25_text_to_video(
@@ -1062,7 +1067,7 @@ async def _handle_seedance25(job: Dict[str, Any]) -> None:
                     prompt=prompt,
                     duration=duration,
                     aspect_ratio=aspect_ratio,
-                    on_task_id=_task_id_cb,
+                    on_task_id=_task_id_cb, **route,
                 )
             else:
                 raise RuntimeError(f"Unsupported Seedance 2.5 Telegram mode: {mode}")
