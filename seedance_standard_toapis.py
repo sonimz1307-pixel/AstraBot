@@ -14,6 +14,7 @@ import httpx
 
 
 STANDARD_MODEL = "seedance-kie-720p"
+STANDARD_1080_MODEL = "seedance-kie-1080p"
 FAST_MODEL = "seedance-kie-480p"
 
 
@@ -26,6 +27,7 @@ class Profile(NamedTuple):
 
 PROFILES = {
     STANDARD_MODEL: Profile("standard", "seedance-2", "720p", "TOAPIS_SEEDANCE_KEY"),
+    STANDARD_1080_MODEL: Profile("standard-1080p", "seedance-2", "1080p", "TOAPIS_SEEDANCE_KEY"),
     FAST_MODEL: Profile("fast", "seedance-2-fast", "480p", "TOAPIS_SEEDANCE_FAST_KEY"),
 }
 WEB_QUEUE = "seedance-standard-toapis-web-v1"
