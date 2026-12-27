@@ -19,6 +19,9 @@ def main() -> None:
         check=True,
     )
 
+    print("Workshop PostgreSQL draft checks (29a01f4)", flush=True)
+    subprocess.run([sys.executable, str(tests / "test_workshop_postgres_drafts.py")], cwd=root, check=True)
+
     for test in (
         "test_workshop_favorites_retry.mjs",
         "test_workshop_like_session.mjs",
