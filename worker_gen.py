@@ -1571,7 +1571,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
 
                     if accepted_toapis_id:
                         await _remember_seedance_kie_task_id(accepted_toapis_id)
-                        generation = seedance_standard_toapis.resume(accepted_toapis_id)
+                        generation = seedance_standard_toapis.resume(accepted_toapis_id, model=seedance_model)
                     elif job_mode == "omni_reference" or reference_videos or reference_audios:
                         generation = run_seedance_kie_omni_reference(
                             user_id=int(user_id),
@@ -1927,7 +1927,7 @@ async def run_generation_worker() -> None:
             _handle_toapis_job,
             admission=admit_toapis_job,
         )
-    ) if os.getenv("TOAPIS_SEEDANCE_KEY") else None
+    ) if (os.getenv("TOAPIS_SEEDANCE_KEY") or os.getenv("TOAPIS_SEEDANCE_FAST_KEY")) else None
     try:
         await worker_loop(control, activity, capacity=capacity)
     finally:

@@ -42,7 +42,7 @@ async def run_worker():
     redis = await get_redis()
     events = os.environ["REDIS_QUEUE_PREFIX"] + ":events"
     key = os.environ["TOAPIS_STANDARD_TRIAL_KEY"]
-    toapis._client = lambda: httpx.AsyncClient(
+    toapis._client = lambda model: httpx.AsyncClient(
         headers={"Authorization": f"Bearer {key}"}, transport=ExistingResults(), timeout=15,
     )
     running = 0
