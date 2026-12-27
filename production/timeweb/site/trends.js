@@ -874,9 +874,13 @@
     // An old published preview must never qualify a new draft for publication.
     return ['ready_for_review','rejected','published','hidden'].includes(v.status) && !!(v.preview_asset_id || v.preview_url);
   }
+  const authorPreviewHint = 'Готовое превью можно отправить на модерацию';
+  function authorPreview(e=state.editor) {
+    return e?._authorPreview?.version === e?.draft_version_id ? e?._authorPreview?.file : null;
+  }
   function syncTestNavigation() {
     if (state.view && state.view!=='editor') return;
-    const ready=testReady();
+    const ready=testReady() || !!authorPreview();
     document.querySelectorAll('[data-action="editor-step"][data-step="4"], [data-action="editor-next"]').forEach(button=>{
       const needsTest=button.dataset.action==='editor-step' || state.step===3;
       if (needsTest && !ready) {button.disabled=true;button.dataset.locked='true';}
@@ -902,14 +906,15 @@
     return `<svg class="tw-editor-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${shapes[name] || ''}</svg>`;
   }
   function renderEditor() {
-    const e=state.editor,r=e.recipe,m=modelOf(), steps=['Формат','Рецепт','Материалы','Тест','Публикация'];
+    const e=state.editor,r=e.recipe,m=modelOf(), steps=['Формат','Рецепт','Материалы','Превью','Модерация'];
     if (e.review_pending) {renderSubmission();return;}
     if (state.step===4 && e.status==='published' && !e.draft_version_id && !Object.keys(e.pending_metadata || {}).length) {renderPublished();return;}
+    if (e._authorPreview && e._authorPreview.version !== e.draft_version_id) delete e._authorPreview;
     const ready=testReady(e),pending=!!(e._testPending || e.version?.status==='test_running' || savedIntent(e.id,true)?.run_id);
     const meetingDraft = e.id === 'de426c14-c2d8-40d3-a6b3-8eed0bd59d16' &&
       e.version?.id === '631476c7-2f87-4a48-84f1-e89da6f68ba7' && e.version.status === 'test_required';
     const showPreview = ready || (meetingDraft && e.version.preview_asset_id === '7dee39ed-4712-4bb8-bb32-c39b3b088940');
-    if (state.step===4 && !ready) state.step=3;
+    if (state.step===4 && !ready && !authorPreview(e)) state.step=3;
     let content='';
     if (state.step===0) {
       const video=e.type==='video';
@@ -929,7 +934,17 @@
     if (state.step===1) content=`<label class="tw-field"><span>Модель</span><select name="model_key">${state.models.filter(x=>x.type===e.type && (creationModes(x).length || (x.model_key || x.key)===r.model_key)).map(x=>`<option value="${attr(x.model_key || x.key)}"${selected(x.model_key || x.key,r.model_key)}>${esc(x.label || x.title || x.model_key || x.key)}</option>`).join('')}</select></label>${!m ? '<div class="tw-note">Для этого типа пока нет доступных моделей.</div>' : `${recipeModeField(m,r)}<label class="tw-field"><span>Промпт</span><textarea name="prompt" maxlength="10000" required placeholder="Опишите эффект и роль каждого референса…">${esc(r.prompt || '')}</textarea><small>Промпт доступен вам и модерации. Покупатели видят только результат и поля для своих файлов.</small></label>${(m.fields || []).some(f=>f.key==='negative_prompt') ? `<label class="tw-field"><span>Негативный промпт</span><textarea name="negative_prompt">${esc(r.negative_prompt || '')}</textarea></label>` : ''}<div class="tw-two">${settingsFields(m)}</div>`}`;
     if (state.step===2) content=(isTextMode(r.mode) ? '<div class="tw-note">Этот сохранённый рецепт создаёт результат по промпту. Слоты и постоянные референсы в текстовом режиме не используются.</div>' : `<div><h3>Материалы покупателя</h3><p class="tw-muted tw-text-small">Создайте по одному слоту для каждого нужного материала: например, «Ваше лицо» и «Фото одежды». Покупатель загрузит в них свои файлы. Свои фото для пробной генерации вы загрузите на следующем этапе «Тест». Сначала модель получает файлы из слотов, затем постоянные референсы.</p></div><div id="tw-slots" class="tw-stack">${(r.slots || []).map((s,i)=>`<div class="tw-slot" data-slot-editor="${attr(s.id)}"><div class="tw-slot-head"><h3>Слот ${i+1}</h3><button type="button" class="tw-button tw-danger tw-small" data-action="remove-slot" data-id="${attr(s.id)}">Удалить</button></div><div class="tw-two"><label class="tw-field"><span>Название</span><input data-slot-field="title" value="${attr(s.title)}" maxlength="100" required></label><label class="tw-field"><span>Тип файла</span><select data-slot-field="input_type">${(m?.input_types || ['image']).map(t=>`<option value="${t}"${selected(t,s.input_type)}>${t==='image' ? 'Фото' : t==='video' ? 'Видео' : 'Аудио'}</option>`).join('')}</select></label></div><label class="tw-field"><span>Подсказка</span><textarea data-slot-field="instruction" maxlength="500">${esc(s.instruction)}</textarea></label><label class="tw-checkbox"><input type="checkbox" data-slot-field="required"${checked(s.required)}><span>Обязательный материал</span></label><p class="tw-muted tw-text-small">${Number(s.max_files || 1)===1 ? 'Один файл в этом слоте.' : `До ${Number(s.max_files)} файлов в этом слоте.`}</p><details${Number(s.max_files || 1)>1 ? ' open' : ''}><summary>Несколько файлов в одном слоте</summary><p class="tw-muted tw-text-small">Используйте, например, для нескольких ракурсов одного лица. Для разных материалов добавьте отдельные слоты.</p><div class="tw-two"><label class="tw-field"><span>Минимум файлов</span><input type="number" data-slot-field="min_files" min="${s.required ? 1 : 0}" max="${Number(m?.max_references || 0)}" value="${Number(s.min_files ?? (s.required ? 1 : 0))}"></label><label class="tw-field"><span>Максимум файлов</span><input type="number" data-slot-field="max_files" min="1" max="${Number(m?.max_references || 0)}" value="${Number(s.max_files || 1)}"></label></div></details>${slotRuleFields(s,m)}</div>`).join('')}</div><button class="tw-button tw-quiet" type="button" data-action="add-slot"${Number(m?.max_references || 0)===0 ? ' disabled' : ''}>+ Добавить слот</button><div class="tw-slot"><h3>Постоянные референсы</h3><p class="tw-muted tw-text-small">Необязательные материалы автора, которые используются при каждом запуске: например, стиль или фон. Личное фото для пробного запуска загрузите на этапе «Тест» в нужный слот.</p><div class="tw-file-list">${(r.fixed_assets || []).map((a,i)=>`<span class="tw-file-chip">${window.NabexTrendMedia.image(`${API}/assets/${encodeURIComponent(a.asset_id)}`,{alt:`Референс ${i+1}`,variant:"thumb",small:true})}Референс ${i+1}<button type="button" data-action="remove-fixed" data-id="${attr(a.asset_id)}" aria-label="Убрать референс ${i+1}">×</button></span>`).join('')}</div><input type="file" id="tw-fixed-upload" multiple accept="${(m?.input_types || ['image']).map(t=>`${t}/*`).join(',')}" aria-label="Постоянные референсы"${Number(m?.max_references || 0)===0 ? ' disabled' : ''}><small class="tw-muted">Всего постоянных референсов и файлов покупателя: не больше ${Number(m?.max_references || 0)}.</small></div>`) + `${e.type==='video' ? `<div class="tw-slot"><h3>Обложка видео</h3>${safeUrl(e.cover_url) ? `<div class="tw-cover-preview">${window.NabexTrendMedia.image(e.cover_url,{alt:"Обложка",variant:"thumb"})}</div>` : ''}<input id="tw-cover-upload" type="file" accept="image/jpeg,image/png,image/webp" aria-label="Обложка видео"><p class="tw-muted tw-text-small">Для каталога и ссылки на тренд. Сам демонстрационный ролик появится только после генерации.</p>${e.video_cover_asset_id ? '<span class="tw-text-small">✓ Обложка сохранена</span>' : ''}</div>` : ''}`;
     if (state.step===3) content=`<div class="tw-note">Загрузите свои пробные материалы в слоты ниже — так же, как это сделает покупатель. Эти файлы не станут постоянными референсами. Тест оплачивается по базовой цене модели, без авторской наценки.</div><div class="tw-preview">${media({...e,preview_url:showPreview ? (e.version?.preview_url || e.preview_url) : null,preview_asset_id:showPreview ? e.version.preview_asset_id : null},true)}</div>${meetingDraft && !e.version.preview_asset_id ? '<label>Импорт готового MP4 <input type="file" id="tw-meeting-preview" accept="video/mp4"></label>' : ''}${ready ? '<div class="tw-note tw-success">Тест готов. Посмотрите результат выше, затем нажмите «Далее», чтобы перейти к публикации.</div>' : pending ? '' : inputSlots(r.slots,true)}<div id="tw-quote" class="tw-pay">${ready || pending ? '' : '<span class="tw-muted">Уточняем стоимость…</span>'}</div><div id="tw-run-status" aria-live="polite">${ready ? '' : '<div class="tw-note">Дождитесь успешного результата теста. После этого станет доступна кнопка «Далее».</div>'}</div>`;
-    if (state.step===4) { const status=e.review_pending ? 'moderation' : e.draft_status || e.version?.status || e.status; const ready=testReady(e); content=`<div>${badge(status)}</div>${e.rejection_reason || e.moderation_reason || e.version?.rejection_reason ? `<div class="tw-note tw-error">${esc(e.rejection_reason || e.moderation_reason || e.version?.rejection_reason)}</div>` : ''}<div class="tw-preview">${media({...e,preview_url:e.version?.preview_url || e.preview_url},true)}</div>${field('Ваша наценка, токенов','creator_markup_tokens',e.creator_markup_tokens,'number',`min="${Math.max(Number(state.config.min_markup_tokens || 0),state.config.allow_zero_markup===false ? 1 : 0)}" max="${Number(state.config.max_markup_tokens ?? 10000)}" step="1"`)}<div class="tw-panel tw-stack" id="tw-author-price"><p class="tw-muted">Сохраните изменения, чтобы увидеть актуальную стоимость.</p></div><div class="tw-note">${e.current_version_id && e.draft_version_id ? 'Опубликованная версия продолжит работать до одобрения новой. Для нового рецепта нужен новый успешный тест.' : 'Первая публикация проходит модерацию. Изменение рецепта потребует нового платного теста.'}</div><button type="button" class="tw-button" data-action="submit"${ready ? '' : ' disabled'}>Отправить на модерацию</button>${!ready ? '<p class="tw-muted tw-text-small">Отправка станет доступна после успешной тестовой генерации.</p>' : ''}`; }
+    const canAttach = e.draft_version_id && !ready && !pending && !e.version?.preview_asset_id;
+    if (state.step===3 && canAttach) {
+      const accept = e.type === 'video' ? 'video/mp4' : 'image/jpeg,image/png,image/webp';
+      content = `<label class="tw-field">Готовое превью для модерации<input type="file" id="tw-author-preview" accept="${accept}"></label>
+        <p role="status" id="tw-preview-selection">${authorPreview(e) ? esc(authorPreview(e).name)+' · '+authorPreviewHint : 'Выберите файл и нажмите «Далее». Платный тест для заявки не требуется.'}</p>` + (e._showTest ? content : '<button type="button" class="tw-button tw-quiet" data-action="show-author-test">Перейти к платному тесту</button>');
+    }
+    if (state.step===4) { const status=e.review_pending ? 'moderation' : e.draft_status || e.version?.status || e.status; const attached=authorPreview(e);
+      const ready=testReady(e) || !!attached;
+      const notice=attached ? `<div class="tw-note tw-success">${authorPreviewHint}</div>` : `<div>${badge(status)}</div>`;
+      const result=attached ? '' : `<div class="tw-preview">${media({...e,preview_url:e.version?.preview_url || e.preview_url},true)}</div>`;
+      content=`${notice}${e.rejection_reason || e.moderation_reason || e.version?.rejection_reason ? `<div class="tw-note tw-error">${esc(e.rejection_reason || e.moderation_reason || e.version?.rejection_reason)}</div>` : ''}${result}${field('Ваша наценка, токенов','creator_markup_tokens',e.creator_markup_tokens,'number',`min="${Math.max(Number(state.config.min_markup_tokens || 0),state.config.allow_zero_markup===false ? 1 : 0)}" max="${Number(state.config.max_markup_tokens ?? 10000)}" step="1"`)}<div class="tw-panel tw-stack" id="tw-author-price"><p class="tw-muted">${authorPreview(e) ? 'Готовое превью: '+esc(authorPreview(e).name) : 'Сохраните изменения, чтобы увидеть актуальную стоимость.'}</p></div><div class="tw-note">${e.current_version_id && e.draft_version_id ? 'Опубликованная версия продолжит работать до одобрения новой. Модератор проверит новую версию и её превью.' : 'Первая публикация проходит модерацию. Приложите готовое превью или результат теста текущего рецепта.'}</div><button type="button" class="tw-button" data-action="submit"${ready ? '' : ' disabled'}>Отправить на модерацию</button>${!ready ? '<p class="tw-muted tw-text-small">Для отправки добавьте готовое превью или результат теста.</p>' : ''}`; }
     app.innerHTML=`<div class="tw-editor tw-editor-flow${state.step===0 ? ' tw-format-step' : ''}">
       <div class="tw-editor-heading">
         <a class="tw-editor-home" href="/trends?studio=1" aria-label="Вернуться в мои тренды" title="Мои тренды">${editorIcon('back')}</a>
@@ -957,8 +972,8 @@
       if (savedIntent(e.id,true)) resumeIntent(e,true).catch(error=>toast(error.message,true));
       else pollTestVersion(e);
     }
-    if (state.step===3 && e.id && !ready && !pending) updateQuote(true).then(current=>current && resumeIntent(e,true)).catch(error=>toast(error.message,true));
-    if (state.step===4 && e.id) {const priceTarget=$('#tw-author-price');api(`${API}/${encodeURIComponent(e.id)}/quote`,{test:true}).then(q=>{if (priceTarget?.isConnected && $('#tw-author-price')===priceTarget && state.editor===e) priceTarget.innerHTML=priceLines(q);}).catch(()=>{});}
+    if (state.step===3 && e.id && !ready && !pending && (!canAttach || e._showTest)) updateQuote(true).then(current=>current && resumeIntent(e,true)).catch(error=>toast(error.message,true));
+    if (state.step===4 && e.id && !authorPreview(e)) {const priceTarget=$('#tw-author-price');api(`${API}/${encodeURIComponent(e.id)}/quote`,{test:true}).then(q=>{if (priceTarget?.isConnected && $('#tw-author-price')===priceTarget && state.editor===e) priceTarget.innerHTML=priceLines(q);}).catch(()=>{});}
   }
   function slotRuleFields(slot,model) {
     const rules=slot.validation_json || {};
@@ -1017,7 +1032,7 @@
     captureEditor();
     if (next>0 && !state.editor.title) throw new Error('Сначала введите название тренда.');
     if (next>=2) await saveDraft(true);
-    if (next>=4 && !testReady()) {syncTestNavigation();throw new Error('Сначала дождитесь успешного результата теста текущего рецепта.');}
+    if (next>=4 && !testReady() && !authorPreview()) {syncTestNavigation();throw new Error('Добавьте готовое превью или дождитесь результата теста.');}
     if (next!==state.step) state.inputs={}; state.quote=null; state.step=Math.max(0,Math.min(4,next));renderEditor();
     });
   }
@@ -1100,6 +1115,11 @@
     if (name==='restore') {const item=state.items.find(i=>String(i.id)===String(id));await api(`${CREATOR}/trends/${encodeURIComponent(id)}/restore`,{revision:item?.revision});toast('Тренд снова опубликован.');return studio();}
     if (name==='hide') {await api(`${CREATOR}/trends/${encodeURIComponent(id)}/hide`,{});toast('Тренд скрыт.');return studio();}
     if (name==='editor-type') {captureEditor();state.editor.type=button.dataset.type;const m=state.models.find(m=>m.type===state.editor.type && creationModes(m).length);if(m)chooseModel(m.model_key || m.key);else state.editor.recipe={settings:{},slots:[],fixed_assets:[],prompt:''};return renderEditor();}
+    if (name==='show-author-test') {
+      delete state.editor._authorPreview;
+      state.editor._showTest = true;
+      return renderEditor();
+    }
     if (name==='refresh-test') return edit(state.editor.id,3);
     if (name==='editor-next') return changeStep(state.step+1);
     if (name==='editor-back') return changeStep(state.step-1);
@@ -1110,7 +1130,20 @@
     if (name==='remove-fixed') {captureEditor();state.editor.recipe.fixed_assets=state.editor.recipe.fixed_assets.filter(s=>s.asset_id!==id);return renderEditor();}
     if (name==='submit') return withFormTask('Отправляем на модерацию…',async () => {
       await saveDraft(true);
-      const data=await api(`${CREATOR}/trends/${encodeURIComponent(state.editor.id)}/submit`,{revision:state.editor.revision});
+      const draft = state.editor;
+      const base = `${CREATOR}/trends/${encodeURIComponent(draft.id)}`;
+      let data;
+      if (draft._authorPreview) {
+        const file = authorPreview(draft);
+        if (!file) throw new Error('Рецепт изменился. Выберите превью для текущей версии.');
+        const form = new FormData();
+        form.append('file',file);
+        form.append('version_id',draft.draft_version_id);
+        form.append('revision',String(draft.revision));
+        data = await api(base + '/submit-preview',form);
+      } else {
+        data = await api(base + '/submit',{revision:draft.revision});
+      }
       Object.assign(state.editor,data.trend || data,{review_pending:true});
       state.polls.forEach(clearTimeout);state.polls.clear();
       renderSubmission();
@@ -1130,6 +1163,15 @@
     if(input.id==='tw-sort')await navigateCatalog('sort',input.value);
     if(input.dataset.slotField==='required'){const minimum=input.closest('[data-slot-editor]').querySelector('[data-slot-field="min_files"]');minimum.min=input.checked?'1':'0';minimum.value=input.checked?Math.max(1,Number(minimum.value)):0;}
     if(input.dataset.slot)await slotUpload(input);
+    if (input.id === 'tw-author-preview') {
+      const e = state.editor;
+      const file = input.files?.[0];
+      if (file && e._showTest) e._showTest = false;
+      e._authorPreview = file ? {version:e.draft_version_id,file} : null;
+      $('#tw-preview-selection').textContent = file ? file.name+' · '+authorPreviewHint : 'Выберите превью.';
+      syncTestNavigation();
+      return;
+    }
     if (input.id === 'tw-meeting-preview' && input.files?.length) {
       const draft = state.editor;
       const data = new FormData();
