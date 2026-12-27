@@ -121,6 +121,10 @@ def require_workshop_admission(user: dict | None = Depends(get_optional_workspac
 _SEEDANCE_PILOT_ENV = "TREND_SEEDANCE_PILOT"
 _WAN3_PILOT_ENV = "TREND_WAN3_PILOT"
 _PILOT_FLAGS = {_SEEDANCE_PILOT_ENV: "seedance25", _WAN3_PILOT_ENV: "wan3"}
+_WAN3_SIGNED_IN_VERSIONS = {
+    "2f5f2c11-6f38-4ae1-ba77-28a040833b8e": "5205fe43-4aec-49ec-aae4-a81d0f9eee00",
+    "2a835a67-bdd3-4081-9e21-2a9e33d1c258": "981c7e4f-9865-46e5-a0a6-b7690e6c550a",
+}
 
 
 def workshop_generation_enabled() -> bool:
@@ -164,7 +168,10 @@ def workshop_pilot(trend_id: str, user: dict) -> tuple[str, str] | None:
             raise ValueError("Invalid Wan3 pilot audience or card versions")
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise HTTPException(503, "Пилот Мастерской временно недоступен.") from exc
-    if str(user.get("workspace_user_id") or "") not in accounts or trend_id not in versions:
+    account_id = str(user.get("workspace_user_id") or "")
+    signed_in_release = flag == _WAN3_PILOT_ENV and versions == _WAN3_SIGNED_IN_VERSIONS
+    account_allowed = account_id in accounts or (signed_in_release and re.fullmatch(r"[1-9][0-9]*", account_id))
+    if not account_allowed or trend_id not in versions:
         raise HTTPException(403, "Запуск доступен только участникам пилота Мастерской.")
     return versions[trend_id], _PILOT_FLAGS[flag]
 

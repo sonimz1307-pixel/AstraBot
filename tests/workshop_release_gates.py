@@ -131,7 +131,7 @@ def check_seedance_pilot():
 
 def check_wan3_pilot(single=False):
     cards = {
-        "2f5f2c11-6f38-4ae1-ba77-28a040833b8e": "5205fe43-4aec-49ec-aae4-a81d0f9eee00",
+        "2f5f2c11-6f38-4ae1-ba77-28a040833b8e": "5205fe43-4aec-49ec-aae4-a81d0f9eee01",
         "2a835a67-bdd3-4081-9e21-2a9e33d1c258": "981c7e4f-9865-46e5-a0a6-b7690e6c550a",
     }
     participants = (A,) if single else (A, B)
@@ -450,6 +450,7 @@ def check_wan3_preview_admission(single=False):
         }}
         return dict(card)
 
+    prices = {card["id"]: card["price_tokens"] for card in cards.values()}
     with (
         patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "1", "TREND_WAN3_PILOT": pilot}),
         patch.object(routes.svc, "config", return_value={}),
@@ -457,12 +458,15 @@ def check_wan3_preview_admission(single=False):
         patch.object(routes.svc, "public_trend", side_effect=project),
         patch.object(routes.svc, "list_public", return_value={"items": list(cards.values())}),
         patch.object(workspace_auth, "current_legal_acceptance_status", return_value={"complete": True}),
+        patch.object(routes.svc, "create_quote", side_effect=lambda card_id, *args, **kwargs: {
+            "total_tokens": prices[card_id],
+        }) as create_quote,
         patch.object(routes.svc, "start_generation") as dispatch,
         TestClient(app) as client,
     ):
         os.environ.pop("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", None)
         os.environ.pop("TREND_SEEDANCE_PILOT", None)
-        for account, denial in ((None, 401), (outsider, 403), (participants[0], None)):
+        for account, denial in ((None, 401), (outsider, None), (participants[0], None)):
             session(client, account)
             result = client.get("/api/trends")
             assert result.status_code == 200 and result.json() == {"items": list(cards.values())}
@@ -475,11 +479,18 @@ def check_wan3_preview_admission(single=False):
                 }
                 if denial is not None:
                     assert client.post(f"/api/trends/{card['id']}/run", json={}, headers=post_headers).status_code == denial
+                quote = client.post(f"/api/trends/{card['id']}/quote", json={}, headers=post_headers)
+                assert quote.status_code == (denial or 200)
+                if denial is None:
+                    assert quote.json()["total_tokens"] == card["price_tokens"]
+                    create_quote.assert_called_with(card["id"], account, pilot=(card["current_version_id"], "wan3"))
+        session(client, outsider)
+        assert client.post(f"/api/trends/{TREND}/quote", json={}, headers=post_headers).status_code == 403
         session(client, participants[0])
         cards["osoat"]["current_version_id"] = TREND
         assert client.get("/api/trends/osoat").json()["generation_allowed"] is False
         dispatch.assert_not_called()
-    print("Wan3 public previews and per-viewer admission verified with generation enabled and no dispatch")
+    print("Wan3 released pins: signed-in admission and quote routing, guest and third-card denial, no dispatch")
 
 
 def check_parallel_thumbnails():
