@@ -130,14 +130,12 @@ def public_read(operation: str, read: Callable[[], _ReadResult]) -> _ReadResult:
 
 
 def draft_access(settings: dict, user: dict | None) -> bool:
-    if "draft_creator_id" not in settings:
-        return settings.get("creation_enabled") is True
     if os.getenv("TREND_CREATION_ENABLED", "").lower() in {"0", "false", "off", "no"}:
         return False
-    target = str(settings["draft_creator_id"])
-    return bool(settings.get("marketplace_enabled") and target.isdecimal()
-                and not target.startswith("0")
-                and str((user or {}).get("workspace_user_id")) == target)
+    account = str((user or {}).get("workspace_user_id") or (user or {}).get("telegram_user_id") or "")
+    return bool(settings.get("marketplace_enabled") and account.isascii() and account.isdecimal()
+                and not account.startswith("0")
+                and ("draft_creator_id" in settings or settings.get("creation_enabled") is True))
 
 
 def public_config(user: dict | None = None) -> dict:
@@ -157,9 +155,7 @@ def public_config(user: dict | None = None) -> dict:
 
 def require_draft_access(user: dict):
     settings = config(required=True)
-    if not draft_access(settings, user) or (
-        "draft_creator_id" in settings and str(uid(user)) != str(settings["draft_creator_id"])
-    ):
+    if not draft_access(settings, user):
         raise TrendError("Создание трендов временно недоступно.", 403)
 
 
