@@ -116,7 +116,11 @@ def create_app():
 <form>
 <label><input id="terms" type="checkbox" required> Принимаю <a href="https://nabex.ru/terms.html" target="_blank" rel="noopener">условия</a> и ознакомился с <a href="https://nabex.ru/privacy.html" target="_blank" rel="noopener">политикой конфиденциальности</a>.</label>
 <label><input id="personal" type="checkbox" required> Даю <a href="https://nabex.ru/consent-personal-data.html" target="_blank" rel="noopener">согласие на обработку персональных данных</a>.</label>
-<button disabled>Подтвердить согласия на staging</button></form><p role="status">Проверяем вход через Telegram…</p></main>
+<button disabled>Подтвердить согласия на staging</button></form><p role="status">Проверяем вход через Telegram…</p>
+<section id="tests" hidden><h2>Seedance 2.0 Standard · 720p</h2>
+<button type="button" data-test="failure">Проверить возврат</button>
+<button type="button" data-test="video">Создать видео с роботом</button>
+<p id="generation" aria-live="polite"></p><video controls playsinline hidden style="width:100%"></video></section></main>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
 const statusBox = document.querySelector('[role=status]');
@@ -133,6 +137,13 @@ const submit = document.querySelector('button');
       method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({init_data:app.initData})
     });
     if (!response.ok) throw Error('Вход через тестового бота не завершён. Код ответа '+response.status+'.');
+    const current = await fetch('/api/workspace/legal/status', {cache:'no-store'});
+    if (current.ok && (await current.json()).legal_status?.complete) {
+      document.querySelector('form').hidden = true;
+      document.querySelector('#tests').hidden = false;
+      statusBox.textContent = 'Вход выполнен. Согласия подтверждены.';
+      return;
+    }
     statusBox.textContent = 'Вход выполнен. Отметьте оба согласия и подтвердите.';
     submit.disabled = false;
   } catch (error) {statusBox.textContent = error.message;}
@@ -150,7 +161,43 @@ document.querySelector('form').addEventListener('submit', async event => {
     const data = await response.json();
     if (!response.ok || !data.legal_status?.complete) throw Error('Согласия не сохранены. Код ответа '+response.status+'.');
     status.textContent = 'Согласия сохранены в тестовой базе NABEX.';
+    document.querySelector('#tests').hidden = false;
   } catch (error) { status.textContent = error.message; button.disabled = false; }
+});
+document.querySelector('#tests').addEventListener('click', async event => {
+  const intent = event.target.dataset.test;
+  if (!intent) return;
+  const controls = [...document.querySelectorAll('#tests button')];
+  controls.forEach(button => button.disabled = true);
+  const status = document.querySelector('#generation');
+  status.textContent = 'Отправляем задачу…';
+  try {
+    const fields = new URLSearchParams({
+      provider:'seedance_kie',model:'seedance-kie-720p',mode:'text_to_video',
+      prompt:intent==='video'?'nabex standard website robot':'nabex standard simulated failure',
+      duration:'4',resolution:'720p',aspect_ratio:'16:9',max_tokens:'11',client_request_id:crypto.randomUUID()
+    });
+    const response = await fetch('/api/workspace/video/run',{method:'POST',body:fields});
+    const job = await response.json();
+    if (!response.ok || !job.generation_id) throw Error('Заявка не принята ('+response.status+').');
+    for (let i=0;i<150;i++) {
+      await new Promise(resolve=>setTimeout(resolve,4000));
+      const check = await fetch('/api/workspace/history/'+encodeURIComponent(job.generation_id),{cache:'no-store'});
+      if (!check.ok) continue;
+      const result = await check.json();
+      const item = result.item || result;
+      status.textContent = job.generation_id+' · '+item.status;
+      if (item.status==='failed') return;
+      if (item.status==='completed') {
+        const player=document.querySelector('video');
+        player.src='/api/workspace/history/'+encodeURIComponent(job.generation_id)+'/download';
+        player.hidden=false;
+        return;
+      }
+    }
+    status.textContent = job.generation_id+' · дождитесь завершения задачи в журнале.';
+  } catch(error) { status.textContent=error.message; }
+  finally { controls.forEach(button=>button.disabled=false); }
 });
 </script></html>""", headers={"Cache-Control": "private, no-store"})
 
@@ -265,6 +312,11 @@ document.querySelector('form').addEventListener('submit', async event => {
             if allowed_telegram_update(await request.json()):
                 return await call_next(request)
             return JSONResponse({"ok": True})
+        if path == "/api/workspace/legal/status" or path.startswith("/api/workspace/history/"):
+            user = workspace_user_from_request(request)
+            if request.method != "GET" or not user or str(user.get("telegram_user_id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"]:
+                return JSONResponse({"detail": "Staging account required"}, status_code=403)
+            return await call_next(request)
         if path in {"/health", "/api/workspace/auth/telegram"} or path.startswith(("/api/workspace/video/job/", "/staging/")):
             return await call_next(request)
         return JSONResponse({"detail": "Staging route unavailable"}, status_code=404)
