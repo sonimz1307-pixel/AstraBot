@@ -66,11 +66,14 @@ async def run(input_payload, on_task_id):
             if status in {"failed", "cancelled", "canceled"}:
                 raise RuntimeError(f"Staging ToAPIs task ended with status {status}")
             if status in {"completed", "succeeded", "success"}:
-                files = (result.get("result") or {}).get("data") or [{}]
-                video = files[0].get("fallback_url") or files[0].get("url") or ""
-                url = urlsplit(video)
-                if url.scheme == "https" and url.hostname in {"files.toapis.xyz", "files.toapis.com"}:
-                    return video
-                raise RuntimeError("Staging ToAPIs did not return an approved MP4 URL")
+                for file in (result.get("result") or {}).get("data") or []:
+                    for field in ("fallback_url", "url"):
+                        video = file.get(field) or ""
+                        url = urlsplit(video)
+                        if url.scheme == "https" and url.hostname in {"files.toapis.xyz", "files.toapis.com"}:
+                            return video
+                # A completed status can arrive before the output URL is published.
+                # Keep polling the same task, without buying another generation.
             await asyncio.sleep(5)
-    raise RuntimeError("Staging ToAPIs timed out; check the reserved task before any retry")
+    raise RuntimeError("Staging ToAPIs did not publish an approved MP4 in time; check the reserved task")
+
