@@ -11,6 +11,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import httpx
 
+import seedance_toapis_stage
+
 KIE_API_BASE = (os.getenv("KIE_API_BASE") or "https://api.kie.ai").strip().rstrip("/")
 KIE_API_TOKEN = (
     os.getenv("KIE_API_TOKEN")
@@ -560,6 +562,16 @@ async def _run_seedance_task(
     input_payload: Dict[str, Any],
     on_task_id: Optional[Callable[[str], Any]] = None,
 ) -> str:
+    if seedance_toapis_stage.enabled(model):
+        async def persist(task_id):
+            await _notify_task_id(on_task_id, task_id)
+
+        return await seedance_toapis_stage.run(input_payload, persist)
+    if (
+        os.getenv("RENDER_SERVICE_ID") in seedance_toapis_stage.STAGING_SERVICES
+        and seedance_toapis_stage.is_test_prompt(input_payload["prompt"])
+    ):
+        raise SeedanceKieError("ToAPIs acceptance prompts require the isolated staging configuration")
     timeout = httpx.Timeout(max(60.0, KIE_SEEDANCE_TIMEOUT_SECONDS + 120.0), connect=60.0)
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
         created = await _create_task(client, model=model, input_payload=input_payload)
@@ -617,6 +629,8 @@ async def run_seedance_kie_image_to_video(
 ) -> str:
     normalized_model = normalize_seedance_kie_model(model)
     start_raw = bytes(start_frame) if start_frame else None
+    if seedance_toapis_stage.enabled(normalized_model):
+        raise SeedanceKieError("Staging ToAPIs tests use the built-in robot; submit without attachments")
     last_raw = bytes(last_frame) if last_frame else None
     extra_images = [bytes(item) for item in list(reference_images or []) if item]
     audio_refs = [bytes(item) for item in list(reference_audios or []) if item]
@@ -676,6 +690,8 @@ async def run_seedance_kie_omni_reference(
 ) -> str:
     normalized_model = normalize_seedance_kie_model(model)
     image_refs = [bytes(item) for item in list(reference_images or []) if item]
+    if seedance_toapis_stage.enabled(normalized_model):
+        raise SeedanceKieError("Staging ToAPIs tests use the built-in robot; submit without attachments")
     video_refs = [bytes(item) for item in list(reference_videos or []) if item]
     audio_refs = [bytes(item) for item in list(reference_audios or []) if item]
 
