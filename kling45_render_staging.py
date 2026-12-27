@@ -130,6 +130,8 @@ def create_app():
     register_workshop_preview(
         app, fixtures=Path(__file__).parent / "workshop_preview_fixtures",
     )
+    from workshop_staging_editor import router as workshop_editor
+    app.include_router(workshop_editor)
     return app
 
 
