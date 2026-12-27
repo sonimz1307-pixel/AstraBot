@@ -47,6 +47,7 @@ from queue_redis import (
     set_reliable_submission_status,
     set_reliable_user_settlement_block,
 )
+import seedance_standard_toapis
 from chat_file_text import extract_file_text
 from chat_memory_redis import reset_tg_chat_memory
 from kie_gpt_chat import KIE_GPT_MODEL, KIE_GPT_TITLE
@@ -7428,6 +7429,10 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             "chat_id": int(chat_id),
             "user_id": int(user_id),
             "provider_kind": provider_kind,
+            "seedance_backend": (
+                await seedance_standard_toapis.choose_backend(provider_kind, seedance_model)
+                if provider_kind == "seedance_kie" else "kie"
+            ),
             "seedance_model": seedance_model,
             "task_type": task_type,
             "prompt": prompt,
@@ -7668,7 +7673,17 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                     "⏳ Генерация может занять от 5 до 30 минут. Как будет готово — пришлю видео.",
                     reply_markup=_help_menu_for(user_id),
                 )
-                await enqueue_job(job, queue_name="gen")
+                if job["seedance_backend"] == "toapis":
+                    try:
+                        await seedance_standard_toapis.enqueue(job, seedance_standard_toapis.TELEGRAM_QUEUE)
+                    except seedance_standard_toapis.ToAPIsPending:
+                        try:
+                            await tg_send_message(chat_id, "Статус очереди Seedance уточняется. Не запускайте задачу повторно.")
+                        except Exception:
+                            logging.warning("Seedance ToAPIs queue confirmation could not be delivered job=%s", job_id)
+                        return {"ok": True}
+                else:
+                    await enqueue_job(job, queue_name="gen")
         return {"ok": True}
 
     except Exception as e:

@@ -189,7 +189,8 @@ class Probe:
                      tempfile=Mock(TemporaryFile=self.open), image_file_ids=["a", "b", "c"],
                      video_file_ids=["v"], audio_file_ids=[], job_mode="omni_reference",
                      user_id=1, prompt="test", duration=5, aspect_ratio="16:9",
-                     charge_ref_id=None, task_type="seedance-2")
+                     charge_ref_id=None, task_type="seedance-2", accepted_toapis_id=None,
+                     toapis_job_id="", toapis_options={})
         async def redis_client(**kwargs):
             return Mock(set=AsyncMock(), lock=Mock(return_value=Mock(acquire=AsyncMock(return_value=True))))
 
