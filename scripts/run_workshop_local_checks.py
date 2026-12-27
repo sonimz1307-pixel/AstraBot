@@ -19,7 +19,11 @@ def main() -> None:
         check=True,
     )
 
-    for test in ("test_workshop_favorites_retry.mjs", "test_workshop_like_session.mjs"):
+    for test in (
+        "test_workshop_favorites_retry.mjs",
+        "test_workshop_like_session.mjs",
+        "test_workshop_ya_lechu_mobile.mjs",
+    ):
         print(f"Workshop Edge checks: {test}", flush=True)
         subprocess.run(
             ["node", str(tests / test)],
