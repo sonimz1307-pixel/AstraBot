@@ -32,7 +32,7 @@ def configure(service_id):
     supabase = urlsplit(os.environ["SUPABASE_URL"])
     if supabase.scheme != "https" or supabase.hostname != STAGING_SUPABASE_HOST:
         raise RuntimeError("The Seedance acceptance launcher requires nabex-trends-staging")
-    if not os.getenv("SUPABASE_SERVICE_KEY") or not os.getenv("TOAPIS_STANDARD_TRIAL_KEY"):
+    if not os.getenv("SUPABASE_SERVICE_KEY"):
         raise RuntimeError("Staging Supabase and restricted ToAPIs credentials are required")
 
     token = os.environ["TELEGRAM_BOT_TOKEN"]
@@ -47,6 +47,7 @@ def configure(service_id):
     os.environ["NABEX_STAGE_TOAPIS_REDIS_URL"] = redis_url
     # The ordinary Telegram Seedance handler explicitly enqueues to "gen".
     # This Redis has already passed the staging-only host check above.
+    os.environ["MEDIA_DOWNLOADER_ENABLED"] = "false"
     os.environ["GEN_QUEUE_NAME"] = "gen"
     os.environ["WORKSPACE_MEDIA_QUEUE_NAME"] = "stage_toapis_standard_workspace"
 
@@ -133,8 +134,8 @@ def create_app():
 <label><input id="terms" type="checkbox" required> Принимаю <a href="https://nabex.ru/terms.html" target="_blank" rel="noopener">условия</a> и ознакомился с <a href="https://nabex.ru/privacy.html" target="_blank" rel="noopener">политикой конфиденциальности</a>.</label>
 <label><input id="personal" type="checkbox" required> Даю <a href="https://nabex.ru/consent-personal-data.html" target="_blank" rel="noopener">согласие на обработку персональных данных</a>.</label>
 <button disabled>Подтвердить согласия на staging</button></form><p role="status">Проверяем вход через Telegram…</p>
-<section id="tests" hidden><h2>Seedance 2.0 Standard · 720p</h2>
-<button type="button" data-test="failure">Проверить возврат</button>
+<section id="tests" hidden><h2>Video Studio · Seedance 2.0 Fast</h2>
+<label>Модель <select id="model"><option value="">Выберите модель</option><option value="seedance-kie-480p">Seedance 2.0 Fast · 480p · 4 секунды</option></select></label><button type="button" data-test="failure">Проверить возврат</button>
 <button type="button" data-test="video">Создать видео с роботом</button>
 <p id="generation" aria-live="polite"></p><video controls playsinline hidden style="width:100%"></video></section></main>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -144,6 +145,13 @@ const submit = document.querySelector('button');
 (async () => {
   const app = window.Telegram?.WebApp;
   if (!app?.initData) {
+    const session = await fetch('/api/workspace/legal/status', {cache:'no-store'});
+    if (session.ok && (await session.json()).legal_status?.complete) {
+      document.querySelector('form').hidden = true;
+      document.querySelector('#tests').hidden = false;
+      statusBox.textContent = 'Тестовая сессия Video Studio';
+      return;
+    }
     statusBox.textContent = 'Откройте @NabexStageBot, отправьте /seedance_consent и нажмите кнопку в его ответе.';
     return;
   }
@@ -182,16 +190,16 @@ document.querySelector('form').addEventListener('submit', async event => {
 });
 document.querySelector('#tests').addEventListener('click', async event => {
   const intent = event.target.dataset.test;
-  if (!intent) return;
+  if (!intent || !document.querySelector('#model').value) return;
   const controls = [...document.querySelectorAll('#tests button')];
   controls.forEach(button => button.disabled = true);
   const status = document.querySelector('#generation');
   status.textContent = 'Отправляем задачу…';
   try {
     const fields = new URLSearchParams({
-      provider:'seedance_kie',model:'seedance-kie-720p',mode:'text_to_video',
-      prompt:intent==='video'?'nabex standard website robot':'nabex standard simulated failure',
-      duration:'4',resolution:'720p',aspect_ratio:'16:9',max_tokens:'11',client_request_id:crypto.randomUUID()
+      provider:'seedance_kie',model:document.querySelector('#model').value,mode:'text_to_video',
+      prompt:intent==='video'?'nabex fast website robot':'nabex fast simulated failure',
+      duration:'4',resolution:'480p',aspect_ratio:'16:9',max_tokens:'6',client_request_id:crypto.randomUUID()
     });
     const response = await fetch('/api/workspace/video/run',{method:'POST',body:fields});
     const job = await response.json();
@@ -240,12 +248,12 @@ document.querySelector('#tests').addEventListener('click', async event => {
         if str(user.get("id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"] or chat.get("type") != "private":
             return False
         text = str(message.get("text") or "").strip().casefold()
-        if text == "/seedance_standard":
+        if text == "/seedance_fast":
             message.pop("text", None)
             message["web_app_data"] = {"data": json.dumps({
                 "type": "seedance_settings",
                 "provider": "seedance_kie",
-                "seedance_model": "seedance-kie-720p",
+                "seedance_model": "seedance-kie-480p",
                 "flow": "text",
                 "duration": 4,
                 "aspect_ratio": "16:9",
@@ -253,7 +261,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
             selected_until = monotonic() + 300
             prompt_until = 0.0
             return True
-        if text in (FAILURE_PROMPT, "nabex standard telegram robot"):
+        if text in (FAILURE_PROMPT, "nabex fast telegram robot"):
             if monotonic() < selected_until:
                 prompt_until = selected_until
                 return True
@@ -266,7 +274,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
             isinstance(selection, dict)
             and selection.get("type") == "seedance_settings"
             and selection.get("provider") == "seedance_kie"
-            and selection.get("seedance_model") == "seedance-kie-720p"
+            and selection.get("seedance_model") == "seedance-kie-480p"
             and selection.get("flow") == "text"
             and str(selection.get("duration")) == "4"
         )
@@ -308,9 +316,9 @@ document.querySelector('#tests').addEventListener('click', async event => {
                     if (
                         state.get("mode") == "seedance_t2v"
                         and settings.get("provider_kind") == "seedance_kie"
-                        and settings.get("seedance_model") == "seedance-kie-720p"
+                        and settings.get("seedance_model") == "seedance-kie-480p"
                         and settings.get("duration") == 4
-                        and prompt in {FAILURE_PROMPT, "nabex standard telegram robot"}
+                        and prompt in {FAILURE_PROMPT, "nabex fast telegram robot"}
                     ):
                         return JSONResponse(await _seedance_start_generation_from_prompt(uid, uid, state, prompt))
                     return JSONResponse({"ok": True})
@@ -337,11 +345,11 @@ document.querySelector('#tests').addEventListener('click', async event => {
             form = await request.form()
             prompt = str(form.get("prompt") or "").strip().casefold()
             if (
-                form.get("provider") != "seedance_kie" or form.get("model") != "seedance-kie-720p"
+                form.get("provider") != "seedance_kie" or form.get("model") != "seedance-kie-480p"
                 or form.get("mode") != "text_to_video" or str(form.get("duration")) != "4"
                 or (TRIAL_PROMPTS.get(prompt) != "website" and prompt != FAILURE_PROMPT)
             ):
-                return JSONResponse({"detail": "Seedance Standard staging fixture required"}, status_code=400)
+                return JSONResponse({"detail": "Seedance Fast mock fixture required"}, status_code=400)
             return await call_next(request)
         if path == f"/webhook/{os.environ['WEBHOOK_SECRET']}" and request.method == "POST":
             if allowed_telegram_update(await request.json()):
