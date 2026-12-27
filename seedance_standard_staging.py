@@ -45,7 +45,9 @@ def configure(service_id):
         raise RuntimeError("The Seedance acceptance launcher requires @NabexStageBot")
 
     os.environ["NABEX_STAGE_TOAPIS_REDIS_URL"] = redis_url
-    os.environ["GEN_QUEUE_NAME"] = "stage_toapis_standard_gen"
+    # The ordinary Telegram Seedance handler explicitly enqueues to "gen".
+    # This Redis has already passed the staging-only host check above.
+    os.environ["GEN_QUEUE_NAME"] = "gen"
     os.environ["WORKSPACE_MEDIA_QUEUE_NAME"] = "stage_toapis_standard_workspace"
 
 
