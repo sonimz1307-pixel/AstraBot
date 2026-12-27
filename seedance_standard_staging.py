@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+from time import monotonic
 from hashlib import sha256
 from hmac import compare_digest
 from urllib.parse import urlsplit
@@ -74,8 +75,26 @@ def create_app():
     from starlette.middleware.base import BaseHTTPMiddleware
 
     app.include_router(create_existing_staging_app().router)
+    selected_until = 0.0
+    prompt_until = 0.0
 
     def allowed_telegram_update(update):
+        nonlocal selected_until, prompt_until
+        callback = update.get("callback_query") or {}
+        if callback:
+            user = callback.get("from") or {}
+            chat = (callback.get("message") or {}).get("chat") or {}
+            allowed = (
+                str(user.get("id")) == os.environ["KLING45_PILOT_TELEGRAM_ID"]
+                and chat.get("type") == "private"
+                and str(chat.get("id")) == str(user.get("id"))
+                and callback.get("data") == "seedance_prompt:done"
+                and monotonic() < prompt_until
+            )
+            if allowed:
+                prompt_until = 0.0
+                selected_until = 0.0
+            return allowed
         message = update.get("message") or {}
         user = message.get("from") or {}
         chat = message.get("chat") or {}
@@ -92,14 +111,19 @@ def create_app():
                 "duration": 4,
                 "aspect_ratio": "16:9",
             })}
+            selected_until = monotonic() + 300
+            prompt_until = 0.0
             return True
         if text in (FAILURE_PROMPT, "nabex standard telegram robot"):
-            return True
+            if monotonic() < selected_until:
+                prompt_until = selected_until
+                return True
+            return False
         try:
             selection = json.loads((message.get("web_app_data") or {}).get("data") or "{}")
         except (TypeError, ValueError):
             return False
-        return (
+        allowed = (
             isinstance(selection, dict)
             and selection.get("type") == "seedance_settings"
             and selection.get("provider") == "seedance_kie"
@@ -107,6 +131,10 @@ def create_app():
             and selection.get("flow") == "text"
             and str(selection.get("duration")) == "4"
         )
+        if allowed:
+            selected_until = monotonic() + 300
+            prompt_until = 0.0
+        return allowed
 
     async def restrict(request: Request, call_next):
         path = request.url.path
