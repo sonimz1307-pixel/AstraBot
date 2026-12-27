@@ -1,6 +1,6 @@
 """Durable, version-bound Marketplace assets, separate from workspace retention.
 
-Only a server-verified completed test generation can create a ``preview``. Private
+Previews come from completed tests or validated author submissions. Private
 assets never get a public URL. This module intentionally has no delete or external
 URL-import API: removing a trend is a database tombstone, not an object deletion.
 SDK operations are synchronous; call them with asyncio.to_thread from async routes.
@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 import time
 import warnings
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 from urllib.parse import urlparse
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
@@ -160,12 +160,12 @@ def _validated_media(raw: bytes, result_type: str, *, max_bytes: int = MAX_MEDIA
         raise TrendAssetError("Audio must be an MP3 or WAV file")
     demuxer, mime, ext = ("mov", "video/mp4", "mp4") if mp4 else (("wav", "audio/wav", "wav") if wav else ("mp3", "audio/mpeg", "mp3"))
     try:
-        with tempfile.NamedTemporaryFile(suffix=f".{ext}") as temporary:
-            temporary.write(raw)
-            temporary.flush()
+        with tempfile.TemporaryDirectory() as directory:
+            temporary = Path(directory) / f"preview.{ext}"
+            temporary.write_bytes(raw)
             probe = subprocess.run(
                 ["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-format_whitelist", demuxer,
-                 "-f", demuxer, "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", temporary.name],
+                 "-f", demuxer, "-show_entries", "format=duration:stream=codec_type,width,height", "-of", "json", str(temporary)],
                 check=False, capture_output=True, timeout=20,
             )
         if probe.returncode != 0:
@@ -225,7 +225,10 @@ def _upload_rpc(name: str, **params):
 def _store(*, raw: bytes, owner_id: int, trend_id: str, version_id: str | None, kind: str, result_type: str, generation_id: str | None = None, provenance: dict | None = None, preserve_validated_image: bool = False, import_id: str | None = None) -> dict:
     started = time.perf_counter()
     input_size = len(raw)
-    if kind == "preview" and result_type == "image":
+    author_preview = kind == "preview" and provenance == {"source": "author_submission"} and generation_id is None
+    if author_preview:
+        raw, content_type, extension, metadata = validate_media(raw, result_type)
+    elif kind == "preview" and result_type == "image":
         raw, content_type, extension, metadata = _validated_image(raw, max_bytes=MAX_GENERATED_IMAGE_BYTES, preserve_original=True)
     elif kind == "preview" and result_type == "video":
         raw, content_type, extension, metadata = _validated_media(raw, result_type, max_bytes=MAX_GENERATED_VIDEO_BYTES)
@@ -238,7 +241,10 @@ def _store(*, raw: bytes, owner_id: int, trend_id: str, version_id: str | None, 
     metadata.update(provenance or {})
     bucket = PUBLIC_BUCKET if kind in {"preview", "cover"} else PRIVATE_BUCKET
     _assert_bucket_visibility(bucket)
-    asset_id = str(uuid5(NAMESPACE_URL, f"nabex-trend-preview:{generation_id}")) if kind == "preview" else str(uuid4())
+    if author_preview:
+        asset_id = str(uuid5(NAMESPACE_URL, f"author-preview:{owner_id}:{trend_id}:{version_id}:{hashlib.sha256(raw).hexdigest()}"))
+    else:
+        asset_id = str(uuid5(NAMESPACE_URL, f"nabex-trend-preview:{generation_id}")) if kind == "preview" else str(uuid4())
     if import_id is not None:
         asset_id = import_id
     path = f"trends/{trend_id}/versions/{version_id or 'unbound'}/{kind}/{asset_id}.{extension}"
@@ -329,6 +335,11 @@ def upload_asset(raw: bytes, *, owner_id: int, trend_id: str, version_id: str | 
         raise TrendAssetError("Generated previews cannot be uploaded")
     trend_id, version_id = _validate_scope(owner_id=owner_id, trend_id=trend_id, version_id=version_id, kind=kind, result_type=result_type)
     return _store(raw=raw, owner_id=owner_id, trend_id=trend_id, version_id=version_id, kind=kind, result_type=result_type)
+
+
+def store_author_preview(raw: bytes, *, owner_id: int, trend_id: str, version_id: str, result_type: str) -> dict:
+    return _store(raw=raw, owner_id=owner_id, trend_id=trend_id, version_id=version_id,
+                  kind="preview", result_type=result_type, provenance={"source": "author_submission"})
 
 
 def get_owned_asset(asset_id: str, owner_id: int, *, trend_id: str | None = None, version_id: str | None = None, kinds: Iterable[str] | None = None) -> dict:

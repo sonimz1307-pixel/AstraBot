@@ -316,7 +316,7 @@ def public_trend(trend: dict, *, viewer_id: int | None = None, detailed: bool = 
     preview = asset_url(version.get("preview_asset_id"))
     cover = asset_url(trend.get("video_cover_asset_id")) if trend["type"] == "video" else None
     price = None
-    available = bool(allowed.get("enabled"))
+    available = bool(allowed.get("enabled")) and not version.get("launch_review_required")
     try:
         if model_key == "seedance20_preview_only":
             available = False
@@ -584,6 +584,8 @@ def create_quote(
     version = version_for(trend, creator=is_test)
     if not version:
         raise TrendError("Сначала сохраните рецепт.")
+    if not is_test and version.get("launch_review_required"):
+        raise TrendError("Запуск ожидает решения модератора.", 403)
     if pilot is not None:
         require_pilot_recipe(version, *pilot)
     price = current_price(trend, version, buyer_id=user_id, is_test=is_test)
@@ -656,6 +658,8 @@ def start_generation(
     version = version_for(trend, creator=is_test)
     if version.get("id") != quote["trend_version_id"]:
         raise TrendError("Рецепт изменился. Обновите страницу.", 409)
+    if not is_test and version.get("launch_review_required"):
+        raise TrendError("Запуск ожидает решения модератора.", 403)
     if pilot_version is not None:
         require_pilot_recipe(version, pilot_version, pilot_model)
     # Quotes have no wall-clock TTL. Revalidate all actual terms before debit,

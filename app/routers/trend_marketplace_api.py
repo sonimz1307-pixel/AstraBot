@@ -331,12 +331,14 @@ async def upload_asset(file: UploadFile = File(...), trend_id: str = Form(...), 
             pin = await asyncio.to_thread(author_test_pin, trend_id, user)
             if pin and (result_type != "image" or trend_version_id != pin[0]):
                 raise HTTPException(403, "Недоступный материал теста.")
-        elif kind == "cover" and _WAN3_PILOT_ENV in os.environ:
-            trend_version_id = await asyncio.to_thread(
-                _pilot_cover_version, user, trend_id, trend_version_id, result_type
-            )
-        elif kind != "input":
-            await asyncio.to_thread(svc.require_creation)
+        elif kind in {"cover", "fixed"}:
+            await asyncio.to_thread(svc.require_draft_access, user)
+            author = await asyncio.to_thread(svc.ensure_creator, user)
+            draft = await asyncio.to_thread(svc.get_trend, trend_id, owner_id=author)
+            if draft.get("review_pending") or draft.get("status") == "suspended":
+                raise svc.TrendError("Черновик недоступен для загрузки.", 409)
+            if trend_version_id and trend_version_id != draft.get("draft_version_id"):
+                raise svc.TrendError("Версия черновика изменилась.", 409)
         owner = await asyncio.to_thread(svc.uid, user)
         maximum = await asyncio.to_thread(assets.preflight_upload, owner_id=owner, trend_id=trend_id, version_id=trend_version_id, kind=kind, result_type=result_type)
         await asyncio.to_thread(svc.rpc, "rate", user_id=owner, trend_id=svc.entity_id(trend_id), action="upload")
@@ -469,7 +471,7 @@ def public_detail(slug: str, response: Response, user: dict | None = Depends(get
         return result, version
 
     result, version = svc.public_read("detail", read)
-    paused = not workshop_generation_enabled()
+    paused = not workshop_generation_enabled() or bool(version.get("launch_review_required"))
     if _WAN3_PILOT_ENV in os.environ and not paused:
         allowed = False
         if user and result.get("available"):
@@ -589,6 +591,32 @@ def test_trend(trend_id: str, payload: dict, user: dict = Depends(get_current_wo
 def submit_trend(trend_id: str, payload: dict | None = None, user: dict = Depends(get_current_workspace_user)):
     svc.require_creation()
     return svc.change_lifecycle(trend_id, svc.uid(user), "submit", expected_revision=(payload or {}).get("revision"))
+
+
+@router.post("/api/creator/trends/{trend_id}/submit-preview", dependencies=[Depends(mutation_guard)])
+async def submit_author_preview(trend_id: str, version_id: str = Form(...), revision: int = Form(...),
+                                file: UploadFile = File(...), user: dict = Depends(get_current_workspace_user)):
+    try:
+        await asyncio.to_thread(svc.require_draft_access, user)
+        owner = await asyncio.to_thread(svc.ensure_creator, user)
+        trend_id, version_id = svc.entity_id(trend_id), svc.entity_id(version_id)
+        trend = await asyncio.to_thread(svc.get_trend, trend_id, owner_id=owner)
+        if trend.get("draft_version_id") != version_id or trend.get("status") == "suspended":
+            raise svc.TrendError("Версия черновика недоступна.", 409)
+        await asyncio.to_thread(svc.rpc, "rate", user_id=owner, trend_id=trend_id, action="upload")
+        result_type = "image" if trend["type"] == "photo" else "video"
+        maximum = assets.MAX_IMAGE_BYTES if result_type == "image" else assets.MAX_MEDIA_BYTES
+        if file.size is not None and file.size > maximum:
+            raise svc.TrendError("Файл слишком большой.", 413)
+        raw = await file.read(maximum + 1)
+        if len(raw) > maximum:
+            raise svc.TrendError("Файл слишком большой.", 413)
+    finally:
+        await file.close()
+    asset = await asyncio.to_thread(assets.store_author_preview, raw, owner_id=owner, trend_id=trend_id,
+                                    version_id=version_id, result_type=result_type)
+    return await asyncio.to_thread(svc.rpc, "submit_preview", user_id=owner, trend_id=trend_id,
+                                  version_id=version_id, asset_id=asset["id"], expected_revision=revision)
 
 
 @router.post("/api/creator/trends/{trend_id}/hide", dependencies=[Depends(mutation_guard)])
@@ -821,6 +849,10 @@ def admin_detail(trend_id: str):
 
 @router.post("/api/admin/trends/{trend_id}/moderate", dependencies=[Depends(admin)])
 def moderate(trend_id: str, payload: dict):
+    if payload.get("action") == "allow_launch":
+        return svc.rpc("allow_author_launch", trend_id=svc.entity_id(trend_id),
+                       version_id=svc.entity_id(payload.get("version_id")),
+                       expected_revision=payload.get("revision"), admin_id=ADMIN_ACTOR_ID)
     return svc.rpc("moderate", trend_id=svc.entity_id(trend_id), action=str(payload.get("action") or ""), reason=str(payload.get("reason") or "")[:2000], expected_revision=payload.get("revision"), admin_id=ADMIN_ACTOR_ID)
 
 
