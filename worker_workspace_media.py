@@ -729,6 +729,12 @@ async def main() -> None:
     consumers = [
         asyncio.create_task(_consume_queue(WORKSPACE_MEDIA_QUEUE_NAME, "media", promote_delayed=media_promotes_delayed)),
     ]
+    if os.getenv("TOAPIS_SEEDANCE_KEY"):
+        import seedance_standard_toapis
+
+        consumers.append(asyncio.create_task(
+            seedance_standard_toapis.consume(seedance_standard_toapis.WEB_QUEUE, process_workspace_video_job)
+        ))
     if WORKSPACE_VEO_RELAX_QUEUE_NAME != WORKSPACE_MEDIA_QUEUE_NAME:
         consumers.append(asyncio.create_task(_consume_queue(WORKSPACE_VEO_RELAX_QUEUE_NAME, "veo_relax", promote_delayed=True)))
     else:

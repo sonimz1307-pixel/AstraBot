@@ -11,6 +11,7 @@ import uuid
 from typing import Any, BinaryIO, Dict, Optional
 
 import httpx
+import seedance_standard_toapis
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
@@ -1451,6 +1452,10 @@ async def handle_job(job: Dict[str, Any]) -> None:
         charge_ref_id = str(job.get("charge_ref_id") or "").strip() if provider_kind == "seedance_kie" else ""
         task_id: Optional[str] = None
         use_seedance_kie = provider_kind == "seedance_kie" or seedance_model == "seedance-kie-mini" or task_type == "seedance-2-mini"
+        toapis_job_id = str(job.get("job_id") or "") if job.get("seedance_backend") == "toapis" else ""
+        toapis_options = {"toapis_job_id": toapis_job_id} if toapis_job_id else {}
+        if toapis_job_id and await seedance_standard_toapis.delivery_complete(toapis_job_id):
+            return
 
         if not chat_id or not user_id:
             raise RuntimeError("seedance_video job missing chat_id/user_id")
@@ -1487,6 +1492,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
         try:
             if use_seedance_kie:
                 job_mode = str(job.get("mode") or "").strip().lower()
+                accepted_toapis_id = await seedance_standard_toapis.recorded_task(toapis_job_id) if toapis_job_id else None
                 video_file_ids = job.get("video_file_ids") or []
                 audio_file_ids = job.get("audio_file_ids") or []
 
@@ -1518,9 +1524,9 @@ async def handle_job(job: Dict[str, Any]) -> None:
                             refs.append(by_id[fid])
                         return refs
 
-                    reference_images = await collect(image_file_ids, 7)
-                    reference_videos = await collect(video_file_ids, 3)
-                    reference_audios = await collect(audio_file_ids, 3, audio=True)
+                    reference_images = [] if accepted_toapis_id else await collect(image_file_ids, 7)
+                    reference_videos = [] if accepted_toapis_id else await collect(video_file_ids, 3)
+                    reference_audios = [] if accepted_toapis_id else await collect(audio_file_ids, 3, audio=True)
 
                     if not seedance_model:
                         if task_type == "seedance-2-mini":
@@ -1533,6 +1539,13 @@ async def handle_job(job: Dict[str, Any]) -> None:
                         task_id_text = str(created_task_id or "").strip()
                         if task_id_text:
                             task_id = task_id_text
+                            if toapis_job_id:
+                                if charge_ref_id and charge_tokens > 0:
+                                    linked = await asyncio.to_thread(record_seedance_kie_task_id, charge_ref_id, task_id)
+                                    if not linked:
+                                        raise seedance_standard_toapis.ToAPIsPending("ToAPIs task ledger link is pending")
+                                staged.close()
+                                return
                             recovery_redis = await get_redis(queue_name=GEN_QUEUE_NAME)
                             key = f"{_seedance_recovery_prefix()}{task_id}"
                             lock = recovery_redis.lock(
@@ -1556,7 +1569,10 @@ async def handle_job(job: Dict[str, Any]) -> None:
 
                         staged.close()  # Uploads finished before provider polling.
 
-                    if job_mode == "omni_reference" or reference_videos or reference_audios:
+                    if accepted_toapis_id:
+                        await _remember_seedance_kie_task_id(accepted_toapis_id)
+                        generation = seedance_standard_toapis.resume(accepted_toapis_id)
+                    elif job_mode == "omni_reference" or reference_videos or reference_audios:
                         generation = run_seedance_kie_omni_reference(
                             user_id=int(user_id),
                             model=seedance_model,
@@ -1567,6 +1583,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
                             reference_images=reference_images,
                             reference_videos=reference_videos,
                             reference_audios=reference_audios,
+                            **toapis_options,
                         )
                     elif reference_images:
                         # Image→Video: first image = first_frame_url, second image = last_frame_url.
@@ -1581,6 +1598,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
                             last_frame=reference_images[1] if len(reference_images) > 1 else None,
                             reference_images=None,
                             reference_audios=None,
+                            **toapis_options,
                         )
                     else:
                         generation = run_seedance_kie_text_to_video(
@@ -1589,6 +1607,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
                             duration=duration,
                             aspect_ratio=aspect_ratio,
                             on_task_id=_remember_seedance_kie_task_id,
+                            **toapis_options,
                         )
 
                     url = await generation
@@ -1614,6 +1633,8 @@ async def handle_job(job: Dict[str, Any]) -> None:
                         raise RuntimeError("Telegram link delivery not confirmed")
                 if recovery_key:
                     await recovery_redis.delete(recovery_key)
+                if toapis_job_id:
+                    await seedance_standard_toapis.delivery_complete(toapis_job_id, mark=True)
                 return
 
             # Preview / legacy path
@@ -1699,9 +1720,13 @@ async def handle_job(job: Dict[str, Any]) -> None:
 
             recovered = False
             recovery_error = None
+            if toapis_job_id and isinstance(e, seedance_standard_toapis.ToAPIsPending):
+                raise
+            if toapis_job_id and task_id and not isinstance(e, seedance_standard_toapis.ToAPIsFailed):
+                raise seedance_standard_toapis.ToAPIsPending("ToAPIs delivery still needs confirmation") from e
             if recovery_lock is not None and not await recovery_lock.owned():
                 return
-            if use_seedance_kie and task_id and not isinstance(e, SeedanceKieTaskFailed):
+            if use_seedance_kie and not toapis_job_id and task_id and not isinstance(e, SeedanceKieTaskFailed):
                 try:
                     from seedance_kie import resume_seedance_kie_task
                     recovered_url = await resume_seedance_kie_task(task_id)
@@ -1763,7 +1788,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
             if recovery_error:
                 final_error += f"\nRecovery check: {recovery_error}"
 
-            if use_seedance_kie and task_id and not isinstance(e, SeedanceKieTaskFailed) and not isinstance(recovery_error, SeedanceKieTaskFailed):
+            if use_seedance_kie and not toapis_job_id and task_id and not isinstance(e, SeedanceKieTaskFailed) and not isinstance(recovery_error, SeedanceKieTaskFailed):
                 # A known provider task may still succeed; do not refund an ambiguous outcome.
                 print(f"Seedance KIE unresolved task_id={task_id}; manual reconciliation required")
                 try:
@@ -1883,12 +1908,17 @@ async def run_generation_worker() -> None:
     worker_id = f"{socket.gethostname()}-{uuid.uuid4().hex[:12]}"
     recovery = asyncio.create_task(_seedance_recovery_loop(control, activity))
     reporter = asyncio.create_task(_publish_activity(control, worker_id, activity))
+    toapis = asyncio.create_task(
+        seedance_standard_toapis.consume(seedance_standard_toapis.TELEGRAM_QUEUE, handle_job)
+    ) if os.getenv("TOAPIS_SEEDANCE_KEY") else None
     try:
         await worker_loop(control, activity)
     finally:
         recovery.cancel()
         reporter.cancel()
-        await asyncio.gather(recovery, reporter, return_exceptions=True)
+        if toapis:
+            toapis.cancel()
+        await asyncio.gather(recovery, reporter, *([toapis] if toapis else []), return_exceptions=True)
 
 
 async def worker_loop(control: GenQueueControl, activity: WorkerActivity) -> None:

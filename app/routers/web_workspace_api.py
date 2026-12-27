@@ -482,6 +482,7 @@ from kling3_turbo_kie import (
 )
 from songwriter_prompt import SONGWRITER_SYSTEM_PROMPT
 from queue_redis import enqueue_job, enqueue_job_delayed, enqueue_reliable_job
+import seedance_standard_toapis
 from gpt_image_26_queue import enqueue_image26_job, Image26EnqueueUnknown
 from nano_banana_3_pricing import (
     tariff_response as nb3_tariff_response, NanoBanana3PricingUnavailable, NanoBanana3QuoteMismatch,
@@ -3032,9 +3033,10 @@ async def _run_workspace_video_job(
     measured_video_seconds: Optional[List[float]] = None,
     measured_audio_seconds: Optional[List[float]] = None,
     happywan_charge: Optional[Dict[str, Any]] = None,
+    seedance_backend: str = "kie",
 ) -> bool:
     refund_reason = _canonical_workspace_video_refund_reason(provider, refund_reason)
-    if provider in {"seedance25", "wan3", "happywan"} and supabase is not None:
+    if (provider in {"seedance25", "wan3", "happywan"} or seedance_backend == "toapis") and supabase is not None:
         row = {}
         try:
             existing = (
@@ -3481,9 +3483,12 @@ async def _run_workspace_video_job(
                 )
 
         elif provider == "seedance_kie":
-            if mode == "image_to_video" and not (reference_images or start_frame or last_frame):
-                raise RuntimeError("Для Seedance 2.0 Image→Video нужен хотя бы один image reference")
-            if mode == "image_to_video":
+            toapis_options = {"toapis_job_id": job_id} if seedance_backend == "toapis" else {}
+            if toapis_options and resume_task_id:
+                provider_video_url = await seedance_standard_toapis.resume(resume_task_id)
+            elif mode == "image_to_video":
+                if not (reference_images or start_frame or last_frame):
+                    raise RuntimeError("Для Seedance 2.0 Image→Video нужен хотя бы один image reference")
                 provider_video_url = await run_seedance_kie_image_to_video(
                     user_id=user_id,
                     model=model,
@@ -3495,6 +3500,7 @@ async def _run_workspace_video_job(
                     last_frame=last_frame,
                     reference_images=reference_images,
                     reference_audios=reference_audio_clips,
+                    **toapis_options,
                 )
             elif mode == "omni_reference":
                 provider_video_url = await run_seedance_kie_omni_reference(
@@ -3507,6 +3513,7 @@ async def _run_workspace_video_job(
                     reference_images=reference_images,
                     reference_videos=reference_video_clips,
                     reference_audios=reference_audio_clips,
+                    **toapis_options,
                 )
             else:
                 provider_video_url = await run_seedance_kie_text_to_video(
@@ -3515,6 +3522,7 @@ async def _run_workspace_video_job(
                     duration=duration,
                     aspect_ratio=aspect_ratio,
                     on_task_id=_persist_seedance_kie_task_id,
+                    **toapis_options,
                 )
 
         elif provider == "seedance":
@@ -3688,6 +3696,8 @@ async def _run_workspace_video_job(
             provider_video_url=provider_video_url,
         )
         return True
+    except seedance_standard_toapis.ToAPIsPending:
+        raise
     except _WorkspaceArchiveRecoveryError:
         # The result was generated, so refunding it would be incorrect. Reliable
         # queues may retry; the DB scanner also recovers its persisted URL.
@@ -7583,6 +7593,7 @@ async def workspace_video_run(
                 enriched_elements.append(item)
             kling3_kie_elements = normalize_kling3_kie_elements(enriched_elements)
 
+        seedance_backend = await seedance_standard_toapis.choose_backend(provider, model)
         job = {
             "job_id": (
                 happywan_job_id if provider == "happywan"
@@ -7594,6 +7605,7 @@ async def workspace_video_run(
             "generation_id": generation_id,
             "user_id": uid,
             "provider": provider,
+            "seedance_backend": seedance_backend,
             "model": model,
             "mode": mode,
             "prompt": prompt,
@@ -7660,7 +7672,12 @@ async def workspace_video_run(
             target_queue = HAPPYWAN_QUEUE_NAME
         else:
             target_queue = WORKSPACE_MEDIA_QUEUE_NAME
-        if int(veo_relax_delay_sec or 0) > 0:
+        if seedance_backend == "toapis":
+            try:
+                await seedance_standard_toapis.enqueue(job, seedance_standard_toapis.WEB_QUEUE)
+            except seedance_standard_toapis.ToAPIsPending as exc:
+                raise HTTPException(503, "Статус очереди Seedance уточняется. Не отправляйте заявку повторно.") from exc
+        elif int(veo_relax_delay_sec or 0) > 0:
             await enqueue_job_delayed(job, delay_sec=int(veo_relax_delay_sec or 0), queue_name=target_queue)
         elif provider in {"seedance25", "wan3", "happywan"}:
             if provider == "wan3":
