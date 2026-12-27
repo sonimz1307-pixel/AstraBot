@@ -5,7 +5,7 @@ import re
 
 from fastapi import HTTPException, Request
 from starlette.concurrency import run_in_threadpool
-from staging_voice import voice_reply
+from staging_voice import install_model, voice_reply
 from fastapi.responses import HTMLResponse
 
 from app.telegram.workshop import is_workshop_entry, workshop_markup
@@ -19,6 +19,18 @@ SECRET_HASH = "e7a13a3375699ad510e1d29d8cdb791789b6d68fa1117fcf85a4dc4435542aa8"
 
 
 def register(app):
+    @app.on_event("startup")
+    async def start_local_speech_model():
+        import asyncio
+
+        async def prepare():
+            try:
+                await run_in_threadpool(install_model)
+            except (OSError, ValueError):
+                return
+
+        app.state.staging_voice_model_task = asyncio.create_task(prepare())
+
     def tariff_preview(source: str, title: str, *, dark: bool = False) -> HTMLResponse:
         html = (Path(__file__).parent / source).read_text(encoding="utf-8")
         articles = re.findall(r"<article\b[^>]*>(.*?)</article>", html, flags=re.S)
