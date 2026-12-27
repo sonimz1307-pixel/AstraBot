@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import sys
 from time import monotonic, time
 from hashlib import sha256
 from hmac import compare_digest
@@ -52,15 +53,21 @@ async def run_worker():
     configure("srv-d8md6pjtqb8s73bugts0")
     from worker_gen import GEN_QUEUE_NAME, worker_loop
     from worker_workspace_media import WORKSPACE_MEDIA_QUEUE_NAME, _consume_queue
-    from kling45_render_staging import _run_worker
 
     if GEN_QUEUE_NAME == WORKSPACE_MEDIA_QUEUE_NAME:
         raise RuntimeError("Website and Telegram require distinct staging queues")
-    await asyncio.gather(
-        worker_loop(),
-        _consume_queue(WORKSPACE_MEDIA_QUEUE_NAME, "seedance-standard-staging"),
-        _run_worker(),
-    )
+    # The existing synthetic worker blocks on a synchronous Redis BLPOP.
+    # Keep it in a separate process so it cannot starve the real async queues.
+    synthetic = await asyncio.create_subprocess_exec(sys.executable, "-m", "kling45_render_staging")
+    try:
+        await asyncio.gather(
+            worker_loop(),
+            _consume_queue(WORKSPACE_MEDIA_QUEUE_NAME, "seedance-standard-staging"),
+        )
+    finally:
+        if synthetic.returncode is None:
+            synthetic.terminate()
+            await synthetic.wait()
 
 
 def create_app():
