@@ -100,3 +100,43 @@ class FastAdapterTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(adapter.ToAPIsFailed):
             adapter._payload(dict(source, resolution="720p"), "fixture", fast)
         self.assertEqual(adapter._payload(dict(source, resolution="720p"), "fixture")["model"], "seedance-2")
+
+    async def test_seedance25_queue_route_edit_and_replay(self):
+        model = "seedance25-480p"
+        await adapter._routing_backend("toapis", model=model)
+        self.assertEqual(await adapter.choose_backend("seedance25", model), "toapis")
+        self.assertEqual(await adapter.choose_backend("seedance25", "seedance25-720p"), "kie")
+        self.assertEqual(await adapter.choose_backend("seedance_kie", model), "kie")
+
+        source = dict(prompt="NABEX robot", resolution="480p", duration=-1,
+                      aspect_ratio="adaptive", generate_audio=True,
+                      reference_video_urls=["https://example.invalid/robot.mp4"])
+        task = "tsk_vid_robot25"
+        output = "https://files.toapis.com/robot.mp4"
+        calls = []
+
+        def respond(request):
+            calls.append(request.method)
+            if request.method == "POST":
+                payload = json.loads(request.content)
+                self.assertEqual(payload["model"], "seedance-2-5")
+                self.assertEqual(payload["video_operation"], "edit")
+                self.assertEqual(payload["video_with_roles"], [
+                    {"role": "reference_video", "url": source["reference_video_urls"][0]}
+                ])
+                return httpx.Response(200, json={"id": task})
+            self.assertTrue(request.url.path.endswith(task))
+            return httpx.Response(200, json={"id": task, "status": "completed",
+                                             "result": {"data": [{"url": output}]}})
+
+        client = httpx.AsyncClient
+        with patch.object(httpx, "AsyncClient", side_effect=lambda **kw: client(
+            transport=httpx.MockTransport(respond), **kw
+        )), patch.dict(os.environ, {"TOAPIS_SEEDANCE25_KEY": "test"}):
+            callback = AsyncMock()
+            self.assertEqual(await adapter.run(source, job_id="edit25", model=model, on_task_id=callback), output)
+            callback.assert_awaited_once_with(task)
+            await adapter._routing_backend("kie", model=model)
+            self.assertEqual(await adapter.choose_backend("seedance25", model), "kie")
+            self.assertEqual(await adapter.run(source, job_id="edit25", model=model, on_task_id=None), output)
+            self.assertEqual(calls, ["POST", "GET", "GET"])

@@ -482,6 +482,7 @@ from kling3_turbo_kie import (
 )
 from songwriter_prompt import SONGWRITER_SYSTEM_PROMPT
 from queue_redis import enqueue_job, enqueue_job_delayed, enqueue_reliable_job
+from seedance_25_kie import wait_seedance25_toapis_task
 import seedance_standard_toapis
 from gpt_image_26_queue import enqueue_image26_job, Image26EnqueueUnknown
 from nano_banana_3_pricing import (
@@ -3456,7 +3457,10 @@ async def _run_workspace_video_job(
             )
 
         elif provider == "seedance25":
-            if mode == "omni_reference":
+            route = {"toapis_job_id": job_id} if seedance_backend == "toapis" else {}
+            if route and resume_task_id:
+                provider_video_url = await wait_seedance25_toapis_task(resume_task_id, model)
+            elif mode == "omni_reference":
                 direct_images = [str(x or "").strip() for x in (reference_image_urls_direct or []) if str(x or "").strip()]
                 direct_videos = [str(x or "").strip() for x in (reference_video_urls_direct or []) if str(x or "").strip()]
                 direct_audios = [str(x or "").strip() for x in (reference_audio_urls_direct or []) if str(x or "").strip()]
@@ -3465,7 +3469,7 @@ async def _run_workspace_video_job(
                         user_id=user_id, prompt=prompt, resolution=resolution, duration=duration, aspect_ratio=aspect_ratio,
                         on_task_id=_persist_seedance_kie_task_id, reference_image_urls=direct_images,
                         reference_video_urls=direct_videos, reference_audio_urls=direct_audios,
-                        resume_task_id=resume_task_id,
+                        resume_task_id=resume_task_id, **route,
                     )
                 else:
                     # Backward-compatible fallback for any older queued jobs.
@@ -3473,13 +3477,13 @@ async def _run_workspace_video_job(
                         user_id=user_id, prompt=prompt, resolution=resolution, duration=duration, aspect_ratio=aspect_ratio,
                         on_task_id=_persist_seedance_kie_task_id, reference_images=reference_images,
                         reference_videos=reference_video_clips, reference_audios=reference_audio_clips,
-                        resume_task_id=resume_task_id,
+                        resume_task_id=resume_task_id, **route,
                     )
             else:
                 provider_video_url = await run_seedance25_text_to_video(
                     prompt=prompt, resolution=resolution, duration=duration, aspect_ratio=aspect_ratio,
                     on_task_id=_persist_seedance_kie_task_id,
-                    resume_task_id=resume_task_id,
+                    resume_task_id=resume_task_id, **route,
                 )
 
         elif provider == "seedance_kie":
@@ -7672,7 +7676,7 @@ async def workspace_video_run(
             target_queue = HAPPYWAN_QUEUE_NAME
         else:
             target_queue = WORKSPACE_MEDIA_QUEUE_NAME
-        if seedance_backend == "toapis":
+        if provider == "seedance_kie" and seedance_backend == "toapis":
             try:
                 await seedance_standard_toapis.enqueue(job, seedance_standard_toapis.WEB_QUEUE)
             except seedance_standard_toapis.ToAPIsPending as exc:
