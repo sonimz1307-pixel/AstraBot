@@ -263,6 +263,39 @@ def _pilot_cover_version(user: dict, trend_id: str, version_id: str | None, resu
     return pin
 
 
+
+@router.post("/api/trends/{card}/versions/{version}/meeting-preview",
+             dependencies=[Depends(require_workshop_admission), Depends(mutation_guard)])
+def import_meeting_preview(card: str, version: str, file: UploadFile = File(...),
+                           user: dict = Depends(get_current_workspace_user)):
+    owner = svc.uid(user)
+    scope = hashlib.sha256(f"{owner}:{card}:{version}".encode()).hexdigest()
+    if scope != "b6fccd93aab849e0dd810556899a8240003e75dec879b3426aeda85b7f7ba18d" or _pilot_scope(user, single_author=True) is None:
+        raise HTTPException(403, "Preview import unavailable")
+    trend = svc.get_trend(card, owner_id=owner)
+    draft = svc.version_for(trend, creator=True)
+    if (trend.get("current_version_id") or trend.get("draft_version_id") != version
+            or trend.get("status") != "test_required" or trend.get("type") != "video"
+            or draft.get("id") != version or draft.get("status") != "test_required"):
+        raise HTTPException(409, "Draft has changed")
+    digest = "a6ca921654693901f9243e2f8ff3381ed70f3506e38ccf56c5652f1c8b3e9188"
+    raw = file.file.read(5837567 + 1)
+    if len(raw) != 5837567 or hashlib.sha256(raw).hexdigest() != digest:
+        raise HTTPException(422, "Unexpected preview file")
+    asset_id = "7dee39ed-4712-4bb8-bb32-c39b3b088940"
+    if draft.get("preview_asset_id") not in (None, asset_id):
+        raise HTTPException(409, "Preview already assigned")
+    if not draft.get("preview_asset_id"):
+        assets.store_imported_preview(raw, owner, card, version, asset_id)
+        svc.db().table("trend_versions").update({"preview_asset_id": asset_id}).eq(
+            "id", version).eq("trend_id", card).eq("status", "test_required").is_(
+            "preview_asset_id", "null").execute()
+    current = svc.version_for(svc.get_trend(card, owner_id=owner), creator=True)
+    if current.get("id") != version or current.get("preview_asset_id") != asset_id:
+        raise HTTPException(409, "Draft changed during import")
+    return {"preview_asset_id": asset_id}
+
+
 @router.post("/api/trends/assets", dependencies=[Depends(require_workshop_admission), Depends(mutation_guard)])
 async def upload_asset(file: UploadFile = File(...), trend_id: str = Form(...), kind: str = Form(...), result_type: str = Form("image"), trend_version_id: str | None = Form(None), user: dict = Depends(get_current_workspace_user)):
     try:

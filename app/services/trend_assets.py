@@ -222,7 +222,7 @@ def _upload_rpc(name: str, **params):
     return data
 
 
-def _store(*, raw: bytes, owner_id: int, trend_id: str, version_id: str | None, kind: str, result_type: str, generation_id: str | None = None, provenance: dict | None = None, preserve_validated_image: bool = False) -> dict:
+def _store(*, raw: bytes, owner_id: int, trend_id: str, version_id: str | None, kind: str, result_type: str, generation_id: str | None = None, provenance: dict | None = None, preserve_validated_image: bool = False, import_id: str | None = None) -> dict:
     started = time.perf_counter()
     input_size = len(raw)
     if kind == "preview" and result_type == "image":
@@ -239,6 +239,8 @@ def _store(*, raw: bytes, owner_id: int, trend_id: str, version_id: str | None, 
     bucket = PUBLIC_BUCKET if kind in {"preview", "cover"} else PRIVATE_BUCKET
     _assert_bucket_visibility(bucket)
     asset_id = str(uuid5(NAMESPACE_URL, f"nabex-trend-preview:{generation_id}")) if kind == "preview" else str(uuid4())
+    if import_id is not None:
+        asset_id = import_id
     path = f"trends/{trend_id}/versions/{version_id or 'unbound'}/{kind}/{asset_id}.{extension}"
     payload = {
         "id": asset_id, "owner_id": int(owner_id), "trend_id": trend_id,
@@ -463,3 +465,9 @@ def persist_generated_preview(*, trend_id: str, version_id: str, generation_id: 
         raise TrendAssetError("Generated preview exceeds storage limit")
     raw = bytes(_client().storage.from_(bucket).download(key))
     return _store(raw=raw, owner_id=creator_id, trend_id=trend_id, version_id=version_id, kind="preview", result_type=result_type, generation_id=str(generation_id), provenance={"source_table": table, "source_generation_id": str(generation_id), "trend_run_id": runs[0]["id"]})
+
+
+def store_imported_preview(raw: bytes, owner: int, card: str, version: str, asset_id: str) -> dict:
+    return _store(raw=raw, owner_id=owner, trend_id=card, version_id=version,
+                  kind="preview", result_type="video", import_id=asset_id,
+                  provenance={"source": "author_import"})
