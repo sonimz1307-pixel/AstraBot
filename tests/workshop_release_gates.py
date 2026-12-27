@@ -526,7 +526,64 @@ def check_parallel_thumbnails():
         assert [r.text for r in results] == ids and not overlaps
 
 
+def check_meeting_buyer_access():
+    from app.services import trend_finance, trend_registry
+    from unittest.mock import Mock
+    from uuid import uuid4
+
+    # The provider upload adapter is outside the pricing and admission boundary.
+    with patch.dict(sys.modules, {"kling_flow": Mock()}):
+        from wan3_kie import wan3_pricing_breakdown
+
+    card = "de426c14-c2d8-40d3-a6b3-8eed0bd59d16"
+    pin = "45fd7c42-8c89-4741-93cb-961e4887c1ee"
+    recipe = trend_registry.validate_recipe(
+        {"model_key": "wan3", "mode": "omni_reference", "prompt": "Two robots meet.",
+         "settings": {"resolution": "720p", "duration": 5, "aspect_ratio": "16:9", "enable_audio": True}},
+        [], [{"asset_id": str(uuid4()), "position": pos} for pos in range(2)],
+    )
+    trend = {"id": card, "creator_id": A, "creator_markup_tokens": 0}
+    version = {"id": pin, "model_key": "wan3", "recipe_json": recipe}
+    pilot = {"cards": routes._WAN3_SIGNED_IN_VERSIONS, "workspace_account_ids": [str(A)], "single_account": True}
+    quote_url = f"/api/trends/{card}/quote"
+    with (
+        patch.dict(os.environ, {"TREND_WAN3_PILOT": json.dumps(pilot), "TREND_GENERATION_ENABLED": "1"}),
+        patch.object(routes.svc, "config", return_value=flags),
+        patch.object(routes.svc, "get_trend", return_value=trend),
+        patch.object(routes.svc, "version_for", return_value=version),
+        patch.object(routes.svc, "slots_for", return_value=[]),
+        patch.object(routes.svc, "one", return_value=None),
+        patch.object(workspace_auth, "current_legal_acceptance_status", return_value={"complete": True}),
+        patch.object(trend_registry, "base_price", side_effect=lambda r: wan3_pricing_breakdown(
+            r["settings"]["resolution"], r["settings"]["duration"])["tokens"]),
+        patch.object(trend_finance, "start_run", return_value={"status": "reserved"}) as reserve,
+        TestClient(app) as client,
+    ):
+        for key in ("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", "TREND_SEEDANCE_PILOT", "TREND_WAN3_MEETING_VERSION"):
+            os.environ.pop(key, None)
+        session(client, OUTSIDER)
+        assert client.post(quote_url, json={}, headers=post_headers).status_code == 403
+        os.environ["TREND_WAN3_MEETING_VERSION"] = pin
+        session(client, None)
+        assert client.post(quote_url, json={}, headers=post_headers).status_code == 401
+        session(client, OUTSIDER)
+        response = client.post(quote_url, json={}, headers=post_headers)
+        assert response.status_code == 200, response.text
+        quote = response.json()
+        assert (quote["trend_version_id"], quote["total_tokens"], quote["markup_tokens"]) == (pin, 10, 0)
+        payload = {"quote_id": quote["quote_id"], "idempotency_key": str(uuid4()), "slot_assets": {}}
+        response = client.post(f"/api/trends/{card}/run", json=payload, headers=post_headers)
+        assert response.status_code == 200, response.text
+        reserve.assert_called_once()
+        assert reserve.call_args.kwargs["input_assets"] == {}
+        assert reserve.call_args.kwargs["max_total_tokens"] == 10
+        version["id"] = str(uuid4())
+        assert client.post(quote_url, json={}, headers=post_headers).status_code == 403
+    print("Meeting: exact version, signed-in buyer, 10 tokens, no buyer file; guest denied")
+
+
 if __name__ == "__main__":
+    check_meeting_buyer_access()
     check_parallel_thumbnails()
     main()
     check_seedance_pilot()

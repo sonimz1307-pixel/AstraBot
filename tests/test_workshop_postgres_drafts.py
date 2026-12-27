@@ -23,6 +23,7 @@ def prepare(conn):
 
 
 def check(dsn):
+    check_wan3_guards(dsn)
     with psycopg.connect(dsn, autocommit=True) as conn:
         prepare(conn)
         draft = conn.execute(SAVE, (31001,)).fetchone()[0]
@@ -40,6 +41,32 @@ def check(dsn):
             raise AssertionError("Suspended author saved a draft")
         assert conn.execute("SELECT count(*) FROM trends").fetchone() == (1,)
         print("PostgreSQL", conn.info.server_version, "draft reopened; suspended author: TREND_FORBIDDEN", flush=True)
+
+
+def check_wan3_guards(dsn):
+    # Run against an empty test DB and roll back the test table before loading the draft fixture.
+    cards = ("2f5f2c11-6f38-4ae1-ba77-28a040833b8e", "2a835a67-bdd3-4081-9e21-2a9e33d1c258",
+             "de426c14-c2d8-40d3-a6b3-8eed0bd59d16")
+    sql_dir = Path(__file__).resolve().parents[1] / "sql"
+    insert = "INSERT INTO public.trend_runs VALUES (%s, %s, false, %s)"
+    with psycopg.connect(dsn) as conn, conn.transaction(force_rollback=True):
+        conn.execute("CREATE TABLE public.trend_runs(buyer_user_id bigint, trend_id uuid, is_test boolean, status text)")
+        for filename in ("workshop_wan3_active_guard.sql", "workshop_wan3_meeting_active_guard.sql"):
+            conn.execute((sql_dir / filename).read_text(encoding="utf8"))
+        for card in cards:
+            for state in ("reserved", "submitting", "queued", "running", "needs_reconciliation"):
+                conn.execute(insert, (11, card, state))
+                try:
+                    with conn.transaction():
+                        conn.execute(insert, (11, card, "reserved"))
+                except psycopg.errors.UniqueViolation as exc:
+                    assert exc.diag.constraint_name.startswith("workshop_wan3_active_buyer_card")
+                else:
+                    raise AssertionError(f"Duplicate accepted for {card} in {state}")
+                conn.execute("UPDATE public.trend_runs SET status='completed' WHERE buyer_user_id=11 AND trend_id=%s", (card,))
+            conn.execute(insert, (11, card, "reserved"))
+            conn.execute(insert, (12, card, "reserved"))
+    print("PostgreSQL: three Wan3 cards reject duplicate active buyer runs", flush=True)
 
 
 def main():
