@@ -7429,7 +7429,10 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             "chat_id": int(chat_id),
             "user_id": int(user_id),
             "provider_kind": provider_kind,
-            "seedance_backend": await seedance_standard_toapis.choose_backend(provider_kind, seedance_model),
+            "seedance_backend": (
+                await seedance_standard_toapis.choose_backend(provider_kind, seedance_model)
+                if provider_kind == "seedance_kie" else "kie"
+            ),
             "seedance_model": seedance_model,
             "task_type": task_type,
             "prompt": prompt,
