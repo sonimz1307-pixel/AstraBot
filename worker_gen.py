@@ -6,7 +6,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
-from contextlib import ExitStack
+from contextlib import ExitStack, asynccontextmanager
 import uuid
 from typing import Any, BinaryIO, Dict, Optional
 
@@ -1908,11 +1908,28 @@ async def run_generation_worker() -> None:
     worker_id = f"{socket.gethostname()}-{uuid.uuid4().hex[:12]}"
     recovery = asyncio.create_task(_seedance_recovery_loop(control, activity))
     reporter = asyncio.create_task(_publish_activity(control, worker_id, activity))
+    capacity = asyncio.Semaphore(MAX_CONCURRENCY)
+
+    @asynccontextmanager
+    async def admit_toapis_job():
+        async with capacity:
+            # Count the claim itself so a pause cannot acknowledge a drain
+            # while a pre-pause Redis read is still able to return a job.
+            activity.active_jobs += 1
+            try:
+                yield not await control.recovery_paused()
+            finally:
+                activity.active_jobs -= 1
+
     toapis = asyncio.create_task(
-        seedance_standard_toapis.consume(seedance_standard_toapis.TELEGRAM_QUEUE, handle_job)
+        seedance_standard_toapis.consume(
+            (seedance_standard_toapis.WEB_QUEUE, seedance_standard_toapis.TELEGRAM_QUEUE),
+            _handle_toapis_job,
+            admission=admit_toapis_job,
+        )
     ) if os.getenv("TOAPIS_SEEDANCE_KEY") else None
     try:
-        await worker_loop(control, activity)
+        await worker_loop(control, activity, capacity=capacity)
     finally:
         recovery.cancel()
         reporter.cancel()
@@ -1921,10 +1938,19 @@ async def run_generation_worker() -> None:
         await asyncio.gather(recovery, reporter, *([toapis] if toapis else []), return_exceptions=True)
 
 
-async def worker_loop(control: GenQueueControl, activity: WorkerActivity) -> None:
+async def _handle_toapis_job(job: Dict[str, Any], queue_name: str) -> None:
+    if queue_name == seedance_standard_toapis.WEB_QUEUE:
+        from app.services.workspace_worker_jobs import process_workspace_video_job
+
+        await process_workspace_video_job(job)
+    else:
+        await handle_job(job)
+
+
+async def worker_loop(control: GenQueueControl, activity: WorkerActivity, *, capacity=None) -> None:
     # Reserve capacity before removing a job from Redis. This bounds both
     # running jobs and tasks waiting to start, preventing unbounded prefetch.
-    sem = asyncio.Semaphore(MAX_CONCURRENCY)
+    sem = capacity if capacity is not None else asyncio.Semaphore(MAX_CONCURRENCY)
 
     async def _run_one(job: Dict[str, Any]) -> None:
         try:

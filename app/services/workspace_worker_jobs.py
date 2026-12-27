@@ -256,9 +256,25 @@ async def process_workspace_video_job(job: Dict[str, Any], on_provider_task_id: 
     if not generation_id or not user_id:
         raise RuntimeError("workspace_video_run job missing generation_id/user_id")
 
+    seedance_backend = str(job.get("seedance_backend") or "kie")
+    resume_task_id = str(job.get("resume_task_id") or "")
+    if seedance_backend == "toapis":
+        from seedance_standard_toapis import recorded_task
+
+        existing = ww.get_workspace_generation_row(user_id, generation_id)
+        if existing and existing.get("status") in {"completed", "failed", "cancelled"}:
+            return existing.get("status") == "completed"
+        resume_task_id = resume_task_id or await recorded_task(str(job.get("job_id") or generation_id)) or ""
+
     ww._update_workspace_generation(generation_id, {"status": "processing", "error_message": None, "updated_at": ww._utc_now_iso()})
 
     provider_name = str(job.get("provider") or "").strip()
+    if seedance_backend == "toapis" and resume_task_id:
+        # Accepted requests no longer need their source media to finish.
+        job = {**job, **dict.fromkeys((
+            "start_frame_url", "end_frame_url", "last_frame_url", "avatar_image_url", "motion_video_upload_id",
+            "reference_image_urls", "reference_audio_upload_ids", "reference_video_upload_ids",
+        ))}
     start_frame_url = str(job.get("start_frame_url") or "").strip() or None
     start_frame = None if provider_name in {"grok", "happywan"} else await _download_optional_bytes(start_frame_url)
     end_frame = await _download_optional_bytes(job.get("end_frame_url"))
@@ -354,8 +370,9 @@ async def process_workspace_video_job(job: Dict[str, Any], on_provider_task_id: 
         charge_tokens=int(job.get("charge_tokens") or 0),
         charge_ref_id=str(job.get("charge_ref_id") or ""),
         refund_reason=str(job.get("refund_reason") or "workspace_video_refund"),
-        resume_task_id=str(job.get("resume_task_id") or ""),
+        resume_task_id=resume_task_id,
         provider_task_id_callback=on_provider_task_id,
+        seedance_backend=seedance_backend,
     )
     return bool(result)
 
