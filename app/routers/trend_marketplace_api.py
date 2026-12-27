@@ -184,6 +184,8 @@ def _pilot_scope(user: dict, *, single_author: bool = False):
     )
     if account_id not in accounts and not (signed_in_release and re.fullmatch(r"[1-9][0-9]*", account_id)):
         raise HTTPException(403, "Запуск доступен только участникам пилота Мастерской.")
+    if signed_in_release and os.getenv("TREND_WAN3_MEETING_VERSION") == _WAN3_MEETING_RELEASE["de426c14-c2d8-40d3-a6b3-8eed0bd59d16"]:
+        versions = _WAN3_MEETING_RELEASE
     return versions, _PILOT_FLAGS[flag]
 
 
