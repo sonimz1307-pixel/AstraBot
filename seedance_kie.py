@@ -598,7 +598,17 @@ async def _run_seedance_task(
     model: str,
     input_payload: Dict[str, Any],
     on_task_id: Optional[Callable[[str], Any]] = None,
+    toapis_job_id: str = "",
 ) -> str:
+    if toapis_job_id:
+        from seedance_standard_toapis import ToAPIsFailed, ToAPIsPending, run
+
+        try:
+            return await run(input_payload, job_id=toapis_job_id, on_task_id=on_task_id)
+        except (ToAPIsFailed, ToAPIsPending):
+            raise
+        except Exception as exc:
+            raise ToAPIsPending("Seedance ToAPIs state needs reconciliation") from exc
     timeout = httpx.Timeout(max(60.0, KIE_SEEDANCE_TIMEOUT_SECONDS + 120.0), connect=60.0)
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
         created = await _create_task(client, model=model, input_payload=input_payload)
@@ -635,10 +645,11 @@ async def run_seedance_kie_text_to_video(
     duration: Any,
     aspect_ratio: Any = "16:9",
     on_task_id: Optional[Callable[[str], Any]] = None,
+    toapis_job_id: str = "",
 ) -> str:
     normalized_model = normalize_seedance_kie_model(model)
     input_payload = _base_input_payload(prompt=prompt, model=normalized_model, duration=duration, aspect_ratio=aspect_ratio)
-    return await _run_seedance_task(model=normalized_model, input_payload=input_payload, on_task_id=on_task_id)
+    return await _run_seedance_task(model=normalized_model, input_payload=input_payload, on_task_id=on_task_id, toapis_job_id=toapis_job_id)
 
 
 async def run_seedance_kie_image_to_video(
@@ -653,6 +664,7 @@ async def run_seedance_kie_image_to_video(
     reference_images: Sequence[bytes | StagedReference] | None = None,
     reference_audios: Sequence[bytes | StagedReference] | None = None,
     on_task_id: Optional[Callable[[str], Any]] = None,
+    toapis_job_id: str = "",
 ) -> str:
     normalized_model = normalize_seedance_kie_model(model)
     start_raw = _reference(start_frame) if start_frame else None
@@ -678,6 +690,7 @@ async def run_seedance_kie_image_to_video(
             reference_images=refs,
             reference_audios=audio_refs,
             on_task_id=on_task_id,
+            toapis_job_id=toapis_job_id,
         )
 
         del start_frame, last_frame, reference_images, reference_audios
@@ -705,7 +718,7 @@ async def run_seedance_kie_image_to_video(
     input_payload["first_frame_url"] = image_urls[0]
     if len(image_urls) > 1:
         input_payload["last_frame_url"] = image_urls[1]
-    return await _run_seedance_task(model=normalized_model, input_payload=input_payload, on_task_id=on_task_id)
+    return await _run_seedance_task(model=normalized_model, input_payload=input_payload, on_task_id=on_task_id, toapis_job_id=toapis_job_id)
 
 
 async def run_seedance_kie_omni_reference(
@@ -719,6 +732,7 @@ async def run_seedance_kie_omni_reference(
     reference_videos: Sequence[bytes | StagedReference] | None = None,
     reference_audios: Sequence[bytes | StagedReference] | None = None,
     on_task_id: Optional[Callable[[str], Any]] = None,
+    toapis_job_id: str = "",
 ) -> str:
     normalized_model = normalize_seedance_kie_model(model)
     image_refs = [_reference(item) for item in list(reference_images or []) if item]
@@ -768,7 +782,7 @@ async def run_seedance_kie_omni_reference(
         input_payload["reference_video_urls"] = video_urls
     if audio_urls:
         input_payload["reference_audio_urls"] = audio_urls
-    return await _run_seedance_task(model=normalized_model, input_payload=input_payload, on_task_id=on_task_id)
+    return await _run_seedance_task(model=normalized_model, input_payload=input_payload, on_task_id=on_task_id, toapis_job_id=toapis_job_id)
 
 
 async def resume_seedance_kie_task(task_id: str) -> str:
