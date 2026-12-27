@@ -78,7 +78,14 @@ def create_app():
     from app.services.workspace_auth import create_access_token, workspace_user_from_request
     from app.routers.web_workspace_api import _set_workspace_session_cookie
     from kling45_render_staging import create_app as create_existing_staging_app
-    from main import _verify_telegram_webapp_init_data, app, process_telegram_update
+    from main import (
+        _ensure_state,
+        _seedance_prompt_text_from_state,
+        _seedance_start_generation_from_prompt,
+        _verify_telegram_webapp_init_data,
+        app,
+        process_telegram_update,
+    )
     from seedance_toapis_stage import FAILURE_PROMPT, TRIAL_PROMPTS
     from staging_trends_telegram import SECRET_HASH
     from starlette.middleware.base import BaseHTTPMiddleware
@@ -267,6 +274,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
         return allowed
 
     async def restrict(request: Request, call_next):
+        nonlocal selected_until, prompt_until
         path = request.url.path
         if path == "/api/workspace/legal/accept-current" and request.method == "POST":
             user = workspace_user_from_request(request)
@@ -284,10 +292,28 @@ document.querySelector('#tests').addEventListener('click', async event => {
                 message = update.get("message") or {}
                 sender = message.get("from") or {}
                 chat = message.get("chat") or {}
-                if (
-                    str(message.get("text") or "").strip().casefold() == "/seedance_consent"
-                    and chat.get("type") == "private"
+                command = str(message.get("text") or "").strip().casefold()
+                pilot = (
+                    chat.get("type") == "private"
                     and str(chat.get("id")) == str(sender.get("id")) == os.environ["KLING45_PILOT_TELEGRAM_ID"]
+                )
+                if command == "/seedance_run" and pilot and monotonic() < prompt_until:
+                    uid = int(sender["id"])
+                    state = _ensure_state(uid, uid)
+                    settings = state.get("seedance_settings") or {}
+                    prompt = _seedance_prompt_text_from_state(state)
+                    prompt_until = selected_until = 0.0
+                    if (
+                        state.get("mode") == "seedance_t2v"
+                        and settings.get("provider_kind") == "seedance_kie"
+                        and settings.get("seedance_model") == "seedance-kie-720p"
+                        and settings.get("duration") == 4
+                        and prompt in {FAILURE_PROMPT, "nabex standard telegram robot"}
+                    ):
+                        return JSONResponse(await _seedance_start_generation_from_prompt(uid, uid, state, prompt))
+                    return JSONResponse({"ok": True})
+                if (
+                    command == "/seedance_consent" and pilot
                 ):
                     return JSONResponse({
                         "method": "sendMessage", "chat_id": chat["id"],
