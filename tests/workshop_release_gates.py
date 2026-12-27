@@ -346,9 +346,29 @@ def check_public_transport_recovery():
         assert config.call_count == 4
         assert client.post(run_paths[0], json={}, headers=post_headers).status_code == 503
         dispatch.assert_not_called()
+        with patch.object(routes.svc, "list_public", side_effect=[
+            ReadError("first"), ReadError("second"), {"items": [card]},
+        ]) as recovering, patch.object(routes.svc, "sleep") as delay:
+            assert client.get("/api/trends").json() == {"items": [card]}
+            assert recovering.call_count == 3 and delay.call_count == 2
+            first, second = [call.args[0] for call in delay.call_args_list]
+            assert 0.25 <= first <= 0.45 and 0.5 <= second <= 0.7
         with patch.object(routes.svc, "list_public", side_effect=ReadError("fixture outage")) as unavailable:
-            assert client.get("/api/trends").status_code == 503 and unavailable.call_count == 2
-    print("Public reads recover once from transient transport errors; launch remains paused")
+            assert client.get("/api/trends").status_code == 503 and unavailable.call_count == 3
+        config.side_effect = None
+        config.return_value = {}
+        with patch.object(routes.svc, "get_trend", side_effect=[
+            ReadError("first"), ReadError("second"), {},
+        ]) as recovering, patch.object(routes.svc, "sleep") as delay:
+            detail = client.get("/api/trends/fixture")
+            assert detail.status_code == 200
+            assert detail.json() == {**card, "generation_paused": True}
+            assert recovering.call_count == 3
+            assert delay.call_count == 2
+        with patch.object(routes.svc, "get_trend", side_effect=ReadError("fixture outage")) as unavailable:
+            assert client.get("/api/trends/fixture").status_code == 503
+            assert unavailable.call_count == 3
+    print("Public catalogue and detail reads recover after two ReadErrors; launch remains paused")
 
 
 def check_media_recovery(cover, kind):
