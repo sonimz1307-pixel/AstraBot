@@ -5273,7 +5273,10 @@ async def workspace_me(response: Response, user: Dict[str, Any] = Depends(get_au
     # редакция документов ещё не подтверждена, иначе UI не может показать
     # пользователю две галочки и получается logout-loop. Остальные защищённые
     # endpoint'ы по-прежнему используют get_current_workspace_user.
-    account = ensure_workspace_account_from_claims(user)
+    try:
+        account = ensure_workspace_account_from_claims(user)
+    except httpx.TransportError as exc:
+        raise HTTPException(status_code=503, detail="Не удалось проверить сессию. Попробуйте ещё раз.") from exc
     try:
         legal_status = current_legal_acceptance_status(account_id=int(account.get("id") or 0))
     except LegalConsentError as exc:

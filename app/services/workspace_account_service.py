@@ -9,7 +9,10 @@ import secrets
 import smtplib
 from datetime import datetime, timedelta, timezone
 from email.mime.text import MIMEText
+from time import sleep
 from typing import Any, Dict, Optional
+
+from httpx import TransportError
 
 from billing_db import ensure_user_row, get_balance, merge_user_balance_records
 from db_supabase import supabase, track_user_activity
@@ -157,7 +160,12 @@ def _select_one(table: str, **filters: Any) -> Optional[Dict[str, Any]]:
     query = sb.table(table).select("*")
     for key, value in filters.items():
         query = query.eq(key, value)
-    res = query.limit(1).execute()
+    query = query.limit(1)
+    try:
+        res = query.execute()
+    except TransportError:
+        sleep(0.15)
+        res = query.execute()
     return (getattr(res, "data", None) or [None])[0]
 
 
