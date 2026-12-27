@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from hashlib import sha256
@@ -17,7 +18,6 @@ from zipfile import ZipFile
 MODEL_DIR = Path(__file__).resolve().parent / "vosk-model-small-ru-0.22"
 MAX_FILE_SIZE = 1024 * 1024
 MAX_SECONDS = 15
-_model = None
 _slot = threading.BoundedSemaphore()
 
 
@@ -70,7 +70,6 @@ def transcribe(audio: bytes) -> str:
     from imageio_ffmpeg import get_ffmpeg_exe
     from vosk import KaldiRecognizer, Model
 
-    global _model
     pcm = subprocess.run(
         [get_ffmpeg_exe(), "-nostdin", "-v", "error", "-protocol_whitelist", "pipe",
          "-f", "ogg", "-i", "pipe:0", "-t", str(MAX_SECONDS), "-ar", "16000",
@@ -78,9 +77,8 @@ def transcribe(audio: bytes) -> str:
         input=audio, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         timeout=5, check=True,
     ).stdout
-    if _model is None:
-        _model = Model(str(MODEL_DIR))
-    recognizer = KaldiRecognizer(_model, 16000)
+    model = Model(str(MODEL_DIR))
+    recognizer = KaldiRecognizer(model, 16000)
     phrases = []
     for offset in range(0, len(pcm), 8000):
         if recognizer.AcceptWaveform(pcm[offset:offset + 8000]):
@@ -96,7 +94,13 @@ def voice_reply(voice: dict) -> str:
     if not _slot.acquire(blocking=False):
         return "Распознавание занято. Попробуйте ещё раз через несколько секунд."
     try:
-        text = transcribe(_download_voice(voice["file_id"]))
+        audio = _download_voice(voice["file_id"])
+        result = subprocess.run(
+            [sys.executable, __file__, "--transcribe"],
+            input=audio, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=12, check=True,
+        )
+        text = json.loads(result.stdout)["text"]
     except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
         return "Не удалось распознать голосовое. Попробуйте отправить его ещё раз."
     finally:
@@ -110,4 +114,10 @@ def voice_reply(voice: dict) -> str:
 
 
 if __name__ == "__main__":
-    install_model()
+    if sys.argv[1:] == ["--transcribe"]:
+        audio = sys.stdin.buffer.read(MAX_FILE_SIZE + 1)
+        if not 0 < len(audio) <= MAX_FILE_SIZE:
+            raise SystemExit("Invalid voice file size")
+        print(json.dumps({"text": transcribe(audio)}))
+    else:
+        install_model()
