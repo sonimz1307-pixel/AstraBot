@@ -1,4 +1,5 @@
 import math
+import math
 import os
 import time
 from dataclasses import dataclass, asdict
@@ -331,10 +332,56 @@ async def fetch_sunoapi_balance() -> ProviderBalance:
     return balance
 
 
+async def fetch_toapis_balance() -> ProviderBalance:
+    token = os.getenv("TOAPIS_BALANCE_TOKEN", "").strip()
+    balance = ProviderBalance(
+        provider="toapis",
+        title="ToAPIs",
+        configured=bool(token),
+        status="not_configured",
+        checked_at=_now_iso(),
+        currency="credits",
+        message="Нужен токен ToAPIs с правом balance:read.",
+    )
+    if not token:
+        return balance
+
+    balance.status = "error"
+    balance.message = "Не удалось прочитать баланс ToAPIs."
+    try:
+        timeout = float(os.getenv("ADMIN_PROVIDER_BALANCE_TIMEOUT_SECONDS") or "20")
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.get(
+                "https://api.toapis.com/api/v1/account/balance",
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+            )
+        if response.status_code != 200:
+            balance.message = f"ToAPIs HTTP {response.status_code}."
+            return balance
+        payload = response.json()
+    except (httpx.HTTPError, ValueError):
+        return balance
+
+    data = payload.get("data") if isinstance(payload, dict) and payload.get("code") == 0 else None
+    if not isinstance(data, dict) or data.get("balance_kind") != "account_balance":
+        balance.message = "ToAPIs не вернул баланс основного счёта."
+        return balance
+
+    credits = _float_or_none(data.get("remaining_credits"))
+    if credits is None or not math.isfinite(credits) or isinstance(data["remaining_credits"], bool):
+        balance.message = "ToAPIs не вернул корректный остаток кредитов."
+        return balance
+    balance.credits = credits
+    balance.status = "ok"
+    balance.message = None
+    return balance
+
+
 _PROVIDER_FETCHERS: Dict[str, Fetcher] = {
     "piapi": fetch_piapi_balance,
     "kie": fetch_kie_balance,
     "sunoapi": fetch_sunoapi_balance,
+    "toapis": fetch_toapis_balance,
 }
 
 
