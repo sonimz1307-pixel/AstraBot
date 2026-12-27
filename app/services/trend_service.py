@@ -229,6 +229,8 @@ def registry(*, creator: bool = False) -> list:
 
 
 def current_price(trend: dict, version: dict, *, buyer_id: int | None = None, is_test: bool = False, cache: dict | None = None) -> dict:
+    if version.get("model_key") == "seedance20_preview_only":
+        raise TrendError("Этот тренд доступен только для просмотра.", 403)
     from app.services.trend_registry import base_price
     cache = cache if cache is not None else {}
     if "settings" not in cache:
@@ -286,7 +288,18 @@ def public_trend(trend: dict, *, viewer_id: int | None = None, detailed: bool = 
     price = None
     available = bool(allowed.get("enabled"))
     try:
-        price = current_price(trend, version, buyer_id=viewer_id, cache=cache)["total_tokens"]
+        if model_key == "seedance20_preview_only":
+            available = False
+            recipe = version["recipe_json"]
+            settings = recipe.get("settings", {})
+            if (trend.get("slug") == "ya-lechu" and trend["type"] == "video"
+                    and trend.get("creator_markup_tokens") == 0
+                    and recipe.get("model_key") == model_key and recipe.get("mode") == "image_to_video"
+                    and settings == {"duration": 5, "resolution": "720p", "aspect_ratio": "9:16"}):
+                from seedance_kie import seedance_kie_tokens_for_duration
+                price = seedance_kie_tokens_for_duration("seedance-kie-720p", settings["duration"], input_video_duration_sec=0)
+        else:
+            price = current_price(trend, version, buyer_id=viewer_id, cache=cache)["total_tokens"]
         if int(trend.get("creator_markup_tokens") or 0) and not cache["settings"].get("rewards_enabled") and viewer_id != int(trend["creator_id"]):
             available = False
     except Exception:
