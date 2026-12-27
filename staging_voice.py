@@ -109,5 +109,21 @@ def voice_reply(voice: dict) -> str:
     return f"Распознано · Staging\n{text}\n\n{answer}"
 
 
+def send_voice_reply(chat_id: int, voice: dict) -> None:
+    text = voice_reply(voice)
+    token = os.environ["STAGING_TELEGRAM_BOT_TOKEN"]
+    request = Request(
+        f"https://api.telegram.org/bot{token}/sendMessage",
+        json.dumps({"chat_id": chat_id, "text": text}).encode(),
+        {"Content-Type": "application/json"},
+    )
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=5) as response:
+            if not json.load(response).get("ok"):
+                raise RuntimeError("Telegram declined staging voice reply")
+    except (OSError, ValueError) as error:
+        raise RuntimeError("Failed to deliver staging voice reply") from None
+
+
 if __name__ == "__main__":
     install_model()
