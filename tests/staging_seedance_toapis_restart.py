@@ -62,7 +62,7 @@ async def recover_after_restart(run_id):
 
     assert await toapis.choose_backend("seedance_kie", toapis.STANDARD_MODEL) == "toapis"
     assert await toapis._routing_backend("kie") == "kie"
-    toapis._client = lambda: httpx.AsyncClient(
+    toapis._client = lambda model: httpx.AsyncClient(
         headers={"Authorization": f"Bearer {os.environ['TOAPIS_STANDARD_TRIAL_KEY']}"},
         transport=ExistingTasksOnly(),
         timeout=15,

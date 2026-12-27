@@ -1,4 +1,4 @@
-"""Seedance 2.0 Standard routing and resumable ToAPIs submissions."""
+"""Seedance 2.0 routing and resumable ToAPIs submissions."""
 
 import argparse
 import asyncio
@@ -7,12 +7,27 @@ from itertools import cycle
 import os
 import re
 import uuid
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 import httpx
 
 
 STANDARD_MODEL = "seedance-kie-720p"
+FAST_MODEL = "seedance-kie-480p"
+
+
+class Profile(NamedTuple):
+    variant: str
+    api_model: str
+    resolution: str
+    key_env: str
+
+
+PROFILES = {
+    STANDARD_MODEL: Profile("standard", "seedance-2", "720p", "TOAPIS_SEEDANCE_KEY"),
+    FAST_MODEL: Profile("fast", "seedance-2-fast", "480p", "TOAPIS_SEEDANCE_FAST_KEY"),
+}
 WEB_QUEUE = "seedance-standard-toapis-web-v1"
 TELEGRAM_QUEUE = "seedance-standard-toapis-telegram-v1"
 API_URL = "https://api.toapis.com/v1/videos/generations"
@@ -27,11 +42,11 @@ class ToAPIsFailed(RuntimeError):
     """The provider definitively rejected or failed the task."""
 
 
-async def _routing_backend(new_backend=None):
+async def _routing_backend(new_backend=None, *, model=STANDARD_MODEL):
     from queue_redis import _queue_key, get_redis
 
     redis = await get_redis()
-    key = _queue_key("control:seedance-standard-backend")
+    key = _queue_key(f"control:seedance-{PROFILES[model].variant}-backend")
     if new_backend is not None:
         await redis.set(key, new_backend)
     value = await redis.get(key)
@@ -39,20 +54,21 @@ async def _routing_backend(new_backend=None):
 
 
 async def choose_backend(provider, model):
-    if provider != "seedance_kie" or model != STANDARD_MODEL:
+    if provider != "seedance_kie" or model not in PROFILES:
         return "kie"
     try:
-        return await asyncio.wait_for(_routing_backend(), timeout=1)
+        return await asyncio.wait_for(_routing_backend(model=model), timeout=1)
     except Exception as exc:
         print(f"[seedance-toapis] routing unavailable; using KIE: {type(exc).__name__}", flush=True)
         return "kie"
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Read or change the provider for new Seedance Standard 720p jobs")
+    parser = argparse.ArgumentParser(description="Read or change the provider for new Seedance jobs")
+    parser.add_argument("--model", choices=tuple(PROFILES), default=STANDARD_MODEL)
     parser.add_argument("--backend", choices=("kie", "toapis"))
     args = parser.parse_args()
-    print(asyncio.run(_routing_backend(args.backend)))
+    print(asyncio.run(_routing_backend(args.backend, model=args.model)))
 
 
 async def enqueue(job, queue_name):
@@ -117,14 +133,15 @@ def _valid_task_id(value):
     return isinstance(value, str) and re.fullmatch(r"tsk_vid_[A-Za-z0-9]+", value) is not None
 
 
-def _payload(source, business_id):
+def _payload(source, business_id, model=STANDARD_MODEL):
+    profile = PROFILES[model]
     result = {
         key: source[key]
         for key in ("prompt", "duration", "aspect_ratio", "generate_audio", "resolution")
     }
-    if result["resolution"] != "720p":
-        raise ToAPIsFailed("ToAPIs routing only supports Seedance Standard 720p")
-    result.update(model="seedance-2", client_business_id=business_id)
+    if result["resolution"] != profile.resolution:
+        raise ToAPIsFailed(f"{model} requires {profile.resolution}")
+    result.update(model=profile.api_model, client_business_id=business_id)
     images = [
         {"url": source[key], "role": role}
         for key, role in (("first_frame_url", "first_frame"), ("last_frame_url", "last_frame"))
@@ -163,8 +180,8 @@ def _media_url(result):
     return None
 
 
-def _client():
-    key = os.getenv("TOAPIS_SEEDANCE_KEY", "").strip()
+def _client(model):
+    key = os.getenv(PROFILES[model].key_env, "").strip()
     if not key:
         raise ToAPIsPending("ToAPIs credentials are unavailable")
     return httpx.AsyncClient(headers={"Authorization": f"Bearer {key}"}, timeout=25)
@@ -220,24 +237,24 @@ async def _wait(client, task_id, *, polls=12):
     raise ToAPIsPending("ToAPIs has not published an approved MP4 yet")
 
 
-async def resume(task_id):
+async def resume(task_id, *, model=STANDARD_MODEL):
     """Continue an accepted task even when new jobs have rolled back to KIE."""
     if not _valid_task_id(task_id):
         raise ToAPIsPending("A valid ToAPIs task ID is required")
-    async with _client() as client:
+    async with _client(model) as client:
         return await _wait(client, task_id)
 
 
-async def run(source, *, job_id, on_task_id):
+async def run(source, *, job_id, on_task_id, model=STANDARD_MODEL):
     from queue_redis import get_redis
 
     if not isinstance(job_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,90}", job_id):
         raise ValueError("Seedance ToAPIs requires a stable job ID")
-    business_id = f"nabex-seedance-standard-{job_id}"
+    business_id = f"nabex-seedance-{PROFILES[model].variant}-{job_id}"
     state_key = f"nabex:seedance-toapis:submission:{job_id}"
-    payload = _payload(source, business_id)
+    payload = _payload(source, business_id, model)
     redis = await get_redis()
-    async with _client() as client:
+    async with _client(model) as client:
         if await redis.set(state_key, "reserved", nx=True):
             try:
                 reply = await client.post(API_URL, json=payload)
