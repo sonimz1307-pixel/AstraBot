@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import os
+from time import sleep
 from typing import Any, Dict, Optional
+
+from httpx import TransportError
 
 from db_supabase import supabase
 
@@ -51,18 +54,22 @@ def require_legal_acceptance(*, terms_accepted: bool, personal_data_accepted: bo
 def _current_rows(*, account_id: int) -> list[Dict[str, Any]]:
     if supabase is None:
         raise LegalConsentError("Supabase disabled: cannot read legal consent evidence")
-    try:
-        res = (
-            supabase.table(LEGAL_CONSENTS_TABLE)
-            .select("consent_type,document_version,accepted_at,revoked_at")
-            .eq("account_id", account_id)
-            .execute()
-        )
-        return [row for row in (getattr(res, "data", None) or []) if isinstance(row, dict)]
-    except Exception as exc:
-        raise LegalConsentError(
-            f"Не удалось проверить подтверждение согласий. Проверь таблицу {LEGAL_CONSENTS_TABLE} и SQL миграцию V4."
-        ) from exc
+    for attempt in range(2):
+        try:
+            res = (
+                supabase.table(LEGAL_CONSENTS_TABLE)
+                .select("consent_type,document_version,accepted_at,revoked_at")
+                .eq("account_id", account_id)
+                .execute()
+            )
+            return [row for row in (getattr(res, "data", None) or []) if isinstance(row, dict)]
+        except Exception as exc:
+            if attempt == 0 and isinstance(exc, TransportError):
+                sleep(0.15)
+                continue
+            raise LegalConsentError(
+                f"Не удалось проверить подтверждение согласий. Проверь таблицу {LEGAL_CONSENTS_TABLE} и SQL миграцию V4."
+            ) from exc
 
 
 def current_legal_acceptance_status(*, account_id: int) -> Dict[str, Any]:
