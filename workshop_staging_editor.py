@@ -11,6 +11,8 @@ import httpx
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 
+from seedance_kie import seedance_kie_tokens_for_duration
+
 
 router = APIRouter()
 STORAGE_ORIGIN = "https://hdvxbqublximmgbmmybl.supabase.co"
@@ -64,22 +66,37 @@ async def records(table: str, fields: str, **filters):
     return (await upstream("GET", f"/rest/v1/{table}", params={"select": fields, **filters})).json()
 
 
+def draft_price(recipe: dict, markup: int) -> dict | None:
+    # Read only the saved first-frame recipe. No model or price is accepted from the client.
+    settings = recipe.get("settings") or {}
+    if recipe.get("mode") != "image_to_video" or settings != {
+        "resolution": "720p", "duration": 5, "aspect_ratio": "9:16",
+    }:
+        return None
+    base = seedance_kie_tokens_for_duration(
+        "seedance-kie-720p", settings["duration"], input_video_duration_sec=0,
+    )
+    return {"base_tokens": base, "markup_tokens": markup, "total_tokens": base + markup}
+
+
 async def draft():
     cards = await records(
-        "trends", "id,title,description,type,status,draft_version_id,video_cover_asset_id",
+        "trends", "id,title,description,type,status,draft_version_id,video_cover_asset_id,creator_markup_tokens",
         id=f"eq.{TREND_ID}", creator_id=f"eq.{OWNER_ID}", status="eq.draft", deleted_at="is.null",
         draft_version_id=f"eq.{VERSION_ID}", current_version_id="is.null", published_at="is.null",
     )
     versions = await records(
-        "trend_versions", "id,model_key,status,preview_asset_id",
+        "trend_versions", "id,model_key,status,preview_asset_id,recipe_json",
         id=f"eq.{VERSION_ID}", trend_id=f"eq.{TREND_ID}", status="eq.draft",
         model_key="eq.seedance20_preview_only",
     ) if cards else []
     if not versions:
         raise HTTPException(404, "Черновик не найден", headers=PRIVATE)
-    card, version = cards[0], versions[0]
+    card, version = cards[0], dict(versions[0])
+    price = draft_price(version.pop("recipe_json"), card["creator_markup_tokens"])
     return {
-        **card, "version": version, "preview_only": True,
+        **card, "version": version, "preview_only": True, "generation_allowed": False,
+        "price": price,
         "cover_url": f"/api/trends/assets/{card['video_cover_asset_id']}",
         "preview_url": f"/api/trends/assets/{version['preview_asset_id']}",
     }

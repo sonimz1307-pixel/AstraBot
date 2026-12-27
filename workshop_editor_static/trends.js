@@ -852,7 +852,14 @@
   function renderEditor() {
     const e=state.editor,r=e.recipe,m=modelOf(), steps=['Формат','Рецепт','Материалы','Тест','Публикация'];
     if (e.preview_only) {
+      const q = e.price;
       app.innerHTML = `<section class="tw-editor tw-panel tw-stack"><h1>${esc(e.title)}</h1>${badge(e.version.status)}
+        ${q ? `<div class="tw-price-lines" aria-label="Цена Seedance 2.0">
+          <div><span>Базовая цена</span><strong>${tokens(q.base_tokens)}</strong></div>
+          <div><span>Авторская наценка</span><strong>${tokens(q.markup_tokens)}</strong></div>
+          <div><span>Итого</span><strong>${tokens(q.total_tokens)}</strong></div>
+        </div>` : '<p>Цена недоступна для этого рецепта.</p>'}
+        <p class="tw-muted">Генерация закрыта.</p>
         <div class="tw-two">
           <section class="tw-stack"><h2>Обложка</h2><img class="tw-staging-preview" src="${attr(safeUrl(e.cover_url))}" alt="Робот на обложке"></section>
           <section class="tw-stack"><h2>Превью</h2><video class="tw-staging-preview" src="${attr(safeUrl(e.preview_url))}" controls playsinline preload="metadata"></video></section>

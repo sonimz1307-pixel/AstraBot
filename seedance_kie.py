@@ -11,8 +11,6 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import httpx
 
-from kling_flow import KlingFlowError, upload_bytes_to_supabase
-
 KIE_API_BASE = (os.getenv("KIE_API_BASE") or "https://api.kie.ai").strip().rstrip("/")
 KIE_API_TOKEN = (
     os.getenv("KIE_API_TOKEN")
@@ -410,6 +408,8 @@ def _max_prompt_audio_ref_index(prompt: Any) -> int:
 
 
 def _upload_public_file(user_id: int, kind: str, idx: int, raw: bytes) -> str:
+    from kling_flow import KlingFlowError, upload_bytes_to_supabase
+
     if not raw:
         raise SeedanceKieError("Empty upload payload")
     ext = _guess_ext(raw, default="bin")
