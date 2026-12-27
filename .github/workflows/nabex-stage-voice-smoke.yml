@@ -1,0 +1,64 @@
+name: Check StageBot local voice recognition
+on:
+  push:
+    tags: [nabex-stage-voice-smoke-v1]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    environment: nabex-timeweb-staging
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check actual Telegram audio through the Staging endpoint
+        env:
+          TOKEN: ${{ secrets.STAGING_TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.STAGING_WORKSHOP_TEST_CHAT_ID }}
+          WEBHOOK_SECRET: ${{ secrets.STAGING_TRENDS_WEBHOOK_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+
+          token = os.environ['TOKEN']
+          chat = int(os.environ['CHAT'])
+          base = f'https://api.telegram.org/bot{token}'
+          endpoint = 'https://nabex-backend-stage.onrender.com/staging/telegram/trends'
+
+          def post(url, payload, headers=None):
+              request = Request(url, json.dumps(payload).encode(), {
+                  'Content-Type': 'application/json', **(headers or {}),
+              })
+              with urlopen(request, timeout=20) as response:
+                  return json.load(response)
+
+          try:
+              identity = post(base + '/getMe', {})['result']
+              assert identity['username'].casefold() == 'nabexstagebot'
+              assert post(base + '/getWebhookInfo', {})['result']['url'] == endpoint
+              upload = subprocess.run([
+                  'curl', '--silent', '--fail', '--max-time', '20',
+                  '-F', f'chat_id={chat}', '-F', 'voice=@staging-voice-check.ogg;type=audio/ogg',
+                  base + '/sendVoice',
+              ], capture_output=True, check=True)
+              audio = json.loads(upload.stdout)['result']['voice']
+              reply = post(endpoint, {
+                  'message': {'chat': {'id': chat, 'type': 'private'}, 'voice': audio},
+              }, {'X-Telegram-Bot-Api-Secret-Token': os.environ['WEBHOOK_SECRET']})
+              text = reply.get('text', '')
+              if ('Два плюс два — четыре.' not in text or
+                      not re.search(r'сколько\s+будет\s+два\s+плюс\s+два', text)):
+                  print('Recognition result:', text[:200])
+                  sys.exit('Expected spoken question and answer were not recognized.')
+              assert reply['method'] == 'sendMessage' and reply['chat_id'] == chat
+              assert post(base + '/sendMessage', {'chat_id': chat, 'text': text})['ok']
+              print(text)
+          except HTTPError as error:
+              sys.exit(f'Staging voice smoke failed with HTTP {error.code}.')
+          except (AssertionError, KeyError, OSError, URLError, ValueError, subprocess.SubprocessError):
+              sys.exit('Staging voice smoke could not confirm Telegram delivery.')
+          PY
