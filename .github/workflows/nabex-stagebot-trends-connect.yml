@@ -1,0 +1,56 @@
+name: Connect permanent Trends StageBot webhook
+on:
+  push:
+    tags: [staging-stagebot-trends-webhook-v1, staging-stagebot-callback-v1]
+permissions:
+  contents: read
+jobs:
+  connect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: nabex-timeweb-staging
+    steps:
+      - name: Verify isolated route and register webhook
+        env:
+          BOT_TOKEN: ${{ secrets.STAGING_TELEGRAM_BOT_TOKEN }}
+          WEBHOOK_SECRET: ${{ secrets.STAGING_TRENDS_WEBHOOK_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          endpoint = "https://nabex-backend-stage.onrender.com/staging/telegram/trends"
+          token = os.environ["BOT_TOKEN"]
+          secret = os.environ["WEBHOOK_SECRET"]
+          assert token and len(secret) == 64
+
+          def post(url, body, headers=None):
+              try:
+                  req = Request(url, json.dumps(body).encode(),
+                                {"Content-Type": "application/json", **(headers or {})})
+                  with urlopen(req, timeout=12) as response:
+                      return response.status, json.load(response)
+              except HTTPError as error:
+                  return error.code, {}
+              except Exception:
+                  return 0, {}
+
+          def api(method, **body):
+              status, result = post("https://api.telegram.org/bot" + token + "/" + method, body)
+              if status != 200 or not result.get("ok"):
+                  raise SystemExit(f"{method} failed, HTTP {status}")
+              return result["result"]
+
+          assert api("getMe")["username"].lower() == "nabexstagebot"
+          info = api("getWebhookInfo")
+          assert info["url"] in ("", endpoint), "Unexpected webhook destination"
+          current = info.get("allowed_updates", [])
+          print("Previous subscription:", current, flush=True)
+          updates = list(dict.fromkeys([*current, "message", "callback_query"]))
+          assert api("setWebhook", url=endpoint, secret_token=secret, allowed_updates=updates,
+                     max_connections=info.get("max_connections", 40), drop_pending_updates=False)
+          info = api("getWebhookInfo")
+          assert info["url"] == endpoint and set(updates) == set(info["allowed_updates"])
+          print("Verified staging subscription:", info["allowed_updates"], flush=True)
+          PY
