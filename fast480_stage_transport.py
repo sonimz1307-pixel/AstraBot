@@ -16,12 +16,12 @@ async def fixture(request):
     if request.method == "POST":
         payload = json.loads(request.content)
         prompt = payload.get("prompt")
-        if ((payload.get("model"), payload.get("resolution")) not in {("seedance-2-fast", "480p"), ("seedance-2", "1080p")}
+        if ((payload.get("model"), payload.get("resolution")) not in {("seedance-2-fast", "480p"), ("seedance-2", "1080p"), ("seedance-2-5", "480p"), ("seedance-2-5", "720p")}
                 or payload.get("duration") != 4 or prompt not in {*TRIAL_PROMPTS, FAILURE_PROMPT}):
             return httpx.Response(422)
         business = payload["client_business_id"]
         task = "tsk_vid_" + sha256(business.encode()).hexdigest()[:32]
-        row = json.dumps({"id": task, "client_business_id": business, "prompt": prompt, "resolution": payload["resolution"]})
+        row = json.dumps({"id": task, "client_business_id": business, "prompt": prompt, "resolution": payload["resolution"], "model": payload["model"]})
         for key in (business, task):
             await redis.set(prefix + key, row, ex=86400)
         return httpx.Response(200, json={"id": task})
@@ -33,6 +33,9 @@ async def fixture(request):
     prompt = row.pop("prompt")
     if prompt == FAILURE_PROMPT:
         row["status"] = "failed"
+    elif row.get("model") == "seedance-2-5":
+        url = f"https://nabex-backend-stage.onrender.com/staging/fixtures/robot-stage25-{row['resolution']}.mp4"
+        row.update(status="completed", result={"data": [{"url": url}]})
     elif row.get("resolution") == "1080p":
         url = "https://nabex-backend-stage.onrender.com/staging/fixtures/standard-1080p.mp4"
         row.update(status="completed", result={"data": [{"url": url}]})

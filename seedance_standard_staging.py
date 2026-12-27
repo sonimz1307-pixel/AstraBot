@@ -46,7 +46,7 @@ def configure(service_id):
 
     os.environ["NABEX_STAGE_TOAPIS_REDIS_URL"] = redis_url
     for name in ("KIE_API_TOKEN", "KIE_API_KEY", "KIE_AI_API_KEY", "TOAPIS_SEEDANCE_FAST_KEY",
-                 "TOAPIS_SEEDANCE_KEY", "TOAPIS_TRIAL_KEY", "TOAPIS_STANDARD_TRIAL_KEY"):
+                 "TOAPIS_SEEDANCE25_KEY", "TOAPIS_SEEDANCE_KEY", "TOAPIS_TRIAL_KEY", "TOAPIS_STANDARD_TRIAL_KEY"):
         os.environ.pop(name, None)
     os.environ["KIE_API_BASE"] = "http://127.0.0.1:1"
     os.environ["REDIS_QUEUE_PREFIX"] = "nabex:stage:fast480:acceptance"
@@ -54,6 +54,7 @@ def configure(service_id):
     # The ordinary Telegram Seedance handler explicitly enqueues to "gen".
     # This Redis has already passed the staging-only host check above.
     os.environ["MEDIA_DOWNLOADER_ENABLED"] = "false"
+    os.environ["SEEDANCE25_QUEUE_NAME"] = "stage25-acceptance-v1"
     os.environ["GEN_QUEUE_NAME"] = "gen"
     os.environ["WORKSPACE_MEDIA_QUEUE_NAME"] = "stage_toapis_standard_workspace"
 
@@ -70,7 +71,13 @@ async def run_worker():
     for model in (adapter.FAST_MODEL, adapter.STANDARD_1080_MODEL):
         variant = adapter.PROFILES[model].variant
         await redis.set(_queue_key(f"control:seedance-{variant}-backend"), "toapis", nx=True)
-    await adapter.consume((adapter.WEB_QUEUE, adapter.TELEGRAM_QUEUE), _handle_toapis_job)
+    from worker_redactor import _seedance25_worker_slot
+    for model in ("seedance25-480p", "seedance25-720p"):
+        await adapter._routing_backend("toapis", model=model)
+    await asyncio.gather(
+        adapter.consume((adapter.WEB_QUEUE, adapter.TELEGRAM_QUEUE), _handle_toapis_job),
+        _seedance25_worker_slot(1),
+    )
 
 
 def create_app():
@@ -124,6 +131,12 @@ def create_app():
         _set_workspace_session_cookie(response, create_access_token(user={**account, "linked_telegram_user_id": user["id"]}, ttl_seconds=900))
         return response
 
+    @app.get("/staging/fixtures/robot-stage25-{resolution}.mp4")
+    def robot_fixture(resolution: str):
+        if resolution not in {"480p", "720p"}:
+            raise HTTPException(404)
+        return FileResponse(Path(__file__).parent / "tests" / "fixtures" / f"robot-stage25-{resolution[:-1]}.mp4", media_type="video/mp4")
+
     @app.get("/staging/fixtures/standard-1080p.mp4")
     def standard_hd_fixture():
         path = Path(__file__).parent / "tests" / "fixtures" / "standard-1080p-stage.mp4"
@@ -140,8 +153,8 @@ def create_app():
 <label><input id="terms" type="checkbox" required> Принимаю <a href="https://nabex.ru/terms.html" target="_blank" rel="noopener">условия</a> и ознакомился с <a href="https://nabex.ru/privacy.html" target="_blank" rel="noopener">политикой конфиденциальности</a>.</label>
 <label><input id="personal" type="checkbox" required> Даю <a href="https://nabex.ru/consent-personal-data.html" target="_blank" rel="noopener">согласие на обработку персональных данных</a>.</label>
 <button disabled>Подтвердить согласия на staging</button></form><p role="status">Проверяем вход через Telegram…</p>
-<section id="tests" hidden><h2>Video Studio · Seedance 2.0 Fast</h2>
-<label>Модель <select id="model"><option value="">Выберите модель</option><option value="seedance-kie-480p">Seedance 2.0 Fast · 480p · 4 секунды</option><option value="seedance-kie-1080p">Seedance 2.0 Standard · 1080p · 4 s</option></select></label><button type="button" data-test="failure">Проверить возврат</button>
+<section id="tests" hidden><h2>Video Studio · Seedance</h2>
+<label>Модель <select id="model"><option value="">Выберите модель</option><option value="seedance-kie-480p">Seedance 2.0 Fast · 480p · 4 секунды</option><option value="seedance-kie-1080p">Seedance 2.0 Standard · 1080p · 4 s</option><option value="seedance25-480p">Seedance 2.5 · 480p · 4 s</option><option value="seedance25-720p">Seedance 2.5 · 720p · 4 s</option></select></label><button type="button" data-test="failure">Проверить возврат</button>
 <button type="button" data-test="video">Создать видео с роботом</button>
 <p id="generation" aria-live="polite"></p><video controls playsinline hidden style="width:100%"></video></section></main>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -202,11 +215,13 @@ document.querySelector('#tests').addEventListener('click', async event => {
   const status = document.querySelector('#generation');
   status.textContent = 'Отправляем задачу…';
   try {
+    const model = document.querySelector('#model').value;
+    const is25 = model.startsWith('seedance25-');
     const hd = document.querySelector('#model').value === 'seedance-kie-1080p';
     const fields = new URLSearchParams({
-      provider:'seedance_kie',model:document.querySelector('#model').value,mode:'text_to_video',
+      provider:is25?'seedance25':'seedance_kie',model,mode:'text_to_video',
       prompt:intent==='video'?'nabex fast website robot':'nabex fast simulated failure',
-      duration:'4',resolution:hd?'1080p':'480p',aspect_ratio:'16:9',max_tokens:hd?'30':'6',client_request_id:crypto.randomUUID()
+      duration:'4',resolution:model.split('-').pop(),aspect_ratio:'16:9',max_tokens:is25?'30':hd?'30':'6',client_request_id:crypto.randomUUID()
     });
     const response = await fetch('/api/workspace/video/run',{method:'POST',body:fields});
     const job = await response.json();
@@ -242,10 +257,10 @@ document.querySelector('#tests').addEventListener('click', async event => {
                 str(user.get("id")) == os.environ["KLING45_PILOT_TELEGRAM_ID"]
                 and chat.get("type") == "private"
                 and str(chat.get("id")) == str(user.get("id"))
-                and callback.get("data") == "seedance_prompt:done"
+                and (callback.get("data") == "seedance_prompt:done" or str(callback.get("data") or "").startswith("seedance25_confirm:run:"))
                 and monotonic() < prompt_until
             )
-            if allowed:
+            if allowed and callback.get("data") != "seedance_prompt:done":
                 prompt_until = 0.0
                 selected_until = 0.0
             return allowed
@@ -255,12 +270,13 @@ document.querySelector('#tests').addEventListener('click', async event => {
         if str(user.get("id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"] or chat.get("type") != "private":
             return False
         text = str(message.get("text") or "").strip().casefold()
-        if text in {"/seedance_fast", "/seedance_1080"}:
+        if text in {"/seedance_fast", "/seedance_1080", "/seedance25_480", "/seedance25_720"}:
+            is25 = text.startswith("/seedance25_")
             message.pop("text", None)
             message["web_app_data"] = {"data": json.dumps({
                 "type": "seedance_settings",
-                "provider": "seedance_kie",
-                "seedance_model": "seedance-kie-1080p" if text == "/seedance_1080" else "seedance-kie-480p",
+                "provider": "seedance25" if is25 else "seedance_kie",
+                "seedance_model": f"seedance25-{text[-3:]}p" if is25 else "seedance-kie-1080p" if text == "/seedance_1080" else "seedance-kie-480p",
                 "flow": "text",
                 "duration": 4,
                 "aspect_ratio": "16:9",
@@ -356,7 +372,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
             form = await request.form()
             prompt = str(form.get("prompt") or "").strip().casefold()
             if (
-                form.get("provider") != "seedance_kie" or form.get("model") not in {"seedance-kie-480p", "seedance-kie-1080p"}
+                (form.get("provider"), form.get("model")) not in {("seedance_kie","seedance-kie-480p"), ("seedance_kie","seedance-kie-1080p"), ("seedance25","seedance25-480p"), ("seedance25","seedance25-720p")}
                 or form.get("mode") != "text_to_video" or str(form.get("duration")) != "4"
                 or (TRIAL_PROMPTS.get(prompt) != "website" and prompt != FAILURE_PROMPT)
             ):
