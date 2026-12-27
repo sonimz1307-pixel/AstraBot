@@ -65,7 +65,11 @@ async def run_worker():
     from worker_gen import _handle_toapis_job
 
     install()
-    await adapter._routing_backend("toapis", model=adapter.FAST_MODEL)
+    from queue_redis import _queue_key, get_redis
+    redis = await get_redis()
+    for model in (adapter.FAST_MODEL, adapter.STANDARD_1080_MODEL):
+        variant = adapter.PROFILES[model].variant
+        await redis.set(_queue_key(f"control:seedance-{variant}-backend"), "toapis", nx=True)
     await adapter.consume((adapter.WEB_QUEUE, adapter.TELEGRAM_QUEUE), _handle_toapis_job)
 
 
@@ -131,7 +135,7 @@ def create_app():
 <label><input id="personal" type="checkbox" required> Даю <a href="https://nabex.ru/consent-personal-data.html" target="_blank" rel="noopener">согласие на обработку персональных данных</a>.</label>
 <button disabled>Подтвердить согласия на staging</button></form><p role="status">Проверяем вход через Telegram…</p>
 <section id="tests" hidden><h2>Video Studio · Seedance 2.0 Fast</h2>
-<label>Модель <select id="model"><option value="">Выберите модель</option><option value="seedance-kie-480p">Seedance 2.0 Fast · 480p · 4 секунды</option></select></label><button type="button" data-test="failure">Проверить возврат</button>
+<label>Модель <select id="model"><option value="">Выберите модель</option><option value="seedance-kie-480p">Seedance 2.0 Fast · 480p · 4 секунды</option><option value="seedance-kie-1080p">Seedance 2.0 Standard · 1080p · 4 s</option></select></label><button type="button" data-test="failure">Проверить возврат</button>
 <button type="button" data-test="video">Создать видео с роботом</button>
 <p id="generation" aria-live="polite"></p><video controls playsinline hidden style="width:100%"></video></section></main>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -192,10 +196,11 @@ document.querySelector('#tests').addEventListener('click', async event => {
   const status = document.querySelector('#generation');
   status.textContent = 'Отправляем задачу…';
   try {
+    const hd = document.querySelector('#model').value === 'seedance-kie-1080p';
     const fields = new URLSearchParams({
       provider:'seedance_kie',model:document.querySelector('#model').value,mode:'text_to_video',
       prompt:intent==='video'?'nabex fast website robot':'nabex fast simulated failure',
-      duration:'4',resolution:'480p',aspect_ratio:'16:9',max_tokens:'6',client_request_id:crypto.randomUUID()
+      duration:'4',resolution:hd?'1080p':'480p',aspect_ratio:'16:9',max_tokens:hd?'29':'6',client_request_id:crypto.randomUUID()
     });
     const response = await fetch('/api/workspace/video/run',{method:'POST',body:fields});
     const job = await response.json();
@@ -244,12 +249,12 @@ document.querySelector('#tests').addEventListener('click', async event => {
         if str(user.get("id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"] or chat.get("type") != "private":
             return False
         text = str(message.get("text") or "").strip().casefold()
-        if text == "/seedance_fast":
+        if text in {"/seedance_fast", "/seedance_1080"}:
             message.pop("text", None)
             message["web_app_data"] = {"data": json.dumps({
                 "type": "seedance_settings",
                 "provider": "seedance_kie",
-                "seedance_model": "seedance-kie-480p",
+                "seedance_model": "seedance-kie-1080p" if text == "/seedance_1080" else "seedance-kie-480p",
                 "flow": "text",
                 "duration": 4,
                 "aspect_ratio": "16:9",
@@ -270,7 +275,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
             isinstance(selection, dict)
             and selection.get("type") == "seedance_settings"
             and selection.get("provider") == "seedance_kie"
-            and selection.get("seedance_model") == "seedance-kie-480p"
+            and selection.get("seedance_model") in {"seedance-kie-480p", "seedance-kie-1080p"}
             and selection.get("flow") == "text"
             and str(selection.get("duration")) == "4"
         )
@@ -316,7 +321,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
                     if (
                         state.get("mode") == "seedance_t2v"
                         and settings.get("provider_kind") == "seedance_kie"
-                        and settings.get("seedance_model") == "seedance-kie-480p"
+                        and settings.get("seedance_model") in {"seedance-kie-480p", "seedance-kie-1080p"}
                         and settings.get("duration") == 4
                         and prompt in {FAILURE_PROMPT, "nabex fast telegram robot"}
                     ):
@@ -345,7 +350,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
             form = await request.form()
             prompt = str(form.get("prompt") or "").strip().casefold()
             if (
-                form.get("provider") != "seedance_kie" or form.get("model") != "seedance-kie-480p"
+                form.get("provider") != "seedance_kie" or form.get("model") not in {"seedance-kie-480p", "seedance-kie-1080p"}
                 or form.get("mode") != "text_to_video" or str(form.get("duration")) != "4"
                 or (TRIAL_PROMPTS.get(prompt) != "website" and prompt != FAILURE_PROMPT)
             ):

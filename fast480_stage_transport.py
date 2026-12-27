@@ -16,7 +16,7 @@ async def fixture(request):
     if request.method == "POST":
         payload = json.loads(request.content)
         prompt = payload.get("prompt")
-        if (payload.get("model") != "seedance-2-fast" or payload.get("resolution") != "480p"
+        if ((payload.get("model"), payload.get("resolution")) not in {("seedance-2-fast", "480p"), ("seedance-2", "1080p")}
                 or payload.get("duration") != 4 or prompt not in {*TRIAL_PROMPTS, FAILURE_PROMPT}):
             return httpx.Response(422)
         business = payload["client_business_id"]
