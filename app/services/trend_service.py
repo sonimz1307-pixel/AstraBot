@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, TypeVar
 from uuid import UUID, uuid4
 
+from random import uniform
 from time import sleep
 from httpx import ReadError, TransportError
 
@@ -107,14 +108,14 @@ _ReadResult = TypeVar("_ReadResult")
 
 
 def public_read(operation: str, read: Callable[[], _ReadResult]) -> _ReadResult:
-    """Retry public reads once, with one extra attempt for detail/media ReadError."""
+    """Retry public reads once, with one extra attempt for catalogue, detail and media ReadError."""
     for attempt in (1, 2, 3):
         try:
             return read()
         except Exception as exc:
             cause = exc.__cause__ if isinstance(exc, TrendError) and exc.__cause__ else exc
             retry = (isinstance(cause, TransportError) and attempt == 1) or (
-                operation in {"detail", "media"} and isinstance(cause, ReadError) and attempt == 2
+                operation in {"catalog", "detail", "media"} and isinstance(cause, ReadError) and attempt == 2
             )
             if not isinstance(exc, TrendError) or exc.status >= 500:
                 code = str(getattr(cause, "code", "") or "")
@@ -125,7 +126,10 @@ def public_read(operation: str, read: Callable[[], _ReadResult]) -> _ReadResult:
                 )
             if not retry:
                 raise
-            sleep(0.15 * attempt)
+            if operation in {"catalog", "detail"}:
+                sleep(0.25 * attempt + uniform(0, 0.2))
+            else:
+                sleep(0.15 * attempt)
     raise AssertionError("Public read retry exhausted")
 
 
