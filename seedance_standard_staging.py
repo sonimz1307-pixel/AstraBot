@@ -70,8 +70,7 @@ async def run_worker():
     for model in (adapter.FAST_MODEL, adapter.STANDARD_1080_MODEL):
         variant = adapter.PROFILES[model].variant
         await redis.set(_queue_key(f"control:seedance-{variant}-backend"), "toapis", nx=True)
-    from seedance_hd_acceptance import monitored
-    await asyncio.gather(monitored(), adapter.consume((adapter.WEB_QUEUE, adapter.TELEGRAM_QUEUE), _handle_toapis_job))
+    await adapter.consume((adapter.WEB_QUEUE, adapter.TELEGRAM_QUEUE), _handle_toapis_job)
 
 
 def create_app():

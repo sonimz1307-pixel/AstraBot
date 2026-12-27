@@ -712,9 +712,6 @@ async def tg_send_video_from_url(chat_id: int, video_url: str, caption: str = ""
         except Exception:
             ok = False
         if r.status_code < 300 and ok:
-            if os.getenv("RENDER_SERVICE_ID") == "srv-d8md6pjtqb8s73bugts0" and video_url.endswith("/staging/fixtures/standard-1080p.mp4"):
-                media = (j.get("result") or {}).get("video") or {}
-                print("HD_QA sendVideo receipt",media.get("width"),media.get("height"),media.get("duration"),flush=True)
             return
 
     # Keep large fallback videos out of the Python heap, including during upload.
