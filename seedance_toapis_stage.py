@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 from toapis_staging import STAGING_SERVICE, request_task, robot_payload
@@ -29,6 +30,46 @@ def enabled(model):
         and os.getenv("RENDER_SERVICE_ID") in STAGING_SERVICES
         and os.getenv("NABEX_STAGE_TOAPIS_STANDARD") == "1"
     )
+
+
+def _task_id(result):
+    value = result.get("id") if isinstance(result, dict) else None
+    if isinstance(value, str) and value.startswith("tsk_vid_") and value[8:].isalnum():
+        return value
+    return None
+
+
+async def _submit_or_lookup(key, payload):
+    """Resolve a lost response without issuing a second generation request."""
+    try:
+        created = await asyncio.to_thread(request_task, key, payload=payload)
+    except HTTPError as exc:
+        if exc.code < 500 and exc.code != 408:
+            raise
+        created = None
+    except (OSError, ValueError):
+        created = None
+
+    task_id = _task_id(created)
+    if task_id:
+        return task_id
+
+    business_id = payload["client_business_id"]
+    for attempt in range(4):
+        if attempt:
+            await asyncio.sleep(2)
+        try:
+            existing = await asyncio.to_thread(request_task, key, task_id=business_id)
+        except HTTPError as exc:
+            if exc.code < 500 and exc.code not in {404, 408}:
+                raise
+        except (OSError, ValueError):
+            pass
+        else:
+            task_id = _task_id(existing)
+            if task_id and existing.get("client_business_id") == business_id:
+                return task_id
+    raise RuntimeError("Staging ToAPIs submission is unresolved; reservation kept for review")
 
 
 async def run(input_payload, on_task_id):
@@ -60,9 +101,8 @@ async def run(input_payload, on_task_id):
             # An ambiguous submission keeps its reservation to prevent a second generation.
             if not await store.set(state_key, "reserved", nx=True):
                 raise RuntimeError("Staging ToAPIs: this test was already submitted")
-            created = await asyncio.to_thread(request_task, key, payload=payload)
-            task_id = created.get("id")
-        if not isinstance(task_id, str) or not task_id.startswith("tsk_vid_") or not task_id[8:].isalnum():
+            task_id = await _submit_or_lookup(key, payload)
+        if not _task_id({"id": task_id}):
             raise RuntimeError("Staging ToAPIs returned no valid task ID")
         if replay:
             if not await store.set(f"{state_key}:delivery-replay:{task_id}", "reserved", nx=True):
