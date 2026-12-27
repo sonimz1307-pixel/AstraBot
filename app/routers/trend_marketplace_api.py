@@ -125,6 +125,9 @@ _WAN3_SIGNED_IN_VERSIONS = {
     "2f5f2c11-6f38-4ae1-ba77-28a040833b8e": "5205fe43-4aec-49ec-aae4-a81d0f9eee00",
     "2a835a67-bdd3-4081-9e21-2a9e33d1c258": "981c7e4f-9865-46e5-a0a6-b7690e6c550a",
 }
+_MEETING_CARD = "de426c14-c2d8-40d3-a6b3-8eed0bd59d16"
+_MEETING_VERSION = "45fd7c42-8c89-4741-93cb-961e4887c1ee"
+_WAN3_MEETING_RELEASE = {**_WAN3_SIGNED_IN_VERSIONS, _MEETING_CARD: _MEETING_VERSION}
 
 
 def workshop_generation_enabled() -> bool:
@@ -163,13 +166,16 @@ def workshop_pilot(trend_id: str, user: dict) -> tuple[str, str] | None:
         if flag == _WAN3_PILOT_ENV and (
             len(accounts) != (1 if config.get("single_account") is True else 2)
             or len(set(accounts)) != len(accounts)
-            or len(cards) != 2 or len(versions) != 2 or len(set(versions.values())) != 2
+            or len(cards) != len(versions) or len(set(versions.values())) != len(versions)
+            or (len(versions) != 2 and versions != _WAN3_MEETING_RELEASE)
         ):
             raise ValueError("Invalid Wan3 pilot audience or card versions")
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise HTTPException(503, "Пилот Мастерской временно недоступен.") from exc
     account_id = str(user.get("workspace_user_id") or "")
-    signed_in_release = flag == _WAN3_PILOT_ENV and versions == _WAN3_SIGNED_IN_VERSIONS
+    signed_in_release = flag == _WAN3_PILOT_ENV and versions in (_WAN3_SIGNED_IN_VERSIONS, _WAN3_MEETING_RELEASE)
+    if signed_in_release and os.getenv("TREND_WAN3_MEETING_VERSION") == _MEETING_VERSION:
+        versions = _WAN3_MEETING_RELEASE
     account_allowed = account_id in accounts or (signed_in_release and re.fullmatch(r"[1-9][0-9]*", account_id))
     if not account_allowed or trend_id not in versions:
         raise HTTPException(403, "Запуск доступен только участникам пилота Мастерской.")
