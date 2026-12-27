@@ -28,6 +28,13 @@ async function section(name,append=false){
       const data=await api(`${API}?${params}`);state.items=append?[...state.items,...list(data)]:list(data);state.cursor=data.next_cursor;
       content.innerHTML=`<div class="tw-heading"><h2>${name==='moderation'?'Модерация':'Опубликованные тренды'}</h2>${button('Обновить','refresh','')}</div>${table(['Тренд','Автор','Версия / статус','Цена','Действия'],state.items.map(t=>[itemTitle(t),author(t),`${badge(t.draft_status || t.status)}<br><small>${esc(t.version_number || t.version?.version_number || '')}</small>`,(t.price_tokens ?? t.price?.total_tokens)!=null?`${n(t.price_tokens ?? t.price.total_tokens)} ток.`:`Наценка +${n(t.creator_markup_tokens)}`,button('Рассмотреть','review',t.id)]))}${state.cursor?button('Показать ещё','load-more',''):''}`;
     }
+    if(name==='preview'){
+      const data=await api(API+'?status=test_required');
+      if(state.section!==name)return;
+      const drafts=list(data).filter(t=>t.version?.preview_asset_id);
+      content.innerHTML='<h2>Предварительный просмотр</h2>'+table(['Черновик','Автор','Статус','Превью'],
+        drafts.map(t=>[itemTitle(t),author(t),badge(t.draft_status),button('Посмотреть','preview',t.id)]));
+    }
     if(name==='reports'){
       const data=await api(`${API}/reports`);state.items=list(data);
       content.innerHTML=`<div class="tw-heading"><h2>Жалобы</h2>${button('Обновить','refresh','')}</div>${table(['Дата','Тренд','Причина','Комментарий','Статус','Действия'],state.items.map(r=>[date(r.created_at),esc(r.trend_title || r.trend_id),esc(r.category),esc(r.comment || r.description),badge(r.status || 'open'),`${button('Открыть тренд','review',r.trend_id)} ${button('Рассмотрено','resolve-report',r.id)}`]))}`;
@@ -58,9 +65,10 @@ async function section(name,append=false){
 async function review(id){
   const data=await api(`${API}/${encodeURIComponent(id)}`);const raw=data.trend || data,t={...raw,...(raw.review_pending ? raw.review_metadata || {} : {})},v=data.version || t.version || {},r=data.recipe || v.recipe || v.recipe_json || {};
   state.detail={...data,trend:t,version:v,revision:data.revision ?? t.revision};
-  const preview=v.preview_asset_id ? `${API}/assets/${encodeURIComponent(v.preview_asset_id)}` : safeUrl(v.preview_url || data.preview_url || t.preview_url),cover=t.video_cover_asset_id ? `${API}/assets/${encodeURIComponent(t.video_cover_asset_id)}` : safeUrl(data.cover_url || t.cover_url);
+  const reviewAsset = (t.review_pending && t.author_preview_asset_id) || v.preview_asset_id;
+  const preview=reviewAsset ? `${API}/assets/${encodeURIComponent(reviewAsset)}` : safeUrl(v.preview_url || data.preview_url || t.preview_url),cover=t.video_cover_asset_id ? `${API}/assets/${encodeURIComponent(t.video_cover_asset_id)}` : safeUrl(data.cover_url || t.cover_url);
   const assets=r.fixed_assets || data.fixed_assets || [];
-  show(`<h2>${esc(t.title)}</h2><div class="tw-stack"><div class="tw-actions">${badge(t.review_pending ? 'moderation' : data.draft_status || v.status || t.status)}<span class="tw-muted">Автор: ${author(t)} · Версия ${esc(v.version_number || '')}</span></div>${preview?`<div class="tw-preview">${t.type==='video'?window.NabexTrendMedia.video(preview,cover):window.NabexTrendMedia.image(preview)}</div>`:'<div class="tw-note tw-error">Успешный тестовый результат не найден.</div>'}${t.type==='video' && cover?`<details><summary>Загруженная обложка</summary>${window.NabexTrendMedia.image(cover,{alt:"Обложка",variant:"thumb"})}</details>`:''}<p class="tw-description">${esc(t.description)}</p><p class="tw-muted">Тестовая генерация: ${esc(v.preview_generation_id || '—')}<br>Наценка: ${n(t.creator_markup_tokens)} токенов</p><details><summary>Рецепт и параметры</summary><pre class="tw-code">${esc(JSON.stringify({...r,slots:data.slots || r.slots || []},null,2))}</pre></details>${assets.length?`<details><summary>Постоянные референсы (${assets.length})</summary><div class="tw-actions">${assets.map((a,i)=>`<a class="tw-button tw-quiet tw-small" target="_blank" rel="noopener noreferrer" href="${API}/assets/${encodeURIComponent(a.asset_id)}">Открыть референс ${i+1}</a>`).join('')}</div></details>`:''}<label class="tw-field"><span>Причина решения / комментарий</span><textarea id="ta-moderation-reason" maxlength="2000" placeholder="Обязательна при отклонении или приостановке"></textarea></label><div class="tw-actions">${t.review_pending || (data.draft_status || v.status || t.status)==='moderation'?`${button('Одобрить','moderate',id,'','data-decision="approve"')}${button('Отклонить','moderate',id,'tw-danger','data-decision="reject"')}`:''}${t.status==='published'?button(t.featured?'Убрать из «Выбор Nabex»':'В «Выбор Nabex»','featured',id,'tw-quiet',`data-value="${!t.featured}"`):''}${t.status==='suspended'?button('Восстановить','moderate',id,'tw-quiet','data-decision="restore"'):button('Приостановить','moderate',id,'tw-danger','data-decision="suspend"')}</div></div>`);
+  show(`<h2>${esc(t.title)}</h2><div class="tw-stack"><div class="tw-actions">${badge(t.review_pending ? 'moderation' : data.draft_status || v.status || t.status)}<span class="tw-muted">Автор: ${author(t)} · Версия ${esc(v.version_number || '')}</span></div>${preview?`<div class="tw-preview">${t.type==='video'?window.NabexTrendMedia.video(preview,cover):window.NabexTrendMedia.image(preview)}</div>`:'<div class="tw-note tw-error">Успешный тестовый результат не найден.</div>'}${t.type==='video' && cover?`<details><summary>Загруженная обложка</summary>${window.NabexTrendMedia.image(cover,{alt:"Обложка",variant:"thumb"})}</details>`:''}<p class="tw-description">${esc(t.description)}</p><p class="tw-muted">Тестовая генерация: ${esc(v.preview_generation_id || '—')}<br>Наценка: ${n(t.creator_markup_tokens)} токенов</p><details><summary>Рецепт и параметры</summary><pre class="tw-code">${esc(JSON.stringify({...r,slots:data.slots || r.slots || []},null,2))}</pre></details>${assets.length?`<details><summary>Постоянные референсы (${assets.length})</summary><div class="tw-actions">${assets.map((a,i)=>`<a class="tw-button tw-quiet tw-small" target="_blank" rel="noopener noreferrer" href="${API}/assets/${encodeURIComponent(a.asset_id)}">Открыть референс ${i+1}</a>`).join('')}</div></details>`:''}<label class="tw-field"><span>Причина решения / комментарий</span><textarea id="ta-moderation-reason" maxlength="2000" placeholder="Обязательна при отклонении или приостановке"></textarea></label><div class="tw-actions">${t.review_pending || (data.draft_status || v.status || t.status)==='moderation'?`${button('Одобрить','moderate',id,'','data-decision="approve"')}${button('Отклонить','moderate',id,'tw-danger','data-decision="reject"')}`:''}${!t.review_pending && t.status==='published' && t.current_version_id===v.id && v.launch_review_required ? button('Разрешить запуск версии','moderate',id,'','data-decision="allow_launch"') : ''}${t.status==='published'?button(t.featured?'Убрать из «Выбор Nabex»':'В «Выбор Nabex»','featured',id,'tw-quiet',`data-value="${!t.featured}"`):''}${t.status==='suspended'?button('Восстановить','moderate',id,'tw-quiet','data-decision="restore"'):button('Приостановить','moderate',id,'tw-danger','data-decision="suspend"')}</div></div>`);
 }
 function creatorSignals(signals){
   if (!signals || typeof signals!=='object' || Array.isArray(signals)) return '<p class="tw-muted">Нет дополнительных сигналов проверки.</p>';
@@ -83,6 +91,20 @@ async function action(button){
  if(name==='close-dialog'){dialog.close();return;}
  if(name==='refresh')return section(state.section);
  if(name==='load-more')return section(state.section,true);
+ if(name==='preview'){
+   const draft=await api(API+'/'+encodeURIComponent(id));
+   if(state.section!=='preview')return;
+   if(draft.draft_status!=='test_required' || !draft.version?.preview_asset_id)
+     throw new Error('Версия черновика изменилась. Обновите список.');
+   const assetUrl=asset=>API+'/assets/'+encodeURIComponent(asset);
+   const cover=draft.video_cover_asset_id ? assetUrl(draft.video_cover_asset_id) : '';
+   const media=window.NabexTrendMedia;
+   const preview=assetUrl(draft.version.preview_asset_id);
+   show('<h2>'+esc(draft.title)+'</h2>'+badge(draft.draft_status)+
+     (cover?media.image(cover,{alt:'Обложка тренда',variant:'thumb'}):'')+
+     (draft.type==='video'?media.video(preview,cover):media.image(preview)));
+   return;
+ }
  if(name==='review')return review(id);
  if(name==='creator')return creator(id);
  if(name==='payout')return payout(id);
@@ -90,7 +112,7 @@ async function action(button){
  if(name==='creator-status'){const reason=$('#ta-freeze-form').elements.reason.value.trim();if(!reason)throw new Error('Укажите причину изменения статуса автора.');await api(`${API}/creators/${encodeURIComponent(id)}/status`,{status:button.dataset.status,reason});toast('Статус автора обновлён.');return creator(id);}
  if(name==='featured'){await api(`${API}/${encodeURIComponent(id)}/featured`,{featured:button.dataset.value==='true'});toast('Подборка обновлена.');return review(id);}
  if(name==='refund-dialog'){show(`<h2>Проверка операции</h2><p class="tw-muted">Проверьте генерацию у провайдера и историю оплаты. Возврат вернёт всё списание, включая наценку, и отменит доход автора.</p><form id="ta-refund-form" data-id="${esc(id)}" class="tw-stack"><label class="tw-field"><span>Основание возврата</span><textarea name="reason" required maxlength="2000"></textarea></label><button class="tw-button tw-danger">Подтвердить полный возврат</button></form>`);return;}
- if(name==='moderate'){const decision=button.dataset.decision,reason=$('#ta-moderation-reason').value.trim();if(['reject','suspend'].includes(decision) && !reason)throw new Error('Укажите причину решения.');await api(`${API}/${encodeURIComponent(id)}/moderate`,{action:decision,reason,revision:state.detail.revision});dialog.close();toast('Решение сохранено.');return section(state.section);}
+ if(name==='moderate'){const decision=button.dataset.decision,reason=$('#ta-moderation-reason').value.trim();if(['reject','suspend'].includes(decision) && !reason)throw new Error('Укажите причину решения.');await api(`${API}/${encodeURIComponent(id)}/moderate`,{action:decision,reason,revision:state.detail.revision,version_id:state.detail.version.id});dialog.close();toast('Решение сохранено.');return section(state.section);}
  if(name==='resolve-report'){await api(`${API}/reports/${encodeURIComponent(id)}`,{status:'resolved'});toast('Жалоба отмечена рассмотренной.');return section('reports');}
  if(name==='payout-action'){const decision=button.dataset.decision,note=$('#ta-payout-note').value.trim(),reference=$('#ta-payment-reference').value.trim();if(decision==='paid' && !reference)throw new Error('Укажите подтверждение фактически выполненного перевода.');if(decision==='reject' && !note)throw new Error('Укажите причину отклонения.');await api(`${API}/payouts/${encodeURIComponent(id)}`,{action:decision,note,payment_reference:reference});dialog.close();toast('Статус выплаты обновлён.');return section('payouts');}
 }
