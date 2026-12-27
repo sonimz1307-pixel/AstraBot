@@ -66,7 +66,7 @@ async def run_worker():
 def create_app():
     configure(STAGING_SERVICE)
     from fastapi import Request
-    from fastapi.responses import JSONResponse
+    from fastapi.responses import HTMLResponse, JSONResponse
     from app.services.workspace_auth import workspace_user_from_request
     from kling45_render_staging import create_app as create_existing_staging_app
     from main import app, process_telegram_update
@@ -77,6 +77,37 @@ def create_app():
     app.include_router(create_existing_staging_app().router)
     selected_until = 0.0
     prompt_until = 0.0
+
+    @app.get("/staging/seedance-consent", response_class=HTMLResponse)
+    def seedance_consent():
+        return HTMLResponse("""<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Согласия Workspace · NABEX staging</title>
+<style>body{font:1rem system-ui;margin:3rem auto;padding:0 1rem;max-width:42rem}label{display:block;margin:1rem 0}button{padding:.65rem}</style>
+<main><h1>Согласия Workspace</h1><p>Тестовая среда NABEX</p>
+<form><label>Сессия staging <input id="session" type="password" autocomplete="off" required></label>
+<label><input id="terms" type="checkbox" required> Принимаю <a href="https://nabex.ru/terms.html" target="_blank" rel="noopener">условия</a> и ознакомился с <a href="https://nabex.ru/privacy.html" target="_blank" rel="noopener">политикой конфиденциальности</a>.</label>
+<label><input id="personal" type="checkbox" required> Даю <a href="https://nabex.ru/consent-personal-data.html" target="_blank" rel="noopener">согласие на обработку персональных данных</a>.</label>
+<button>Подтвердить согласия на staging</button></form><p role="status"></p></main>
+<script>
+document.querySelector('form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const status = document.querySelector('[role=status]');
+  const session = document.querySelector('#session');
+  const button = event.currentTarget.querySelector('button');
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/workspace/legal/accept-current', {
+      method:'POST', headers:{'Content-Type':'application/json', Authorization:'Bearer '+session.value},
+      body:JSON.stringify({terms_accepted:document.querySelector('#terms').checked, personal_data_accepted:document.querySelector('#personal').checked})
+    });
+    const data = await response.json();
+    if (!response.ok || !data.legal_status?.complete) throw Error('Согласия не сохранены. Код ответа '+response.status+'.');
+    session.value = '';
+    status.textContent = 'Согласия сохранены в тестовой базе NABEX.';
+  } catch (error) { status.textContent = error.message; button.disabled = false; }
+});
+</script></html>""", headers={"Cache-Control": "private, no-store"})
 
     def allowed_telegram_update(update):
         nonlocal selected_until, prompt_until
@@ -138,6 +169,15 @@ def create_app():
 
     async def restrict(request: Request, call_next):
         path = request.url.path
+        if path == "/api/workspace/legal/accept-current" and request.method == "POST":
+            user = workspace_user_from_request(request)
+            if (
+                request.headers.get("origin") != "https://nabex-backend-stage.onrender.com"
+                or not user
+                or str(user.get("telegram_user_id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"]
+            ):
+                return JSONResponse({"detail": "Staging account required"}, status_code=403)
+            return await call_next(request)
         if path == "/staging/telegram/trends" and request.method == "POST":
             header = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
             if compare_digest(sha256(header.encode()).hexdigest(), SECRET_HASH):
