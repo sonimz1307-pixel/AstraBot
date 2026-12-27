@@ -1,0 +1,81 @@
+"""Offline contract for independent Seedance routes and recovery after rollback."""
+import json
+import os
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import seedance_standard_toapis as adapter
+
+
+class FastAdapterTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.values = {}
+
+        async def put(key, value, nx=False, **kwargs):
+            if nx and key in self.values:
+                return False
+            self.values[key] = value
+            return True
+
+        redis = SimpleNamespace(get=AsyncMock(side_effect=self.values.get), set=put)
+        queue = SimpleNamespace(get_redis=AsyncMock(return_value=redis), _queue_key=str)
+        self.enterContext(patch.dict(sys.modules, {"queue_redis": queue}))
+
+    async def test_routes_are_independent(self):
+        fast, standard = adapter.FAST_MODEL, adapter.STANDARD_MODEL
+        for model in (fast, standard):
+            self.assertEqual(await adapter.choose_backend("seedance_kie", model), "kie")
+        await adapter._routing_backend("toapis", model=fast)
+        self.assertEqual(await adapter.choose_backend("seedance_kie", standard), "kie")
+        self.assertEqual(await adapter.choose_backend("seedance_kie", fast), "toapis")
+        await adapter._routing_backend("toapis", model=standard)
+        await adapter._routing_backend("kie", model=fast)
+        self.assertEqual(await adapter.choose_backend("seedance_kie", standard), "toapis")
+        self.assertEqual(await adapter.choose_backend("seedance_kie", fast), "kie")
+
+    async def test_fast_credentials_and_resume(self):
+        source = dict(prompt="NABEX robot", duration=4, generate_audio=False,
+                      resolution="480p", aspect_ratio="16:9")
+        fast = adapter.FAST_MODEL
+        task = "tsk_vid_fixture"
+        url = "https://files.toapis.com/fixture.mp4"
+        methods = []
+
+        def provider(request):
+            methods.append(request.method)
+            self.assertEqual(request.headers["Authorization"], "Bearer fast-fixture")
+            if request.method == "POST":
+                payload = json.loads(request.content)
+                self.assertEqual(payload, dict(source, model="seedance-2-fast",
+                                               client_business_id="nabex-seedance-fast-fixture"))
+                return httpx.Response(200, json={"id": task})
+            self.assertTrue(request.url.path.endswith("/" + task))
+            return httpx.Response(200, json={"id": task, "status": "completed",
+                                             "result": {"data": [{"url": url}]}})
+
+        client = httpx.AsyncClient
+        self.enterContext(patch.object(httpx, "AsyncClient",
+                          side_effect=lambda **kw: client(transport=httpx.MockTransport(provider), **kw)))
+        self.enterContext(patch.dict(os.environ, {"TOAPIS_SEEDANCE_KEY": "standard-fixture",
+                                                  "TOAPIS_SEEDANCE_FAST_KEY": ""}))
+        with self.assertRaises(adapter.ToAPIsPending):
+            adapter._client(fast)
+        os.environ["TOAPIS_SEEDANCE_FAST_KEY"] = "fast-fixture"
+        await adapter._routing_backend("toapis", model=fast)
+
+        async def interrupt_after_acceptance(task_id):
+            self.assertEqual(task_id, task)
+            raise RuntimeError("worker stopped")
+
+        with self.assertRaisesRegex(RuntimeError, "worker stopped"):
+            await adapter.run(source, job_id="fixture", model=fast, on_task_id=interrupt_after_acceptance)
+        await adapter._routing_backend("kie", model=fast)
+        self.assertEqual(await adapter.run(source, job_id="fixture", model=fast, on_task_id=None), url)
+        self.assertEqual(await adapter.resume(task, model=fast), url)
+        self.assertEqual(methods, ["POST", "GET", "GET"])
+        with self.assertRaises(adapter.ToAPIsFailed):
+            adapter._payload(dict(source, resolution="720p"), "fixture", fast)
+        self.assertEqual(adapter._payload(dict(source, resolution="720p"), "fixture")["model"], "seedance-2")

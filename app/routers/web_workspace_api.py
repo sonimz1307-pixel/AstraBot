@@ -3485,7 +3485,7 @@ async def _run_workspace_video_job(
         elif provider == "seedance_kie":
             toapis_options = {"toapis_job_id": job_id} if seedance_backend == "toapis" else {}
             if toapis_options and resume_task_id:
-                provider_video_url = await seedance_standard_toapis.resume(resume_task_id)
+                provider_video_url = await seedance_standard_toapis.resume(resume_task_id, model=model)
             elif mode == "image_to_video":
                 if not (reference_images or start_frame or last_frame):
                     raise RuntimeError("Для Seedance 2.0 Image→Video нужен хотя бы один image reference")

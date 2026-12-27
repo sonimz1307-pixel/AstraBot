@@ -604,7 +604,7 @@ async def _run_seedance_task(
         from seedance_standard_toapis import ToAPIsFailed, ToAPIsPending, run
 
         try:
-            return await run(input_payload, job_id=toapis_job_id, on_task_id=on_task_id)
+            return await run(input_payload, model=model, job_id=toapis_job_id, on_task_id=on_task_id)
         except (ToAPIsFailed, ToAPIsPending):
             raise
         except Exception as exc:
