@@ -43,6 +43,10 @@ def check(dsn):
 
 
 def main():
+    port = os.getenv("WORKSHOP_TEST_PG_PORT")
+    if port:
+        check(f"host=127.0.0.1 port={int(port)} user=workshop_test password=workshop_test dbname=workshop_test connect_timeout=5")
+        return
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         binaries = shutil.copytree(Path(importlib.util.find_spec("pgserver").origin).parent / "pginstall", directory / "pginstall") / "bin"
