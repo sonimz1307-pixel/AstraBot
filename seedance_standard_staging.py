@@ -76,7 +76,8 @@ async def run_worker():
 def create_app():
     configure(STAGING_SERVICE)
     from fastapi import HTTPException, Request
-    from fastapi.responses import HTMLResponse, JSONResponse
+    from pathlib import Path
+    from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
     from app.services.workspace_account_service import get_or_create_workspace_account_for_telegram
     from app.services.workspace_auth import create_access_token, workspace_user_from_request
     from app.routers.web_workspace_api import _set_workspace_session_cookie
@@ -122,6 +123,11 @@ def create_app():
         response = JSONResponse({"ok": True}, headers={"Cache-Control": "private, no-store"})
         _set_workspace_session_cookie(response, create_access_token(user={**account, "linked_telegram_user_id": user["id"]}, ttl_seconds=900))
         return response
+
+    @app.get("/staging/fixtures/standard-1080p.mp4")
+    def standard_hd_fixture():
+        path = Path(__file__).parent / "tests" / "fixtures" / "standard-1080p-stage.mp4"
+        return FileResponse(path, media_type="video/mp4")
 
     @app.get("/staging/seedance-consent", response_class=HTMLResponse)
     def seedance_consent():
@@ -200,7 +206,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
     const fields = new URLSearchParams({
       provider:'seedance_kie',model:document.querySelector('#model').value,mode:'text_to_video',
       prompt:intent==='video'?'nabex fast website robot':'nabex fast simulated failure',
-      duration:'4',resolution:hd?'1080p':'480p',aspect_ratio:'16:9',max_tokens:hd?'29':'6',client_request_id:crypto.randomUUID()
+      duration:'4',resolution:hd?'1080p':'480p',aspect_ratio:'16:9',max_tokens:hd?'30':'6',client_request_id:crypto.randomUUID()
     });
     const response = await fetch('/api/workspace/video/run',{method:'POST',body:fields});
     const job = await response.json();

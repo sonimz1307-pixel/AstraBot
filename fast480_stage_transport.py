@@ -21,7 +21,7 @@ async def fixture(request):
             return httpx.Response(422)
         business = payload["client_business_id"]
         task = "tsk_vid_" + sha256(business.encode()).hexdigest()[:32]
-        row = json.dumps({"id": task, "client_business_id": business, "prompt": prompt})
+        row = json.dumps({"id": task, "client_business_id": business, "prompt": prompt, "resolution": payload["resolution"]})
         for key in (business, task):
             await redis.set(prefix + key, row, ex=86400)
         return httpx.Response(200, json={"id": task})
@@ -33,6 +33,9 @@ async def fixture(request):
     prompt = row.pop("prompt")
     if prompt == FAILURE_PROMPT:
         row["status"] = "failed"
+    elif row.get("resolution") == "1080p":
+        url = "https://nabex-backend-stage.onrender.com/staging/fixtures/standard-1080p.mp4"
+        row.update(status="completed", result={"data": [{"url": url}]})
     else:
         from billing_db import supabase
         path = os.environ["KLING45_PILOT_TELEGRAM_ID"] + "/qa/nabex-fast480-bae8f19c8b.mp4"
@@ -47,5 +50,5 @@ async def fixture(request):
 def install():
     if os.environ.get("RENDER_SERVICE_ID") != "srv-d8md6pjtqb8s73bugts0":
         raise RuntimeError("Staging worker required")
-    adapter.MEDIA_HOSTS = {DATABASE_HOST}
+    adapter.MEDIA_HOSTS = {DATABASE_HOST, "nabex-backend-stage.onrender.com"}
     adapter._client = lambda model: httpx.AsyncClient(transport=httpx.MockTransport(fixture))
