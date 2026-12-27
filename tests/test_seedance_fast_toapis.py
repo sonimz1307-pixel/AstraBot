@@ -36,6 +36,27 @@ class FastAdapterTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await adapter.choose_backend("seedance_kie", standard), "toapis")
         self.assertEqual(await adapter.choose_backend("seedance_kie", fast), "kie")
 
+    async def test_standard_1080p_rollback_is_independent(self):
+        model = adapter.STANDARD_1080_MODEL
+        for other in (adapter.STANDARD_MODEL, adapter.FAST_MODEL):
+            await adapter._routing_backend("toapis", model=other)
+        self.assertEqual(await adapter.choose_backend("seedance_kie", model), "kie")
+        await adapter._routing_backend("toapis", model=model)
+        self.assertEqual(await adapter.choose_backend("seedance_kie", model), "toapis")
+
+        source = dict(prompt="NABEX robot", duration=4, resolution="1080p",
+                      generate_audio=False, aspect_ratio="16:9")
+        payload = adapter._payload(source, "test-standard-hd", model)
+        self.assertEqual(payload, dict(source, model="seedance-2", client_business_id="test-standard-hd"))
+        self.assertEqual(adapter.PROFILES[model].key_env, "TOAPIS_SEEDANCE_KEY")
+        with self.assertRaises(adapter.ToAPIsFailed):
+            adapter._payload(dict(source, resolution="720p"), "test-standard-hd", model)
+
+        await adapter._routing_backend("kie", model=model)
+        self.assertEqual(await adapter.choose_backend("seedance_kie", model), "kie")
+        for other in (adapter.STANDARD_MODEL, adapter.FAST_MODEL):
+            self.assertEqual(await adapter.choose_backend("seedance_kie", other), "toapis")
+
     async def test_fast_credentials_and_resume(self):
         source = dict(prompt="NABEX robot", duration=4, generate_audio=False,
                       resolution="480p", aspect_ratio="16:9")
