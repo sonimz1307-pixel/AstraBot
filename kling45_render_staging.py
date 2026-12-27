@@ -132,6 +132,8 @@ def create_app():
     )
     from workshop_staging_editor import router as workshop_editor
     app.include_router(workshop_editor)
+    from toapis_video_staging_ui import video_studio_router
+    app.include_router(video_studio_router(store))
     return app
 
 
