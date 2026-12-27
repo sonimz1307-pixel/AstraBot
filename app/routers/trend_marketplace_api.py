@@ -395,10 +395,20 @@ def creator_asset(asset_id: str, request: Request, display: str = "", user: dict
             "Cache-Control": "private, no-store", "Vary": "Cookie, Authorization",
             "Referrer-Policy": "no-referrer",
         })
-    row = assets.get_owned_asset(asset_id, owner)
-    if display and row.get("result_type") == "image":
-        from app.services.trend_media import response
-        return response(row, display, request)
+    if display:
+        def read_display():
+            row = assets.get_owned_asset(asset_id, owner)
+            if row.get("result_type") != "image":
+                return row
+            from app.services.trend_media import response
+            return response(row, display, request)
+
+        display_result = svc.public_read("media", read_display)
+        if isinstance(display_result, Response):
+            return display_result
+        row = display_result
+    else:
+        row = assets.get_owned_asset(asset_id, owner)
     bucket, key = assets._check_asset_location(row)
     raw = bytes(assets._client().storage.from_(bucket).download(key))
     return Response(raw, media_type=row["content_type"], headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'"})
