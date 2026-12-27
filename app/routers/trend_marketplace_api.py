@@ -123,6 +123,10 @@ def require_workshop_admission(user: dict | None = Depends(get_optional_workspac
 _SEEDANCE_PILOT_ENV = "TREND_SEEDANCE_PILOT"
 _WAN3_PILOT_ENV = "TREND_WAN3_PILOT"
 _PILOT_FLAGS = {_SEEDANCE_PILOT_ENV: "seedance25", _WAN3_PILOT_ENV: "wan3"}
+_WAN3_SIGNED_IN_VERSIONS = {
+    "2f5f2c11-6f38-4ae1-ba77-28a040833b8e": "5205fe43-4aec-49ec-aae4-a81d0f9eee00",
+    "2a835a67-bdd3-4081-9e21-2a9e33d1c258": "981c7e4f-9865-46e5-a0a6-b7690e6c550a",
+}
 
 
 def workshop_generation_enabled() -> bool:
@@ -168,7 +172,11 @@ def _pilot_scope(user: dict, *, single_author: bool = False):
         raise HTTPException(503, "Пилот Мастерской временно недоступен.") from exc
     if single_author and (flag != _WAN3_PILOT_ENV or config.get("single_account") is not True):
         raise HTTPException(403, "Авторские тестовые запуски в пилоте отключены.")
-    if str(user.get("workspace_user_id") or "") not in accounts:
+    account_id = str(user.get("workspace_user_id") or "")
+    signed_in_release = (
+        flag == _WAN3_PILOT_ENV and not single_author and versions == _WAN3_SIGNED_IN_VERSIONS
+    )
+    if account_id not in accounts and not (signed_in_release and re.fullmatch(r"[1-9][0-9]*", account_id)):
         raise HTTPException(403, "Запуск доступен только участникам пилота Мастерской.")
     return versions, _PILOT_FLAGS[flag]
 
