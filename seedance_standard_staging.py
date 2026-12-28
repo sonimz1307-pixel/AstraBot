@@ -74,10 +74,12 @@ async def run_worker():
         await redis.set(_queue_key(f"control:seedance-{variant}-backend"), "toapis", nx=True)
     from worker_redactor import _seedance25_worker_slot
     from nano_pro_stage import consume
+    from nano_pro_ui_stage import consume_ui
     for model in ("seedance25-480p", "seedance25-720p"):
         await adapter._routing_backend("toapis", model=model)
     await asyncio.gather(
         consume("site"), consume("telegram"),
+        consume_ui("site"), consume_ui("telegram"),
         consume_toapis_queues(GenQueueControl(redis, "gen"), WorkerActivity(),
                               asyncio.Semaphore(MAX_CONCURRENCY)),
         _seedance25_worker_slot(1),
@@ -110,6 +112,10 @@ def create_app():
     app.include_router(create_existing_staging_app().router)
     from nano_pro_stage import routes
     routes(app)
+    from fastapi.staticfiles import StaticFiles
+    from nano_pro_ui_stage import bind_api, TEST_PROMPT, FAIL_PROMPT
+    bind_api()
+    app.mount("/staging/image-studio", StaticFiles(directory=Path(__file__).parent / "web_workspace_frontend", html=True))
     from kling45_render_staging import _store
     from toapis_video_staging_ui import magi2_video_studio_router
     app.include_router(magi2_video_studio_router(_store(), magi2_trial_key))
@@ -164,7 +170,7 @@ def create_app():
 <label><input id="terms" type="checkbox" required> Принимаю <a href="https://nabex.ru/terms.html" target="_blank" rel="noopener">условия</a> и ознакомился с <a href="https://nabex.ru/privacy.html" target="_blank" rel="noopener">политикой конфиденциальности</a>.</label>
 <label><input id="personal" type="checkbox" required> Даю <a href="https://nabex.ru/consent-personal-data.html" target="_blank" rel="noopener">согласие на обработку персональных данных</a>.</label>
 <button disabled>Подтвердить согласия на staging</button></form><p role="status">Проверяем вход через Telegram…</p>
-<section id="tests" hidden><h2>Video Studio · Seedance</h2>
+<section id="tests" hidden><a href="/staging/image-studio/#workspace">Открыть Image Studio</a><h2>Video Studio · Seedance</h2>
 <label>Модель <select id="model"><option value="">Выберите модель</option><option value="seedance-kie-480p">Seedance 2.0 Fast · 480p · 4 секунды</option><option value="seedance-kie-1080p">Seedance 2.0 Standard · 1080p · 4 s</option><option value="seedance25-480p">Seedance 2.5 · 480p · 4 s</option><option value="seedance25-720p">Seedance 2.5 · 720p · 4 s</option></select></label><button type="button" data-test="failure">Проверить возврат</button>
 <button type="button" data-test="video">Создать видео с роботом</button>
 <p id="generation" aria-live="polite"></p><video controls playsinline hidden style="width:100%"></video></section></main>
@@ -268,8 +274,9 @@ document.querySelector('#tests').addEventListener('click', async event => {
                 str(user.get("id")) == os.environ["KLING45_PILOT_TELEGRAM_ID"]
                 and chat.get("type") == "private"
                 and str(chat.get("id")) == str(user.get("id"))
-                and (callback.get("data") == "seedance_prompt:done" or str(callback.get("data") or "").startswith("seedance25_confirm:run:"))
-                and monotonic() < prompt_until
+                and (not str(callback.get("data") or "").startswith("nbpn:") or _ensure_state(int(user["id"]), int(user["id"])).get("mode") == "nano_banana_pro_new")
+                and (callback.get("data") == "seedance_prompt:done" or str(callback.get("data") or "").startswith(("seedance25_confirm:run:", "nbpn:res:", "nbpn:aspect:")))
+                and (str(callback.get("data") or "").startswith("nbpn:") or monotonic() < prompt_until)
             )
             if allowed and callback.get("data") != "seedance_prompt:done":
                 prompt_until = 0.0
@@ -320,6 +327,18 @@ document.querySelector('#tests').addEventListener('click', async event => {
     async def restrict(request: Request, call_next):
         nonlocal selected_until, prompt_until
         path = request.url.path
+        if path == "/api/workspace/image/run" and request.method == "POST":
+            user = workspace_user_from_request(request)
+            if not user or str(user.get("telegram_user_id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"] or request.headers.get("origin") != stage_origin:
+                return JSONResponse({"detail": "Staging pilot required"}, status_code=403)
+            await request.body()
+            form = await request.form()
+            if (form.get("provider") != "nano_banana_pro_new" or form.get("mode") != "text_to_image"
+                    or form.get("prompt") not in {TEST_PROMPT, FAIL_PROMPT} or form.get("resolution") not in {"1K","2K","4K"}):
+                return JSONResponse({"detail":"Nano Pro staging fixture required"}, status_code=400)
+            return await call_next(request)
+        if request.method == "GET" and (path == "/api/workspace/me" or path.startswith("/api/workspace/image/history")):
+            return await call_next(request)
         if path.startswith("/staging/") and request.method != "GET" and path not in {
             "/staging/seedance-consent/session", "/staging/telegram/trends", "/staging/nano-pro/run",
         }:
@@ -362,6 +381,13 @@ document.querySelector('#tests').addEventListener('click', async event => {
                     if case in CASES:
                         await enqueue("telegram", case)
                     return JSONResponse({"ok": True})
+                if pilot and message.get("text") in {"🍌 Nano Banana Pro - NEW", "Nano Banana Pro - NEW", TEST_PROMPT, FAIL_PROMPT}:
+                    if message.get("text") in {TEST_PROMPT, FAIL_PROMPT} and _ensure_state(int(sender["id"]),int(sender["id"])).get("mode") != "nano_banana_pro_new":
+                        return JSONResponse({"ok": True})
+                    return JSONResponse(await process_telegram_update(update))
+                if pilot and command == "/nano_menu":
+                    return JSONResponse({"method":"sendMessage","chat_id":chat["id"],"text":"Выберите модель",
+                                         "reply_markup":{"keyboard":[["🍌 Nano Banana Pro - NEW"]],"resize_keyboard":True}})
                 if command == "/seedance_run" and pilot and monotonic() < prompt_until:
                     uid = int(sender["id"])
                     state = _ensure_state(uid, uid)

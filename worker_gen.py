@@ -1338,7 +1338,8 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 pass
 
             try:
-                add_tokens(user_id, cost, reason="nano_banana_pro_new_refund")
+                from nano_pro_refund import refund
+                refund(user_id, cost, job["job_id"], "nano_banana_pro_new_refund")
             except Exception:
                 pass
 

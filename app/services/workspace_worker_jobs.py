@@ -1885,7 +1885,10 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 "updated_at": ww._utc_now_iso(),
             })
             raise
-        if charge_tokens > 0:
+        if provider == "nano_banana_pro_new" and charge_tokens > 0:
+            from nano_pro_refund import refund
+            refund(user_id, charge_tokens, charge_ref_id, refund_reason)
+        elif charge_tokens > 0:
             try:
                 try:
                     ww.add_tokens(user_id, charge_tokens, reason=refund_reason, ref_id=charge_ref_id or ww.uuid4().hex, meta={"origin": "workspace_image", "error": str(e)[:300], "generation_id": generation_id})

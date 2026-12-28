@@ -18,7 +18,7 @@ KIE_NBP_NEW_MAX_WAIT_SECONDS = float(os.getenv("KIE_NANO_BANANA_PRO_NEW_MAX_WAIT
 TELEGRAM_BOT_TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
 TELEGRAM_API_BASE = (os.getenv("TELEGRAM_API_BASE") or "https://api.telegram.org").rstrip("/")
 
-_ALLOWED_RESOLUTIONS = {"2K", "4K"}
+_ALLOWED_RESOLUTIONS = {"1K", "2K", "4K"}
 _ALLOWED_ASPECT_RATIOS = {"1:1", "4:5", "9:16", "16:9"}
 _ALLOWED_OUTPUT_FORMATS = {"png", "jpg", "jpeg"}
 _POLLING_STATES = {"waiting", "queuing", "generating", "processing", "pending", "submitted"}

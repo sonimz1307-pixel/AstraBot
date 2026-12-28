@@ -1,10 +1,11 @@
 
-const FIXED_API_BASE = window.location.hostname === 'nabex-gpt-image26-staging-fqw8.onrender.com'
+const FIXED_API_BASE = window.location.hostname === 'nabex-backend-stage.onrender.com' ? window.location.origin : window.location.hostname === 'nabex-gpt-image26-staging-fqw8.onrender.com'
   ? 'https://nabex-gpt-image26-backend-staging-fqw8.onrender.com'
   : 'https://nabex.ru';
 const DEFAULT_API_BASE = FIXED_API_BASE;
 try { localStorage.removeItem('astrabot:apiBaseUrl'); } catch {}
-const DEFAULT_AUTH_TOKEN = localStorage.getItem('astrabot:authToken') || '';
+const STAGE_COOKIE_SESSION = window.location.hostname === 'nabex-backend-stage.onrender.com';
+const DEFAULT_AUTH_TOKEN = STAGE_COOKIE_SESSION ? 'stage-cookie' : localStorage.getItem('astrabot:authToken') || '';
 const DEFAULT_ME = JSON.parse(localStorage.getItem('astrabot:me') || 'null');
 const DEFAULT_VIDEO_STATE = JSON.parse(localStorage.getItem('astrabot:videoState') || '{}');
 const DEFAULT_IMAGE_STATE = JSON.parse(localStorage.getItem('astrabot:imageState') || '{}');
@@ -1973,7 +1974,7 @@ async function apiFetch(path, options = {}) {
   if (!base) throw new Error('API Base URL is empty');
 
   const headers = new Headers(options.headers || {});
-  if (state.authToken && !headers.has('Authorization')) {
+  if (!STAGE_COOKIE_SESSION && state.authToken && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${state.authToken}`);
   }
 
@@ -2413,7 +2414,8 @@ function syncImageSelection() {
   if (!modeIds.includes(state.image.mode)) state.image.mode = modeIds[0];
 
   if (state.image.provider === 'nano_banana_2' || state.image.provider === 'nano_banana_pro_new') {
-    if (!['2K', '4K'].includes(String(state.image.resolution || '2K'))) state.image.resolution = '2K';
+    const allowedSizes = state.image.provider === 'nano_banana_pro_new' ? ['1K','2K','4K'] : ['2K','4K'];
+    if (!allowedSizes.includes(String(state.image.resolution || '2K'))) state.image.resolution = '2K';
     const allowedAspect = state.image.mode === 'image_to_image'
       ? ['match_input_image', '16:9', '9:16', '1:1', '4:5']
       : ['16:9', '9:16', '1:1', '4:5'];
@@ -8457,7 +8459,7 @@ function renderImageModeFields() {
   const isNanoBananaProNew = state.image.provider === 'nano_banana_pro_new';
   const isKieNanoBanana = isNanoBanana2 || isNanoBananaProNew;
   const isSeedream = state.image.provider === 'seedream';
-  const resolutionOptions = isKieNanoBanana
+  const resolutionOptions = isNanoBananaProNew ? [['1K','1K'],['2K','2K'],['4K','4K']] : isKieNanoBanana
     ? [['2K','2K • 1 ток.'],['4K','4K • 2 ток.']]
     : [['1K','1K'],['2K','2K']];
   const aspectOptions = isKieNanoBanana
