@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import time
 from typing import Any, Dict
+from urllib.parse import parse_qsl
 
 
 class TelegramWebAuthError(ValueError):
@@ -72,3 +74,23 @@ def validate_telegram_login_data(auth_data: Dict[str, Any], *, bot_token: str | 
         "photo_url": str(raw.get("photo_url") or "") or None,
         "auth_date": auth_date,
     }
+
+
+def validate_telegram_init_data(raw: str, token: str, *, now: float | None = None) -> dict:
+    pairs = parse_qsl(raw, keep_blank_values=True, max_num_fields=32)
+    if not token or not pairs or len({k for k, _ in pairs}) != len(pairs):
+        raise ValueError("Откройте мини-приложение из Telegram-бота.")
+    data = dict(pairs)
+    signature = data.pop("hash", "")
+    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+    check = "\n".join(f"{k}={v}" for k, v in sorted(data.items()))
+    expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+    if len(signature) != 64 or not hmac.compare_digest(expected.encode(), signature.encode()):
+        raise ValueError("Не удалось подтвердить вход через Telegram.")
+    age = (time.time() if now is None else now) - int(data.get("auth_date") or 0)
+    if not -60 <= age <= 86400:
+        raise ValueError("Вход устарел. Заново откройте мини-приложение из бота.")
+    user = json.loads(data.get("user") or "{}")
+    if not isinstance(user, dict) or isinstance(user.get("id"), bool) or int(user.get("id") or 0) <= 0:
+        raise ValueError("Пользователь Telegram не подтверждён.")
+    return user

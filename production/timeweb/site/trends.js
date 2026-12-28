@@ -1,4 +1,4 @@
-/* Nabex Trend Marketplace. Cookie auth; all prices and generation recipes resolve on the server. */
+/* Nabex Trend Marketplace. Prices and generation recipes resolve on the server. */
 (() => {
   'use strict';
   const $ = (q, root = document) => root.querySelector(q);
@@ -6,6 +6,22 @@
   const dialog = $('#tw-dialog');
   const API = '/api/trends';
   const CREATOR = '/api/creator';
+  const telegramAuthPath = '/api/workspace/auth/telegram/webapp';
+  const telegramSessionKey = 'nabex:workshopTelegramSession';
+  const nativeTelegram = window.TelegramWebviewProxy?.postEvent
+    || window.webkit?.messageHandlers?.performAction?.postMessage;
+  let telegramSession = '';
+  if (nativeTelegram) {
+    try { telegramSession = sessionStorage.getItem(telegramSessionKey) || ''; } catch {}
+  }
+
+  function setTelegramSession(token) {
+    telegramSession = token;
+    try {
+      if (token) sessionStorage.setItem(telegramSessionKey, token);
+      else sessionStorage.removeItem(telegramSessionKey);
+    } catch {}
+  }
   const intentMemory = new Map();
   const buyerFilePreviews = new Map();
   const state = {user: null, config: {}, models: [], items: [], detail: null, editor: null, step: 0, quote: null, quoteRequest: 0, inputs: {}, busy: false, formTask: null, view: '', polls: new Set()};
@@ -62,6 +78,8 @@
   }
   async function api(path, body, method, signal) {
     const options = {method: method || (body === undefined ? 'GET' : 'POST'), credentials:'include', cache:'no-store', headers:{Accept:'application/json'}, signal};
+    const session = path.startsWith('/api/') && path !== telegramAuthPath ? telegramSession : '';
+    if (session) options.headers.Authorization = 'Bearer ' + session;
     if (body !== undefined) { options.body = body instanceof FormData ? body : JSON.stringify(body); if (!(body instanceof FormData)) options.headers['Content-Type'] = 'application/json'; }
     const response = await fetch(path, options);
     const data = await response.json().catch(() => {
@@ -69,6 +87,7 @@
       return {};
     });
     if (!response.ok) {
+      if (response.status === 401 && session && session === telegramSession) setTelegramSession('');
       const detail = data.detail || data.message || data.error;
       const message = typeof detail === 'string' ? detail : detail?.message || (Array.isArray(detail) ? 'Проверьте заполнение полей.' : `Не удалось выполнить действие (${response.status}).`);
       const error = new Error(message); error.status = response.status; error.data = data; throw error;
@@ -874,6 +893,7 @@
     // An old published preview must never qualify a new draft for publication.
     return ['ready_for_review','rejected','published','hidden'].includes(v.status) && !!(v.preview_asset_id || v.preview_url);
   }
+  const authorPreviewHint = 'Готовое превью можно отправить на модерацию';
   function authorPreview(e=state.editor) {
     return e?._authorPreview?.version === e?.draft_version_id ? e?._authorPreview?.file : null;
   }
@@ -937,9 +957,13 @@
     if (state.step===3 && canAttach) {
       const accept = e.type === 'video' ? 'video/mp4' : 'image/jpeg,image/png,image/webp';
       content = `<label class="tw-field">Готовое превью для модерации<input type="file" id="tw-author-preview" accept="${accept}"></label>
-        <p role="status" id="tw-preview-selection">${authorPreview(e) ? esc(authorPreview(e).name) : 'Выберите файл и нажмите «Далее». Платный тест для заявки не требуется.'}</p>` + (e._showTest ? content : '<button type="button" class="tw-button tw-quiet" data-action="show-author-test">Перейти к платному тесту</button>');
+        <p role="status" id="tw-preview-selection">${authorPreview(e) ? esc(authorPreview(e).name)+' · '+authorPreviewHint : 'Выберите файл и нажмите «Далее». Платный тест для заявки не требуется.'}</p>` + (e._showTest ? content : '<button type="button" class="tw-button tw-quiet" data-action="show-author-test">Перейти к платному тесту</button>');
     }
-    if (state.step===4) { const status=e.review_pending ? 'moderation' : e.draft_status || e.version?.status || e.status; const ready=testReady(e) || !!authorPreview(e); content=`<div>${badge(status)}</div>${e.rejection_reason || e.moderation_reason || e.version?.rejection_reason ? `<div class="tw-note tw-error">${esc(e.rejection_reason || e.moderation_reason || e.version?.rejection_reason)}</div>` : ''}<div class="tw-preview">${media({...e,preview_url:e.version?.preview_url || e.preview_url},true)}</div>${field('Ваша наценка, токенов','creator_markup_tokens',e.creator_markup_tokens,'number',`min="${Math.max(Number(state.config.min_markup_tokens || 0),state.config.allow_zero_markup===false ? 1 : 0)}" max="${Number(state.config.max_markup_tokens ?? 10000)}" step="1"`)}<div class="tw-panel tw-stack" id="tw-author-price"><p class="tw-muted">${authorPreview(e) ? 'Готовое превью: '+esc(authorPreview(e).name) : 'Сохраните изменения, чтобы увидеть актуальную стоимость.'}</p></div><div class="tw-note">${e.current_version_id && e.draft_version_id ? 'Опубликованная версия продолжит работать до одобрения новой. Модератор проверит новую версию и её превью.' : 'Первая публикация проходит модерацию. Приложите готовое превью или результат теста текущего рецепта.'}</div><button type="button" class="tw-button" data-action="submit"${ready ? '' : ' disabled'}>Отправить на модерацию</button>${!ready ? '<p class="tw-muted tw-text-small">Для отправки добавьте готовое превью или результат теста.</p>' : ''}`; }
+    if (state.step===4) { const status=e.review_pending ? 'moderation' : e.draft_status || e.version?.status || e.status; const attached=authorPreview(e);
+      const ready=testReady(e) || !!attached;
+      const notice=attached ? `<div class="tw-note tw-success">${authorPreviewHint}</div>` : `<div>${badge(status)}</div>`;
+      const result=attached ? '' : `<div class="tw-preview">${media({...e,preview_url:e.version?.preview_url || e.preview_url},true)}</div>`;
+      content=`${notice}${e.rejection_reason || e.moderation_reason || e.version?.rejection_reason ? `<div class="tw-note tw-error">${esc(e.rejection_reason || e.moderation_reason || e.version?.rejection_reason)}</div>` : ''}${result}${field('Ваша наценка, токенов','creator_markup_tokens',e.creator_markup_tokens,'number',`min="${Math.max(Number(state.config.min_markup_tokens || 0),state.config.allow_zero_markup===false ? 1 : 0)}" max="${Number(state.config.max_markup_tokens ?? 10000)}" step="1"`)}<div class="tw-panel tw-stack" id="tw-author-price"><p class="tw-muted">${authorPreview(e) ? 'Готовое превью: '+esc(authorPreview(e).name) : 'Сохраните изменения, чтобы увидеть актуальную стоимость.'}</p></div><div class="tw-note">${e.current_version_id && e.draft_version_id ? 'Опубликованная версия продолжит работать до одобрения новой. Модератор проверит новую версию и её превью.' : 'Первая публикация проходит модерацию. Приложите готовое превью или результат теста текущего рецепта.'}</div><button type="button" class="tw-button" data-action="submit"${ready ? '' : ' disabled'}>Отправить на модерацию</button>${!ready ? '<p class="tw-muted tw-text-small">Для отправки добавьте готовое превью или результат теста.</p>' : ''}`; }
     app.innerHTML=`<div class="tw-editor tw-editor-flow${state.step===0 ? ' tw-format-step' : ''}">
       <div class="tw-editor-heading">
         <a class="tw-editor-home" href="/trends?studio=1" aria-label="Вернуться в мои тренды" title="Мои тренды">${editorIcon('back')}</a>
@@ -1163,7 +1187,7 @@
       const file = input.files?.[0];
       if (file && e._showTest) e._showTest = false;
       e._authorPreview = file ? {version:e.draft_version_id,file} : null;
-      $('#tw-preview-selection').textContent = file ? file.name : 'Выберите превью.';
+      $('#tw-preview-selection').textContent = file ? file.name+' · '+authorPreviewHint : 'Выберите превью.';
       syncTestNavigation();
       return;
     }
@@ -1233,13 +1257,34 @@
       app.setAttribute('aria-busy','false');
     }
   }
+  async function workshopAccount() {
+    const launch = new URLSearchParams(location.hash.slice(1));
+    // A copied launch URL in a regular browser must not sign that browser in.
+    const initData = nativeTelegram && launch.has('tgWebAppPlatform') && launch.get('tgWebAppData');
+    if (!initData) return publicRead('/api/workspace/me');
+
+    setTelegramSession('');
+    const login = await api(telegramAuthPath, {init_data: initData}, 'POST', AbortSignal.timeout(12000));
+    let account;
+    try {
+      account = await publicRead('/api/workspace/me');
+    } catch (error) {
+      // Telegram WebViews can drop the session cookie between these requests.
+      if (error.status !== 401 || !login.access_token) throw error;
+      setTelegramSession(login.access_token);
+      account = await publicRead('/api/workspace/me');
+    }
+    launch.delete('tgWebAppData');
+    history.replaceState(history.state, '', location.pathname + location.search + '#' + launch);
+    return account;
+  }
   async function boot() {
     const nav=$('[data-nav="catalog"]');
     if(nav){
       nav.parentElement.style.flexWrap='wrap';
       nav.insertAdjacentHTML('afterend','<a href="/trends?liked=1" data-nav="liked">Понравившиеся</a>');
     }
-    const account = accountReady = publicRead('/api/workspace/me').then(result => {
+    const account = accountReady = workshopAccount().then(result => {
       state.user = result.user || result.account || null;
       if (!state.user) return;
       $('#tw-account').textContent = 'Мой Nabex';
@@ -1248,6 +1293,7 @@
       }
     }, error => {
       accountCheckFailed = error.status !== 401;
+      if (new URLSearchParams(location.hash.slice(1)).has('tgWebAppData')) toast(error.message, true);
       if (accountCheckFailed) $('#tw-account').textContent = 'Открыть Nabex';
     });
     // The detail endpoint already enforces marketplace access and publication.
