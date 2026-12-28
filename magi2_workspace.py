@@ -106,6 +106,7 @@ async def submit(form, uid):
     job = {
         "kind": "workspace_magi2_video_run", "job_id": generation_id,
         "generation_id": generation_id, "user_id": uid, "request": request,
+        "cost_tokens": tokens,
     }
     try:
         await transport.enqueue(job, transport.WEB_QUEUE)
@@ -195,7 +196,7 @@ async def process(job):
         raise transport.ToAPIsPending("MAGI-2 provider key is missing on the worker")
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise transport.ToAPIsPending("MAGI-2 video tools are missing on the worker")
-    tokens = magi2.token_price(request["duration"])
+    tokens = magi2.queued_token_price(request["duration"], job.get("cost_tokens"))
     fingerprint = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
     charge = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "charge")
     if charge == "insufficient_balance":
