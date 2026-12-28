@@ -43,6 +43,7 @@ try {
     const posts = [];
     const sessionReads = [];
     let dropCookie = dropMode === 'always';
+    let temporaryProfileFailures = 0;
     page.on('response', response => {
       if (new URL(response.url()).pathname === '/api/workspace/me') {
         sessionReads.push([response.status(), Boolean(response.request().headers().authorization)]);
@@ -53,6 +54,10 @@ try {
       const url = new URL(request.url());
       if (request.method() === 'POST') posts.push(url.pathname);
       if (url.origin !== origin || !['GET', 'POST'].includes(request.method())) return route.abort();
+      if (url.pathname === '/api/workspace/me' && request.headers().authorization && temporaryProfileFailures > 0) {
+        temporaryProfileFailures--;
+        return route.fulfill({status: 503, json: {detail: 'Временный сбой'}});
+      }
       return route.continue({
         headers: {...request.headers(), 'X-Workshop-Test-Drop-Cookie': dropCookie ? '1' : '0'},
       });
@@ -69,6 +74,8 @@ try {
       }
     }, platform);
     sessionReads.length = 0;
+    const recoverAfterTwoFailures = platform === 'ios' && dropMode === 'always';
+    temporaryProfileFailures = recoverAfterTwoFailures ? 2 : 0;
     await page.reload();
     await page.getByRole('link', {name: 'Мой Nabex', exact: true}).waitFor();
     assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).has('tgWebAppData'), false);
@@ -77,9 +84,9 @@ try {
     await page.getByText('Черновик того же аккаунта', {exact: true}).first().waitFor();
     assert.equal(await page.getByRole('heading', {name: 'Войдите, чтобы продолжить'}).count(), 0);
     assert.deepEqual(posts, ['/api/workspace/auth/telegram/webapp']);
-    assert.deepEqual(sessionReads, dropMode === 'always'
-      ? [[401, false], [200, true], [200, true]]
-      : [[200, false], [200, true]]);
+    assert.deepEqual(sessionReads, recoverAfterTwoFailures
+      ? [[503, true], [503, true], [200, true], [200, true]]
+      : [[200, true], [200, true]]);
     console.log(`Mobile Edge (${platform}, cookie mode ${dropMode}): My Trends uses the same signed-in test account, with no repeat login.`);
     await page.close();
   }

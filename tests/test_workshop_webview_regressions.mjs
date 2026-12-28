@@ -10,15 +10,17 @@ const clip = fileURLToPath(new URL('./fixtures/ya-lechu/preview.mp4', import.met
 const bearer = 'Bearer test-workshop-session';
 const browser = await chromium.launch({channel: process.env.NABEX_TEST_BROWSER_CHANNEL || 'msedge'});
 
-async function openStudio({telegram = false, unavailable = false} = {}) {
+async function openStudio({telegram = false, sessionFailures = 0, configFailures = 0} = {}) {
   const page = await browser.newPage(telegram
     ? {viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true}
     : {viewport: {width: 1280, height: 900}});
   if (telegram) await page.addInitScript(() => {
-    window.TelegramWebviewProxy = {postEvent() {}};
+    window.webkit = {messageHandlers: {performAction: {postMessage() {}}}};
+    Object.defineProperty(AbortSignal, 'timeout', {value: undefined});
     sessionStorage.setItem('nabex:workshopTelegramSession', 'test-workshop-session');
   });
-  let reads = 0;
+  const sessionReads = [];
+  const configReads = [];
   const mediaReads = [];
   await page.route('**/*', route => {
     const request = route.request();
@@ -29,11 +31,18 @@ async function openStudio({telegram = false, unavailable = false} = {}) {
       return route.fulfill({path: fileURLToPath(new URL(url.pathname.slice(1), site))});
     }
     if (url.pathname === '/api/workspace/me') {
-      if (unavailable && ++reads <= 2) return route.fulfill({status: 503, json: {detail: 'Временный сбой'}});
       if (telegram) assert.equal(request.headers().authorization, bearer);
+      const status = sessionReads.length < sessionFailures ? 503 : 200;
+      sessionReads.push(status);
+      if (status === 503) return route.fulfill({status, json: {detail: 'Временный сбой'}});
       return route.fulfill({json: {user: {id: 1001, username: 'FixtureAuthor'}}});
     }
-    if (url.pathname === '/api/trends/config') return route.fulfill({json: {marketplace_enabled: true, creation_enabled: true}});
+    if (url.pathname === '/api/trends/config') {
+      const status = configReads.length < configFailures ? 503 : 200;
+      configReads.push(status);
+      return route.fulfill({status, json: status === 200
+        ? {marketplace_enabled: true, creation_enabled: true} : {detail: 'Временный сбой'}});
+    }
     if (url.pathname === '/api/creator/trends') return route.fulfill({json: {items: [
       {id: 'hidden-example', title: 'Скрытый тренд', type: 'video', status: 'hidden', draft_status: 'published', current_version_id: 'live', cover_url: '/api/trends/assets/author-cover'},
       {id: 'published-example', title: 'Опубликованный тренд', type: 'video', status: 'published', draft_status: 'published'},
@@ -49,7 +58,7 @@ async function openStudio({telegram = false, unavailable = false} = {}) {
     return route.fulfill({status: 404, body: ''});
   });
   await page.goto(origin + '/trends?studio=1');
-  return {page, mediaReads};
+  return {page, mediaReads, sessionReads, configReads};
 }
 
 async function officeStatus() {
@@ -68,14 +77,32 @@ async function officeStatus() {
 }
 
 async function retrySession(telegram) {
-  const {page} = await openStudio({telegram, unavailable: true});
+  const {page, sessionReads} = await openStudio({telegram, sessionFailures: 3});
   try {
+    const startedAt = await page.evaluate(() => performance.timeOrigin);
     assert.equal(await page.getByRole('dialog').isVisible(), false);
     const retry = page.getByRole('button', {name: 'Повторить проверку входа'});
-    await retry.waitFor({timeout: 3500});
+    await retry.waitFor({timeout: 8000});
+    assert.deepEqual(sessionReads, [503, 503, 503]);
     await retry.click();
     await page.getByRole('heading', {name: 'Скрытый тренд'}).waitFor();
     assert.equal(await page.getByRole('dialog').isVisible(), false);
+    assert.equal(await page.evaluate(() => performance.timeOrigin), startedAt);
+    assert.deepEqual(sessionReads, [503, 503, 503, 200]);
+  } finally { await page.close(); }
+}
+
+async function retryStartupConfig() {
+  const {page, configReads, sessionReads} = await openStudio({telegram: true, configFailures: 3});
+  try {
+    const startedAt = await page.evaluate(() => performance.timeOrigin);
+    await page.getByRole('heading', {name: 'Не удалось загрузить'}).waitFor();
+    assert.deepEqual(configReads, [503, 503, 503]);
+    await page.getByRole('button', {name: 'Повторить', exact: true}).click();
+    await page.getByRole('heading', {name: 'Скрытый тренд'}).waitFor();
+    assert.equal(await page.evaluate(() => performance.timeOrigin), startedAt);
+    assert.deepEqual(configReads, [503, 503, 503, 200]);
+    assert.deepEqual(sessionReads, [200]);
   } finally { await page.close(); }
 }
 
@@ -159,8 +186,9 @@ async function telegramBackLink() {
 try {
   const scenarios = [
     ['hidden publication and filter', officeStatus],
-    ['browser login read failed twice', () => retrySession(false)],
-    ['Telegram login read failed twice', () => retrySession(true)],
+    ['browser login retries in place after three failed reads', () => retrySession(false)],
+    ['iOS Telegram retries in place without a native timeout helper', () => retrySession(true)],
+    ['iOS Telegram can retry unavailable startup config without signing in again', retryStartupConfig],
     ['Telegram thumbnail retry without cookies', telegramThumbnail],
     ['Telegram private MP4 and blob cleanup', telegramPrivateVideo],
     ['Telegram back link after a new render', telegramBackLink],
