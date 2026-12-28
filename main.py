@@ -24,6 +24,7 @@ from safe_errors import redact_secrets, public_error_text, safe_print as print, 
 
 install_secret_log_redaction()
 
+from nano_pro_queue import NanoProEnqueueUnknown, enqueue_nano_pro
 from queue_redis import (
     get_redis,
     acquire_generation_lock,
@@ -19702,7 +19703,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         reply_markup=_photo_future_menu_keyboard(),
                     )
 
-                    await enqueue_job({
+                    await enqueue_nano_pro({
                         "job_id": job_id,
                         "type": "nano_banana_pro_new",
                         "chat_id": int(chat_id),
@@ -19714,6 +19715,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         "output_format": "jpg",
                         "cost": cost,
                     }, queue_name="gen")
+                except NanoProEnqueueUnknown:
+                    await tg_send_message(chat_id, "Проверяем постановку задачи Nano Banana Pro в очередь.")
+                    return {"ok": True}
                 except Exception as e:
                     if nano_banana_pro_new_charged:
                         try:
@@ -19801,7 +19805,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     f"🍌 Nano Banana Pro - NEW ({selected_resolution}) — запускаю…",
                 )
 
-                await enqueue_job({
+                await enqueue_nano_pro({
                     "job_id": job_id,
                     "type": "nano_banana_pro_new",
                     "chat_id": int(chat_id),
@@ -19814,6 +19818,9 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     "output_format": "jpg",
                     "cost": cost,
                 }, queue_name="gen")
+            except NanoProEnqueueUnknown:
+                await tg_send_message(chat_id, "Проверяем постановку задачи Nano Banana Pro в очередь.")
+                return {"ok": True}
             except Exception as e:
                 if nano_banana_pro_new_charged:
                     try:
