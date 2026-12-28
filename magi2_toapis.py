@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 MODEL = "magi-2"
 KEY_ENV = "TOAPIS_MAGI2_KEY"
 TOKENS_PER_FIVE_SECONDS = 7
+EXPORT_RESOLUTIONS = ("720p", "1080p", "4K")
 ASPECT_RATIOS = frozenset({"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"})
 MODES = {
     "text_to_video": "text_to_video",
@@ -47,8 +48,7 @@ def build_payload(source: dict, business_id: str) -> dict:
     duration = source["duration"]
     ratio = source["aspect_ratio"]
     validate_options(prompt, mode, duration, ratio)
-    if source.get("resolution") != "1080p":
-        raise ValueError("MAGI-2 supports only 1080p")
+    validate_export_resolution(source.get("resolution"))
 
     payload = {
         "model": MODEL,
@@ -74,6 +74,11 @@ def build_payload(source: dict, business_id: str) -> dict:
         if not any(name in payload for name in ("image_urls", "video_urls", "audio_urls")):
             raise ValueError("MAGI-2 requires at least one media reference")
     return payload
+
+
+def validate_export_resolution(resolution: str | None) -> None:
+    if resolution not in EXPORT_RESOLUTIONS:
+        raise ValueError("Выберите разрешение экспорта MAGI-2: 720p, 1080p или 4K.")
 
 
 def _media_url(value: str | None) -> str:

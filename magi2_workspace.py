@@ -20,6 +20,7 @@ def capabilities() -> dict:
     return {
         "magi2_workspace_enabled": enabled(),
         "magi2_tokens_per_five_seconds": magi2.TOKENS_PER_FIVE_SECONDS,
+        "magi2_export_resolutions": list(magi2.EXPORT_RESOLUTIONS),
     }
 
 
@@ -45,6 +46,7 @@ async def submit(form, uid):
         magi2.validate_options(
             request["prompt"], request["mode"], request["duration"], request["aspect_ratio"],
         )
+        magi2.validate_export_resolution(request["resolution"])
         tokens = magi2.token_price(request["duration"])
         if int(str(form.get("max_tokens") or "0")) < tokens:
             raise ValueError(f"Стоимость MAGI-2 — {tokens} ток. Обновите цену перед запуском.")
