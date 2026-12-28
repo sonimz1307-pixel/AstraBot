@@ -29,6 +29,7 @@ def main() -> None:
         "test_workshop_author_media_mobile.mjs",
         "test_workshop_preview_hint_mobile.mjs",
         "test_workshop_admin_preview.mjs",
+        "test_workshop_webview_regressions.mjs",
     ):
         print(f"Workshop Edge checks: {test}", flush=True)
         subprocess.run(

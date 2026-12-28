@@ -68,6 +68,8 @@ if (main && (launched || readSession(sessionKey) === '1')) {
         const backLink = main.querySelector('.tw-trend-back');
         if (!backLink) return;
         backLink.href = returnUrl().href;
+        // The first paint may be replaced by the full card or a successful retry.
+        return;
       } else {
         if (!main.querySelector('.tw-grid')) return;
         history.replaceState(history.state, '', page.pathname + page.search + page.hash);

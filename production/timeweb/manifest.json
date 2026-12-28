@@ -374,29 +374,32 @@
       "bytes": 4966
     },
     "trends-media.js": {
-      "sha256": "9a651ce869477f916b14fb1ee890a60d8e5e2ba93318714efbc5d5d51654da8f",
-      "bytes": 5067
+      "sha256": "3d7558587015bcd9b51be3dc13c8290b98ead012d01eeb3c8e23014bf6cf2f95",
+      "bytes": 9640,
+      "previous_sha256": "9a651ce869477f916b14fb1ee890a60d8e5e2ba93318714efbc5d5d51654da8f"
     },
     "trends-nav.js": {
       "sha256": "4558fa3dc2d6ae450869f0ece3717cd2b5a8b0a91b8bc00da155cc008f500958",
       "bytes": 478
     },
     "trends-telegram-nav.js": {
-      "sha256": "86248accfd83a6185baa9052c8a6b436b19a21b9a30986c74a1333dc62024344",
-      "bytes": 3531
+      "sha256": "04a5727a40ef87646965d1ef817ac835af9b8fe2931a42b58b9238ed9dff48c6",
+      "bytes": 3630,
+      "previous_sha256": "86248accfd83a6185baa9052c8a6b436b19a21b9a30986c74a1333dc62024344"
     },
     "trends.css": {
       "sha256": "0efded68c149a0e43fd893db27e670ff9698219e3b10a98cb715ea4f4c2ae1b1",
       "bytes": 32072
     },
     "trends.html": {
-      "sha256": "ace585d5ea88a7a178936bce2c5e35c3fc811b396cd308bb676203af7427a610",
-      "bytes": 1842
+      "sha256": "543b80feeb5ffdabe0cae1e377721abb1578d8abe5e8035ff1462fd1a7d6e678",
+      "bytes": 1834,
+      "previous_sha256": "ace585d5ea88a7a178936bce2c5e35c3fc811b396cd308bb676203af7427a610"
     },
     "trends.js": {
-      "sha256": "77cad80ff71d6b07f8cff2343e4f969b5b894b958c5b440ded84a076954bea2a",
-      "bytes": 124877,
-      "previous_sha256": "889527c695eeed7cd12b8671981d442c229a9d79a2370fcc896f190f0c20ec67"
+      "sha256": "5e6d2574f06281048f205d038eda4904cf4adf40f7f146e7c9f9830995a44500",
+      "bytes": 125870,
+      "previous_sha256": "fa4d95a790e1ba540bbd52fbcc7229c3e7713f92a6d02d4ebf011a782f593478"
     },
     "webapp_account.html": {
       "sha256": "514f7f9de88c785c68ece4cf57b842eb95100135c0af3dcfd6a0bf66b3f31b02",
