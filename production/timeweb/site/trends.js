@@ -14,9 +14,11 @@
   if (nativeTelegram) {
     try { telegramSession = sessionStorage.getItem(telegramSessionKey) || ''; } catch {}
   }
+  if (telegramSession) window.NabexTrendMedia?.setPrivateAssetSession?.(() => telegramSession);
 
   function setTelegramSession(token) {
     telegramSession = token;
+    if (token) window.NabexTrendMedia?.setPrivateAssetSession?.(() => telegramSession);
     try {
       if (token) sessionStorage.setItem(telegramSessionKey, token);
       else sessionStorage.removeItem(telegramSessionKey);
@@ -173,7 +175,12 @@
   }
   let accountReady;
   let accountCheckFailed = false;
+  let accountCheckMessage = '';
   const retryAccount = '<h2>Не удалось проверить вход</h2><p>Обновите страницу, чтобы повторить проверку.</p><button type="button" class="tw-button" data-action="retry-account">Обновить страницу</button>';
+  function authorAccountError() {
+    markNav('studio');
+    app.innerHTML = `<div class="tw-empty"><h2>Не удалось проверить вход</h2><p>${esc(accountCheckMessage)}</p><div class="tw-actions"><button type="button" class="tw-button" data-action="retry-account">Повторить проверку входа</button><a class="tw-button tw-quiet" href="/trends">В каталог</a></div></div>`;
+  }
   function canChangeLike() {
     if (accountCheckFailed) {
       showDialog(retryAccount);
@@ -300,8 +307,13 @@
     app.innerHTML=heading+(rows.size?'<div class="tw-grid" id="tw-liked-grid">'+state.items.map(i=>card(i)).join('')+'</div>':likedEmpty());
     for(const b of app.querySelectorAll('[data-action="card-like"]'))paintLike(b,rows.get(b.dataset.id));
   }
+  function creatorStatus(item) {
+    if (item.review_pending) return 'moderation';
+    if (['hidden','suspended','archived','deleted'].includes(item.status)) return item.status;
+    return item.draft_status || item.status;
+  }
   function card(item, own = false) {
-    const ownStatus = item.review_pending ? 'moderation' : item.draft_status || item.status;
+    const ownStatus = own ? creatorStatus(item) : null;
     return `<article class="tw-card">${own ? `<a class="tw-card-media" href="/trends?edit=${encodeURIComponent(item.id)}">${media(item)}<span class="tw-badge">${item.type==='video' ? 'Видео' : 'Фото'}</span></a>` : catalogMedia(item)}<div class="tw-card-body"><h3><a href="${own ? `/trends?edit=${encodeURIComponent(item.id)}` : trendUrl(item)}">${esc(item.title || 'Без названия')}</a></h3>${own ? `<div>${badge(ownStatus)}</div>` : `<a class="tw-card-author" href="/trends?creator=${encodeURIComponent(creatorId(item) || '')}">${esc(creatorName(item))}</a>`}<div class="tw-card-bottom"><span>${own?'♡ '+n(item.likes_count):`<button type="button" data-action="card-like" data-id="${attr(item.id)}" aria-pressed="${!!item.liked}" aria-label="Нравится: ${attr(item.title)}" title="Поставить лайк" style="background:transparent;border:0;cursor:pointer;color:inherit;padding:7px 4px;min-width:42px;font:inherit;font-size:16px;white-space:nowrap">${item.liked?'♥':'♡'} ${n(item.likes_count)}</button>`} ${viewBadge(item)} · Сделали ${n(item.successful_runs ?? item.successful_uses ?? item.successful_count)}</span><span class="tw-price">${(item.price_tokens ?? item.price?.total_tokens) != null ? `${n(item.price_tokens ?? item.price.total_tokens)} ток.` : '—'}</span></div>${own ? `<span class="tw-muted tw-text-small">Доход: ${item.earned_kopecks == null ? 'в статистике' : rub(item.earned_kopecks)}</span><div class="tw-actions"><a class="tw-button tw-quiet tw-small" href="/trends?edit=${encodeURIComponent(item.id)}">Редактировать</a><button class="tw-button tw-quiet tw-small" data-action="stats" data-id="${attr(item.id)}">Статистика</button>${item.status === 'hidden' && item.current_version_id ? `<button class="tw-button tw-quiet tw-small" data-action="restore" data-id="${attr(item.id)}">Вернуть в каталог</button>` : ''}${item.status === 'published' ? `<button class="tw-button tw-quiet tw-small" data-action="share" data-id="${attr(item.id)}">Поделиться</button><button class="tw-button tw-quiet tw-small" data-action="hide" data-id="${attr(item.id)}">Скрыть</button>` : ''}<button class="tw-button tw-danger tw-small" data-action="delete" data-id="${attr(item.id)}">Удалить</button></div>` : `<a class="tw-button tw-quiet tw-small tw-card-create" href="${trendUrl(item)}">Смотреть тренд</a>`}</div></article>`;
   }
   async function catalog(append = false) {
@@ -793,7 +805,7 @@
     state.view='studio';
     const previousFilter=$('#tw-own-status')?.value || '';
     markNav('studio'); if (!needAuth()) { app.innerHTML='<div class="tw-empty"><h2>Мои тренды</h2><p>Войдите в Nabex, чтобы создавать рецепты и видеть статистику.</p><div class="tw-actions"><a class="tw-button" href="/index.html?auth=login#workspace">Войти</a></div></div>'; return; }
-    const data = await api(`${CREATOR}/trends`); if(state.view!=='studio')return;
+    const data = await publicRead(`${CREATOR}/trends`); if(state.view!=='studio')return;
     const snapshot=JSON.stringify(data);if($('#tw-own-status') && state.studioSnapshot===snapshot)return;
     state.studioSnapshot=snapshot;state.items=list(data);
     app.innerHTML=`<div class="tw-heading"><div><div class="tw-eyebrow">Creator Studio</div><h1>Мои тренды</h1><p>Ваши идеи, генерации и доход.</p></div><div class="tw-actions"><button class="tw-button tw-quiet" data-action="refresh-studio">Обновить статусы</button><button class="tw-button tw-quiet" data-action="wallet">Кошелёк автора</button>${state.config.creation_enabled ? '<a class="tw-button" href="/trends?create=1">+ Создать тренд</a>' : ''}</div></div><div class="tw-money-grid">${metric('Опубликовано',n(data.stats?.published ?? data.stats?.published_trends ?? state.items.filter(i=>i.status==='published').length))}${metric('Лайки',n(data.stats?.likes ?? state.items.reduce((s,i)=>s+Number(i.likes_count || 0),0)))}${metric('Успешные создания',n(data.stats?.successful_runs ?? data.stats?.successful_generations ?? state.items.reduce((s,i)=>s+Number(i.successful_runs || 0),0)))}${metric('Доход',rub(data.stats?.earned_kopecks ?? state.items.reduce((s,i)=>s+Number(i.earned_kopecks || 0),0)))}</div><div class="tw-spacer"></div><div class="tw-filters"><select id="tw-own-status" aria-label="Статус тренда"><option value="">Все статусы</option>${['draft','test_required','test_running','ready_for_review','moderation','published','rejected','hidden','suspended'].map(s=>`<option value="${s}">${statuses[s]}</option>`).join('')}</select></div><div id="tw-own-list">${state.items.length ? `<div class="tw-grid">${state.items.map(i=>card(i,true)).join('')}</div>` : '<div class="tw-empty"><h2>Первый тренд начинается с идеи</h2><p>Настройте рецепт, создайте пробный результат и отправьте его на публикацию.</p></div>'}</div>`;
@@ -1207,7 +1219,7 @@
     if(input.id==='tw-fixed-upload' || input.id==='tw-cover-upload')await uploadEditor(input,input.id==='tw-fixed-upload');
     if(input.name==='model_key'){const previous=state.editor.recipe.model_key;if((state.editor.recipe.prompt || state.editor.recipe.fixed_assets?.length) && !window.confirm('Смена модели сбросит параметры, слоты и выбранные референсы этого черновика. Продолжить?')){input.value=previous;return;}captureEditor();chooseModel(input.value);renderEditor();}
     if(input.name==='mode'){const r=state.editor.recipe,next=input.value,previous=r.mode;if(!creationModes(modelOf()).includes(next)){input.value=previous;throw new Error('Выберите режим с материалами покупателя.');}r.mode=next;if(!r.slots?.length)r.slots=[defaultSlot()];}
-    if(input.id==='tw-own-status'){const values=state.items.filter(i=>!input.value || (i.review_pending ? 'moderation' : i.draft_status || i.status)===input.value);$('#tw-own-list').innerHTML=values.length ? `<div class="tw-grid">${values.map(i=>card(i,true)).join('')}</div>` : '<div class="tw-empty">Трендов с этим статусом нет.</div>';}
+    if(input.id==='tw-own-status'){const values=state.items.filter(i=>!input.value || creatorStatus(i)===input.value);$('#tw-own-list').innerHTML=values.length ? `<div class="tw-grid">${values.map(i=>card(i,true)).join('')}</div>` : '<div class="tw-empty">Трендов с этим статусом нет.</div>';}
   }catch(error){toast(error.message,true);}});
   document.addEventListener('submit',async event=>{const form=event.target;if(!['tw-search','tw-report-form','tw-payout-form','tw-editor-form'].includes(form.id))return;event.preventDefault();const button=form.querySelector('button[type="submit"],button:not([type])');if(button?.disabled)return;if(button)button.disabled=true;try{
     if(form.id==='tw-search')await navigateCatalog('q',form.elements.q.value.trim());
@@ -1241,9 +1253,10 @@
     }
     state.polls.forEach(clearTimeout);state.polls.clear(); app.setAttribute('aria-busy','true');
     const p = new URLSearchParams(location.search), slug = detailSlug();
-    const publicPage = slug || !['creator', 'create', 'edit', 'studio'].some(key => p.has(key));
+    const authorPage = !slug && !p.has('creator') && ['create', 'edit', 'studio'].some(key => p.has(key));
     try {
-      if (slug) await detail(slug);
+      if (authorPage && accountCheckFailed) authorAccountError();
+      else if (slug) await detail(slug);
       else if (p.has('creator')) await creatorProfile(p.get('creator'));
       else if (p.has('create')) await edit();
       else if (p.has('edit')) await edit(p.get('edit'));
@@ -1251,7 +1264,7 @@
       else await catalog();
     } catch (error) {
       if (slug && detailSlug() !== slug) return;
-      if (!publicPage || !isTemporaryReadFailure(error)) throw error;
+      if (!isTemporaryReadFailure(error)) throw error;
       errorPanel(error, true);
     } finally {
       app.setAttribute('aria-busy','false');
@@ -1293,6 +1306,7 @@
       }
     }, error => {
       accountCheckFailed = error.status !== 401;
+      accountCheckMessage = isTemporaryReadFailure(error) ? 'Связь с Nabex временно недоступна.' : error.message;
       if (new URLSearchParams(location.hash.slice(1)).has('tgWebAppData')) toast(error.message, true);
       if (accountCheckFailed) $('#tw-account').textContent = 'Открыть Nabex';
     });
