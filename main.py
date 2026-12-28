@@ -7691,13 +7691,17 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 except Exception as notify_exc:
                     logging.warning("HappyWan queued but progress message failed job=%s: %s", job_id, notify_exc)
             else:
-                # Preserve the legacy Seedance 2.0 message/enqueue order.
-                await tg_send_message(
+                via_toapis = job["seedance_backend"] == "toapis"
+                progress_id = await tg_send_message(
                     chat_id,
-                    "⏳ Генерация может занять от 5 до 30 минут. Как будет готово — пришлю видео.",
-                    reply_markup=_help_menu_for(user_id),
+                    ("⏳ Seedance: отправляю задачу…" if via_toapis else
+                     "⏳ Генерация может занять от 5 до 30 минут. Как будет готово — пришлю видео."),
+                    reply_markup=None if via_toapis else _help_menu_for(user_id),
                 )
-                if job["seedance_backend"] == "toapis":
+                if via_toapis:
+                    if not progress_id:
+                        raise RuntimeError("Telegram did not confirm the Seedance progress message")
+                    job["seedance_progress_id"] = int(progress_id)
                     try:
                         await seedance_standard_toapis.enqueue(job, seedance_standard_toapis.TELEGRAM_QUEUE)
                     except seedance_standard_toapis.ToAPIsPending:
