@@ -10,15 +10,18 @@ import time
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from urllib.parse import urlencode, urlsplit
 
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
+from httpx import ReadError
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app.routers import web_workspace_api as workspace
+from app.services import workspace_account_service as accounts
 from app.services import workspace_auth as auth
 
 TOKEN = "123456:local-test-bot-token"
@@ -112,7 +115,46 @@ def main():
         mocks.enter_context(patch.object(workspace, "WORKSPACE_SESSION_COOKIE_DOMAIN", None))
         find_user = mocks.enter_context(patch.object(workspace, "_find_existing_bot_user", return_value={"telegram_user_id": TELEGRAM_ID}))
         account = {"id": ACCOUNT_ID, "telegram_user_id": TELEGRAM_ID}
-        resolve = mocks.enter_context(patch.object(workspace, "get_or_create_workspace_account_for_telegram", return_value=account))
+        updates = []
+        lost_responses = 1
+        remaining_losses = 0
+
+        def update_existing(payload):
+            def update_by_id(field, account_id):
+                assert (field, account_id) == ("id", ACCOUNT_ID)
+
+                def execute():
+                    nonlocal remaining_losses
+                    updates.append((account_id, payload.copy()))
+                    # PostgREST applies the first update before its response is lost.
+                    account.update(payload)
+                    if remaining_losses:
+                        remaining_losses -= 1
+                        raise ReadError("Lost workspace_accounts update response")
+                    return SimpleNamespace(data=[account.copy()])
+
+                return SimpleNamespace(execute=execute)
+
+            return SimpleNamespace(eq=update_by_id)
+
+        def resolve_account(verified, existing):
+            nonlocal remaining_losses
+            remaining_losses = lost_responses
+            return accounts.get_or_create_workspace_account_for_telegram(verified, existing)
+
+        table = Mock()
+        lookup = table.select.return_value.eq.return_value.limit.return_value
+        lookup.execute.side_effect = lambda: SimpleNamespace(data=[account.copy()])
+        table.update.side_effect = update_existing
+        table.insert.side_effect = AssertionError("Retry attempted to create a duplicate account")
+        table.upsert.side_effect = AssertionError("Retry attempted to upsert an existing account")
+        supabase = Mock()
+        supabase.table.return_value = table
+        mocks.enter_context(patch.object(accounts, "supabase", supabase))
+        activity = mocks.enter_context(patch.object(accounts, "track_user_activity"))
+        balance_sync = mocks.enter_context(patch.object(accounts, "_sync_linked_telegram_balance"))
+        ensure_user = mocks.enter_context(patch.object(accounts, "ensure_user_row"))
+        resolve = mocks.enter_context(patch.object(workspace, "get_or_create_workspace_account_for_telegram", side_effect=resolve_account))
         mocks.enter_context(patch.object(workspace, "ensure_workspace_account_from_claims", return_value=account))
         mocks.enter_context(patch.object(workspace, "account_to_workspace_user_payload", return_value=PROFILE))
         legal = mocks.enter_context(patch.object(workspace, "current_legal_acceptance_status", return_value={"complete": True}))
@@ -137,6 +179,17 @@ def main():
         assert conflict.status_code == 409 and "set-cookie" not in conflict.headers
         resolve.assert_not_called()
 
+        lost_responses = 2
+        unavailable = TestClient(app, raise_server_exceptions=False)
+        failed = unavailable.post(AUTH_PATH, json={"init_data": launch}, headers=headers)
+        assert failed.status_code == 503 and "set-cookie" not in failed.headers, failed.text
+        assert failed.headers.get("Retry-After") == "1"
+        assert "access_token" not in failed.json()
+        assert unavailable.get("/api/creator/trends").status_code == 401
+        assert len(updates) == 2 and updates[0] == updates[1]
+        activity.assert_not_called()
+        lost_responses = 1
+
         legal.return_value = {"complete": False}
         guest = TestClient(app)
         pending = guest.post(AUTH_PATH, json={"init_data": launch}, headers=headers)
@@ -149,6 +202,16 @@ def main():
         assert cookie_free.get("/api/workspace/me", headers=pending_bearer).status_code == 200
         assert cookie_free.get("/api/creator/trends", headers=pending_bearer).status_code == 428
         legal.return_value = {"complete": True}
+
+        author = TestClient(app)
+        signed_in = author.post(AUTH_PATH, json={"init_data": launch}, headers=headers)
+        assert signed_in.status_code == 200
+        assert author.get("/api/creator/trends").json() == {"items": [DRAFT]}
+        assert len(updates) == 6 and updates[::2] == updates[1::2]
+        table.insert.assert_not_called()
+        table.upsert.assert_not_called()
+        assert activity.call_count == balance_sync.call_count == ensure_user.call_count == 2
+        print("Telegram profile: the update retry keeps the account ID, performs no inserts, and opens My Trends.", flush=True)
         print("Telegram server: unsigned changes, expired data, repeated fields and foreign origin rejected; other sessions and consent gates preserved.", flush=True)
 
         thread = Thread(target=server.serve_forever, daemon=True)
@@ -156,11 +219,17 @@ def main():
         try:
             subprocess.run(
                 ["node", str(ROOT / "tests/test_workshop_telegram_login_mobile.mjs"), origin],
-                input=launch, encoding="utf-8", check=True, timeout=75,
+                input=launch, encoding="utf-8", check=True, timeout=150,
             )
-            assert resolve.call_count == 7
+            assert resolve.call_count == 9  # Three HTTP logins and six mobile scenarios.
             assert all(call.args[0]["id"] == TELEGRAM_ID for call in resolve.call_args_list)
             assert all(call.args == (TELEGRAM_ID,) for call in find_user.call_args_list)
+            assert len(updates) == 2 * resolve.call_count
+            assert updates[::2] == updates[1::2]
+            table.insert.assert_not_called()
+            table.upsert.assert_not_called()
+            assert activity.call_count == balance_sync.call_count == ensure_user.call_count == resolve.call_count - 1
+            print("Telegram profile: a lost update response repeats the same PATCH, with no account creation or duplicate side effects.", flush=True)
         finally:
             server.shutdown()
             thread.join()
