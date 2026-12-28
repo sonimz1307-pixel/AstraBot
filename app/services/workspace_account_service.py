@@ -24,6 +24,8 @@ WORKSPACE_EMAIL_CODE_MAX_ATTEMPTS = max(3, int(os.getenv("WORKSPACE_EMAIL_CODE_M
 WORKSPACE_EMAIL_RESEND_COOLDOWN_SEC = max(15, int(os.getenv("WORKSPACE_EMAIL_RESEND_COOLDOWN_SEC", "60") or 60))
 WORKSPACE_EMAIL_PASSWORD_MIN_LEN = max(6, int(os.getenv("WORKSPACE_EMAIL_PASSWORD_MIN_LEN", "6") or 6))
 WORKSPACE_PASSWORD_HASH_ITERATIONS = max(120_000, int(os.getenv("WORKSPACE_PASSWORD_HASH_ITERATIONS", "210000") or 210000))
+_ACCOUNT_READ_RETRY_DELAYS = (0.15,)
+_PROFILE_READ_RETRY_DELAYS = (0.15, 0.35)
 WORKSPACE_EMAIL_CODE_SECRET = (os.getenv("WORKSPACE_EMAIL_CODE_SECRET") or os.getenv("WORKSPACE_AUTH_SECRET") or os.getenv("TELEGRAM_BOT_TOKEN") or "workspace-email-code-secret").strip()
 
 SMTP_HOST = (os.getenv("SMTP_HOST") or "").strip()
@@ -155,22 +157,29 @@ def _send_email_code(email: str, code: str, *, purpose: str) -> None:
         raise WorkspaceMailerError(f"Не удалось отправить письмо: {e}")
 
 
-def _select_one(table: str, **filters: Any) -> Optional[Dict[str, Any]]:
+def _select_one(
+    table: str, *, retry_delays: tuple[float, ...] = _ACCOUNT_READ_RETRY_DELAYS, **filters: Any
+) -> Optional[Dict[str, Any]]:
     sb = _require_supabase()
     query = sb.table(table).select("*")
     for key, value in filters.items():
         query = query.eq(key, value)
     query = query.limit(1)
-    try:
-        res = query.execute()
-    except TransportError:
-        sleep(0.15)
+    for delay in retry_delays:
+        try:
+            res = query.execute()
+            break
+        except TransportError:
+            sleep(delay)
+    else:
         res = query.execute()
     return (getattr(res, "data", None) or [None])[0]
 
 
-def get_workspace_account_by_id(account_id: int) -> Optional[Dict[str, Any]]:
-    return _select_one("workspace_accounts", id=int(account_id))
+def get_workspace_account_by_id(
+    account_id: int, *, retry_delays: tuple[float, ...] = _ACCOUNT_READ_RETRY_DELAYS
+) -> Optional[Dict[str, Any]]:
+    return _select_one("workspace_accounts", id=int(account_id), retry_delays=retry_delays)
 
 
 def get_workspace_account_by_email(email: str) -> Optional[Dict[str, Any]]:
@@ -277,11 +286,14 @@ def account_to_workspace_user_payload(row: Dict[str, Any]) -> Dict[str, Any]:
     return payload
 
 
-def ensure_workspace_account_from_claims(claims: Dict[str, Any]) -> Dict[str, Any]:
+def ensure_workspace_account_from_claims(
+    claims: Dict[str, Any], *, retry_profile_read: bool = False
+) -> Dict[str, Any]:
     account_id = int(claims.get("workspace_user_id") or claims.get("telegram_user_id") or claims.get("sub") or 0)
     if account_id <= 0:
         raise WorkspaceAccountError("Invalid workspace account id in token")
-    row = get_workspace_account_by_id(account_id)
+    retry_delays = _PROFILE_READ_RETRY_DELAYS if retry_profile_read else _ACCOUNT_READ_RETRY_DELAYS
+    row = get_workspace_account_by_id(account_id, retry_delays=retry_delays)
     if row:
         _sync_linked_telegram_balance(row)
         ensure_user_row(account_id)

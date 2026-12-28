@@ -5328,7 +5328,7 @@ async def workspace_me(response: Response, user: Dict[str, Any] = Depends(get_au
     # пользователю две галочки и получается logout-loop. Остальные защищённые
     # endpoint'ы по-прежнему используют get_current_workspace_user.
     try:
-        account = ensure_workspace_account_from_claims(user)
+        account = await asyncio.to_thread(ensure_workspace_account_from_claims, user, retry_profile_read=True)
     except httpx.TransportError as exc:
         raise HTTPException(status_code=503, detail="Не удалось проверить сессию. Попробуйте ещё раз.") from exc
     try:
