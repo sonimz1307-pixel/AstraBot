@@ -67,7 +67,7 @@ from kie_claude_chat import (
     kie_claude_summarize_dialogue,
     normalize_kie_claude_model,
 )
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from db_supabase import track_user_activity, get_basic_stats, supabase as sb
@@ -347,10 +347,6 @@ app.include_router(trend_marketplace_router)
 app.include_router(trend_marketplace_pages)
 
 APP_VERSION = "v7-suno-callback-dedup-fix"
-try:
-    UVICORN_LOGGER.info("BOOT: main.py %s loaded", APP_VERSION)
-except Exception:
-    pass
 
 
 # ---- logging (ensure INFO shows up in Render/Uvicorn logs) ----
@@ -359,6 +355,7 @@ except Exception:
 UVICORN_LOGGER = logging.getLogger('uvicorn.error')
 if UVICORN_LOGGER.level > logging.INFO:
     UVICORN_LOGGER.setLevel(logging.INFO)
+UVICORN_LOGGER.info("BOOT: main.py %s loaded", APP_VERSION)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 WORKSPACE_MEDIA_QUEUE_NAME = (os.getenv("WORKSPACE_MEDIA_QUEUE_NAME", "workspace_media") or "workspace_media").strip() or "workspace_media"

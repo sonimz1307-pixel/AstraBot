@@ -397,9 +397,9 @@
       "previous_sha256": "ace585d5ea88a7a178936bce2c5e35c3fc811b396cd308bb676203af7427a610"
     },
     "trends.js": {
-      "sha256": "fa4d95a790e1ba540bbd52fbcc7229c3e7713f92a6d02d4ebf011a782f593478",
-      "bytes": 125722,
-      "previous_sha256": "889527c695eeed7cd12b8671981d442c229a9d79a2370fcc896f190f0c20ec67"
+      "sha256": "5e6d2574f06281048f205d038eda4904cf4adf40f7f146e7c9f9830995a44500",
+      "bytes": 125870,
+      "previous_sha256": "fa4d95a790e1ba540bbd52fbcc7229c3e7713f92a6d02d4ebf011a782f593478"
     },
     "webapp_account.html": {
       "sha256": "514f7f9de88c785c68ece4cf57b842eb95100135c0af3dcfd6a0bf66b3f31b02",

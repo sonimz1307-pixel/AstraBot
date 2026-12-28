@@ -2,14 +2,6 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 import uuid
-import sys
-import types
-
-_billing_db_stub = types.ModuleType("billing_db")
-_billing_db_stub.ledger_ref_exists = lambda **kwargs: False
-_billing_db_stub.resolve_billing_user_id = lambda user_id: user_id
-_billing_db_stub.supabase = None
-sys.modules["billing_db"] = _billing_db_stub
 
 import happywan_billing as billing
 

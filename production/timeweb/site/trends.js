@@ -1287,6 +1287,8 @@
       setTelegramSession(login.access_token);
       account = await publicRead('/api/workspace/me');
     }
+    // Preserve the verified session even if the first request kept its cookie.
+    if (login.access_token) setTelegramSession(login.access_token);
     launch.delete('tgWebAppData');
     history.replaceState(history.state, '', location.pathname + location.search + '#' + launch);
     return account;

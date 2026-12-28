@@ -223,7 +223,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
         billing = _read("seedance25_billing.py")
         self.assertIn("seedance25_enqueue_started = True", workspace_api)
         self.assertIn("seedance25_enqueue_confirmed = True", workspace_api)
-        self.assertIn("enqueue_state = await get_nb3_redis(", workspace_api)
+        self.assertIn("enqueue_state = await reliable_job_was_enqueued(", workspace_api)
         self.assertIn("if enqueue_state is not False:", workspace_api)
         self.assertIn("async def _workspace_seedance25_refund_confirmed(", workspace_api)
         self.assertIn("def _get_refund_ledger_row(", billing)

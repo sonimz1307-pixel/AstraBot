@@ -34,11 +34,15 @@ console.log('Workspace logout clears the Workshop fallback session and tolerates
 const browser = await chromium.launch({channel: process.env.NABEX_TEST_BROWSER_CHANNEL || 'msedge'});
 
 try {
-  for (const [platform, dropCookie] of [['android', false], ['ios', false], ['android', true], ['ios', true]]) {
+  for (const [platform, dropMode] of [
+    ['android', 'never'], ['ios', 'never'], ['android', 'always'], ['ios', 'always'],
+    ['android', 'after-login'], ['ios', 'after-login'],
+  ]) {
     const launch = new URLSearchParams({tgWebAppPlatform: platform, tgWebAppData: initData});
     const page = await browser.newPage({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true, serviceWorkers: 'block'});
     const posts = [];
     const sessionReads = [];
+    let dropCookie = dropMode === 'always';
     page.on('response', response => {
       if (new URL(response.url()).pathname === '/api/workspace/me') {
         sessionReads.push([response.status(), Boolean(response.request().headers().authorization)]);
@@ -68,14 +72,15 @@ try {
     await page.reload();
     await page.getByRole('link', {name: 'Мой Nabex', exact: true}).waitFor();
     assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(1)).has('tgWebAppData'), false);
+    if (dropMode === 'after-login') dropCookie = true;
     await page.getByRole('link', {name: 'Мои тренды', exact: true}).tap();
     await page.getByText('Черновик того же аккаунта', {exact: true}).first().waitFor();
     assert.equal(await page.getByRole('heading', {name: 'Войдите, чтобы продолжить'}).count(), 0);
     assert.deepEqual(posts, ['/api/workspace/auth/telegram/webapp']);
-    assert.deepEqual(sessionReads, dropCookie
+    assert.deepEqual(sessionReads, dropMode === 'always'
       ? [[401, false], [200, true], [200, true]]
-      : [[200, false], [200, false]]);
-    console.log(`Mobile Edge (${platform}, cookie ${dropCookie ? 'dropped' : 'accepted'}): My Trends uses the same signed-in test account, with no repeat login.`);
+      : [[200, false], [200, true]]);
+    console.log(`Mobile Edge (${platform}, cookie mode ${dropMode}): My Trends uses the same signed-in test account, with no repeat login.`);
     await page.close();
   }
 } finally {
