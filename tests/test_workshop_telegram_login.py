@@ -85,9 +85,10 @@ class LocalWorkshop(BaseHTTPRequestHandler):
         # A fresh transport per request keeps cookie ownership in the browser.
         client = TestClient(app)
         response = client.request(method, path, content=body, headers={
-            key: self.headers[key] for key in ("Origin", "Cookie", "Content-Type") if key in self.headers
+            key: self.headers[key] for key in ("Origin", "Cookie", "Content-Type", "Authorization") if key in self.headers
         })
-        self.reply(response.status_code, response.content, "application/json", response.headers.get("set-cookie"))
+        cookie = None if self.headers.get("X-Workshop-Test-Drop-Cookie") == "1" else response.headers.get("set-cookie")
+        self.reply(response.status_code, response.content, "application/json", cookie)
 
     def reply(self, status, body, content_type, cookie=None):
         self.send_response(status)
@@ -141,6 +142,12 @@ def main():
         pending = guest.post(AUTH_PATH, json={"init_data": launch}, headers=headers)
         assert pending.status_code == 200 and "httponly" in pending.headers["set-cookie"].lower()
         assert guest.get("/api/creator/trends").status_code == 428
+        # A valid exchange alone does not authenticate the next cookie-free request.
+        cookie_free = TestClient(app)
+        assert cookie_free.get("/api/workspace/me").status_code == 401
+        pending_bearer = {"Authorization": "Bearer " + pending.json()["access_token"]}
+        assert cookie_free.get("/api/workspace/me", headers=pending_bearer).status_code == 200
+        assert cookie_free.get("/api/creator/trends", headers=pending_bearer).status_code == 428
         legal.return_value = {"complete": True}
         print("Telegram server: unsigned changes, expired data, repeated fields and foreign origin rejected; other sessions and consent gates preserved.", flush=True)
 
@@ -151,7 +158,7 @@ def main():
                 ["node", str(ROOT / "tests/test_workshop_telegram_login_mobile.mjs"), origin],
                 input=launch, encoding="utf-8", check=True, timeout=75,
             )
-            assert resolve.call_count == 3
+            assert resolve.call_count == 5
             assert all(call.args[0]["id"] == TELEGRAM_ID for call in resolve.call_args_list)
             assert all(call.args == (TELEGRAM_ID,) for call in find_user.call_args_list)
         finally:

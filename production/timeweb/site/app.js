@@ -4760,6 +4760,7 @@ function setSession(payload) {
 }
 
 async function logoutWorkspace() {
+  try { sessionStorage.removeItem('nabex:workshopTelegramSession'); } catch {}
   const previousToken = state.authToken || '';
   state.authToken = '';
   state.me = null;
