@@ -38,6 +38,10 @@ def main() -> None:
             check=True,
         )
 
+    print("Workshop Telegram Mini App login checks", flush=True)
+    subprocess.run([sys.executable, str(tests / "test_workshop_telegram_login.py")],
+                   cwd=root, env=browser_env, check=True)
+
 
 if __name__ == "__main__":
     main()
