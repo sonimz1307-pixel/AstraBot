@@ -67,6 +67,11 @@ async def run_worker():
     from worker_gen import GenQueueControl, WorkerActivity, consume_toapis_queues, MAX_CONCURRENCY
 
     install()
+    # Exercise the isolated SiteImage consumers in a separate interpreter so
+    # their fake queues and delivery handlers cannot affect this worker.
+    probe = await asyncio.create_subprocess_exec(sys.executable, "-m", "siteimage_pause_stage_test")
+    if await probe.wait() != 0:
+        print("[siteimage-drain] acceptance failed", flush=True)
     from queue_redis import _queue_key, get_redis
     redis = await get_redis()
     for model in (adapter.FAST_MODEL, adapter.STANDARD_1080_MODEL):
