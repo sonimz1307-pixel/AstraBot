@@ -283,6 +283,7 @@ async def tg_send_photo_bytes(
     reply_markup: Optional[dict] = None,
     filename: Optional[str] = None,
     mime_type: Optional[str] = None,
+    allow_fallback: bool = True,
 ) -> Optional[int]:
     if not TG_API:
         print("TELEGRAM_BOT_TOKEN not set; cannot send photo")
@@ -316,6 +317,8 @@ async def tg_send_photo_bytes(
         payload = await _tg_post_multipart("sendPhoto", data=data, files=files, timeout=60.0)
         return int((payload.get("result") or {}).get("message_id") or 0) or None
     except Exception as e:
+        if not allow_fallback:
+            raise
         print(f"sendPhoto failed, fallback to sendDocument: {e}")
         return await tg_send_document_bytes(
             chat_id,
@@ -745,7 +748,7 @@ def _parse_progress_seq() -> list[int]:
     return seq or [10, 25, 45, 65, 85, 95]
 
 
-async def handle_job(job: Dict[str, Any]) -> None:
+async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
     """
     Реальные типы job добавляем по одному. Сейчас делаем: type="photosession".
     Ожидаемые поля job:
@@ -1225,6 +1228,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
 
         prog_task = asyncio.create_task(_progress_loop_nano_new())
 
+        delivery_started = False
         try:
             out_bytes, ext = await handle_nano_banana_pro_new(
                 prompt,
@@ -1253,15 +1257,21 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 dl_label = "⬇️ Скачать оригинал 4К" if resolution == "4K" else "⬇️ Скачать оригинал 2К"
                 reply_markup = {"inline_keyboard": [[{"text": dl_label, "callback_data": f"dl2k:{token}"}]]}
 
-            await tg_send_photo_bytes(
+            delivery_started = True
+            message_id = await tg_send_photo_bytes(
                 chat_id,
                 out_bytes,
                 caption="🍌 Nano Banana Pro - NEW — готово",
                 reply_markup=reply_markup,
                 filename=f"nano_banana_pro_new.{ext or 'jpg'}",
                 mime_type=_image_mime_type(ext or 'jpg'),
+                allow_fallback=nano_pro_receipt is None,
             )
 
+            if nano_pro_receipt:
+                if not message_id:
+                    raise RuntimeError("Missing Telegram delivery receipt")
+                await nano_pro_receipt(message_id)
             if msg_id:
                 try:
                     await tg_edit_message_text(chat_id, msg_id, "✅ Nano Banana Pro - NEW: готово")
@@ -1270,6 +1280,8 @@ async def handle_job(job: Dict[str, Any]) -> None:
             return
 
         except Exception as e:
+            if delivery_started and nano_pro_receipt:
+                raise
             err = str(e)[:800]
             print("nano_banana_pro_new failed:", err)
 
