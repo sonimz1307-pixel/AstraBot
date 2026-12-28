@@ -35,7 +35,9 @@ async def fixture(request):
         return httpx.Response(404)
     row = json.loads(value)
     prompt = row.pop("prompt")
-    if prompt == FAILURE_PROMPT:
+    if row.get("model") == "seedance-2-5" and await redis.exists(prefix + "hold:" + row["client_business_id"]):
+        row["status"] = "processing"
+    elif prompt == FAILURE_PROMPT:
         row["status"] = "failed"
     elif row.get("model") == "seedance-2-5":
         url = f"https://nabex-backend-stage.onrender.com/staging/fixtures/robot-stage25-{row['resolution']}.mp4"
