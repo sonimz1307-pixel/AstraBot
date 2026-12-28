@@ -5,7 +5,7 @@ import secrets
 import sys
 from pathlib import Path
 from types import ModuleType
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -582,7 +582,63 @@ def check_meeting_buyer_access():
     print("Meeting: exact version, signed-in buyer, 10 tokens, no buyer file; guest denied")
 
 
+def check_batched_favorites():
+    card = {"id": TREND, "current_version_id": "published-version", "title": "Saved"}
+    query = Mock()
+    query.select.return_value = query
+    query.eq.return_value = query
+    query.is_.return_value = query
+    query.in_.return_value = query
+    query.order.return_value = query
+    query.range.return_value = query
+    database = Mock()
+    database.table.return_value = query
+    projection = {"versions": {"published-version": {"id": "published-version"}}}
+    with patch.dict(os.environ), \
+        patch.object(routes.svc, "config", return_value=flags), \
+        patch.object(routes.svc, "db", return_value=database), \
+        patch.object(routes.svc, "projection_cache", return_value=projection), \
+        patch.object(routes.svc, "public_trend", return_value={**card, "liked": True}) as project, \
+        TestClient(app) as client:
+        os.environ.pop("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", None)
+        path = "/api/trends/favorites/cards"
+        guest = client.get(path)
+        assert guest.status_code == 401, guest.text
+        database.table.assert_not_called()
+        session(client, A)
+        assert client.get(path, params={"trend_id": "bad-id"}).status_code == 422
+        assert client.get(path, params=[("trend_id", TREND)] * 49).status_code == 422
+        database.table.assert_not_called()
+        query.execute.return_value.data = [{"trend_id": TREND}]
+        response = client.get(path, params={"trend_id": TREND})
+        assert response.status_code == 200, response.text
+        assert response.json() == {"liked_ids": [TREND]}
+        database.table.assert_called_once_with("trend_likes")
+        query.eq.assert_any_call("user_id", A)
+        query.eq.assert_any_call("trends.status", "published")
+        query.is_.assert_called_once_with("trends.deleted_at", "null")
+        query.in_.assert_called_once_with("trend_id", [TREND])
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.headers["vary"] == "Cookie, Authorization"
+
+        database.reset_mock()
+        query.reset_mock()
+        query.execute.return_value.data = [card]
+        session(client, B)
+        response = client.get(path, params={"cursor": 48})
+        assert response.status_code == 200, response.text
+        assert response.json() == {"items": [{**card, "liked": True}], "next_cursor": None}
+        database.table.assert_called_once_with("trends")
+        query.eq.assert_any_call("trend_likes.user_id", B)
+        query.eq.assert_any_call("status", "published")
+        query.is_.assert_called_once_with("deleted_at", "null")
+        query.range.assert_called_once_with(48, 96)
+        assert project.call_args.kwargs["cache"]["likes"] == {(TREND, B): True}
+    print("Workshop favorites: one batched like-state read, private saved cards and guest denial")
+
+
 if __name__ == "__main__":
+    check_batched_favorites()
     check_meeting_buyer_access()
     check_parallel_thumbnails()
     main()

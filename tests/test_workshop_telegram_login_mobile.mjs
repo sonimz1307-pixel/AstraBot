@@ -77,9 +77,7 @@ try {
     await page.getByText('Черновик того же аккаунта', {exact: true}).first().waitFor();
     assert.equal(await page.getByRole('heading', {name: 'Войдите, чтобы продолжить'}).count(), 0);
     assert.deepEqual(posts, ['/api/workspace/auth/telegram/webapp']);
-    assert.deepEqual(sessionReads, dropMode === 'always'
-      ? [[401, false], [200, true], [200, true]]
-      : [[200, false], [200, true]]);
+    assert.deepEqual(sessionReads, [[200, true], [200, true]], 'the first account read must use the verified session');
     console.log(`Mobile Edge (${platform}, cookie mode ${dropMode}): My Trends uses the same signed-in test account, with no repeat login.`);
     await page.close();
   }
