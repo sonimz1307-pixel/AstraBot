@@ -4,12 +4,12 @@ import os
 import secrets
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from httpx import ReadError, RemoteProtocolError
+from httpx import LocalProtocolError, ReadError, RemoteProtocolError
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -371,6 +371,38 @@ def check_public_transport_recovery():
     print("Public catalogue and detail reads recover after two ReadErrors; launch remains paused")
 
 
+def check_catalog_protocol_recovery():
+    card = {"id": TREND, "price_tokens": 2, "available": True}
+    with (
+        patch.dict(os.environ, {"TREND_GENERATION_ENABLED": "0"}),
+        patch.object(routes.svc, "config", return_value=flags),
+        patch.object(routes.svc, "db") as db,
+        patch.object(routes.svc, "public_trend", return_value=card),
+        patch.object(routes.svc, "sleep") as delay,
+        TestClient(app) as client,
+    ):
+        os.environ.pop("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", None)
+        upstream = db.return_value
+        upstream.table.return_value.select.return_value.in_.return_value.execute.return_value = SimpleNamespace(data=[])
+        read = upstream.rpc.return_value.execute
+        interrupted = [ReadError("fixture read interrupted"), LocalProtocolError("fixture protocol failure")]
+        read.side_effect = [*interrupted, SimpleNamespace(data=[{"creator_id": A, "type": "video"}])]
+
+        result = client.get("/api/trends?sort=trending&type=video")
+        assert result.status_code == 200, result.text
+        assert result.json() == {"items": [card], "next_cursor": None}
+        assert read.call_count == 3 and delay.call_count == 2
+
+        read.reset_mock()
+        delay.reset_mock()
+        read.side_effect = [*interrupted, LocalProtocolError("fixture protocol outage")]
+
+        result = client.get("/api/trends?sort=trending&type=video")
+        assert result.status_code == 503, result.text
+        assert read.call_count == 3 and delay.call_count == 2
+    print("Catalog returns 200 after ReadError and LocalProtocolError; a persistent failure stops after three reads")
+
+
 def check_media_recovery(cover, kind):
     import io
     import tempfile
@@ -649,6 +681,7 @@ if __name__ == "__main__":
     check_personal_like_cache_headers()
     check_public_views_count()
     check_public_transport_recovery()
+    check_catalog_protocol_recovery()
     check_media_recovery("f657c129-d97b-47af-8a81-3bd3575d4173", "cover")
     check_media_recovery("71b07af0-09f4-41e0-a0a5-9eef11ddeb39", "cover")
     check_media_recovery("31261c8d-ca08-5241-8250-ba50ab689d69", "preview")
