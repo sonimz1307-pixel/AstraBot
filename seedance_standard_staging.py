@@ -79,7 +79,7 @@ async def run_worker():
         await adapter._routing_backend("toapis", model=model)
     await asyncio.gather(
         consume("site"), consume("telegram"),
-        consume_ui("site"), consume_ui("telegram"),
+        consume_ui("site"), consume_ui("telegram"), consume_ui("dedicated"),
         consume_toapis_queues(GenQueueControl(redis, "gen"), WorkerActivity(),
                               asyncio.Semaphore(MAX_CONCURRENCY)),
         _seedance25_worker_slot(1),
@@ -114,7 +114,7 @@ def create_app():
     routes(app)
     from fastapi.staticfiles import StaticFiles
     from nano_pro_ui_stage import bind_api, TEST_PROMPT, FAIL_PROMPT
-    bind_api()
+    bind_api(app)
     app.mount("/staging/image-studio", StaticFiles(directory=Path(__file__).parent / "web_workspace_frontend", html=True))
     from kling45_render_staging import _store
     from toapis_video_staging_ui import magi2_video_studio_router
