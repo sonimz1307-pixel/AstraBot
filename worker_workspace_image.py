@@ -1,4 +1,6 @@
 import asyncio
+from siteimage_pause import SiteImagePause
+
 import base64
 import json
 import os
@@ -1098,6 +1100,9 @@ async def _process_midjourney_tg_queue_job(job: Dict[str, Any]) -> None:
     print(f"[workspace_image] skipped unsupported Midjourney kind={kind} job={job.get('job_id')}", flush=True)
 
 
+siteimage_pause = SiteImagePause()
+
+
 async def _run_acquired_job(
     *,
     job: Dict[str, Any],
@@ -1110,6 +1115,7 @@ async def _run_acquired_job(
     except Exception as exc:
         print(f"[workspace_image] unhandled job error queue={queue_label} job={job.get('job_id')}: {exc}", flush=True)
     finally:
+        siteimage_pause.finished("redis")
         sem.release()
 
 
@@ -1124,7 +1130,7 @@ async def _consume_queue(
     while True:
         await sem.acquire()
         try:
-            job: Optional[Dict[str, Any]] = await dequeue_job(timeout_sec=10, queue_names=[queue_name])
+            job: Optional[Dict[str, Any]] = await siteimage_pause.receive("redis", dequeue_job, timeout_sec=10, queue_names=[queue_name])
         except Exception as exc:
             sem.release()
             print(f"[workspace_image] dequeue crashed queue={queue_label}: {exc}", flush=True)
@@ -1449,13 +1455,14 @@ async def main() -> None:
         raise RuntimeError("Nano Banana 3 reliable queue must be isolated")
 
     consumers = [
-        *([consume_nano_pro()] if os.getenv("NANO_PRO_RELIABLE_WORKER") == "1" else []),
+        siteimage_pause.serve(),
+        *([consume_nano_pro(pause=siteimage_pause)] if os.getenv("NANO_PRO_RELIABLE_WORKER") == "1" else []),
         nb3_worker(
             _process_nb3_queue_job,
             settle_failure=_settle_nb3_queue_failure,
-            enabled=nb3_worker_enabled(),
+            enabled=nb3_worker_enabled(), pause=siteimage_pause,
         ),
-        image26_worker(_process_image26_queue_job, settle_failure=_settle_image26_queue_failure),
+        image26_worker(_process_image26_queue_job, settle_failure=_settle_image26_queue_failure, pause=siteimage_pause),
         _consume_queue(
             queue_name=WORKSPACE_IMAGE_QUEUE_NAME,
             sem=image_sem,
@@ -1504,8 +1511,8 @@ async def main() -> None:
     if same_seedream5_queue:
         image_trend_models.append('seedream_5_pro')
     else:
-        consumers.append(run_model_group('seedream5', ['seedream_5_pro'], seedream5_sem, WORKSPACE_SEEDREAM5_CONCURRENCY))
-    consumers.append(run_model_group('image', image_trend_models, image_sem, WORKSPACE_IMAGE_CONCURRENCY))
+        consumers.append(run_model_group('seedream5', ['seedream_5_pro'], seedream5_sem, WORKSPACE_SEEDREAM5_CONCURRENCY, pause=siteimage_pause))
+    consumers.append(run_model_group('image', image_trend_models, image_sem, WORKSPACE_IMAGE_CONCURRENCY, pause=siteimage_pause))
     await asyncio.gather(*consumers)
 
 
