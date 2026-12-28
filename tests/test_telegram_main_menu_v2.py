@@ -20,7 +20,6 @@ class TelegramMainMenuV2Tests(unittest.TestCase):
             ["🎬 Видео будущего", "🎵 Музыка будущего"],
             ["🔊 Озвучить текст", "📚 Промпты"],
             ["💰 Баланс", "👤 Кабинет"],
-            ["🎬 MAGI‑2"],
         ])
         self.assertTrue(menu["resize_keyboard"])
         self.assertFalse(menu["one_time_keyboard"])
