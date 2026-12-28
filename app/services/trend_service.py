@@ -108,14 +108,16 @@ _ReadResult = TypeVar("_ReadResult")
 
 
 def public_read(operation: str, read: Callable[[], _ReadResult]) -> _ReadResult:
-    """Retry public reads once, with one extra attempt for catalogue, detail and media ReadError."""
-    for attempt in (1, 2, 3):
+    """Retry transient public reads with a longer budget for concurrent thumbnails."""
+    staggered = operation in {"catalog", "detail", "thumbnail"}
+    max_attempts = 4 if operation == "thumbnail" else 3
+    for attempt in range(1, max_attempts + 1):
         try:
             return read()
         except Exception as exc:
             cause = exc.__cause__ if isinstance(exc, TrendError) and exc.__cause__ else exc
             retry = (isinstance(cause, TransportError) and attempt == 1) or (
-                operation in {"catalog", "detail", "media"} and isinstance(cause, ReadError) and attempt == 2
+                (staggered or operation == "media") and isinstance(cause, ReadError) and attempt < max_attempts
             )
             if not isinstance(exc, TrendError) or exc.status >= 500:
                 code = str(getattr(cause, "code", "") or "")
@@ -126,7 +128,7 @@ def public_read(operation: str, read: Callable[[], _ReadResult]) -> _ReadResult:
                 )
             if not retry:
                 raise
-            if operation in {"catalog", "detail"}:
+            if staggered:
                 sleep(0.25 * attempt + uniform(0, 0.2))
             else:
                 sleep(0.15 * attempt)
