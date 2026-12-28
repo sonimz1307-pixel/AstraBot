@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 
 from random import uniform
 from time import sleep
-from httpx import ReadError, TransportError
+from httpx import LocalProtocolError, ReadError, TransportError
 
 from db_supabase import supabase
 from billing_db import resolve_billing_user_id
@@ -111,13 +111,20 @@ def public_read(operation: str, read: Callable[[], _ReadResult]) -> _ReadResult:
     """Retry transient public reads with a longer budget for concurrent thumbnails."""
     staggered = operation in {"catalog", "detail", "thumbnail"}
     max_attempts = 4 if operation == "thumbnail" else 3
+    previous_read_error = False
     for attempt in range(1, max_attempts + 1):
         try:
             return read()
         except Exception as exc:
             cause = exc.__cause__ if isinstance(exc, TrendError) and exc.__cause__ else exc
+            read_error = isinstance(cause, ReadError)
+            read_error_retry = (staggered or operation == "media") and read_error
+            # A protocol error on the catalog retry can use the remaining read attempt.
+            catalog_protocol_retry = (
+                operation == "catalog" and previous_read_error and isinstance(cause, LocalProtocolError)
+            )
             retry = (isinstance(cause, TransportError) and attempt == 1) or (
-                (staggered or operation == "media") and isinstance(cause, ReadError) and attempt < max_attempts
+                attempt < max_attempts and (read_error_retry or catalog_protocol_retry)
             )
             if not isinstance(exc, TrendError) or exc.status >= 500:
                 code = str(getattr(cause, "code", "") or "")
@@ -128,6 +135,7 @@ def public_read(operation: str, read: Callable[[], _ReadResult]) -> _ReadResult:
                 )
             if not retry:
                 raise
+            previous_read_error = read_error
             if staggered:
                 sleep(0.25 * attempt + uniform(0, 0.2))
             else:
