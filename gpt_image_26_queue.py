@@ -1,4 +1,5 @@
 """Isolated reliable GPT Image 2.6 queue. No automatic resubmit on ambiguity."""
+from functools import partial
 import asyncio
 import os
 from uuid import uuid4
@@ -98,11 +99,15 @@ async def process_image26(job, processor, redis, *, settle_failure=None):
     return True
 
 
-async def image26_worker(processor, *, settle_failure=None):
+async def image26_worker(processor, *, settle_failure=None, pause=None):
     consumer = f"image26:{os.getpid()}:{uuid4().hex}"
     while True:
+        job = None
         try:
-            job = await dequeue_reliable_job(queue_name=IMAGE26_QUEUE, consumer_name=consumer, stale_after_sec=300)
+            read = dequeue_reliable_job
+            if pause is not None:
+                read = partial(pause.receive, "redis", read)
+            job = await read(queue_name=IMAGE26_QUEUE, consumer_name=consumer, stale_after_sec=300)
             if not job:
                 continue
             if job.get("provider") != "gpt_image_26" or job.get("kind") not in {"workspace_image_run", "telegram_gpt_image_26_run"} or not job.get("generation_id"):
@@ -137,3 +142,6 @@ async def image26_worker(processor, *, settle_failure=None):
             # Leave the stream entry pending. Never blindly resubmit or refund.
             print("[image26] deferred task for recovery", flush=True)
             await asyncio.sleep(2)
+        finally:
+            if job and pause is not None:
+                pause.finished("redis")
