@@ -72,7 +72,7 @@ async def prove_split(site_enqueue, tg_enqueue):
             "prompt": TEST_PROMPT}
     site = {"provider": "nano_banana_pro_new"}
     telegram = {"type": "nano_banana_pro_new"}
-    await site_enqueue(dict(base, **site, resolution="1K", split_case="legacy"))
+    await site_enqueue(dict(base, **site, job_id=f"{run}-legacy", resolution="1K", split_case="legacy"))
     for _ in range(240):
         if await redis.hget(CONTROL + ":results", "legacy_started") == "site":
             break
@@ -82,7 +82,7 @@ async def prove_split(site_enqueue, tg_enqueue):
     await redis.set(CONTROL + ":enabled", "1")
     for channel, kind, send in (("site", site, site_enqueue), ("telegram", telegram, tg_enqueue)):
         for size in SIZES:
-            await send(dict(base, **kind, resolution=size, split_case=f"{channel}-{size}"))
+            await send(dict(base, **kind, job_id=f"{run}-{channel}-{size}", resolution=size, split_case=f"{channel}-{size}"))
 
 
 def bind_api(app):
@@ -119,10 +119,7 @@ async def consume_ui(source):
     from app.services.workspace_worker_jobs import process_workspace_image_job
     from nano_pro_refund import refund
     worker_gen.handle_nano_banana_pro_new = ww.handle_nano_banana_pro_new = fixture
-    while True:
-        job = await dequeue_job(queue_name=DEDICATED if source == "dedicated" else QUEUES[source], timeout_sec=3)
-        if not job:
-            continue
+    async def process(job):
         try:
             if str(job.get("user_id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"]:
                 raise ValueError("Unexpected pilot")
@@ -133,7 +130,7 @@ async def consume_ui(source):
                 redis = await get_redis()
                 if job["split_probe"] == await redis.get(CONTROL + ":run"):
                     await probe_result(job, source, redis)
-                continue
+                return
             if channel == "site" and job.get("provider") == "nano_banana_pro_new":
                 await process_workspace_image_job(job)
             elif channel == "telegram" and job.get("type") == "nano_banana_pro_new":
@@ -146,3 +143,14 @@ async def consume_ui(source):
                 await asyncio.to_thread(refund, job["user_id"], cost, ref, "nano_banana_pro_new_refund")
         except Exception as exc:
             print(f"[nano-pro-stage] {source} handler error: {type(exc).__name__}", flush=True)
+
+    if source == "site":
+        from worker_workspace_image import _consume_queue, image_sem
+        await _consume_queue(queue_name=QUEUES[source], sem=image_sem, processor=process,
+                             queue_label="stage-nano-pro-legacy")
+        return
+    queue = DEDICATED if source == "dedicated" else QUEUES[source]
+    while True:
+        job = await dequeue_job(queue_name=queue, timeout_sec=3)
+        if job:
+            await process(job)
