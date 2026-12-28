@@ -1,4 +1,4 @@
-/* Nabex Trend Marketplace. Cookie auth; all prices and generation recipes resolve on the server. */
+/* Nabex Trend Marketplace. Prices and generation recipes resolve on the server. */
 (() => {
   'use strict';
   const $ = (q, root = document) => root.querySelector(q);
@@ -6,6 +6,22 @@
   const dialog = $('#tw-dialog');
   const API = '/api/trends';
   const CREATOR = '/api/creator';
+  const telegramAuthPath = '/api/workspace/auth/telegram/webapp';
+  const telegramSessionKey = 'nabex:workshopTelegramSession';
+  const nativeTelegram = window.TelegramWebviewProxy?.postEvent
+    || window.webkit?.messageHandlers?.performAction?.postMessage;
+  let telegramSession = '';
+  if (nativeTelegram) {
+    try { telegramSession = sessionStorage.getItem(telegramSessionKey) || ''; } catch {}
+  }
+
+  function setTelegramSession(token) {
+    telegramSession = token;
+    try {
+      if (token) sessionStorage.setItem(telegramSessionKey, token);
+      else sessionStorage.removeItem(telegramSessionKey);
+    } catch {}
+  }
   const intentMemory = new Map();
   const buyerFilePreviews = new Map();
   const state = {user: null, config: {}, models: [], items: [], detail: null, editor: null, step: 0, quote: null, quoteRequest: 0, inputs: {}, busy: false, formTask: null, view: '', polls: new Set()};
@@ -62,6 +78,8 @@
   }
   async function api(path, body, method, signal) {
     const options = {method: method || (body === undefined ? 'GET' : 'POST'), credentials:'include', cache:'no-store', headers:{Accept:'application/json'}, signal};
+    const session = path.startsWith('/api/') && path !== telegramAuthPath ? telegramSession : '';
+    if (session) options.headers.Authorization = 'Bearer ' + session;
     if (body !== undefined) { options.body = body instanceof FormData ? body : JSON.stringify(body); if (!(body instanceof FormData)) options.headers['Content-Type'] = 'application/json'; }
     const response = await fetch(path, options);
     const data = await response.json().catch(() => {
@@ -69,6 +87,7 @@
       return {};
     });
     if (!response.ok) {
+      if (response.status === 401 && session && session === telegramSession) setTelegramSession('');
       const detail = data.detail || data.message || data.error;
       const message = typeof detail === 'string' ? detail : detail?.message || (Array.isArray(detail) ? 'Проверьте заполнение полей.' : `Не удалось выполнить действие (${response.status}).`);
       const error = new Error(message); error.status = response.status; error.data = data; throw error;
@@ -1241,13 +1260,20 @@
   async function workshopAccount() {
     const launch = new URLSearchParams(location.hash.slice(1));
     // A copied launch URL in a regular browser must not sign that browser in.
-    const nativeTelegram = window.TelegramWebviewProxy?.postEvent
-      || window.webkit?.messageHandlers?.performAction?.postMessage;
     const initData = nativeTelegram && launch.has('tgWebAppPlatform') && launch.get('tgWebAppData');
     if (!initData) return publicRead('/api/workspace/me');
 
-    await api('/api/workspace/auth/telegram/webapp', {init_data: initData}, 'POST', AbortSignal.timeout(12000));
-    const account = await publicRead('/api/workspace/me');
+    setTelegramSession('');
+    const login = await api(telegramAuthPath, {init_data: initData}, 'POST', AbortSignal.timeout(12000));
+    let account;
+    try {
+      account = await publicRead('/api/workspace/me');
+    } catch (error) {
+      // Telegram WebViews can drop the session cookie between these requests.
+      if (error.status !== 401 || !login.access_token) throw error;
+      setTelegramSession(login.access_token);
+      account = await publicRead('/api/workspace/me');
+    }
     launch.delete('tgWebAppData');
     history.replaceState(history.state, '', location.pathname + location.search + '#' + launch);
     return account;
