@@ -4,9 +4,13 @@ import asyncio
 import hashlib
 import json
 import os
+import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import HTTPException
+from magi2_video_duration import InvalidMagi2Video, fit_duration
 
 import magi2_toapis as magi2
 import seedance_standard_toapis as transport
@@ -152,6 +156,30 @@ def _settle(ww, uid, generation_id, tokens, fingerprint, action):
     return response.data
 
 
+async def _archive_exact_video(ww, uid, generation_id, url, duration):
+    source, _, _ = await ww._download_video_to_tempfile(url)
+    try:
+        with TemporaryDirectory(prefix="nabex-magi2-") as directory:
+            output = Path(directory) / "result.mp4"
+            path = await fit_duration(Path(source), output, duration)
+            uploaded = await asyncio.to_thread(
+                ww._upload_workspace_video_file,
+                local_path=str(path), user_id=uid, generation_id=generation_id,
+                content_type="video/mp4",
+            )
+        if not uploaded.get("storage_path"):
+            raise RuntimeError("MAGI-2 archive did not return a storage path")
+        # Only the verified file is eligible for playback or download.
+        ww._update_workspace_generation(generation_id, {
+            "status": "completed", "storage_path": uploaded["storage_path"],
+            "provider_video_url": None, "file_size_bytes": uploaded["file_size_bytes"],
+            "mime_type": "video/mp4", "completed_at": ww._utc_now_iso(),
+            "error_code": None, "error_message": None,
+        })
+    finally:
+        Path(source).unlink(missing_ok=True)
+
+
 async def process(job):
     from app.routers import web_workspace_api as ww
 
@@ -165,6 +193,8 @@ async def process(job):
         return
     if not os.getenv(magi2.KEY_ENV, "").strip():
         raise transport.ToAPIsPending("MAGI-2 provider key is missing on the worker")
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        raise transport.ToAPIsPending("MAGI-2 video tools are missing on the worker")
     tokens = magi2.token_price(request["duration"])
     fingerprint = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
     charge = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "charge")
@@ -184,12 +214,14 @@ async def process(job):
         url = await transport.run(
             request, job_id=generation_id, on_task_id=persist_task, model=magi2.MODEL,
         )
-    except transport.ToAPIsFailed:
+        await _archive_exact_video(ww, uid, generation_id, url, request["duration"])
+    except (transport.ToAPIsFailed, InvalidMagi2Video) as exc:
         refund = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "refund")
         if refund not in {"refunded", "already_refunded"}:
             raise RuntimeError("MAGI-2 refund was not confirmed")
-        ww._mark_workspace_generation_failed(generation_id, "ToAPIs отклонил задачу. Токены возвращены.", error_code="provider_error")
-        return
-    await ww._finalize_workspace_generation_from_url(
-        generation_id=generation_id, user_id=uid, provider_video_url=url,
-    )
+        message = "Не удалось подготовить видео выбранной длительности. Токены возвращены."
+        error_code = "video_duration_error"
+        if isinstance(exc, transport.ToAPIsFailed):
+            message = "ToAPIs отклонил задачу. Токены возвращены."
+            error_code = "provider_error"
+        ww._mark_workspace_generation_failed(generation_id, message, error_code=error_code)
