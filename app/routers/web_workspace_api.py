@@ -484,6 +484,7 @@ from songwriter_prompt import SONGWRITER_SYSTEM_PROMPT
 from queue_redis import enqueue_job, enqueue_job_delayed, enqueue_reliable_job
 from seedance_25_kie import wait_seedance25_toapis_task
 import seedance_standard_toapis
+from nano_pro_queue import NanoProEnqueueUnknown, enqueue_nano_pro
 from gpt_image_26_queue import enqueue_image26_job, Image26EnqueueUnknown
 from nano_banana_3_pricing import (
     tariff_response as nb3_tariff_response, NanoBanana3PricingUnavailable, NanoBanana3QuoteMismatch,
@@ -9978,7 +9979,8 @@ async def workspace_image_run(
         source_image_url = source_image_urls[0] if source_image_urls else (_upload_workspace_input_image(uid, source_image, filename=getattr(source_upload, "filename", None), slot="workspace_image_source") if source_image else None)
         base_image_url = _upload_workspace_input_image(uid, base_image, filename=getattr(base_upload, "filename", None), slot="workspace_image_base") if base_image else None
 
-        await (enqueue_image26_job if provider == "gpt_image_26" else enqueue_job)(
+        image_enqueue = {"gpt_image_26": enqueue_image26_job, "nano_banana_pro_new": enqueue_nano_pro}.get(provider, enqueue_job)
+        await image_enqueue(
             {
                 "job_id": generation_id if provider == "gpt_image_26" else uuid4().hex,
                 "kind": "workspace_image_run",
@@ -10042,7 +10044,7 @@ async def workspace_image_run(
             "status_text": "Изображение поставлено в очередь. Результат появится в рабочей зоне автоматически.",
             "balance_tokens": balance_tokens,
         }
-    except Image26EnqueueUnknown:
+    except (Image26EnqueueUnknown, NanoProEnqueueUnknown):
         return {"ok": True, "generation_id": generation_id, "status": "processing", "status_text": "Проверяется постановка задачи в очередь", "tokens_required": cost}
     except HTTPException:
         if charged:
