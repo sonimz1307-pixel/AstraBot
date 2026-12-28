@@ -2736,6 +2736,7 @@ function imageRunButtonLabel() {
 function syncVideoSelection() {
   const provider = VIDEO_REGISTRY[state.video.provider] ? state.video.provider : 'kling';
   state.video.provider = provider;
+  if (provider === 'kling45' && state.me?.kling45_pilot_enabled === true) { state.video.duration = '5'; state.video.resolution = state.me.kling45_1080p_enabled === true && state.video.resolution === '1080p' ? '1080p' : '480p'; }
   const providerConfig = VIDEO_REGISTRY[provider];
   if (!providerConfig.models[state.video.model]) {
     state.video.model = Object.keys(providerConfig.models)[0];
@@ -3219,9 +3220,37 @@ function getKling3NewElements() {
   })).slice(0, 3);
 }
 
+function getSeedanceKieRunCost(model, duration) {
+  const fast = model === 'seedance-kie-fast';
+  const basePrices = fast ? { 5: 7, 10: 13, 15: 19 } : { 5: 13, 10: 25, 15: 34 };
+  const resolution = fast ? '480p Fast' : '720p';
+  const refs = state.video.mode === 'omni_reference' ? (getFile('video.referenceVideos') || []) : [];
+  const baseTokens = basePrices[duration] || basePrices[5];
+  let tokens = baseTokens;
+  let helper = `${resolution} · аудио включено.`;
+  if (refs.length) {
+    refs.forEach(probeSeedanceReferenceDuration);
+    if (refs.some((entry) => entry.seedanceDurationSec === null)) {
+      return { known: false, blocked: true, label: 'Длительность не определена', helper: 'Не удалось определить длительность видеореференса. Удалите его или выберите другой MP4 / MOV.' };
+    }
+    if (refs.some((entry) => entry.seedanceDurationSec === undefined)) {
+      return { known: false, blocked: true, label: 'Рассчитываем цену…', helper: 'Определяем длительность видеореференсов.' };
+    }
+    const total = refs.reduce((sum, entry) => sum + entry.seedanceDurationSec, 0);
+    // Match Seedance KIE backend defaults: round the total once, then apply the retail minimum.
+    const inputSeconds = Math.max(1, Math.ceil(total - 0.25));
+    const providerRate = fast ? 0.0575 : 0.125;
+    const providerTokens = Math.ceil(providerRate * (duration + inputSeconds) * 100 / 8);
+    tokens = Math.max(baseTokens, providerTokens + 1);
+    helper = `${resolution} · учтено ${inputSeconds} сек. входного видео.`;
+  }
+  return { known: true, tokens, label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`, helper };
+}
+
 function getVideoRunCost() {
   syncVideoSelection();
   if (state.video.provider === 'kling45') {
+    if (state.me?.kling45_pilot_enabled === true) { const resolution = state.video.resolution; const tokens = resolution === '1080p' ? 20 : 5; return { known: true, tokens, label: tokens + ' ток.', helper: resolution + ', 5 секунд.' }; }
     const resolution = state.video.resolution === '480p' ? '480p' : '1080p';
     const duration = Number(state.video.duration);
     const seconds = Number.isInteger(duration) && duration >= 3 && duration <= 45 ? duration : 5;
@@ -3326,21 +3355,8 @@ function getVideoRunCost() {
     const tokens = Math.max(1, duration) * rate;
     return { known: true, tokens, label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`, helper: 'Seedance 2.0 Preview Fast.' };
   }
-  if (model === 'seedance-kie') {
-    const priceMap = { 5: 10, 10: 20, 15: 30 };
-    const omniVideoRefs = getFile('video.referenceVideos');
-    const hasOmniVideoRef = state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference' && Array.isArray(omniVideoRefs) && omniVideoRefs.length > 0;
-    const surcharge = hasOmniVideoRef ? 20 : 0;
-    const tokens = (priceMap[duration] || 10) + surcharge;
-    return { known: true, tokens, label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`, helper: hasOmniVideoRef ? '720p · audio on · video ref +20 ток.' : '720p · аудио включено.' };
-  }
-  if (model === 'seedance-kie-fast') {
-    const priceMap = { 5: 5, 10: 10, 15: 15 };
-    const omniVideoRefs = getFile('video.referenceVideos');
-    const hasOmniVideoRef = state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference' && Array.isArray(omniVideoRefs) && omniVideoRefs.length > 0;
-    const surcharge = hasOmniVideoRef ? 13 : 0;
-    const tokens = (priceMap[duration] || 5) + surcharge;
-    return { known: true, tokens, label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`, helper: hasOmniVideoRef ? '480p Fast · audio on · video ref +13 ток.' : '480p Fast · аудио включено.' };
+  if (state.video.provider === 'seedance_kie') {
+    return getSeedanceKieRunCost(model, duration);
   }
   if (model === 'c1') {
     const pixVerseCost = getPixVerseRunCost(duration, state.video.resolution || '720p');
@@ -3364,7 +3380,7 @@ function getVideoRunCost() {
 
 function isVideoRunLocked() {
   const status = String(state.video.lastStatus || '').toLowerCase();
-  return !!state.video.isGenerating || state.video.provider === 'kling45' || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
+  return !!state.video.isGenerating || (state.video.provider === 'kling45' && state.me?.kling45_pilot_enabled !== true) || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
 }
 
 function videoRunButtonLabel() {
@@ -3614,6 +3630,27 @@ async function probeMotionDuration(fileObj) {
   };
 }
 
+
+function probeSeedanceReferenceDuration(entry) {
+  if (entry.seedanceDurationSec !== undefined || entry.seedanceDurationPending) return;
+  entry.seedanceDurationPending = true;
+  const video = document.createElement('video');
+  const timer = setTimeout(() => finish(null), 10000);
+  function finish(duration) {
+    clearTimeout(timer);
+    video.onloadedmetadata = video.onerror = null;
+    video.removeAttribute('src');
+    video.load();
+    entry.seedanceDurationSec = Number.isFinite(duration) && duration > 0 ? duration : null;
+    entry.seedanceDurationPending = false;
+    if (state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference'
+      && getFile('video.referenceVideos')?.includes(entry)) render();
+  }
+  video.preload = 'metadata';
+  video.onloadedmetadata = () => finish(video.duration);
+  video.onerror = () => finish(null);
+  video.src = entry.url;
+}
 
 async function probeSourceVideoDuration(fileObj) {
   if (!fileObj?.url) {
@@ -4356,8 +4393,8 @@ function mobilePrimaryRunMeta() {
   if (state.studio === 'video') {
     const locked = isVideoRunLocked();
     const cost = getVideoRunCost();
-    const label = locked ? 'Идёт…' : (cost.known ? `${cost.tokens} ток.` : 'Запуск');
-    return { label, icon: locked ? '⏳' : '✦', disabled: locked, runnable: true };
+    const label = locked ? 'Идёт…' : (cost.known ? `${cost.tokens} ток.` : (cost.blocked ? cost.label : 'Запуск'));
+    return { label, icon: locked ? '⏳' : '✦', disabled: locked || !!cost.blocked, runnable: true };
   }
   if (state.studio === 'image') {
     if (state.image.provider === 'nano_banana_3') {
@@ -4628,6 +4665,9 @@ function validateEmailValue(value) {
 
 
 function renderTelegramAuthSlot(targetId, variant = 'default') {
+  if (variant === 'popup') {
+    return `<button class="auth-social-btn" id="${targetId}" type="button" disabled>Продолжить с Telegram</button>`;
+  }
   if (variant === 'native-inline') {
     return `
       <div class="auth-social-btn auth-social-btn--telegram-native" style="min-height:56px; width:100%; padding:8px; display:flex; align-items:center; justify-content:center;">
@@ -4720,6 +4760,7 @@ function setSession(payload) {
 }
 
 async function logoutWorkspace() {
+  try { sessionStorage.removeItem('nabex:workshopTelegramSession'); } catch {}
   const previousToken = state.authToken || '';
   state.authToken = '';
   state.me = null;
@@ -4784,12 +4825,17 @@ function renderAuthModal() {
   document.body.classList.toggle('auth-modal-open', open);
   if (!open) {
     root.innerHTML = '';
+    delete root.dataset.authView;
     return;
   }
 
   const tab = state.authUi.modalTab || 'login';
   const registerPending = state.authUi.registerPendingEmail || '';
   const resetPending = state.authUi.resetPendingEmail || '';
+  // Keep the Telegram iframe and in-progress form alive during background renders.
+  const authView = JSON.stringify([tab, registerPending, resetPending]);
+  if (root.dataset.authView === authView) return;
+  root.dataset.authView = authView;
   root.innerHTML = `
     <div class="auth-modal-backdrop" id="authModalBackdrop">
       <div class="auth-modal-card" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
@@ -4800,7 +4846,7 @@ function renderAuthModal() {
         ${tab !== 'reset' ? `
           <div class="auth-modal-social-row">
             <div class="auth-modal-social-col">
-              ${renderTelegramAuthSlot('authModalTelegramMount')}
+              ${renderTelegramAuthSlot('authModalTelegramMount', botUsernameFromBase(state.apiBaseUrl) === PARTNER_BOT_USERNAME ? 'popup' : 'native-inline')}
             </div>
             <div class="auth-modal-social-col">
               <button class="auth-social-btn" type="button" data-action="google-auth-placeholder">
@@ -4877,6 +4923,24 @@ function mountTelegramLogin(targetId = 'telegramLoginMount', intent = 'login') {
   const box = document.getElementById(targetId);
   if (!box) return;
   if (intent === 'login' && state.authToken && state.me) return;
+  if (box instanceof HTMLButtonElement) {
+    const enable = () => {
+      box.disabled = false;
+      box.onclick = () => window.Telegram.Login.auth({ bot_id: 8470704793, request_access: 'write' }, (user) => {
+        if (user) void handleTelegramAuth(user, intent);
+      });
+    };
+    if (window.Telegram?.Login?.auth) {
+      enable();
+    } else {
+      const script = document.createElement('script');
+      script.src = 'https://telegram.org/js/telegram-widget.js?22';
+      script.onload = enable;
+      script.onerror = () => { box.textContent = 'Telegram недоступен. Откройте окно входа заново.'; };
+      box.after(script);
+    }
+    return;
+  }
   box.innerHTML = '';
   const script = document.createElement('script');
   script.async = true;
@@ -5771,10 +5835,9 @@ function renderSeedanceFrameControls() {
 
 function renderSeedanceOmniVideoReference() {
   if (!(state.video.provider === 'seedance_kie' && state.video.mode === 'omni_reference')) return '';
-  const surcharge = state.video.model === 'seedance-kie-fast' ? 13 : 20;
   return `
     <div style="margin-top:16px;">
-      ${sectionUpload('Video reference', 'video_referenceVideos', `MP4 / MOV. Можно без видео, но если добавлен хотя бы один video reference, к запуску прибавляется +${surcharge} ток.`, true, 'video/mp4,video/quicktime,.mp4,.mov')}
+      ${sectionUpload('Video reference', 'video_referenceVideos', 'MP4 / MOV. Цена учитывает суммарную длину прикреплённых видео.', true, 'video/mp4,video/quicktime,.mp4,.mov')}
       <div class="help-text" style="margin-top:10px;">Суммарная длина всех video references — до 15.4 сек. Photo reference и audio reference остаются справа.</div>
     </div>
   `;
@@ -7862,7 +7925,11 @@ function renderVideoInspector() {
               <small>${escapeHtml(formatDate(item.completed_at || item.created_at))}</small>
               <div class="actions compact-gap" style="margin-top:10px; flex-wrap:wrap;"><button class="btn outline small" data-action="use-history-item" data-generation-id="${escapeHtml(item.id || '')}">В рабочую зону</button></div>
             </div>
-          `).join('') : `<div class="empty-state">Пока нет сохранённых видео.</div>`}
+          `).join('') : state.history.loading
+            ? `<div class="empty-state" role="status">Загружаем историю видео…</div>`
+            : state.history.lastError
+              ? `<div class="empty-state" role="status">Не удалось загрузить историю видео. <button class="btn ghost small" data-action="refresh-history">Повторить</button></div>`
+              : `<div class="empty-state">Пока нет сохранённых видео.</div>`}
         </div>
       </div>
     `;
@@ -7888,7 +7955,7 @@ function renderVideoInspector() {
     </div>
     ${renderVideoModeFields(videoModelConfig())}
     <div class="inspector-card studio-run-card">
-      <button class="btn primary full video-run-btn ${isVideoRunLocked() ? 'loading' : ''}" id="videoRunPrimaryBtn" data-action="run-video" ${isVideoRunLocked() ? 'disabled' : ''}>${escapeHtml(videoRunButtonLabel())}</button>
+      <button class="btn primary full video-run-btn ${isVideoRunLocked() ? 'loading' : ''}" id="videoRunPrimaryBtn" data-action="run-video" ${isVideoRunLocked() || getVideoRunCost().blocked ? 'disabled' : ''}>${escapeHtml(videoRunButtonLabel())}</button>
       <div class="help-text" style="margin-top:10px;">${escapeHtml(getVideoRunCost().helper || 'Стоимость генерации пересчитывается прямо в кнопке.')}</div>
     </div>
     ${renderMobileSettingsSaveCard()}
@@ -7975,6 +8042,10 @@ function renderKling3NewWorkspaceMultiShotBlock() {
 
 function renderVideoModeFields(model) {
   if (state.video.provider === 'kling45') {
+    if (state.me?.kling45_pilot_enabled === true) {
+      const quality = state.me.kling45_1080p_enabled === true ? fieldSelect('Разрешение', 'video_resolutionKling45', state.video.resolution, [['480p', '480p — 5 ток.'], ['1080p', '1080p — 20 ток.']]) : '';
+      return '<div class="inspector-card">' + quality + '<div class="help-text">5 секунд.</div></div>';
+    }
     const duration = Number(state.video.duration);
     const selected = Number.isInteger(duration) && duration >= 3 && duration <= 45 ? String(duration) : '5';
     const durations = Array.from({length: 43}, (_, index) => [String(index + 3), `${index + 3} сек.`]);
@@ -9540,7 +9611,7 @@ async function loadVideoHistory(options = {}) {
     } finally {
       if (state.authToken === readToken) {
         state.history.loading = false;
-        if (!silent) render();
+        if (!silent || (state.studio === 'video' && state.video.panel === 'library')) render();
       }
     }
   }, state.history.offset || 0);
@@ -9827,10 +9898,11 @@ function renderVideoHistoryShelf() {
 }
 
 async function runVideo() {
-  if (state.video.provider === 'kling45') return;
+  if (state.video.provider === 'kling45' && state.me?.kling45_pilot_enabled !== true) return;
   if (!requireAuth()) return;
   syncVideoSelection();
   if (state.video.isGenerating) return;
+  if (state.video.provider === 'seedance_kie' && getVideoRunCost().blocked) return;
   if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) {
     toast('info', 'Тариф HappyWan утверждён', '480p — 1, 720p — 2, 1080p — 4 токена/сек. Генерации останутся отключёнными до завершения безопасной проверки.');
     return;
@@ -9858,7 +9930,7 @@ async function runVideo() {
   form.append('resolution', String(state.video.resolution || ''));
   form.append('aspect_ratio', String(state.video.aspectRatio || ''));
   form.append('enable_audio', state.video.enableAudio ? '1' : '0');
-  if (state.video.provider === 'happywan' || state.video.provider === 'seedance25') {
+  if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) {
     state.video.clientRequestId = state.video.clientRequestId || (window.crypto?.randomUUID ? window.crypto.randomUUID() : ('workspace-video-' + Date.now() + '-' + Math.random().toString(16).slice(2)));
     form.append('client_request_id', state.video.clientRequestId);
   }
@@ -9870,6 +9942,7 @@ async function runVideo() {
       form.append('max_tokens', String(authorizedCost.tokens));
     }
   }
+  if (state.video.provider === 'kling45') form.append('max_tokens', String(getVideoRunCost().tokens));
   if (state.video.provider === 'grok') form.append('provider_mode', String(state.video.providerMode || 'normal'));
 
   if (state.video.model === 'kling-3.0-new') {
@@ -10109,7 +10182,7 @@ async function runVideo() {
     }
     // The accepted request is now durable server-side. Rotate the key so a
     // deliberate later run with identical settings creates a new generation.
-    if (['happywan', 'seedance25'].includes(state.video.provider)) state.video.clientRequestId = '';
+    if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) state.video.clientRequestId = '';
     state.video.statusText = data.status_text || 'Генерация началась.';
     if (data.source_video_upload_id) state.video.switchxSourceUploadId = data.source_video_upload_id;
     if (state.video.provider === 'switchx' && hasManualRef) {

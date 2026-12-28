@@ -4856,7 +4856,7 @@ def workspace_auth_telegram_webapp(
         raise HTTPException(status_code=409, detail="В этой сессии открыт другой аккаунт Nabex. Выйдите из него и заново откройте Мастерскую из бота.")
     result = _workspace_login_with_telegram(verified, payload, request, response)
     response.headers["Cache-Control"] = "no-store"
-    return {"ok": result["ok"]}
+    return {"ok": result["ok"], "access_token": result["access_token"]}
 
 
 def _workspace_login_with_telegram(
