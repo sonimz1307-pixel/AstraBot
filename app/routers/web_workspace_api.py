@@ -493,7 +493,7 @@ from nano_banana_3_request import parse_request as parse_nb3_request
 from nano_banana_3_submission import submit_nb3
 from nano_banana_3_queue import enqueue_nb3_job
 from nano_banana_3_feature_flags import generation_enabled as nb3_generation_enabled
-from queue_redis import enqueue_reliable_job, get_redis, reliable_job_was_enqueued as get_nb3_redis
+from queue_redis import enqueue_reliable_job, get_redis, reliable_job_was_enqueued
 from billing_db import resolve_billing_user_id as resolve_nb3_billing_user, supabase as nb3_billing_client
 from chat_job_store import create_chat_job_status, get_chat_job_status, set_chat_job_status
 from nano_banana import run_nano_banana
@@ -2789,27 +2789,6 @@ async def _finalize_workspace_generation_from_url(
             },
         )
     except Exception as e:
-        if provider == "happywan":
-            from happywan_billing import is_happywan_provider_submission_started
-            marker_started = await asyncio.to_thread(is_happywan_provider_submission_started, charge_ref_id)
-            if seedance25_task_id or str(provider_video_url or "").strip() or marker_started:
-                try:
-                    patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
-                    if seedance25_task_id:
-                        patch["task_id"] = seedance25_task_id
-                    if provider_video_url:
-                        patch["provider_video_url"] = str(provider_video_url)
-                    _update_workspace_generation(generation_id, patch)
-                except Exception:
-                    pass
-                raise HappyWanTaskPendingError(f"HappyWan internal post-task error needs retry without refund: {e}") from e
-            _mark_workspace_generation_failed(generation_id, f"Internal run error: {e}", error_code="internal_error")
-            if int(charge_tokens or 0) > 0:
-                await _workspace_happywan_refund_or_pending(
-                    charge=happywan_charge, charge_ref_id=charge_ref_id,
-                    generation_id=generation_id, stage="before_provider_task", error=e,
-                )
-            return False
         # Provider execution is finished. The durable archive outbox, not a
         # fresh generation or refund, owns retries from this point onwards.
         await _defer_workspace_video_archive(
@@ -3860,6 +3839,27 @@ async def _run_workspace_video_job(
                     pass
         return False
     except Exception as e:
+        if provider == "happywan":
+            from happywan_billing import is_happywan_provider_submission_started
+            marker_started = await asyncio.to_thread(is_happywan_provider_submission_started, charge_ref_id)
+            if seedance25_task_id or str(provider_video_url or "").strip() or marker_started:
+                try:
+                    patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
+                    if seedance25_task_id:
+                        patch["task_id"] = seedance25_task_id
+                    if provider_video_url:
+                        patch["provider_video_url"] = str(provider_video_url)
+                    _update_workspace_generation(generation_id, patch)
+                except Exception:
+                    pass
+                raise HappyWanTaskPendingError(f"HappyWan internal post-task error needs retry without refund: {e}") from e
+            _mark_workspace_generation_failed(generation_id, f"Internal run error: {e}", error_code="internal_error")
+            if int(charge_tokens or 0) > 0:
+                await _workspace_happywan_refund_or_pending(
+                    charge=happywan_charge, charge_ref_id=charge_ref_id,
+                    generation_id=generation_id, stage="before_provider_task", error=e,
+                )
+            return False
         if provider in {"seedance25", "wan3"} and (seedance25_task_id or str(provider_video_url or "").strip()):
             try:
                 patch = {"status": "processing", "error_code": "provider_pending", "error_message": str(e)[:1000]}
@@ -7832,7 +7832,7 @@ async def workspace_video_run(
                     seedance25_queue_pending = True
                 elif seedance25_enqueue_started:
                     try:
-                        enqueue_state = await get_nb3_redis(
+                        enqueue_state = await reliable_job_was_enqueued(
                             queue_name=SEEDANCE25_QUEUE_NAME, job_id=seedance25_job_id
                         )
                     except Exception:
@@ -9648,7 +9648,7 @@ async def _workspace_nb3_run(form, uid: int) -> dict:
         if nb3_billing_client is None or supabase is None:
             raise NB3BillingUnconfirmed("Billing or storage unavailable")
         billing_uid = int(await asyncio.to_thread(resolve_nb3_billing_user, uid))
-        redis = await get_nb3_redis()
+        redis = await get_redis()
         # Stable, content-addressed paths using the existing storage interface.
         # An identical retry uploads identical bytes to the identical path.
         urls = []
