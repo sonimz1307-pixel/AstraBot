@@ -1,4 +1,4 @@
-"""Verify the Telegram login and profile routes with an isolated Supabase fixture."""
+"""Verify retries for Telegram login and profile reads with an isolated Supabase fixture."""
 
 import hashlib
 import hmac
@@ -57,7 +57,10 @@ class WorkspaceProfileReadRetryTests(unittest.TestCase):
         mocks.enter_context(patch.object(auth, "WORKSPACE_AUTH_SECRET", "workspace-profile-fixture-secret"))
         mocks.enter_context(patch.object(workspace, "WORKSPACE_SESSION_COOKIE_DOMAIN", None))
         mocks.enter_context(patch.object(workspace, "_find_existing_bot_user", return_value=ACCOUNT))
-        mocks.enter_context(patch.object(workspace, "get_or_create_workspace_account_for_telegram", return_value=ACCOUNT))
+        self.resolve_telegram_account = mocks.enter_context(
+            patch.object(workspace, "get_or_create_workspace_account_for_telegram", return_value=ACCOUNT)
+        )
+        self.track_activity = mocks.enter_context(patch.object(accounts, "track_user_activity"))
         mocks.enter_context(patch.object(workspace, "account_to_workspace_user_payload", return_value=PROFILE))
         mocks.enter_context(patch.object(workspace, "get_balance", return_value=0))
         mocks.enter_context(patch.object(workspace, "_workspace_subscription_payload", return_value={}))
@@ -74,17 +77,78 @@ class WorkspaceProfileReadRetryTests(unittest.TestCase):
         app.post("/api/workspace/auth/telegram/webapp")(workspace.workspace_auth_telegram_webapp)
         app.get("/api/workspace/me")(workspace.workspace_me)
         app.get("/api/creator/trends")(workshop.creator_trends)
-        self.client = mocks.enter_context(TestClient(app, base_url=ORIGIN))
+        self.client = mocks.enter_context(TestClient(app, base_url=ORIGIN, raise_server_exceptions=False))
 
-    def login(self):
-        response = self.client.post(
+    def telegram_login(self):
+        return self.client.post(
             "/api/workspace/auth/telegram/webapp",
             json={"init_data": signed_launch()},
             headers={"Origin": ORIGIN},
         )
+
+    def login(self):
+        response = self.telegram_login()
         self.assertEqual(response.status_code, 200, response.text)
         self.client.cookies.clear()
         return {"Authorization": "Bearer " + response.json()["access_token"]}
+
+    def lose_telegram_update_responses(self, count):
+        self.resolve_telegram_account.side_effect = accounts.get_or_create_workspace_account_for_telegram
+        stored_account = ACCOUNT.copy()
+        attempts = []
+        update = self.table.update.return_value
+        update.eq.return_value = update
+
+        def execute_update():
+            payload = self.table.update.call_args.args[0]
+            account_id = update.eq.call_args.args[1]
+            attempts.append((account_id, payload.copy()))
+            stored_account.update(payload)
+            if len(attempts) <= count:
+                raise ReadError("lost response after the update was applied")
+            return SimpleNamespace(data=[stored_account.copy()])
+
+        update.execute.side_effect = execute_update
+        return attempts
+
+    def test_telegram_login_recovers_after_lost_update_response(self):
+        attempts = self.lose_telegram_update_responses(1)
+
+        headers = self.login()
+
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0], attempts[1])
+        self.assertEqual(attempts[0][0], ACCOUNT_ID)
+        self.table.insert.assert_not_called()
+        self.table.upsert.assert_not_called()
+        self.track_activity.assert_called_once()
+        self.sync_balance.assert_called_once()
+        self.ensure_balance.assert_called_once_with(ACCOUNT_ID)
+
+        profile = self.client.get("/api/workspace/me", headers=headers)
+        self.assertEqual(profile.status_code, 200, profile.text)
+        self.assertEqual(profile.json()["user"]["workspace_user_id"], ACCOUNT_ID)
+        trends = self.client.get("/api/creator/trends", headers=headers)
+        self.assertEqual(trends.status_code, 200, trends.text)
+        self.assertEqual(trends.json()["items"], [DRAFT])
+        self.creator_cards.assert_called_once_with("creator_cards", user_id=ACCOUNT_ID)
+
+    def test_telegram_login_returns_503_if_both_update_responses_are_lost(self):
+        attempts = self.lose_telegram_update_responses(2)
+
+        response = self.telegram_login()
+
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(response.headers["Retry-After"], "1")
+        self.assertNotIn("set-cookie", response.headers)
+        self.assertNotIn("access_token", response.json())
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0], attempts[1])
+        self.table.insert.assert_not_called()
+        self.table.upsert.assert_not_called()
+        self.track_activity.assert_not_called()
+        self.sync_balance.assert_not_called()
+        self.ensure_balance.assert_not_called()
 
     def test_profile_recovers_after_two_transport_errors(self):
         headers = self.login()

@@ -12,7 +12,7 @@ from email.mime.text import MIMEText
 from time import sleep
 from typing import Any, Dict, Optional
 
-from httpx import TransportError
+from httpx import ReadError, TransportError
 
 from billing_db import ensure_user_row, get_balance, merge_user_balance_records
 from db_supabase import supabase, track_user_activity
@@ -39,6 +39,10 @@ EMAIL_RE = re.compile(r"^[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}$", re.I)
 
 
 class WorkspaceAccountError(ValueError):
+    pass
+
+
+class WorkspaceAccountUpdateUnavailable(RuntimeError):
     pass
 
 
@@ -344,8 +348,17 @@ def get_or_create_workspace_account_for_telegram(verified: Dict[str, Any], exist
 
     sb = _require_supabase()
     if row:
-        res = sb.table("workspace_accounts").update(base_payload).eq("id", int(row["id"])).execute()
-        row = (getattr(res, "data", None) or [None])[0] or get_workspace_account_by_id(int(row["id"]))
+        account_id = int(row["id"])
+        update = sb.table("workspace_accounts").update(base_payload).eq("id", account_id)
+        try:
+            res = update.execute()
+        except ReadError:
+            # The write may already have succeeded. Repeat only this update with the same ID and values.
+            try:
+                res = update.execute()
+            except ReadError as error:
+                raise WorkspaceAccountUpdateUnavailable from error
+        row = (getattr(res, "data", None) or [None])[0] or get_workspace_account_by_id(account_id)
     else:
         insert_payload = {"id": tg_id, **base_payload}
         res = sb.table("workspace_accounts").insert(insert_payload).execute()
