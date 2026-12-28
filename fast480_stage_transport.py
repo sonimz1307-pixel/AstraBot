@@ -20,6 +20,10 @@ async def fixture(request):
                 or payload.get("duration") != 4 or prompt not in {*TRIAL_PROMPTS, FAILURE_PROMPT}):
             return httpx.Response(422)
         business = payload["client_business_id"]
+        if payload["model"] == "seedance-2-5":
+            count_key = prefix + "posts:" + business
+            async with redis.pipeline(transaction=True) as pipe:
+                await pipe.incr(count_key).expire(count_key, 86400).execute()
         task = "tsk_vid_" + sha256(business.encode()).hexdigest()[:32]
         row = json.dumps({"id": task, "client_business_id": business, "prompt": prompt, "resolution": payload["resolution"], "model": payload["model"]})
         for key in (business, task):

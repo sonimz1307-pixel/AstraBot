@@ -1902,14 +1902,7 @@ async def _publish_activity(control: GenQueueControl, worker_id: str, activity: 
         await asyncio.sleep(2)
 
 
-async def run_generation_worker() -> None:
-    control = GenQueueControl(await get_redis(queue_name=GEN_QUEUE_NAME), GEN_QUEUE_NAME)
-    activity = WorkerActivity()
-    worker_id = f"{socket.gethostname()}-{uuid.uuid4().hex[:12]}"
-    recovery = asyncio.create_task(_seedance_recovery_loop(control, activity))
-    reporter = asyncio.create_task(_publish_activity(control, worker_id, activity))
-    capacity = asyncio.Semaphore(MAX_CONCURRENCY)
-
+async def consume_toapis_queues(control, activity, capacity):
     @asynccontextmanager
     async def admit_toapis_job():
         async with capacity:
@@ -1921,13 +1914,22 @@ async def run_generation_worker() -> None:
             finally:
                 activity.active_jobs -= 1
 
-    toapis = asyncio.create_task(
-        seedance_standard_toapis.consume(
-            (seedance_standard_toapis.WEB_QUEUE, seedance_standard_toapis.TELEGRAM_QUEUE),
-            _handle_toapis_job,
-            admission=admit_toapis_job,
-        )
-    ) if (os.getenv("TOAPIS_SEEDANCE_KEY") or os.getenv("TOAPIS_SEEDANCE_FAST_KEY")) else None
+    await seedance_standard_toapis.consume(
+        (seedance_standard_toapis.WEB_QUEUE, seedance_standard_toapis.TELEGRAM_QUEUE),
+        _handle_toapis_job, admission=admit_toapis_job,
+    )
+
+
+async def run_generation_worker() -> None:
+    control = GenQueueControl(await get_redis(queue_name=GEN_QUEUE_NAME), GEN_QUEUE_NAME)
+    activity = WorkerActivity()
+    worker_id = f"{socket.gethostname()}-{uuid.uuid4().hex[:12]}"
+    recovery = asyncio.create_task(_seedance_recovery_loop(control, activity))
+    reporter = asyncio.create_task(_publish_activity(control, worker_id, activity))
+    capacity = asyncio.Semaphore(MAX_CONCURRENCY)
+    toapis = asyncio.create_task(consume_toapis_queues(control, activity, capacity)) if any(
+        os.getenv(key) for key in ("TOAPIS_SEEDANCE_KEY", "TOAPIS_SEEDANCE_FAST_KEY", "TOAPIS_SEEDANCE25_KEY")
+    ) else None
     try:
         await worker_loop(control, activity, capacity=capacity)
     finally:
@@ -1939,6 +1941,13 @@ async def run_generation_worker() -> None:
 
 
 async def _handle_toapis_job(job: Dict[str, Any], queue_name: str) -> None:
+    if job.get("provider") == "seedance25" or job.get("provider_kind") == "seedance25":
+        if job.get("seedance_backend") != "toapis":
+            raise ValueError("Unexpected backend for queued Seedance 2.5 job")
+        from worker_redactor import _handle_seedance25_with_slot
+
+        await _handle_seedance25_with_slot(job)
+        return
     if queue_name == seedance_standard_toapis.WEB_QUEUE:
         from app.services.workspace_worker_jobs import process_workspace_video_job
 

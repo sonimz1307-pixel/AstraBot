@@ -573,8 +573,17 @@ async def _ensure_reliable_group(queue_name: str) -> tuple[str, str]:
     return stream, group
 
 
+async def _submission_stream(queue_name, destination_queue):
+    # The stream and original submission / dedupe keys share one Lua transaction.
+    destination = destination_queue or queue_name
+    if _redis_url(destination) != _redis_url(queue_name):
+        raise ValueError("Submission and destination must use the same Redis")
+    return await _ensure_reliable_group(destination)
+
+
 async def enqueue_reliable_job(
-    job: Dict[str, Any], queue_name: str, *, dedupe_ttl_sec: int = 259200
+    job: Dict[str, Any], queue_name: str, *, dedupe_ttl_sec: int = 259200,
+    destination_queue: Optional[str] = None,
 ) -> str:
     """Enqueue a job in a Redis Stream for at-least-once delivery with ACK.
 
@@ -589,7 +598,7 @@ async def enqueue_reliable_job(
         job_id = f"job_{int(time.time() * 1000)}"
         job["job_id"] = job_id
     payload = json.dumps(job, ensure_ascii=False)
-    stream, _group = await _ensure_reliable_group(queue_name)
+    stream, _group = await _submission_stream(queue_name, destination_queue)
     last_exc: Optional[BaseException] = None
     for attempt in range(1, _REDIS_ENQUEUE_ATTEMPTS + 1):
         try:
@@ -887,6 +896,7 @@ async def enqueue_reliable_submission_job(
     submission_nonce: str,
     owner_token: str,
     dedupe_ttl_sec: int = 259200,
+    destination_queue: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Atomically fence the owner, XADD the job and mark it enqueued."""
     job_id = str(job.get("job_id") or job.get("id") or "").strip()
@@ -895,7 +905,7 @@ async def enqueue_reliable_submission_job(
     if not job_id or not nonce or not owner:
         raise ValueError("job_id, submission_nonce and owner_token are required")
     payload = json.dumps(job, ensure_ascii=False)
-    stream, _group = await _ensure_reliable_group(queue_name)
+    stream, _group = await _submission_stream(queue_name, destination_queue)
     dedupe_key = _reliable_dedupe_key(queue_name, job_id)
     submission_key = _reliable_submission_key(queue_name, job_id)
     script = """

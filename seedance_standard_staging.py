@@ -55,6 +55,7 @@ def configure(service_id):
     # This Redis has already passed the staging-only host check above.
     os.environ["MEDIA_DOWNLOADER_ENABLED"] = "false"
     os.environ["SEEDANCE25_QUEUE_NAME"] = "stage25-acceptance-v1"
+    os.environ["SEEDANCE25_TOAPIS_VIA_GEN"] = "1"
     os.environ["GEN_QUEUE_NAME"] = "gen"
     os.environ["WORKSPACE_MEDIA_QUEUE_NAME"] = "stage_toapis_standard_workspace"
 
@@ -63,7 +64,7 @@ async def run_worker():
     configure("srv-d8md6pjtqb8s73bugts0")
     import seedance_standard_toapis as adapter
     from fast480_stage_transport import install
-    from worker_gen import _handle_toapis_job
+    from worker_gen import GenQueueControl, WorkerActivity, consume_toapis_queues, MAX_CONCURRENCY
 
     install()
     from queue_redis import _queue_key, get_redis
@@ -75,7 +76,8 @@ async def run_worker():
     for model in ("seedance25-480p", "seedance25-720p"):
         await adapter._routing_backend("toapis", model=model)
     await asyncio.gather(
-        adapter.consume((adapter.WEB_QUEUE, adapter.TELEGRAM_QUEUE), _handle_toapis_job),
+        consume_toapis_queues(GenQueueControl(redis, "gen"), WorkerActivity(),
+                              asyncio.Semaphore(MAX_CONCURRENCY)),
         _seedance25_worker_slot(1),
     )
 

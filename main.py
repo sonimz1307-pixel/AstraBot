@@ -7538,6 +7538,8 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
                 enqueue_result = await enqueue_reliable_submission_job(
                     job,
                     queue_name=SEEDANCE25_QUEUE_NAME,
+                    destination_queue=seedance_standard_toapis.gen_destination_25(
+                        job["seedance_backend"], seedance_standard_toapis.TELEGRAM_QUEUE),
                     submission_nonce=seedance25_submission_nonce,
                     owner_token=seedance25_owner_token,
                 )

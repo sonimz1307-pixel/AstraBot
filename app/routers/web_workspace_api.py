@@ -7738,7 +7738,9 @@ async def workspace_video_run(
                 happywan_enqueue_confirmed = True
             else:
                 seedance25_enqueue_started = True
-                await enqueue_reliable_job(job, queue_name=target_queue)
+                await enqueue_reliable_job(job, queue_name=target_queue,
+                    destination_queue=seedance_standard_toapis.gen_destination_25(
+                        seedance_backend, seedance_standard_toapis.WEB_QUEUE))
                 seedance25_enqueue_confirmed = True
         else:
             await enqueue_job(job, queue_name=target_queue)
