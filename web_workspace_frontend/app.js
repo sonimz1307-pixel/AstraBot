@@ -4834,6 +4834,7 @@ async function loadMe() {
     saveState();
     return true;
   } catch (e) {
+    if (e.status === 428 && e.code === 'LEGAL_CONSENT_REQUIRED' && state.me) return false;
     state.authToken = '';
     state.me = null;
     state.balanceHistory.items = [];
