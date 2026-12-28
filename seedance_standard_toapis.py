@@ -247,6 +247,10 @@ async def _wait(client, task_id, *, polls=12):
         if result.get("id") != task_id:
             raise ToAPIsPending("ToAPIs returned a different task")
         status = result.get("status")
+        if status in {"failed", "error"}:
+            error = result.get("error")
+            if isinstance(error, dict) and error.get("reason") == "content_policy_rejected":
+                raise ToAPIsFailed("Текст запроса отклонён проверкой безопасности Seedance. Измените описание и отправьте новый запрос.")
         if status in {"failed", "canceled", "cancelled"}:
             raise ToAPIsFailed(f"ToAPIs task ended with status {status}")
         if status == "completed":
