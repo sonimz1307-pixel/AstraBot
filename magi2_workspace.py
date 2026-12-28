@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+from time import monotonic
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -21,6 +22,10 @@ EXPORT_QUEUE = "magi2-4k-export-v1"
 
 def enabled() -> bool:
     return os.getenv("NABEX_MAGI2_WORKSPACE_ENABLED", "").strip() == "1"
+
+
+def export_queue_enabled() -> bool:
+    return os.getenv("NABEX_MAGI2_4K_EXPORT_QUEUE", "").strip() == "1"
 
 
 async def submit(form, uid, *, telegram_chat_id=None):
@@ -171,7 +176,12 @@ async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution
     try:
         with TemporaryDirectory(prefix="nabex-magi2-") as directory:
             output = Path(directory) / "result.mp4"
+            started = monotonic()
+            if resolution == "4K":
+                print(f"MAGI-2 4K encode started generation={generation_id}", flush=True)
             path = await fit_duration(Path(source), output, duration, resolution=resolution)
+            if resolution == "4K":
+                print(f"MAGI-2 4K encode finished generation={generation_id} seconds={monotonic() - started:.3f}", flush=True)
             uploaded = await asyncio.to_thread(
                 ww._upload_workspace_video_file,
                 local_path=str(path), user_id=uid, generation_id=generation_id,
@@ -251,7 +261,7 @@ async def process(job):
         url = await transport.run(
             request, job_id=generation_id, on_task_id=persist_task, model=magi2.MODEL,
         )
-        if resolution == "4K" and os.getenv("NABEX_MAGI2_4K_EXPORT_QUEUE") == "1":
+        if resolution == "4K" and export_queue_enabled():
             export_job = {
                 "kind": "magi2_4k_export", "job_id": generation_id,
                 "generation_id": generation_id, "user_id": uid,

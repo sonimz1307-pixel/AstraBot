@@ -137,10 +137,11 @@ class Magi2WorkspaceSettlementTest(IsolatedAsyncioTestCase):
 
 
 class Magi2WorkerRoleTest(IsolatedAsyncioTestCase):
-    async def test_two_instances_take_one_role_each(self):
+    async def test_two_instances_can_only_start_one_export_consumer(self):
         held = set()
-        started = {"generation": asyncio.Event(), "export": asyncio.Event()}
-        stopping = asyncio.Event()
+        started = asyncio.Event()
+        standby = asyncio.Event()
+        consumer = Mock()
 
         class Lock:
             def __init__(self, key):
@@ -148,6 +149,7 @@ class Magi2WorkerRoleTest(IsolatedAsyncioTestCase):
 
             async def acquire(self, *, blocking):
                 if self.key in held:
+                    standby.set()
                     return False
                 held.add(self.key)
                 return True
@@ -155,24 +157,21 @@ class Magi2WorkerRoleTest(IsolatedAsyncioTestCase):
             async def release(self):
                 held.remove(self.key)
 
-        async def enter(role):
-            started[role].set()
-            await stopping.wait()
-
-        async def generation():
-            await enter("generation")
-
-        async def export(_deliver_telegram):
-            await enter("export")
+        async def consume(queue, _handler, *, admission=None):
+            consumer(queue)
+            started.set()
+            await asyncio.Future()
 
         redis = SimpleNamespace(lock=lambda key, timeout: Lock(key))
         with patch.object(export_worker, "get_redis", new=AsyncMock(return_value=redis)), \
-             patch.object(export_worker, "run_export", export):
-            instances = [asyncio.create_task(export_worker.run(stopping, generation)) for _ in range(2)]
+             patch.object(export_worker, "consume", consume):
+            deliver = AsyncMock()
+            instances = [asyncio.create_task(export_worker.consume_exports(deliver)) for _ in range(2)]
             try:
-                await asyncio.wait_for(asyncio.gather(*(e.wait() for e in started.values())), 3)
-                self.assertEqual(len(held), 2)
+                await asyncio.wait_for(asyncio.gather(started.wait(), standby.wait()), 3)
+                consumer.assert_called_once_with(workspace.EXPORT_QUEUE)
             finally:
-                stopping.set()
-                await asyncio.gather(*instances)
+                for task in instances:
+                    task.cancel()
+                await asyncio.gather(*instances, return_exceptions=True)
         self.assertFalse(held)

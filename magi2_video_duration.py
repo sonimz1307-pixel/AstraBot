@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import shutil
 from fractions import Fraction
 from pathlib import Path
 
@@ -99,6 +100,8 @@ async def fit_duration(source: Path, output: Path, duration: int, *, resolution:
             "-c:a", "aac",
         ]
     command += ["-t", str(duration), "-movflags", "+faststart", str(output)]
+    if resolution == "4K" and (nice := shutil.which("nice")):
+        command = [nice, "-n", "10", *command]
     try:
         await _run(command, timeout=300 if resolution == "4K" else 180)
     except asyncio.TimeoutError as exc:

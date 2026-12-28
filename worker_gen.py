@@ -1963,25 +1963,28 @@ async def _publish_activity(control: GenQueueControl, worker_id: str, activity: 
         await asyncio.sleep(2)
 
 
-async def consume_toapis_queues(control, activity, capacity):
-    @asynccontextmanager
-    async def admit_toapis_job():
-        async with capacity:
-            # Count the claim itself so a pause cannot acknowledge a drain
-            # while a pre-pause Redis read is still able to return a job.
-            activity.active_jobs += 1
-            try:
-                yield not await control.recovery_paused()
-            finally:
-                activity.active_jobs -= 1
+@asynccontextmanager
+async def admit_provider_job(control, activity, capacity):
+    async with capacity:
+        # Count the claim itself so a pause cannot acknowledge a drain
+        # while a pre-pause Redis read is still able to return a job.
+        activity.active_jobs += 1
+        try:
+            yield not await control.recovery_paused()
+        finally:
+            activity.active_jobs -= 1
 
+
+async def consume_toapis_queues(control, activity, capacity):
     await seedance_standard_toapis.consume(
         (seedance_standard_toapis.WEB_QUEUE, seedance_standard_toapis.TELEGRAM_QUEUE),
-        _handle_toapis_job, admission=admit_toapis_job,
+        _handle_toapis_job, admission=lambda: admit_provider_job(control, activity, capacity),
     )
 
 
 async def run_generation_worker() -> None:
+    from magi2_workspace import export_queue_enabled
+
     control = GenQueueControl(await get_redis(queue_name=GEN_QUEUE_NAME), GEN_QUEUE_NAME)
     activity = WorkerActivity()
     worker_id = f"{socket.gethostname()}-{uuid.uuid4().hex[:12]}"
@@ -1991,14 +1994,22 @@ async def run_generation_worker() -> None:
     toapis = asyncio.create_task(consume_toapis_queues(control, activity, capacity)) if any(
         os.getenv(key) for key in ("TOAPIS_SEEDANCE_KEY", "TOAPIS_SEEDANCE_FAST_KEY", "TOAPIS_SEEDANCE25_KEY", "TOAPIS_MAGI2_KEY")
     ) else None
+    export = None
+    if export_queue_enabled():
+        from worker_magi2_export import consume_exports
+
+        export_capacity = asyncio.Semaphore(1)
+        export = asyncio.create_task(consume_exports(
+            _deliver_magi2_telegram,
+            admission=lambda: admit_provider_job(control, activity, export_capacity),
+        ))
     try:
         await worker_loop(control, activity, capacity=capacity)
     finally:
-        recovery.cancel()
-        reporter.cancel()
-        if toapis:
-            toapis.cancel()
-        await asyncio.gather(recovery, reporter, *([toapis] if toapis else []), return_exceptions=True)
+        tasks = [task for task in (recovery, reporter, toapis, export) if task is not None]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _handle_toapis_job(job: Dict[str, Any], queue_name: str) -> None:
@@ -2096,16 +2107,11 @@ async def worker_loop(control: GenQueueControl, activity: WorkerActivity, *, cap
 
 
 def main() -> None:
+    print(f"Gen worker started. queue={GEN_QUEUE_NAME} concurrency={MAX_CONCURRENCY}")
     with supabase_connection_fallback(
         SUPABASE_URL, os.getenv("GEN_SUPABASE_FALLBACK_URL", ""), worker="gen",
     ):
-        if os.getenv("NABEX_MAGI2_4K_POOLED_WORKERS") == "1":
-            from worker_magi2_export import main as run_pooled_workers
-
-            asyncio.run(run_pooled_workers(run_generation_worker, _deliver_magi2_telegram))
-        else:
-            print(f"Gen worker started. queue={GEN_QUEUE_NAME} concurrency={MAX_CONCURRENCY}")
-            asyncio.run(run_generation_worker())
+        asyncio.run(run_generation_worker())
 
 
 if __name__ == "__main__":
