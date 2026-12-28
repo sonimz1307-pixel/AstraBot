@@ -64,17 +64,18 @@ async def handle_message(message, send):
     text = str(message.get("text") or message.get("caption") or "").strip()
     parts = text.split(maxsplit=1)
     command = bool(parts and parts[0].split("@", 1)[0] == "/magi2")
+    start_magi2 = parts == ["/start", "magi2"]
     reply = message.get("reply_to_message") or {}
     reply_text = str(reply.get("text") or "")
     reply_prompt = (reply.get("from") or {}).get("is_bot") and re.match(
         re.escape(_PROMPT_PREFIX) + r"(\d+) сек\.(?: · (720p|1080p|4K))?", reply_text,
     )
-    if not command and not reply_prompt and text != MENU_LABEL:
+    if not (command or start_magi2 or reply_prompt or text == MENU_LABEL):
         return False
     user_id = _private_ids(message, message.get("from") or {})
     if user_id is None:
         return True
-    if text == MENU_LABEL or (command and len(parts) == 1):
+    if start_magi2 or text == MENU_LABEL or (command and len(parts) == 1):
         await send(user_id, _INSTRUCTIONS, reply_markup=_choice_keyboard())
         return True
     try:

@@ -10,6 +10,18 @@ import magi2_telegram as bot
 
 
 class Magi2TelegramTest(unittest.IsolatedAsyncioTestCase):
+    async def test_channel_deep_link_opens_duration_choices_without_starting_generation(self):
+        message = {"chat": {"id": 123, "type": "private"}, "from": {"id": 123}}
+        send = AsyncMock()
+        with patch.object(bot.workspace, "submit", new_callable=AsyncMock) as submit:
+            self.assertTrue(await bot.handle_message({**message, "text": "/start magi2"}, send))
+            keyboard = send.call_args.kwargs["reply_markup"]["inline_keyboard"][0]
+            self.assertEqual(keyboard[0]["callback_data"], "magi2:duration:5")
+            send.reset_mock()
+            self.assertFalse(await bot.handle_message({**message, "text": "/start partner"}, send))
+            send.assert_not_awaited()
+            submit.assert_not_awaited()
+
     async def test_transient_generation_read_retries_without_duplicate_enqueue(self):
         read_generation = Mock(side_effect=[httpx.ReadError("Temporary connection failure"), None])
         insert = Mock()
