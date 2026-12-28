@@ -1941,6 +1941,10 @@ async def run_generation_worker() -> None:
 
 
 async def _handle_toapis_job(job: Dict[str, Any], queue_name: str) -> None:
+    if queue_name == seedance_standard_toapis.WEB_QUEUE and job.get("kind") == "workspace_magi2_video_run":
+        from magi2_workspace import process
+        await process(job)
+        return
     if job.get("provider") == "seedance25" or job.get("provider_kind") == "seedance25":
         if job.get("seedance_backend") != "toapis":
             raise ValueError("Unexpected backend for queued Seedance 2.5 job")

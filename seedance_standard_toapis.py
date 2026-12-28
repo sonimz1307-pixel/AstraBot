@@ -11,6 +11,7 @@ from typing import NamedTuple
 from urllib.parse import urlsplit
 
 import httpx
+import magi2_toapis
 
 
 STANDARD_MODEL = "seedance-kie-720p"
@@ -26,6 +27,7 @@ class Profile(NamedTuple):
 
 
 PROFILES = {
+    magi2_toapis.MODEL: Profile("magi-2", magi2_toapis.MODEL, "1080p", magi2_toapis.KEY_ENV),
     STANDARD_MODEL: Profile("standard", "seedance-2", "720p", "TOAPIS_SEEDANCE_KEY"),
     STANDARD_1080_MODEL: Profile("standard-1080p", "seedance-2", "1080p", "TOAPIS_SEEDANCE_KEY"),
     "seedance25-480p": Profile("2-5-480p", "seedance-2-5", "480p", "TOAPIS_SEEDANCE25_KEY"),
@@ -149,6 +151,8 @@ def _valid_task_id(value):
 
 
 def _payload(source, business_id, model=STANDARD_MODEL):
+    if model == magi2_toapis.MODEL:
+        return magi2_toapis.build_payload(source, business_id)
     profile = PROFILES[model]
     result = {
         key: source[key]
@@ -267,8 +271,12 @@ async def run(source, *, job_id, on_task_id, model=STANDARD_MODEL):
 
     if not isinstance(job_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,90}", job_id):
         raise ValueError("Seedance ToAPIs requires a stable job ID")
-    business_id = f"nabex-seedance-{PROFILES[model].variant}-{job_id}"
-    state_key = f"nabex:seedance-toapis:submission:{job_id}"
+    if model == magi2_toapis.MODEL:
+        business_id = f"nabex-magi2-{job_id}"
+        state_key = f"nabex:magi2-toapis:submission:{job_id}"
+    else:
+        business_id = f"nabex-seedance-{PROFILES[model].variant}-{job_id}"
+        state_key = f"nabex:seedance-toapis:submission:{job_id}"
     payload = _payload(source, business_id, model)
     redis = await get_redis()
     async with _client(model) as client:

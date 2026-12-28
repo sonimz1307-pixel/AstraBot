@@ -85,6 +85,7 @@ async def run_worker():
 def create_app():
     magi2_trial_key = os.getenv("TOAPIS_TRIAL_KEY", "")
     configure(STAGING_SERVICE)
+    os.environ["NABEX_MAGI2_WORKSPACE_ENABLED"] = "1"
     from fastapi import HTTPException, Request
     from pathlib import Path
     from fastapi.responses import FileResponse, HTMLResponse, JSONResponse

@@ -16,7 +16,13 @@ async def fixture(request):
     if request.method == "POST":
         payload = json.loads(request.content)
         prompt = payload.get("prompt")
-        if ((payload.get("model"), payload.get("resolution")) not in {("seedance-2-fast", "480p"), ("seedance-2", "1080p"), ("seedance-2-5", "480p"), ("seedance-2-5", "720p")}
+        if payload.get("model") == "magi-2":
+            if (payload.get("resolution"), payload.get("duration"), payload.get("aspect_ratio"), prompt) not in {
+                ("1080p", 5, "9:16", "MAGI-2 STAGING LEDGER SUCCESS"),
+                ("1080p", 5, "9:16", "MAGI-2 STAGING LEDGER FAILURE"),
+            }:
+                return httpx.Response(422)
+        elif ((payload.get("model"), payload.get("resolution")) not in {("seedance-2-fast", "480p"), ("seedance-2", "1080p"), ("seedance-2-5", "480p"), ("seedance-2-5", "720p")}
                 or payload.get("duration") != 4 or prompt not in {*TRIAL_PROMPTS, FAILURE_PROMPT}):
             return httpx.Response(422)
         business = payload["client_business_id"]
@@ -37,7 +43,7 @@ async def fixture(request):
     prompt = row.pop("prompt")
     if row.get("model") == "seedance-2-5" and await redis.exists(prefix + "hold:" + row["client_business_id"]):
         row["status"] = "processing"
-    elif prompt == FAILURE_PROMPT:
+    elif prompt in {FAILURE_PROMPT, "MAGI-2 STAGING LEDGER FAILURE"}:
         row["status"] = "failed"
     elif row.get("model") == "seedance-2-5":
         url = f"https://nabex-backend-stage.onrender.com/staging/fixtures/robot-stage25-{row['resolution']}.mp4"
@@ -61,3 +67,4 @@ def install():
         raise RuntimeError("Staging worker required")
     adapter.MEDIA_HOSTS = {DATABASE_HOST, "nabex-backend-stage.onrender.com"}
     adapter._client = lambda model: httpx.AsyncClient(transport=httpx.MockTransport(fixture))
+    os.environ["TOAPIS_MAGI2_KEY"] = "staging-fixture"
