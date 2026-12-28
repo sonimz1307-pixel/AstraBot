@@ -13,6 +13,23 @@ async def check():
     import worker_trends
     from app.services import trend_model_consumer as trends
 
+    # A poll already sent to Redis or SQL may return after the pause request.
+    for source in ("redis", "sql"):
+        gate = SiteImagePause()
+        returning = asyncio.Event()
+        async def outstanding_claim():
+            await returning.wait()
+            return {"id": "in-flight"}
+        pending = asyncio.create_task(gate.receive(source, outstanding_claim))
+        await asyncio.sleep(0)
+        assert gate.command("pause")["claiming"][source] == 1
+        assert not gate.command("status")["drained"]
+        returning.set()
+        await pending
+        assert gate.active[source] == 1 and not gate.command("status")["drained"]
+        gate.finished(source)
+        assert gate.command("status")["drained"]
+
     control = SiteImagePause()
     waiting = {source: deque([source + "-1"]) for source in ("redis", "sql")}
     accepted = []

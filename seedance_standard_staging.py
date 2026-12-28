@@ -80,9 +80,11 @@ async def run_worker():
     from worker_redactor import _seedance25_worker_slot
     from nano_pro_stage import consume
     from nano_pro_ui_stage import consume_ui
+    from worker_workspace_image import siteimage_pause
     for model in ("seedance25-480p", "seedance25-720p"):
         await adapter._routing_backend("toapis", model=model)
     await asyncio.gather(
+        siteimage_pause.serve(),
         consume("site"), consume("telegram"),
         consume_ui("site"), consume_ui("telegram"), consume_ui("dedicated"),
         consume_toapis_queues(GenQueueControl(redis, "gen"), WorkerActivity(),
