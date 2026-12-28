@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import logging
 import os
+from time import sleep
 from typing import Any, Dict, Optional
+
+from httpx import ReadError
 
 from db_supabase import supabase
 
+
+logger = logging.getLogger(__name__)
+_CONSENT_READ_RETRY_DELAYS = (0.25, 0.75)
 
 LEGAL_CONSENTS_TABLE = (os.getenv("WORKSPACE_LEGAL_CONSENTS_TABLE") or "workspace_legal_consents").strip() or "workspace_legal_consents"
 LEGAL_CONSENT_EVENTS_TABLE = (os.getenv("WORKSPACE_LEGAL_CONSENT_EVENTS_TABLE") or "workspace_legal_consent_events").strip() or "workspace_legal_consent_events"
@@ -52,14 +59,23 @@ def _current_rows(*, account_id: int) -> list[Dict[str, Any]]:
     if supabase is None:
         raise LegalConsentError("Supabase disabled: cannot read legal consent evidence")
     try:
-        res = (
+        query = (
             supabase.table(LEGAL_CONSENTS_TABLE)
             .select("consent_type,document_version,accepted_at,revoked_at")
             .eq("account_id", account_id)
-            .execute()
         )
+        for delay in _CONSENT_READ_RETRY_DELAYS:
+            try:
+                res = query.execute()
+                break
+            except ReadError:
+                logger.warning("Workspace legal consent read failed error_type=ReadError retry_in_seconds=%s", delay)
+                sleep(delay)
+        else:
+            res = query.execute()
         return [row for row in (getattr(res, "data", None) or []) if isinstance(row, dict)]
     except Exception as exc:
+        logger.warning("Workspace legal consent read failed error_type=%s retry=False", type(exc).__name__)
         raise LegalConsentError(
             f"Не удалось проверить подтверждение согласий. Проверь таблицу {LEGAL_CONSENTS_TABLE} и SQL миграцию V4."
         ) from exc
