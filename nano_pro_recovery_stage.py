@@ -51,7 +51,7 @@ async def prepare():
         if channel == "site":
             row = dict(id=jid, user_id=str(pilot), provider="nano_banana_pro_new",
                        model="nano-banana-pro", mode="text_to_image", prompt=TEST_PROMPT,
-                       status="queued", resolution="1K", aspect_ratio="1:1")
+                       status="queued", origin="workspace_image", resolution="1K", aspect_ratio="1:1")
             def ensure():
                 table = ww.supabase.table(ww._WORKSPACE_IMAGE_GENERATIONS_TABLE)
                 if not table.select("id").eq("id", jid).execute().data:
