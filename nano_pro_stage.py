@@ -13,7 +13,7 @@ from fastapi.responses import Response
 
 import nano_banana_pro_toapis as adapter
 from queue_redis import (ack_reliable_job, dequeue_reliable_job, enqueue_reliable_job,
-                         get_redis)
+                         get_redis, _ensure_reliable_group)
 
 PREFIX = "stage:nbp:acceptance:v1"
 SIZES = {"1K": 1024, "2K": 2048, "4K": 4096}
@@ -146,6 +146,23 @@ async def consume(channel):
     guard(WORKER)
     queue = f"stage_nbp_{channel}"
     redis = await get_redis(queue)
+    stream, group = await _ensure_reliable_group(queue)
+    # Recover known pending entries from the previous process. Some Redis
+    # services do not implement the optional IDLE filter on XPENDING.
+    pending = await redis.xpending_range(stream, group, "-", "+", 16)
+    for entry in pending:
+        rows = await redis.xrange(stream, entry["message_id"], entry["message_id"], count=1)
+        if not rows:
+            continue
+        import json
+        job = json.loads(rows[0][1]["payload"])
+        case = job["case"]
+        if case != "4K" or await redis.hget(key(channel, case), "status") != "accepted":
+            continue
+        claimed = await redis.xclaim(stream, group, BOOT, 0, [entry["message_id"]])
+        if claimed and await process(redis, channel, case):
+            job["_reliable_stream_id"] = entry["message_id"]
+            await ack_reliable_job(queue_name=queue, job=job)
     while True:
         job = await dequeue_reliable_job(queue_name=queue, consumer_name=BOOT, timeout_sec=2, stale_after_sec=30)
         if job:
