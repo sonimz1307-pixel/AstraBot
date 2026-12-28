@@ -1,0 +1,38 @@
+[
+  {
+    "name": "blog/magi-2-video-iz-teksta-i-foto/cover.webp",
+    "sha256": "aad750db41ade4e4e9c08ffa7a9d8837c8cbf8fb129304609ad2b9a6a31a4388",
+    "size": 99400,
+    "before": null
+  },
+  {
+    "name": "blog/magi-2-video-iz-teksta-i-foto/magi-2-robot-nabex.mp4",
+    "sha256": "0392f8397229362e7972e149378196585518942530c18a217b52a48825b40126",
+    "size": 3776919,
+    "before": null
+  },
+  {
+    "name": "blog/magi-2-video-iz-teksta-i-foto/index.html",
+    "sha256": "a4b40771d0f40ebcaebe6f0c14eb2f51b4f7d4aa2439e5664624135951ce527d",
+    "size": 16028,
+    "before": null
+  },
+  {
+    "name": "blog/index.html",
+    "sha256": "c91e0720f166df5b2bb30cfc19c1ccaa01e301bf31088b5e8f40a05a732dfd4a",
+    "size": 31979,
+    "before": "00fbaf72a926188350fd48d560d731773cb00b3317a7c077a9e463919c35de38"
+  },
+  {
+    "name": "ai-video-generator/index.html",
+    "sha256": "9ef852a8b4b4774d14f386a7148c2636bcee0fe050bec0f22660580e37eeeb2a",
+    "size": 34928,
+    "before": "8d91f5b58a103bb0789c75611601500fa0216fd173cea0c5b20f57584e39cd55"
+  },
+  {
+    "name": "sitemap.xml",
+    "sha256": "d2b7bba54d3a3128bd70329ff3123d01ef42860bfc9ef2de78202bb47ce4d3f3",
+    "size": 6759,
+    "before": "3b13f4b46324045a4d62a1db22490c6af9455c1f16b700ba7c14dd1b4d127660"
+  }
+]
