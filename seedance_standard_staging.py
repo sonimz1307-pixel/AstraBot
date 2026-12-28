@@ -75,6 +75,10 @@ async def run_worker():
     from worker_redactor import _seedance25_worker_slot
     for model in ("seedance25-480p", "seedance25-720p"):
         await adapter._routing_backend("toapis", model=model)
+    if await redis.set("nabex:qa:seedance:reservation-probe:aa6a832c", "started", nx=True, ex=86400):
+        await asyncio.create_subprocess_exec(
+            sys.executable, "-u", "-m", "stage25_gen_probe", "aa6a832c-1c98-48cf-bcf9-a2a44b72f9da", "reservation",
+        )
     await asyncio.gather(
         consume_toapis_queues(GenQueueControl(redis, "gen"), WorkerActivity(),
                               asyncio.Semaphore(MAX_CONCURRENCY)),
