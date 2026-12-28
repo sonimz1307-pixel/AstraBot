@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 MODEL = "magi-2"
 KEY_ENV = "TOAPIS_MAGI2_KEY"
-TOKENS_PER_SECOND = 3
+TOKENS_PER_FIVE_SECONDS = 7
 ASPECT_RATIOS = frozenset({"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"})
 MODES = {
     "text_to_video": "text_to_video",
@@ -17,7 +17,18 @@ MODES = {
 def token_price(duration: int) -> int:
     if type(duration) is not int or not 4 <= duration <= 30:
         raise ValueError("MAGI-2 duration must be an integer from 4 to 30 seconds")
-    return duration * TOKENS_PER_SECOND
+    return (duration * TOKENS_PER_FIVE_SECONDS + 4) // 5
+
+
+def queued_token_price(duration: int, quoted_tokens: int | None) -> int:
+    current = token_price(duration)
+    legacy = 3 * duration
+    if quoted_tokens is None:
+        # Jobs already queued before this tariff did not carry a price.
+        return legacy
+    if type(quoted_tokens) is not int or quoted_tokens not in (current, legacy):
+        raise ValueError("Invalid MAGI-2 price on queued job")
+    return quoted_tokens
 
 
 def validate_options(prompt: str, mode: str, duration: int, aspect_ratio: str) -> None:

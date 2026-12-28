@@ -14,6 +14,7 @@ class Magi2WorkspaceSettlementTest(IsolatedAsyncioTestCase):
         self.job = {
             "job_id": str(uuid4()), "generation_id": str(uuid4()), "user_id": 42,
             "request": {"duration": 5, "prompt": "Gift hand-off"},
+            "cost_tokens": 7,
         }
         self.api = SimpleNamespace(
             get_workspace_generation_row=Mock(return_value={"status": "queued"}),
@@ -33,10 +34,10 @@ class Magi2WorkspaceSettlementTest(IsolatedAsyncioTestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    async def test_success_charges_fifteen_and_publishes_result(self):
+    async def test_success_charges_seven_and_publishes_result(self):
         await workspace.process(self.job)
         self.assertEqual(self.settle.call_count, 1)
-        self.assertEqual(self.settle.call_args.args[3], 15)
+        self.assertEqual(self.settle.call_args.args[3], 7)
         self.assertEqual(self.settle.call_args.args[-1], "charge")
         self.api._finalize_workspace_generation_from_url.assert_awaited_once()
 
