@@ -35,7 +35,7 @@ PROFILES = {
 WEB_QUEUE = "seedance-standard-toapis-web-v1"
 TELEGRAM_QUEUE = "seedance-standard-toapis-telegram-v1"
 API_URL = "https://api.toapis.com/v1/videos/generations"
-MEDIA_HOSTS = {"files.toapis.com", "files.toapis.xyz"}
+MEDIA_HOSTS = {"files.toapis.com", "files.toapis.xyz", "files2.toapis.xyz"}
 
 
 class ToAPIsPending(RuntimeError):
