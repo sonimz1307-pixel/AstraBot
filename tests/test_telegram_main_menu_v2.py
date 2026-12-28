@@ -10,7 +10,7 @@ class TelegramMainMenuV2Tests(unittest.TestCase):
     def menu(self, enabled, admin=False, center="0"):
         with patch.dict(os.environ, {"NABEX_TG_MAIN_MENU_V2": enabled, "NABEX_TG_GENERATION_CENTER": center}), patch.object(
             bot, "TELEGRAM_BOT_TOKEN", "synthetic-menu-test-secret"
-        ):
+        ), patch.object(bot, "_telegram_workshop_url", return_value=""):
             return bot._main_menu_keyboard(is_admin=admin, user_id=101)
 
     def test_flag_disabled_preserves_legacy_layout(self):
@@ -20,6 +20,7 @@ class TelegramMainMenuV2Tests(unittest.TestCase):
             ["🎬 Видео будущего", "🎵 Музыка будущего"],
             ["🔊 Озвучить текст", "📚 Промпты"],
             ["💰 Баланс", "👤 Кабинет"],
+            ["🎬 MAGI‑2"],
         ])
         self.assertTrue(menu["resize_keyboard"])
         self.assertFalse(menu["one_time_keyboard"])

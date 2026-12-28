@@ -5337,6 +5337,8 @@ def _telegram_workshop_url() -> str:
 
 
 def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -> dict:
+    from magi2_telegram import MENU_LABEL
+
     rows = [
         [{"text": "ИИ (чат)"}, {"text": "Фото будущего"}],
         [
@@ -5363,6 +5365,7 @@ def _main_menu_keyboard(is_admin: bool = False, user_id: Optional[int] = None) -
             rows[3],
             [{"text": "❓ Помощь"}],
         ]
+    rows.append([{"text": MENU_LABEL}])
     if _tg_generation_center_enabled():
         rows.append([{"text": "📂 Мои генерации"}])
     if _telegram_workshop_url():
@@ -11011,6 +11014,15 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             except Exception:
                 pass
 
+        if data.startswith("magi2:"):
+            from magi2_telegram import handle_callback as handle_magi2_callback
+
+            async def download_magi2_photo(file_id):
+                return await tg_download_file_bytes(await tg_get_file_path(file_id))
+
+            await handle_magi2_callback(callback_query, tg_send_message, download_magi2_photo)
+            return {"ok": True}
+
         if chat_id and user_id and data.startswith("partner_payout:"):
             if str(chat.get("type") or "").strip().lower() != "private":
                 await tg_send_message(chat_id, "🔒 Выплаты оформляются только в личном чате с ботом.")
@@ -13047,6 +13059,11 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         # V6: reset must also remove a draft created by another Render process.
         await _seedance25_clear_shared_draft(chat_id, user_id)
         await tg_send_message(chat_id, "✅ Сброс выполнен. Возвращаю в главное меню.", reply_markup=_main_menu_for(user_id))
+        return {"ok": True}
+
+    from magi2_telegram import handle_message as handle_magi2_message
+
+    if await handle_magi2_message(message, tg_send_message):
         return {"ok": True}
 
     if await _handle_kling45_entry_message(message):
