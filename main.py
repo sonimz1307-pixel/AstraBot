@@ -1834,9 +1834,11 @@ from fastapi.responses import HTMLResponse
 
 @app.get("/webapp/kling", response_class=HTMLResponse)
 async def webapp_kling():
+    from magi2_toapis import TOKENS_PER_FIVE_SECONDS
+
     with open(os.path.join(BASE_DIR, "webapp_kling.html"), "r", encoding="utf-8") as f:
         return HTMLResponse(
-            content=f.read(),
+            content=f.read().replace("__MAGI2_TOKENS_PER_FIVE__", str(TOKENS_PER_FIVE_SECONDS)),
             headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
         )
 
