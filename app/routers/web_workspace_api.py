@@ -66,6 +66,7 @@ from app.services.max_webauth import (
 )
 from app.services.workspace_account_service import (
     WorkspaceAccountError,
+    WorkspaceAccountUpdateUnavailable,
     WorkspaceAuthFailed,
     WorkspaceCodeExpired,
     WorkspaceCodeTooManyAttempts,
@@ -4870,7 +4871,14 @@ def _workspace_login_with_telegram(
     if existing is None:
         raise HTTPException(status_code=403, detail="Пользователь не найден в AstraBot. Сначала открой Telegram-бота и запусти его хотя бы один раз.")
 
-    account = get_or_create_workspace_account_for_telegram(verified, existing)
+    try:
+        account = get_or_create_workspace_account_for_telegram(verified, existing)
+    except WorkspaceAccountUpdateUnavailable as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Не удалось обновить профиль. Повторите вход через Telegram.",
+            headers={"Retry-After": "1"},
+        ) from error
     return _workspace_auth_after_identity(
         response, account=account, payload=payload, source="telegram_auth", request=request
     )
