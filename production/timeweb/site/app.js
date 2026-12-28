@@ -713,6 +713,20 @@ const VIDEO_REGISTRY = {
       },
     },
   },
+  magi2: {
+    name: 'MAGI-2',
+    models: {
+      'magi-2': {
+        name: 'MAGI-2 · 1080p',
+        backend: 'live',
+        modes: {
+          text_to_video: { name: 'Text → Video', fields: ['prompt'] },
+          image_to_video: { name: 'Image → Video', fields: ['startFrame', 'lastFrame', 'prompt'] },
+          omni_reference: { name: 'Omni Reference', fields: ['referenceImages', 'referenceVideos', 'referenceAudios', 'prompt'] },
+        },
+      },
+    },
+  },
   seedance25: {
     name: SEEDANCE25_PREVIEW ? 'Seedance 2.5 · Preview' : 'Seedance 2.5',
     models: {
@@ -2772,6 +2786,12 @@ function syncVideoSelection() {
       state.video.kling3NewShots = getKling3NewShots();
     }
   }
+  if (provider === 'magi2') {
+    const seconds = Number(state.video.duration);
+    state.video.duration = Number.isInteger(seconds) && seconds >= 4 && seconds <= 30 ? String(seconds) : '5';
+    state.video.resolution = '1080p';
+    if (!['21:9','16:9','4:3','1:1','3:4','9:16'].includes(state.video.aspectRatio)) state.video.aspectRatio = '9:16';
+  }
   if (provider === 'seedance25') {
     const allowedDurations = Array.from({ length: 27 }, (_, index) => String(index + 4));
     if (!allowedDurations.includes(String(state.video.duration || '5'))) state.video.duration = '5';
@@ -3248,6 +3268,10 @@ function getSeedanceKieRunCost(model, duration) {
 }
 
 function getVideoRunCost() {
+  if (state.video.provider === 'magi2') {
+    const tokens = 3 * Number(state.video.duration);
+    return { known: true, tokens, label: `${tokens} ток.`, helper: 'MAGI-2 · 1080p · 3 ток./сек. Звук входит в цену.' };
+  }
   syncVideoSelection();
   if (state.video.provider === 'kling45') {
     if (state.me?.kling45_pilot_enabled === true) { const resolution = state.video.resolution; const tokens = resolution === '1080p' ? 20 : 5; return { known: true, tokens, label: tokens + ' ток.', helper: resolution + ', 5 секунд.' }; }
@@ -7906,7 +7930,7 @@ function renderChatInspector() {
 
 function renderVideoInspector() {
   syncVideoSelection();
-  const providerOptions = Object.entries(VIDEO_REGISTRY).map(([id, provider]) => `<option value="${escapeHtml(id)}" ${state.video.provider === id ? 'selected' : ''}>${escapeHtml(provider.name)}</option>`).join('');
+  const providerOptions = Object.entries(VIDEO_REGISTRY).filter(([id]) => id !== 'magi2' || state.me?.magi2_workspace_enabled === true || state.video.provider === id).map(([id, provider]) => `<option value="${escapeHtml(id)}" ${state.video.provider === id ? 'selected' : ''}>${escapeHtml(provider.name)}</option>`).join('');
   const modelOptions = Object.entries(videoProviderConfig().models).map(([id, model]) => `<option value="${escapeHtml(id)}" ${state.video.model === id ? 'selected' : ''}>${escapeHtml(model.name)}</option>`).join('');
   const modeOptions = Object.entries(videoModelConfig().modes).map(([id, mode]) => `<option value="${escapeHtml(id)}" ${state.video.mode === id ? 'selected' : ''}>${escapeHtml(mode.name)}</option>`).join('');
 
@@ -8070,6 +8094,24 @@ function renderVideoModeFields(model) {
     addUpload('Motion video', 'video_motionVideo', 'Референс-видео с движением.', false, 'video/*');
     addPrompt();
     addFields(`${fieldSelect('Quality', 'video_quality', state.video.quality, [['standard','Standard'],['pro','Pro']])}`);
+    return parts.join('');
+  }
+
+  if (state.video.provider === 'magi2') {
+    if (mode === 'image_to_video') {
+      addUpload('Стартовый кадр', 'video_startFrame', 'Обязательное изображение до 10 МБ.');
+      addUpload('Последний кадр', 'video_lastFrame', 'Необязательное изображение до 10 МБ.');
+    }
+    if (mode === 'omni_reference') {
+      addUpload('Изображения', 'video_referenceImages', 'До 10 изображений, каждое до 10 МБ.', true);
+      addUpload('Видео', 'video_referenceVideos', 'До 5 файлов MP4 или MOV.', true, 'video/mp4,video/quicktime');
+      addUpload('Аудио', 'video_referenceAudios', 'До 5 файлов MP3 или WAV.', true, 'audio/mpeg,audio/wav,audio/x-wav');
+    }
+    const durations = Array.from({ length: 27 }, (_, index) => String(index + 4)).map((value) => [value, `${value} сек.`]);
+    const ratios = ['21:9','16:9','4:3','1:1','3:4','9:16'].map((value) => [value, value]);
+    addFields(fieldSelect('Длительность', 'video_duration', state.video.duration, durations)
+      + fieldSelect('Формат', 'video_aspectRatio', state.video.aspectRatio, ratios));
+    parts.push(`<div class="inspector-card">${fieldTogglePanel('Звук', 'video_enableAudio', state.video.enableAudio, 'Звук входит в цену генерации.', state.video.enableAudio ? 'Со звуком' : 'Без звука')}</div>`);
     return parts.join('');
   }
 
@@ -9922,6 +9964,7 @@ async function runVideo() {
     return;
   }
   const form = new FormData();
+  if (state.video.provider === 'magi2' && state.me?.magi2_workspace_enabled !== true) return;
   form.append('provider', state.video.provider);
   form.append('model', state.video.model);
   form.append('mode', state.video.mode);
@@ -9930,7 +9973,7 @@ async function runVideo() {
   form.append('resolution', String(state.video.resolution || ''));
   form.append('aspect_ratio', String(state.video.aspectRatio || ''));
   form.append('enable_audio', state.video.enableAudio ? '1' : '0');
-  if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) {
+  if (['happywan', 'seedance25', 'kling45', 'magi2'].includes(state.video.provider)) {
     state.video.clientRequestId = state.video.clientRequestId || (window.crypto?.randomUUID ? window.crypto.randomUUID() : ('workspace-video-' + Date.now() + '-' + Math.random().toString(16).slice(2)));
     form.append('client_request_id', state.video.clientRequestId);
   }
@@ -9942,7 +9985,7 @@ async function runVideo() {
       form.append('max_tokens', String(authorizedCost.tokens));
     }
   }
-  if (state.video.provider === 'kling45') form.append('max_tokens', String(getVideoRunCost().tokens));
+  if (['kling45', 'magi2'].includes(state.video.provider)) form.append('max_tokens', String(getVideoRunCost().tokens));
   if (state.video.provider === 'grok') form.append('provider_mode', String(state.video.providerMode || 'normal'));
 
   if (state.video.model === 'kling-3.0-new') {
@@ -10144,6 +10187,11 @@ async function runVideo() {
     }
   }
   if (videoModeUsesField('referenceImages') && Array.isArray(refs)) refs.forEach((item) => item?.file && form.append('reference_images', item.file, item.name || item.file.name || 'ref.jpg'));
+  if (state.video.provider === 'magi2' && state.video.mode === 'omni_reference') {
+    for (const [field, items] of [['reference_images', refs], ['reference_videos', videoRefs], ['reference_audios', audioRefs]]) {
+      for (const item of items || []) if (item?.file) form.append(field, item.file, item.name || item.file.name);
+    }
+  }
   if ((state.video.provider === 'seedance_kie' && ['image_to_video', 'omni_reference'].includes(state.video.mode)) || (state.video.provider === 'happywan' && ['omni_reference', 'video_edit', 'video_extend'].includes(state.video.mode)) || (state.video.provider === 'seedance25' && state.video.mode === 'omni_reference')) {
     if (Array.isArray(audioRefs)) audioRefs.forEach((item) => item?.file && form.append('reference_audios', item.file, item.name || item.file.name || 'ref_audio'));
   }
@@ -10182,7 +10230,7 @@ async function runVideo() {
     }
     // The accepted request is now durable server-side. Rotate the key so a
     // deliberate later run with identical settings creates a new generation.
-    if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) state.video.clientRequestId = '';
+    if (['happywan', 'seedance25', 'kling45', 'magi2'].includes(state.video.provider)) state.video.clientRequestId = '';
     state.video.statusText = data.status_text || 'Генерация началась.';
     if (data.source_video_upload_id) state.video.switchxSourceUploadId = data.source_video_upload_id;
     if (state.video.provider === 'switchx' && hasManualRef) {

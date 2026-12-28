@@ -1927,7 +1927,8 @@ async def run_generation_worker() -> None:
             _handle_toapis_job,
             admission=admit_toapis_job,
         )
-    ) if (os.getenv("TOAPIS_SEEDANCE_KEY") or os.getenv("TOAPIS_SEEDANCE_FAST_KEY")) else None
+    ) if (os.getenv("TOAPIS_SEEDANCE_KEY") or os.getenv("TOAPIS_SEEDANCE_FAST_KEY")
+          or os.getenv("TOAPIS_MAGI2_KEY")) else None
     try:
         await worker_loop(control, activity, capacity=capacity)
     finally:
@@ -1940,6 +1941,10 @@ async def run_generation_worker() -> None:
 
 async def _handle_toapis_job(job: Dict[str, Any], queue_name: str) -> None:
     if queue_name == seedance_standard_toapis.WEB_QUEUE:
+        if job.get("kind") == "workspace_magi2_video_run":
+            from magi2_workspace import process
+            await process(job)
+            return
         from app.services.workspace_worker_jobs import process_workspace_video_job
 
         await process_workspace_video_job(job)
