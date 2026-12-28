@@ -32,7 +32,7 @@ async def _run(command: list[str], timeout: int) -> bytes:
 async def _probe(path: Path) -> tuple[dict, dict, bool]:
     result = await _run([
         "ffprobe", "-v", "error", "-show_entries",
-        "format=duration,start_time:stream=codec_type,duration_ts,time_base,avg_frame_rate",
+        "format=duration,start_time:stream=codec_type,duration_ts,time_base,avg_frame_rate,width,height",
         "-of", "json", str(path),
     ], timeout=20)
     metadata = json.loads(result)
@@ -54,9 +54,23 @@ def _is_exact(container: dict, video: dict, duration: int) -> bool:
         return False
 
 
-async def fit_duration(source: Path, output: Path, duration: int) -> Path:
+def _export_size(video: dict, resolution: str) -> tuple[int, int] | None:
+    if resolution == "1080p":
+        return None
+    width, height = video.get("width", 0), video.get("height", 0)
+    if width < 2 or height < 2:
+        raise InvalidMagi2Video("MAGI-2 did not supply valid video dimensions")
+    long_side, short_side = {"720p": (1280, 720), "4K": (3840, 2160)}[resolution]
+    max_width, max_height = (long_side, short_side) if width >= height else (short_side, long_side)
+    factor = min(Fraction(max_width, width), Fraction(max_height, height))
+    return max(2, int(width * factor / 2) * 2), max(2, int(height * factor / 2) * 2)
+
+
+async def fit_duration(source: Path, output: Path, duration: int, *, resolution: str = "1080p") -> Path:
     container, video, has_audio = await _probe(source)
-    if source.suffix.lower() == ".mp4" and _is_exact(container, video, duration):
+    size = _export_size(video, resolution)
+    needs_scale = size is not None and size != (video.get("width"), video.get("height"))
+    if not needs_scale and source.suffix.lower() == ".mp4" and _is_exact(container, video, duration):
         return source
 
     # An integer frame rate gives an exact frame boundary at every whole second.
@@ -70,9 +84,13 @@ async def fit_duration(source: Path, output: Path, duration: int) -> Path:
         f"setpts=PTS-STARTPTS,fps={fps},tpad=stop_mode=clone:stop_duration={duration},"
         f"trim=end_frame={fps * duration}"
     )
+    if needs_scale:
+        width, height = size
+        video_filter += f",scale={width}:{height}:flags=lanczos,setsar=1"
     command = [
         "ffmpeg", "-nostdin", "-v", "error", "-filter_threads", "2", "-i", str(source),
-        "-map", "0:v:0", "-vf", video_filter, "-c:v", "libx264", "-preset", "fast",
+        "-map", "0:v:0", "-vf", video_filter, "-c:v", "libx264",
+        "-preset", "veryfast" if needs_scale else "fast",
         "-crf", "18", "-threads:v", "2", "-pix_fmt", "yuv420p",
     ]
     if has_audio:
@@ -81,8 +99,15 @@ async def fit_duration(source: Path, output: Path, duration: int) -> Path:
             "-c:a", "aac",
         ]
     command += ["-t", str(duration), "-movflags", "+faststart", str(output)]
-    await _run(command, timeout=180)
+    try:
+        await _run(command, timeout=300 if resolution == "4K" else 180)
+    except asyncio.TimeoutError as exc:
+        if size is None:
+            raise
+        raise InvalidMagi2Video("MAGI-2 export timed out") from exc
     container, video, output_has_audio = await _probe(output)
+    if size is not None and size != (video.get("width"), video.get("height")):
+        raise InvalidMagi2Video("MAGI-2 export did not match the selected resolution")
     if not _is_exact(container, video, duration) or output_has_audio != has_audio:
         raise InvalidMagi2Video("MAGI-2 output failed duration or audio verification")
     return output

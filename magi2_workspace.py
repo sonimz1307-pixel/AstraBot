@@ -42,6 +42,7 @@ async def submit(form, uid):
         magi2.validate_options(
             request["prompt"], request["mode"], request["duration"], request["aspect_ratio"],
         )
+        magi2.validate_export_resolution(request["resolution"])
         tokens = magi2.token_price(request["duration"])
         if int(str(form.get("max_tokens") or "0")) < tokens:
             raise ValueError(f"Стоимость MAGI-2 — {tokens} ток. Обновите цену перед запуском.")
@@ -157,12 +158,12 @@ def _settle(ww, uid, generation_id, tokens, fingerprint, action):
     return response.data
 
 
-async def _archive_exact_video(ww, uid, generation_id, url, duration):
+async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution):
     source, _, _ = await ww._download_video_to_tempfile(url)
     try:
         with TemporaryDirectory(prefix="nabex-magi2-") as directory:
             output = Path(directory) / "result.mp4"
-            path = await fit_duration(Path(source), output, duration)
+            path = await fit_duration(Path(source), output, duration, resolution=resolution)
             uploaded = await asyncio.to_thread(
                 ww._upload_workspace_video_file,
                 local_path=str(path), user_id=uid, generation_id=generation_id,
@@ -218,12 +219,14 @@ async def process(job):
         url = await transport.run(
             request, job_id=generation_id, on_task_id=persist_task, model=magi2.MODEL,
         )
-        await _archive_exact_video(ww, uid, generation_id, url, request["duration"])
+        await _archive_exact_video(
+            ww, uid, generation_id, url, request["duration"], request.get("resolution", "1080p"),
+        )
     except (transport.ToAPIsFailed, InvalidMagi2Video) as exc:
         refund = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "refund")
         if refund not in {"refunded", "already_refunded"}:
             raise RuntimeError("MAGI-2 refund was not confirmed")
-        message = "Не удалось подготовить видео выбранной длительности."
+        message = "Не удалось подготовить видео выбранной длительности или разрешения."
         error_code = "video_duration_error"
         if isinstance(exc, transport.ToAPIsFailed):
             message = "ToAPIs отклонил задачу."

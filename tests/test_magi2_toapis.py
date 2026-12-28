@@ -44,11 +44,16 @@ class Magi2TransportContract(unittest.TestCase):
         self.assertNotIn("image_with_roles", omni)
         self.assertNotIn("last_frame_url", omni)
 
+    def test_exports_keep_the_provider_at_1080p(self):
+        for resolution in ("720p", "1080p", "4K"):
+            with self.subTest(resolution=resolution):
+                self.assertEqual(self.payload(resolution=resolution)["resolution"], "1080p")
+
     def test_invalid_input_is_rejected_before_submission(self):
         for changes in (
             {"duration": 3},
             {"duration": 31},
-            {"resolution": "720p"},
+            {"resolution": "540p"},
             {"mode": "image_to_video"},
             {"mode": "omni_reference"},
             {"mode": "omni_reference", "reference_image_urls": ["file:///private.png"]},

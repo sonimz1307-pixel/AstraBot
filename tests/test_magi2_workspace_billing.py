@@ -43,7 +43,7 @@ class Magi2WorkspaceSettlementTest(IsolatedAsyncioTestCase):
         self.assertEqual(self.settle.call_args.args[3], 7)
         self.assertEqual(self.settle.call_args.args[-1], "charge")
         self.archive.assert_awaited_once_with(
-            self.api, 42, self.job["generation_id"], self.run_provider.return_value, 5,
+            self.api, 42, self.job["generation_id"], self.run_provider.return_value, 5, "1080p",
         )
 
     async def test_job_queued_before_price_change_keeps_previous_charge(self):
