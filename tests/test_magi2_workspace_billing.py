@@ -57,7 +57,11 @@ class Magi2WorkspaceSettlementTest(IsolatedAsyncioTestCase):
         debit, refund = (call.args for call in self.settle.call_args_list)
         self.assertEqual(debit[:-1], refund[:-1])
         self.assertEqual((debit[-1], refund[-1]), ("charge", "refund"))
-        self.api._mark_workspace_generation_failed.assert_called_once()
+        self.api._mark_workspace_generation_failed.assert_called_once_with(
+            self.job["generation_id"],
+            "ToAPIs отклонил задачу. Возврат на баланс: 7 ток.",
+            error_code="provider_error",
+        )
         self.archive.assert_not_awaited()
 
     async def test_unusable_video_refunds_same_debit(self):

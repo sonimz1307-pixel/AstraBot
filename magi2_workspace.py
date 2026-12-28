@@ -197,13 +197,16 @@ async def process(job):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         raise transport.ToAPIsPending("MAGI-2 video tools are missing on the worker")
     tokens = magi2.queued_token_price(request["duration"], job.get("cost_tokens"))
+    refund_message = f" Возврат на баланс: {tokens} ток."
     fingerprint = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
     charge = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "charge")
     if charge == "insufficient_balance":
         ww._mark_workspace_generation_failed(generation_id, "Недостаточно токенов.", error_code="insufficient_balance")
         return
     if charge == "already_refunded":
-        ww._mark_workspace_generation_failed(generation_id, "ToAPIs отклонил задачу. Токены возвращены.", error_code="provider_error")
+        ww._mark_workspace_generation_failed(
+            generation_id, "ToAPIs отклонил задачу." + refund_message, error_code="provider_error",
+        )
         return
     if charge not in {"charged", "already_charged"}:
         raise RuntimeError("MAGI-2 debit was not confirmed")
@@ -220,9 +223,9 @@ async def process(job):
         refund = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "refund")
         if refund not in {"refunded", "already_refunded"}:
             raise RuntimeError("MAGI-2 refund was not confirmed")
-        message = "Не удалось подготовить видео выбранной длительности. Токены возвращены."
+        message = "Не удалось подготовить видео выбранной длительности."
         error_code = "video_duration_error"
         if isinstance(exc, transport.ToAPIsFailed):
-            message = "ToAPIs отклонил задачу. Токены возвращены."
+            message = "ToAPIs отклонил задачу."
             error_code = "provider_error"
-        ww._mark_workspace_generation_failed(generation_id, message, error_code=error_code)
+        ww._mark_workspace_generation_failed(generation_id, message + refund_message, error_code=error_code)
