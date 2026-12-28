@@ -1,11 +1,39 @@
 import json
 import unittest
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+import httpx
+from starlette.datastructures import FormData
 
 import magi2_telegram as bot
 
 
 class Magi2TelegramTest(unittest.IsolatedAsyncioTestCase):
+    async def test_transient_generation_read_retries_without_duplicate_enqueue(self):
+        read_generation = Mock(side_effect=[httpx.ReadError("Temporary connection failure"), None])
+        insert = Mock()
+        router = SimpleNamespace(
+            supabase=object(),
+            get_workspace_generation_row=read_generation,
+            _insert_workspace_generation=insert,
+            _normalize_workspace_video_client_request_id=str,
+            _parse_form_bool=bool,
+        )
+        form = FormData({
+            "model": bot.magi.MODEL, "mode": "text_to_video", "duration": "5", "resolution": "4K",
+            "prompt": "Paper boat on calm water", "max_tokens": "7", "client_request_id": "magi2-fixture",
+        })
+        with patch("app.routers.web_workspace_api", router, create=True), \
+             patch.object(bot.workspace.transport, "enqueue", new_callable=AsyncMock) as enqueue:
+            result = await bot.workspace.submit(form, 123, telegram_chat_id=123)
+
+        attempt = ((123, result["generation_id"]), {})
+        self.assertEqual(read_generation.call_args_list, [attempt, attempt])
+        insert.assert_called_once()
+        enqueue.assert_awaited_once()
+        self.assertEqual((result["status"], result["cost_tokens"]), ("queued", 7))
+
     async def test_mini_app_selection_passes_duration_and_export_to_chat_quote(self):
         send = AsyncMock()
         actor = {"id": 123}
