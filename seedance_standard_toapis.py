@@ -262,6 +262,46 @@ async def resume(task_id, *, model=STANDARD_MODEL):
         return await _wait(client, task_id)
 
 
+async def _claim_submission(redis, key):
+    # Only 'prepared' proves that no worker has permission to POST yet.
+    # A legacy 'reserved' may already have reached the provider.
+    await redis.set(key, "prepared", nx=True)
+    return await redis.eval("""
+        if redis.call('GET', KEYS[1]) ~= 'prepared' then return 0 end
+        redis.call('SET', KEYS[1], 'reserved')
+        return 1
+    """, 1, key)
+
+
+async def _lookup_submission(client, redis, key, business_id):
+    try:
+        return await _query(client, business_id)
+    except ToAPIsPending as exc:
+        cause = exc.__cause__
+        if not isinstance(cause, httpx.HTTPStatusError) or cause.response.status_code != 404:
+            raise
+        # An uncertain POST is never repeated. Allow time for the task to
+        # appear. Only two confirmed misses at least ten minutes apart can
+        # close an undeliverable submission and enter normal refund handling.
+        closed = await redis.eval("""
+            local state = redis.call('GET', KEYS[1]) or ''
+            local now = tonumber(redis.call('TIME')[1])
+            if state == 'reserved' then
+                redis.call('SET', KEYS[1], 'missing:' .. now)
+            else
+                local since = tonumber(string.match(state, '^missing:(%d+)$'))
+                if since and now - since >= 600 then
+                    redis.call('SET', KEYS[1], 'rejected:unconfirmed')
+                    return 1
+                end
+            end
+            return 0
+        """, 1, key)
+        if closed:
+            raise ToAPIsFailed("ToAPIs submission remained unconfirmed") from exc
+        raise
+
+
 async def run(source, *, job_id, on_task_id, model=STANDARD_MODEL):
     from queue_redis import get_redis
 
@@ -272,7 +312,7 @@ async def run(source, *, job_id, on_task_id, model=STANDARD_MODEL):
     payload = _payload(source, business_id, model)
     redis = await get_redis()
     async with _client(model) as client:
-        if await redis.set(state_key, "reserved", nx=True):
+        if await _claim_submission(redis, state_key):
             try:
                 reply = await client.post(API_URL, json=payload)
                 if 400 <= reply.status_code < 500 and reply.status_code not in {408, 409}:
@@ -292,11 +332,19 @@ async def run(source, *, job_id, on_task_id, model=STANDARD_MODEL):
 
         if not _valid_task_id(task_id):
             # The original POST might have committed. Only look it up.
-            existing = await _query(client, business_id)
+            existing = await _lookup_submission(client, redis, state_key, business_id)
             task_id = existing.get("id")
             if existing.get("client_business_id") != business_id or not _valid_task_id(task_id):
                 raise ToAPIsPending("ToAPIs submission is awaiting reconciliation")
-        await redis.set(state_key, task_id, keepttl=True)
+        saved = await redis.eval("""
+            local state = redis.call('GET', KEYS[1]) or ''
+            if state == ARGV[1] then return 1 end
+            if state ~= 'reserved' and not string.match(state, '^missing:%d+$') then return 0 end
+            redis.call('SET', KEYS[1], ARGV[1])
+            return 1
+        """, 1, state_key, task_id)
+        if not saved:
+            raise ToAPIsPending("Submission changed during reconciliation")
         if on_task_id is not None:
             await on_task_id(task_id)
         return await _wait(client, task_id)
