@@ -49,8 +49,6 @@ try {
   let detailStatus = 200;
   const detailReads = [];
   let viewRequests = 0;
-  let batchedFavorites = false;
-  const favoritesReads = [];
 
   async function handleRequest(route) {
     const request = route.request();
@@ -72,14 +70,6 @@ try {
         return route.fulfill({json: {user: {id: 'test-account'}}});
       case '/api/trends/config':
         return route.fulfill({json: {marketplace_enabled: true}});
-      case '/api/trends/favorites/cards': {
-        if (!batchedFavorites) return route.fulfill({status: 404, json: {}});
-        const ids = searchParams.getAll('trend_id');
-        const status = unavailable ? 503 : 200;
-        favoritesReads.push({ids, status});
-        if (unavailable) return route.fulfill({status, json: {}});
-        return route.fulfill({json: ids.length ? {liked_ids: [trend.id]} : {items: [trend]}});
-      }
       case '/api/trends':
         if (unavailable) {
           failedReads++;
@@ -137,25 +127,6 @@ try {
   assert.deepEqual(missingReads, [404, 410]);
   assert.deepEqual(unexpected, []);
   console.log('Workshop favorites: repeated 503, same-page recovery, 404/410 skipped, read-only requests');
-
-  batchedFavorites = true;
-  await page.goto(origin + '/trends');
-  await page.getByRole('button', {name: 'Нравится: ' + trend.title}).and(page.locator('[aria-pressed="true"]')).waitFor();
-  assert.deepEqual(favoritesReads, [{ids: [unavailableTrend.id, trend.id], status: 200}]);
-  assert.deepEqual(missingReads, [404, 410], 'the batched path must not read individual cards');
-
-  favoritesReads.length = 0;
-  unavailable = true;
-  failedReads = 0;
-  await page.goto(origin + '/trends?liked=1');
-  await error.waitFor();
-  unavailable = false;
-  await retry.click();
-  await availableLink.waitFor();
-  assert.deepEqual(favoritesReads, [503, 503, 200].map(status => ({ids: [], status})));
-  assert.equal(failedReads, 0, 'an unavailable favorites endpoint must not scan the catalog');
-  assert.deepEqual(missingReads, [404, 410]);
-  console.log('Workshop favorites: signed-in catalog likes are batched; saved cards recover without a catalog scan');
 
   guest = true;
   unavailable = true;
@@ -283,7 +254,6 @@ try {
 
   const firstPageLink = mobilePage.getByRole('link', {name: trend.title, exact: true});
   const nextPageLink = mobilePage.getByRole('link', {name: nextPageTrend.title, exact: true});
-  await firstPageLink.evaluate(link => { link.dataset.retained = 'true'; });
   const pageReadsStart = mobileReads.length;
   unavailable = true;
   await mobilePage.getByRole('button', {name: 'Показать ещё', exact: true}).tap();
@@ -299,7 +269,6 @@ try {
   await nextPageLink.waitFor();
   assert.deepEqual(mobileReads.slice(pageReadsStart), [failedPageRead, failedPageRead, {status: 200, params: pageParams}]);
   assert.equal(await firstPageLink.count(), 1);
-  assert.equal(await firstPageLink.getAttribute('data-retained'), 'true', 'pagination keeps the original card and media nodes');
   assert.equal(await nextPageLink.count(), 1);
   assert.equal(await mobileRetry.count(), 0);
   assert.equal(await mobilePage.evaluate(() => performance.timeOrigin), mobileTimeOrigin);

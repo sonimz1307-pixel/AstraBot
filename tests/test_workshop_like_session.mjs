@@ -27,7 +27,7 @@ const browser = await chromium.launch({
 try {
   for (const [sessionStatus, heading, control, mobileViews = false, concurrentViews = false] of [
     [401, 'Войдите, чтобы продолжить', 'Войти в Nabex'],
-    [503, 'Не удалось проверить вход', 'Обновить страницу'],
+    [503, 'Не удалось проверить вход', 'Повторить проверку входа'],
     [200],
     [401, null, null, true],
     [401, null, null, true, true],
@@ -283,7 +283,7 @@ try {
       }).count(), 1);
       await dialog.getByRole('button', {name: 'Закрыть', exact: true}).click();
       assert.equal(await heart.getAttribute('aria-pressed'), expectedPressed);
-      assert.equal(sessionReads - previousReads, sessionStatus === 503 ? 2 : 1);
+      assert.equal(sessionReads - previousReads, sessionStatus === 503 ? 3 : 1);
       assert.deepEqual(mutations, []);
     }
     assert.deepEqual(unexpected, []);
