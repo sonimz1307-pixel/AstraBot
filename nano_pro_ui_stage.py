@@ -8,6 +8,7 @@ from PIL import Image
 
 import httpx
 
+import nano_pro_recovery_stage as recovery
 from nano_pro_stage import API, WORKER, SIZES, guard, png
 from nano_banana_pro_toapis import submit, read_result
 from queue_redis import dequeue_job, enqueue_job, get_redis
@@ -97,8 +98,12 @@ def bind_api(app):
                 raise ValueError("Staging pilot required")
             redis = await get_redis()
             queue_name = DEDICATED if await redis.get(CONTROL + ":enabled") == "1" else QUEUES[channel]
+        if queue_name == DEDICATED:
+            job.setdefault("job_id", str(uuid4()))
+            return await recovery.enqueue_reliable_job(job, DEDICATED)
         return await enqueue_job(job, queue_name=queue_name)
     main.enqueue_job = ww.enqueue_job = route
+    recovery.register(app)
 
     @app.on_event("startup")
     async def cutover():
@@ -142,8 +147,14 @@ async def consume_ui(source):
                 ref = job.get("charge_ref_id") if channel == "site" else job["job_id"]
                 await asyncio.to_thread(refund, job["user_id"], cost, ref, "nano_banana_pro_new_refund")
         except Exception as exc:
+            if source == "dedicated":
+                raise
             print(f"[nano-pro-stage] {source} handler error: {type(exc).__name__}", flush=True)
 
+    if source == "dedicated":
+        recovery.install_sender(worker_gen)
+        await recovery.consume(process)
+        return
     if source == "site":
         from worker_workspace_image import _consume_queue, image_sem
         await _consume_queue(queue_name=QUEUES[source], sem=image_sem, processor=process,
