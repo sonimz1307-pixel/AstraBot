@@ -64,15 +64,74 @@ async def exercise(run_id, case, action):
     state = await q.get_reliable_job_state(queue_name=base, job_id=job_id)
     rows = supabase.table("bot_balance_ledger").select("reason,delta_tokens").eq(
         "ref_id", ref).eq("telegram_user_id",uid).execute().data
-    print(json.dumps({"case":case,"task_id":state.get("task_id"),"terminal":state.get("terminal"),
+    return {"case":case,"task_id":state.get("task_id"),"terminal":state.get("terminal"),
                       "phase":state.get("phase"),"balance":get_balance(uid),"entries":rows,
-                      "fixture_posts":int(await redis.get("nabex:qa:fast480:mock:posts:" + business) or 0)}))
+                      "fixture_posts":int(await redis.get("nabex:qa:fast480:mock:posts:" + business) or 0)}
+
+
+async def verify_reservation(run_id):
+    configure("srv-d8md6pjtqb8s73bugts0")
+    from fast480_stage_transport import install
+    import seedance_standard_toapis as adapter
+    from queue_redis import get_redis
+    install()
+    redis = await get_redis()
+    model = "seedance25-720p"
+    source = dict(prompt="nabex fast telegram robot", resolution="720p", duration=4,
+                  generate_audio=False, aspect_ratio="16:9")
+    job_id = "stage25-probe-" + str(run_id)
+    prefix = "nabex:seedance-toapis:submission:"
+    await redis.set(prefix + job_id, "prepared", nx=True)
+    async def run():
+        return await adapter.run(source, job_id=job_id, on_task_id=None, model=model)
+    url = await run()
+    business = "nabex-seedance-2-5-720p-" + job_id
+    task_id = await adapter.recorded_task(job_id)
+    # Simulate losing the POST response while the provider already has its task.
+    await redis.set(prefix + job_id, "reserved")
+    assert await run() == url and await adapter.recorded_task(job_id) == task_id
+    assert int(await redis.get("nabex:qa:fast480:mock:posts:" + business)) == 1
+    assert url.endswith("/robot-stage25-720.mp4") or url.endswith("/robot-stage25-720p.mp4")
+    missing_job = job_id + "-missing"
+    key = prefix + missing_job
+    await redis.set(key, "reserved")
+    try:
+        await adapter.run(source, job_id=missing_job, on_task_id=None, model=model)
+    except adapter.ToAPIsPending:
+        pass
+    assert str(await redis.get(key)).find("missing:") >= 0
+    # Advance only the synthetic job's first-miss timestamp, never the server clock.
+    await redis.set(key, "missing:1")
+    for _ in range(2):
+        try:
+            await adapter.run(source, job_id=missing_job, on_task_id=None, model=model)
+        except adapter.ToAPIsFailed:
+            continue
+        raise AssertionError("Missing submission did not reach terminal failure")
+    assert not await redis.exists("nabex:qa:fast480:mock:posts:" + business + "-missing")
+
+    # Let the ordinary worker process a failed fixture, then replay its stream entry.
+    failure_job = "stage25-" + str(uuid5(run_id, "failure"))
+    await redis.set(prefix + failure_job, "prepared", nx=True)
+    row = await exercise(run_id, "failure", "status")
+    if not row["terminal"]:
+        await exercise(run_id, "failure", "submit")
+    async with asyncio.timeout(180):
+        while (await exercise(run_id, "failure", "status"))["terminal"] != "failed":
+            await asyncio.sleep(3)
+    row = await exercise(run_id, "failure", "redeliver")
+    deltas = sorted(entry["delta_tokens"] for entry in row["entries"])
+    assert row["fixture_posts"] == 1 and len(deltas) == 2 and deltas[0] < 0 and sum(deltas) == 0, row
+    return {"success_posts": 1, "same_task_after_restart": True, "missing_posts": 0,
+            "failure_posts": row["fixture_posts"], "ledger_deltas_after_replay": deltas}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id", type=UUID)
-    parser.add_argument("case", choices=["success", "failure", "restart"])
-    parser.add_argument("action", choices=["submit","status","release","redeliver"])
+    parser.add_argument("case", choices=["success", "failure", "restart", "reservation"])
+    parser.add_argument("action", nargs="?", choices=["submit","status","release","redeliver"])
     args = parser.parse_args()
-    asyncio.run(exercise(args.run_id, args.case, args.action))
+    result = (verify_reservation(args.run_id) if args.case == "reservation"
+              else exercise(args.run_id, args.case, args.action))
+    print(json.dumps(asyncio.run(result)))

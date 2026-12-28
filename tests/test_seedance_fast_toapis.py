@@ -20,7 +20,18 @@ class FastAdapterTest(unittest.IsolatedAsyncioTestCase):
             self.values[key] = value
             return True
 
-        redis = SimpleNamespace(get=AsyncMock(side_effect=self.values.get), set=put)
+        async def transition(script, key_count, key, *args):
+            # Only the submit and record operations are used by this fixture.
+            current = self.values.get(key)
+            if args and current in ("reserved", args[0]):
+                self.values[key] = args[0]
+                return 1
+            if not args and current == "prepared":
+                self.values[key] = "reserved"
+                return 1
+            return 0
+
+        redis = SimpleNamespace(get=AsyncMock(side_effect=self.values.get), set=put, eval=transition)
         queue = SimpleNamespace(get_redis=AsyncMock(return_value=redis), _queue_key=str)
         self.enterContext(patch.dict(sys.modules, {"queue_redis": queue}))
 
@@ -40,6 +51,8 @@ class FastAdapterTest(unittest.IsolatedAsyncioTestCase):
         source = dict(prompt="NABEX robot", duration=4, generate_audio=False,
                       resolution="480p", aspect_ratio="16:9")
         fast = adapter.FAST_MODEL
+        # Durable state left by a worker stopped before it claimed the POST.
+        self.values["nabex:seedance-toapis:submission:fixture"] = "prepared"
         task = "tsk_vid_fixture"
         url = "https://files.toapis.com/fixture.mp4"
         methods = []
