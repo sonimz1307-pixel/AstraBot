@@ -4,6 +4,8 @@ import os
 import re
 import time
 from typing import Any, Dict, Optional
+
+from queue_intake_buffer import HELD_TARGET
 from uuid import uuid4
 
 from queue_redis import get_redis
@@ -108,7 +110,7 @@ async def enqueue_tg_update_job(job: Dict[str, Any], queue_name: Optional[str] =
     # The completed marker and active-job check are part of the same Lua
     # operation as enqueue, so a duplicate cannot race with a successful ACK.
     # An existing job keeps its original payload; a replay cannot replace it.
-    script = """
+    script = HELD_TARGET + """
 local jobs_key = KEYS[1]
 local ready_key = KEYS[2]
 local completed_key = KEYS[3]
@@ -120,7 +122,7 @@ end
 local exists = redis.call('HEXISTS', jobs_key, job_id)
 if exists == 0 then
     redis.call('HSET', jobs_key, job_id, payload)
-    redis.call('LPUSH', ready_key, job_id)
+    redis.call('LPUSH', ingress_target(ready_key), job_id)
 end
 return exists
 """

@@ -3,7 +3,10 @@ import json
 import os
 import re
 import time
+from uuid import uuid4
 from typing import Any, Dict, Optional, Sequence
+
+from queue_intake_buffer import HELD_TARGET
 
 import redis.asyncio as redis
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -365,12 +368,19 @@ async def enqueue_job(job: Dict[str, Any], queue_name: Optional[str] = None) -> 
 
     payload = json.dumps(job, ensure_ascii=False)
     key = _queue_key(queue_name)
+    submission_key = f'{key}:intake-write:{uuid4().hex}'
     last_exc: Optional[BaseException] = None
 
     for attempt in range(1, _REDIS_ENQUEUE_ATTEMPTS + 1):
         try:
             r = await get_redis()
-            await r.rpush(key, payload)
+            await r.eval(HELD_TARGET + """
+if redis.call('EXISTS', KEYS[2]) == 1 then return 0 end
+local target = ingress_target(KEYS[1])
+redis.call('RPUSH', target, ARGV[1])
+if target ~= KEYS[1] then redis.call('SET', KEYS[2], '1', 'EX', 86400) end
+return 1
+""", 2, key, submission_key, payload)
             return job_id
         except (RedisTimeoutError, RedisConnectionError) as exc:
             last_exc = exc
@@ -446,7 +456,7 @@ async def promote_due_delayed_jobs(queue_name: Optional[str] = None, *, limit: i
     ready_key = _queue_key(queue_name)
     now = time.time()
     batch_limit = max(1, int(limit or 50))
-    script = """
+    script = HELD_TARGET + """
 local delayed_key = KEYS[1]
 local ready_key = KEYS[2]
 local now_ts = ARGV[1]
@@ -456,7 +466,7 @@ local moved = 0
 for _, payload in ipairs(payloads) do
     local removed = redis.call('ZREM', delayed_key, payload)
     if removed and removed > 0 then
-        redis.call('RPUSH', ready_key, payload)
+        redis.call('RPUSH', ingress_target(ready_key), payload)
         moved = moved + 1
     end
 end
@@ -595,11 +605,11 @@ async def enqueue_reliable_job(
         try:
             r = await get_redis(queue_name)
             dedupe_key = _reliable_dedupe_key(queue_name, job_id)
-            script = """
+            script = HELD_TARGET + """
 if redis.call('EXISTS', KEYS[2]) == 1 then
     return 0
 end
-redis.call('XADD', KEYS[1], '*', 'payload', ARGV[1], 'job_id', ARGV[2])
+redis.call('XADD', ingress_target(KEYS[1]), '*', 'payload', ARGV[1], 'job_id', ARGV[2])
 local ttl = tonumber(ARGV[3]) or 0
 if ttl > 0 then
     redis.call('SET', KEYS[2], '1', 'EX', ttl)
@@ -898,7 +908,7 @@ async def enqueue_reliable_submission_job(
     stream, _group = await _ensure_reliable_group(queue_name)
     dedupe_key = _reliable_dedupe_key(queue_name, job_id)
     submission_key = _reliable_submission_key(queue_name, job_id)
-    script = """
+    script = HELD_TARGET + """
 if redis.call('EXISTS', KEYS[2]) == 1 then
     if redis.call('HGET', KEYS[3], 'nonce') ~= ARGV[2] then
         return {'conflict', '0'}
@@ -913,7 +923,7 @@ if redis.call('HGET', KEYS[3], 'nonce') ~= ARGV[2]
         or redis.call('HGET', KEYS[3], 'status') ~= 'charged' then
     return {'owner_lost', '0'}
 end
-redis.call('XADD', KEYS[1], '*', 'payload', ARGV[1], 'job_id', ARGV[6])
+redis.call('XADD', ingress_target(KEYS[1]), '*', 'payload', ARGV[1], 'job_id', ARGV[6])
 local dedupe_ttl = tonumber(ARGV[7]) or 0
 if dedupe_ttl > 0 then
     redis.call('SET', KEYS[2], '1', 'EX', dedupe_ttl)
