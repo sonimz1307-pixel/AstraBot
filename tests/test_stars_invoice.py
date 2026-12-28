@@ -56,18 +56,25 @@ class StarsInvoiceTests(unittest.TestCase):
             self.assertEqual((actual_payload, charge_id), (payload, "historic-charge"))
             return dict(id=historic_id, telegram_user_id=123, delta_tokens=20)
 
+        class HTTPException(Exception):
+            def __init__(self, *, status_code, detail):
+                super().__init__(detail)
+                self.status_code = status_code
+
+        self.assertTrue(any(
+            isinstance(node, ast.ImportFrom) and node.module == "fastapi"
+            and any(alias.name == "HTTPException" and alias.asname is None for alias in node.names)
+            for node in tree.body
+        ))
         scope = dict(
             uuid5=uuid5, NAMESPACE_URL=NAMESPACE_URL,
+            HTTPException=HTTPException,
             get_stars_topup=lambda ref: None, get_legacy_stars_topup=lookup,
             _stars_payment_pack=lambda *args, **kwargs: {"tokens": 20},
             resolve_billing_user_id=int,
             add_tokens=lambda user, delta, **kwargs: calls.append((user, delta, kwargs)),
         )
-        fastapi_import = next(node for node in tree.body
-                              if isinstance(node, ast.ImportFrom) and node.module == "fastapi")
-        module = ast.fix_missing_locations(
-            ast.Module(body=[fastapi_import, ledger_ref, handler], type_ignores=[])
-        )
+        module = ast.fix_missing_locations(ast.Module(body=[ledger_ref, handler], type_ignores=[]))
         exec(compile(module, str(source), "exec"), scope)
         message = {"refunded_payment": dict(invoice_payload=payload, total_amount=110,
                                             currency="XTR", telegram_payment_charge_id="historic-charge")}
@@ -81,7 +88,7 @@ class StarsInvoiceTests(unittest.TestCase):
         self.assertEqual(ledger["meta"]["purchase_ref"], historic_id)
 
         scope["get_legacy_stars_topup"] = lambda *_: None
-        with self.assertRaises(scope["HTTPException"]) as error:
+        with self.assertRaises(HTTPException) as error:
             scope["refund_update"](message, 123)
         self.assertEqual(error.exception.status_code, 503)
         self.assertEqual(len(calls), 2)
