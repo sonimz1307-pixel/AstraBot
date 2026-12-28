@@ -34,6 +34,14 @@ PROFILES = {
 }
 WEB_QUEUE = "seedance-standard-toapis-web-v1"
 TELEGRAM_QUEUE = "seedance-standard-toapis-telegram-v1"
+
+
+def gen_destination_25(backend, channel_queue):
+    if backend == "toapis" and os.getenv("SEEDANCE25_TOAPIS_VIA_GEN") == "1":
+        return channel_queue
+    return None
+
+
 API_URL = "https://api.toapis.com/v1/videos/generations"
 MEDIA_HOSTS = {"files.toapis.com", "files.toapis.xyz"}
 
