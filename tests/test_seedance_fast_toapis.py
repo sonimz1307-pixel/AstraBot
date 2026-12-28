@@ -35,6 +35,18 @@ class FastAdapterTest(unittest.IsolatedAsyncioTestCase):
         queue = SimpleNamespace(get_redis=AsyncMock(return_value=redis), _queue_key=str)
         self.enterContext(patch.dict(sys.modules, {"queue_redis": queue}))
 
+    async def test_policy_rejection_is_terminal_and_hides_provider_details(self):
+        task = "tsk_vid_fixture"
+        result = {"id": task, "status": "failed", "error": {
+            "code": "generation_failed", "reason": "content_policy_rejected",
+            "raw_message": "private provider diagnostics"}}
+        with patch.object(adapter, "_query", AsyncMock(return_value=result)) as query:
+            with self.assertRaises(adapter.ToAPIsFailed) as failure:
+                await adapter._wait(None, task)
+            self.assertIn("проверкой безопасности", str(failure.exception))
+            self.assertNotIn("private", str(failure.exception))
+            query.assert_awaited_once_with(None, task)
+
     async def test_routes_are_independent(self):
         fast, standard = adapter.FAST_MODEL, adapter.STANDARD_MODEL
         for model in (fast, standard):
