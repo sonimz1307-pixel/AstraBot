@@ -3101,7 +3101,7 @@ def _nano_banana_pro_aspect_inline_kb(current: str = "9:16") -> dict:
 
 
 def _nano_banana_pro_new_inline_kb(current_aspect: str = "9:16", current_resolution: str = "2K", refs_count: int = 0) -> dict:
-    res_values = (("2K", "1 ток."), ("4K", "2 ток."))
+    res_values = (("1K", "1 ток."), ("2K", "1 ток."), ("4K", "2 ток."))
     res_row = []
     for value, price in res_values:
         label = f"{value} • {price}"
@@ -11840,7 +11840,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
         if chat_id and user_id and data.startswith("nbpn:res:"):
             resolution = data.split(":", 2)[2].strip().upper()
-            if resolution not in ("2K", "4K"):
+            if resolution not in ("1K", "2K", "4K"):
                 return {"ok": True}
 
             st = _ensure_state(chat_id, user_id)
