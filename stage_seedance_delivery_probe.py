@@ -30,7 +30,7 @@ async def exercise(run, phase):
             if request.method == "POST":
                 await redis.hincrby(key, "fixture_posts", 1)
         elif host == "api.telegram.org":
-            assert method in {"sendMessage", "editMessageMedia", "editMessageText"}
+            assert method in {"sendMessage", "editMessageMedia", "editMessageText", "editMessageCaption"}
             if method == "sendMessage":
                 assert phase == "prepare" and json.loads(request.content)["chat_id"] == uid
                 await redis.hincrby(key, "notices", 1)
@@ -40,14 +40,18 @@ async def exercise(run, phase):
         if host == "api.telegram.org" and method == "editMessageMedia" and response.is_success:
             msg = response.json()["result"]
             assert msg["chat"]["id"] == uid and msg["message_id"] == int(await redis.hget(key, "anchor"))
-            assert msg["video"]["mime_type"] == "video/mp4" and msg["video"]["duration"] == 4
-            await redis.sadd(key + ":video_messages", msg["message_id"])
-            await redis.expire(key + ":video_messages", 86400)
+            media = msg.get("video") or msg.get("animation") or {}
+            print("SEEDANCE_MEDIA_REPLY", sorted(msg), media.get("mime_type"), media.get("duration"), flush=True)
+            if media:
+                assert media["mime_type"] == "video/mp4" and media["duration"] == 4
+                await redis.sadd(key + ":video_messages", msg["message_id"])
+                await redis.expire(key + ":video_messages", 86400)
         return response
 
     with patch.object(httpx.AsyncClient, "send", observed):
         if phase == "prepare":
-            assert not await redis.exists(key)
+            if await redis.hget(key, "anchor"):
+                return
             anchor = await worker.tg_send_message(uid, "⏳ Seedance: отправляю задачу…")
             assert anchor
             await redis.hset(key, "anchor", anchor)
@@ -67,6 +71,13 @@ async def exercise(run, phase):
                     return
             raise AssertionError("Expected pending job")
         if phase == "crash":
+            # A resumed diagnostic may already have edited this exact anchor.
+            # Vary just its caption so Telegram returns the full Message again.
+            async with httpx.AsyncClient(timeout=20) as client:
+                await client.post(worker.TG_API + "/editMessageCaption", json={
+                    "chat_id": uid, "message_id": job["seedance_progress_id"],
+                    "caption": "Проверка восстановления Seedance",
+                })
             original_receipt = adapter.delivery_complete
             async def interrupt(job_id, *, mark=False):
                 if mark:

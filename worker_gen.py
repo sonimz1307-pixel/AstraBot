@@ -727,13 +727,16 @@ async def _edit_seedance_video(chat_id, message_id, url):
         if response.status_code == 400 and "message is not modified" in str(result.get("description", "")).lower():
             return True
         msg = result.get("result") or {}
-        return bool(result.get("ok") and msg.get("message_id") == message_id and msg.get("video"))
+        # Telegram can classify a silent MP4 as an animation.
+        animation = msg.get("animation") or {}
+        return bool(result.get("ok") and msg.get("message_id") == message_id and
+                    (msg.get("video") or animation.get("mime_type") == "video/mp4"))
 
     async with httpx.AsyncClient(timeout=180) as client:
         reply = await client.post(endpoint, json={**target, "media": media})
         if confirmed(reply):
             return
-        if reply.status_code != 400:
+        if reply.status_code not in (200, 400):
             raise RuntimeError(f"Telegram media edit unconfirmed ({reply.status_code})")
         with tempfile.TemporaryFile(mode="w+b") as video:
             async with client.stream("GET", workspace_storage_download_url(url), follow_redirects=True) as source:
