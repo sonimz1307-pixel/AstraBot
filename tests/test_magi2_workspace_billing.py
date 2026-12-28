@@ -87,3 +87,48 @@ class Magi2WorkspaceSettlementTest(IsolatedAsyncioTestCase):
             await workspace.process(self.job)
         self.settle.assert_called_once()
         self.api._mark_workspace_generation_failed.assert_not_called()
+
+    async def test_4k_handoff_charges_seven_and_skips_inline_export(self):
+        self.job["request"]["resolution"] = "4K"
+        self.job["telegram_chat_id"] = 42
+        with patch.dict(os.environ, {"NABEX_MAGI2_4K_EXPORT_QUEUE": "1"}), \
+             patch.object(transport, "enqueue", new_callable=AsyncMock) as enqueue:
+            self.assertTrue(await workspace.process(self.job))
+
+        export, queue_name = enqueue.call_args.args
+        self.assertEqual(queue_name, workspace.EXPORT_QUEUE)
+        self.assertEqual(export["job_id"], self.job["generation_id"])
+        self.assertEqual(export["telegram_chat_id"], 42)
+        self.assertEqual(export["cost_tokens"], 7)
+        self.assertEqual(export["billing_fingerprint"], self.settle.call_args.args[-2])
+        self.settle.assert_called_once()
+        self.archive.assert_not_awaited()
+
+    async def test_producer_retry_leaves_handed_off_job_with_export_worker(self):
+        self.job["request"]["resolution"] = "4K"
+        self.api.get_workspace_generation_row.return_value = {"status": "completed", "task_id": "provider-id"}
+        with patch("queue_redis.reliable_job_was_enqueued", new_callable=AsyncMock, return_value=True):
+            self.assertTrue(await workspace.process(self.job))
+        self.settle.assert_not_called()
+        self.run_provider.assert_not_awaited()
+
+    async def test_export_success_does_not_debit_again(self):
+        self.api.get_workspace_generation_row.return_value = {
+            "status": "processing", "task_id": "provider-id", "model": "magi-2",
+            "resolution": "4K", "duration_sec": 5,
+        }
+        with patch.object(transport, "resume", new_callable=AsyncMock, return_value=self.run_provider.return_value):
+            self.assertTrue(await workspace.process_export(self.job))
+        self.settle.assert_not_called()
+        self.archive.assert_awaited_once_with(self.api, 42, self.job["generation_id"], self.run_provider.return_value, 5, "4K")
+
+    async def test_export_error_only_refunds_existing_debit(self):
+        self.api.get_workspace_generation_row.return_value = {
+            "status": "processing", "task_id": "provider-id", "model": "magi-2",
+            "resolution": "4K", "duration_sec": 5,
+        }
+        self.job["billing_fingerprint"] = "original-charge-fingerprint"
+        self.archive.side_effect = InvalidMagi2Video("invalid")
+        with patch.object(transport, "resume", new_callable=AsyncMock, return_value=self.run_provider.return_value):
+            self.assertTrue(await workspace.process_export(self.job))
+        self.settle.assert_called_once_with(self.api, 42, self.job["generation_id"], 7, "original-charge-fingerprint", "refund")

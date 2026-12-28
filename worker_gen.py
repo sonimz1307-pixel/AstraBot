@@ -2005,8 +2005,8 @@ async def _handle_toapis_job(job: Dict[str, Any], queue_name: str) -> None:
     if queue_name == seedance_standard_toapis.WEB_QUEUE and job.get("kind") == "workspace_magi2_video_run":
         from magi2_workspace import process
 
-        await process(job)
-        if job.get("telegram_chat_id") is not None:
+        deferred = await process(job)
+        if not deferred and job.get("telegram_chat_id") is not None:
             await _deliver_magi2_telegram(job)
         return
     if job.get("provider") == "seedance25" or job.get("provider_kind") == "seedance25":

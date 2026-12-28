@@ -16,6 +16,9 @@ import magi2_toapis as magi2
 import seedance_standard_toapis as transport
 
 
+EXPORT_QUEUE = "magi2-4k-export-v1"
+
+
 def enabled() -> bool:
     return os.getenv("NABEX_MAGI2_WORKSPACE_ENABLED", "").strip() == "1"
 
@@ -187,7 +190,22 @@ async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution
         Path(source).unlink(missing_ok=True)
 
 
+async def _refund(ww, uid, generation_id, tokens, fingerprint, error):
+    refund = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "refund")
+    if refund not in {"refunded", "already_refunded"}:
+        raise RuntimeError("MAGI-2 refund was not confirmed")
+    message = "Не удалось подготовить видео выбранной длительности или разрешения."
+    error_code = "video_duration_error"
+    if isinstance(error, transport.ToAPIsFailed):
+        message = "ToAPIs отклонил задачу."
+        error_code = "provider_error"
+    ww._mark_workspace_generation_failed(
+        generation_id, f"{message} Возврат на баланс: {tokens} ток.", error_code=error_code,
+    )
+
+
 async def process(job):
+    """Return True when the export queue owns completion and delivery."""
     from app.routers import web_workspace_api as ww
 
     uid = int(job["user_id"])
@@ -196,8 +214,17 @@ async def process(job):
     row = ww.get_workspace_generation_row(uid, generation_id)
     if not row:
         raise RuntimeError("MAGI-2 generation row not found")
+    resolution = request.get("resolution", "1080p")
+    if resolution == "4K" and row.get("task_id"):
+        from queue_redis import reliable_job_was_enqueued
+
+        handed_off = await reliable_job_was_enqueued(queue_name=EXPORT_QUEUE, job_id=generation_id)
+        if handed_off is None:
+            raise transport.ToAPIsPending("MAGI-2 export handoff could not be verified")
+        if handed_off:
+            return True
     if row["status"] in {"completed", "failed", "cancelled"}:
-        return
+        return False
     if not os.getenv(magi2.KEY_ENV, "").strip():
         raise transport.ToAPIsPending("MAGI-2 provider key is missing on the worker")
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
@@ -224,16 +251,37 @@ async def process(job):
         url = await transport.run(
             request, job_id=generation_id, on_task_id=persist_task, model=magi2.MODEL,
         )
-        await _archive_exact_video(
-            ww, uid, generation_id, url, request["duration"], request.get("resolution", "1080p"),
-        )
+        if resolution == "4K" and os.getenv("NABEX_MAGI2_4K_EXPORT_QUEUE") == "1":
+            export_job = {
+                "kind": "magi2_4k_export", "job_id": generation_id,
+                "generation_id": generation_id, "user_id": uid,
+                "cost_tokens": tokens, "billing_fingerprint": fingerprint,
+            }
+            if job.get("telegram_chat_id") is not None:
+                export_job["telegram_chat_id"] = job["telegram_chat_id"]
+            await transport.enqueue(export_job, EXPORT_QUEUE)
+            return True
+        await _archive_exact_video(ww, uid, generation_id, url, request["duration"], resolution)
     except (transport.ToAPIsFailed, InvalidMagi2Video) as exc:
-        refund = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "refund")
-        if refund not in {"refunded", "already_refunded"}:
-            raise RuntimeError("MAGI-2 refund was not confirmed")
-        message = "Не удалось подготовить видео выбранной длительности или разрешения."
-        error_code = "video_duration_error"
-        if isinstance(exc, transport.ToAPIsFailed):
-            message = "ToAPIs отклонил задачу."
-            error_code = "provider_error"
-        ww._mark_workspace_generation_failed(generation_id, message + refund_message, error_code=error_code)
+        await _refund(ww, uid, generation_id, tokens, fingerprint, exc)
+    return False
+
+
+async def process_export(job):
+    from app.routers import web_workspace_api as ww
+
+    uid = int(job["user_id"])
+    generation_id = job["generation_id"]
+    row = ww.get_workspace_generation_row(uid, generation_id)
+    if not row or row.get("model") != magi2.MODEL or row.get("resolution") != "4K":
+        raise RuntimeError("MAGI-2 export generation does not match the job")
+    if row["status"] in {"completed", "failed", "cancelled"}:
+        return row["status"] != "cancelled"
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        raise transport.ToAPIsPending("MAGI-2 video tools are missing on the export worker")
+    try:
+        url = await transport.resume(row["task_id"], model=magi2.MODEL)
+        await _archive_exact_video(ww, uid, generation_id, url, int(row["duration_sec"]), "4K")
+    except (transport.ToAPIsFailed, InvalidMagi2Video) as exc:
+        await _refund(ww, uid, generation_id, int(job["cost_tokens"]), job["billing_fingerprint"], exc)
+    return True
