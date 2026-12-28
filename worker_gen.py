@@ -694,6 +694,60 @@ async def _piapi_seedance_wait(task_id: str, *, timeout_s: int, poll_s: float) -
         await asyncio.sleep(poll_s)
 
 
+async def _seedance_progress_message(job, chat_id, toapis_job_id):
+    text = "⏳ Seedance: отправляю задачу…"
+    if not toapis_job_id:
+        return await tg_send_message(chat_id, text)
+    if job.get("seedance_progress_id"):
+        return int(job["seedance_progress_id"])
+    # Jobs queued before the API rollout have no message ID in their payload.
+    redis = await get_redis()
+    key = f"nabex:seedance-toapis:telegram:progress:{chat_id}:{toapis_job_id}"
+    if await redis.set(key, "sending", nx=True):
+        message_id = await tg_send_message(chat_id, text)
+        if message_id:
+            await redis.set(key, str(message_id))
+            return message_id
+    value = await redis.get(key)
+    if value and value.isdigit():
+        return int(value)
+    raise seedance_standard_toapis.ToAPIsPending("Legacy Telegram progress message needs reconciliation")
+
+
+async def _edit_seedance_video(chat_id, message_id, url):
+    # Every attempt targets the original acknowledgement, including binary fallback.
+    # An ambiguous response can therefore be retried without creating another post.
+    target = {"chat_id": chat_id, "message_id": message_id}
+    media = {"type": "video", "media": url, "caption": "🎬 Seedance 2.0 видео",
+             "supports_streaming": True}
+    endpoint = f"{TG_API}/editMessageMedia"
+
+    def confirmed(response):
+        result = response.json()
+        if response.status_code == 400 and "message is not modified" in str(result.get("description", "")).lower():
+            return True
+        msg = result.get("result") or {}
+        return bool(result.get("ok") and msg.get("message_id") == message_id and msg.get("video"))
+
+    async with httpx.AsyncClient(timeout=180) as client:
+        reply = await client.post(endpoint, json={**target, "media": media})
+        if confirmed(reply):
+            return
+        if reply.status_code != 400:
+            raise RuntimeError(f"Telegram media edit unconfirmed ({reply.status_code})")
+        with tempfile.TemporaryFile(mode="w+b") as video:
+            async with client.stream("GET", workspace_storage_download_url(url), follow_redirects=True) as source:
+                source.raise_for_status()
+                async for chunk in source.aiter_bytes(chunk_size=256 * 1024):
+                    video.write(chunk)
+            video.seek(0)
+            media["media"] = "attach://video"
+            reply = await client.post(endpoint, data={**target, "media": json.dumps(media)},
+                                      files={"video": ("seedance.mp4", video, "video/mp4")})
+            if not confirmed(reply):
+                raise RuntimeError(f"Telegram video upload edit unconfirmed ({reply.status_code})")
+
+
 async def tg_send_video_from_url(chat_id: int, video_url: str, caption: str = "") -> None:
     """Try sending via URL, fallback to direct upload if Telegram rejects the URL."""
     if not TG_API:
@@ -1462,13 +1516,15 @@ async def handle_job(job: Dict[str, Any]) -> None:
         if not parent_task_id and not prompt:
             raise RuntimeError("seedance_video job missing prompt")
 
-        msg_id = await tg_send_message(chat_id, "⏳ Seedance: отправляю задачу…")
+        msg_id = await _seedance_progress_message(job, chat_id, toapis_job_id)
 
         stop = asyncio.Event()
 
         async def _progress_loop_seedance() -> None:
             if not msg_id:
                 return
+            if toapis_job_id and await seedance_standard_toapis.recorded_task(toapis_job_id):
+                return  # A replay may be looking at an already-delivered video.
             seq = _parse_progress_seq()
             i = 0
             while not stop.is_set():
@@ -1618,7 +1674,7 @@ async def handle_job(job: Dict[str, Any]) -> None:
                 except Exception:
                     pass
 
-                if msg_id:
+                if msg_id and not toapis_job_id:
                     try:
                         await tg_edit_message_text(chat_id, msg_id, "✅ Seedance 2.0: готово. Отправляю видео…")
                     except Exception:
@@ -1626,6 +1682,10 @@ async def handle_job(job: Dict[str, Any]) -> None:
 
                 if recovery_lock is not None and not await recovery_lock.owned():
                     return  # The recovery sweep now owns delivery.
+                if toapis_job_id:
+                    await _edit_seedance_video(chat_id, msg_id, url)
+                    await seedance_standard_toapis.delivery_complete(toapis_job_id, mark=True)
+                    return
                 try:
                     await tg_send_video_from_url(chat_id, url, caption="🎬 Seedance 2.0 видео")
                 except Exception:
@@ -1633,8 +1693,6 @@ async def handle_job(job: Dict[str, Any]) -> None:
                         raise RuntimeError("Telegram link delivery not confirmed")
                 if recovery_key:
                     await recovery_redis.delete(recovery_key)
-                if toapis_job_id:
-                    await seedance_standard_toapis.delivery_complete(toapis_job_id, mark=True)
                 return
 
             # Preview / legacy path
