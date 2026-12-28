@@ -6,6 +6,7 @@ import time
 from typing import Any, Dict, Optional, Sequence
 
 import redis.asyncio as redis
+from redis.exceptions import ResponseError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
@@ -1135,6 +1136,10 @@ async def _claim_stale_reliable_job(
     stale_ms = max(30_000, int(stale_after_sec) * 1000)
     try:
         pending = await r.xpending_range(stream, group, min="-", max="+", count=10, idle=stale_ms)
+    except ResponseError as exc:
+        if "syntax" not in str(exc).lower() and "unknown" not in str(exc).lower():
+            return None
+        pending = await r.xpending_range(stream, group, min="-", max="+", count=10)
     except TypeError:
         pending = await r.xpending_range(stream, group, min="-", max="+", count=10)
     except Exception:

@@ -30,6 +30,7 @@ from app.services.legnext_midjourney import (
     get_midjourney_job,
 )
 from app.services.workspace_worker_jobs import process_workspace_image_job, settle_image26_failure, settle_nb3_failure
+from nano_pro_queue import consume_nano_pro
 from nano_banana_3_queue import nb3_worker, NB3_QUEUE
 from nano_banana_3_feature_flags import worker_enabled as nb3_worker_enabled
 from gpt_image_26_queue import image26_worker, IMAGE26_QUEUE
@@ -1448,6 +1449,7 @@ async def main() -> None:
         raise RuntimeError("Nano Banana 3 reliable queue must be isolated")
 
     consumers = [
+        *([consume_nano_pro()] if os.getenv("NANO_PRO_RELIABLE_WORKER") == "1" else []),
         nb3_worker(
             _process_nb3_queue_job,
             settle_failure=_settle_nb3_queue_failure,
