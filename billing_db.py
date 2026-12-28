@@ -5,13 +5,16 @@ import json
 import os
 import uuid
 from datetime import datetime, timezone
+from time import sleep
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
+from httpx import TransportError
 from supabase import create_client
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY")
+_BALANCE_READ_RETRY_DELAYS = (0.15, 0.35)
 
 if not SUPABASE_URL or not SUPABASE_SERVICE_KEY:
     supabase = None
@@ -105,17 +108,31 @@ def _ensure_user_row_raw(uid: int) -> None:
         pass
 
 
+class BalanceReadUnavailable(TransportError):
+    """The balance SELECT exhausted its transport retries."""
+
+
 def _read_balance_raw(uid: int) -> int:
     """Читает баланс строго по указанному ID, без alias/resolve."""
     _require_client()
     raw_uid = _coerce_positive_user_id(uid)
-    r = (
+    query = (
         supabase.table("bot_user_balance")
         .select("balance_tokens")
         .eq("telegram_user_id", raw_uid)
         .limit(1)
-        .execute()
     )
+    for delay in _BALANCE_READ_RETRY_DELAYS:
+        try:
+            r = query.execute()
+            break
+        except TransportError:
+            sleep(delay)
+    else:
+        try:
+            r = query.execute()
+        except TransportError as error:
+            raise BalanceReadUnavailable("Unable to read the workspace balance") from error
     if not getattr(r, "data", None):
         return 0
     try:

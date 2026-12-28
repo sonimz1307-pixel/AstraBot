@@ -8,13 +8,14 @@ import time
 import unittest
 from contextlib import ExitStack
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.parse import urlencode
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import ReadError
 
+import billing_db
 from app.routers import trend_marketplace_api as workshop
 from app.routers import web_workspace_api as workspace
 from app.services import workspace_account_service as accounts
@@ -61,8 +62,10 @@ class WorkspaceProfileReadRetryTests(unittest.TestCase):
             patch.object(workspace, "get_or_create_workspace_account_for_telegram", return_value=ACCOUNT)
         )
         self.track_activity = mocks.enter_context(patch.object(accounts, "track_user_activity"))
-        mocks.enter_context(patch.object(workspace, "account_to_workspace_user_payload", return_value=PROFILE))
-        mocks.enter_context(patch.object(workspace, "get_balance", return_value=0))
+        self.user_payload = mocks.enter_context(
+            patch.object(workspace, "account_to_workspace_user_payload", return_value=PROFILE)
+        )
+        self.workspace_balance = mocks.enter_context(patch.object(workspace, "get_balance", return_value=0))
         mocks.enter_context(patch.object(workspace, "_workspace_subscription_payload", return_value={}))
         mocks.enter_context(patch.object(workspace, "_workspace_kling45_capabilities", return_value={}))
         for module in (auth, workspace):
@@ -167,6 +170,61 @@ class WorkspaceProfileReadRetryTests(unittest.TestCase):
         self.assertEqual(trends.status_code, 200, trends.text)
         self.assertEqual(trends.json()["items"], [DRAFT])
         self.creator_cards.assert_called_once_with("creator_cards", user_id=ACCOUNT_ID)
+
+    def simulate_balance_reads(self, responses):
+        db = Mock()
+        table = db.table.return_value
+        query = table.select.return_value.eq.return_value.limit.return_value
+        query.execute.side_effect = responses
+        self.enterContext(patch.object(billing_db, "supabase", db))
+        self.enterContext(patch.object(billing_db, "resolve_billing_user_id", side_effect=int))
+        self.enterContext(patch.object(billing_db, "_ensure_user_row_raw"))
+        self.enterContext(patch.object(billing_db, "sleep"))
+        self.user_payload.side_effect = accounts.account_to_workspace_user_payload
+        self.workspace_balance.side_effect = billing_db.get_balance
+        return db, table, query
+
+    def test_telegram_login_recovers_after_two_balance_read_errors(self):
+        balance = SimpleNamespace(data=[{"balance_tokens": 37}])
+        db, table, query = self.simulate_balance_reads([
+            ReadError("lost balance response"), ReadError("lost balance response"), balance, balance,
+            balance, balance,
+        ])
+
+        response = self.telegram_login()
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(query.execute.call_count, 4)
+        self.assertEqual(db.table.call_args_list, [call("bot_user_balance")] * 2)
+        table.insert.assert_not_called()
+        db.rpc.assert_not_called()
+        self.resolve_telegram_account.assert_called_once()
+
+        self.client.cookies.clear()
+        headers = {"Authorization": "Bearer " + response.json()["access_token"]}
+        profile = self.client.get("/api/workspace/me", headers=headers)
+        self.assertEqual(profile.status_code, 200, profile.text)
+        self.assertEqual(profile.json()["user"]["workspace_user_id"], ACCOUNT_ID)
+        self.assertEqual(profile.json()["balance_tokens"], 37)
+        self.assertEqual(profile.json()["user"]["balance_tokens"], 37)
+        trends = self.client.get("/api/creator/trends", headers=headers)
+        self.assertEqual(trends.status_code, 200, trends.text)
+        self.assertEqual(trends.json()["items"], [DRAFT])
+        self.creator_cards.assert_called_once_with("creator_cards", user_id=ACCOUNT_ID)
+
+    def test_telegram_login_reports_exhausted_balance_reads_without_cookie(self):
+        db, table, query = self.simulate_balance_reads(ReadError("simulated transport outage"))
+
+        response = self.telegram_login()
+
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(response.headers["Retry-After"], "1")
+        self.assertNotIn("access_token", response.json())
+        self.assertNotIn("set-cookie", response.headers)
+        self.assertEqual(query.execute.call_count, 3)
+        table.insert.assert_not_called()
+        db.rpc.assert_not_called()
+        self.resolve_telegram_account.assert_called_once()
 
     def test_persistent_error_still_returns_503_without_writing(self):
         headers = self.login()

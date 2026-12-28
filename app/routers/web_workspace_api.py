@@ -96,7 +96,7 @@ from app.services.legal_consent_service import (
     require_legal_acceptance,
     revoke_personal_data_consent,
 )
-from billing_db import add_tokens, ensure_user_row, get_balance, get_balance_history, ledger_ref_exists
+from billing_db import BalanceReadUnavailable, add_tokens, ensure_user_row, get_balance, get_balance_history, ledger_ref_exists
 from seedance25_billing import (
     Seedance25InsufficientBalanceError,
     charge_seedance25_once,
@@ -272,7 +272,16 @@ def _require_existing_session_legal(*, user: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _workspace_auth_payload(response: Response, *, account: Dict[str, Any]) -> Dict[str, Any]:
-    token_user = account_to_workspace_user_payload(account)
+    account_id = int(account["id"])
+    try:
+        token_user = account_to_workspace_user_payload(account)
+        balance_tokens = int(get_balance(account_id) or 0)
+    except BalanceReadUnavailable as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Не удалось прочитать баланс. Повторите проверку входа.",
+            headers={"Retry-After": "1"},
+        ) from error
     access_token = create_access_token(user=token_user)
     _set_workspace_session_cookie(response, access_token)
     return {
@@ -285,8 +294,8 @@ def _workspace_auth_payload(response: Response, *, account: Dict[str, Any]) -> D
             **_workspace_kling45_capabilities(token_user.get("linked_telegram_user_id")),
             **magi2_workspace.capabilities(),
         },
-        "balance_tokens": int(get_balance(int(account["id"])) or 0),
-        "subscription": _workspace_subscription_payload(int(account["id"])),
+        "balance_tokens": balance_tokens,
+        "subscription": _workspace_subscription_payload(account_id),
     }
 
 
