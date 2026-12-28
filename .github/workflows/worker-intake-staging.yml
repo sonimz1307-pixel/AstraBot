@@ -25,3 +25,8 @@ jobs:
         env:
           REDIS_QUEUE_PREFIX: nabex:intake:staging
           REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/0
+      - run: pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p test_sitemedia_active_staging.py -v
+        env:
+          REDIS_QUEUE_PREFIX: nabex:intake:staging
+          REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/0
