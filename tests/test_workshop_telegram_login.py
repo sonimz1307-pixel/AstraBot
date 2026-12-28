@@ -158,7 +158,7 @@ def main():
                 ["node", str(ROOT / "tests/test_workshop_telegram_login_mobile.mjs"), origin],
                 input=launch, encoding="utf-8", check=True, timeout=75,
             )
-            assert resolve.call_count == 5
+            assert resolve.call_count == 7
             assert all(call.args[0]["id"] == TELEGRAM_ID for call in resolve.call_args_list)
             assert all(call.args == (TELEGRAM_ID,) for call in find_user.call_args_list)
         finally:

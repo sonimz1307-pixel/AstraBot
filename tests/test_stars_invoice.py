@@ -63,7 +63,11 @@ class StarsInvoiceTests(unittest.TestCase):
             resolve_billing_user_id=int,
             add_tokens=lambda user, delta, **kwargs: calls.append((user, delta, kwargs)),
         )
-        module = ast.fix_missing_locations(ast.Module(body=[ledger_ref, handler], type_ignores=[]))
+        fastapi_import = next(node for node in tree.body
+                              if isinstance(node, ast.ImportFrom) and node.module == "fastapi")
+        module = ast.fix_missing_locations(
+            ast.Module(body=[fastapi_import, ledger_ref, handler], type_ignores=[])
+        )
         exec(compile(module, str(source), "exec"), scope)
         message = {"refunded_payment": dict(invoice_payload=payload, total_amount=110,
                                             currency="XTR", telegram_payment_charge_id="historic-charge")}
@@ -75,3 +79,9 @@ class StarsInvoiceTests(unittest.TestCase):
         self.assertEqual((user, delta), (123, -20))
         self.assertEqual(ledger["ledger_id"], ledger["ref_id"])
         self.assertEqual(ledger["meta"]["purchase_ref"], historic_id)
+
+        scope["get_legacy_stars_topup"] = lambda *_: None
+        with self.assertRaises(scope["HTTPException"]) as error:
+            scope["refund_update"](message, 123)
+        self.assertEqual(error.exception.status_code, 503)
+        self.assertEqual(len(calls), 2)
