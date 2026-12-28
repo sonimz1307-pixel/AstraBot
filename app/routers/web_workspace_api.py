@@ -57,7 +57,7 @@ from kie_claude_chat import (
 from app.routers.tts import ALLOWED_VOICE_IDS, ALLOWED_VOICES
 from app.services.eleven_tts import ElevenTTS, KIE_TTS_VOICE_UNAVAILABLE
 from app.services.google_auth import GoogleAuthError, get_google_client_id, verify_google_id_token
-from app.services.telegram_webauth import TelegramWebAuthError, validate_telegram_login_data
+from app.services.telegram_webauth import TelegramWebAuthError, validate_telegram_init_data, validate_telegram_login_data
 from app.services.max_webauth import (
     MaxWebAuthError,
     build_max_startapp_url,
@@ -3907,6 +3907,10 @@ class TelegramAuthPayload(BaseModel):
     personal_data_accepted: bool = False
 
 
+class TelegramMiniAppAuthPayload(BaseModel):
+    init_data: str = Field(..., min_length=1, max_length=12000)
+
+
 class GoogleAuthPayload(BaseModel):
     credential: str = Field(..., min_length=40, max_length=6000)
     terms_accepted: bool = False
@@ -4828,6 +4832,39 @@ async def workspace_auth_telegram(payload: TelegramAuthPayload, request: Request
     except TelegramWebAuthError as e:
         raise HTTPException(status_code=401, detail=str(e))
 
+    return _workspace_login_with_telegram(verified, payload, request, response)
+
+
+@router.post("/auth/telegram/webapp")
+def workspace_auth_telegram_webapp(
+    payload: TelegramMiniAppAuthPayload,
+    request: Request,
+    response: Response,
+    user: Optional[Dict[str, Any]] = Depends(get_optional_workspace_user),
+) -> Dict[str, Any]:
+    origin = request.headers.get("origin")
+    allowed = {value.strip().rstrip("/") for value in os.getenv(
+        "WORKSPACE_ALLOWED_ORIGINS", "https://nabex.ru,https://www.nabex.ru"
+    ).split(",")}
+    if not origin or origin not in allowed:
+        raise HTTPException(status_code=403, detail="Недопустимый источник запроса.")
+    try:
+        verified = validate_telegram_init_data(payload.init_data, os.getenv("TELEGRAM_BOT_TOKEN", "").strip())
+    except (ValueError, TypeError, OverflowError):
+        raise HTTPException(status_code=401, detail="Заново откройте Мастерскую из Telegram-бота.")
+    if user and int(user.get("linked_telegram_user_id") or 0) != int(verified["id"]):
+        raise HTTPException(status_code=409, detail="В этой сессии открыт другой аккаунт Nabex. Выйдите из него и заново откройте Мастерскую из бота.")
+    result = _workspace_login_with_telegram(verified, payload, request, response)
+    response.headers["Cache-Control"] = "no-store"
+    return {"ok": result["ok"]}
+
+
+def _workspace_login_with_telegram(
+    verified: Dict[str, Any],
+    payload: TelegramAuthPayload | TelegramMiniAppAuthPayload,
+    request: Request,
+    response: Response,
+) -> Dict[str, Any]:
     uid = int(verified["id"])
     existing = _find_existing_bot_user(uid)
     if existing is None:

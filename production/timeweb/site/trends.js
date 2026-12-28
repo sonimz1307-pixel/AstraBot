@@ -1238,13 +1238,27 @@
       app.setAttribute('aria-busy','false');
     }
   }
+  async function workshopAccount() {
+    const launch = new URLSearchParams(location.hash.slice(1));
+    // A copied launch URL in a regular browser must not sign that browser in.
+    const nativeTelegram = window.TelegramWebviewProxy?.postEvent
+      || window.webkit?.messageHandlers?.performAction?.postMessage;
+    const initData = nativeTelegram && launch.has('tgWebAppPlatform') && launch.get('tgWebAppData');
+    if (!initData) return publicRead('/api/workspace/me');
+
+    await api('/api/workspace/auth/telegram/webapp', {init_data: initData}, 'POST', AbortSignal.timeout(12000));
+    const account = await publicRead('/api/workspace/me');
+    launch.delete('tgWebAppData');
+    history.replaceState(history.state, '', location.pathname + location.search + '#' + launch);
+    return account;
+  }
   async function boot() {
     const nav=$('[data-nav="catalog"]');
     if(nav){
       nav.parentElement.style.flexWrap='wrap';
       nav.insertAdjacentHTML('afterend','<a href="/trends?liked=1" data-nav="liked">Понравившиеся</a>');
     }
-    const account = accountReady = publicRead('/api/workspace/me').then(result => {
+    const account = accountReady = workshopAccount().then(result => {
       state.user = result.user || result.account || null;
       if (!state.user) return;
       $('#tw-account').textContent = 'Мой Nabex';
@@ -1253,6 +1267,7 @@
       }
     }, error => {
       accountCheckFailed = error.status !== 401;
+      if (new URLSearchParams(location.hash.slice(1)).has('tgWebAppData')) toast(error.message, true);
       if (accountCheckFailed) $('#tw-account').textContent = 'Открыть Nabex';
     });
     // The detail endpoint already enforces marketplace access and publication.
