@@ -377,9 +377,39 @@ def list_public(*, media_type: str = "", sort: str = "trending", q: str = "", ca
     return {"items": items, "next_cursor": safe_offset + len(items) if len(items) == safe_limit else None}
 
 
-def projection_cache(rows: list, *, creator: bool = False) -> dict:
+def favorite_cards(viewer_id: int, *, cursor: int, trend_ids: list[str]) -> dict:
+    settings = config(required=True)
+    if trend_ids:
+        rows = (db().table("trend_likes").select("trend_id,trends!inner(status)").eq("user_id", viewer_id)
+                .eq("trends.status", "published").is_("trends.deleted_at", "null")
+                .in_("trend_id", trend_ids).execute().data or [])
+        return {"liked_ids": [row["trend_id"] for row in rows]}
+
+    limit = 48
+    rows = (db().table("trends").select("*,trend_likes!inner(user_id)")
+            .eq("trend_likes.user_id", viewer_id).eq("status", "published").is_("deleted_at", "null")
+            .order("published_at", desc=True).order("id").range(cursor, cursor + limit).execute().data or [])
+    page = rows[:limit]
+    if not page:
+        return {"items": [], "next_cursor": None}
+    cache = projection_cache(page, settings=settings)
+    cache["likes"] = {(row["id"], viewer_id): True for row in page}
+    items = []
+    for row in page:
+        version_id = str(row.get("current_version_id") or "")
+        cache["versions"].setdefault(version_id, {})
+        try:
+            items.append(public_trend(row, viewer_id=viewer_id, cache=cache))
+        except TrendError as exc:
+            if exc.status != 404:
+                raise
+    return {"items": items, "next_cursor": cursor + limit if len(rows) > limit else None}
+
+
+def projection_cache(rows: list, *, creator: bool = False, settings: dict | None = None) -> dict:
     """Batch relations for creator/profile/admin lists within one HTTP request."""
-    cache = {"settings": config(), "versions": {}, "models": {}, "assets": {}, "creators": {}, "slots": {}, "fixed": {}}
+    cache = {"settings": config() if settings is None else settings,
+             "versions": {}, "models": {}, "assets": {}, "creators": {}, "slots": {}, "fixed": {}}
     def batch(table, field, values):
         values = list({str(v) for v in values if v is not None})
         return db().table(table).select("*").in_(field, values).execute().data or [] if values else []

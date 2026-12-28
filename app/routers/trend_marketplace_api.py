@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.routing import APIRoute
 
@@ -19,7 +20,7 @@ from app.services import trend_service as svc
 from app.services import trend_finance as finance
 from app.services import trend_assets as assets
 from app.services.admin_auth import require_admin_request
-from app.services.workspace_auth import get_current_workspace_user, get_optional_workspace_user
+from app.services.workspace_auth import get_authenticated_workspace_user, get_current_workspace_user, get_optional_workspace_user
 
 
 class TrendRoute(APIRoute):
@@ -35,7 +36,7 @@ class TrendRoute(APIRoute):
                 raise HTTPException(exc.status, str(exc)) from exc
             except assets.TrendAssetError as exc:
                 raise HTTPException(400, "Не удалось принять файл. Проверьте его формат, размер и доступ к тренду.") from exc
-            except HTTPException:
+            except (HTTPException, RequestValidationError):
                 raise
             except Exception as exc:
                 # RPC messages are mapped to safe user-facing errors. No stack,
@@ -345,6 +346,18 @@ def public_detail(slug: str, response: Response, user: dict | None = Depends(get
                 pass
         result = {**result, "generation_allowed": allowed}
     return {**result, "generation_paused": paused}
+
+
+@router.get("/api/trends/favorites/cards", dependencies=[Depends(require_workshop_admission)])
+def favorites(response: Response, cursor: int = Query(0, ge=0, le=10000),
+              trend_id: list[UUID] | None = Query(None, max_length=48),
+              user: dict = Depends(get_authenticated_workspace_user)):
+    # The same authenticated, read-only view as the like state on public detail.
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Cookie, Authorization"
+    viewer_id = svc.uid(user)
+    trend_ids = [str(value) for value in trend_id or []]
+    return svc.public_read("catalog", lambda: svc.favorite_cards(viewer_id, cursor=cursor, trend_ids=trend_ids))
 
 
 @router.post("/api/trends/{trend_id}/quote", dependencies=[Depends(require_workshop_admission), Depends(mutation_guard)])
