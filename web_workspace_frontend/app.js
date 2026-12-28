@@ -1943,8 +1943,9 @@ async function apiFetch(path, options = {}) {
       // keep default detail
     }
 
-    const error = new Error(detail || `HTTP ${res.status}`);
+    const error = new Error(detail?.message || detail || `HTTP ${res.status}`);
     error.status = res.status;
+    error.code = detail?.code;
     throw error;
   }
 
@@ -7775,6 +7776,19 @@ function renderPartnerWorkspace() {
     `;
   }
 
+  if (state.partner.consentRequired) {
+    const busy = state.partner.consentSaving;
+    return `<div class="workspace-grid single"><div class="workspace-main scroll">
+      <div class="profile-card" id="partner-consent">
+        <h3>Подтверди актуальные документы</h3>
+        <p>После подтверждения откроется партнёрский кабинет.</p>
+        <p><a href="https://nabex.ru/terms.html" target="_blank" rel="noopener">Условия использования</a> · <a href="https://nabex.ru/privacy.html" target="_blank" rel="noopener">Политика конфиденциальности</a> · <a href="https://nabex.ru/consent-personal-data.html" target="_blank" rel="noopener">Согласие на обработку персональных данных</a></p>
+        <p><label><input type="checkbox" name="terms" ${busy ? 'checked disabled' : ''}> Принимаю условия использования</label></p>
+        <p><label><input type="checkbox" name="personal" ${busy ? 'checked disabled' : ''}> Даю согласие на обработку персональных данных</label></p>
+        <p role="status">${escapeHtml(state.partner.lastError || '')}</p>
+        <button class="btn primary" data-action="partner-accept-consent" ${busy ? 'disabled' : ''}>${busy ? 'Сохраняю…' : 'Подтвердить и открыть кабинет'}</button>
+      </div></div></div>`;
+  }
   const data = partnerDashboard();
   if (state.partner.loading && !data) {
     return `<div class="placeholder-stage"><div class="empty-copy"><strong>Загружаю партнёрский кабинет…</strong><div>Данные подтягиваются из backend.</div></div></div>`;
@@ -9241,25 +9255,67 @@ async function loadPartnerDashboard(options = {}) {
     if (renderNow && state.studio === 'partner') render();
     return true;
   }
+  const session = state.partner;
+  const token = state.authToken;
+  const current = () => state.partner === session && state.authToken === token;
   state.partner.loading = true;
   state.partner.lastError = '';
   if (renderNow && state.studio === 'partner') render();
   try {
     const res = await apiFetch('/api/partner/me');
     const data = await res.json();
+    if (!current()) return false;
+    if (!res.ok || data?.ok !== true) throw new Error('Не удалось проверить партнёрский баланс');
     state.partner.dashboard = data;
     state.partner.loaded = true;
-    try { localStorage.setItem('astrabot:partnerState', JSON.stringify({ dashboard: data })); } catch {}
-    if (state.studio === 'partner') render();
+    state.partner.consentRequired = false;
+
     return true;
   } catch (e) {
-    state.partner.lastError = String(e.message || e);
+    if (!current()) return false;
+    state.partner.dashboard = null;
+    state.partner.consentRequired = e.status === 428 && e.code === 'LEGAL_CONSENT_REQUIRED';
+    state.partner.lastError = state.partner.consentRequired ? '' : String(e.message || e);
     state.partner.loaded = false;
-    if (!silent) toast('error', 'Партнёрка недоступна', state.partner.lastError);
-    if (state.studio === 'partner') render();
+    if (!silent && !state.partner.consentRequired) toast('error', 'Партнёрка недоступна', state.partner.lastError);
     return false;
   } finally {
-    state.partner.loading = false;
+    session.loading = false;
+    if (current() && state.studio === 'partner') render();
+  }
+}
+
+async function acceptPartnerConsent() {
+  const session = state.partner;
+  const token = state.authToken;
+  if (!token || !session.consentRequired || session.consentSaving) return;
+  const form = document.getElementById('partner-consent');
+  if (!form?.querySelector('[name="terms"]')?.checked || !form.querySelector('[name="personal"]')?.checked) {
+    toast('error', 'Подтверди оба пункта', 'Для продолжения нужны оба подтверждения.');
+    return;
+  }
+  session.consentSaving = true;
+  session.lastError = '';
+  render();
+  try {
+    const response = await apiFetch('/api/workspace/legal/accept-current', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ terms_accepted: true, personal_data_accepted: true }),
+    });
+    const data = await response.json();
+    if (state.partner !== session || state.authToken !== token) return;
+    if (!data?.legal_status?.complete || !data.access_token || !data.user) {
+      throw new Error('Не удалось подтвердить документы. Попробуй ещё раз.');
+    }
+    setSession(data);
+  } catch (error) {
+    if (state.partner === session && state.authToken === token) {
+      session.lastError = error.message;
+    }
+  } finally {
+    session.consentSaving = false;
+    if (state.partner === session && state.authToken === token && state.studio === 'partner') render();
   }
 }
 
@@ -12547,6 +12603,9 @@ function handleAction(action, dataset = {}) {
       break;
     case 'partner-refresh':
       loadPartnerDashboard({ silent: false, force: true, renderNow: true }).catch(() => {});
+      break;
+    case 'partner-accept-consent':
+      acceptPartnerConsent();
       break;
     case 'partner-copy-link':
     case 'partner-copy-site-link': {
