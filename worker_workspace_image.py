@@ -4,6 +4,9 @@ import json
 import os
 import time
 from io import BytesIO
+from siteimage_drain import SiteImageDrain, SiteImageSlot
+from gen_queue_control import GenQueueControl
+from queue_redis import get_redis
 from media_files import MediaFiles
 from typing import BinaryIO, Union
 from uuid import uuid4
@@ -36,25 +39,26 @@ from gpt_image_26_queue import image26_worker, IMAGE26_QUEUE
 
 WORKSPACE_IMAGE_QUEUE_NAME = (os.getenv("WORKSPACE_IMAGE_QUEUE_NAME", "workspace_image") or "workspace_image").strip() or "workspace_image"
 WORKSPACE_IMAGE_CONCURRENCY = int(os.getenv("WORKSPACE_IMAGE_CONCURRENCY", "3") or "3")
-image_sem = asyncio.Semaphore(WORKSPACE_IMAGE_CONCURRENCY)
+drain = SiteImageDrain()
+image_sem = SiteImageSlot(WORKSPACE_IMAGE_CONCURRENCY, drain)
 
 WORKSPACE_GPT_IMAGE2_QUEUE_NAME = (os.getenv("WORKSPACE_GPT_IMAGE2_QUEUE_NAME", "workspace_gpt_image2") or "workspace_gpt_image2").strip() or "workspace_gpt_image2"
 WORKSPACE_GPT_IMAGE2_CONCURRENCY = max(1, int(os.getenv("WORKSPACE_GPT_IMAGE2_CONCURRENCY", "5") or "5"))
-gpt_image2_sem = asyncio.Semaphore(WORKSPACE_GPT_IMAGE2_CONCURRENCY)
+gpt_image2_sem = SiteImageSlot(WORKSPACE_GPT_IMAGE2_CONCURRENCY, drain)
 GPT_IMAGE_2_LOCK_REFRESH_SEC = max(30.0, float(os.getenv("GPT_IMAGE_2_LOCK_REFRESH_SEC", "60") or "60"))
 GPT_IMAGE_2_TOTAL_TIMEOUT_SEC = max(300.0, float(os.getenv("GPT_IMAGE_2_TOTAL_TIMEOUT_SEC", "1250") or "1250"))
 
 WORKSPACE_NB2LITE_QUEUE_NAME = (os.getenv("WORKSPACE_NB2LITE_QUEUE_NAME", "workspace_nb2lite") or "workspace_nb2lite").strip() or "workspace_nb2lite"
 WORKSPACE_NB2LITE_CONCURRENCY = int(os.getenv("WORKSPACE_NB2LITE_CONCURRENCY", "2") or "2")
-nb2lite_sem = asyncio.Semaphore(WORKSPACE_NB2LITE_CONCURRENCY)
+nb2lite_sem = SiteImageSlot(WORKSPACE_NB2LITE_CONCURRENCY, drain)
 
 WORKSPACE_SEEDREAM5_QUEUE_NAME = (os.getenv("WORKSPACE_SEEDREAM5_QUEUE_NAME", "workspace_seedream5") or "workspace_seedream5").strip() or "workspace_seedream5"
 WORKSPACE_SEEDREAM5_CONCURRENCY = int(os.getenv("WORKSPACE_SEEDREAM5_CONCURRENCY", "1") or "1")
-seedream5_sem = asyncio.Semaphore(WORKSPACE_SEEDREAM5_CONCURRENCY)
+seedream5_sem = SiteImageSlot(WORKSPACE_SEEDREAM5_CONCURRENCY, drain)
 
 MIDJOURNEY_TG_QUEUE_NAME = (os.getenv("MIDJOURNEY_TG_QUEUE_NAME", "telegram_midjourney") or "telegram_midjourney").strip() or "telegram_midjourney"
 MIDJOURNEY_TG_CONCURRENCY = int(os.getenv("MIDJOURNEY_TG_CONCURRENCY", "1") or "1")
-midjourney_tg_sem = asyncio.Semaphore(MIDJOURNEY_TG_CONCURRENCY)
+midjourney_tg_sem = SiteImageSlot(MIDJOURNEY_TG_CONCURRENCY, drain)
 
 TELEGRAM_BOT_TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
 TG_API = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}" if TELEGRAM_BOT_TOKEN else ""
@@ -1447,13 +1451,16 @@ async def main() -> None:
     if NB3_QUEUE in {IMAGE26_QUEUE, WORKSPACE_IMAGE_QUEUE_NAME, WORKSPACE_GPT_IMAGE2_QUEUE_NAME, WORKSPACE_NB2LITE_QUEUE_NAME, WORKSPACE_SEEDREAM5_QUEUE_NAME, MIDJOURNEY_TG_QUEUE_NAME}:
         raise RuntimeError("Nano Banana 3 reliable queue must be isolated")
 
+    control = GenQueueControl(await get_redis(WORKSPACE_IMAGE_QUEUE_NAME), WORKSPACE_IMAGE_QUEUE_NAME)
     consumers = [
+        drain.monitor(control),
         nb3_worker(
             _process_nb3_queue_job,
             settle_failure=_settle_nb3_queue_failure,
             enabled=nb3_worker_enabled(),
+            slot=SiteImageSlot(1, drain),
         ),
-        image26_worker(_process_image26_queue_job, settle_failure=_settle_image26_queue_failure),
+        image26_worker(_process_image26_queue_job, settle_failure=_settle_image26_queue_failure, slot=SiteImageSlot(1, drain)),
         _consume_queue(
             queue_name=WORKSPACE_IMAGE_QUEUE_NAME,
             sem=image_sem,

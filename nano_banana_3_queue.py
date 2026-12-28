@@ -109,13 +109,15 @@ async def process_nb3(job, processor, redis, *, settle_failure=None):
     return True
 
 
-async def nb3_worker(processor, *, settle_failure=None, enabled=False):
+async def nb3_worker(processor, *, settle_failure=None, enabled=False, slot=None):
     # Hard-off by default: a deployed worker must not consume paid KIE jobs
     # until the API, billing RPC contract and recovery path are explicitly enabled.
     if not enabled:
         return
     consumer = f"nb3:{os.getpid()}:{uuid4().hex}"
     while True:
+        if slot is not None:
+            await slot.acquire()
         try:
             job = await dequeue_reliable_job(queue_name=NB3_QUEUE, consumer_name=consumer, stale_after_sec=300)
             if not job:
@@ -152,3 +154,6 @@ async def nb3_worker(processor, *, settle_failure=None, enabled=False):
             # Leave the stream entry pending. Never blindly resubmit or refund.
             print("[nb3] deferred task for recovery", flush=True)
             await asyncio.sleep(2)
+        finally:
+            if slot is not None:
+                slot.release()

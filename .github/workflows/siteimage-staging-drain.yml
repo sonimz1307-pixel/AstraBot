@@ -1,0 +1,25 @@
+name: SiteImage staging drain
+on:
+  push:
+    branches: [staging/siteimage-drain-233]
+permissions:
+  contents: read
+jobs:
+  staging:
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7.2-alpine
+        ports: [6379/tcp]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install redis
+      - run: python -m py_compile worker_workspace_image.py gpt_image_26_queue.py nano_banana_3_queue.py siteimage_drain.py
+      - run: python -m unittest discover -s tests -p test_siteimage_drain_staging.py -v
+        env:
+          SITEIMAGE_TEST_REDIS: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/0

@@ -98,9 +98,11 @@ async def process_image26(job, processor, redis, *, settle_failure=None):
     return True
 
 
-async def image26_worker(processor, *, settle_failure=None):
+async def image26_worker(processor, *, settle_failure=None, slot=None):
     consumer = f"image26:{os.getpid()}:{uuid4().hex}"
     while True:
+        if slot is not None:
+            await slot.acquire()
         try:
             job = await dequeue_reliable_job(queue_name=IMAGE26_QUEUE, consumer_name=consumer, stale_after_sec=300)
             if not job:
@@ -137,3 +139,6 @@ async def image26_worker(processor, *, settle_failure=None):
             # Leave the stream entry pending. Never blindly resubmit or refund.
             print("[image26] deferred task for recovery", flush=True)
             await asyncio.sleep(2)
+        finally:
+            if slot is not None:
+                slot.release()
