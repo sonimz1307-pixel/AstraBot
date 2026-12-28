@@ -7,6 +7,7 @@ import os
 import time
 from uuid import uuid4, uuid5, NAMESPACE_URL
 from typing import Any, Dict, Optional
+from worker_memory_status import TASK_PREFIX, memory_status
 
 import httpx
 from safe_errors import redact_secrets, safe_print as print, install_secret_log_redaction
@@ -1285,7 +1286,7 @@ async def _tg_stt_loop() -> None:
     while True:
         job = await dequeue_job(timeout_sec=10, queue_name=TG_STT_QUEUE_NAME)
         if job:
-            tasks.add(asyncio.create_task(_handle_tg_stt(job, sem)))
+            tasks.add(asyncio.create_task(_handle_tg_stt(job, sem), name=TASK_PREFIX + "tg_stt"))
         done = {t for t in tasks if t.done()}
         tasks -= done
 
@@ -1412,7 +1413,7 @@ async def _site_loop() -> None:
     while True:
         job = await dequeue_job(timeout_sec=10, queue_name=SITE_QUEUE_NAME)
         if job:
-            tasks.add(asyncio.create_task(_handle_site(job, sem)))
+            tasks.add(asyncio.create_task(_handle_site(job, sem), name=TASK_PREFIX + "site"))
         done = {t for t in tasks if t.done()}
         tasks -= done
 
@@ -1423,12 +1424,17 @@ async def _kling_loop() -> None:
     while True:
         job = await dequeue_job(timeout_sec=10, queue_name=KLING3_KIE_QUEUE_NAME)
         if job:
-            tasks.add(asyncio.create_task(_handle_kling3_kie(job, sem)))
+            tasks.add(asyncio.create_task(_handle_kling3_kie(job, sem), name=TASK_PREFIX + "kling3"))
         done = {t for t in tasks if t.done()}
         tasks -= done
 
 
 async def main() -> None:
+    async with memory_status("redactor"):
+        await _run_consumers()
+
+
+async def _run_consumers() -> None:
     print(
         f"[redactor] worker started site_queue={SITE_QUEUE_NAME} site_concurrency={SITE_WORKER_CONCURRENCY} "
         f"kling_queue={KLING3_KIE_QUEUE_NAME} kling_concurrency={KLING3_KIE_WORKER_CONCURRENCY} "

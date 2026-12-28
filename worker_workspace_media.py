@@ -3,6 +3,7 @@ import os
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
+from worker_memory_status import TASK_PREFIX, memory_status
 
 from billing_db import supabase as billing_supabase
 from wan3_billing import (
@@ -175,7 +176,7 @@ async def _consume_queue(queue_name: str, label: str, *, promote_delayed: bool =
                 await promote_due_delayed_jobs(queue_name=queue_name, limit=DELAYED_PROMOTE_BATCH_SIZE)
             job: Optional[Dict[str, Any]] = await dequeue_job(timeout_sec=5 if promote_delayed else 10, queue_name=queue_name)
             if job:
-                tasks.add(asyncio.create_task(_handle(job)))
+                tasks.add(asyncio.create_task(_handle(job), name=TASK_PREFIX + label))
     finally:
         # Legacy BLPOP jobs have no ACK; do not blindly requeue on cancellation.
         for task in tasks:
@@ -711,6 +712,11 @@ def _assert_kling45_queue_isolated() -> None:
 
 
 async def main() -> None:
+    async with memory_status("sitemedia"):
+        await _run_consumers()
+
+
+async def _run_consumers() -> None:
     assert_wan3_queue_isolated(WAN3_QUEUE_NAME)
     if KLING45_WORKER_ENABLED:
         _assert_kling45_queue_isolated()
