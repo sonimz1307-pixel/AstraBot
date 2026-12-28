@@ -1928,7 +1928,7 @@ async def run_generation_worker() -> None:
     reporter = asyncio.create_task(_publish_activity(control, worker_id, activity))
     capacity = asyncio.Semaphore(MAX_CONCURRENCY)
     toapis = asyncio.create_task(consume_toapis_queues(control, activity, capacity)) if any(
-        os.getenv(key) for key in ("TOAPIS_SEEDANCE_KEY", "TOAPIS_SEEDANCE_FAST_KEY", "TOAPIS_SEEDANCE25_KEY")
+        os.getenv(key) for key in ("TOAPIS_SEEDANCE_KEY", "TOAPIS_SEEDANCE_FAST_KEY", "TOAPIS_SEEDANCE25_KEY", "TOAPIS_MAGI2_KEY")
     ) else None
     try:
         await worker_loop(control, activity, capacity=capacity)
@@ -1941,6 +1941,11 @@ async def run_generation_worker() -> None:
 
 
 async def _handle_toapis_job(job: Dict[str, Any], queue_name: str) -> None:
+    if queue_name == seedance_standard_toapis.WEB_QUEUE and job.get("kind") == "workspace_magi2_video_run":
+        from magi2_workspace import process
+
+        await process(job)
+        return
     if job.get("provider") == "seedance25" or job.get("provider_kind") == "seedance25":
         if job.get("seedance_backend") != "toapis":
             raise ValueError("Unexpected backend for queued Seedance 2.5 job")
