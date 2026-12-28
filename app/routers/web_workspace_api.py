@@ -282,6 +282,7 @@ def _workspace_auth_payload(response: Response, *, account: Dict[str, Any]) -> D
         "user": {
             **token_user,
             **_workspace_kling45_capabilities(token_user.get("linked_telegram_user_id")),
+            "magi2_workspace_enabled": magi2_workspace.enabled(),
         },
         "balance_tokens": int(get_balance(int(account["id"])) or 0),
         "subscription": _workspace_subscription_payload(int(account["id"])),
@@ -484,6 +485,7 @@ from songwriter_prompt import SONGWRITER_SYSTEM_PROMPT
 from queue_redis import enqueue_job, enqueue_job_delayed, enqueue_reliable_job
 from seedance_25_kie import wait_seedance25_toapis_task
 import seedance_standard_toapis
+import magi2_workspace
 from gpt_image_26_queue import enqueue_image26_job, Image26EnqueueUnknown
 from nano_banana_3_pricing import (
     tariff_response as nb3_tariff_response, NanoBanana3PricingUnavailable, NanoBanana3QuoteMismatch,
@@ -1401,6 +1403,7 @@ def _workspace_user_payload(user: Dict[str, Any]) -> Dict[str, Any]:
         linked_tg = None
     return {
         **_workspace_kling45_capabilities(linked_tg),
+        "magi2_workspace_enabled": magi2_workspace.enabled(),
         "workspace_user_id": account_id,
         "telegram_user_id": account_id,
         "linked_telegram_user_id": linked_tg,
@@ -6680,6 +6683,8 @@ async def workspace_video_run(
     form = await request.form()
 
     provider = str(form.get("provider") or "").strip().lower()
+    if provider == "magi2":
+        return await magi2_workspace.submit(form, uid)
     if provider == "kling45" and not KLING45_WORKSPACE_GENERATION_ENABLED:
         raise HTTPException(
             status_code=503,
