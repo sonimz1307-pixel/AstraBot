@@ -120,6 +120,15 @@ async def _upload_image(ww, uid, file, slot):
     raw = await file.read(10 * 1024 * 1024 + 1)
     if not 0 < len(raw) <= 10 * 1024 * 1024:
         raise HTTPException(422, "Размер изображения MAGI-2 должен быть до 10 МБ.")
+    if os.getenv("RENDER_SERVICE_ID") == "srv-d8m6vjjsq97s73a41fhg" and slot == "magi2_first_frame":
+        if os.getenv("SUPABASE_URL", "").rstrip("/") != "https://hdvxbqublximmgbmmybl.supabase.co":
+            raise HTTPException(503, "Тестовое хранилище MAGI-2 недоступно.")
+        ext = ww._workspace_detect_image_ext(raw, filename=file.filename)
+        path = ww._workspace_image_input_path(uid, slot, ext)
+        bucket = ww.supabase.storage.from_("nabex-stage-nano-pro-fixtures")
+        await asyncio.to_thread(bucket.upload, path, raw,
+                                file_options={"content-type": ww._workspace_image_content_type(ext)})
+        return bucket.get_public_url(path)
     return ww._upload_workspace_input_image(uid, raw, filename=file.filename, slot=slot)
 
 

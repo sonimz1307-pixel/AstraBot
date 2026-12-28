@@ -173,6 +173,9 @@ def create_app():
 <section id="tests" hidden><a href="/staging/image-studio/#workspace">Открыть Image Studio</a><h2>Video Studio · Seedance</h2>
 <label>Модель <select id="model"><option value="">Выберите модель</option><option value="seedance-kie-480p">Seedance 2.0 Fast · 480p · 4 секунды</option><option value="seedance-kie-1080p">Seedance 2.0 Standard · 1080p · 4 s</option><option value="seedance25-480p">Seedance 2.5 · 480p · 4 s</option><option value="seedance25-720p">Seedance 2.5 · 720p · 4 s</option></select></label><button type="button" data-test="failure">Проверить возврат</button>
 <button type="button" data-test="video">Создать видео с роботом</button>
+<form id="magi-frame"><h2>MAGI-2</h2>
+<label>Первый кадр (PNG) <input type="file" name="start_frame" accept="image/png" required></label>
+<button>Отправить кадр в тестовую очередь</button><output></output></form>
 <p id="generation" aria-live="polite"></p><video controls playsinline hidden style="width:100%"></video></section></main>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script>
@@ -223,6 +226,23 @@ document.querySelector('form').addEventListener('submit', async event => {
     status.textContent = 'Согласия сохранены в тестовой базе NABEX.';
     document.querySelector('#tests').hidden = false;
   } catch (error) { status.textContent = error.message; button.disabled = false; }
+});
+document.querySelector('#magi-frame').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button');
+  button.disabled = true;
+  try {
+    const fields = new FormData(form);
+    for (const [key,value] of Object.entries({provider:'magi2',model:'magi-2',mode:'image_to_video',
+      prompt:'MAGI-2 STAGING FIRST FRAME',duration:'5',resolution:'1080p',aspect_ratio:'9:16',
+      max_tokens:'15',client_request_id:crypto.randomUUID()})) fields.set(key,value);
+    const resp = await fetch('/api/workspace/video/run',{method:'POST',body:fields});
+    const job = await resp.json();
+    if (!resp.ok || !job.generation_id) throw Error(job.detail || 'Не удалось загрузить кадр.');
+    form.querySelector('output').textContent = 'Заявка принята: '+job.generation_id;
+  } catch(error) { form.querySelector('output').textContent = error.message; }
+  finally { button.disabled = false; }
 });
 document.querySelector('#tests').addEventListener('click', async event => {
   const intent = event.target.dataset.test;
@@ -425,6 +445,12 @@ document.querySelector('#tests').addEventListener('click', async event => {
             await request.body()
             form = await request.form()
             prompt = str(form.get("prompt") or "").strip().casefold()
+            if (form.get("provider"), form.get("model"), form.get("mode"), prompt) == (
+                "magi2", "magi-2", "image_to_video", "magi-2 staging first frame"
+            ):
+                if (form.get("duration"), form.get("resolution"), form.get("aspect_ratio")) != ("5", "1080p", "9:16"):
+                    return JSONResponse({"detail": "Unsupported MAGI-2 fixture"}, status_code=422)
+                return await call_next(request)
             if (
                 (form.get("provider"), form.get("model")) not in {("seedance_kie","seedance-kie-480p"), ("seedance_kie","seedance-kie-1080p"), ("seedance25","seedance25-480p"), ("seedance25","seedance25-720p")}
                 or form.get("mode") != "text_to_video" or str(form.get("duration")) != "4"
@@ -451,4 +477,3 @@ document.querySelector('#tests').addEventListener('click', async event => {
 
 if __name__ == "__main__":
     asyncio.run(run_worker())
-
