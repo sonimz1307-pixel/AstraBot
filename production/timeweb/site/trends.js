@@ -98,7 +98,8 @@
     return data;
   }
   function isTemporaryReadFailure(error) {
-    return error instanceof TypeError || error.name === 'TimeoutError' || [502, 503, 504].includes(error.status);
+    return error instanceof TypeError || ['AbortError', 'TimeoutError'].includes(error.name)
+      || [502, 503, 504].includes(error.status);
   }
   async function timedApi(path, body, method, timeoutMs) {
     const controller = new AbortController();
@@ -124,10 +125,11 @@
   }
   function errorPanel(error, retry = false, retryAction = 'retry-public-page') {
     const title = error.status === 401 ? 'Войдите в Nabex' : error.status === 404 || error.status === 410 ? 'Этот тренд недоступен' : 'Не удалось загрузить';
+    const message = error.name === 'AbortError' ? 'Загрузка прервалась. Попробуйте ещё раз.' : error.message;
     const primaryAction = retry
       ? `<button type="button" class="tw-button" data-action="${retryAction}">Повторить</button>`
       : `<a class="tw-button" href="/index.html${error.status === 401 ? '?auth=login' : ''}#workspace">${error.status === 401 ? 'Войти' : 'Открыть Nabex'}</a>`;
-    app.innerHTML = `<div class="tw-empty"><h2>${title}</h2><p>${esc(error.message)}</p><div class="tw-actions">${primaryAction}<a class="tw-button tw-quiet" href="/trends">В каталог</a></div></div>`;
+    app.innerHTML = `<div class="tw-empty"><h2>${title}</h2><p>${esc(message)}</p><div class="tw-actions">${primaryAction}<a class="tw-button tw-quiet" href="/trends">В каталог</a></div></div>`;
   }
   function needAuth() { if (state.user) return true; showDialog('<h2>Войдите, чтобы продолжить</h2><p class="tw-muted">Используйте свой аккаунт Nabex. После входа вернитесь к этому тренду.</p><div class="tw-spacer"></div><a class="tw-button" href="/index.html?auth=login#workspace">Войти в Nabex</a>'); return false; }
   function showDialog(html) { $('#tw-dialog-content').innerHTML = html; if (!dialog.open) dialog.showModal(); }
@@ -335,8 +337,10 @@
     if (append && !state.cursor) return;
     if (!append) state.cursor = null;
     const request = ++catalogRequest;
-    const pageUrl = location.href;
-    const isCurrent = () => request === catalogRequest && pageUrl === location.href && state.view === 'catalog';
+    const {pathname, search} = location;
+    // Telegram sign-in removes launch data from the hash while the catalog loads.
+    const isCurrent = () => request === catalogRequest && pathname === location.pathname
+      && search === location.search && state.view === 'catalog';
     state.view='catalog';
     markNav('catalog');
     const params = new URLSearchParams(location.search);

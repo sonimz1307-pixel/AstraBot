@@ -283,7 +283,7 @@ try {
       }).count(), 1);
       await dialog.getByRole('button', {name: 'Закрыть', exact: true}).click();
       assert.equal(await heart.getAttribute('aria-pressed'), expectedPressed);
-      assert.equal(sessionReads - previousReads, sessionStatus === 503 ? 2 : 1);
+      assert.equal(sessionReads - previousReads, sessionStatus === 503 ? 3 : 1);
       assert.deepEqual(mutations, []);
     }
     assert.deepEqual(unexpected, []);

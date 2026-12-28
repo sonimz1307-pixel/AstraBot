@@ -10,7 +10,7 @@ const clip = fileURLToPath(new URL('./fixtures/ya-lechu/preview.mp4', import.met
 const bearer = 'Bearer test-workshop-session';
 const browser = await chromium.launch({channel: process.env.NABEX_TEST_BROWSER_CHANNEL || 'msedge'});
 
-async function openStudio({telegram = false, sessionFailures = 0, configFailures = 0} = {}) {
+async function openStudio({telegram = false, sessionFailures = 0, configFailures = 0, studioAborts = 0} = {}) {
   const page = await browser.newPage(telegram
     ? {viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true}
     : {viewport: {width: 1280, height: 900}});
@@ -19,6 +19,16 @@ async function openStudio({telegram = false, sessionFailures = 0, configFailures
     Object.defineProperty(AbortSignal, 'timeout', {value: undefined});
     sessionStorage.setItem('nabex:workshopTelegramSession', 'test-workshop-session');
   });
+  if (studioAborts) await page.addInitScript(count => {
+    const fetch = window.fetch.bind(window);
+    window.studioAttempts = 0;
+    window.fetch = (path, options) => {
+      if (path === '/api/creator/trends' && ++window.studioAttempts <= count) {
+        return Promise.reject(new DOMException('Fetch is aborted', 'AbortError'));
+      }
+      return fetch(path, options);
+    };
+  }, studioAborts);
   const sessionReads = [];
   const configReads = [];
   const mediaReads = [];
@@ -106,6 +116,74 @@ async function retryStartupConfig() {
   } finally { await page.close(); }
 }
 
+async function retryAbortedStudio() {
+  const {page, sessionReads} = await openStudio({telegram: true, studioAborts: 3});
+  try {
+    const startedAt = await page.evaluate(() => performance.timeOrigin);
+    await page.getByText('Загрузка прервалась. Попробуйте ещё раз.', {exact: true}).waitFor({timeout: 8000});
+    assert.equal(await page.evaluate(() => window.studioAttempts), 3);
+    await page.getByRole('button', {name: 'Повторить', exact: true}).click();
+    await page.getByRole('heading', {name: 'Скрытый тренд'}).waitFor();
+    assert.equal(await page.evaluate(() => performance.timeOrigin), startedAt);
+    assert.equal(await page.evaluate(() => window.studioAttempts), 4);
+    assert.deepEqual(sessionReads, [200]);
+  } finally { await page.close(); }
+}
+
+async function telegramCatalogDuringSignIn() {
+  const page = await browser.newPage({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true});
+  let releaseCatalog;
+  const catalogWait = new Promise(resolve => { releaseCatalog = resolve; });
+  const creatorReads = [];
+  try {
+    await page.addInitScript(() => {
+      window.webkit = {messageHandlers: {performAction: {postMessage() {}}}};
+      window.Telegram = {WebApp: {}};
+    });
+    await page.route('**/*', async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === '/trends') return route.fulfill({path: fileURLToPath(new URL('trends.html', site))});
+      if (/^\/trends[\w-]*\.(?:js|css)$/.test(url.pathname)) {
+        return route.fulfill({path: fileURLToPath(new URL(url.pathname.slice(1), site))});
+      }
+      if (url.pathname === '/api/workspace/auth/telegram/webapp') {
+        assert.equal(request.method(), 'POST');
+        return route.fulfill({json: {access_token: 'test-workshop-session'}});
+      }
+      if (url.pathname === '/api/workspace/me') {
+        assert.equal(request.headers().authorization, bearer);
+        return route.fulfill({json: {user: {id: 1001, username: 'FixtureAuthor'}}});
+      }
+      if (url.pathname === '/api/trends/config') return route.fulfill({json: {marketplace_enabled: true}});
+      if (url.pathname === '/api/trends') {
+        await catalogWait;
+        return route.fulfill({json: {items: [{id: 'public-example', title: 'Тренд в каталоге', type: 'video'}]}});
+      }
+      if (url.pathname === '/api/creator/trends') {
+        creatorReads.push(request.headers().authorization);
+        return route.fulfill({json: {items: [{id: 'draft-example', title: 'Черновик автора', type: 'video', status: 'draft'}]}});
+      }
+      return route.fulfill({status: 404, body: ''});
+    });
+    const catalogRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/trends');
+    await page.goto(origin + '/trends?sort=new#tgWebAppPlatform=ios&tgWebAppData=fixture');
+    await catalogRequest;
+    await page.waitForFunction(() => !location.hash.includes('tgWebAppData'));
+    releaseCatalog();
+    await page.getByRole('heading', {name: 'Тренд в каталоге'}).waitFor({timeout: 6000});
+    assert.equal(new URL(page.url()).searchParams.get('sort'), 'new');
+
+    await page.getByRole('link', {name: 'Мои тренды'}).click();
+    await page.getByRole('heading', {name: 'Черновик автора'}).waitFor({timeout: 6000});
+    assert.deepEqual(creatorReads, [bearer]);
+  } finally {
+    releaseCatalog();
+    await page.close();
+  }
+}
+
 async function telegramThumbnail() {
   const {page, mediaReads} = await openStudio({telegram: true});
   try {
@@ -189,6 +267,8 @@ try {
     ['browser login retries in place after three failed reads', () => retrySession(false)],
     ['iOS Telegram retries in place without a native timeout helper', () => retrySession(true)],
     ['iOS Telegram can retry unavailable startup config without signing in again', retryStartupConfig],
+    ['iOS Telegram retries aborted author-list reads without signing in again', retryAbortedStudio],
+    ['Telegram sign-in preserves a catalog response in flight', telegramCatalogDuringSignIn],
     ['Telegram thumbnail retry without cookies', telegramThumbnail],
     ['Telegram private MP4 and blob cleanup', telegramPrivateVideo],
     ['Telegram back link after a new render', telegramBackLink],
