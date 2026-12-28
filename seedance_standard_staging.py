@@ -83,6 +83,7 @@ async def run_worker():
 
 
 def create_app():
+    magi2_trial_key = os.getenv("TOAPIS_TRIAL_KEY", "")
     configure(STAGING_SERVICE)
     from fastapi import HTTPException, Request
     from pathlib import Path
@@ -104,6 +105,9 @@ def create_app():
     from starlette.middleware.base import BaseHTTPMiddleware
 
     app.include_router(create_existing_staging_app().router)
+    from kling45_render_staging import _store
+    from toapis_video_staging_ui import magi2_video_studio_router
+    app.include_router(magi2_video_studio_router(_store(), magi2_trial_key))
     selected_until = 0.0
     prompt_until = 0.0
     stage_origin = "https://nabex-backend-stage.onrender.com"

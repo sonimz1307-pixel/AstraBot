@@ -45,6 +45,36 @@ def robot_payload(reference, job_id):
     }
 
 
+def magi2_robot_gift_payload(reference, job_id):
+    parsed = urlsplit(reference)
+    if (
+        parsed.scheme != "https"
+        or parsed.hostname not in {"files.toapis.xyz", "files.toapis.com"}
+        or parsed.username is not None
+    ):
+        raise ValueError("Use the HTTPS URL of the NABEX robot uploaded to ToAPIs.")
+    return {
+        "model": "magi-2",
+        "video_generation_mode": "reference_to_video",
+        "client_business_id": job_id,
+        "prompt": (
+            "One continuous five-second vertical 3D character scene. Use the attached "
+            "NABEX mascot as the exact visual reference for the larger robot. Beside it "
+            "stands a small baby robot of the same design, with a rounder head and shorter "
+            "limbs. Both robots, their faces and the gift stay visible. The big robot "
+            "hands the baby a glowing premium membership card with a simple star icon. "
+            "The baby takes it with both hands, its eyes light up, and it hugs the card. "
+            "Clear hand-off, natural timing, warm studio light, clean background, "
+            "locked-off tripod, no cuts, no zoom, no generated text or audio."
+        ),
+        "duration": 5,
+        "resolution": "1080p",
+        "aspect_ratio": "9:16",
+        "generate_audio": False,
+        "image_urls": [reference],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subcommands = parser.add_subparsers(dest="command", required=True)
