@@ -2413,7 +2413,8 @@ function syncImageSelection() {
   if (!modeIds.includes(state.image.mode)) state.image.mode = modeIds[0];
 
   if (state.image.provider === 'nano_banana_2' || state.image.provider === 'nano_banana_pro_new') {
-    if (!['2K', '4K'].includes(String(state.image.resolution || '2K'))) state.image.resolution = '2K';
+    const allowedSizes = state.image.provider === 'nano_banana_pro_new' ? ['1K', '2K', '4K'] : ['2K', '4K'];
+    if (!allowedSizes.includes(String(state.image.resolution || '2K'))) state.image.resolution = '2K';
     const allowedAspect = state.image.mode === 'image_to_image'
       ? ['match_input_image', '16:9', '9:16', '1:1', '4:5']
       : ['16:9', '9:16', '1:1', '4:5'];
@@ -8457,7 +8458,7 @@ function renderImageModeFields() {
   const isNanoBananaProNew = state.image.provider === 'nano_banana_pro_new';
   const isKieNanoBanana = isNanoBanana2 || isNanoBananaProNew;
   const isSeedream = state.image.provider === 'seedream';
-  const resolutionOptions = isKieNanoBanana
+  const resolutionOptions = isNanoBananaProNew ? [['1K','1K'],['2K','2K'],['4K','4K']] : isKieNanoBanana
     ? [['2K','2K • 1 ток.'],['4K','4K • 2 ток.']]
     : [['1K','1K'],['2K','2K']];
   const aspectOptions = isKieNanoBanana
