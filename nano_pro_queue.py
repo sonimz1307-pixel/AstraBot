@@ -1,6 +1,7 @@
 """Opt-in durable queue shared by the two Nano Banana Pro entry points."""
 import asyncio
 import os
+from functools import partial
 from uuid import uuid4
 
 from queue_redis import (
@@ -70,11 +71,13 @@ async def process(job, redis):
     return True
 
 
-async def consume_nano_pro():
+async def consume_nano_pro(*, pause=None):
     consumer = f"nano-pro:{uuid4().hex}"
+    read = dequeue_reliable_job if pause is None else partial(pause.receive, "redis", dequeue_reliable_job)
     while True:
+        job = None
         try:
-            job = await dequeue_reliable_job(queue_name=QUEUE, consumer_name=consumer, stale_after_sec=90)
+            job = await read(queue_name=QUEUE, consumer_name=consumer, stale_after_sec=90)
             if not job:
                 continue
             async def keep_lease():
@@ -100,3 +103,6 @@ async def consume_nano_pro():
         except Exception as exc:
             print(f"[nano-pro] entry remains pending: {type(exc).__name__}", flush=True)
             await asyncio.sleep(2)
+        finally:
+            if job and pause is not None:
+                pause.finished("redis")
