@@ -20,10 +20,12 @@ def enabled() -> bool:
     return os.getenv("NABEX_MAGI2_WORKSPACE_ENABLED", "").strip() == "1"
 
 
-async def submit(form, uid):
+async def submit(form, uid, *, telegram_chat_id=None):
     from app.routers import web_workspace_api as ww
 
-    if not enabled() or ww.supabase is None:
+    if telegram_chat_id is not None and (telegram_chat_id != uid or uid <= 0):
+        raise HTTPException(403, "MAGI-2 доступен в личном чате.")
+    if (telegram_chat_id is None and not enabled()) or ww.supabase is None:
         raise HTTPException(503, "MAGI-2 пока недоступен.")
     request_id = ww._normalize_workspace_video_client_request_id(form.get("client_request_id"))
     if not request_id:
@@ -90,7 +92,8 @@ async def submit(form, uid):
 
     row = {
         "id": generation_id, "user_id": str(uid), "provider": "magi2", "model": magi2.MODEL,
-        "mode": mode, "prompt": request["prompt"], "status": "queued", "origin": "workspace",
+        "mode": mode, "prompt": request["prompt"], "status": "queued",
+        "origin": "telegram" if telegram_chat_id else "workspace",
         "aspect_ratio": request["aspect_ratio"], "resolution": request["resolution"],
         "duration_sec": request["duration"], "enable_audio": request["generate_audio"],
     }
@@ -109,6 +112,8 @@ async def submit(form, uid):
         "generation_id": generation_id, "user_id": uid, "request": request,
         "cost_tokens": tokens,
     }
+    if telegram_chat_id is not None:
+        job["telegram_chat_id"] = telegram_chat_id
     try:
         await transport.enqueue(job, transport.WEB_QUEUE)
     except transport.ToAPIsPending as exc:
