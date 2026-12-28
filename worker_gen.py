@@ -2096,11 +2096,16 @@ async def worker_loop(control: GenQueueControl, activity: WorkerActivity, *, cap
 
 
 def main() -> None:
-    print(f"Gen worker started. queue={GEN_QUEUE_NAME} concurrency={MAX_CONCURRENCY}")
     with supabase_connection_fallback(
         SUPABASE_URL, os.getenv("GEN_SUPABASE_FALLBACK_URL", ""), worker="gen",
     ):
-        asyncio.run(run_generation_worker())
+        if os.getenv("NABEX_MAGI2_4K_POOLED_WORKERS") == "1":
+            from worker_magi2_export import main as run_pooled_workers
+
+            asyncio.run(run_pooled_workers(run_generation_worker, _deliver_magi2_telegram))
+        else:
+            print(f"Gen worker started. queue={GEN_QUEUE_NAME} concurrency={MAX_CONCURRENCY}")
+            asyncio.run(run_generation_worker())
 
 
 if __name__ == "__main__":

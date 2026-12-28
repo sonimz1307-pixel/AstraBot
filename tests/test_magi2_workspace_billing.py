@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ from uuid import uuid4
 import magi2_workspace as workspace
 import seedance_standard_toapis as transport
 from magi2_video_duration import InvalidMagi2Video
+import worker_magi2_export as export_worker
 
 
 class Magi2WorkspaceSettlementTest(IsolatedAsyncioTestCase):
@@ -132,3 +134,45 @@ class Magi2WorkspaceSettlementTest(IsolatedAsyncioTestCase):
         with patch.object(transport, "resume", new_callable=AsyncMock, return_value=self.run_provider.return_value):
             self.assertTrue(await workspace.process_export(self.job))
         self.settle.assert_called_once_with(self.api, 42, self.job["generation_id"], 7, "original-charge-fingerprint", "refund")
+
+
+class Magi2WorkerRoleTest(IsolatedAsyncioTestCase):
+    async def test_two_instances_take_one_role_each(self):
+        held = set()
+        started = {"generation": asyncio.Event(), "export": asyncio.Event()}
+        stopping = asyncio.Event()
+
+        class Lock:
+            def __init__(self, key):
+                self.key = key
+
+            async def acquire(self, *, blocking):
+                if self.key in held:
+                    return False
+                held.add(self.key)
+                return True
+
+            async def release(self):
+                held.remove(self.key)
+
+        async def enter(role):
+            started[role].set()
+            await stopping.wait()
+
+        async def generation():
+            await enter("generation")
+
+        async def export(_deliver_telegram):
+            await enter("export")
+
+        redis = SimpleNamespace(lock=lambda key, timeout: Lock(key))
+        with patch.object(export_worker, "get_redis", new=AsyncMock(return_value=redis)), \
+             patch.object(export_worker, "run_export", export):
+            instances = [asyncio.create_task(export_worker.run(stopping, generation)) for _ in range(2)]
+            try:
+                await asyncio.wait_for(asyncio.gather(*(e.wait() for e in started.values())), 3)
+                self.assertEqual(len(held), 2)
+            finally:
+                stopping.set()
+                await asyncio.gather(*instances)
+        self.assertFalse(held)
