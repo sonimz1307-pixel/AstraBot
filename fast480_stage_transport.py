@@ -1,10 +1,13 @@
 """Offline ToAPIs transport installed exclusively by the verified staging worker."""
 import json
 import os
+import re
+from io import BytesIO
 from hashlib import sha256
 from urllib.parse import urlsplit
 
 import httpx
+from PIL import Image
 import seedance_standard_toapis as adapter
 from queue_redis import get_redis
 from seedance_toapis_stage import DATABASE_HOST, FAILURE_PROMPT, TRIAL_PROMPTS
@@ -20,8 +23,31 @@ async def fixture(request):
             if (payload.get("resolution"), payload.get("duration"), payload.get("aspect_ratio"), prompt) not in {
                 ("1080p", 5, "9:16", "MAGI-2 STAGING LEDGER SUCCESS"),
                 ("1080p", 5, "9:16", "MAGI-2 STAGING LEDGER FAILURE"),
+                ("1080p", 5, "9:16", "MAGI-2 STAGING FIRST FRAME"),
             }:
                 return httpx.Response(422)
+            if prompt == "MAGI-2 STAGING FIRST FRAME":
+                urls = payload.get("image_urls", [])
+                if len(urls) != 1 or payload.get("video_generation_mode") != "first_frame_image_to_video":
+                    return httpx.Response(422)
+                url = urlsplit(urls[0])
+                if (url.scheme != "https" or url.netloc != DATABASE_HOST or url.query or url.fragment
+                        or not re.fullmatch(r"/storage/v1/object/public/nabex-stage-nano-pro-fixtures/"
+                                            r"workspace_image_inputs/\d+/\d{4}/\d{2}/\d{2}/magi2_first_frame_[a-f0-9]{32}\.png", url.path)):
+                    return httpx.Response(422)
+                async with httpx.AsyncClient(timeout=20, follow_redirects=False) as storage:
+                    frame = await storage.get(urls[0])
+                if frame.status_code != 200:
+                    return httpx.Response(422, json={"storage_status": frame.status_code})
+                try:
+                    with Image.open(BytesIO(frame.content)) as image:
+                        if image.format != "PNG":
+                            return httpx.Response(422)
+                        image.verify()
+                except (OSError, ValueError, SyntaxError):
+                    return httpx.Response(422)
+                print(f"MAGI_STAGE_FRAME status=200 bytes={len(frame.content)} sha256={sha256(frame.content).hexdigest()} "
+                      f"job={payload['client_business_id']}", flush=True)
         elif ((payload.get("model"), payload.get("resolution")) not in {("seedance-2-fast", "480p"), ("seedance-2", "1080p"), ("seedance-2-5", "480p"), ("seedance-2-5", "720p")}
                 or payload.get("duration") != 4 or prompt not in {*TRIAL_PROMPTS, FAILURE_PROMPT}):
             return httpx.Response(422)
