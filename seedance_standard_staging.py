@@ -73,9 +73,11 @@ async def run_worker():
         variant = adapter.PROFILES[model].variant
         await redis.set(_queue_key(f"control:seedance-{variant}-backend"), "toapis", nx=True)
     from worker_redactor import _seedance25_worker_slot
+    from nano_pro_stage import consume
     for model in ("seedance25-480p", "seedance25-720p"):
         await adapter._routing_backend("toapis", model=model)
     await asyncio.gather(
+        consume("site"), consume("telegram"),
         consume_toapis_queues(GenQueueControl(redis, "gen"), WorkerActivity(),
                               asyncio.Semaphore(MAX_CONCURRENCY)),
         _seedance25_worker_slot(1),
@@ -106,6 +108,8 @@ def create_app():
     from starlette.middleware.base import BaseHTTPMiddleware
 
     app.include_router(create_existing_staging_app().router)
+    from nano_pro_stage import routes
+    routes(app)
     from kling45_render_staging import _store
     from toapis_video_staging_ui import magi2_video_studio_router
     app.include_router(magi2_video_studio_router(_store(), magi2_trial_key))
@@ -317,9 +321,18 @@ document.querySelector('#tests').addEventListener('click', async event => {
         nonlocal selected_until, prompt_until
         path = request.url.path
         if path.startswith("/staging/") and request.method != "GET" and path not in {
-            "/staging/seedance-consent/session", "/staging/telegram/trends",
+            "/staging/seedance-consent/session", "/staging/telegram/trends", "/staging/nano-pro/run",
         }:
             return JSONResponse({"detail": "Fixture-only staging session"}, status_code=403)
+        if path == "/staging/nano-pro/run" and request.method == "POST":
+            user = workspace_user_from_request(request)
+            if request.headers.get("origin") != stage_origin or not user or str(user.get("telegram_user_id")) != os.environ["KLING45_PILOT_TELEGRAM_ID"]:
+                return JSONResponse({"detail": "Pilot required"}, status_code=403)
+            from nano_pro_stage import CASES, enqueue
+            case = str(request.query_params.get("case", ""))
+            if case not in CASES:
+                return JSONResponse({"detail": "Unknown fixture"}, status_code=400)
+            return JSONResponse({"id": await enqueue("site", case)})
         if path == "/api/workspace/legal/accept-current" and request.method == "POST":
             user = workspace_user_from_request(request)
             if (
@@ -341,6 +354,14 @@ document.querySelector('#tests').addEventListener('click', async event => {
                     chat.get("type") == "private"
                     and str(chat.get("id")) == str(sender.get("id")) == os.environ["KLING45_PILOT_TELEGRAM_ID"]
                 )
+                if pilot and command.startswith("/nano_pro "):
+                    from nano_pro_stage import CASES, enqueue
+                    case = command.split(" ", 1)[1].upper()
+                    if case == "FAILURE":
+                        case = "failure"
+                    if case in CASES:
+                        await enqueue("telegram", case)
+                    return JSONResponse({"ok": True})
                 if command == "/seedance_run" and pilot and monotonic() < prompt_until:
                     uid = int(sender["id"])
                     state = _ensure_state(uid, uid)
