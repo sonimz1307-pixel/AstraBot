@@ -252,7 +252,7 @@ def published_media(asset_id: str, request: Request, display: str = ""):
         finally:
             _thumbnail_read.release()
 
-    return svc.public_read("media", read)
+    return svc.public_read("thumbnail" if display == "thumb" else "media", read)
 
 
 def _read_published_media(asset_id: str, request: Request, display: str) -> Response:

@@ -401,21 +401,21 @@ def check_media_recovery(cover, kind):
         os.environ.pop("TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS", None)
         download = storage.return_value.storage.from_.return_value.download
         download.side_effect = [FileNotFoundError(), ReadError("source"), FileNotFoundError(), raw.getvalue()]
-        one.side_effect = [ReadError("metadata"), *metadata, *metadata]
+        one.side_effect = [ReadError("metadata 1"), ReadError("metadata 2"), *metadata, *metadata]
         result = client.get(url)
         assert result.status_code == 200 and result.headers["content-type"] == "image/webp"
         with Image.open(io.BytesIO(result.content)) as image:
             assert image.size == (480, 240)
-        assert one.call_count == 1 + 2 * len(metadata) and download.call_count == 4
+        assert one.call_count == 2 + 2 * len(metadata) and download.call_count == 4
         one.side_effect = [*metadata, ReadError("metadata"), row, dict(trend, status="draft")]
         conditional = {"If-None-Match": result.headers["etag"]}
         assert client.get(url, headers=conditional).status_code == 304
         assert client.get(url, headers=conditional).status_code == 404
         one.reset_mock()
         one.side_effect = ReadError("persistent")
-        assert client.get(url).status_code == 503 and one.call_count == 3
+        assert client.get(url).status_code == 503 and one.call_count == 4
         os.environ["TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS"] = ""
-        assert client.get(url).status_code == 403 and one.call_count == 3
+        assert client.get(url).status_code == 403 and one.call_count == 4
         assert download.call_count == 4
     print("Public thumbnail recovery, WebP, ETag, revocation, outage and closed admission verified")
 
