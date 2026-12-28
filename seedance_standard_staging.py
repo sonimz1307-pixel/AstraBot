@@ -450,9 +450,5 @@ document.querySelector('#tests').addEventListener('click', async event => {
 
 
 if __name__ == "__main__":
-    import subprocess
-    if os.getenv("RENDER_SERVICE_ID") == "srv-d8md6pjtqb8s73bugts0":
-        result = subprocess.run([sys.executable, "-m", "siteimage_render_probe"], timeout=110)
-        print(f"[nbp233-probe] exit={result.returncode}", flush=True)
     asyncio.run(run_worker())
 
