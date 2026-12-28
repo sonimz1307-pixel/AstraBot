@@ -42,12 +42,33 @@ def _private_ids(message, actor):
 
 
 async def handle_message(message, send):
+    web_data = (message.get("web_app_data") or {}).get("data")
+    if isinstance(web_data, str):
+        try:
+            settings = json.loads(web_data)
+        except ValueError:
+            settings = None
+        if isinstance(settings, dict) and settings.get("action") == "open_magi2":
+            user_id = _private_ids(message, message.get("from") or {})
+            if user_id is not None:
+                try:
+                    seconds = settings.get("duration")
+                    resolution = settings.get("resolution")
+                    magi.token_price(seconds)
+                    magi.validate_export_resolution(resolution)
+                except ValueError:
+                    await send(user_id, "Выберите длительность от 4 до 30 секунд и разрешение 720p, 1080p или 4K.")
+                else:
+                    await _ask_for_prompt(send, user_id, seconds, resolution)
+            return True
     text = str(message.get("text") or message.get("caption") or "").strip()
     parts = text.split(maxsplit=1)
     command = bool(parts and parts[0].split("@", 1)[0] == "/magi2")
     reply = message.get("reply_to_message") or {}
     reply_text = str(reply.get("text") or "")
-    reply_prompt = (reply.get("from") or {}).get("is_bot") and reply_text.startswith(_PROMPT_PREFIX)
+    reply_prompt = (reply.get("from") or {}).get("is_bot") and re.match(
+        re.escape(_PROMPT_PREFIX) + r"(\d+) сек\.(?: · (720p|1080p|4K))?", reply_text,
+    )
     if not command and not reply_prompt and text != MENU_LABEL:
         return False
     user_id = _private_ids(message, message.get("from") or {})
@@ -66,7 +87,8 @@ async def handle_message(message, send):
             else:
                 prompt = parts[1].partition(" ")[2].strip()
         else:
-            seconds = int(reply_text.removeprefix(_PROMPT_PREFIX).split(" ", 1)[0])
+            seconds = int(reply_prompt[1])
+            resolution = reply_prompt[2] or "1080p"
             prompt = text
         photo = (message.get("photo") or [None])[-1]
         mode = "image_to_video" if photo else "text_to_video"
@@ -96,6 +118,13 @@ async def handle_message(message, send):
     return True
 
 
+async def _ask_for_prompt(send, user_id, seconds, resolution):
+    await send(user_id, f"{_PROMPT_PREFIX}{seconds} сек. · {resolution}\n"
+                        f"Стоимость: {magi.token_price(seconds)} ток.\n"
+                        "Ответьте описанием видео или пришлите стартовый кадр с описанием.",
+               reply_markup={"force_reply": True})
+
+
 async def handle_callback(callback, send, download_photo):
     data = str(callback.get("data") or "")
     if not data.startswith("magi2:"):
@@ -105,9 +134,7 @@ async def handle_callback(callback, send, download_photo):
         return True
     if data in {"magi2:duration:5", "magi2:duration:10", "magi2:duration:15"}:
         seconds = int(data.rsplit(":", 1)[1])
-        await send(user_id, f"{_PROMPT_PREFIX}{seconds} сек.\n"
-                            "Ответьте описанием видео или пришлите стартовый кадр с описанием.",
-                   reply_markup={"force_reply": True})
+        await _ask_for_prompt(send, user_id, seconds, "1080p")
         return True
     match = re.fullmatch(r"magi2:run:([0-9a-f]{32})", data)
     if match is None:
