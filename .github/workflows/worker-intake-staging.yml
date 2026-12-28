@@ -2,7 +2,7 @@ name: Worker intake buffer staging
 
 on:
   push:
-    branches: [release/api-intake-buffer, release/webhook-intake-buffer]
+    branches: [release/api-intake-buffer, release/webhook-intake-buffer, release/seedance25-219-telegram]
 
 permissions:
   contents: read
