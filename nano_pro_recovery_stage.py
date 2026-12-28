@@ -92,7 +92,11 @@ async def consume(process):
             receipt = await redis.hgetall(key)
             if receipt.get("sending") and not receipt.get("message"):
                 continue  # Ambiguous Telegram outcome: never repeat an external send.
-            if not receipt.get("done") and not receipt.get("message"):
+            site_done = False
+            if job.get("generation_id") and job.get("provider") == "nano_banana_pro_new":
+                existing = await asyncio.to_thread(_image26_generation_row, job["generation_id"], job["user_id"])
+                site_done = existing["status"] in ("completed", "failed")
+            if not site_done and not receipt.get("done") and not receipt.get("message"):
                 await process(job)
             if probe and jid == IDS["site"]:
                 row = await asyncio.to_thread(_image26_generation_row, jid, job["user_id"])
@@ -113,6 +117,8 @@ async def consume(process):
                 await redis.expire(key, 604800)
             await ack_reliable_job(queue_name=QUEUE, job=job)
         except Exception as exc:
+            if probe:
+                await redis.hset(key, "error_type", type(exc).__name__)
             print(f"[stage-nbp-recovery] job={jid} pending: {type(exc).__name__}", flush=True)
         finally:
             current.reset(token)
@@ -129,5 +135,8 @@ def register(app):
         redis = await get_redis(QUEUE)
         stream, group = await _ensure_reliable_group(QUEUE)
         pending = await redis.xpending(stream, group)
-        return {"pending": pending["pending"], "jobs": {
+        from app.services.workspace_worker_jobs import _image26_generation_row
+        site = await asyncio.to_thread(_image26_generation_row, IDS["site"], os.environ["KLING45_PILOT_TELEGRAM_ID"])
+        return {"pending": pending["pending"], "site_status": site["status"],
+                "fixture_png": site.get("image_url"), "jobs": {
             c: await redis.hgetall(PREFIX + ":job:" + jid) for c, jid in IDS.items()}}
