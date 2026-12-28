@@ -15,9 +15,6 @@ jobs:
       redis:
         image: redis:7.2-alpine
         ports: [6379/tcp]
-    env:
-      REDIS_QUEUE_PREFIX: nabex:intake:staging
-      REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -25,3 +22,6 @@ jobs:
           python-version: '3.12'
       - run: pip install 'redis>=5,<7'
       - run: python -m unittest discover -s tests -p test_worker_intake_buffer_staging.py -v
+        env:
+          REDIS_QUEUE_PREFIX: nabex:intake:staging
+          REDIS_URL: redis://127.0.0.1:${{ job.services.redis.ports[6379] }}/0
