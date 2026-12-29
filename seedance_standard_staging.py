@@ -62,6 +62,12 @@ def configure(service_id):
 
 async def run_worker():
     configure("srv-d8md6pjtqb8s73bugts0")
+    from happywan_restart_stage import run as restart_probe
+    async def verify_restart():
+        try:
+            await restart_probe()
+        except Exception as exc:
+            print(f"HAPPYWAN_RESTART_ERROR {type(exc).__name__}: {exc}", flush=True)
     import seedance_standard_toapis as adapter
     from fast480_stage_transport import install
     from worker_gen import GenQueueControl, WorkerActivity, consume_toapis_queues, MAX_CONCURRENCY, _handle_dubbing_job
@@ -86,6 +92,7 @@ async def run_worker():
     for model in ("seedance25-480p", "seedance25-720p"):
         await adapter._routing_backend("toapis", model=model)
     await asyncio.gather(
+        verify_restart(),
         consume_happywan(),
         siteimage_pause.serve(),
         consume("site"), consume("telegram"),
