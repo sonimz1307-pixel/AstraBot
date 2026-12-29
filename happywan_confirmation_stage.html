@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HappyWan Standard · staging</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    font: 16px/1.5 system-ui, sans-serif;
+    color: var(--tg-theme-text-color, CanvasText);
+    background: var(--tg-theme-bg-color, Canvas);
+  }
+  body { margin: 0; }
+  main { max-width: 38rem; margin: auto; padding: 1.25rem; }
+  h1, h2 { line-height: 1.2; margin: 0 0 .55rem; }
+  h1 { font-size: 1.6rem; }
+  h2 { font-size: 1.12rem; }
+  p { margin: 0 0 .8rem; }
+  section, dialog { border: 1px solid GrayText; border-radius: .8rem; padding: 1rem; }
+  section + section { margin-top: .8rem; }
+  button { font: inherit; font-weight: 600; border: 1px solid GrayText; border-radius: .5rem; padding: .55rem .75rem; min-height: 44px; }
+  button.primary { background: var(--tg-theme-button-color, #2865bc); color: var(--tg-theme-button-text-color, #fff); border-color: transparent; }
+  button:disabled { opacity: .6; }
+  button:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  dialog { width: min(33rem, calc(100% - 3.5rem)); background: var(--tg-theme-bg-color, Canvas); }
+  dialog::backdrop { background: rgb(0 0 0 / .62); }
+  .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .6rem; }
+  dl { display: grid; grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); gap: .35rem .8rem; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  video { width: 100%; margin-top: .65rem; }
+  #error { color: var(--tg-theme-destructive-text-color, #c33d44); }
+</style>
+<main>
+  <h1>HappyWan Standard · staging</h1>
+  <p>Сценарии используют тестовый баланс и подмену провайдера.</p>
+  <p id="error" role="alert" hidden></p>
+  <section aria-labelledby="video-title">
+    <h2 id="video-title">Видео с роботом</h2>
+    <p>1 тестовый токен. Результат — тестовый MP4, 4 секунды, 720p.</p>
+    <button type="button" class="primary" data-case="success">Подготовить заявку</button>
+  </section>
+  <section aria-labelledby="refund-title">
+    <h2 id="refund-title">Возврат после сбоя</h2>
+    <p>Спишем и вернём 1 тестовый токен. Итоговое списание — 0.</p>
+    <button type="button" data-case="failure">Подготовить проверку</button>
+  </section>
+  <section id="job" aria-labelledby="job-title" hidden>
+    <h2 id="job-title">Статус заявки</h2>
+    <dl>
+      <dt>Номер</dt><dd id="job-id"></dd>
+      <dt>Сценарий</dt><dd id="job-case"></dd>
+      <dt>Статус</dt><dd id="job-status" role="status"></dd>
+      <dt>Списано</dt><dd id="charged">—</dd>
+      <dt>Возвращено</dt><dd id="refunded">—</dd>
+    </dl>
+    <button type="button" id="check-status" hidden>Обновить статус</button>
+    <video id="result" controls playsinline preload="none" hidden></video>
+  </section>
+</main>
+<dialog aria-labelledby="confirm-title">
+  <h2 id="confirm-title">Подтвердить тестовую заявку</h2>
+  <p id="quote-cost"></p>
+  <p id="quote-result"></p>
+  <p id="confirm-error" role="alert" hidden></p>
+  <div class="actions">
+    <button type="button" id="cancel" autofocus>Отмена</button>
+    <button type="button" id="confirm" class="primary">Подтвердить</button>
+  </div>
+</dialog>
+<script>
+const base = '/staging/happywan';
+const labels = {success: 'Видео с роботом', failure: 'Возврат после сбоя'};
+const statuses = {
+  awaiting_confirmation: 'Ожидает подтверждения',
+  queued: 'В очереди',
+  processing: 'Обрабатывается',
+  refunding: 'Произошёл сбой. Проверяем возврат',
+  refunded: 'Возврат подтверждён',
+  delivered: 'Тестовый MP4 готов',
+};
+const storageKey = 'happywan-stage-confirmed-job';
+const dialog = document.querySelector('dialog');
+const options = [...document.querySelectorAll('[data-case]')];
+const confirmButton = document.querySelector('#confirm');
+const cancelButton = document.querySelector('#cancel');
+const refresh = document.querySelector('#check-status');
+const result = document.querySelector('#result');
+const confirmationError = document.querySelector('#confirm-error');
+let quote = null;
+let jobId = null;
+let poll = null;
+
+async function json(path, body) {
+  const headers = body === undefined ? {} : {'Content-Type': 'application/json'};
+  const response = await fetch(base + path, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers, body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: 'same-origin', cache: 'no-store',
+  });
+  const value = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(typeof value.detail === 'string' ? value.detail : 'Не удалось выполнить запрос (HTTP ' + response.status + ').');
+  }
+  return value;
+}
+
+function showError(target, message) {
+  target.textContent = message;
+  target.hidden = !message;
+}
+
+function renderJob(job) {
+  document.querySelector('#job').hidden = false;
+  document.querySelector('#job-id').textContent = job.id;
+  document.querySelector('#job-case').textContent = labels[job.case] || '—';
+  document.querySelector('#job-status').textContent = statuses[job.status] || 'Проверяем статус';
+  document.querySelector('#charged').textContent = job.charged_tokens ?? '—';
+  document.querySelector('#refunded').textContent = job.refunded_tokens ?? '—';
+  if (job.status === 'delivered' && job.video_url) {
+    if (result.getAttribute('src') !== job.video_url) result.setAttribute('src', job.video_url);
+    result.hidden = false;
+  } else {
+    result.hidden = true;
+    if (result.hasAttribute('src')) {
+      result.removeAttribute('src');
+      result.load();
+    }
+  }
+}
+
+async function watch(ref) {
+  poll?.abort();
+  const current = new AbortController();
+  poll = current;
+  refresh.hidden = true;
+  for (let attempt = 0; attempt < 45 && !current.signal.aborted; attempt++) {
+    try {
+      const job = await json('/jobs/' + encodeURIComponent(ref));
+      if (current.signal.aborted) return;
+      if (job.id !== ref) throw new Error('Ответ относится к другой заявке.');
+      renderJob(job);
+      if (job.status === 'delivered' || job.status === 'refunded') return;
+    } catch (error) {
+      if (current.signal.aborted) return;
+      document.querySelector('#job-status').textContent = error.message;
+      refresh.hidden = false;
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
+  if (!current.signal.aborted) refresh.hidden = false;
+}
+
+options.forEach(button => button.addEventListener('click', async () => {
+  options.forEach(option => option.disabled = true);
+  showError(document.querySelector('#error'), '');
+  try {
+    quote = await json('/quote', {case: button.dataset.case});
+    document.querySelector('#quote-cost').textContent = 'Списание: ' + quote.cost_tokens + ' тестовый токен.';
+    document.querySelector('#quote-result').textContent = quote.expected;
+    showError(confirmationError, '');
+    dialog.showModal();
+  } catch (error) {
+    showError(document.querySelector('#error'), error.message);
+  } finally {
+    options.forEach(option => option.disabled = false);
+  }
+}));
+cancelButton.addEventListener('click', () => dialog.close());
+dialog.addEventListener('cancel', event => {
+  if (confirmButton.disabled) event.preventDefault();
+});
+confirmButton.addEventListener('click', async () => {
+  const selected = quote;
+  confirmButton.disabled = cancelButton.disabled = true;
+  showError(confirmationError, '');
+  try {
+    const accepted = await json('/run/' + selected.case, {quote_id: selected.id});
+    if (accepted.id !== selected.id) throw new Error('Ответ относится к другой заявке.');
+    dialog.close();
+    jobId = accepted.id;
+    try { sessionStorage.setItem(storageKey, jobId); } catch {}
+    renderJob({id: jobId, case: selected.case, status: 'queued'});
+    watch(jobId);
+  } catch (error) {
+    showError(confirmationError, error.message);
+  } finally {
+    confirmButton.disabled = cancelButton.disabled = false;
+  }
+});
+refresh.addEventListener('click', () => watch(jobId));
+try { jobId = sessionStorage.getItem(storageKey); } catch {}
+if (jobId) {
+  renderJob({id: jobId, status: 'queued'});
+  watch(jobId);
+}
+</script>
+</html>

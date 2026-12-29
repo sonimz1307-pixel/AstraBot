@@ -386,7 +386,7 @@ document.querySelector('#tests').addEventListener('click', async event => {
             return await call_next(request)
         if path.startswith("/staging/") and request.method != "GET" and path not in {
             "/staging/seedance-consent/session", "/staging/telegram/trends", "/staging/nano-pro/run",
-            "/staging/happywan/run/success", "/staging/happywan/run/failure",
+            "/staging/happywan/quote", "/staging/happywan/run/success", "/staging/happywan/run/failure",
         }:
             return JSONResponse({"detail": "Fixture-only staging session"}, status_code=403)
         if path == "/staging/nano-pro/run" and request.method == "POST":
