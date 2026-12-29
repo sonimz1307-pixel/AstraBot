@@ -10,7 +10,7 @@ const clip = fileURLToPath(new URL('./fixtures/ya-lechu/preview.mp4', import.met
 const bearer = 'Bearer test-workshop-session';
 const browser = await chromium.launch({channel: process.env.NABEX_TEST_BROWSER_CHANNEL || 'msedge'});
 
-async function openStudio({telegram = false, sessionFailures = 0, configFailures = 0, studioAborts = 0} = {}) {
+async function openStudio({telegram = false, sessionFailures = 0, configFailures = 0, studioAborts = 0, tokenRewards} = {}) {
   const page = await browser.newPage(telegram
     ? {viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true}
     : {viewport: {width: 1280, height: 900}});
@@ -51,12 +51,16 @@ async function openStudio({telegram = false, sessionFailures = 0, configFailures
       const status = configReads.length < configFailures ? 503 : 200;
       configReads.push(status);
       return route.fulfill({status, json: status === 200
-        ? {marketplace_enabled: true, creation_enabled: true} : {detail: 'Временный сбой'}});
+        ? {marketplace_enabled: true, creation_enabled: true, author_token_rewards_enabled: tokenRewards !== undefined}
+        : {detail: 'Временный сбой'}});
     }
-    if (url.pathname === '/api/creator/trends') return route.fulfill({json: {items: [
+    if (url.pathname === '/api/creator/trends') {
+      assert.equal(url.searchParams.get('include_token_rewards'), tokenRewards === undefined ? null : 'true');
+      return route.fulfill({json: {token_rewards: tokenRewards, items: [
       {id: 'hidden-example', title: 'Скрытый тренд', type: 'video', status: 'hidden', draft_status: 'published', current_version_id: 'live', cover_url: '/api/trends/assets/author-cover'},
       {id: 'published-example', title: 'Опубликованный тренд', type: 'video', status: 'published', draft_status: 'published'},
-    ]}});
+      ]}});
+    }
     if (url.pathname === '/api/trends/assets/author-cover') {
       const header = request.headers().authorization;
       mediaReads.push(header);
@@ -69,6 +73,25 @@ async function openStudio({telegram = false, sessionFailures = 0, configFailures
   });
   await page.goto(origin + '/trends?studio=1');
   return {page, mediaReads, sessionReads, configReads};
+}
+
+async function creatorTokenIncome() {
+  for (const [tokenRewards, expected] of [
+    [{credited_tokens: 3, pending_tenths: 2}, ['3', '0,2 ток.']],
+    [{credited_tokens: 0, pending_tenths: 0}, ['0', '0 ток.']],
+    [null, ['—', '—']],
+  ]) {
+    const {page} = await openStudio({telegram: true, tokenRewards});
+    try {
+      await page.getByText('Зачислено токенов', {exact: true}).waitFor();
+      const summary = page.locator('.tw-metric');
+      assert.equal(await summary.filter({hasText: 'Зачислено токенов'}).locator('strong').textContent(), expected[0]);
+      assert.equal(await summary.filter({hasText: 'Накоплено долями'}).locator('strong').textContent(), expected[1]);
+      assert.equal(await page.getByText('Доход', {exact: true}).count(), 0);
+      assert.equal(await page.getByRole('article').getByText(/^Доход:/).count(), 0);
+      assert.equal(await page.getByText('Не удалось загрузить начисления.', {exact: false}).count(), tokenRewards === null ? 1 : 0);
+    } finally { await page.close(); }
+  }
 }
 
 async function officeStatus() {
@@ -263,6 +286,7 @@ async function telegramBackLink() {
 
 try {
   const scenarios = [
+    ['creator token income and fractional remainder', creatorTokenIncome],
     ['hidden publication and filter', officeStatus],
     ['browser login retries in place after three failed reads', () => retrySession(false)],
     ['iOS Telegram retries in place without a native timeout helper', () => retrySession(true)],

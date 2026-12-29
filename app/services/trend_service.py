@@ -149,7 +149,8 @@ def public_config() -> dict:
     except Exception:
         return {"marketplace_enabled": False, "creation_enabled": False, "payouts_enabled": False}
     return {key: settings.get(key, False) for key in
-            ("marketplace_enabled", "creation_enabled", "payouts_enabled", "rewards_enabled")} | {
+            ("marketplace_enabled", "creation_enabled", "payouts_enabled", "rewards_enabled",
+             "author_token_rewards_enabled")} | {
                 "min_markup_tokens": settings.get("min_markup_tokens", 0),
                 "max_markup_tokens": settings.get("max_markup_tokens", 1000),
                 "allow_zero_markup": settings.get("allow_zero_markup", True),
@@ -758,7 +759,8 @@ def change_lifecycle(trend_id: str, user_id: int, action: str, *, expected_revis
 
 def validate_config(patch: dict) -> dict:
     patch = dict(patch)
-    bools = {"marketplace_enabled", "creation_enabled", "payouts_enabled", "rewards_enabled", "allow_zero_markup"}
+    bools = {"marketplace_enabled", "creation_enabled", "payouts_enabled", "rewards_enabled",
+             "author_token_rewards_enabled", "allow_zero_markup"}
     bounds = {"settlement_kopecks_per_markup_token": (0, 100000), "max_backed_settlement_kopecks_per_token": (0, 100000), "marketplace_fee_bps": (0, 10000),
               "min_markup_tokens": (0, 100000), "max_markup_tokens": (0, 100000),
               "min_payout_kopecks": (1, 100000000), "hold_seconds": (3600, 7776000)}
@@ -782,6 +784,8 @@ def validate_config(patch: dict) -> dict:
                 raise TrendError("Вес успешной генерации должен значительно превышать вес лайка.")
             patch[key] = value
     merged = config() | patch
+    if merged.get("author_token_rewards_enabled") and merged.get("rewards_enabled"):
+        raise TrendError("Выберите один способ начисления авторам — токены или денежный доход.")
     if merged["min_markup_tokens"] > merged["max_markup_tokens"]:
         raise TrendError("Минимальная наценка превышает максимальную.")
     return patch

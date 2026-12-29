@@ -1,5 +1,6 @@
 """Exercise draft access using the local schema snapshot and a disposable PostgreSQL."""
 from pathlib import Path
+from uuid import uuid4
 import importlib.util
 import shutil
 import socket
@@ -24,6 +25,7 @@ def prepare(conn):
 
 def check(dsn):
     check_wan3_guards(dsn)
+    check_author_token_rewards(dsn)
     with psycopg.connect(dsn, autocommit=True) as conn:
         prepare(conn)
         draft = conn.execute(SAVE, (31001,)).fetchone()[0]
@@ -67,6 +69,122 @@ def check_wan3_guards(dsn):
             conn.execute(insert, (11, card, "reserved"))
             conn.execute(insert, (12, card, "reserved"))
     print("PostgreSQL: three Wan3 cards reject duplicate active buyer runs", flush=True)
+
+
+def check_author_token_rewards(dsn):
+    sql_dir = Path(__file__).resolve().parents[1] / "sql"
+    migration, summary_migration = (
+        (sql_dir / name).read_text(encoding="utf-8").strip().removeprefix("BEGIN;").removesuffix("COMMIT;")
+        for name in ("workshop_author_token_rewards.sql", "workshop_author_token_summary.sql")
+    )
+    with psycopg.connect(dsn) as conn, conn.transaction(force_rollback=True):
+        conn.execute("""
+            DO $roles$
+            DECLARE role_name text;
+            BEGIN
+                FOREACH role_name IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
+                    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = role_name) THEN
+                        EXECUTE format('CREATE ROLE %I', role_name);
+                    END IF;
+                END LOOP;
+            END $roles$;
+            CREATE TABLE trend_settings(singleton boolean, config jsonb);
+            INSERT INTO trend_settings VALUES (true, '{}');
+            CREATE TABLE workspace_accounts (id bigint PRIMARY KEY, telegram_user_id bigint UNIQUE);
+            INSERT INTO workspace_accounts VALUES (31001, 31999);
+            CREATE TABLE trend_runs (
+                id uuid PRIMARY KEY, trend_id uuid, buyer_user_id bigint, creator_id bigint,
+                is_test boolean, total_tokens integer, status text
+            );
+            CREATE TABLE bot_user_balance (
+                telegram_user_id bigint PRIMARY KEY, balance_tokens bigint NOT NULL DEFAULT 0,
+                eligible_cash_tokens bigint NOT NULL DEFAULT 0, updated_at timestamptz
+            );
+            INSERT INTO bot_user_balance VALUES (31001, 5, 5, now());
+            CREATE TABLE bot_balance_ledger (
+                id uuid PRIMARY KEY, telegram_user_id bigint, delta_tokens bigint, reason text, ref_id uuid, meta jsonb
+            );
+            CREATE FUNCTION nabex_trend_canonical_user(bigint) RETURNS bigint LANGUAGE sql
+            AS $$ SELECT CASE WHEN $1 = 31999 THEN 31001 ELSE $1 END $$;
+        """)
+        conn.execute(migration)
+        conn.execute(migration)
+        conn.execute(summary_migration)
+        assert not conn.execute(
+            "SELECT has_table_privilege('authenticated', 'public.workshop_author_token_rewards', 'SELECT')"
+        ).fetchone()[0]
+        assert conn.execute("""
+            SELECT has_function_privilege('anon', 'nabex_trend_author_token_summary(bigint)', 'EXECUTE'),
+                   has_function_privilege('authenticated', 'nabex_trend_author_token_summary(bigint)', 'EXECUTE'),
+                   has_function_privilege('service_role', 'nabex_trend_author_token_summary(bigint)', 'EXECUTE')
+        """).fetchone() == (False, False, True)
+        trend_id = uuid4()
+
+        def purchase(price, buyer=31002, *, is_test=False):
+            run_id = uuid4()
+            conn.execute(
+                "INSERT INTO trend_runs(id,trend_id,buyer_user_id,creator_id,is_test,total_tokens,status)"
+                " VALUES (%s,%s,%s,31001,%s,%s,'reserved')",
+                (run_id, trend_id, buyer, is_test, price),
+            )
+            return run_id
+
+        def set_status(run_id, status):
+            conn.execute("UPDATE trend_runs SET status=%s WHERE id=%s", (status, run_id))
+
+        def balance():
+            return conn.execute(
+                "SELECT balance_tokens, eligible_cash_tokens FROM bot_user_balance WHERE telegram_user_id=31001"
+            ).fetchone()
+
+        def summary(owner):
+            return conn.execute("SELECT nabex_trend_author_token_summary(%s)", (owner,)).fetchone()[0]
+
+        before_enable = purchase(20)
+        conn.execute("""UPDATE trend_settings SET config='{"author_token_rewards_enabled":true}'""")
+        with conn.transaction(force_rollback=True):
+            try:
+                with conn.transaction():
+                    conn.execute("""UPDATE trend_settings SET config=config||'{"rewards_enabled":true}'::jsonb""")
+            except psycopg.errors.CheckViolation:
+                pass
+            else:
+                raise AssertionError("Both author reward modes were enabled")
+        for run_id in (before_enable, purchase(20, buyer=31999), purchase(20, is_test=True)):
+            set_status(run_id, "completed")
+        set_status(purchase(20), "refunded")
+        assert balance() == (5, 5)
+        assert conn.execute("SELECT count(*) FROM workshop_author_token_rewards").fetchone() == (0,)
+        assert summary(31001) == {"credited_tokens": 0, "pending_tenths": 0}
+
+        for index, expected in enumerate((5, 5, 5, 5, 6), 1):
+            set_status(purchase(2), "completed")
+            assert balance() == (expected, 5)
+            assert summary(31001) == {"credited_tokens": expected - 5, "pending_tenths": (2 * index) % 10}
+        with conn.transaction(force_rollback=True):
+            conn.execute("INSERT INTO workshop_author_token_balances VALUES (31999, 2)")
+            conn.execute("SET LOCAL ROLE service_role")
+            assert summary(31999) == summary(31001) == {"credited_tokens": 1, "pending_tenths": 2}
+            assert summary(31002) == {"credited_tokens": 0, "pending_tenths": 0}
+        refunded = purchase(20)
+        set_status(refunded, "completed")
+        set_status(refunded, "completed")
+        assert balance() == (8, 5)
+        set_status(purchase(10), "completed")
+        assert balance() == (9, 5)
+        set_status(refunded, "refunded")
+        set_status(refunded, "refunded")
+        for expected in (9, 9, 10):
+            set_status(purchase(10), "completed")
+            assert balance() == (expected, 5)
+        assert conn.execute(
+            "SELECT count(*), sum(delta_tokens) FROM bot_balance_ledger WHERE reason='trend_author_token_reward'"
+        ).fetchone() == (4, 5)
+        assert conn.execute(
+            "SELECT pending_tenths FROM workshop_author_token_balances WHERE creator_id=31001"
+        ).fetchone() == (0,)
+        assert summary(31001) == {"credited_tokens": 5, "pending_tenths": 0}
+    print("PostgreSQL: author token rewards, fractional carry, and idempotent refunds verified", flush=True)
 
 
 def main():
