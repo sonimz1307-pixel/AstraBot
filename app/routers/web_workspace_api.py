@@ -4193,7 +4193,16 @@ def _workspace_image_input_path(user_id: int, slot: str, ext: str) -> str:
 def _upload_workspace_input_image(user_id: int, raw: bytes, *, filename: Optional[str], slot: str) -> str:
     ext = _workspace_detect_image_ext(raw, filename=filename)
     path = _workspace_image_input_path(user_id, slot, ext)
-    return upload_bytes_to_supabase(path, raw, _workspace_image_content_type(ext))
+    content_type = _workspace_image_content_type(ext)
+    if slot == "magi2_first_frame":
+        bucket = supabase.storage.from_(_WORKSPACE_VIDEOS_BUCKET)
+        bucket.upload(path, raw, file_options={"content-type": content_type})
+        signed = bucket.create_signed_url(path, 24 * 60 * 60)
+        url = _absolutize_supabase_url(_extract_storage_signed_url(signed))
+        if not url:
+            raise RuntimeError("Could not create a download URL for the MAGI-2 first frame")
+        return url
+    return upload_bytes_to_supabase(path, raw, content_type)
 
 
 def _supabase_public_object_url(bucket: str, path: str) -> str:
