@@ -33,7 +33,7 @@ async def fixture(request):
                     return httpx.Response(422)
                 url = urlsplit(urls[0])
                 if (url.scheme != "https" or url.netloc != DATABASE_HOST or url.fragment
-                        or not re.fullmatch(r"/storage/v1/object/sign/workspace-videos/"
+                        or not re.fullmatch(r"/storage/v1/object/sign/trend-beta-results/"
                                             r"workspace_image_inputs/\d+/\d{4}/\d{2}/\d{2}/magi2_first_frame_[a-f0-9]{32}\.png", url.path)):
                     return httpx.Response(422)
                 query = parse_qs(url.query)
