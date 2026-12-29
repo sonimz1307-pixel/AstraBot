@@ -303,6 +303,7 @@ from app.routers.prompts_admin import router as prompts_admin_router
 from app.routers.songwriter import router as songwriter_router
 from app.routers.web_workspace_api import router as workspace_router
 from app.routers.video_editor_v2 import router as video_editor_v2_router, page_router as video_editor_v2_page_router
+from app.routers.video_dubbing import router as video_dubbing_router
 from app.routers.site_builder_api import router as site_builder_router
 from app.routers.partner_program_api import router as partner_program_router
 from app.services.partner_program import (
@@ -338,6 +339,7 @@ app.include_router(partner_program_router)
 app.include_router(site_builder_router)
 app.include_router(video_editor_v2_router)
 app.include_router(video_editor_v2_page_router)
+app.include_router(video_dubbing_router)
 # Workshop routes are isolated; feature flags default to OFF in SQL.
 from app.routers.trend_marketplace_api import router as trend_marketplace_router, page_router as trend_marketplace_pages
 app.include_router(trend_marketplace_router)
@@ -1837,8 +1839,13 @@ async def webapp_kling():
     from magi2_toapis import TOKENS_PER_FIVE_SECONDS
 
     with open(os.path.join(BASE_DIR, "webapp_kling.html"), "r", encoding="utf-8") as f:
+        from video_dubbing import enabled as dubbing_enabled
+
+        content = f.read().replace("__MAGI2_TOKENS_PER_FIVE__", str(TOKENS_PER_FIVE_SECONDS))
+        if dubbing_enabled():
+            content = content.replace('id="videoDubbingBtn" hidden', 'id="videoDubbingBtn"', 1)
         return HTMLResponse(
-            content=f.read().replace("__MAGI2_TOKENS_PER_FIVE__", str(TOKENS_PER_FIVE_SECONDS)),
+            content=content,
             headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
         )
 
