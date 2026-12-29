@@ -13,10 +13,18 @@ const trend = {
   cover_url: '/api/trends/media/cover', preview_url: '/api/trends/media/preview',
 };
 const browser = await chromium.launch({channel: process.env.NABEX_TEST_BROWSER_CHANNEL || 'msedge'});
+let releasePoster;
+let releasePreview;
+const posterGate = new Promise(resolve => { releasePoster = resolve; });
+const previewGate = new Promise(resolve => { releasePreview = resolve; });
 try {
   const page = await browser.newPage({viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true, serviceWorkers: 'block'});
   const unexpected = [];
-  await page.route('**/*', route => {
+  let catalogReads = 0;
+  let detailReads = 0;
+  let previewReads = 0;
+  let holdDetailPoster = false;
+  await page.route('**/*', async route => {
     const req = route.request();
     const url = new URL(req.url());
     const p = url.pathname;
@@ -28,8 +36,19 @@ try {
     }
     if (p === '/api/workspace/me') return route.fulfill({status: 401, json: {}});
     if (p === '/api/trends/config') return route.fulfill({json: {marketplace_enabled: true}});
-    if (p === '/api/trends') return route.fulfill({json: {items: [trend]}});
-    if (p === '/api/trends/ya-lechu') return route.fulfill({json: trend});
+    if (p === '/api/trends') {
+      if (++catalogReads === 1) return route.fulfill({status: 503});
+      return route.fulfill({json: {items: [trend]}});
+    }
+    if (p === '/api/trends/ya-lechu') {
+      if (++detailReads === 1) return route.fulfill({status: 503});
+      return route.fulfill({json: trend});
+    }
+    if (p === trend.cover_url && holdDetailPoster) await posterGate;
+    if (p === trend.preview_url && ++previewReads === 1) {
+      await previewGate;
+      return route.abort();
+    }
     if (p === trend.cover_url || p === trend.preview_url)
       return route.fulfill({path: fileURLToPath(new URL(p === trend.cover_url ? 'cover.png' : 'preview.mp4', media))});
     if (p === '/trends' || p === '/trend/ya-lechu') return route.fulfill({path: fileURLToPath(new URL('trends.html', site))});
@@ -50,8 +69,21 @@ try {
   await cover.scrollIntoViewIfNeeded();
   await cover.waitFor();
   await page.waitForFunction(img => img.complete && img.naturalWidth === 941, await cover.elementHandle());
+  await page.clock.install();
+  const navigationStart = await page.evaluate(() => performance.timeOrigin);
+  const firstPreview = page.waitForRequest(request => new URL(request.url()).pathname === trend.preview_url);
   await card.getByRole('button', {name: 'Смотреть видео: Я лечу'}).tap();
+  await firstPreview;
+  const retryPreview = card.getByRole('button', {name: 'Повторить загрузку'});
+  await page.clock.fastForward(11000);
+  await retryPreview.waitFor({timeout: 2000});
+  releasePreview();
+  await retryPreview.tap();
   await checkPlayback();
+  await page.waitForFunction(() => document.querySelector('video')?.ended);
+  assert.equal(await page.evaluate(() => performance.timeOrigin), navigationStart);
+  assert.ok(previewReads > 1);
+  holdDetailPoster = true;
   await card.getByRole('link', {name: trend.title, exact: true}).tap();
   await page.getByRole('heading', {name: trend.title, exact: true}).waitFor();
   await page.getByRole('link', {name: 'Войти', exact: true}).waitFor();
@@ -63,8 +95,14 @@ try {
   await player.waitFor();
   await player.evaluate(video => video.play());
   await checkPlayback();
+  await page.waitForFunction(() => document.querySelector('video')?.ended);
+  releasePoster();
+  assert.equal(catalogReads, 2);
+  assert.equal(detailReads, 2);
   assert.deepEqual(unexpected, []);
-  console.log('Ya lechu: mobile guest price, cover, MP4 playback and closed launch passed.');
+  console.log('Ya lechu: catalog and detail retry 503, stalled catalog MP4 plays to the end after retry, detail MP4 plays with a pending poster, launch stays closed.');
 } finally {
+  releasePoster();
+  releasePreview();
   await browser.close();
 }

@@ -10,7 +10,7 @@ const clip = fileURLToPath(new URL('./fixtures/ya-lechu/preview.mp4', import.met
 const bearer = 'Bearer test-workshop-session';
 const browser = await chromium.launch({channel: process.env.NABEX_TEST_BROWSER_CHANNEL || 'msedge'});
 
-async function openStudio({telegram = false, sessionFailures = 0, configFailures = 0, studioAborts = 0, tokenRewards} = {}) {
+async function openStudio({telegram = false, sessionFailures = 0, configFailures = 0, studioAborts = 0, tokenRewards, configGate} = {}) {
   const page = await browser.newPage(telegram
     ? {viewport: {width: 390, height: 844}, isMobile: true, hasTouch: true}
     : {viewport: {width: 1280, height: 900}});
@@ -32,7 +32,7 @@ async function openStudio({telegram = false, sessionFailures = 0, configFailures
   const sessionReads = [];
   const configReads = [];
   const mediaReads = [];
-  await page.route('**/*', route => {
+  await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin || request.method() !== 'GET') return route.abort();
@@ -48,6 +48,7 @@ async function openStudio({telegram = false, sessionFailures = 0, configFailures
       return route.fulfill({json: {user: {id: 1001, username: 'FixtureAuthor'}}});
     }
     if (url.pathname === '/api/trends/config') {
+      await configGate;
       const status = configReads.length < configFailures ? 503 : 200;
       configReads.push(status);
       return route.fulfill({status, json: status === 200
@@ -55,11 +56,15 @@ async function openStudio({telegram = false, sessionFailures = 0, configFailures
         : {detail: 'Временный сбой'}});
     }
     if (url.pathname === '/api/creator/trends') {
-      assert.equal(url.searchParams.get('include_token_rewards'), tokenRewards === undefined ? null : 'true');
-      return route.fulfill({json: {token_rewards: tokenRewards, items: [
+      assert.equal(url.search, '');
+      return route.fulfill({json: {items: [
       {id: 'hidden-example', title: 'Скрытый тренд', type: 'video', status: 'hidden', draft_status: 'published', current_version_id: 'live', cover_url: '/api/trends/assets/author-cover'},
       {id: 'published-example', title: 'Опубликованный тренд', type: 'video', status: 'published', draft_status: 'published'},
       ]}});
+    }
+    if (url.pathname === '/api/creator/token-rewards') {
+      if (telegram) assert.equal(request.headers().authorization, bearer);
+      return route.fulfill({json: {token_rewards: tokenRewards}});
     }
     if (url.pathname === '/api/trends/assets/author-cover') {
       const header = request.headers().authorization;
@@ -88,8 +93,8 @@ async function creatorTokenIncome() {
       assert.equal(await summary.filter({hasText: 'Зачислено токенов'}).locator('strong').textContent(), expected[0]);
       assert.equal(await summary.filter({hasText: 'Накоплено долями'}).locator('strong').textContent(), expected[1]);
       assert.equal(await page.getByText('Доход', {exact: true}).count(), 0);
-      assert.equal(await page.getByRole('article').getByText(/^Доход:/).count(), 0);
-      assert.equal(await page.getByText('Не удалось загрузить начисления.', {exact: false}).count(), tokenRewards === null ? 1 : 0);
+      assert.equal(await page.getByRole('article').getByText(/^Доход:/).filter({visible: true}).count(), 0);
+      assert.equal(await page.getByText('Не удалось загрузить начисления.', {exact: false}).isVisible(), tokenRewards === null);
     } finally { await page.close(); }
   }
 }
@@ -125,18 +130,28 @@ async function retrySession(telegram) {
   } finally { await page.close(); }
 }
 
-async function retryStartupConfig() {
-  const {page, configReads, sessionReads} = await openStudio({telegram: true, configFailures: 3});
+async function studioWithoutConfig(telegram) {
+  let releaseConfig;
+  const configGate = new Promise(resolve => { releaseConfig = resolve; });
+  const {page, configReads, sessionReads} = await openStudio({telegram, configFailures: 3, configGate});
   try {
     const startedAt = await page.evaluate(() => performance.timeOrigin);
-    await page.getByRole('heading', {name: 'Не удалось загрузить'}).waitFor();
-    assert.deepEqual(configReads, [503, 503, 503]);
-    await page.getByRole('button', {name: 'Повторить', exact: true}).click();
-    await page.getByRole('heading', {name: 'Скрытый тренд'}).waitFor();
+    await page.getByRole('heading', {name: 'Скрытый тренд'}).waitFor({timeout: 4000});
+    const filter = page.getByLabel('Статус тренда');
+    await filter.selectOption('hidden');
+    assert.deepEqual(configReads, []);
+    assert.equal(await page.getByRole('link', {name: '+ Создать тренд'}).isVisible(), false);
+    releaseConfig();
+    await page.waitForEvent('response', {predicate: response =>
+      new URL(response.url()).pathname === '/api/trends/config' && configReads.length === 3,
+    });
+    await page.getByRole('button', {name: 'Обновить статусы'}).click();
+    await page.getByRole('link', {name: '+ Создать тренд'}).waitFor();
+    assert.equal(await filter.inputValue(), 'hidden');
     assert.equal(await page.evaluate(() => performance.timeOrigin), startedAt);
     assert.deepEqual(configReads, [503, 503, 503, 200]);
     assert.deepEqual(sessionReads, [200]);
-  } finally { await page.close(); }
+  } finally { releaseConfig(); await page.close(); }
 }
 
 async function retryAbortedStudio() {
@@ -290,7 +305,8 @@ try {
     ['hidden publication and filter', officeStatus],
     ['browser login retries in place after three failed reads', () => retrySession(false)],
     ['iOS Telegram retries in place without a native timeout helper', () => retrySession(true)],
-    ['iOS Telegram can retry unavailable startup config without signing in again', retryStartupConfig],
+    ['website author cards do not wait for settings', () => studioWithoutConfig(false)],
+    ['iOS Telegram author cards do not wait for settings or require a new login', () => studioWithoutConfig(true)],
     ['iOS Telegram retries aborted author-list reads without signing in again', retryAbortedStudio],
     ['Telegram sign-in preserves a catalog response in flight', telegramCatalogDuringSignIn],
     ['Telegram thumbnail retry without cookies', telegramThumbnail],

@@ -10,10 +10,21 @@
     record.frame.querySelector('.tw-catalog-retry').hidden=!retry;
   }
   function pause(record) {
+    clearTimeout(record.waitTimer);
     record.serial++;
     record.video.pause();
     if (active===record) active=null;
     if (!record.failed) status(record);
+  }
+  function waiting(record) {
+    clearTimeout(record.waitTimer);
+    status(record,'Загружаем видео…');
+    record.waitTimer=setTimeout(()=>{
+      if(active!==record || !record.frame.isConnected)return;
+      record.failed=true;
+      pause(record);
+      status(record,'Не удалось загрузить видео.',true);
+    },10000);
   }
   function activate(record) {
     for (const other of players.values()) if (other!==record && (!other.video.paused || other.pending!==null)) pause(other);
@@ -32,6 +43,8 @@
     video.controls=true;video.playsInline=true;video.muted=true;video.preload='none';
     video.className='tw-catalog-video';
     video.setAttribute('aria-label',frame.dataset.catalogTitle || 'Видеотренд');
+    const poster=frame.querySelector('.tw-catalog-poster img');
+    if(poster?.complete && poster.naturalWidth)video.poster=poster.currentSrc || poster.src;
     // The video element and its source appear only after an explicit click.
     video.src=url.href;
     const record={frame,video,serial:0,pending:null,failed:false};
@@ -40,10 +53,10 @@
       if (!frame.isConnected || (record.pending!==null && record.pending!==record.serial)) {video.pause();return;}
       activate(record);
     });
-    video.addEventListener('playing',()=>status(record));
-    video.addEventListener('waiting',()=>{if(active===record)status(record,'Загружаем видео…');});
-    video.addEventListener('pause',()=>{if(active===record)active=null;if(!record.failed)status(record);});
-    video.addEventListener('ended',()=>{if(active===record)active=null;status(record);});
+    video.addEventListener('playing',()=>{clearTimeout(record.waitTimer);status(record);});
+    video.addEventListener('waiting',()=>{if(active===record)waiting(record);});
+    video.addEventListener('pause',()=>{clearTimeout(record.waitTimer);if(active===record)active=null;if(!record.failed)status(record);});
+    video.addEventListener('ended',()=>{clearTimeout(record.waitTimer);if(active===record)active=null;status(record);});
     video.addEventListener('error',()=>{record.failed=true;pause(record);status(record,'Не удалось загрузить видео.',true);});
     frame.querySelector('.tw-catalog-play').hidden=true;
     frame.querySelector('.tw-catalog-poster').hidden=true;
@@ -57,14 +70,16 @@
     if (record.pending!==null && record.pending===record.serial && !record.failed) return;
     activate(record);
     const serial=++record.serial;record.pending=serial;
-    status(record,'Загружаем видео…');
     if (record.failed) {record.failed=false;record.video.load();}
+    waiting(record);
     try {
       await record.video.play();
-      if (serial!==record.serial || !frame.isConnected) {record.video.pause();return;}
+      if (serial!==record.serial || !frame.isConnected) return;
+      clearTimeout(record.waitTimer);
       status(record);
     } catch (error) {
       if (serial!==record.serial || !frame.isConnected) return;
+      clearTimeout(record.waitTimer);
       if (error.name==='NotAllowedError') status(record,'Нажмите ▶ в плеере для просмотра.');
       else if (error.name!=='AbortError') {record.failed=true;status(record,'Не удалось запустить видео.',true);}
     } finally {if(record.pending===serial)record.pending=null;}

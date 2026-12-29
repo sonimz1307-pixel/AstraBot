@@ -7,6 +7,7 @@ import socket
 import subprocess
 import os
 import tempfile
+import time
 
 import psycopg
 
@@ -195,18 +196,52 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         binaries = shutil.copytree(Path(importlib.util.find_spec("pgserver").origin).parent / "pginstall", directory / "pginstall") / "bin"
-        data = directory / "db"
+        # Use paths relative to the disposable directory so initdb does not
+        # need to traverse user-profile directories on Windows.
+        data = "db"
         def pg(tool, *args):
-            subprocess.run([binaries / (tool + (".exe" if os.name == "nt" else "")), *args], check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            subprocess.run(
+                [binaries / (tool + (".exe" if os.name == "nt" else "")), *args],
+                cwd=directory, check=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
         pg("initdb", "-D", data, "-U", "test", "-A", "trust", "--no-locale", "-E", "UTF8")
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        pg("pg_ctl", "-D", data, "-l", directory / "pg.log", "-o", f"-h 127.0.0.1 -p {port}", "-w", "start")
-        try:
-            check(f"host=127.0.0.1 port={port} user=test dbname=postgres connect_timeout=5")
-        finally:
-            pg("pg_ctl", "-D", data, "-m", "fast", "-w", "stop")
+        dsn = f"host=127.0.0.1 port={port} user=test dbname=postgres connect_timeout=2"
+        log_path = directory / "pg.log"
+        # Running postgres directly also works where Windows denies pg_ctl's
+        # attempt to create a separate restricted token for the child.
+        with log_path.open("wb") as log:
+            server = subprocess.Popen(
+                [binaries / ("postgres.exe" if os.name == "nt" else "postgres"),
+                 "-D", data, "-h", "127.0.0.1", "-p", str(port)],
+                cwd=directory, stdout=log, stderr=subprocess.STDOUT,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            try:
+                deadline = time.monotonic() + 30
+                while True:
+                    try:
+                        with psycopg.connect(dsn) as conn:
+                            active_directory, = conn.execute("SHOW data_directory").fetchone()
+                        if Path(active_directory).resolve() != (directory / data).resolve():
+                            raise RuntimeError("Unexpected PostgreSQL cluster on the selected test port")
+                        break
+                    except psycopg.OperationalError:
+                        if server.poll() is not None or time.monotonic() >= deadline:
+                            raise RuntimeError(log_path.read_text(errors="replace"))
+                        time.sleep(0.2)
+                check(dsn)
+            finally:
+                if server.poll() is None:
+                    try:
+                        pg("pg_ctl", "-D", data, "-m", "fast", "-w", "-t", "10", "stop")
+                        server.wait(timeout=10)
+                    except subprocess.SubprocessError:
+                        if server.poll() is None:
+                            server.terminate()
+                            server.wait(timeout=10)
 
 
 if __name__ == "__main__":

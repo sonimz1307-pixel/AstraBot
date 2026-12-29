@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from httpx import LocalProtocolError, ReadError, RemoteProtocolError
+from httpx import Client, LocalProtocolError, MockTransport, ReadError, RemoteProtocolError, Response
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -27,6 +27,7 @@ sys.modules["billing_db"] = billing
 
 from app.routers import trend_marketplace_api as routes
 from app.services import workspace_auth
+from app.services import trend_read_connection
 
 routes.ROOT = ROOT / "production/timeweb/site"
 app = FastAPI()
@@ -403,6 +404,95 @@ def check_catalog_protocol_recovery():
     print("Catalog returns 200 after ReadError and LocalProtocolError; a persistent failure stops after three reads")
 
 
+def check_fresh_read_sessions():
+    upstream = SimpleNamespace(
+        rest_url="https://fixture.invalid/rest/v1",
+        storage_url="https://fixture.invalid/storage/v1",
+        options=SimpleNamespace(schema="public", headers={"Authorization": "Bearer fixture"}),
+    )
+    sessions = []
+    paths = []
+
+    def handle(request):
+        assert request.headers.get("authorization") == "Bearer fixture"
+        paths.append(request.url.path)
+        if len(sessions) == 1:
+            raise LocalProtocolError("fixture protocol failure", request=request)
+        if request.url.path.startswith("/rest/"):
+            return Response(200, json=[{"id": TREND}])
+        return Response(200, json={
+            "id": "trend-public", "name": "trend-public", "public": False, "owner": "fixture",
+            "created_at": "2024-01-01T00:00:00Z", "updated_at": "2024-01-01T00:00:00Z",
+            "file_size_limit": None, "allowed_mime_types": None,
+        })
+
+    def session_factory(base_url, headers, timeout, verify=True):
+        session = Client(base_url=base_url, headers=headers, timeout=timeout, transport=MockTransport(handle))
+        sessions.append(session)
+        return session
+
+    def read():
+        if routes.svc.db() is upstream:
+            raise ReadError("fixture shared connection interrupted")
+        row = routes.svc.one("trend_assets", id=TREND)
+        routes.assets._assert_bucket_visibility("trend-public")
+        return row
+
+    with (
+        patch.object(routes.svc, "supabase", upstream),
+        patch.object(database, "supabase", upstream),
+        patch.object(routes.svc, "sleep"),
+        patch.object(trend_read_connection, "_new_session", session_factory),
+    ):
+        assert routes.svc.public_read("media", read) == {"id": TREND}
+        assert routes.svc.db() is upstream and routes.assets._client() is upstream
+    assert paths == ["/rest/v1/trend_assets", "/rest/v1/trend_assets", "/storage/v1/bucket/trend-public"], paths
+    assert len(sessions) == 3 and all(session.is_closed for session in sessions)
+    print("ReadError and LocalProtocolError use a fresh Supabase session per retry, for SQL and Storage")
+
+
+def check_public_mp4_sign_retry():
+    preview = "b9c74029-3bea-479a-b1ee-cf2400a6892a"
+    bucket = routes.assets.PUBLIC_BUCKET
+    key = f"trends/{TREND}/versions/test/preview.mp4"
+    asset = dict(id=preview, owner_id=A, trend_id=TREND, trend_version_id=TREND,
+                 kind="preview", result_type="video", bucket=bucket, storage_key=key)
+    trend = dict(id=TREND, creator_id=A, type="video", status="published", current_version_id=TREND)
+    version = dict(id=TREND, preview_asset_id=preview)
+    signed_path = f"/storage/v1/object/sign/{bucket}/{key}?token=fixture"
+    signing_requests = []
+
+    def sign(request):
+        signing_requests.append(request.url.path)
+        if len(signing_requests) == 1:
+            # The pinned Storage SDK wraps this in UnboundLocalError before returning.
+            raise ReadError("fixture disconnect during signing", request=request)
+        return Response(200, json={"signedURL": signed_path.removeprefix("/storage/v1")})
+
+    from storage3 import SyncStorageClient
+
+    class StorageFixture(SyncStorageClient):
+        def _create_session(self, base_url, headers, timeout, verify=True):
+            return Client(base_url=base_url, transport=MockTransport(sign))
+
+    storage = StorageFixture("https://fixture.invalid/storage/v1", {})
+    with (
+        storage.session,
+        patch.dict(os.environ, {"SUPABASE_URL": "https://fixture.invalid", "SUPABASE_PUBLIC_URL": ""}),
+        patch.object(routes.svc, "config", return_value=flags),
+        patch.object(routes.svc, "one", side_effect=[asset, trend, version] * 2) as metadata,
+        patch.object(routes.assets, "_assert_bucket_visibility"),
+        patch.object(routes.assets, "_client", return_value=SimpleNamespace(storage=storage)),
+        patch.object(routes.svc, "sleep"),
+        TestClient(app) as client,
+    ):
+        result = client.get(f"/api/trends/media/{preview}", follow_redirects=False)
+        assert result.status_code == 307, result.text
+        assert result.headers["location"] == "https://fixture.invalid" + signed_path
+        assert metadata.call_count == 6 and signing_requests == [signed_path.split("?")[0]] * 2
+    print("Published MP4 regenerates its read-only storage URL after the SDK wraps ReadError")
+
+
 def check_media_recovery(cover, kind):
     import io
     import tempfile
@@ -671,14 +761,16 @@ def check_batched_favorites():
 
 def check_creator_token_summary():
     path = "/api/creator/trends"
+    summary_path = "/api/creator/token-rewards"
     params = {"include_token_rewards": "true", "user_id": B}
     summary = {"credited_tokens": 3, "pending_tenths": 2}
     with patch.object(workspace_auth, "current_legal_acceptance_status", return_value={"complete": True}), \
          patch.object(routes.svc, "projection_cache", return_value={}), \
          patch.object(routes.svc, "creator_stats", return_value={}), \
-         patch.object(routes.svc, "rpc", side_effect=[[], [], summary, [], routes.svc.TrendError("Временный сбой", 503)]) as rpc, \
+         patch.object(routes.svc, "rpc", side_effect=[[], [], summary, [], routes.svc.TrendError("Временный сбой", 503), summary]) as rpc, \
          TestClient(app) as client:
         assert client.get(path, params=params).status_code == 401
+        assert client.get(summary_path, params={"user_id": B}).status_code == 401
         rpc.assert_not_called()
         session(client, A)
         assert client.get(path).json() == {"items": [], "stats": {}}
@@ -691,10 +783,17 @@ def check_creator_token_summary():
         response = client.get(path, params=params)
         assert response.status_code == 200, response.text
         assert response.json() == {"items": [], "stats": {}, "token_rewards": None}
+        response = client.get(summary_path, params={"user_id": B})
+        assert response.status_code == 200 and response.json() == {"token_rewards": summary}
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.headers["vary"] == "Cookie, Authorization"
+        rpc.assert_called_with("author_token_summary", user_id=A)
     print("Workshop author token summary: owner only, optional, list preserved after a read failure")
 
 
 if __name__ == "__main__":
+    check_fresh_read_sessions()
+    check_public_mp4_sign_retry()
     check_creator_token_summary()
     check_batched_favorites()
     check_meeting_buyer_access()

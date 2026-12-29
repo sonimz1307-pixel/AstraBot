@@ -110,10 +110,8 @@
     const src = displayUrl(value, '');
     if (!src) return '';
     const poster = cover && displayUrl(cover);
-    if (poster && publicMedia(src) && publicMedia(poster)) {
-      return frame(`<video data-trend-media data-preview-src="${escape(src)}" controls playsinline preload="metadata" aria-label="Превью тренда"></video><img hidden style="display:none" data-preview-cover src="${escape(poster)}" alt="">`);
-    }
-    return frame(`<video data-trend-media ${sourceAttribute(src)}${poster && !needsPrivateSession(poster) ? ` poster="${escape(poster)}"` : ''} controls playsinline preload="metadata" controlslist="nodownload" aria-label="Результат тестовой генерации"></video>`);
+    const publicPreview = publicMedia(src);
+    return frame(`<video data-trend-media ${sourceAttribute(src)}${poster && !needsPrivateSession(poster) ? ` poster="${escape(poster)}"` : ''} controls playsinline preload="metadata" ${publicPreview ? 'aria-label="Превью тренда"' : 'controlslist="nodownload" aria-label="Результат тестовой генерации"'}></video>`);
   }
   function status(el, value) {
     if (!el?.matches?.('[data-trend-media]')) return;
@@ -130,21 +128,28 @@
   function publicMedia(url) {
     return url.startsWith(location.origin + '/api/trends/media/');
   }
-  function startPreview(img, loaded) {
-    const player = img.previousElementSibling;
-    if (!player?.dataset.previewSrc) return;
-    if (loaded) player.poster = img.src;
-    player.src = player.dataset.previewSrc;
-    delete player.dataset.previewSrc;
-    img.remove();
+  const previewTimers = new WeakMap();
+  function stopPreviewTimer(player) {
+    clearTimeout(previewTimers.get(player));
+    previewTimers.delete(player);
   }
-  document.addEventListener('load', ({target}) => {
-    if (target.matches?.('[data-preview-cover]')) startPreview(target, true);
-  }, true);
+  function watchPreview({target: player}) {
+    if (!player.matches?.('video[data-trend-media]') || !publicMedia(player.src) || previewTimers.has(player)) return;
+    if (player.paused && player.readyState >= 1) return;
+    previewTimers.set(player, setTimeout(() => {
+      stopPreviewTimer(player);
+      if (!player.isConnected || player.readyState >= 3) return;
+      player.pause();
+      status(player, 'error');
+    }, 10000));
+  }
+  for (const event of ['loadstart', 'waiting']) document.addEventListener(event, watchPreview, true);
+  for (const event of ['loadedmetadata', 'playing', 'pause', 'abort', 'error', 'emptied']) {
+    document.addEventListener(event, ({target}) => stopPreviewTimer(target), true);
+  }
   const attempts = new WeakMap();
   document.addEventListener('error', ({target: el}) => {
-    const cover = el.matches?.('[data-preview-cover]');
-    if ((cover || el.matches?.('[data-trend-media]')) && publicMedia(el.src)) {
+    if (el.matches?.('[data-trend-media]') && publicMedia(el.src)) {
       const n = attempts.get(el) || 0;
       if (n < 2 && !el.currentTime) {
         attempts.set(el, n + 1);
@@ -157,7 +162,6 @@
         }, 1000 * (n + 1));
         return;
       }
-      if (cover) return startPreview(el, false);
     }
     status(el, 'error');
   }, true);
@@ -166,6 +170,7 @@
     if (!button || event.type === 'keydown' && !['Enter',' '].includes(event.key)) return;
     event.preventDefault(); event.stopPropagation();
     const el = button.closest('.tw-media').querySelector('[data-trend-media]');
+    attempts.delete(el);
     status(el, 'loading');
     if (el.matches(privateMedia)) { void loadPrivateMedia(el); return; }
     // Same authorized URL: no expiring signed links or cache-busting copies.
