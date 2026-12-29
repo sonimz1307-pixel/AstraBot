@@ -2685,6 +2685,46 @@ async function loadImage26Tariffs() {
   finally { image26TariffsPending = null; }
 }
 
+let nbpNewTariffs = null;
+let nbpPackCheckoutPending = false;
+
+async function loadNbpNewTariffs() {
+  try {
+    const res = await apiFetch('/api/workspace/image/nano-banana-pro-new/tariffs', { cache: 'no-store' });
+    const data = res.ok ? await res.json() : null;
+    nbpNewTariffs = data?.enabled === true ? data : null;
+    if (nbpNewTariffs && new URLSearchParams(location.search).get('nbp-pack') === '1') {
+      state.view = 'workspace';
+      state.studio = 'image';
+      Object.assign(state.image, { provider: 'nano_banana_pro_new', resolution: '1K', panel: 'params' });
+    }
+  } catch {
+    nbpNewTariffs = null;
+  }
+}
+
+function usingNbp1kPack() {
+  return !!nbpNewTariffs && state.image.provider === 'nano_banana_pro_new' && state.image.resolution === '1K';
+}
+
+async function checkoutNbp1kPack() {
+  if (!usingNbp1kPack() || nbpPackCheckoutPending) return;
+  nbpPackCheckoutPending = true;
+  try {
+    const res = await apiFetch('/api/workspace/topup/nano-banana-pro-1k/create', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ return_url: location.origin + '/' }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.confirmation_url) throw new Error(data.detail || 'Не удалось создать счёт.');
+    location.assign(data.confirmation_url);
+  } catch (err) {
+    toast('error', 'Пакет 1K', err.message);
+  } finally {
+    nbpPackCheckoutPending = false;
+  }
+}
+
 function imageRunCost() {
   syncImageSelection();
   switch (state.image.provider) {
@@ -2695,6 +2735,8 @@ function imageRunCost() {
     case 'nano_banana_pro':
       return 2;
     case 'nano_banana_pro_new':
+      if (nbpNewTariffs && state.image.resolution === '2K') return nbpNewTariffs.tokens_2k;
+      if (usingNbp1kPack()) return 0;
       return String(state.image.resolution || '2K') === '4K' ? 2 : 1;
     case 'seedream':
       return state.image.mode === 't2i' ? 0 : 1;
@@ -2728,6 +2770,7 @@ function imageRunButtonLabel() {
     return nb3LiveAvailable && cost ? `Сгенерировать · ${cost} ток.` : 'Запуск отключён';
   }
   if (state.image.isGenerating) return 'Генерация...';
+  if (usingNbp1kPack()) return 'Сгенерировать · 1 изображение из пакета';
   const cost = imageRunCost();
   if (state.image.provider === 'gpt_image_26' && cost === null) return 'Получить тариф';
   return cost > 0 ? `Сгенерировать · ${cost} ток.` : 'Сгенерировать';
@@ -4404,7 +4447,7 @@ function mobilePrimaryRunMeta() {
         disabled: !nb3LiveAvailable || !!state.image.isGenerating, runnable: nb3LiveAvailable };
     }
     const cost = imageRunCost();
-    const label = state.image.isGenerating ? 'Идёт…' : (cost > 0 ? `${cost} ток.` : 'Запуск');
+    const label = state.image.isGenerating ? 'Идёт…' : (usingNbp1kPack() ? '1 из пакета' : (cost > 0 ? `${cost} ток.` : 'Запуск'));
     return { label, icon: state.image.isGenerating ? '⏳' : '✦', disabled: !!state.image.isGenerating, runnable: true };
   }
   if (state.studio === 'voice') {
@@ -8392,6 +8435,10 @@ function renderImageModeFields() {
   const showAspect = state.image.mode !== 'image_edit';
   const isNanoBanana2 = state.image.provider === 'nano_banana_2';
   const isNanoBananaProNew = state.image.provider === 'nano_banana_pro_new';
+  if (usingNbp1kPack()) {
+    const price = (nbpNewTariffs.pack_1k_kopecks / 100).toLocaleString('ru-RU', { minimumFractionDigits: 2 });
+    parts.push(`<div class="inspector-card"><button class="btn secondary full" data-action="buy-nbp-1k-pack">${nbpNewTariffs.pack_1k_images} изображений 1K за ${price} ₽</button></div>`);
+  }
   const isKieNanoBanana = isNanoBanana2 || isNanoBananaProNew;
   const isSeedream = state.image.provider === 'seedream';
   const resolutionOptions = isKieNanoBanana
@@ -12316,6 +12363,9 @@ function handleAction(action, dataset = {}) {
     case 'run-image':
       runImage();
       break;
+    case 'buy-nbp-1k-pack':
+      checkoutNbp1kPack();
+      break;
     case 'load-voices': loadVoices(); break;
     case 'refresh-voice-history': loadVoiceHistory(); break;
     case 'use-voice-history-item':
@@ -13019,6 +13069,7 @@ async function init() {
   await loadBootstrap();
   await checkApi();
   await loadImage26Tariffs();
+  await loadNbpNewTariffs();
   await loadNb3LiveTariffs();
   if (state.authToken) {
     await loadMe();

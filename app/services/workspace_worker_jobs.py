@@ -9,6 +9,7 @@ import httpx
 
 from nano_banana_2_piapi import handle_nano_banana_2
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
+from app.services import nano_banana_pro_billing
 from nano_banana_2_lite_kie import handle_nano_banana_2_lite
 from gpt_image_2_kie import handle_gpt_image_2_kie
 from gpt_image_26_kie import GPTImage26KIEPendingError, handle_gpt_image_26_kie
@@ -1542,19 +1543,38 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
             nb3_model, nb3_resolution,
         ))
 
-    source_image_urls = [str(item or "").strip() for item in (job.get("source_image_urls") or []) if str(item or "").strip()]
-    source_image = None if (provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_26", "nano_banana_3", "gpt_image_2_kie", "seedream_5_pro"} and source_image_urls) else await _download_optional_bytes(job.get("source_image_url"))
-    base_image = await _download_optional_bytes(job.get("base_image_url"))
+    nbp_billing_user_id = job.get("nbp_billing_user_id")
+    if nbp_billing_user_id:
+        if provider != "nano_banana_pro_new" or resolution not in {"1K", "2K"} or charge_ref_id != generation_id:
+            raise RuntimeError("Invalid Nano Banana Pro billing evidence")
+        try:
+            claimed = await asyncio.to_thread(nano_banana_pro_billing.claim, nbp_billing_user_id, charge_ref_id, resolution)
+        except nano_banana_pro_billing.NanoBananaProPackRevoked:
+            await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, charge_ref_id, unclaimed_only=True)
+            ww._mark_workspace_image_generation_failed(
+                generation_id, "За пакет 1K вернули оплату. Генерация отменена.", error_code="pack_refunded",
+            )
+            return
+        if not claimed:
+            return
 
-    ww._update_workspace_image_generation(
-        generation_id,
-        {
-            "status": "processing",
-            "error_code": None,
-            "error_message": None,
-            "updated_at": ww._utc_now_iso(),
-        },
-    )
+    try:
+        source_image_urls = [str(item or "").strip() for item in (job.get("source_image_urls") or []) if str(item or "").strip()]
+        source_image = None if (provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_26", "nano_banana_3", "gpt_image_2_kie", "seedream_5_pro"} and source_image_urls) else await _download_optional_bytes(job.get("source_image_url"))
+        base_image = await _download_optional_bytes(job.get("base_image_url"))
+        ww._update_workspace_image_generation(
+            generation_id,
+            {
+                "status": "processing",
+                "error_code": None,
+                "error_message": None,
+                "updated_at": ww._utc_now_iso(),
+            },
+        )
+    except Exception:
+        if nbp_billing_user_id:
+            await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, charge_ref_id)
+        raise
 
     try:
         before_image_url: Optional[str] = None
@@ -1829,6 +1849,7 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 source_image_urls=source_image_urls,
                 resolution=resolution,
                 aspect_ratio=aspect_ratio,
+                require_toapis=bool(nbp_billing_user_id),
             )
         else:
             raise RuntimeError(f"Unsupported workspace image provider: {provider}")
@@ -1885,7 +1906,9 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 "updated_at": ww._utc_now_iso(),
             })
             raise
-        if charge_tokens > 0:
+        if nbp_billing_user_id:
+            await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, charge_ref_id)
+        elif charge_tokens > 0:
             try:
                 try:
                     ww.add_tokens(user_id, charge_tokens, reason=refund_reason, ref_id=charge_ref_id or ww.uuid4().hex, meta={"origin": "workspace_image", "error": str(e)[:300], "generation_id": generation_id})

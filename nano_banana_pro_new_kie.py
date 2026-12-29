@@ -266,6 +266,7 @@ async def handle_nano_banana_pro_new(
     resolution: Any = "2K",
     output_format: Any = "png",
     aspect_ratio: Any = None,
+    require_toapis: bool = False,
 ) -> Tuple[bytes, str]:
     clean_prompt = str(prompt or "").strip()
     if not clean_prompt:
@@ -273,6 +274,14 @@ async def handle_nano_banana_pro_new(
 
     normalized_resolution = normalize_nano_banana_pro_new_resolution(resolution)
     normalized_output_format = normalize_nano_banana_pro_new_output_format(output_format)
+    key = _toapis_key() if _toapis_requested() else ""
+    use_toapis = (
+        bool(key)
+        and not (telegram_file_id or telegram_file_ids)
+        and normalized_output_format == "png"
+    )
+    if require_toapis and not use_toapis:
+        raise NanoBananaProNewError("ToAPIs is required for this tariff")
     source_urls = await _resolve_source_urls(source_image_urls=source_image_urls, source_image_url=source_image_url, telegram_file_ids=telegram_file_ids, telegram_file_id=telegram_file_id)
 
     if source_urls:
@@ -282,8 +291,7 @@ async def handle_nano_banana_pro_new(
 
     # Telegram download URLs contain the bot token. Keep these edits on their
     # existing route until references can be staged at a provider-safe URL.
-    key = _toapis_key() if _toapis_requested() else ""
-    if key and not (telegram_file_id or telegram_file_ids) and normalized_output_format == "png":
+    if use_toapis:
         from nano_banana_pro_toapis import submit, read_result
 
         async with httpx.AsyncClient(timeout=60.0) as client:
@@ -291,7 +299,14 @@ async def handle_nano_banana_pro_new(
                                    normalized_aspect, tuple(source_urls))
             deadline = time.monotonic() + KIE_NBP_NEW_MAX_WAIT_SECONDS
             while time.monotonic() < deadline:
-                result_url = await read_result(client, key, task_id)
+                try:
+                    result_url = await read_result(client, key, task_id)
+                except httpx.TransportError:
+                    result_url = None
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code not in (429, 500, 502, 503, 504):
+                        raise
+                    result_url = None
                 if result_url:
                     image = await _download_bytes(result_url)
                     ext = _detect_ext(image, fallback="")
