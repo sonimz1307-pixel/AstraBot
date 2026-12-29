@@ -1929,14 +1929,35 @@ async def run_generation_worker() -> None:
         )
     ) if (os.getenv("TOAPIS_SEEDANCE_KEY") or os.getenv("TOAPIS_SEEDANCE_FAST_KEY")
           or os.getenv("TOAPIS_MAGI2_KEY")) else None
+    from video_dubbing import QUEUE_NAME as dubbing_queue
+    from seed_audio_toapis import KEY_ENV as dubbing_key
+    dubbing = asyncio.create_task(seedance_standard_toapis.consume(
+        dubbing_queue, _handle_dubbing_job, admission=admit_toapis_job,
+    )) if os.getenv(dubbing_key, "").strip() else None
     try:
         await worker_loop(control, activity, capacity=capacity)
     finally:
         recovery.cancel()
         reporter.cancel()
-        if toapis:
-            toapis.cancel()
-        await asyncio.gather(recovery, reporter, *([toapis] if toapis else []), return_exceptions=True)
+        extra_consumers = [consumer for consumer in (toapis, dubbing) if consumer]
+        for consumer in extra_consumers:
+            consumer.cancel()
+        await asyncio.gather(recovery, reporter, *extra_consumers, return_exceptions=True)
+
+
+async def _handle_dubbing_job(job: Dict[str, Any], queue_name: str) -> None:
+    from seed_audio_toapis import read_subtitles
+    from video_dubbing import JOB_KIND, process
+    from video_dubbing_telegram import deliver
+
+    async def send_subtitles(chat_id, url):
+        return await tg_send_document_bytes(chat_id, await read_subtitles(url), filename="subtitles.srt")
+
+    async def deliver_files(row):
+        await deliver(row, tg_send_message, tg_send_video_from_url, send_subtitles)
+
+    if job.get("kind") == JOB_KIND:
+        await process(job["job_id"], deliver_files)
 
 
 async def _handle_toapis_job(job: Dict[str, Any], queue_name: str) -> None:
