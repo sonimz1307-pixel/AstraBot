@@ -6,6 +6,7 @@ import math
 import json
 import mimetypes
 import os
+from app.services import nano_banana_pro_billing
 import re
 import tempfile
 import subprocess
@@ -482,6 +483,7 @@ from kling3_turbo_kie import (
 )
 from songwriter_prompt import SONGWRITER_SYSTEM_PROMPT
 from queue_redis import enqueue_job, enqueue_job_delayed, enqueue_reliable_job
+from nano_pro_queue import NanoProEnqueueUnknown, enqueue_nano_pro
 from gpt_image_26_queue import enqueue_image26_job, Image26EnqueueUnknown
 from nano_banana_3_pricing import (
     tariff_response as nb3_tariff_response, NanoBanana3PricingUnavailable, NanoBanana3QuoteMismatch,
@@ -5362,6 +5364,49 @@ async def workspace_topup_packs() -> Dict[str, Any]:
     return {"ok": True, "packs": WORKSPACE_TOPUP_PACKS}
 
 
+class NanoBananaProPackPurchase(BaseModel):
+    return_url: Optional[str] = None
+
+
+@router.get("/image/nano-banana-pro-new/tariffs")
+async def workspace_nano_banana_pro_tariffs() -> Dict[str, Any]:
+    return {
+        "enabled": nano_banana_pro_billing.pricing_enabled(),
+        "pack_1k_images": tbank_payments.NBP_1K_PACK_IMAGES,
+        "pack_1k_kopecks": tbank_payments.NBP_1K_PACK_PRICE_KOPECKS,
+        "tokens_2k": 0.6, "tokens_4k": 2,
+    }
+
+
+@router.post("/topup/nano-banana-pro-1k/create")
+async def workspace_nano_banana_pro_pack_create(
+    payload: NanoBananaProPackPurchase, user: Dict[str, Any] = Depends(get_current_workspace_user)
+) -> Dict[str, Any]:
+    if not nano_banana_pro_billing.pricing_enabled():
+        raise HTTPException(status_code=404, detail="Пакет недоступен.")
+    account = ensure_workspace_account_from_claims(user)
+    uid = int(account.get("id") or user.get("workspace_user_id") or user.get("telegram_user_id") or 0)
+    email = str(account.get("email") or "").strip().lower()
+    if uid <= 0 or not email:
+        raise HTTPException(status_code=400, detail="Для покупки пакета нужен аккаунт с email для чека.")
+    selected = select_checkout_account("tbank", uid, authenticated=True)
+    try:
+        payment_id, confirmation_url = await tbank_payments.create_payment(
+            payment_account=selected, authenticated_user=True, amount_rub=None, tokens=0,
+            user_id=uid, customer_email=email, return_url=payload.return_url,
+            description="Nano Banana Pro NEW 1K — 10 изображений", nbp_1k_pack=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Не удалось создать счёт за пакет 1K.") from exc
+    return {
+        "ok": True, "payment_id": payment_id, "confirmation_url": confirmation_url,
+        "images": tbank_payments.NBP_1K_PACK_IMAGES,
+        "amount_kopecks": tbank_payments.NBP_1K_PACK_PRICE_KOPECKS,
+    }
+
+
 @router.post("/topup/create")
 async def workspace_topup_create(payload: WorkspaceTopupCreatePayload, user: Dict[str, Any] = Depends(get_current_workspace_user)) -> Dict[str, Any]:
     account = ensure_workspace_account_from_claims(user)
@@ -8585,6 +8630,7 @@ async def _workspace_run_nano_banana_pro_new_site(
     source_image_urls: Optional[list[str]] = None,
     resolution: str,
     aspect_ratio: Optional[str],
+    require_toapis: bool = False,
 ) -> tuple[bytes, str]:
     clean_prompt = str(prompt or "").strip()
     if not clean_prompt:
@@ -8616,6 +8662,7 @@ async def _workspace_run_nano_banana_pro_new_site(
         resolution=_workspace_nano_banana_pro_new_resolution(resolution),
         output_format="png",
         aspect_ratio=normalized_aspect,
+        require_toapis=require_toapis,
     )
 
 
@@ -9907,10 +9954,20 @@ async def workspace_image_run(
         cost = 0
     if provider == "midjourney" and _workspace_has_midjourney_included(uid, model, mj_speed_mode, resolution):
         cost = 0
-    if cost > 0 and bal < cost:
+    nbp_custom_price = (
+        provider == "nano_banana_pro_new" and resolution in {"1K", "2K"}
+        and nano_banana_pro_billing.pricing_enabled()
+    )
+    if not nbp_custom_price and cost > 0 and bal < cost:
         raise HTTPException(status_code=402, detail=f"Недостаточно токенов. Нужно: {cost} ток.")
+    quoted_cost = {"tokens_required": cost}
+    if nbp_custom_price:
+        quoted_cost = {"tokens_required": 0.6} if resolution == "2K" else {
+            "tokens_required": 0, "pack_images_required": 1,
+        }
 
     charged = False
+    nbp_billing_user_id = None
     reason = _workspace_image_charge_reason(provider, mode, action_type="generate", model=model)
     ref_id = uuid4().hex if cost > 0 and reason else ""
     generation_id = _insert_workspace_image_generation(
@@ -9942,7 +9999,16 @@ async def workspace_image_run(
     )
 
     try:
-        if cost > 0 and reason:
+        if nbp_custom_price:
+            ref_id = str(generation_id)
+            try:
+                nbp_billing_user_id = await asyncio.to_thread(
+                    nano_banana_pro_billing.reserve, uid, ref_id, resolution,
+                )
+            except nano_banana_pro_billing.InsufficientNanoBananaProBalance as exc:
+                detail = "Нужен пакет Nano Banana Pro 1K." if resolution == "1K" else "Недостаточно токенов. Нужно: 0,6 ток."
+                raise HTTPException(status_code=402, detail=detail) from exc
+        elif cost > 0 and reason:
             try:
                 add_tokens(uid, -cost, reason=reason, ref_id=ref_id, meta={"origin": "workspace_image", "provider": provider, "mode": mode})
             except TypeError:
@@ -9957,7 +10023,11 @@ async def workspace_image_run(
         source_image_url = source_image_urls[0] if source_image_urls else (_upload_workspace_input_image(uid, source_image, filename=getattr(source_upload, "filename", None), slot="workspace_image_source") if source_image else None)
         base_image_url = _upload_workspace_input_image(uid, base_image, filename=getattr(base_upload, "filename", None), slot="workspace_image_base") if base_image else None
 
-        await (enqueue_image26_job if provider == "gpt_image_26" else enqueue_job)(
+        if nbp_custom_price:
+            image_enqueue = enqueue_nano_pro
+        else:
+            image_enqueue = enqueue_image26_job if provider == "gpt_image_26" else enqueue_job
+        await image_enqueue(
             {
                 "job_id": generation_id if provider == "gpt_image_26" else uuid4().hex,
                 "kind": "workspace_image_run",
@@ -9996,6 +10066,7 @@ async def workspace_image_run(
                 "mj_action": "generate" if provider == "midjourney" else None,
                 "charge_tokens": int(cost if charged else 0),
                 "charge_ref_id": ref_id,
+                "nbp_billing_user_id": nbp_billing_user_id,
                 "refund_reason": f"{reason}_refund" if reason else "workspace_image_refund",
                 "origin": "workspace_image",
             },
@@ -10016,15 +10087,18 @@ async def workspace_image_run(
             "provider": provider,
             "model": model,
             "mode": mode,
-            "tokens_required": cost,
+            **quoted_cost,
             "status": "queued",
             "status_text": "Изображение поставлено в очередь. Результат появится в рабочей зоне автоматически.",
             "balance_tokens": balance_tokens,
         }
-    except Image26EnqueueUnknown:
-        return {"ok": True, "generation_id": generation_id, "status": "processing", "status_text": "Проверяется постановка задачи в очередь", "tokens_required": cost}
+    except (Image26EnqueueUnknown, NanoProEnqueueUnknown):
+        return {"ok": True, "generation_id": generation_id, "status": "processing",
+                "status_text": "Проверяется постановка задачи в очередь", **quoted_cost}
     except HTTPException:
-        if charged:
+        if nbp_billing_user_id:
+            await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, ref_id, unclaimed_only=True)
+        elif charged:
             try:
                 try:
                     add_tokens(uid, cost, reason=f"{reason}_refund", ref_id=ref_id or uuid4().hex, meta={"origin": "workspace_image", "stage": "route_http_exception"})
@@ -10035,7 +10109,9 @@ async def workspace_image_run(
         _mark_workspace_image_generation_failed(generation_id, "Queueing failed", error_code="queue_error")
         raise
     except Exception as e:
-        if charged:
+        if nbp_billing_user_id:
+            await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, ref_id, unclaimed_only=True)
+        elif charged:
             try:
                 try:
                     add_tokens(uid, cost, reason=f"{reason}_refund", ref_id=ref_id or uuid4().hex, meta={"origin": "workspace_image", "error": str(e)})
