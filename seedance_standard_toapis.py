@@ -12,6 +12,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+import magi2_toapis
+
 
 STANDARD_MODEL = "seedance-kie-720p"
 STANDARD_1080_MODEL = "seedance-kie-1080p"
@@ -26,6 +28,7 @@ class Profile(NamedTuple):
 
 
 PROFILES = {
+    magi2_toapis.MODEL: Profile("magi-2", magi2_toapis.MODEL, "1080p", magi2_toapis.KEY_ENV),
     STANDARD_MODEL: Profile("standard", "seedance-2", "720p", "TOAPIS_SEEDANCE_KEY"),
     STANDARD_1080_MODEL: Profile("standard-1080p", "seedance-2", "1080p", "TOAPIS_SEEDANCE_KEY"),
     "seedance25-480p": Profile("2-5-480p", "seedance-2-5", "480p", "TOAPIS_SEEDANCE25_KEY"),
@@ -141,6 +144,8 @@ def _valid_task_id(value):
 
 
 def _payload(source, business_id, model=STANDARD_MODEL):
+    if model == magi2_toapis.MODEL:
+        return magi2_toapis.build_payload(source, business_id)
     profile = PROFILES[model]
     result = {
         key: source[key]
@@ -305,6 +310,9 @@ async def run(source, *, job_id, on_task_id, model=STANDARD_MODEL):
         raise ValueError("Seedance ToAPIs requires a stable job ID")
     business_id = f"nabex-seedance-{PROFILES[model].variant}-{job_id}"
     state_key = f"nabex:seedance-toapis:submission:{job_id}"
+    if model == magi2_toapis.MODEL:
+        business_id = f"nabex-magi2-{job_id}"
+        state_key = f"nabex:magi2-toapis:submission:{job_id}"
     payload = _payload(source, business_id, model)
     redis = await get_redis()
     async with _client(model) as client:

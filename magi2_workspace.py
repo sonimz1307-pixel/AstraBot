@@ -1,0 +1,240 @@
+"""Video Studio entry point and reliable worker for MAGI-2."""
+
+import asyncio
+import hashlib
+import json
+import os
+import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import NAMESPACE_URL, uuid4, uuid5
+
+from app.services.magi2_generation_lookup import read_magi2_generation
+from fastapi import HTTPException
+from magi2_video_duration import InvalidMagi2Video, fit_duration
+
+import magi2_toapis as magi2
+import seedance_standard_toapis as transport
+
+
+def enabled() -> bool:
+    return os.getenv("NABEX_MAGI2_WORKSPACE_ENABLED", "").strip() == "1"
+
+
+async def submit(form, uid, *, telegram_chat_id=None):
+    from app.routers import web_workspace_api as ww
+
+    if telegram_chat_id is not None and (telegram_chat_id != uid or uid <= 0):
+        raise HTTPException(403, "MAGI-2 доступен в личном чате.")
+    if (telegram_chat_id is None and not enabled()) or ww.supabase is None:
+        raise HTTPException(503, "MAGI-2 пока недоступен.")
+    request_id = ww._normalize_workspace_video_client_request_id(form.get("client_request_id"))
+    if not request_id:
+        raise HTTPException(422, "Для MAGI-2 требуется идентификатор запроса.")
+    try:
+        if form.get("model") != magi2.MODEL:
+            raise ValueError("Unsupported MAGI-2 model")
+        request = {
+            "prompt": str(form.get("prompt") or "").strip(),
+            "mode": str(form.get("mode") or ""),
+            "duration": int(str(form.get("duration") or "5")),
+            "aspect_ratio": str(form.get("aspect_ratio") or "9:16"),
+            "resolution": str(form.get("resolution") or "1080p"),
+            "generate_audio": ww._parse_form_bool(form.get("enable_audio")),
+        }
+        magi2.validate_options(
+            request["prompt"], request["mode"], request["duration"], request["aspect_ratio"],
+        )
+        magi2.validate_export_resolution(request["resolution"])
+        tokens = magi2.token_price(request["duration"])
+        if int(str(form.get("max_tokens") or "0")) < tokens:
+            raise ValueError(f"Стоимость MAGI-2 — {tokens} ток. Обновите цену перед запуском.")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+    generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:magi2:{uid}:{request_id}"))
+    existing = await read_magi2_generation(ww.get_workspace_generation_row, uid, generation_id)
+    if existing:
+        from queue_redis import reliable_job_was_enqueued
+        if existing["status"] != "queued" or await reliable_job_was_enqueued(
+            queue_name=transport.WEB_QUEUE, job_id=generation_id,
+        ) is not False:
+            return ww._workspace_video_idempotent_replay(uid, existing, provider_label="MAGI-2")
+        stored_request = (existing["prompt"], existing["mode"], int(existing["duration_sec"]),
+                          existing["aspect_ratio"], existing["resolution"], bool(existing["enable_audio"]))
+        retry_request = (request["prompt"], request["mode"], request["duration"],
+                         request["aspect_ratio"], request["resolution"], request["generate_audio"])
+        if stored_request != retry_request:
+            raise HTTPException(409, "Этот идентификатор уже связан с другой заявкой MAGI-2.")
+
+    mode = request["mode"]
+    if mode == "image_to_video":
+        request["first_frame_url"] = await _upload_image(ww, uid, form.get("start_frame"), "magi2_first_frame")
+        if form.get("last_frame"):
+            request["last_frame_url"] = await _upload_image(ww, uid, form.get("last_frame"), "magi2_last_frame")
+    elif mode == "omni_reference":
+        for medium, limit in (("image", 10), ("video", 5), ("audio", 5)):
+            files = form.getlist(f"reference_{medium}s")
+            if len(files) > limit:
+                raise HTTPException(422, f"MAGI-2: не более {limit} {medium} референсов.")
+            if medium == "image":
+                request["reference_image_urls"] = [
+                    await _upload_image(ww, uid, file, f"magi2_ref_{index}")
+                    for index, file in enumerate(files)
+                ]
+            else:
+                request[f"reference_{medium}_urls"] = [
+                    await _upload_media(ww, uid, file, medium) for file in files
+                ]
+    try:
+        magi2.build_payload(request, f"nabex-magi2-{generation_id}")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+    row = {
+        "id": generation_id, "user_id": str(uid), "provider": "magi2", "model": magi2.MODEL,
+        "mode": mode, "prompt": request["prompt"], "status": "queued",
+        "origin": "telegram" if telegram_chat_id else "workspace",
+        "aspect_ratio": request["aspect_ratio"], "resolution": request["resolution"],
+        "duration_sec": request["duration"], "enable_audio": request["generate_audio"],
+    }
+    if not existing:
+        try:
+            ww._insert_workspace_generation(row)
+        except Exception:
+            existing = await read_magi2_generation(ww.get_workspace_generation_row, uid, generation_id)
+            if existing:
+                return ww._workspace_video_idempotent_replay(uid, existing, provider_label="MAGI-2")
+            raise
+
+    # The worker debits only after a job has been durably admitted to the queue.
+    job = {
+        "kind": "workspace_magi2_video_run", "job_id": generation_id,
+        "generation_id": generation_id, "user_id": uid, "request": request,
+        "cost_tokens": tokens,
+    }
+    if telegram_chat_id is not None:
+        job["telegram_chat_id"] = telegram_chat_id
+    try:
+        await transport.enqueue(job, transport.WEB_QUEUE)
+    except transport.ToAPIsPending as exc:
+        raise HTTPException(503, "Статус заявки MAGI-2 уточняется.") from exc
+    except Exception as exc:
+        ww._mark_workspace_generation_failed(generation_id, "Не удалось поставить MAGI-2 в очередь.", error_code="enqueue_failed")
+        raise HTTPException(503, "Не удалось поставить MAGI-2 в очередь.") from exc
+    return {"ok": True, "generation_id": generation_id, "task_id": generation_id,
+            "status": "queued", "cost_tokens": tokens}
+
+
+async def _upload_image(ww, uid, file, slot):
+    if not getattr(file, "filename", None):
+        raise HTTPException(422, "Выберите изображение для MAGI-2.")
+    raw = await file.read(10 * 1024 * 1024 + 1)
+    if not 0 < len(raw) <= 10 * 1024 * 1024:
+        raise HTTPException(422, "Размер изображения MAGI-2 должен быть до 10 МБ.")
+    return ww._upload_workspace_input_image(uid, raw, filename=file.filename, slot=slot)
+
+
+async def _upload_media(ww, uid, file, medium):
+    from app.services.workspace_worker_jobs import _workspace_upload_url
+
+    if not getattr(file, "filename", None):
+        raise HTTPException(422, "Выберите медиафайл для MAGI-2.")
+    content_type = str(file.content_type or "")
+    allowed = {"video": {"video/mp4", "video/quicktime"}, "audio": {"audio/mpeg", "audio/wav", "audio/x-wav"}}
+    limit = (50 if medium == "video" else 15) * 1024 * 1024
+    if content_type not in allowed[medium]:
+        raise HTTPException(422, "Неподдерживаемый формат медиа для MAGI-2.")
+    raw = await file.read(limit + 1)
+    if not 0 < len(raw) <= limit:
+        raise HTTPException(422, "Размер медиафайла превышает лимит MAGI-2.")
+    row = ww.create_workspace_upload_record(
+        user_id=uid, filename=file.filename, raw_bytes=raw, content_type=content_type,
+    )
+    return _workspace_upload_url(uid, str(row["id"]))
+
+
+def _settle(ww, uid, generation_id, tokens, fingerprint, action):
+    from billing_db import resolve_billing_user_id
+    response = ww.supabase.rpc("nabex_magi2_workspace_settle", {
+        "p_user_id": int(resolve_billing_user_id(uid)), "p_ref_id": generation_id,
+        "p_amount": tokens, "p_fingerprint": fingerprint, "p_action": action,
+        "p_ledger_id": str(uuid4()),
+    }).execute()
+    return response.data
+
+
+async def _archive_exact_video(ww, uid, generation_id, url, duration, resolution):
+    source, _, _ = await ww._download_video_to_tempfile(url)
+    try:
+        with TemporaryDirectory(prefix="nabex-magi2-") as directory:
+            output = Path(directory) / "result.mp4"
+            path = await fit_duration(Path(source), output, duration, resolution=resolution)
+            uploaded = await asyncio.to_thread(
+                ww._upload_workspace_video_file,
+                local_path=str(path), user_id=uid, generation_id=generation_id,
+                content_type="video/mp4",
+            )
+        if not uploaded.get("storage_path"):
+            raise RuntimeError("MAGI-2 archive did not return a storage path")
+        # Only the verified file is eligible for playback or download.
+        ww._update_workspace_generation(generation_id, {
+            "status": "completed", "storage_path": uploaded["storage_path"],
+            "provider_video_url": None, "file_size_bytes": uploaded["file_size_bytes"],
+            "mime_type": "video/mp4", "completed_at": ww._utc_now_iso(),
+            "error_code": None, "error_message": None,
+        })
+    finally:
+        Path(source).unlink(missing_ok=True)
+
+
+async def process(job):
+    from app.routers import web_workspace_api as ww
+
+    uid = int(job["user_id"])
+    generation_id = job["generation_id"]
+    request = job["request"]
+    row = ww.get_workspace_generation_row(uid, generation_id)
+    if not row:
+        raise RuntimeError("MAGI-2 generation row not found")
+    if row["status"] in {"completed", "failed", "cancelled"}:
+        return
+    if not os.getenv(magi2.KEY_ENV, "").strip():
+        raise transport.ToAPIsPending("MAGI-2 provider key is missing on the worker")
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        raise transport.ToAPIsPending("MAGI-2 video tools are missing on the worker")
+    tokens = magi2.queued_token_price(request["duration"], job.get("cost_tokens"))
+    refund_message = f" Возврат на баланс: {tokens} ток."
+    fingerprint = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
+    charge = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "charge")
+    if charge == "insufficient_balance":
+        ww._mark_workspace_generation_failed(generation_id, "Недостаточно токенов.", error_code="insufficient_balance")
+        return
+    if charge == "already_refunded":
+        ww._mark_workspace_generation_failed(
+            generation_id, "ToAPIs отклонил задачу." + refund_message, error_code="provider_error",
+        )
+        return
+    if charge not in {"charged", "already_charged"}:
+        raise RuntimeError("MAGI-2 debit was not confirmed")
+
+    async def persist_task(task_id):
+        ww._update_workspace_generation(generation_id, {"task_id": task_id, "status": "processing"})
+
+    try:
+        url = await transport.run(
+            request, job_id=generation_id, on_task_id=persist_task, model=magi2.MODEL,
+        )
+        await _archive_exact_video(
+            ww, uid, generation_id, url, request["duration"], request.get("resolution", "1080p"),
+        )
+    except (transport.ToAPIsFailed, InvalidMagi2Video) as exc:
+        refund = await asyncio.to_thread(_settle, ww, uid, generation_id, tokens, fingerprint, "refund")
+        if refund not in {"refunded", "already_refunded"}:
+            raise RuntimeError("MAGI-2 refund was not confirmed")
+        message = "Не удалось подготовить видео выбранной длительности или разрешения."
+        error_code = "video_duration_error"
+        if isinstance(exc, transport.ToAPIsFailed):
+            message = "ToAPIs отклонил задачу."
+            error_code = "provider_error"
+        ww._mark_workspace_generation_failed(generation_id, message + refund_message, error_code=error_code)
