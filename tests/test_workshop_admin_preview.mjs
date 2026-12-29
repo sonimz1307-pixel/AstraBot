@@ -33,7 +33,12 @@ const assets = new Map([
 const staticFiles = new Set(['/trends-admin.html', '/trends-admin.js', '/trends-media.js', '/trends.css', '/favicon.png']);
 const decisions = [];
 const unexpected = [];
+const config = {marketplace_enabled: true, author_token_rewards_enabled: false, min_payout_kopecks: 100000, hold_seconds: 604800};
+const configSaves = [];
 const browser = await chromium.launch({channel: process.env.NABEX_TEST_BROWSER_CHANNEL || 'msedge'});
+let releaseFirstQueue;
+const holdFirstQueue = new Promise(resolve => { releaseFirstQueue = resolve; });
+let firstQueue = true;
 
 try {
   const page = await browser.newPage({serviceWorkers: 'block'});
@@ -46,7 +51,12 @@ try {
         return route.fulfill({path: fileURLToPath(new URL(path.slice(1), site))});
       }
       if (path === '/api/admin-auth/me') return route.fulfill({json: {ok: true}});
+      if (path === api + '/config') return route.fulfill({json: config});
       if (path === api) {
+        if (firstQueue && url.searchParams.get('status') === 'moderation') {
+          firstQueue = false;
+          await holdFirstQueue;
+        }
         const items = [...submissions.values()].map(({trend}) => trend)
           .filter(trend => trend.status === url.searchParams.get('status'));
         return route.fulfill({json: {items}});
@@ -58,6 +68,12 @@ try {
         const [file, contentType] = asset;
         return route.fulfill({path: fileURLToPath(new URL(file, fixtures)), contentType});
       }
+    }
+    if (url.origin === origin && request.method() === 'PATCH' && path === api + '/config') {
+      const update = request.postDataJSON();
+      configSaves.push(update);
+      Object.assign(config, update);
+      return route.fulfill({json: config});
     }
     // Only this loopback stub receives decisions. No request can reach a real API.
     if (url.origin === origin && request.method() === 'POST' && path === api + '/' + videoId + '/moderate') {
@@ -80,6 +96,18 @@ try {
   });
 
   await page.goto(origin + '/trends-admin.html');
+  const lateQueue = page.waitForResponse(response => new URL(response.url()).pathname === api);
+  const settings = page.getByRole('button', {name: 'Настройки', exact: true});
+  await settings.click();
+  const settingsHeading = page.getByRole('heading', {name: 'Настройки мастерской'});
+  await settingsHeading.waitFor();
+  releaseFirstQueue();
+  await (await lateQueue).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await settings.getAttribute('aria-pressed'), 'true');
+  assert.equal(await settingsHeading.isVisible(), true);
+  assert.equal(await page.getByRole('heading', {name: 'Модерация', exact: true}).count(), 0);
+  await page.getByRole('button', {name: 'Модерация', exact: true}).click();
   const dialog = page.getByRole('dialog');
   const approve = dialog.getByRole('button', {name: 'Одобрить', exact: true});
   const allowLaunch = dialog.getByRole('button', {name: 'Разрешить запуск версии', exact: true});
@@ -127,8 +155,23 @@ try {
   ]);
   await openReview(video.trend.title);
   assert.equal(await allowLaunch.count(), 0);
+  await dialog.getByRole('button', {name: 'Закрыть', exact: true}).click();
+  await page.getByRole('button', {name: 'Настройки', exact: true}).click();
+  const tokenRewards = page.getByRole('checkbox', {name: 'Авторам 10% токенами'});
+  await tokenRewards.waitFor();
+  assert.equal(await tokenRewards.isChecked(), false);
+  await tokenRewards.check();
+  const saved = page.waitForResponse(response => response.request().method() === 'PATCH' && new URL(response.url()).pathname === api + '/config');
+  await page.getByRole('button', {name: 'Сохранить настройки'}).click();
+  assert.equal((await saved).status(), 200);
+  await page.getByText('Настройки сохранены.', {exact: true}).waitFor();
+  assert.equal(configSaves.length, 1);
+  assert.equal(configSaves[0].author_token_rewards_enabled, true);
+  assert.equal(configSaves[0].rewards_enabled, false);
+  assert.equal(configSaves[0].payouts_enabled, false);
   assert.deepEqual(unexpected, []);
   console.log('Workshop admin Edge: PNG and cover loaded, MP4 ended, approve and allow_launch checked separately on fixtures.');
+  console.log('Workshop admin Edge: 10% token rewards can be enabled independently of cash rewards and payouts.');
 } finally {
   await browser.close();
 }

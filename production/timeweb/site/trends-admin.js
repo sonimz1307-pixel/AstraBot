@@ -3,6 +3,7 @@
 'use strict';
 const $=q=>document.querySelector(q),API='/api/admin/trends',content=$('#ta-content'),dialog=$('#ta-dialog');
 const state={section:'moderation',items:[],detail:null,config:null,models:[],cursor:null};
+let sectionRequest = 0;
 const esc=v=>String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const list=v=>Array.isArray(v)?v:v?.items || [];
 const n=v=>Number(v || 0).toLocaleString('ru-RU');
@@ -13,7 +14,7 @@ const statuses={moderation:'На модерации',published:'Опублико
 const badge=s=>`<span class="tw-badge tw-status-${esc(s)}">${esc(statuses[s] || s)}</span>`;
 function safeUrl(value){try{const u=new URL(String(value || ''),location.origin);return value && ['http:','https:'].includes(u.protocol)?u.href:'';}catch{return '';}}
 function toast(message,error=false){const t=$('#tw-toast');t.textContent=String(message);t.dataset.error=String(error);t.hidden=false;clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.hidden=true,error?9000:4500);}
-async function api(path,body,method){const opts={method:method || (body===undefined?'GET':'POST'),credentials:'include',headers:{Accept:'application/json'}};if(body!==undefined){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body);}const response=await fetch(path,opts);const data=await response.json().catch(()=>({}));if(!response.ok){if(response.status===401){$('#ta-login').hidden=false;$('#ta-layout').hidden=true;}const d=data.detail || data.error || data.message;const e=new Error(typeof d==='string'?d:d?.message || `Ошибка ${response.status}`);e.status=response.status;throw e;}return data;}
+async function api(path,body,method,isCurrent=()=>true){const opts={method:method || (body===undefined?'GET':'POST'),credentials:'include',headers:{Accept:'application/json'}};if(body!==undefined){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body);}const response=await fetch(path,opts);const data=await response.json().catch(()=>({}));if(!response.ok){if(response.status===401 && isCurrent()){$('#ta-login').hidden=false;$('#ta-layout').hidden=true;}const d=data.detail || data.error || data.message;const e=new Error(typeof d==='string'?d:d?.message || `Ошибка ${response.status}`);e.status=response.status;throw e;}return data;}
 function table(headers,rows){return `<div class="tw-table-wrap"><table class="tw-table"><thead><tr>${headers.map(h=>`<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.length?rows.map(row=>`<tr>${row.map(c=>`<td class="tw-wrap">${c}</td>`).join('')}</tr>`).join(''):`<tr><td colspan="${headers.length}">Пока нет записей</td></tr>`}</tbody></table></div>`;}
 function button(label,action,id,style='tw-quiet',extra=''){return `<button class="tw-button ${style} tw-small" data-action="${esc(action)}" data-id="${esc(id)}" ${extra}>${esc(label)}</button>`;}
 function metric(label,value){return `<div class="tw-metric"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`;}
@@ -21,46 +22,70 @@ function show(html){$('#ta-dialog-content').innerHTML=html;if(!dialog.open)dialo
 function itemTitle(t){return `<strong>${esc(t.title || 'Без названия')}</strong><br><small class="tw-muted">${esc(t.id)}</small>`;}
 function author(t){const c=t.creator || {};return esc(c.display_name || c.username || t.creator_name || t.creator_id || '—');}
 async function section(name,append=false){
-  state.section=name;document.querySelectorAll('[data-section]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.section===name)));content.setAttribute('aria-busy','true');
-  try{
-    if(name==='moderation' || name==='published'){
-      const params=new URLSearchParams({status:name==='moderation'?'moderation':'published'});if(append && state.cursor)params.set('cursor',state.cursor);
-      const data=await api(`${API}?${params}`);state.items=append?[...state.items,...list(data)]:list(data);state.cursor=data.next_cursor;
+  const request = ++sectionRequest;
+  const isCurrent = () => request === sectionRequest;
+  if (state.section !== name) {
+    state.items = [];
+    state.cursor = null;
+    content.textContent = '';
+  }
+  state.section = name;
+  document.querySelectorAll('[data-section]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.section === name));
+  });
+  content.setAttribute('aria-busy', 'true');
+  const queue = name === 'moderation' || name === 'published';
+  let path = `${API}/${name}`;
+  if (queue) {
+    const params = new URLSearchParams({status: name});
+    if (append && state.cursor) params.set('cursor', state.cursor);
+    path = `${API}?${params}`;
+  } else if (name === 'preview') {
+    path = API + '?status=test_required';
+  }
+  try {
+    const data = await api(path, undefined, undefined, isCurrent);
+    if (!isCurrent()) return;
+    if (queue) {
+      state.items = append ? [...state.items, ...list(data)] : list(data);
+      state.cursor = data.next_cursor;
       content.innerHTML=`<div class="tw-heading"><h2>${name==='moderation'?'Модерация':'Опубликованные тренды'}</h2>${button('Обновить','refresh','')}</div>${table(['Тренд','Автор','Версия / статус','Цена','Действия'],state.items.map(t=>[itemTitle(t),author(t),`${badge(t.draft_status || t.status)}<br><small>${esc(t.version_number || t.version?.version_number || '')}</small>`,(t.price_tokens ?? t.price?.total_tokens)!=null?`${n(t.price_tokens ?? t.price.total_tokens)} ток.`:`Наценка +${n(t.creator_markup_tokens)}`,button('Рассмотреть','review',t.id)]))}${state.cursor?button('Показать ещё','load-more',''):''}`;
     }
     if(name==='preview'){
-      const data=await api(API+'?status=test_required');
-      if(state.section!==name)return;
       const drafts=list(data).filter(t=>t.version?.preview_asset_id);
       content.innerHTML='<h2>Предварительный просмотр</h2>'+table(['Черновик','Автор','Статус','Превью'],
         drafts.map(t=>[itemTitle(t),author(t),badge(t.draft_status),button('Посмотреть','preview',t.id)]));
     }
     if(name==='reports'){
-      const data=await api(`${API}/reports`);state.items=list(data);
+      state.items=list(data);
       content.innerHTML=`<div class="tw-heading"><h2>Жалобы</h2>${button('Обновить','refresh','')}</div>${table(['Дата','Тренд','Причина','Комментарий','Статус','Действия'],state.items.map(r=>[date(r.created_at),esc(r.trend_title || r.trend_id),esc(r.category),esc(r.comment || r.description),badge(r.status || 'open'),`${button('Открыть тренд','review',r.trend_id)} ${button('Рассмотрено','resolve-report',r.id)}`]))}`;
     }
     if(name==='creators'){
-      const data=await api(`${API}/creators`);state.items=list(data);
+      state.items=list(data);
       content.innerHTML=`<div class="tw-heading"><h2>Авторы и проверка операций</h2>${button('Обновить','refresh','')}</div><p class="tw-muted">Заморозка авторского баланса и выплат не блокирует обычные генерации аккаунта.</p>${table(['Автор','На удержании','Доступно','Выплачено','Ограничения','Действия'],state.items.map(c=>{const w=c.wallet || c;return [`${esc(c.display_name || c.username || 'Автор')}<br><small class="tw-muted">${esc(c.id || c.user_id)}</small>`,rub(w.pending_kopecks),rub(w.available_kopecks),rub(w.paid_kopecks),`${w.balance_frozen?'Баланс заморожен':'Баланс активен'}<br>${w.payouts_frozen?'Выплаты заморожены':'Выплаты активны'}`,button('Проверить / ограничить','creator',c.id || c.user_id)];}))}`;
     }
     if(name==='payouts'){
-      const data=await api(`${API}/payouts`);state.items=list(data);
+      state.items=list(data);
       content.innerHTML=`<div class="tw-heading"><h2>Запросы выплат</h2>${button('Обновить','refresh','')}</div><div class="tw-note">Выплата выполняется вручную. Статус «Выплачено» фиксируйте только после подтверждённого перевода.</div>${table(['Создан','Автор','Сумма','Статус','Действия'],state.items.map(p=>[date(p.created_at),esc(p.creator_id || p.user_id),rub(p.amount_kopecks),badge(p.status),button('Открыть','payout',p.id)]))}`;
     }
     if(name==='finance'){
-      const data=await api(`${API}/finance`);state.items=list(data.runs);content.innerHTML=`<div class="tw-heading"><h2>Финансы мастерской</h2>${button('Обновить','refresh','')}</div><h3>Кошельки авторов</h3>${table(['Автор','На удержании','Доступно','Зарезервировано','Выплачено','Задолженность'],list(data.wallets).map(w=>[esc(w.user_id),rub(w.pending_kopecks),rub(w.available_kopecks),rub(w.reserved_kopecks),rub(w.paid_kopecks),rub(w.debt_kopecks)]))}<p class="tw-muted tw-text-small">Показаны последние 200 кошельков и операций.</p><h3>Операции</h3>${table(['Дата','Автор','Операция','Сумма','Основание'],list(data.ledger || data.items).map(l=>[date(l.created_at),esc(l.creator_id || l.user_id),esc(l.operation_type || l.kind || l.type),rub(l.amount_kopecks ?? l.delta_kopecks),esc(l.operation_key || l.trend_run_id)]))}<h3>Требуют проверки</h3>${table(['Дата','Тренд','Покупатель','Статус','Действия'],list(data.runs).map(r=>[date(r.created_at),esc(r.trend_id),esc(r.buyer_user_id),esc(r.status),button('Проверка / возврат','refund-dialog',r.id)]))}${archiveTable(data.archives)}`;
+      state.items=list(data.runs);content.innerHTML=`<div class="tw-heading"><h2>Финансы мастерской</h2>${button('Обновить','refresh','')}</div><h3>Кошельки авторов</h3>${table(['Автор','На удержании','Доступно','Зарезервировано','Выплачено','Задолженность'],list(data.wallets).map(w=>[esc(w.user_id),rub(w.pending_kopecks),rub(w.available_kopecks),rub(w.reserved_kopecks),rub(w.paid_kopecks),rub(w.debt_kopecks)]))}<p class="tw-muted tw-text-small">Показаны последние 200 кошельков и операций.</p><h3>Операции</h3>${table(['Дата','Автор','Операция','Сумма','Основание'],list(data.ledger || data.items).map(l=>[date(l.created_at),esc(l.creator_id || l.user_id),esc(l.operation_type || l.kind || l.type),rub(l.amount_kopecks ?? l.delta_kopecks),esc(l.operation_key || l.trend_run_id)]))}<h3>Требуют проверки</h3>${table(['Дата','Тренд','Покупатель','Статус','Действия'],list(data.runs).map(r=>[date(r.created_at),esc(r.trend_id),esc(r.buyer_user_id),esc(r.status),button('Проверка / возврат','refund-dialog',r.id)]))}${archiveTable(data.archives)}`;
     }
     if(name==='config'){
-      const data=await api(`${API}/config`);state.config=data.config || data;const c=state.config;
-      const bools=[['marketplace_enabled','Мастерская открыта'],['creation_enabled','Создание трендов открыто'],['rewards_enabled','Начисление авторского дохода включено'],['payouts_enabled','Запросы денежных выплат открыты'],['allow_zero_markup','Разрешить нулевую наценку']];
+      state.config=data.config || data;const c=state.config;
+      const bools=[['marketplace_enabled','Мастерская открыта'],['creation_enabled','Создание трендов открыто'],['author_token_rewards_enabled','Авторам 10% токенами'],['rewards_enabled','Денежный доход авторов'],['payouts_enabled','Запросы денежных выплат открыты'],['allow_zero_markup','Разрешить нулевую наценку']];
       const fields=[['settlement_kopecks_per_markup_token','Выплата за токен наценки, коп.'],['max_backed_settlement_kopecks_per_token','Подтверждённый предел денежного обеспечения, коп./токен'],['marketplace_fee_bps','Комиссия, базисных пунктов (100 = 1%)'],['min_markup_tokens','Минимальная наценка, токены'],['max_markup_tokens','Максимальная наценка, токены'],['min_payout_kopecks','Минимальный вывод, коп.'],['hold_seconds','Удержание, секунды (86400 = 1 день)']];
-      content.innerHTML=`<h2>Настройки мастерской</h2><form id="ta-config-form" class="tw-panel tw-stack"><div class="tw-two">${bools.map(([key,label])=>`<label class="tw-checkbox"><input name="${key}" type="checkbox"${checked(c[key])}><span>${esc(label)}</span></label>`).join('')}</div><div class="tw-note">Денежные начисления включаются после подтверждения происхождения оплаченных токенов и безопасного курса. Вывод открывается отдельно после определения условий работы с авторами.</div><div class="tw-two">${fields.map(([key,label])=>`<label class="tw-field"><span>${esc(label)}</span><input name="${key}" type="number" min="0" step="1"${key==='marketplace_fee_bps'?' max="10000"':''} value="${esc(c[key] ?? 0)}" required></label>`).join('')}</div><label class="tw-field"><span>Коэффициенты рейтинга, JSON</span><textarea name="ranking_coefficients" rows="8">${esc(JSON.stringify(c.ranking_coefficients || {},null,2))}</textarea></label><button class="tw-button">Сохранить настройки</button></form>`;
+      content.innerHTML=`<h2>Настройки мастерской</h2><form id="ta-config-form" class="tw-panel tw-stack"><div class="tw-two">${bools.map(([key,label])=>`<label class="tw-checkbox"><input name="${key}" type="checkbox"${checked(c[key])}><span>${esc(label)}</span></label>`).join('')}</div><div class="tw-note">При начислении токенами автор получает 10% от цены успешного запуска. Доли накапливаются до целого токена. Денежные начисления включаются после подтверждения происхождения оплаченных токенов и безопасного курса. Вывод открывается отдельно после определения условий работы с авторами.</div><div class="tw-two">${fields.map(([key,label])=>`<label class="tw-field"><span>${esc(label)}</span><input name="${key}" type="number" min="0" step="1"${key==='marketplace_fee_bps'?' max="10000"':''} value="${esc(c[key] ?? 0)}" required></label>`).join('')}</div><label class="tw-field"><span>Коэффициенты рейтинга, JSON</span><textarea name="ranking_coefficients" rows="8">${esc(JSON.stringify(c.ranking_coefficients || {},null,2))}</textarea></label><button class="tw-button">Сохранить настройки</button></form>`;
     }
     if(name==='models'){
-      const data=await api(`${API}/models`);state.models=list(data);
+      state.models=list(data);
       content.innerHTML=`<h2>Модели мастерской</h2><p class="tw-muted">Отключение здесь управляет трендами. Обычные генерации Nabex используют свои настройки.</p><form id="ta-models-form" class="tw-stack">${table(['Модель','Тип','Новые рецепты','Запуски опубликованных'],state.models.map(m=>{const key=m.model_key || m.key;return [`<strong>${esc(m.label || m.title || key)}</strong><br><small class="tw-muted">${esc(key)}</small>`,m.type==='video'?'Видео':'Фото',`<label class="tw-checkbox"><input type="checkbox" data-model="${esc(key)}" data-flag="creation_enabled"${checked(m.creation_enabled ?? m.enabled)}><span>Разрешены</span></label>`,`<label class="tw-checkbox"><input type="checkbox" data-model="${esc(key)}" data-flag="run_enabled"${checked(m.run_enabled ?? m.enabled)}><span>Разрешены</span></label>`];}))}<button class="tw-button">Сохранить модели</button></form>`;
     }
-  }finally{content.setAttribute('aria-busy','false');}
+  } catch (error) {
+    if (isCurrent()) throw error;
+  } finally {
+    if (isCurrent()) content.setAttribute('aria-busy', 'false');
+  }
 }
 async function review(id){
   const data=await api(`${API}/${encodeURIComponent(id)}`);const raw=data.trend || data,t={...raw,...(raw.review_pending ? raw.review_metadata || {} : {})},v=data.version || t.version || {},r=data.recipe || v.recipe || v.recipe_json || {};

@@ -424,13 +424,24 @@ def report(trend_id: str, payload: dict, user: dict = Depends(get_current_worksp
 
 
 @router.get("/api/creator/trends")
-def creator_trends(user: dict = Depends(get_current_workspace_user)):
+def creator_trends(response: Response, user: dict = Depends(get_current_workspace_user),
+                   include_token_rewards: bool = False):
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Cookie, Authorization"
     owner = svc.uid(user)
     rows = svc.rpc("creator_cards", user_id=owner) or []
     if isinstance(rows, dict):
         rows = [rows]
     cache = svc.projection_cache(rows, creator=True)
-    return {"items": [svc.creator_detail(row, cache=cache) for row in rows], "stats": svc.creator_stats(owner)}
+    result = {"items": [svc.creator_detail(row, cache=cache) for row in rows], "stats": svc.creator_stats(owner)}
+    if include_token_rewards:
+        try:
+            result["token_rewards"] = svc.rpc("author_token_summary", user_id=owner)
+        except svc.TrendError as error:
+            if error.status != 503:
+                raise
+            result["token_rewards"] = None
+    return result
 
 
 @router.post("/api/creator/trends", dependencies=[Depends(mutation_guard)])

@@ -669,7 +669,33 @@ def check_batched_favorites():
     print("Workshop favorites: one batched like-state read, private saved cards and guest denial")
 
 
+def check_creator_token_summary():
+    path = "/api/creator/trends"
+    params = {"include_token_rewards": "true", "user_id": B}
+    summary = {"credited_tokens": 3, "pending_tenths": 2}
+    with patch.object(workspace_auth, "current_legal_acceptance_status", return_value={"complete": True}), \
+         patch.object(routes.svc, "projection_cache", return_value={}), \
+         patch.object(routes.svc, "creator_stats", return_value={}), \
+         patch.object(routes.svc, "rpc", side_effect=[[], [], summary, [], routes.svc.TrendError("Временный сбой", 503)]) as rpc, \
+         TestClient(app) as client:
+        assert client.get(path, params=params).status_code == 401
+        rpc.assert_not_called()
+        session(client, A)
+        assert client.get(path).json() == {"items": [], "stats": {}}
+        response = client.get(path, params=params)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"items": [], "stats": {}, "token_rewards": summary}
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.headers["vary"] == "Cookie, Authorization"
+        rpc.assert_called_with("author_token_summary", user_id=A)
+        response = client.get(path, params=params)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"items": [], "stats": {}, "token_rewards": None}
+    print("Workshop author token summary: owner only, optional, list preserved after a read failure")
+
+
 if __name__ == "__main__":
+    check_creator_token_summary()
     check_batched_favorites()
     check_meeting_buyer_access()
     check_parallel_thumbnails()
