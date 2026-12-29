@@ -88,7 +88,7 @@ def _safe_output_url(url):
         return False
     parts = urlsplit(url)
     return parts.scheme == "https" and not parts.username and parts.hostname in {
-        "files.toapis.com", "files.toapis.xyz", "files.toapis.cn",
+        "files.toapis.com", "files.toapis.xyz", "files.toapis.cn", "files2.toapis.xyz",
     }
 
 
