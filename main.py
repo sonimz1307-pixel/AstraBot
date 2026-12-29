@@ -16471,6 +16471,14 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
     if incoming_text in ("🍌 Nano Banana Pro - NEW", "Nano Banana Pro - NEW", "Nano Banana Pro NEW"):
         _set_mode(chat_id, user_id, "nano_banana_pro_new")
+        price_details = (
+            f"• 1K по тексту — {_nano_banana_pro_new_tariff_label('1K')}\n"
+            f"• 2K по тексту — {_nano_banana_pro_new_tariff_label('2K')}\n"
+            f"• 2K с фото — {_nano_banana_pro_new_tariff_label('2K', refs_count=1)}\n"
+            f"• 4K — {_nano_banana_pro_new_tariff_label('4K')}"
+            if nano_banana_pro_billing.pricing_enabled()
+            else "• 2K — 1 токен\n• 4K — 2 токена"
+        )
         await tg_send_message(
             chat_id,
             "🍌 Nano Banana Pro - NEW — новая ветка.\n\n"
@@ -16479,9 +16487,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             "• Когда закончил — нажми «Готово» или просто отправь prompt текстом.\n\n"
             "Вариант B (текст→картинка):\n"
             "• Просто пришли текст без фото — сгенерирую картинку.\n\n"
-            "Цена зависит от resolution:\n"
-            "• 2K = 1 токен\n"
-            "• 4K = 2 токена",
+            f"{price_details}",
             reply_markup=_photo_future_menu_keyboard(),
         )
         await tg_send_message(
