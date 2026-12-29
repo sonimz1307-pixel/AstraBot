@@ -918,28 +918,6 @@ async def _enrich_place_site(
         _log_evt("SITE_EXTRACT_UPSERT_OK", job_id=str(job_id), place_key=str(place_key))
 
     return {"ok": True, "urls": urls, "extracted_count": len(extracted_all)}
-    # website variants
-    for k in ("website", "site", "url", "webSite", "web"):
-        v = y_it.get(k)
-        if isinstance(v, str):
-            _push_url(v)
-        elif isinstance(v, list):
-            for x in v:
-                _push_url(x)
-
-    # socials variants (keep raw)
-    for k in ("socials", "socialLinks", "social_links", "links"):
-        v = y_it.get(k)
-        if v:
-            social[k] = v
-
-    # common explicit fields
-    for k in ("telegram", "instagram", "vk", "whatsapp", "youtube", "tiktok", "facebook"):
-        v = y_it.get(k)
-        if v:
-            social[k] = v
-
-    return site_urls, social
 
 
 def _collect_place_internal(

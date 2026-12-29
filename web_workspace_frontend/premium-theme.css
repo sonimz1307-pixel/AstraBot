@@ -751,6 +751,57 @@ html[data-theme="light"] body.workspace-view .inspector :is(option, optgroup) {
 
 
 /* NABEX dark theme: unified modal, sheet and dropdown surfaces. */
+.payment-method-dialog {
+  width: min(380px, calc(100vw - 40px));
+  box-sizing: border-box;
+  padding: 24px;
+  border: 1px solid var(--stroke);
+  border-radius: 20px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font: 16px/1.5 system-ui, sans-serif;
+  z-index: 2147483647;
+}
+.payment-method-dialog > p { color: var(--muted); }
+.payment-method-dialog__option {
+  display: block;
+  width: 100%;
+  margin: 10px 0;
+  padding: 14px 12px;
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.payment-method-dialog__option.is-default { border-color: var(--stroke-strong); }
+.payment-method-dialog__cancel {
+  display: block;
+  width: 100%;
+  padding: 10px;
+  margin-top: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+html[data-theme="dark"] .payment-method-dialog {
+  background: #171719;
+  color: #f7f4ef;
+  border-color: rgba(255, 179, 71, .18);
+  box-shadow: 0 20px 90px rgba(0, 0, 0, .6);
+}
+html[data-theme="dark"] .payment-method-dialog > p,
+html[data-theme="dark"] .payment-method-dialog__cancel { color: #b6aca0; }
+html[data-theme="dark"] .payment-method-dialog__option {
+  background: #202024;
+  color: #f7f4ef;
+  border-color: rgba(255, 255, 255, .18);
+}
+
 html[data-theme="dark"] {
   color-scheme: dark;
   --modal-surface: #171719;

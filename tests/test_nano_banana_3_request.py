@@ -69,16 +69,18 @@ class RequestTests(unittest.IsolatedAsyncioTestCase):
     async def test_route_connects_coordinator_only_with_guard_patched(self):
         request = AsyncMock()
         request.form.return_value = form()
+        redis_client = object()
         with patch.dict("os.environ",{**ENV,"NABEX_STAGING_GENERATION_DISABLED":"0"}), \
              patch.object(api,"_nb3_generation_enabled",return_value=True), \
              patch.object(api,"supabase",object()), patch.object(api,"nb3_billing_client",object()), \
              patch.object(api,"resolve_nb3_billing_user",return_value=42), \
-             patch.object(api,"get_nb3_redis",new=AsyncMock(return_value=object())), \
+             patch("queue_redis._REDIS_CLIENT", redis_client), \
              patch.object(api,"submit_nb3",new=AsyncMock(return_value={"generation_id":"test","status":"queued"})) as submit, \
              patch.object(api,"add_tokens") as legacy, patch.object(api,"upload_bytes_to_supabase") as upload:
             result = await api.workspace_image_run(request,{"telegram_user_id":42})
         self.assertEqual(result["generation_id"],"test")
         self.assertEqual(submit.await_args.kwargs["request_id"],RID)
+        self.assertIs(submit.await_args.kwargs["redis"], redis_client)
         legacy.assert_not_called()
         upload.assert_not_called()
 

@@ -115,6 +115,28 @@ class ModelSurfaceParityTests(unittest.TestCase):
         self.assertNotIn("worker_workspace_media.main", entrypoint)
 
 
+    def test_kling45_workspace_preview_is_visible_but_server_locked(self):
+        frontend = _read("web_workspace_frontend/app.js")
+        api = _read("app/routers/web_workspace_api.py")
+        pricing = _read("kling45_pricing.py")
+        self.assertIn("kling45: {", frontend)
+        self.assertIn("name: 'Kling 4.5 · Preview'", frontend)
+        self.assertIn("state.video.provider === 'kling45'", frontend)
+        self.assertIn("state.me?.kling45_pilot_enabled !== true", frontend)
+        self.assertIn('os.getenv("KLING45_WORKSPACE_GENERATION_ENABLED", "0") == "1"', api)
+        self.assertIn('if provider == "kling45" and not KLING45_WORKSPACE_GENERATION_ENABLED:', api)
+        video_run = api.split('@router.post("/video/run")', 1)[1]
+        self.assertLess(
+            video_run.index('if provider == "kling45" and not KLING45_WORKSPACE_GENERATION_ENABLED:'),
+            video_run.index("seedance_price_limit = _workspace_seedance_price_limit"),
+        )
+        self.assertIn('"480p": 1', pricing)
+        self.assertIn('"1080p": 4', pricing)
+        self.assertIn("KLING45_ALLOWED_DURATIONS = range(3, 46)", pricing)
+        self.assertIn("durationKling45", frontend)
+        self.assertIn("resolutionKling45", frontend)
+        self.assertIn("Tokens were not charged.", api)
+
     def test_seedance25_workspace_tariff_is_approved_and_generation_is_opt_in(self):
         frontend = _read("web_workspace_frontend/app.js")
         workspace_api = _read("app/routers/web_workspace_api.py")
@@ -201,7 +223,7 @@ class ModelSurfaceParityTests(unittest.TestCase):
         billing = _read("seedance25_billing.py")
         self.assertIn("seedance25_enqueue_started = True", workspace_api)
         self.assertIn("seedance25_enqueue_confirmed = True", workspace_api)
-        self.assertIn("enqueue_state = await get_nb3_redis(", workspace_api)
+        self.assertIn("enqueue_state = await reliable_job_was_enqueued(", workspace_api)
         self.assertIn("if enqueue_state is not False:", workspace_api)
         self.assertIn("async def _workspace_seedance25_refund_confirmed(", workspace_api)
         self.assertIn("def _get_refund_ledger_row(", billing)
@@ -216,8 +238,8 @@ class ModelSurfaceParityTests(unittest.TestCase):
         run_video = _read("web_workspace_frontend/app.js").split("async function runVideo()", 1)[1].split("async function runImage()", 1)[0]
         accepted = "state.video.providerTaskId = data.task_id || data.generation_id || '';"
         generation_guard = "if (!state.video.generationId)"
-        request_key = "if (state.video.provider === 'happywan' || state.video.provider === 'seedance25') {"
-        rotate = "if (['happywan', 'seedance25'].includes(state.video.provider)) state.video.clientRequestId = '';"
+        request_key = "if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) {"
+        rotate = "if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) state.video.clientRequestId = '';"
         self.assertIn(request_key, run_video)
         self.assertIn("form.append('client_request_id', state.video.clientRequestId);", run_video)
         self.assertIn(accepted, run_video)

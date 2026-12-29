@@ -7,10 +7,12 @@ import json
 import os
 import re
 from pathlib import Path
+from threading import Lock
 from urllib.parse import urlparse
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.routing import APIRoute
 
@@ -18,7 +20,7 @@ from app.services import trend_service as svc
 from app.services import trend_finance as finance
 from app.services import trend_assets as assets
 from app.services.admin_auth import require_admin_request
-from app.services.workspace_auth import get_current_workspace_user, get_optional_workspace_user
+from app.services.workspace_auth import get_authenticated_workspace_user, get_current_workspace_user, get_optional_workspace_user
 
 
 class TrendRoute(APIRoute):
@@ -26,12 +28,15 @@ class TrendRoute(APIRoute):
         original = super().get_route_handler()
         async def handler(request: Request):
             try:
-                return await original(request)
+                response = await original(request)
+                if workshop_is_closed():
+                    response.headers["Cache-Control"] = "private, no-store"
+                return response
             except svc.TrendError as exc:
                 raise HTTPException(exc.status, str(exc)) from exc
             except assets.TrendAssetError as exc:
                 raise HTTPException(400, "Не удалось принять файл. Проверьте его формат, размер и доступ к тренду.") from exc
-            except HTTPException:
+            except (HTTPException, RequestValidationError):
                 raise
             except Exception as exc:
                 # RPC messages are mapped to safe user-facing errors. No stack,
@@ -43,6 +48,7 @@ class TrendRoute(APIRoute):
                     "TREND_CASH_BACKED_TOKENS_REQUIRED": (402, "Для авторской наценки нужны токены, купленные за деньги. Бонусные токены не подходят."),
                     "TREND_PRICE_CHANGED": (409, "Цена изменилась. Обновите расчёт."),
                     "TREND_FINANCIAL_CONFIG_CHANGED": (409, "Условия изменились. Обновите расчёт."),
+                    "workshop_wan3_active_buyer_card": (409, "Этот тренд уже запущен. Проверьте историю в Nabex и дождитесь завершения задачи."),
                     "TREND_IDEMPOTENCY_CONFLICT": (409, "Ключ запуска уже использован для другой операции."),
                     "TREND_UNAVAILABLE": (409, "Этот тренд временно недоступен."),
                     "TREND_MODEL_DISABLED": (409, "Этот тренд временно недоступен."),
@@ -100,31 +106,117 @@ def payload_object(payload):
     return payload
 
 
+def workshop_is_closed() -> bool:
+    return "TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS" in os.environ
+
+
+def require_workshop_admission(user: dict | None = Depends(get_optional_workspace_user)):
+    if not workshop_is_closed():
+        return
+    account_id = str((user or {}).get("workspace_user_id") or (user or {}).get("telegram_user_id") or "")
+    allowed = {value.strip() for value in os.environ["TREND_WORKSHOP_ALLOWED_ACCOUNT_IDS"].split(",")}
+    if not account_id.isdecimal() or account_id == "0" or account_id not in allowed:
+        raise HTTPException(403, "Мастерская доступна участникам закрытой беты.")
+
+
+_SEEDANCE_PILOT_ENV = "TREND_SEEDANCE_PILOT"
+_WAN3_PILOT_ENV = "TREND_WAN3_PILOT"
+_PILOT_FLAGS = {_SEEDANCE_PILOT_ENV: "seedance25", _WAN3_PILOT_ENV: "wan3"}
+_WAN3_SIGNED_IN_VERSIONS = {
+    "2f5f2c11-6f38-4ae1-ba77-28a040833b8e": "5205fe43-4aec-49ec-aae4-a81d0f9eee00",
+    "2a835a67-bdd3-4081-9e21-2a9e33d1c258": "981c7e4f-9865-46e5-a0a6-b7690e6c550a",
+}
+_MEETING_CARD = "de426c14-c2d8-40d3-a6b3-8eed0bd59d16"
+_MEETING_VERSION = "45fd7c42-8c89-4741-93cb-961e4887c1ee"
+_WAN3_MEETING_RELEASE = {**_WAN3_SIGNED_IN_VERSIONS, _MEETING_CARD: _MEETING_VERSION}
+
+
+def workshop_generation_enabled() -> bool:
+    value = os.getenv("TREND_GENERATION_ENABLED")
+    # Closed previews and limited pilots require an explicit generation opt-in.
+    if value is None and not workshop_is_closed() and not _PILOT_FLAGS.keys() & os.environ.keys():
+        return True
+    return (value or "").strip().lower() in {"1", "true", "on", "yes"}
+
+
+def require_workshop_generation():
+    if not workshop_generation_enabled():
+        raise HTTPException(503, "Новые генерации в Мастерской временно отключены.")
+
+
+def workshop_pilot(trend_id: str, user: dict) -> tuple[str, str] | None:
+    configured = _PILOT_FLAGS.keys() & os.environ.keys()
+    if not configured:
+        return None
+    if len(configured) != 1:
+        raise HTTPException(503, "Пилот Мастерской временно недоступен.")
+    flag = configured.pop()
+    raw = os.environ[flag]
+    try:
+        config = json.loads(raw)
+        accounts = config["workspace_account_ids"]
+        if not isinstance(accounts, list) or not accounts or any(
+            not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]*", value)
+            for value in accounts
+        ):
+            raise ValueError("invalid pilot accounts")
+        cards = config["cards"] if flag == _WAN3_PILOT_ENV else {config["trend_id"]: config["version_id"]}
+        if not isinstance(cards, dict) or not cards:
+            raise ValueError("invalid pilot cards")
+        versions = {str(UUID(card)): str(UUID(version)) for card, version in cards.items()}
+        if flag == _WAN3_PILOT_ENV and (
+            len(accounts) != (1 if config.get("single_account") is True else 2)
+            or len(set(accounts)) != len(accounts)
+            or len(cards) != len(versions) or len(set(versions.values())) != len(versions)
+            or (len(versions) != 2 and versions != _WAN3_MEETING_RELEASE)
+        ):
+            raise ValueError("Invalid Wan3 pilot audience or card versions")
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise HTTPException(503, "Пилот Мастерской временно недоступен.") from exc
+    account_id = str(user.get("workspace_user_id") or "")
+    signed_in_release = flag == _WAN3_PILOT_ENV and versions in (_WAN3_SIGNED_IN_VERSIONS, _WAN3_MEETING_RELEASE)
+    if signed_in_release and os.getenv("TREND_WAN3_MEETING_VERSION") == _MEETING_VERSION:
+        versions = _WAN3_MEETING_RELEASE
+    account_allowed = account_id in accounts or (signed_in_release and re.fullmatch(r"[1-9][0-9]*", account_id))
+    if not account_allowed or trend_id not in versions:
+        raise HTTPException(403, "Запуск доступен только участникам пилота Мастерской.")
+    return versions[trend_id], _PILOT_FLAGS[flag]
+
+
 @router.get("/api/trends/config")
 def public_config():
     result = svc.public_config()
     return result
 
 
-@router.get("/api/trends/models")
+@router.get("/api/trends/models", dependencies=[Depends(require_workshop_admission)])
 def model_registry(user: dict = Depends(get_current_workspace_user)):
     svc.require_creation()
     return {"items": svc.registry(creator=True)}
 
 
-@router.get("/api/trends")
+@router.get("/api/trends", dependencies=[Depends(require_workshop_admission)])
 def catalog(type: str = "", sort: str = "trending", q: str = "", category: str = "", offset: int = 0, cursor: int | None = None, limit: int = 24):
     sorts = {"all": "trending", "newest": "new", "most_liked": "loved", "favorites": "loved", "nabex": "featured"}
-    return svc.list_public(media_type=type, sort=sorts.get(sort, sort), q=q, category="", offset=cursor if cursor is not None else offset, limit=limit)
+    return svc.public_read("catalog", lambda: svc.list_public(
+        media_type=type, sort=sorts.get(sort, sort), q=q, category="",
+        offset=cursor if cursor is not None else offset, limit=limit,
+    ))
 
 
-@router.post("/api/trends/assets", dependencies=[Depends(mutation_guard)])
+@router.post("/api/trends/assets", dependencies=[Depends(require_workshop_admission), Depends(mutation_guard)])
 async def upload_asset(file: UploadFile = File(...), trend_id: str = Form(...), kind: str = Form(...), result_type: str = Form("image"), trend_version_id: str | None = Form(None), user: dict = Depends(get_current_workspace_user)):
     try:
         if kind not in assets.UPLOAD_KINDS:
             raise svc.TrendError("Загрузка демонстрационного результата запрещена.")
         if result_type not in {"image", "video", "audio"}:
             raise svc.TrendError("Неподдерживаемый тип файла.")
+        if kind == "input" and _WAN3_PILOT_ENV in os.environ:
+            require_workshop_generation()
+            pinned_version, _ = workshop_pilot(svc.entity_id(trend_id), user)
+            if trend_version_id and svc.entity_id(trend_version_id) != pinned_version:
+                raise svc.TrendError("Эта версия тренда недоступна в пилоте Мастерской.", 403)
+            trend_version_id = pinned_version
         await asyncio.to_thread(svc.config, required=True)
         if kind != "input":
             await asyncio.to_thread(svc.require_creation)
@@ -144,8 +236,27 @@ async def upload_asset(file: UploadFile = File(...), trend_id: str = Form(...), 
     return {key: row.get(key) for key in ("id", "kind", "result_type", "content_type", "size_bytes", "metadata")}
 
 
-@router.get("/api/trends/media/{asset_id}")
+_thumbnail_read = Lock()
+
+
+@router.get("/api/trends/media/{asset_id}", dependencies=[Depends(require_workshop_admission)])
 def published_media(asset_id: str, request: Request, display: str = ""):
+    # Recheck publication and ownership before every attempt, even on cache hits.
+    def read():
+        if display != "thumb":
+            return _read_published_media(asset_id, request, display)
+        # Bound contention per API process. Release before retry backoff.
+        if not _thumbnail_read.acquire(timeout=5):
+            raise HTTPException(503, "Thumbnail busy", headers={"Retry-After": "1"})
+        try:
+            return _read_published_media(asset_id, request, display)
+        finally:
+            _thumbnail_read.release()
+
+    return svc.public_read("thumbnail" if display == "thumb" else "media", read)
+
+
+def _read_published_media(asset_id: str, request: Request, display: str) -> Response:
     svc.config(required=True)
     row = svc.one("trend_assets", id=svc.entity_id(asset_id))
     if not row or row.get("deleted_at") or row.get("bucket") != assets.PUBLIC_BUCKET:
@@ -198,7 +309,7 @@ def operation_status(idempotency_key: str, user: dict = Depends(get_current_work
     return svc.safe_run(row)
 
 
-@router.get("/api/trends/creators/{creator_id}")
+@router.get("/api/trends/creators/{creator_id}", dependencies=[Depends(require_workshop_admission)])
 def public_creator(creator_id: int):
     svc.config(required=True)
     profile = svc.creator_profile(creator_id)
@@ -207,20 +318,69 @@ def public_creator(creator_id: int):
     return {**profile, "published_trends": len(rows), "likes_count": sum(int(r["likes_count"]) for r in rows), "successful_runs": sum(int(r["successful_runs"]) for r in rows), "items": [svc.public_trend(row, cache=cache) for row in rows]}
 
 
-@router.get("/api/trends/{slug}")
-def public_detail(slug: str, user: dict | None = Depends(get_optional_workspace_user)):
-    svc.config(required=True)
-    return svc.public_trend(svc.get_trend(slug), viewer_id=svc.uid(user) if user else None, detailed=True)
+@router.get("/api/trends/{slug}", dependencies=[Depends(require_workshop_admission)])
+def public_detail(slug: str, response: Response, user: dict | None = Depends(get_optional_workspace_user)):
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Cookie, Authorization"
+    viewer_id = svc.uid(user) if user else None
+
+    def read():
+        cache = {"settings": svc.config(required=True)}
+        trend = svc.get_trend(slug)
+        result = svc.public_trend(trend, viewer_id=viewer_id, detailed=True, cache=cache)
+        version = cache.get("versions", {}).get(result.get("current_version_id")) or {}
+        return result, version
+
+    result, version = svc.public_read("detail", read)
+    paused = not workshop_generation_enabled()
+    if _WAN3_PILOT_ENV in os.environ and not paused:
+        allowed = False
+        if user and result.get("available"):
+            try:
+                pilot = workshop_pilot(result["id"], user)
+                if pilot is not None:
+                    svc.require_pilot_recipe(version, *pilot)
+                    allowed = True
+            except (HTTPException, svc.TrendError):
+                # Admission is private. Denial must not hide the public preview.
+                pass
+        result = {**result, "generation_allowed": allowed}
+    return {**result, "generation_paused": paused}
 
 
-@router.post("/api/trends/{trend_id}/quote", dependencies=[Depends(mutation_guard)])
+@router.get("/api/trends/favorites/cards", dependencies=[Depends(require_workshop_admission)])
+def favorites(response: Response, cursor: int = Query(0, ge=0, le=10000),
+              trend_id: list[UUID] | None = Query(None, max_length=48),
+              user: dict = Depends(get_authenticated_workspace_user)):
+    # The same authenticated, read-only view as the like state on public detail.
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Cookie, Authorization"
+    viewer_id = svc.uid(user)
+    trend_ids = [str(value) for value in trend_id or []]
+    return svc.public_read("catalog", lambda: svc.favorite_cards(viewer_id, cursor=cursor, trend_ids=trend_ids))
+
+
+@router.post("/api/trends/{trend_id}/quote", dependencies=[Depends(require_workshop_admission), Depends(mutation_guard)])
 def quote(trend_id: str, payload: dict, user: dict = Depends(get_current_workspace_user)):
     payload_object(payload)
-    return svc.create_quote(svc.entity_id(trend_id), svc.uid(user), is_test=payload.get("test") is True)
+    trend_id = svc.entity_id(trend_id)
+    is_test = payload.get("test") is True
+    if not is_test and _WAN3_PILOT_ENV in os.environ:
+        require_workshop_generation()
+        pilot = workshop_pilot(trend_id, user)
+        return svc.create_quote(trend_id, svc.uid(user), pilot=pilot)
+    return svc.create_quote(trend_id, svc.uid(user), is_test=is_test)
 
 
-@router.post("/api/trends/{trend_id}/run", dependencies=[Depends(mutation_guard)])
+@router.post("/api/trends/{trend_id}/run", dependencies=[Depends(require_workshop_admission), Depends(require_workshop_generation), Depends(mutation_guard)])
 def run_trend(trend_id: str, payload: dict, user: dict = Depends(get_current_workspace_user)):
+    trend_id = svc.entity_id(trend_id)
+    pilot = workshop_pilot(trend_id, user)
+    if pilot is not None:
+        version, model = pilot
+        return svc.start_generation(
+            trend_id, svc.uid(user), payload_object(payload), pilot_version=version, pilot_model=model,
+        )
     return svc.start_generation(trend_id, svc.uid(user), payload_object(payload))
 
 
@@ -264,13 +424,24 @@ def report(trend_id: str, payload: dict, user: dict = Depends(get_current_worksp
 
 
 @router.get("/api/creator/trends")
-def creator_trends(user: dict = Depends(get_current_workspace_user)):
+def creator_trends(response: Response, user: dict = Depends(get_current_workspace_user),
+                   include_token_rewards: bool = False):
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "Cookie, Authorization"
     owner = svc.uid(user)
     rows = svc.rpc("creator_cards", user_id=owner) or []
     if isinstance(rows, dict):
         rows = [rows]
     cache = svc.projection_cache(rows, creator=True)
-    return {"items": [svc.creator_detail(row, cache=cache) for row in rows], "stats": svc.creator_stats(owner)}
+    result = {"items": [svc.creator_detail(row, cache=cache) for row in rows], "stats": svc.creator_stats(owner)}
+    if include_token_rewards:
+        try:
+            result["token_rewards"] = svc.rpc("author_token_summary", user_id=owner)
+        except svc.TrendError as error:
+            if error.status != 503:
+                raise
+            result["token_rewards"] = None
+    return result
 
 
 @router.post("/api/creator/trends", dependencies=[Depends(mutation_guard)])
@@ -288,8 +459,10 @@ def edit_trend(trend_id: str, payload: dict, user: dict = Depends(get_current_wo
     return svc.save_trend(user, payload_object(payload), trend_id=trend_id)
 
 
-@router.post("/api/creator/trends/{trend_id}/test-generate", dependencies=[Depends(mutation_guard)])
+@router.post("/api/creator/trends/{trend_id}/test-generate", dependencies=[Depends(require_workshop_admission), Depends(require_workshop_generation), Depends(mutation_guard)])
 def test_trend(trend_id: str, payload: dict, user: dict = Depends(get_current_workspace_user)):
+    if _PILOT_FLAGS.keys() & os.environ.keys():
+        raise HTTPException(403, "Авторские тестовые запуски в пилоте отключены.")
     return svc.start_generation(trend_id, svc.uid(user), payload_object(payload), is_test=True)
 
 
@@ -565,15 +738,15 @@ def shell(*, trend: dict | None = None, admin_page: bool = False, unavailable: s
         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin"})
 
 
-@page_router.get("/trends")
-@page_router.get("/trends.html")
+@page_router.get("/trends", dependencies=[Depends(require_workshop_admission)])
+@page_router.get("/trends.html", dependencies=[Depends(require_workshop_admission)])
 def trend_catalog_page():
     if not svc.public_config().get("marketplace_enabled"):
         return shell(unavailable="Мастерская трендов пока недоступна.")
     return shell()
 
 
-@page_router.get("/trend/{slug}")
+@page_router.get("/trend/{slug}", dependencies=[Depends(require_workshop_admission)])
 def trend_page(slug: str):
     try:
         svc.config(required=True)
@@ -590,7 +763,7 @@ def trend_admin_page():
 
 @page_router.get("/trends-sitemap.xml")
 def sitemap():
-    if not svc.public_config().get("marketplace_enabled"):
+    if workshop_is_closed() or not svc.public_config().get("marketplace_enabled"):
         return Response('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"/>', media_type="application/xml")
     rows = []
     last_id = None

@@ -105,6 +105,7 @@ class HappyWanTelegramHandlerE2ETests(unittest.IsolatedAsyncioTestCase):
         send_required = AsyncMock(return_value=7001)
         send_message = AsyncMock(return_value=7002)
         clear_after_enqueue = AsyncMock(return_value=None)
+        index_confirmed_job = AsyncMock()
 
         def tokens_for_seconds(*, resolution, duration, input_video_seconds=0, mode="auto", tier="standard"):
             rates = {"480P": 1, "720P": 2, "1080P": 4}
@@ -167,6 +168,7 @@ class HappyWanTelegramHandlerE2ETests(unittest.IsolatedAsyncioTestCase):
             "tg_send_message": send_message,
             "_seedance25_send_required": send_required,
             "_seedance_clear_session_after_enqueue": clear_after_enqueue,
+            "_tg_index_confirmed_video_job": index_confirmed_job,
         }
         _extract_main_functions(
             {
@@ -236,6 +238,7 @@ class HappyWanTelegramHandlerE2ETests(unittest.IsolatedAsyncioTestCase):
         ))
         stream_key = queue_redis._reliable_stream_key(self.queue_name)
         self.assertEqual(await self.redis.xlen(stream_key), 1)
+        index_confirmed_job.assert_awaited_once()
 
         # Step 3: a repeated callback with the same nonce is idempotent:
         # one debit and one Redis stream entry remain.

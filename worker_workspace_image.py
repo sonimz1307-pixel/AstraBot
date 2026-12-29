@@ -1,9 +1,13 @@
 import asyncio
+from siteimage_pause import SiteImagePause
+
 import base64
 import json
 import os
 import time
 from io import BytesIO
+from media_files import MediaFiles
+from typing import BinaryIO, Union
 from uuid import uuid4
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -28,6 +32,7 @@ from app.services.legnext_midjourney import (
     get_midjourney_job,
 )
 from app.services.workspace_worker_jobs import process_workspace_image_job, settle_image26_failure, settle_nb3_failure
+from nano_pro_queue import consume_nano_pro
 from nano_banana_3_queue import nb3_worker, NB3_QUEUE
 from nano_banana_3_feature_flags import worker_enabled as nb3_worker_enabled
 from gpt_image_26_queue import image26_worker, IMAGE26_QUEUE
@@ -199,7 +204,7 @@ def _document_reply_markup(reply_markup: Optional[dict]) -> Optional[dict]:
 
 async def tg_send_document_bytes(
     chat_id: int,
-    doc_bytes: bytes,
+    doc_bytes: Union[bytes, BinaryIO],
     *,
     filename: str = "file.jpg",
     caption: Optional[str] = None,
@@ -373,6 +378,7 @@ async def _prepare_nano_banana_2_lite_reference_urls(
             continue
         payload = await _download_telegram_file_bytes(clean_file_id)
         _add_url(_upload_nano_banana_2_lite_tg_ref(user_id=user_id, payload=payload, idx=idx))
+        del payload
 
     return urls[:max_refs]
 
@@ -390,7 +396,7 @@ async def _wait_for_midjourney_job(job_id: str, *, poll_interval_sec: float = 3.
         await asyncio.sleep(poll_interval_sec)
 
 
-def _make_midjourney_grid(image_items: List[Tuple[bytes, str]]) -> bytes:
+def _make_midjourney_grid(image_items: List[Tuple[Union[bytes, BinaryIO], str]]) -> bytes:
     """Create a 2x2 preview grid for the Telegram gallery."""
     from PIL import Image, ImageDraw  # type: ignore
 
@@ -405,7 +411,7 @@ def _make_midjourney_grid(image_items: List[Tuple[bytes, str]]) -> bytes:
 
     for idx, (payload, _ext) in enumerate(image_items[:4], start=1):
         ox, oy = positions[idx - 1]
-        with Image.open(BytesIO(payload)) as source:
+        with Image.open(BytesIO(payload) if isinstance(payload, bytes) else payload) as source:
             with source.convert("RGB") as img:
                 img.thumbnail((cell, cell), Image.LANCZOS)
                 x = ox + (cell - img.width) // 2
@@ -504,6 +510,7 @@ async def process_telegram_midjourney_job(job: Dict[str, Any]) -> None:
             except asyncio.TimeoutError:
                 continue
 
+    originals = MediaFiles(follow_redirects=True)
     progress_task = asyncio.create_task(_progress_loop())
 
     try:
@@ -548,18 +555,20 @@ async def process_telegram_midjourney_job(job: Dict[str, Any]) -> None:
         if not image_urls:
             raise LegnextMidjourneyError("Midjourney completed without image URLs")
 
-        image_items: List[Tuple[bytes, str]] = []
+        image_items: List[Tuple[Union[bytes, BinaryIO], str]] = []
         image_entries: List[Dict[str, str]] = []
         for idx, url in enumerate(image_urls[:4], start=1):
-            payload = await _download_bytes(url)
+            original = await originals.get(url)
+            payload = original.read()
             ext = _detect_image_ext_from_bytes(payload, fallback="jpg")
-            image_items.append((payload, ext))
+            image_items.append((original, ext))
             try:
                 stored_url = _upload_midjourney_tg_asset(user_id=user_id, payload=payload, ext=ext, prefix=f"image_{idx}")
             except Exception as upload_exc:
                 print(f"[workspace_image] Midjourney original upload failed idx={idx}: {upload_exc}", flush=True)
                 stored_url = str(url or "").strip()
             image_entries.append({"url": stored_url, "ext": ext})
+            del payload
 
         if not image_items:
             raise LegnextMidjourneyError("Midjourney images could not be downloaded")
@@ -592,7 +601,7 @@ async def process_telegram_midjourney_job(job: Dict[str, Any]) -> None:
         session_token = await register_midjourney_session(session_payload)
         if session_token:
             image_items.clear()
-            payload = b""
+            originals.close()
 
         stop.set()
         try:
@@ -639,6 +648,7 @@ async def process_telegram_midjourney_job(job: Dict[str, Any]) -> None:
             )
             for idx, (payload, ext) in enumerate(image_items[:4], start=1):
                 try:
+                    payload.seek(0)
                     await tg_send_document_bytes(chat_id, payload, filename=f"midjourney_{idx}.{ext or 'jpg'}", caption=f"⬇️ Midjourney оригинал #{idx}")
                 except Exception as send_exc:
                     print(f"[workspace_image] Midjourney fallback original send failed idx={idx}: {send_exc}", flush=True)
@@ -673,6 +683,8 @@ async def process_telegram_midjourney_job(job: Dict[str, Any]) -> None:
             except Exception:
                 pass
         await tg_send_message(chat_id, text)
+    finally:
+        originals.close()
 
 
 async def process_telegram_nano_banana_2_lite_job(job: Dict[str, Any]) -> None:
@@ -1088,6 +1100,9 @@ async def _process_midjourney_tg_queue_job(job: Dict[str, Any]) -> None:
     print(f"[workspace_image] skipped unsupported Midjourney kind={kind} job={job.get('job_id')}", flush=True)
 
 
+siteimage_pause = SiteImagePause()
+
+
 async def _run_acquired_job(
     *,
     job: Dict[str, Any],
@@ -1100,6 +1115,7 @@ async def _run_acquired_job(
     except Exception as exc:
         print(f"[workspace_image] unhandled job error queue={queue_label} job={job.get('job_id')}: {exc}", flush=True)
     finally:
+        siteimage_pause.finished("redis")
         sem.release()
 
 
@@ -1114,7 +1130,7 @@ async def _consume_queue(
     while True:
         await sem.acquire()
         try:
-            job: Optional[Dict[str, Any]] = await dequeue_job(timeout_sec=10, queue_names=[queue_name])
+            job: Optional[Dict[str, Any]] = await siteimage_pause.receive("redis", dequeue_job, timeout_sec=10, queue_names=[queue_name])
         except Exception as exc:
             sem.release()
             print(f"[workspace_image] dequeue crashed queue={queue_label}: {exc}", flush=True)
@@ -1439,12 +1455,14 @@ async def main() -> None:
         raise RuntimeError("Nano Banana 3 reliable queue must be isolated")
 
     consumers = [
+        siteimage_pause.serve(),
+        *([consume_nano_pro(pause=siteimage_pause)] if os.getenv("NANO_PRO_RELIABLE_WORKER") == "1" else []),
         nb3_worker(
             _process_nb3_queue_job,
             settle_failure=_settle_nb3_queue_failure,
-            enabled=nb3_worker_enabled(),
+            enabled=nb3_worker_enabled(), pause=siteimage_pause,
         ),
-        image26_worker(_process_image26_queue_job, settle_failure=_settle_image26_queue_failure),
+        image26_worker(_process_image26_queue_job, settle_failure=_settle_image26_queue_failure, pause=siteimage_pause),
         _consume_queue(
             queue_name=WORKSPACE_IMAGE_QUEUE_NAME,
             sem=image_sem,
@@ -1493,8 +1511,8 @@ async def main() -> None:
     if same_seedream5_queue:
         image_trend_models.append('seedream_5_pro')
     else:
-        consumers.append(run_model_group('seedream5', ['seedream_5_pro'], seedream5_sem, WORKSPACE_SEEDREAM5_CONCURRENCY))
-    consumers.append(run_model_group('image', image_trend_models, image_sem, WORKSPACE_IMAGE_CONCURRENCY))
+        consumers.append(run_model_group('seedream5', ['seedream_5_pro'], seedream5_sem, WORKSPACE_SEEDREAM5_CONCURRENCY, pause=siteimage_pause))
+    consumers.append(run_model_group('image', image_trend_models, image_sem, WORKSPACE_IMAGE_CONCURRENCY, pause=siteimage_pause))
     await asyncio.gather(*consumers)
 
 

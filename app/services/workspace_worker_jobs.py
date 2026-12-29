@@ -9,6 +9,7 @@ import httpx
 
 from nano_banana_2_piapi import handle_nano_banana_2
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
+from app.services import nano_banana_pro_billing
 from nano_banana_2_lite_kie import handle_nano_banana_2_lite
 from gpt_image_2_kie import handle_gpt_image_2_kie
 from gpt_image_26_kie import GPTImage26KIEPendingError, handle_gpt_image_26_kie
@@ -256,9 +257,25 @@ async def process_workspace_video_job(job: Dict[str, Any], on_provider_task_id: 
     if not generation_id or not user_id:
         raise RuntimeError("workspace_video_run job missing generation_id/user_id")
 
+    seedance_backend = str(job.get("seedance_backend") or "kie")
+    resume_task_id = str(job.get("resume_task_id") or "")
+    if seedance_backend == "toapis":
+        from seedance_standard_toapis import recorded_task
+
+        existing = ww.get_workspace_generation_row(user_id, generation_id)
+        if existing and existing.get("status") in {"completed", "failed", "cancelled"}:
+            return existing.get("status") == "completed"
+        resume_task_id = resume_task_id or await recorded_task(str(job.get("job_id") or generation_id)) or ""
+
     ww._update_workspace_generation(generation_id, {"status": "processing", "error_message": None, "updated_at": ww._utc_now_iso()})
 
     provider_name = str(job.get("provider") or "").strip()
+    if seedance_backend == "toapis" and resume_task_id:
+        # Accepted requests no longer need their source media to finish.
+        job = {**job, **dict.fromkeys((
+            "start_frame_url", "end_frame_url", "last_frame_url", "avatar_image_url", "motion_video_upload_id",
+            "reference_image_urls", "reference_audio_upload_ids", "reference_video_upload_ids",
+        ))}
     start_frame_url = str(job.get("start_frame_url") or "").strip() or None
     start_frame = None if provider_name in {"grok", "happywan"} else await _download_optional_bytes(start_frame_url)
     end_frame = await _download_optional_bytes(job.get("end_frame_url"))
@@ -354,8 +371,9 @@ async def process_workspace_video_job(job: Dict[str, Any], on_provider_task_id: 
         charge_tokens=int(job.get("charge_tokens") or 0),
         charge_ref_id=str(job.get("charge_ref_id") or ""),
         refund_reason=str(job.get("refund_reason") or "workspace_video_refund"),
-        resume_task_id=str(job.get("resume_task_id") or ""),
+        resume_task_id=resume_task_id,
         provider_task_id_callback=on_provider_task_id,
+        seedance_backend=seedance_backend,
     )
     return bool(result)
 
@@ -435,6 +453,101 @@ async def process_workspace_switchx_ref_job(job: Dict[str, Any]) -> None:
                 pass
         ww._mark_workspace_image_generation_failed(generation_id, str(e), error_code="provider_error")
 
+
+
+async def process_tg_kling45_video_job(
+    job: Dict[str, Any],
+    *,
+    on_provider_task_id: Optional[Callable[[str], Any]] = None,
+) -> bool:
+    """Process one Telegram Kling 4.5 job; ambiguous provider outcomes are never refunded."""
+    from kling45_billing import refund_kling45_once
+    from kling45_kie import Kling45KieError, Kling45TaskFailedError, Kling45TaskPendingError
+    from kling45_pricing import (
+        normalize_kling45_price_duration,
+        normalize_kling45_price_resolution,
+    )
+    from kling45_runner import run_kling45_task_and_wait
+
+    chat_id = int(job.get("chat_id") or 0)
+    user_id = int(job.get("user_id") or 0)
+    job_id = str(job.get("job_id") or "").strip()
+    charge_ref_id = str(job.get("charge_ref_id") or "").strip()
+    charge_tokens = int(job.get("charge_tokens") or 0)
+    if not chat_id or not user_id or not job_id or not charge_ref_id or charge_tokens <= 0:
+        raise RuntimeError("tg_kling45_video_run missing chat/user/job/verified charge data")
+
+    prompt = str(job.get("prompt") or "").strip()
+    duration = normalize_kling45_price_duration(job.get("duration") or 5)
+    resolution = normalize_kling45_price_resolution(job.get("resolution") or "1080p")
+    aspect_ratio = str(job.get("aspect_ratio") or "16:9").strip()
+    start_frame_url = str(job.get("start_frame_url") or "").strip() or None
+    end_frame_url = str(job.get("end_frame_url") or "").strip() or None
+    resume_task_id = str(job.get("resume_task_id") or job.get("provider_task_id") or "").strip()
+
+    if not prompt:
+        raise RuntimeError("Kling 4.5 prompt is required")
+    if end_frame_url and not start_frame_url:
+        raise RuntimeError("Kling 4.5 end frame requires a start frame")
+    if not resume_task_id and on_provider_task_id is None:
+        raise RuntimeError("Kling 4.5 requires a durable provider taskId callback")
+
+    try:
+        _task_id, _raw_task, video_url = await run_kling45_task_and_wait(
+            prompt=prompt,
+            duration=duration,
+            resolution=resolution,
+            aspect_ratio=aspect_ratio,
+            start_frame_url=start_frame_url,
+            end_frame_url=end_frame_url,
+            resume_task_id=resume_task_id,
+            on_task_id=on_provider_task_id,
+        )
+        if not video_url:
+            raise Kling45TaskPendingError("Kling 4.5 completed without a confirmed result URL")
+        try:
+            await _tg_send_video_url(chat_id, video_url, caption="✅ Kling 4.5 готов")
+        except Exception as exc:
+            # Delivery can be retried by querying the same persisted provider task.
+            raise Kling45TaskPendingError(f"Kling 4.5 result delivery needs retry: {exc}") from exc
+        return True
+    except Kling45TaskFailedError as exc:
+        refunded = await asyncio.to_thread(
+            refund_kling45_once,
+            user_id,
+            charge_tokens,
+            ref_id=charge_ref_id,
+            meta={"origin": "telegram_kling45", "job_id": job_id,
+                  "stage": "provider_terminal_fail", "error": str(exc)[:300]},
+        )
+        if not refunded:
+            raise RuntimeError("Kling 4.5 terminal failure refund was not confirmed") from exc
+        try:
+            await _tg_send_message(chat_id, f"❌ Kling 4.5 не смог создать видео. Токены возвращены.\\n{str(exc)[:700]}")
+        except Exception:
+            pass
+        return False
+    except Kling45TaskPendingError:
+        # Keep the original debit and the same task. The reliable worker owns recovery.
+        raise
+    except Kling45KieError as exc:
+        # A non-pending adapter error is a definite local validation/auth/HTTP rejection;
+        # no provider task was accepted, so refund the exact source debit.
+        refunded = await asyncio.to_thread(
+            refund_kling45_once,
+            user_id,
+            charge_tokens,
+            ref_id=charge_ref_id,
+            meta={"origin": "telegram_kling45", "job_id": job_id,
+                  "stage": "provider_rejected", "error": str(exc)[:300]},
+        )
+        if not refunded:
+            raise RuntimeError("Kling 4.5 provider rejection refund was not confirmed") from exc
+        try:
+            await _tg_send_message(chat_id, f"❌ Kling 4.5 отклонил запрос. Токены возвращены.\\n{str(exc)[:700]}")
+        except Exception:
+            pass
+        return False
 
 
 async def process_tg_happywan_video_job(
@@ -1203,6 +1316,8 @@ async def process_workspace_tts_job(job: Dict[str, Any]) -> None:
             },
         )
     except Exception as e:
+        if job.get("free_tts_consumed") is True:
+            release_free_usage(user_id, FEATURE_TTS)
         ww._mark_workspace_voice_generation_failed(generation_id, str(e), error_code="provider_error")
 
 
@@ -1428,19 +1543,38 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
             nb3_model, nb3_resolution,
         ))
 
-    source_image_urls = [str(item or "").strip() for item in (job.get("source_image_urls") or []) if str(item or "").strip()]
-    source_image = None if (provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_26", "nano_banana_3", "gpt_image_2_kie", "seedream_5_pro"} and source_image_urls) else await _download_optional_bytes(job.get("source_image_url"))
-    base_image = await _download_optional_bytes(job.get("base_image_url"))
+    nbp_billing_user_id = job.get("nbp_billing_user_id")
+    if nbp_billing_user_id:
+        if provider != "nano_banana_pro_new" or resolution not in {"1K", "2K"} or charge_ref_id != generation_id:
+            raise RuntimeError("Invalid Nano Banana Pro billing evidence")
+        try:
+            claimed = await asyncio.to_thread(nano_banana_pro_billing.claim, nbp_billing_user_id, charge_ref_id, resolution)
+        except nano_banana_pro_billing.NanoBananaProPackRevoked:
+            await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, charge_ref_id, unclaimed_only=True)
+            ww._mark_workspace_image_generation_failed(
+                generation_id, "За пакет 1K вернули оплату. Генерация отменена.", error_code="pack_refunded",
+            )
+            return
+        if not claimed:
+            return
 
-    ww._update_workspace_image_generation(
-        generation_id,
-        {
-            "status": "processing",
-            "error_code": None,
-            "error_message": None,
-            "updated_at": ww._utc_now_iso(),
-        },
-    )
+    try:
+        source_image_urls = [str(item or "").strip() for item in (job.get("source_image_urls") or []) if str(item or "").strip()]
+        source_image = None if (provider in {"nano_banana_2_lite", "nano_banana_pro_new", "gpt_image_2", "gpt_image_26", "nano_banana_3", "gpt_image_2_kie", "seedream_5_pro"} and source_image_urls) else await _download_optional_bytes(job.get("source_image_url"))
+        base_image = await _download_optional_bytes(job.get("base_image_url"))
+        ww._update_workspace_image_generation(
+            generation_id,
+            {
+                "status": "processing",
+                "error_code": None,
+                "error_message": None,
+                "updated_at": ww._utc_now_iso(),
+            },
+        )
+    except Exception:
+        if nbp_billing_user_id:
+            await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, charge_ref_id)
+        raise
 
     try:
         before_image_url: Optional[str] = None
@@ -1715,6 +1849,7 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 source_image_urls=source_image_urls,
                 resolution=resolution,
                 aspect_ratio=aspect_ratio,
+                require_toapis=bool(nbp_billing_user_id),
             )
         else:
             raise RuntimeError(f"Unsupported workspace image provider: {provider}")
@@ -1771,7 +1906,9 @@ async def process_workspace_image_job(job: Dict[str, Any], on_provider_task_id: 
                 "updated_at": ww._utc_now_iso(),
             })
             raise
-        if charge_tokens > 0:
+        if nbp_billing_user_id:
+            await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, charge_ref_id)
+        elif charge_tokens > 0:
             try:
                 try:
                     ww.add_tokens(user_id, charge_tokens, reason=refund_reason, ref_id=charge_ref_id or ww.uuid4().hex, meta={"origin": "workspace_image", "error": str(e)[:300], "generation_id": generation_id})

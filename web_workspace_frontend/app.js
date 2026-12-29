@@ -9,7 +9,11 @@ const DEFAULT_ME = JSON.parse(localStorage.getItem('astrabot:me') || 'null');
 const DEFAULT_VIDEO_STATE = JSON.parse(localStorage.getItem('astrabot:videoState') || '{}');
 const DEFAULT_IMAGE_STATE = JSON.parse(localStorage.getItem('astrabot:imageState') || '{}');
 const DEFAULT_VOICE_STATE = JSON.parse(localStorage.getItem('astrabot:voiceState') || '{}');
-const VOICE_FIXED_OUTPUT_FORMAT = 'mp3_44100_192';
+const VOICE_FIXED_OUTPUT_FORMAT = 'mp3_44100_128';
+const VOICE_MODEL_OPTIONS = [
+  ['eleven_multilingual_v2', 'Eleven Multilingual v2'],
+  ['eleven_turbo_v2_5', 'Eleven Turbo v2.5'],
+];
 const DEFAULT_VOICE_HISTORY_STATE = JSON.parse(localStorage.getItem('astrabot:voiceHistoryState') || '{}');
 const DEFAULT_MUSIC_STATE = JSON.parse(localStorage.getItem('astrabot:musicState') || '{}');
 const DEFAULT_MUSIC_HISTORY_STATE = JSON.parse(localStorage.getItem('astrabot:musicHistoryState') || '{}');
@@ -413,7 +417,7 @@ video: {
   },
   voice: {
     voiceId: DEFAULT_VOICE_STATE.voiceId || '',
-    modelId: DEFAULT_VOICE_STATE.modelId || 'eleven_multilingual_v2',
+    modelId: supportedVoiceModel(DEFAULT_VOICE_STATE.modelId),
     outputFormat: VOICE_FIXED_OUTPUT_FORMAT,
     languageCode: DEFAULT_VOICE_STATE.languageCode || 'ru',
     manualVoiceSettings: !!DEFAULT_VOICE_STATE.manualVoiceSettings,
@@ -763,6 +767,19 @@ const VIDEO_REGISTRY = {
         backend: 'live',
         modes: {
           text_to_video: { name: 'Text → Video', fields: ['prompt', 'durationSora', 'aspectRatioSora'] },
+        },
+      },
+    },
+  },
+  kling45: {
+    name: 'Kling 4.5 · Preview',
+    models: {
+      'kling-4.5-preview': {
+        name: 'Kling 4.5 Preview',
+        backend: 'preview',
+        modes: {
+          text_to_video: { name: 'Text → Video', fields: ['prompt', 'durationKling45', 'resolutionKling45', 'aspectRatioKling45'] },
+          image_to_video: { name: 'Image → Video', fields: ['startFrame', 'prompt', 'durationKling45', 'resolutionKling45'] },
         },
       },
     },
@@ -1725,6 +1742,14 @@ function voiceSettingsBadge(value, digits = 2) {
   return num.toFixed(digits).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
 }
 
+function supportedVoiceModel(modelId) {
+  return VOICE_MODEL_OPTIONS.some(([id]) => id === modelId) ? modelId : VOICE_MODEL_OPTIONS[0][0];
+}
+
+function voiceLanguageForRequest() {
+  return state.voice.modelId === 'eleven_turbo_v2_5' ? (state.voice.languageCode || 'auto') : 'auto';
+}
+
 function voiceLanguageLabel(languageCode = '') {
   const map = {
     auto: 'Авто',
@@ -1749,7 +1774,7 @@ function voiceLanguageLabel(languageCode = '') {
 
 function voiceOutputLabel(outputFormat = '') {
   const map = {
-    mp3_44100_128: 'MP3 · 44.1 kHz · 128 kbps',
+    mp3_44100_128: 'MP3',
     mp3_44100_192: 'MP3 · 44.1 kHz · 192 kbps',
     pcm_44100: 'PCM · 44.1 kHz',
   };
@@ -1846,7 +1871,7 @@ function applyVoiceHistoryItemToWorkspace(item, options = {}) {
   state.voice.lastGeneratedAt = item.completed_at || item.created_at || '';
   state.voice.isGenerating = false;
   if (item.voice_id) state.voice.voiceId = item.voice_id;
-  if (item.model) state.voice.modelId = item.model;
+  if (item.model) state.voice.modelId = supportedVoiceModel(item.model);
   state.voice.outputFormat = VOICE_FIXED_OUTPUT_FORMAT;
   if (item.text) state.voice.text = item.text;
   saveState();
@@ -2388,7 +2413,8 @@ function syncImageSelection() {
   if (!modeIds.includes(state.image.mode)) state.image.mode = modeIds[0];
 
   if (state.image.provider === 'nano_banana_2' || state.image.provider === 'nano_banana_pro_new') {
-    if (!['2K', '4K'].includes(String(state.image.resolution || '2K'))) state.image.resolution = '2K';
+    const allowedSizes = state.image.provider === 'nano_banana_pro_new' ? ['1K', '2K', '4K'] : ['2K', '4K'];
+    if (!allowedSizes.includes(String(state.image.resolution || '2K'))) state.image.resolution = '2K';
     const allowedAspect = state.image.mode === 'image_to_image'
       ? ['match_input_image', '16:9', '9:16', '1:1', '4:5']
       : ['16:9', '9:16', '1:1', '4:5'];
@@ -2672,6 +2698,46 @@ async function loadImage26Tariffs() {
   finally { image26TariffsPending = null; }
 }
 
+let nbpNewTariffs = null;
+let nbpPackCheckoutPending = false;
+
+async function loadNbpNewTariffs() {
+  try {
+    const res = await apiFetch('/api/workspace/image/nano-banana-pro-new/tariffs', { cache: 'no-store' });
+    const data = res.ok ? await res.json() : null;
+    nbpNewTariffs = data?.enabled === true ? data : null;
+    if (nbpNewTariffs && new URLSearchParams(location.search).get('nbp-pack') === '1') {
+      state.view = 'workspace';
+      state.studio = 'image';
+      Object.assign(state.image, { provider: 'nano_banana_pro_new', resolution: '1K', panel: 'params' });
+    }
+  } catch {
+    nbpNewTariffs = null;
+  }
+}
+
+function usingNbp1kPack() {
+  return !!nbpNewTariffs && state.image.provider === 'nano_banana_pro_new' && state.image.resolution === '1K';
+}
+
+async function checkoutNbp1kPack() {
+  if (!usingNbp1kPack() || nbpPackCheckoutPending) return;
+  nbpPackCheckoutPending = true;
+  try {
+    const res = await apiFetch('/api/workspace/topup/nano-banana-pro-1k/create', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ return_url: location.origin + '/' }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.confirmation_url) throw new Error(data.detail || 'Не удалось создать счёт.');
+    location.assign(data.confirmation_url);
+  } catch (err) {
+    toast('error', 'Пакет 1K', err.message);
+  } finally {
+    nbpPackCheckoutPending = false;
+  }
+}
+
 function imageRunCost() {
   syncImageSelection();
   switch (state.image.provider) {
@@ -2682,6 +2748,8 @@ function imageRunCost() {
     case 'nano_banana_pro':
       return 2;
     case 'nano_banana_pro_new':
+      if (nbpNewTariffs && state.image.resolution === '2K') return nbpNewTariffs.tokens_2k;
+      if (usingNbp1kPack()) return 0;
       return String(state.image.resolution || '2K') === '4K' ? 2 : 1;
     case 'seedream':
       return state.image.mode === 't2i' ? 0 : 1;
@@ -2715,6 +2783,7 @@ function imageRunButtonLabel() {
     return nb3LiveAvailable && cost ? `Сгенерировать · ${cost} ток.` : 'Запуск отключён';
   }
   if (state.image.isGenerating) return 'Генерация...';
+  if (usingNbp1kPack()) return 'Сгенерировать · 1 изображение из пакета';
   const cost = imageRunCost();
   if (state.image.provider === 'gpt_image_26' && cost === null) return 'Получить тариф';
   return cost > 0 ? `Сгенерировать · ${cost} ток.` : 'Сгенерировать';
@@ -2765,6 +2834,17 @@ function syncVideoSelection() {
     if (!allowedAspectRatios.includes(String(state.video.aspectRatio || ''))) state.video.aspectRatio = '16:9';
     state.video.resolution = state.video.model === 'seedance25-480p' ? '480p' : '720p';
     state.video.enableAudio = true;
+  }
+  if (provider === 'kling45' && state.me?.kling45_pilot_enabled === true) {
+    state.video.duration = '5';
+    state.video.resolution = state.me.kling45_1080p_enabled === true && state.video.resolution === '1080p' ? '1080p' : '480p';
+  }
+  if (provider === 'kling45') {
+    const duration = Number(state.video.duration || 5);
+    state.video.duration = String(Number.isInteger(duration) && duration >= 3 && duration <= 45 ? duration : 5);
+    const resolution = String(state.video.resolution || '').toLowerCase();
+    state.video.resolution = ['480p', '1080p'].includes(resolution) ? resolution : '1080p';
+    if (!['auto', '21:9', '16:9', '4:3', '1:1', '3:4', '9:16'].includes(String(state.video.aspectRatio || '').toLowerCase())) state.video.aspectRatio = '16:9';
   }
   if (provider === 'pixverse_c1') {
     state.video.duration = normalizePixVerseDurationValue(state.video.duration || '5');
@@ -3208,6 +3288,23 @@ function getKling3NewElements() {
 
 function getVideoRunCost() {
   syncVideoSelection();
+  if (state.video.provider === 'kling45') {
+    if (state.me?.kling45_pilot_enabled === true) {
+      const resolution = state.video.resolution;
+      const tokens = resolution === '1080p' ? 20 : 5;
+      return { known: true, tokens, label: `${tokens} ток.`, helper: `${resolution}, 5 секунд.` };
+    }
+    const resolution = String(state.video.resolution || '1080p').toLowerCase();
+    const durationValue = Math.max(3, Math.min(45, Number(state.video.duration || 5)));
+    const rate = resolution === '480p' ? 1 : 4;
+    const tokens = Math.ceil(rate * durationValue);
+    return {
+      known: false,
+      tokens,
+      label: `🔒 ${tokens} ток.`,
+      helper: `Kling 4.5 Preview · ${resolution} · ${rate} ток./сек, ${durationValue} сек. Тариф предварительный; запуск заблокирован до подключения Workspace API и проверки биллинга.`,
+    };
+  }
   if (state.video.provider === 'happywan') {
     const resolution = String(state.video.resolution || '720P').toUpperCase();
     const rate = HAPPYWAN_NABEX_TOKENS_PER_SECOND[resolution] || HAPPYWAN_NABEX_TOKENS_PER_SECOND['720P'];
@@ -3353,10 +3450,11 @@ function getVideoRunCost() {
 
 function isVideoRunLocked() {
   const status = String(state.video.lastStatus || '').toLowerCase();
-  return !!state.video.isGenerating || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
+  return !!state.video.isGenerating || (state.video.provider === 'kling45' && state.me?.kling45_pilot_enabled !== true) || (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) || (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) || (!!state.video.generationId && !state.video.outputUrl && !isVideoTaskFinished(status));
 }
 
 function videoRunButtonLabel() {
+  if (state.video.provider === 'kling45') return getVideoRunCost().label;
   if (state.video.provider === 'happywan' && HAPPYWAN_PREVIEW) return getVideoRunCost().label;
   if (state.video.provider === 'seedance25' && SEEDANCE25_PREVIEW) return getVideoRunCost().label;
   if (isVideoRunLocked()) return '⏳ Генерация...';
@@ -4418,7 +4516,7 @@ function mobilePrimaryRunMeta() {
         disabled: !nb3LiveAvailable || !!state.image.isGenerating, runnable: nb3LiveAvailable };
     }
     const cost = imageRunCost();
-    const label = state.image.isGenerating ? 'Идёт…' : (cost > 0 ? `${cost} ток.` : 'Запуск');
+    const label = state.image.isGenerating ? 'Идёт…' : (usingNbp1kPack() ? '1 из пакета' : (cost > 0 ? `${cost} ток.` : 'Запуск'));
     return { label, icon: state.image.isGenerating ? '⏳' : '✦', disabled: !!state.image.isGenerating, runnable: true };
   }
   if (state.studio === 'voice') {
@@ -6039,11 +6137,7 @@ function renderVoiceInspector() {
   const voices = Array.isArray(state.voice.voices) ? state.voice.voices : [];
   const historyItems = Array.isArray(state.voiceHistory.items) ? state.voiceHistory.items : [];
   const selectedHistoryId = String(state.voiceHistory.selectedId || '').trim();
-  const modelOptions = [
-    ['eleven_multilingual_v2', 'Eleven Multilingual v2'],
-    ['eleven_flash_v2_5', 'Eleven Flash v2.5'],
-    ['eleven_turbo_v2_5', 'Eleven Turbo v2.5'],
-  ];
+  const languageCode = voiceLanguageForRequest();
   const languageOptions = [
     ['auto', 'Авто'],
     ['ru', 'Русский'],
@@ -6081,10 +6175,10 @@ function renderVoiceInspector() {
 
     <div class="inspector-card voice-config-card">
       <div class="voice-config-grid">
-        ${fieldSelect('Модель', 'voice_modelId', state.voice.modelId, modelOptions)}
-        ${fieldSelect('Язык', 'voice_languageCode', state.voice.languageCode || 'auto', languageOptions)}
+        ${fieldSelect('Модель', 'voice_modelId', state.voice.modelId, VOICE_MODEL_OPTIONS)}
+        ${state.voice.modelId === 'eleven_turbo_v2_5' ? fieldSelect('Язык', 'voice_languageCode', languageCode, languageOptions) : ''}
       </div>
-      <div class="help-text" style="margin-top:12px;">Текущий голос: <strong>${escapeHtml(selectedVoice?.name || 'не выбран')}</strong> · Язык: <strong>${escapeHtml(voiceLanguageLabel(state.voice.languageCode || 'auto'))}</strong></div>
+      <div class="help-text" style="margin-top:12px;">Текущий голос: <strong>${escapeHtml(selectedVoice?.name || 'не выбран')}</strong> · Язык: <strong>${escapeHtml(voiceLanguageLabel(languageCode))}</strong></div>
     </div>
 
     <div class="inspector-card voice-advanced-card ${state.voice.showAdvancedPanel ? 'open' : ''}">
@@ -8089,6 +8183,30 @@ function renderVideoModeFields(model) {
     return parts.join('');
   }
 
+  if (state.video.provider === 'kling45') {
+    if (mode === 'image_to_video') {
+      addUpload('Start frame', 'video_startFrame', 'Первый кадр обязателен. PNG/JPG от 300×300.');
+    }
+    if (state.me?.kling45_pilot_enabled === true) {
+      if (state.me.kling45_1080p_enabled === true) {
+        addFields(fieldSelect('Разрешение', 'video_resolutionKling45', state.video.resolution, [['480p', '480p — 5 ток.'], ['1080p', '1080p — 20 ток.']]));
+      }
+      parts.push('<div class="inspector-card"><div class="help-text">Длительность: 5 секунд.</div></div>');
+      return parts.join('');
+    }
+    const durations = Array.from({ length: 43 }, (_, index) => {
+      const value = index + 3;
+      return [String(value), `${value} sec`];
+    });
+    addFields(
+      fieldSelect('Duration', 'video_durationKling45', state.video.duration || '5', durations) +
+      fieldSelect('Resolution', 'video_resolutionKling45', state.video.resolution || '1080p', [['480p', '480p'], ['1080p', '1080p']]) +
+      (mode === 'image_to_video' ? '' : fieldSelect('Aspect ratio', 'video_aspectRatioKling45', state.video.aspectRatio || '16:9', [['auto','Auto'],['21:9','21:9'],['16:9','16:9'],['4:3','4:3'],['1:1','1:1'],['3:4','3:4'],['9:16','9:16']]))
+    );
+    parts.push('<div class="inspector-card"><div class="help-text">Kling 4.5 Preview: 480p — 1 ток./сек, 1080p — 4 ток./сек; длительность 3–45 секунд. Предпросмотр доступен, платные генерации заблокированы до завершения интеграции и финансовых проверок.</div></div>');
+    return parts.join('');
+  }
+
   if (state.video.provider === 'happywan') {
     if (mode === 'image_to_video') {
       addUpload('First frame', 'video_startFrame', 'Первый кадр ролика. Второй кадр можно добавить как Last frame.');
@@ -8381,9 +8499,13 @@ function renderImageModeFields() {
   const showAspect = state.image.mode !== 'image_edit';
   const isNanoBanana2 = state.image.provider === 'nano_banana_2';
   const isNanoBananaProNew = state.image.provider === 'nano_banana_pro_new';
+  if (usingNbp1kPack()) {
+    const price = (nbpNewTariffs.pack_1k_kopecks / 100).toLocaleString('ru-RU', { minimumFractionDigits: 2 });
+    parts.push(`<div class="inspector-card"><button class="btn secondary full" data-action="buy-nbp-1k-pack">${nbpNewTariffs.pack_1k_images} изображений 1K за ${price} ₽</button></div>`);
+  }
   const isKieNanoBanana = isNanoBanana2 || isNanoBananaProNew;
   const isSeedream = state.image.provider === 'seedream';
-  const resolutionOptions = isKieNanoBanana
+  const resolutionOptions = isNanoBananaProNew ? [['1K','1K'],['2K','2K'],['4K','4K']] : isKieNanoBanana
     ? [['2K','2K • 1 ток.'],['4K','4K • 2 ток.']]
     : [['1K','1K'],['2K','2K']];
   const aspectOptions = isKieNanoBanana
@@ -9244,8 +9366,7 @@ async function loadVoices() {
       const res = await apiFetch('/api/tts/voices');
       const data = await res.json();
       state.voice.voices = Array.isArray(data) ? data : [];
-      const hasCurrentVoice = state.voice.voices.some((item) => item.voice_id === state.voice.voiceId);
-      if ((!state.voice.voiceId || !hasCurrentVoice) && state.voice.voices[0]) state.voice.voiceId = state.voice.voices[0].voice_id;
+      if (!state.voice.voiceId && state.voice.voices[0]) state.voice.voiceId = state.voice.voices[0].voice_id;
       saveState();
       render();
     } catch (e) {
@@ -10027,6 +10148,7 @@ function renderVideoHistoryShelf() {
 }
 
 async function runVideo() {
+  if (state.video.provider === 'kling45' && state.me?.kling45_pilot_enabled !== true) return;
   if (!requireAuth()) return;
   syncVideoSelection();
   if (state.video.isGenerating) return;
@@ -10057,7 +10179,7 @@ async function runVideo() {
   form.append('resolution', String(state.video.resolution || ''));
   form.append('aspect_ratio', String(state.video.aspectRatio || ''));
   form.append('enable_audio', state.video.enableAudio ? '1' : '0');
-  if (state.video.provider === 'happywan' || state.video.provider === 'seedance25') {
+  if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) {
     state.video.clientRequestId = state.video.clientRequestId || (window.crypto?.randomUUID ? window.crypto.randomUUID() : ('workspace-video-' + Date.now() + '-' + Math.random().toString(16).slice(2)));
     form.append('client_request_id', state.video.clientRequestId);
   }
@@ -10069,6 +10191,7 @@ async function runVideo() {
       form.append('max_tokens', String(authorizedCost.tokens));
     }
   }
+  if (state.video.provider === 'kling45') form.append('max_tokens', String(getVideoRunCost().tokens));
   if (state.video.provider === 'grok') form.append('provider_mode', String(state.video.providerMode || 'normal'));
 
   if (state.video.model === 'kling-3.0-new') {
@@ -10308,7 +10431,7 @@ async function runVideo() {
     }
     // The accepted request is now durable server-side. Rotate the key so a
     // deliberate later run with identical settings creates a new generation.
-    if (['happywan', 'seedance25'].includes(state.video.provider)) state.video.clientRequestId = '';
+    if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) state.video.clientRequestId = '';
     state.video.statusText = data.status_text || 'Генерация началась.';
     if (data.source_video_upload_id) state.video.switchxSourceUploadId = data.source_video_upload_id;
     if (state.video.provider === 'switchx' && hasManualRef) {
@@ -10785,8 +10908,8 @@ async function runVoice() {
     toast('error', 'Нужен текст', 'Введи текст для озвучки.');
     return;
   }
-  if (!state.voice.voiceId) {
-    toast('error', 'Нужен голос', 'Сначала загрузи и выбери voice.');
+  if (!selectedVoiceData()) {
+    toast('error', 'Нужен голос', 'Выбери доступный голос в списке.');
     return;
   }
   state.voice.isGenerating = true;
@@ -10801,13 +10924,12 @@ async function runVoice() {
         voice_id: state.voice.voiceId,
         model_id: state.voice.modelId,
         output_format: VOICE_FIXED_OUTPUT_FORMAT,
-        language_code: state.voice.languageCode || 'auto',
+        language_code: voiceLanguageForRequest(),
         manual_voice_settings: !!state.voice.manualVoiceSettings,
         stability: Number(state.voice.stability),
         similarity_boost: Number(state.voice.similarityBoost),
         style: Number(state.voice.style),
         speed: Number(state.voice.speed),
-        use_speaker_boost: true,
       }),
     });
     const data = await res.json();
@@ -11845,6 +11967,9 @@ function handleInputChange(target, eventType = 'change') {
       state.video.switchxAlphaMode = ['auto', 'fill'].includes(String(value || '').toLowerCase()) ? String(value).toLowerCase() : 'auto';
       resetSwitchxMaskEditor({ clearMaskFile: true });
       break;
+    case 'video_durationKling45': state.video.duration = value; break;
+    case 'video_resolutionKling45': state.video.resolution = value; break;
+    case 'video_aspectRatioKling45': state.video.aspectRatio = value; break;
     case 'video_duration':
     case 'video_durationLegacy':
     case 'video_durationVeo':
@@ -12460,6 +12585,9 @@ function handleAction(action, dataset = {}) {
     case 'check-nb3': checkNb3Preview(); break;
     case 'run-image':
       runImage();
+      break;
+    case 'buy-nbp-1k-pack':
+      checkoutNbp1kPack();
       break;
     case 'load-voices': loadVoices(); break;
     case 'refresh-voice-history': loadVoiceHistory(); break;
@@ -13185,6 +13313,7 @@ async function init() {
     loadBootstrap(),
     checkApi({ renderNow: false }),
     loadImage26Tariffs(),
+    loadNbpNewTariffs(),
     loadNb3LiveTariffs(),
   ]);
   if (state.authToken) {

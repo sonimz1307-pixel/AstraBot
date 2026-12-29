@@ -1,0 +1,3 @@
+﻿owner,platform,linked_telegram,opening_tokens,closing_tokens
+owner_1,telegram,,0,0
+owner_2,workspace,owner_1,0,3

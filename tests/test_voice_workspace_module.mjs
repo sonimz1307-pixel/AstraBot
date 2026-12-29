@@ -1,6 +1,55 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { renderVoiceWorkspace } from '../web_workspace_frontend/nabex-voice-workspace.mjs';
+
+for (const path of ['web_workspace_frontend/app.js', 'production/timeweb/site/app.js']) {
+  test(`${path} requires a new voice selection for retired history voices`, async () => {
+    const source = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+    const functions = ['selectedVoiceData', 'supportedVoiceModel', 'voiceLanguageForRequest',
+      'applyVoiceHistoryItemToWorkspace', 'runVoice'];
+    const declarations = functions.map((name) =>
+      source.match(new RegExp(`^(?:async )?function ${name}\\([\\s\\S]*?^}`, 'm'))?.[0]
+      ?? assert.fail(`Missing ${name}`));
+    const constants = source.match(/^const VOICE_FIXED_OUTPUT_FORMAT[^\n]*\nconst VOICE_MODEL_OPTIONS = \[[\s\S]*?^\];/m);
+    assert.ok(constants);
+
+    const voice = { voices: [{ voice_id: 'catalog-voice' }], languageCode: 'ru' };
+    const requests = [];
+    const messages = [];
+    const noop = () => {};
+    const runtime = runInNewContext(`${constants[0]}\n${declarations.join('\n')}\n({ applyVoiceHistoryItemToWorkspace, runVoice })`, {
+      state: { voice, voiceHistory: {} },
+      requireAuth: () => true,
+      stopVoicePolling: noop, revokeVoiceAudioUrl: noop, saveState: noop, render: noop, pushRun: noop,
+      voiceHistoryAudioUrl: (item) => item.audio_url,
+      voiceHistoryDownloadUrl: (item) => item.audio_url,
+      toast: (...message) => messages.push(message),
+      apiFetch: async (route, options) => {
+        requests.push({ route, body: JSON.parse(options.body) });
+        return { json: async () => ({}) };
+      },
+    });
+
+    runtime.applyVoiceHistoryItemToWorkspace({
+      id: 'legacy', voice_id: 'retired-voice', model: 'eleven_flash_v2_5', text: 'Пример',
+      audio_url: 'https://example.test/recording.mp3',
+    }, { silent: true });
+    assert.equal(voice.audioUrl, 'https://example.test/recording.mp3');
+    assert.equal(voice.modelId, 'eleven_multilingual_v2');
+    await runtime.runVoice();
+    assert.equal(requests.length, 0);
+    assert.match(messages.at(-1)[2], /Выбери доступный голос/);
+
+    voice.voiceId = 'catalog-voice';
+    await runtime.runVoice();
+    assert.equal(requests[0].body.language_code, 'auto');
+    voice.modelId = 'eleven_turbo_v2_5';
+    await runtime.runVoice();
+    assert.equal(requests[1].body.language_code, 'ru');
+  });
+}
 
 function context({ voice = {} } = {}) {
   const calls = [];

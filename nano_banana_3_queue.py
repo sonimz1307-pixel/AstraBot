@@ -1,4 +1,5 @@
 """Isolated reliable Nano Banana 3 queue. No automatic resubmit on ambiguity."""
+from functools import partial
 import asyncio
 import os
 from uuid import uuid4
@@ -109,15 +110,19 @@ async def process_nb3(job, processor, redis, *, settle_failure=None):
     return True
 
 
-async def nb3_worker(processor, *, settle_failure=None, enabled=False):
+async def nb3_worker(processor, *, settle_failure=None, enabled=False, pause=None):
     # Hard-off by default: a deployed worker must not consume paid KIE jobs
     # until the API, billing RPC contract and recovery path are explicitly enabled.
     if not enabled:
         return
     consumer = f"nb3:{os.getpid()}:{uuid4().hex}"
     while True:
+        job = None
         try:
-            job = await dequeue_reliable_job(queue_name=NB3_QUEUE, consumer_name=consumer, stale_after_sec=300)
+            read = dequeue_reliable_job
+            if pause is not None:
+                read = partial(pause.receive, "redis", read)
+            job = await read(queue_name=NB3_QUEUE, consumer_name=consumer, stale_after_sec=300)
             if not job:
                 continue
             if job.get("provider") != "nano_banana_3" or job.get("kind") not in {"workspace_image_run", "telegram_nano_banana_3_run"} or not job.get("generation_id"):
@@ -152,3 +157,6 @@ async def nb3_worker(processor, *, settle_failure=None, enabled=False):
             # Leave the stream entry pending. Never blindly resubmit or refund.
             print("[nb3] deferred task for recovery", flush=True)
             await asyncio.sleep(2)
+        finally:
+            if job and pause is not None:
+                pause.finished("redis")

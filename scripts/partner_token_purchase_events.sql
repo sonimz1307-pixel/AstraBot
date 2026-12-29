@@ -108,6 +108,9 @@ BEGIN
       INTO v_ref_count,v_partner
       FROM public.partner_referrals r WHERE r.referred_user_id=v_buyer;
     IF v_ref_count<>1 OR v_partner IS NULL OR v_partner<=0 OR v_partner=v_buyer THEN
+        IF v_provider='tbank' AND v_ref_count=0 THEN
+            RETURN jsonb_build_object('status','skipped','reason','no_referral');
+        END IF;
         RETURN jsonb_build_object('status','review_required','reason','referral_not_unique');
     END IF;
 

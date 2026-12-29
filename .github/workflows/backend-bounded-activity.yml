@@ -18,3 +18,4 @@ jobs:
           python-version: '3.11'
       - run: python -m py_compile main.py
       - run: python -m unittest discover -s tests -p test_backend_bounded_activity.py -v
+      - run: python -m unittest discover -s tests -p test_stars_invoice.py -v

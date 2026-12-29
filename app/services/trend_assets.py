@@ -201,9 +201,19 @@ def validate_media(raw: bytes, result_type: str) -> tuple[bytes, str, str, dict]
 
 
 def _assert_bucket_visibility(bucket: str) -> None:
-    info = _client().storage.get_bucket(bucket)
+    if bucket not in PROTECTED_BUCKETS:
+        raise RuntimeError("Marketplace storage bucket visibility is misconfigured")
+    storage = _client().storage
+    try:
+        info = storage.get_bucket(bucket)
+    except TypeError:
+        # Older Storage clients reject newer fields in the bucket response.
+        # Read the same endpoint using the authenticated storage session.
+        response = storage.session.get(f"/bucket/{bucket}")
+        response.raise_for_status()
+        info = response.json()
     public = info.get("public") if isinstance(info, dict) else getattr(info, "public", None)
-    if bucket not in PROTECTED_BUCKETS or public is not False:
+    if public is not False:
         raise RuntimeError("Marketplace storage bucket visibility is misconfigured")
 
 

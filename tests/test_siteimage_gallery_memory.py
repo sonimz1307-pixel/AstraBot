@@ -2,7 +2,9 @@ import ast
 import pathlib
 import unittest
 from io import BytesIO
-from typing import List, Tuple
+from typing import BinaryIO, List, Tuple, Union
+from unittest.mock import Mock
+import tempfile
 from PIL import Image
 
 def baseline_grid(image_items: List[Tuple[bytes, str]]) -> bytes:
@@ -48,7 +50,7 @@ class GalleryTests(unittest.TestCase):
     def test_grid_matches_previous_pixels(self):
         tree = ast.parse((pathlib.Path(__file__).resolve().parents[1] / "worker_workspace_image.py").read_text())
         fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_make_midjourney_grid")
-        env = dict(BytesIO=BytesIO, List=List, Tuple=Tuple)
+        env = dict(BytesIO=BytesIO, List=List, Tuple=Tuple, Union=Union, BinaryIO=BinaryIO)
         exec(compile(ast.Module(body=[fn], type_ignores=[]), "<grid>", "exec"), env)
         items = []
         for size, color in [((1600, 900), "red"), ((400, 900), "blue"), ((768, 768), "green"), ((1200, 1600), "yellow")]:
@@ -58,6 +60,12 @@ class GalleryTests(unittest.TestCase):
                 items.append((out.getvalue(), "png"))
         for count in range(1, 5):
             self.assertEqual(env["_make_midjourney_grid"](items[:count]), baseline_grid(items[:count]))
+        with tempfile.TemporaryFile() as original:
+            original.write(items[0][0])
+            actual = env["_make_midjourney_grid"]([(original, "png")] * 4)
+            self.assertEqual(actual, baseline_grid([items[0]] * 4))
+            original.seek(0)
+            self.assertEqual(original.read(), items[0][0])
         with self.assertRaises(RuntimeError):
             env["_make_midjourney_grid"]([])
 
@@ -68,7 +76,7 @@ class GalleryTests(unittest.TestCase):
         code = compile(ast.Module(body=[block], type_ignores=[]), "<release>", "exec")
         for token in ("session", None, ""):
             items = [(b"original", "jpg")]
-            env = dict(session_token=token, image_items=items, payload=b"original")
+            env = dict(session_token=token, image_items=items, originals=Mock())
             exec(code, env)
             self.assertEqual(items, [] if token else [(b"original", "jpg")])
-            self.assertEqual(env["payload"], b"" if token else b"original")
+            self.assertEqual(env["originals"].close.call_count, int(bool(token)))

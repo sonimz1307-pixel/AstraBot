@@ -53,3 +53,29 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(RuntimeError):
                 await self.module.deliver_token_reward("yookassa", "pay")
         self.assertEqual(self.db.rpc.call_count, 1)
+
+    async def test_tbank_without_referral_completes_without_credit(self):
+        self.module.refresh_tbank_evidence.return_value = dict(
+            self.refresh.return_value, provider="tbank", provider_status="CONFIRMED"
+        )
+        self.db.rpc.return_value.execute.side_effect = [
+            types.SimpleNamespace(data={"status": "skipped", "reason": "no_referral"}),
+        ]
+        with patch.dict(os.environ, {"PARTNER_REWARDS_MODE": "tokens", "PARTNER_TOKEN_DELIVERY_ENABLED": "1"}):
+            result = await self.module.deliver_token_reward("tbank", "pay", order_id=self.event)
+        self.assertEqual(result, {"ok": True, "status": "skipped", "reason": "no_referral"})
+        self.db.rpc.assert_called_once_with(
+            "nabex_prepare_partner_token_purchase", {"p_provider": "tbank", "p_payment_id": "pay"}
+        )
+
+    async def test_ambiguous_tbank_referral_still_requires_review(self):
+        self.module.refresh_tbank_evidence.return_value = dict(
+            self.refresh.return_value, provider="tbank", provider_status="CONFIRMED"
+        )
+        self.db.rpc.return_value.execute.side_effect = [
+            types.SimpleNamespace(data={"status": "review_required", "reason": "referral_not_unique"}),
+        ]
+        with patch.dict(os.environ, {"PARTNER_REWARDS_MODE": "tokens", "PARTNER_TOKEN_DELIVERY_ENABLED": "1"}):
+            result = await self.module.deliver_token_reward("tbank", "pay", order_id=self.event)
+        self.assertEqual(result, {"ok": False, "status": "review_required"})
+        self.assertEqual(self.db.rpc.call_count, 1)

@@ -7,13 +7,10 @@ server-probed uploads, not from a browser-provided duration.
 from __future__ import annotations
 
 import re
-import hashlib
-import hmac
-import json
-import time
-from urllib.parse import parse_qsl
 from decimal import Decimal, ROUND_CEILING
 from typing import Any
+
+from app.services.telegram_webauth import validate_telegram_init_data as verify_telegram
 
 MODEL_REFERENCE = "kling-4.0/reference-to-video"
 MODEL_KEYFRAME = "kling-4.0/keyframe-to-video"
@@ -21,26 +18,6 @@ RATES = {"720p": {"plain": "3", "video": "2"}, "1080p": {"plain": "4.5", "video"
 PROVIDER_USD = {"720p": {"plain": "0.1425", "video": "0.085"}, "1080p": {"plain": "0.2125", "video": "0.1275"}}
 MAX_BYTES = 10 * 1024 * 1024
 ASPECTS = {"16:9", "9:16", "1:1", "21:9", "auto"}
-
-
-def verify_telegram(raw: str, token: str, *, now: float | None = None) -> dict:
-    pairs = parse_qsl(raw, keep_blank_values=True)
-    if not token or not pairs or len({k for k, _ in pairs}) != len(pairs):
-        raise ValueError("Откройте Kling 4.0 из Telegram-бота.")
-    data = dict(pairs)
-    signature = data.pop("hash", "")
-    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
-    check = "\n".join(f"{k}={v}" for k, v in sorted(data.items()))
-    expected = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
-    if not signature or not hmac.compare_digest(expected, signature):
-        raise ValueError("Не удалось подтвердить вход через Telegram.")
-    age = (time.time() if now is None else now) - int(data.get("auth_date") or 0)
-    if not -60 <= age <= 86400:
-        raise ValueError("Вход устарел. Заново откройте Kling 4.0 из бота.")
-    user = json.loads(data.get("user") or "{}")
-    if not isinstance(user, dict) or isinstance(user.get("id"), bool) or int(user.get("id") or 0) <= 0:
-        raise ValueError("Пользователь Telegram не подтверждён.")
-    return user
 
 
 def quote_price(resolution: str, duration: int, video_seconds: Any = 0) -> dict:

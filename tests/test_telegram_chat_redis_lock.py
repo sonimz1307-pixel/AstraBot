@@ -48,6 +48,7 @@ class FakeRedis:
         self.refresh_calls = 0
         self.release_calls = 0
         self.refreshed_ttls = []
+        self.renewed_twice = asyncio.Event()
         self.replace_owner_on_refresh = False
 
     async def set(self, key, value, *, nx=False, ex=None):
@@ -66,6 +67,8 @@ class FakeRedis:
             if self.values.get(key) != owner:
                 return 0
             self.refreshed_ttls.append(int(args[1]))
+            if len(self.refreshed_ttls) == 2:
+                self.renewed_twice.set()
             return 1
         if "DEL" in script:
             self.release_calls += 1
@@ -82,7 +85,7 @@ class TelegramChatRedisLockTests(unittest.IsolatedAsyncioTestCase):
         ns = _load_lock_helpers(redis)
 
         async with ns["_redis_lock"]("tgchat:11:22") as lease:
-            await asyncio.sleep(0.045)
+            await asyncio.wait_for(redis.renewed_twice.wait(), timeout=2)
             self.assertFalse(lease.lost.is_set())
             self.assertGreaterEqual(redis.refresh_calls, 2)
             self.assertEqual(redis.refreshed_ttls, [30] * redis.refresh_calls)
@@ -97,7 +100,7 @@ class TelegramChatRedisLockTests(unittest.IsolatedAsyncioTestCase):
 
         with self.assertRaisesRegex(RuntimeError, "прервана"):
             async with ns["_redis_lock"]("tgchat:11:22") as lease:
-                await asyncio.sleep(0.03)
+                await asyncio.wait_for(lease.lost.wait(), timeout=2)
                 self.assertTrue(lease.lost.is_set())
                 ns["_assert_chat_lock_owned"](lease)
 
