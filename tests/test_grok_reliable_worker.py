@@ -48,6 +48,16 @@ class GrokReliableWorkerTests(unittest.TestCase):
         self.assertIn('"terminal": "review_required"', source)
         self.assertIn('"error_code": "provider_submission_unknown"', source)
 
+    def test_grok_worker_quarantines_and_acks_only_its_own_queue(self):
+        source = (ROOT / "worker_workspace_media.py").read_text(encoding="utf-8")
+        start = source.index("async def _grok_worker_slot(")
+        end = source.index("async def _veo31_fast_relax_persist_task_id", start)
+        slot = source[start:end]
+        self.assertIn("queue_name=GROK_RELIABLE_QUEUE_NAME", slot)
+        self.assertNotIn("VEO31_FAST_RELAX_QUEUE_NAME", slot)
+        self.assertIn("workspace_media:grok:", slot)
+        self.assertNotIn("workspace_media:veo31_fast_relax:", slot)
+
     def test_task_id_is_verified_and_lease_is_heartbeated(self):
         tree = _tree("worker_workspace_media.py")
         persist = _function(tree, "_grok_persist_task_id")

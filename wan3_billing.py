@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 import re
 import uuid
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 from billing_db import ledger_ref_exists, resolve_billing_user_id, supabase
-from seedance25_billing import refund_seedance25_once
+from seedance25_billing import REFUND_SOURCE_REASON_BY_REFUND_REASON, refund_seedance25_once
 
 
 WAN3_CHARGE_REASON = "wan3_video"
@@ -49,13 +50,14 @@ def charge_wan3_once(
     tokens: int,
     *,
     ref_id: str,
+    reason: str = WAN3_CHARGE_REASON,
     meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Atomically debit Wan 3.0 tokens and write the charge ledger row.
 
     This RPC is the V5 money boundary. PostgreSQL locks the canonical balance row,
     checks funds, debits it and inserts ``bot_balance_ledger`` in one transaction.
-    The operation is idempotent for ``(reason='wan3_video', ref_id)``.
+    The operation is idempotent for the supplied ``(reason, ref_id)`` pair.
 
     There is intentionally no fallback to ``billing_db.add_tokens``: deploying V5
     application code without the V5 SQL must fail closed rather than re-introduce
@@ -70,6 +72,9 @@ def charge_wan3_once(
     ref_uuid = _wan3_charge_uuid(ref_id)
     uid = int(resolve_billing_user_id(int(user_id)))
     ledger_id = str(uuid4())
+    charge_reason = str(reason or WAN3_CHARGE_REASON).strip()
+    if not charge_reason:
+        raise ValueError("Wan 3.0 atomic charge requires a ledger reason")
     charge_meta = dict(meta or {})
     charge_meta.setdefault("wan3_recovery_open", True)
     charge_meta.setdefault("wan3_recovery_opened_at", _now_iso())
@@ -80,7 +85,7 @@ def charge_wan3_once(
             {
                 "p_telegram_user_id": uid,
                 "p_amount": amount,
-                "p_reason": WAN3_CHARGE_REASON,
+                "p_reason": charge_reason,
                 "p_ref_id": ref_uuid,
                 "p_meta": charge_meta,
                 "p_ledger_id": ledger_id,
@@ -116,29 +121,34 @@ def charge_wan3_once(
 
 
 def refund_wan3_once(user_id: int, tokens: int, *, reason: str, ref_id: str, meta: Optional[Dict[str, Any]] = None) -> bool:
-    """Atomic/idempotent NABEX refund using the already deployed generic refund RPC."""
+    """Atomically refund a confirmed video debit and close its matching recovery row."""
+    refund_reason = str(reason or WAN3_DEFAULT_REFUND_REASON).strip()
+    charge_reason = REFUND_SOURCE_REASON_BY_REFUND_REASON.get(refund_reason)
     refunded = refund_seedance25_once(
-        int(user_id), int(tokens), reason=str(reason or WAN3_DEFAULT_REFUND_REASON), ref_id=str(ref_id or ""), meta=dict(meta or {})
+        int(user_id), int(tokens), reason=refund_reason, ref_id=str(ref_id or ""), meta=dict(meta or {})
     )
-    if refunded:
-        # Closing recovery metadata is best-effort only. The refund itself is the
-        # financial source of truth; the reconciler can close the row later if
-        # this metadata update is temporarily unavailable.
+    # refund_seedance25_once returns only after validating the exact positive
+    # refund ledger row, including on an idempotent replay. Close the matching
+    # source row regardless of whether this call created the credit or replayed it.
+    if charge_reason:
         try:
-            mark_wan3_refund_reconciled(str(ref_id or ""), stage="refund_rpc_success")
+            mark_wan3_refund_reconciled(
+                str(ref_id or ""), stage="refund_rpc_confirmed", charge_reason=charge_reason
+            )
         except Exception:
             pass
     return bool(refunded)
 
 
-def _wan3_charge_row(ref_id: str) -> Optional[Dict[str, Any]]:
+def _wan3_charge_row(ref_id: str, *, reason: str = WAN3_CHARGE_REASON) -> Optional[Dict[str, Any]]:
     ref = str(ref_id or "").strip()
-    if not ref or supabase is None:
+    charge_reason = str(reason or WAN3_CHARGE_REASON).strip()
+    if not ref or not charge_reason or supabase is None:
         return None
     response = (
         supabase.table("bot_balance_ledger")
         .select("id,telegram_user_id,delta_tokens,reason,ref_id,meta,created_at")
-        .eq("reason", WAN3_CHARGE_REASON)
+        .eq("reason", charge_reason)
         .eq("ref_id", ref)
         .limit(1)
         .execute()
@@ -147,23 +157,51 @@ def _wan3_charge_row(ref_id: str) -> Optional[Dict[str, Any]]:
     return dict(rows[0]) if rows and isinstance(rows[0], dict) else None
 
 
-def patch_wan3_charge_meta(ref_id: str, updates: Dict[str, Any]) -> bool:
-    """Merge recovery metadata into the original Wan charge ledger row."""
+def get_wan3_charge_meta(ref_id: str, *, charge_reason: str = WAN3_CHARGE_REASON) -> Optional[Dict[str, Any]]:
+    """Read metadata from the exact source debit; never infer task state from Redis."""
+    row = _wan3_charge_row(ref_id, reason=charge_reason)
+    if not row:
+        return None
+    meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+    return dict(meta)
+
+
+def patch_wan3_charge_meta(
+    ref_id: str, updates: Dict[str, Any], *, charge_reason: str = WAN3_CHARGE_REASON
+) -> bool:
+    """Merge recovery metadata without overwriting concurrent ledger updates.
+
+    JSONB equality is used as a compare-and-swap guard. If another worker changes
+    meta after our read, the UPDATE affects zero rows and we retry from fresh data.
+    """
     ref = str(ref_id or "").strip()
     if not ref or supabase is None:
         return False
-    row = _wan3_charge_row(ref)
-    if not row:
-        return False
-    row_id = str(row.get("id") or "").strip()
-    if not row_id:
-        return False
-    meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
-    merged = dict(meta)
-    merged.update(dict(updates or {}))
-    merged["wan3_recovery_updated_at"] = _now_iso()
-    supabase.table("bot_balance_ledger").update({"meta": merged}).eq("id", row_id).execute()
-    return True
+    patch = dict(updates or {})
+    for _attempt in range(8):
+        row = _wan3_charge_row(ref, reason=charge_reason)
+        if not row:
+            return False
+        row_id = str(row.get("id") or "").strip()
+        if not row_id:
+            return False
+        original_meta = row.get("meta")
+        meta = dict(original_meta) if isinstance(original_meta, dict) else {}
+        merged = dict(meta)
+        merged.update(patch)
+        merged["wan3_recovery_updated_at"] = _now_iso()
+
+        query = supabase.table("bot_balance_ledger").update({"meta": merged}).eq("id", row_id)
+        if original_meta is None:
+            query = query.is_("meta", "null")
+        else:
+            # PostgREST expects JSON text for JSONB equality filters.
+            # A Python dict may stringify with single quotes and be invalid JSON.
+            query = query.filter("meta", "eq", json.dumps(original_meta, separators=(",", ":")))
+        response = query.select("id").execute()
+        if list(getattr(response, "data", None) or []):
+            return True
+    return False
 
 
 def mark_wan3_refund_pending(
@@ -175,6 +213,7 @@ def mark_wan3_refund_pending(
     refund_reason: str,
     stage: str,
     error: str = "",
+    charge_reason: str = WAN3_CHARGE_REASON,
 ) -> bool:
     return patch_wan3_charge_meta(
         ref_id,
@@ -189,10 +228,13 @@ def mark_wan3_refund_pending(
             "wan3_refund_error": str(error or "")[:500],
             "wan3_refund_pending_at": _now_iso(),
         },
+        charge_reason=charge_reason,
     )
 
 
-def mark_wan3_refund_reconciled(ref_id: str, *, stage: str = "reconciler") -> bool:
+def mark_wan3_refund_reconciled(
+    ref_id: str, *, stage: str = "reconciler", charge_reason: str = WAN3_CHARGE_REASON
+) -> bool:
     return patch_wan3_charge_meta(
         ref_id,
         {
@@ -204,6 +246,7 @@ def mark_wan3_refund_reconciled(ref_id: str, *, stage: str = "reconciler") -> bo
             "wan3_refund_reconciled_at": _now_iso(),
             "wan3_refund_reconciled_stage": str(stage or "reconciler")[:120],
         },
+        charge_reason=charge_reason,
     )
 
 
@@ -215,12 +258,12 @@ def wan3_refund_exists(ref_id: str, *, reason: str = WAN3_DEFAULT_REFUND_REASON)
 
 
 def list_wan3_recovery_charges(*, batch_size: int = 250) -> List[Dict[str, Any]]:
-    """Return *all* currently-open V5/V4 Wan recovery charges, in bounded pages.
+    """Return *all* currently-open Wan/Kling recovery charges, in bounded pages.
 
     V4 scanned only the newest N charge rows, so an old unresolved charge could
     fall out of the window. V5 marks unresolved charge rows with
     ``meta.wan3_recovery_open=true`` and keyset-pages every such row by UUID.
-    There is no global "last 500" cap. The V5 SQL backfills eligible V4 rows.
+    There is no global "last 500" cap. The query includes Wan 3.0, Kling 3.0 New, Kling Turbo, and Topaz Workspace source debit reasons.
     """
     if supabase is None:
         return []
@@ -232,7 +275,7 @@ def list_wan3_recovery_charges(*, batch_size: int = 250) -> List[Dict[str, Any]]
         query = (
             supabase.table("bot_balance_ledger")
             .select("id,telegram_user_id,delta_tokens,reason,ref_id,meta,created_at")
-            .eq("reason", WAN3_CHARGE_REASON)
+            .in_("reason", [WAN3_CHARGE_REASON, "kling3_kie_create", "kling3_turbo_create", "workspace_topaz_photo"])
             .contains("meta", {"wan3_recovery_open": True})
             .order("id", desc=False)
             .limit(page_size)

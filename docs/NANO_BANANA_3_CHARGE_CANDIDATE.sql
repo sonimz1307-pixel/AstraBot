@@ -31,6 +31,8 @@ declare
     v_existing_reason text;
     v_meta jsonb;
     v_existing_meta jsonb;
+    v_existing_count integer;
+    v_existing_found boolean;
 begin
     if p_telegram_user_id is null or p_telegram_user_id <= 0 then
         raise exception 'WAN3_INVALID_USER_ID' using errcode = '22023';
@@ -38,7 +40,7 @@ begin
     if p_amount is null or p_amount <= 0 then
         raise exception 'WAN3_INVALID_AMOUNT' using errcode = '22023';
     end if;
-    if p_reason is null or p_reason not in ('wan3_video', 'seedance25_video', 'nano_banana_3') then
+    if p_reason is null or p_reason not in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create', 'workspace_topaz_photo') then
         raise exception 'WAN3_INVALID_REASON:%', coalesce(p_reason, '<null>') using errcode = '22023';
     end if;
     if p_ref_id is null then
@@ -58,6 +60,51 @@ begin
         raise exception 'NB3_INVALID_METADATA' using errcode = '22023';
     end if;
 
+    if p_reason = 'kling3_kie_create' and (
+        p_meta->>'provider' is distinct from 'kie'
+        or p_meta->>'model' is distinct from 'Kling 3.0 - New'
+        or p_meta->>'origin' is distinct from 'telegram'
+        or coalesce(p_meta->>'mode', '') not in ('text_to_video', 'image_to_video', 'multi_shot')
+        or coalesce(p_meta->>'kie_mode', '') not in ('std', 'pro', '4K')
+        or coalesce(p_meta->>'duration', '') !~ '^[1-9][0-9]*$'
+        or coalesce(p_meta->>'wan3_job_id', '') = ''
+        or coalesce(p_meta->>'wan3_queue_name', '') = ''
+        or p_meta->>'wan3_refund_reason' is distinct from 'kling3_kie_refund'
+        or coalesce(p_meta->>'wan3_refund_tokens', '') !~ '^[1-9][0-9]*$'
+    ) then
+        raise exception 'KLING3_INVALID_METADATA' using errcode = '22023';
+    end if;
+
+    if p_reason = 'kling3_turbo_create' and (
+        p_meta->>'provider' is distinct from 'kie'
+        or p_meta->>'model' is distinct from 'Kling 3.0 Turbo'
+        or p_meta->>'provider_model' is distinct from 'kling-3.0-turbo'
+        or p_meta->>'origin' is distinct from 'telegram'
+        or coalesce(p_meta->>'mode', '') not in ('text_to_video', 'image_to_video')
+        or coalesce(p_meta->>'duration', '') !~ '^[1-9][0-9]*$'
+        or coalesce(p_meta->>'resolution', '') not in ('720p', '1080p')
+        or coalesce(p_meta->>'wan3_job_id', '') = ''
+        or coalesce(p_meta->>'wan3_queue_name', '') = ''
+        or p_meta->>'wan3_refund_reason' is distinct from 'kling3_turbo_refund'
+        or coalesce(p_meta->>'wan3_refund_tokens', '') !~ '^[1-9][0-9]*$'
+    ) then
+        raise exception 'KLING3_TURBO_INVALID_METADATA' using errcode = '22023';
+    end if;
+
+    if p_reason = 'workspace_topaz_photo' and (
+        p_meta->>'origin' is distinct from 'workspace_image'
+        or p_meta->>'provider' is distinct from 'topaz_photo'
+        or coalesce(p_meta->>'model', '') = ''
+        or coalesce(p_meta->>'preset_slug', '') = ''
+        or coalesce(p_meta->>'generation_id', '') = ''
+        or coalesce(p_meta->>'wan3_job_id', '') = ''
+        or coalesce(p_meta->>'wan3_queue_name', '') = ''
+        or p_meta->>'wan3_refund_reason' is distinct from 'workspace_topaz_photo_refund'
+        or coalesce(p_meta->>'wan3_refund_tokens', '') !~ '^[1-9][0-9]*$'
+    ) then
+        raise exception 'TOPAZ_INVALID_METADATA' using errcode = '22023';
+    end if;
+
     -- Keep the original advisory-lock namespace so calls already deployed for
     -- Wan 3.0 and new Seedance 2.5 calls serialize on the same ref boundary.
     perform pg_advisory_xact_lock(hashtextextended('nabex:wan3:ref:' || p_ref_id::text, 0));
@@ -67,12 +114,23 @@ begin
     select l.id, l.telegram_user_id, l.delta_tokens, l.reason, l.meta
       into v_existing_id, v_existing_user, v_existing_delta, v_existing_reason, v_existing_meta
       from public.bot_balance_ledger l
-     where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3')
+     where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create', 'workspace_topaz_photo')
        and l.ref_id = p_ref_id
      order by l.created_at asc nulls last, l.id asc
      limit 1;
+    v_existing_found := FOUND;
 
-    if found then
+    if p_reason in ('kling3_kie_create', 'kling3_turbo_create', 'workspace_topaz_photo') then
+        select count(*) into v_existing_count
+          from public.bot_balance_ledger l
+         where l.reason in ('wan3_video', 'seedance25_video', 'nano_banana_3', 'kling3_kie_create', 'kling3_turbo_create', 'workspace_topaz_photo')
+           and l.ref_id = p_ref_id;
+        if v_existing_count > 1 then
+            raise exception 'KLING3_IDEMPOTENCY_SOURCE_CONFLICT' using errcode = '23505';
+        end if;
+    end if;
+
+    if v_existing_found then
         if v_existing_reason is distinct from p_reason
            or v_existing_user <> p_telegram_user_id
            or v_existing_delta <> -p_amount
@@ -82,6 +140,42 @@ begin
                or v_existing_meta->>'provider' is distinct from 'kie'
                or v_existing_meta->>'model' is distinct from 'nano-banana-3'
                or v_existing_meta->>'origin' is distinct from 'workspace_image'
+           ))
+           or (p_reason = 'kling3_kie_create' and (
+               v_existing_meta->>'provider' is distinct from 'kie'
+               or v_existing_meta->>'model' is distinct from 'Kling 3.0 - New'
+               or v_existing_meta->>'origin' is distinct from 'telegram'
+               or v_existing_meta->>'mode' is distinct from p_meta->>'mode'
+               or v_existing_meta->>'kie_mode' is distinct from p_meta->>'kie_mode'
+               or v_existing_meta->>'duration' is distinct from p_meta->>'duration'
+               or v_existing_meta->>'wan3_job_id' is distinct from p_meta->>'wan3_job_id'
+               or v_existing_meta->>'wan3_queue_name' is distinct from p_meta->>'wan3_queue_name'
+               or v_existing_meta->>'wan3_refund_reason' is distinct from 'kling3_kie_refund'
+               or v_existing_meta->>'wan3_refund_tokens' is distinct from p_meta->>'wan3_refund_tokens'
+           ))
+           or (p_reason = 'workspace_topaz_photo' and (
+               v_existing_meta->>'origin' is distinct from 'workspace_image'
+               or v_existing_meta->>'provider' is distinct from 'topaz_photo'
+               or v_existing_meta->>'model' is distinct from p_meta->>'model'
+               or v_existing_meta->>'preset_slug' is distinct from p_meta->>'preset_slug'
+               or v_existing_meta->>'generation_id' is distinct from p_meta->>'generation_id'
+               or v_existing_meta->>'wan3_job_id' is distinct from p_meta->>'wan3_job_id'
+               or v_existing_meta->>'wan3_queue_name' is distinct from p_meta->>'wan3_queue_name'
+               or v_existing_meta->>'wan3_refund_reason' is distinct from 'workspace_topaz_photo_refund'
+               or v_existing_meta->>'wan3_refund_tokens' is distinct from p_meta->>'wan3_refund_tokens'
+           ))
+           or (p_reason = 'kling3_turbo_create' and (
+               v_existing_meta->>'provider' is distinct from 'kie'
+               or v_existing_meta->>'model' is distinct from 'Kling 3.0 Turbo'
+               or v_existing_meta->>'provider_model' is distinct from 'kling-3.0-turbo'
+               or v_existing_meta->>'origin' is distinct from 'telegram'
+               or v_existing_meta->>'mode' is distinct from p_meta->>'mode'
+               or v_existing_meta->>'duration' is distinct from p_meta->>'duration'
+               or v_existing_meta->>'resolution' is distinct from p_meta->>'resolution'
+               or v_existing_meta->>'wan3_job_id' is distinct from p_meta->>'wan3_job_id'
+               or v_existing_meta->>'wan3_queue_name' is distinct from p_meta->>'wan3_queue_name'
+               or v_existing_meta->>'wan3_refund_reason' is distinct from 'kling3_turbo_refund'
+               or v_existing_meta->>'wan3_refund_tokens' is distinct from p_meta->>'wan3_refund_tokens'
            )) then
             raise exception 'WAN3_IDEMPOTENCY_CONFLICT' using errcode = '23505';
         end if;
