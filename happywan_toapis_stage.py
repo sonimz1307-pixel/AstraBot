@@ -67,7 +67,47 @@ def routes(app, authenticate):
 
     @app.get("/staging/happywan", response_class=HTMLResponse)
     async def studio():
-        return """<h1>HappyWan Standard · staging</h1><form method="post" action="/staging/happywan/run/success"><button>Создать видео с роботом</button></form><form method="post" action="/staging/happywan/run/failure"><button>Проверить возврат</button></form><video controls src="/staging/happywan/result.mp4"></video>"""
+        return """<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HappyWan Standard · staging</title><h1>HappyWan Standard · staging</h1>
+<form method="post" action="/staging/happywan/run/failure"><button>Проверить возврат HappyWan</button></form>
+<form method="post" action="/staging/happywan/run/success"><button>Создать видео с роботом HappyWan</button></form>
+<p role="status"></p><video controls playsinline preload="none" style="max-width:100%" src="/staging/happywan/result.mp4"></video>
+<script>
+document.addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.target;
+  const button = form.querySelector('button');
+  const status = document.querySelector('[role=status]');
+  button.disabled = true;
+  status.textContent = 'Отправляем заявку…';
+  try {
+    const response = await fetch(form.action, {method:'POST', credentials:'same-origin'});
+    const job = await response.json();
+    if (!response.ok || !job.id) throw Error('Заявка не принята (HTTP '+response.status+').');
+    status.textContent = 'Заявка принята: '+job.id;
+    if (form.action.endsWith('/success')) {
+      const video = document.querySelector('video');
+      for (let attempt = 0; attempt < 45; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        const ready = await fetch('/staging/happywan/ready', {cache:'no-store'});
+        if (ready.ok && (await ready.json()).ready) {
+          video.load();
+          status.textContent = 'MP4 готов: '+job.id;
+          return;
+        }
+      }
+      status.textContent = 'Видео ещё обрабатывается: '+job.id;
+    }
+  } catch (error) { status.textContent = error.message; }
+  finally { button.disabled = false; }
+});
+</script></html>"""
+
+    @app.get("/staging/happywan/ready")
+    async def ready():
+        redis = await get_redis(QUEUE)
+        return {"ready": bool(await redis.exists(QUEUE + ":video"))}
 
     @app.post("/staging/happywan/run/{case}")
     async def start(case: str, request: Request):
