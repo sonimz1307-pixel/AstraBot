@@ -4192,7 +4192,10 @@ def _upload_workspace_input_image(user_id: int, raw: bytes, *, filename: Optiona
     path = _workspace_image_input_path(user_id, slot, ext)
     content_type = _workspace_image_content_type(ext)
     if slot == "magi2_first_frame":
-        bucket = supabase.storage.from_(_WORKSPACE_VIDEOS_BUCKET)
+        bucket_name = os.getenv("MAGI2_FIRST_FRAME_BUCKET") or _WORKSPACE_VIDEOS_BUCKET
+        if os.getenv("RENDER_SERVICE_ID") == "srv-d8m6vjjsq97s73a41fhg":
+            bucket_name = "trend-beta-results"
+        bucket = supabase.storage.from_(bucket_name)
         bucket.upload(path, raw, file_options={"content-type": content_type})
         signed = bucket.create_signed_url(path, 24 * 60 * 60)
         url = _absolutize_supabase_url(_extract_storage_signed_url(signed))
