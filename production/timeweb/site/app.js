@@ -713,6 +713,20 @@ const VIDEO_REGISTRY = {
       },
     },
   },
+  magi2: {
+    name: 'MAGI-2',
+    models: {
+      'magi-2': {
+        name: 'MAGI-2 · 1080p',
+        backend: 'live',
+        modes: {
+          text_to_video: { name: 'Text → Video', fields: ['prompt'] },
+          image_to_video: { name: 'Image → Video', fields: ['startFrame', 'lastFrame', 'prompt'] },
+          omni_reference: { name: 'Omni Reference', fields: ['referenceImages', 'referenceVideos', 'referenceAudios', 'prompt'] },
+        },
+      },
+    },
+  },
   seedance25: {
     name: SEEDANCE25_PREVIEW ? 'Seedance 2.5 · Preview' : 'Seedance 2.5',
     models: {
@@ -1986,8 +2000,9 @@ async function apiFetch(path, options = {}) {
       // keep default detail
     }
 
-    const error = new Error(detail || `HTTP ${res.status}`);
+    const error = new Error(detail?.message || detail || `HTTP ${res.status}`);
     error.status = res.status;
+    error.code = detail?.code;
     throw error;
   }
 
@@ -2815,6 +2830,12 @@ function syncVideoSelection() {
       state.video.kling3NewShots = getKling3NewShots();
     }
   }
+  if (provider === 'magi2') {
+    const seconds = Number(state.video.duration);
+    state.video.duration = Number.isInteger(seconds) && seconds >= 4 && seconds <= 30 ? String(seconds) : '5';
+    if (!magi2ExportOptions().some(([value]) => value === state.video.resolution)) state.video.resolution = '1080p';
+    if (!['21:9','16:9','4:3','1:1','3:4','9:16'].includes(state.video.aspectRatio)) state.video.aspectRatio = '9:16';
+  }
   if (provider === 'seedance25') {
     const allowedDurations = Array.from({ length: 27 }, (_, index) => String(index + 4));
     if (!allowedDurations.includes(String(state.video.duration || '5'))) state.video.duration = '5';
@@ -3290,7 +3311,19 @@ function getSeedanceKieRunCost(model, duration) {
   return { known: true, tokens, label: `▶ Запуск • ${tokens} ${pluralizeTokens(tokens)}`, helper };
 }
 
+function magi2ExportOptions() {
+  const available = state.me?.magi2_export_resolutions;
+  const options = [['720p', '720p'], ['1080p', '1080p'], ['4K', '4K · апскейл']];
+  return Array.isArray(available) ? options.filter(([value]) => available.includes(value)) : [['1080p', '1080p']];
+}
+
 function getVideoRunCost() {
+  if (state.video.provider === 'magi2') {
+    const seconds = Number(state.video.duration);
+    const perFive = state.me?.magi2_tokens_per_five_seconds ?? 15;
+    const tokens = Math.ceil(seconds * perFive / 5);
+    return { known: true, tokens, label: `${tokens} ток.`, helper: `MAGI-2 · экспорт ${state.video.resolution || '1080p'} · ${perFive} ток. за 5 сек. Звук входит в цену.` };
+  }
   syncVideoSelection();
   if (state.video.provider === 'kling45') {
     if (state.me?.kling45_pilot_enabled === true) { const resolution = state.video.resolution; const tokens = resolution === '1080p' ? 20 : 5; return { known: true, tokens, label: tokens + ' ток.', helper: resolution + ', 5 секунд.' }; }
@@ -5008,6 +5041,7 @@ async function loadMe() {
     saveState();
     return true;
   } catch (e) {
+    if (e.status === 428 && e.code === 'LEGAL_CONSENT_REQUIRED' && state.me) return false;
     state.authToken = '';
     state.me = null;
     resetPartnerSession();
@@ -7818,6 +7852,19 @@ function renderPartnerWorkspace() {
     `;
   }
 
+  if (state.partner.consentRequired) {
+    const busy = state.partner.consentSaving;
+    return `<div class="workspace-grid single"><div class="workspace-main scroll">
+      <div class="profile-card" id="partner-consent">
+        <h3>Подтверди актуальные документы</h3>
+        <p>После подтверждения откроется партнёрский кабинет.</p>
+        <p><a href="https://nabex.ru/terms.html" target="_blank" rel="noopener">Условия использования</a> · <a href="https://nabex.ru/privacy.html" target="_blank" rel="noopener">Политика конфиденциальности</a> · <a href="https://nabex.ru/consent-personal-data.html" target="_blank" rel="noopener">Согласие на обработку персональных данных</a></p>
+        <p><label><input type="checkbox" name="terms" ${busy ? 'checked disabled' : ''}> Принимаю условия использования</label></p>
+        <p><label><input type="checkbox" name="personal" ${busy ? 'checked disabled' : ''}> Даю согласие на обработку персональных данных</label></p>
+        <p role="status">${escapeHtml(state.partner.lastError || '')}</p>
+        <button class="btn primary" data-action="partner-accept-consent" ${busy ? 'disabled' : ''}>${busy ? 'Сохраняю…' : 'Подтвердить и открыть кабинет'}</button>
+      </div></div></div>`;
+  }
   const data = partnerDashboard();
   if (state.partner.loading && !data) {
     return `<div class="placeholder-stage"><div class="empty-copy"><strong>Загружаю партнёрский кабинет…</strong><div>Данные подтягиваются из backend.</div></div></div>`;
@@ -8108,7 +8155,7 @@ function renderChatInspector() {
 
 function renderVideoInspector() {
   syncVideoSelection();
-  const providerOptions = Object.entries(VIDEO_REGISTRY).map(([id, provider]) => `<option value="${escapeHtml(id)}" ${state.video.provider === id ? 'selected' : ''}>${escapeHtml(provider.name)}</option>`).join('');
+  const providerOptions = Object.entries(VIDEO_REGISTRY).filter(([id]) => id !== 'magi2' || state.me?.magi2_workspace_enabled === true || state.video.provider === id).map(([id, provider]) => `<option value="${escapeHtml(id)}" ${state.video.provider === id ? 'selected' : ''}>${escapeHtml(provider.name)}</option>`).join('');
   const modelOptions = Object.entries(videoProviderConfig().models).map(([id, model]) => `<option value="${escapeHtml(id)}" ${state.video.model === id ? 'selected' : ''}>${escapeHtml(model.name)}</option>`).join('');
   const modeOptions = Object.entries(videoModelConfig().modes).map(([id, mode]) => `<option value="${escapeHtml(id)}" ${state.video.mode === id ? 'selected' : ''}>${escapeHtml(mode.name)}</option>`).join('');
 
@@ -8272,6 +8319,26 @@ function renderVideoModeFields(model) {
     addUpload('Motion video', 'video_motionVideo', 'Референс-видео с движением.', false, 'video/*');
     addPrompt();
     addFields(`${fieldSelect('Quality', 'video_quality', state.video.quality, [['standard','Standard'],['pro','Pro']])}`);
+    return parts.join('');
+  }
+
+  if (state.video.provider === 'magi2') {
+    if (mode === 'image_to_video') {
+      addUpload('Стартовый кадр', 'video_startFrame', 'Обязательное изображение до 10 МБ.');
+      addUpload('Последний кадр', 'video_lastFrame', 'Необязательное изображение до 10 МБ.');
+    }
+    if (mode === 'omni_reference') {
+      addUpload('Изображения', 'video_referenceImages', 'До 10 изображений, каждое до 10 МБ.', true);
+      addUpload('Видео', 'video_referenceVideos', 'До 5 файлов MP4 или MOV.', true, 'video/mp4,video/quicktime');
+      addUpload('Аудио', 'video_referenceAudios', 'До 5 файлов MP3 или WAV.', true, 'audio/mpeg,audio/wav,audio/x-wav');
+    }
+    const durations = Array.from({ length: 27 }, (_, index) => String(index + 4)).map((value) => [value, `${value} сек.`]);
+    const ratios = ['21:9','16:9','4:3','1:1','3:4','9:16'].map((value) => [value, value]);
+    const exportOptions = magi2ExportOptions();
+    addFields(fieldSelect('Длительность', 'video_duration', state.video.duration, durations)
+      + fieldSelect('Формат', 'video_aspectRatio', state.video.aspectRatio, ratios)
+      + (exportOptions.length > 1 ? fieldSelect('Разрешение экспорта', 'video_resolution', state.video.resolution, exportOptions) : ''));
+    parts.push(`<div class="inspector-card">${fieldTogglePanel('Звук', 'video_enableAudio', state.video.enableAudio, 'Звук входит в цену генерации.', state.video.enableAudio ? 'Со звуком' : 'Без звука')}</div>`);
     return parts.join('');
   }
 
@@ -8639,6 +8706,7 @@ function balanceHistoryBaseReasonLabel(reason) {
   const labels = {
     yookassa_topup: 'Пополнение через ЮKassa',
     stars_topup: 'Пополнение через Telegram Stars',
+    trend_author_token_reward: 'Вознаграждение автора тренда',
     kling_hold: 'Генерация Kling',
     kling3_create: 'Генерация Kling 3',
     grok_video: 'Генерация Grok',
@@ -9291,19 +9359,54 @@ async function loadPartnerDashboard(options = {}) {
     if (!res.ok || data?.ok !== true) throw new Error('Не удалось проверить партнёрский баланс');
     state.partner.dashboard = data;
     state.partner.loaded = true;
+    state.partner.consentRequired = false;
 
-    if (state.studio === 'partner') render();
     return true;
   } catch (e) {
     if (!current()) return false;
     state.partner.dashboard = null;
-    state.partner.lastError = String(e.message || e);
+    state.partner.consentRequired = e.status === 428 && e.code === 'LEGAL_CONSENT_REQUIRED';
+    state.partner.lastError = state.partner.consentRequired ? '' : String(e.message || e);
     state.partner.loaded = false;
-    if (!silent) toast('error', 'Партнёрка недоступна', state.partner.lastError);
-    if (state.studio === 'partner') render();
+    if (!silent && !state.partner.consentRequired) toast('error', 'Партнёрка недоступна', state.partner.lastError);
     return false;
   } finally {
     session.loading = false;
+    if (current() && state.studio === 'partner') render();
+  }
+}
+
+async function acceptPartnerConsent() {
+  const session = state.partner;
+  const token = state.authToken;
+  if (!token || !session.consentRequired || session.consentSaving) return;
+  const form = document.getElementById('partner-consent');
+  if (!form?.querySelector('[name="terms"]')?.checked || !form.querySelector('[name="personal"]')?.checked) {
+    toast('error', 'Подтверди оба пункта', 'Для продолжения нужны оба подтверждения.');
+    return;
+  }
+  session.consentSaving = true;
+  session.lastError = '';
+  render();
+  try {
+    const response = await apiFetch('/api/workspace/legal/accept-current', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ terms_accepted: true, personal_data_accepted: true }),
+    });
+    const data = await response.json();
+    if (state.partner !== session || state.authToken !== token) return;
+    if (!data?.legal_status?.complete || !data.access_token || !data.user) {
+      throw new Error('Не удалось подтвердить документы. Попробуй ещё раз.');
+    }
+    setSession(data);
+  } catch (error) {
+    if (state.partner === session && state.authToken === token) {
+      session.lastError = error.message;
+    }
+  } finally {
+    session.consentSaving = false;
+    if (state.partner === session && state.authToken === token && state.studio === 'partner') render();
   }
 }
 
@@ -10128,6 +10231,7 @@ async function runVideo() {
     return;
   }
   const form = new FormData();
+  if (state.video.provider === 'magi2' && state.me?.magi2_workspace_enabled !== true) return;
   form.append('provider', state.video.provider);
   form.append('model', state.video.model);
   form.append('mode', state.video.mode);
@@ -10136,7 +10240,7 @@ async function runVideo() {
   form.append('resolution', String(state.video.resolution || ''));
   form.append('aspect_ratio', String(state.video.aspectRatio || ''));
   form.append('enable_audio', state.video.enableAudio ? '1' : '0');
-  if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) {
+  if (['happywan', 'seedance25', 'kling45', 'magi2'].includes(state.video.provider)) {
     state.video.clientRequestId = state.video.clientRequestId || (window.crypto?.randomUUID ? window.crypto.randomUUID() : ('workspace-video-' + Date.now() + '-' + Math.random().toString(16).slice(2)));
     form.append('client_request_id', state.video.clientRequestId);
   }
@@ -10148,7 +10252,7 @@ async function runVideo() {
       form.append('max_tokens', String(authorizedCost.tokens));
     }
   }
-  if (state.video.provider === 'kling45') form.append('max_tokens', String(getVideoRunCost().tokens));
+  if (['kling45', 'magi2'].includes(state.video.provider)) form.append('max_tokens', String(getVideoRunCost().tokens));
   if (state.video.provider === 'grok') form.append('provider_mode', String(state.video.providerMode || 'normal'));
 
   if (state.video.model === 'kling-3.0-new') {
@@ -10350,6 +10454,11 @@ async function runVideo() {
     }
   }
   if (videoModeUsesField('referenceImages') && Array.isArray(refs)) refs.forEach((item) => item?.file && form.append('reference_images', item.file, item.name || item.file.name || 'ref.jpg'));
+  if (state.video.provider === 'magi2' && state.video.mode === 'omni_reference') {
+    for (const [field, items] of [['reference_videos', videoRefs], ['reference_audios', audioRefs]]) {
+      for (const item of items || []) if (item?.file) form.append(field, item.file, item.name || item.file.name);
+    }
+  }
   if ((state.video.provider === 'seedance_kie' && ['image_to_video', 'omni_reference'].includes(state.video.mode)) || (state.video.provider === 'happywan' && ['omni_reference', 'video_edit', 'video_extend'].includes(state.video.mode)) || (state.video.provider === 'seedance25' && state.video.mode === 'omni_reference')) {
     if (Array.isArray(audioRefs)) audioRefs.forEach((item) => item?.file && form.append('reference_audios', item.file, item.name || item.file.name || 'ref_audio'));
   }
@@ -10388,7 +10497,7 @@ async function runVideo() {
     }
     // The accepted request is now durable server-side. Rotate the key so a
     // deliberate later run with identical settings creates a new generation.
-    if (['happywan', 'seedance25', 'kling45'].includes(state.video.provider)) state.video.clientRequestId = '';
+    if (['happywan', 'seedance25', 'kling45', 'magi2'].includes(state.video.provider)) state.video.clientRequestId = '';
     state.video.statusText = data.status_text || 'Генерация началась.';
     if (data.source_video_upload_id) state.video.switchxSourceUploadId = data.source_video_upload_id;
     if (state.video.provider === 'switchx' && hasManualRef) {
@@ -12791,6 +12900,9 @@ function handleAction(action, dataset = {}) {
       break;
     case 'partner-refresh':
       loadPartnerDashboard({ silent: false, force: true, renderNow: true }).catch(() => {});
+      break;
+    case 'partner-accept-consent':
+      acceptPartnerConsent();
       break;
     case 'partner-copy-link':
     case 'partner-copy-site-link': {
