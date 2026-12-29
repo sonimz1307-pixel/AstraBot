@@ -80,11 +80,13 @@ async def run_worker():
         await redis.set(_queue_key(f"control:seedance-{variant}-backend"), "toapis", nx=True)
     from worker_redactor import _seedance25_worker_slot
     from nano_pro_stage import consume
+    from happywan_toapis_stage import consume as consume_happywan
     from nano_pro_ui_stage import consume_ui
     from worker_workspace_image import siteimage_pause
     for model in ("seedance25-480p", "seedance25-720p"):
         await adapter._routing_backend("toapis", model=model)
     await asyncio.gather(
+        consume_happywan(),
         siteimage_pause.serve(),
         consume("site"), consume("telegram"),
         consume_ui("site"), consume_ui("telegram"), consume_ui("dedicated"),
