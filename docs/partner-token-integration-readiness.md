@@ -150,3 +150,11 @@ intentional identical concurrent requests. Different destinations remain
 independent. Before adoption, agree on the business rule and verify a reliable
 destination identifier. Never use card last-four digits alone. The fixture
 does not define the deployed RPC or its response for a rejected replay.
+
+## Additional payment-path audit: Telegram Stars
+
+A source-level audit of `main.py` found a separate Telegram Stars top-up path. Ordinary Stars purchases call `_enqueue_partner_topup_event()` with provider `telegram_stars`; the current token-mode consumer allow-list accepts only `tbank` and `yookassa`, and the candidate token purchase table also accepts only those two providers. Therefore Stars partner rewards fail closed in token mode and are not integrated into the candidate token reward pipeline. Do not silently treat this provider as T-Bank or YooKassa, or infer refund evidence from Telegram metadata. Before enabling token mode globally, either add a provider-authenticated Stars charge/refund evidence adapter and a distinct immutable payment source, or explicitly keep Stars purchases on a separately supported legacy RUB route until migration is reviewed.
+
+The admin-only `telegram_stars_admin_200` invoice is deliberately excluded from partner/referral analytics and must remain excluded.
+
+Current public `TOPUP_PACKS` contain paid token quantities only and no separate bonus-token field. This confirms the public catalogue split, not every possible admin/manual grant path. Continue excluding admin grants, promotional grants and subscription bundles from partner-paid-token calculations.

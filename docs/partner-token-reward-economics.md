@@ -83,3 +83,15 @@ A positive direct-cost difference is therefore plausible under this historical c
 - Historical 15%, 20%, and 30% commission rows remain immutable for audit; the intended future rate is 10%.
 - Do not count disputed historical overpayments as savings or recoveries.
 - Do not activate token mode until the separate token purchase/event pipeline, provider evidence, refund/replay handling, and Telegram/site balance display pass staging end-to-end tests.
+## Post-credit refund policy (pre-integration requirement)
+
+A provider refund or reversal discovered after a token reward was credited is a manual-review event, not an automatic token debt.
+
+1. Persist the provider observation monotonically. A later clean status response must not erase a previously observed refund/reversal.
+2. Mark the purchase/reward summary as `review`; do not present it as verified/earned until the case is resolved.
+3. Do not automatically debit the partner's token balance, create a negative balance, or infer debt from the original credited-token receipt. Fractional carry can mean one purchase generated no ledger row or that credited tokens were aggregated across purchases.
+4. Reconcile the provider's current authoritative refund state, original payment amount/currency, reward event, receipt, token ledger, fractional carry, subsequent reward activity and any token spending. A refund amount that the provider does not expose must remain unknown; never invent it from a status label.
+5. Keep the original receipt and provider evidence immutable/auditable. Resolve the case only through a separately reviewed, idempotent accounting action with an explicit reason and operator reference. Any adjustment must be recorded as its own ledger event; never rewrite or delete the original reward.
+6. Until the review is resolved, do not automatically claw back from customer balances or offset unrelated historical RUB liabilities/payouts.
+
+This is the fail-closed operating policy for the candidate pipeline. The implementation currently flags refunds and suppresses verified summaries, but intentionally does not perform the manual adjustment. The operator workflow and any adjustment RPC must be designed, tested on staging and separately approved before live token integration.
