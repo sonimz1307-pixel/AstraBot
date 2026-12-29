@@ -81,10 +81,57 @@ return 1
         ))
 
 
+TOAPIS_URL = "https://api.toapis.com/v1/videos/generations"
+
+
+def toapis_request(request, job_id):
+    if request["model"] != "happywan/video":
+        raise ValueError("Only HappyWan Standard supports ToAPIs routing")
+    source = request["input"]
+    body = {key: source[key] for key in ("prompt", "audio", "duration", "output_format",
+                                         "return_last_frame", "reference_task_type")}
+    body.update(model="happywan", ratio=source["aspect_ratio"], resolution=source["resolution"].lower(),
+                client_business_id=job_id)
+    for media in ("image", "video", "audio"):
+        refs = [{"role": "reference_" + media, "url": url}
+                for url in source.get("reference_" + media + "_urls", [])]
+        if media == "image":
+            for role in ("first_frame", "last_frame"):
+                if source.get(role + "_url"):
+                    refs.append({"role": role, "url": source[role + "_url"]})
+        if refs:
+            body[media + "_with_roles"] = refs
+    return body
+
+
+async def poll_toapis(*, client, task_id, token):
+    from seedance_standard_toapis import _media_url, _valid_task_id
+    if not _valid_task_id(task_id):
+        raise HappyWanPending("Invalid stored ToAPIs task ID")
+    try:
+        response = await client.get(TOAPIS_URL + "/" + task_id,
+                                    headers={"Authorization": "Bearer " + token})
+        response.raise_for_status()
+        body = response.json()
+        if body.get("id") != task_id:
+            raise ValueError("Task identity mismatch")
+        if body.get("status") in {"failed", "canceled", "cancelled"}:
+            raise HappyWanFailed("ToAPIs confirmed terminal HappyWan failure")
+        if body.get("status") == "completed":
+            url = _media_url(body)
+            if url:
+                return {"result_urls": [url]}
+        return None
+    except HappyWanFailed:
+        raise
+    except Exception as exc:
+        raise HappyWanPending("ToAPIs status not confirmed") from exc
+
+
 async def submit_happywan(*, client, journal, job_id, payload, token, initial_submission=False):
     """Make at most one POST per stable job ID; the HTTP client must not retry POST."""
     if not token or not isinstance(payload, dict) or payload.get("model") not in {
-        "happywan/video", "happywan/video-prime"
+        "happywan/video", "happywan/video-prime", "happywan"
     }:
         raise ValueError("Missing credentials or invalid HappyWan model")
     fingerprint = _fingerprint(payload)
@@ -97,8 +144,9 @@ async def submit_happywan(*, client, journal, job_id, payload, token, initial_su
     if decision != "new":
         raise HappyWanPending("Submission already started or unresolved; do not recreate")
     try:
+        toapis = payload["model"] == "happywan"
         response = await client.post(
-            "https://api.kie.ai/api/v1/jobs/createTask",
+            TOAPIS_URL if toapis else "https://api.kie.ai/api/v1/jobs/createTask",
             headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
             json=payload,
         )
@@ -106,7 +154,12 @@ async def submit_happywan(*, client, journal, job_id, payload, token, initial_su
         result = response.json()
         data = result.get("data") if isinstance(result, dict) else None
         task_id = data.get("taskId") if isinstance(data, dict) else None
-        if not isinstance(result, dict) or result.get("code") != 200 or not isinstance(task_id, str) or not task_id.strip():
+        if toapis:
+            from seedance_standard_toapis import _valid_task_id
+            task_id = result.get("id")
+            if not _valid_task_id(task_id):
+                raise ValueError("ToAPIs did not confirm a task ID")
+        elif not isinstance(result, dict) or result.get("code") != 200 or not isinstance(task_id, str) or not task_id.strip():
             raise ValueError("KIE did not confirm a taskId")
     except Exception as exc:
         raise HappyWanPending("createTask outcome unknown; do not refund or submit again") from exc

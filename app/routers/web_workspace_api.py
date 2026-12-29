@@ -3033,6 +3033,7 @@ async def _run_workspace_video_job(
     provider_task_id_callback: Optional[Any] = None,
     job_id: str = "",
     initial_submission: bool = False,
+    happywan_backend: str = "kie",
     tier: str = "standard",
     measured_video_seconds: Optional[List[float]] = None,
     measured_audio_seconds: Optional[List[float]] = None,
@@ -3406,6 +3407,7 @@ async def _run_workspace_video_job(
             }.get(str(mode or "").strip().lower(), str(mode or "auto").strip().lower())
             happywan_duration = -1 if happywan_mode == "edit" else normalize_happywan_duration(duration)
             provider_video_url = await run_happywan_video(
+                backend=happywan_backend,
                 user_id=int(user_id),
                 job_id=str(job_id or generation_id),
                 charge_ref_id=str(charge_ref_id or ""),
@@ -7690,6 +7692,8 @@ async def workspace_video_run(
         elif provider == "wan3":
             target_queue = WAN3_QUEUE_NAME
         elif provider == "happywan":
+            from happywan_config import new_happywan_backend
+            job["happywan_backend"] = new_happywan_backend()
             target_queue = HAPPYWAN_QUEUE_NAME
         else:
             target_queue = WORKSPACE_MEDIA_QUEUE_NAME

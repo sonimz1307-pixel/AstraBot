@@ -365,6 +365,7 @@ async def process_workspace_video_job(job: Dict[str, Any], on_provider_task_id: 
         tier=str(job.get("tier") or "standard").strip().lower() or "standard",
         job_id=str(job.get("job_id") or generation_id),
         happywan_charge=job.get("happywan_charge") if isinstance(job.get("happywan_charge"), dict) else None,
+        happywan_backend=job.get("happywan_backend", "kie"),
         switchx_alpha_mode=str(job.get("switchx_alpha_mode") or "").strip() or None,
         switchx_select_mask_url=str(job.get("switchx_select_mask_url") or "").strip() or None,
         charge_tokens=int(job.get("charge_tokens") or 0),
@@ -691,6 +692,7 @@ async def process_tg_happywan_video_job(
             duration = -1
 
         video_url = await run_happywan_video(
+            backend=job.get("happywan_backend", "kie"),
             user_id=user_id,
             job_id=job_id,
             charge_ref_id=charge_ref_id,

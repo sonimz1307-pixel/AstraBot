@@ -7455,6 +7455,8 @@ async def _seedance_start_generation_from_prompt(chat_id: int, user_id: int, st:
             job["submission_nonce"] = seedance25_submission_nonce
         if provider_kind == "happywan":
             job["happywan_charge"] = happywan_charge
+            from happywan_config import new_happywan_backend
+            job["happywan_backend"] = new_happywan_backend()
             job["initial_submission"] = True
             job["tier"] = "standard"
 
