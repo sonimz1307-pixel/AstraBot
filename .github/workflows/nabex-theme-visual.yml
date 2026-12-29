@@ -133,7 +133,8 @@ jobs:
               return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
             }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
             const foreground = luminance(rgb(getComputedStyle(label).color));
-            const background = luminance(rgb(getComputedStyle(label.parentElement).backgroundColor));
+            const card = label.closest('.site-social-link');
+            const background = luminance(rgb(getComputedStyle(card).backgroundColor));
             return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
           });
           assert.ok(footerLabelContrast >= 4.5, `Footer social labels must meet WCAG AA contrast; got ${footerLabelContrast.toFixed(2)}:1.`);

@@ -220,7 +220,11 @@ try {
   }));
   assert.equal(darkOptionStyle.color, 'rgb(255, 208, 138)', 'Selected dropdown option must use the NABEX amber text accent.');
   assert.equal(darkOptionStyle.background, 'rgba(255, 170, 43, 0.12)', 'Selected dropdown option must use a subtle amber surface.');
-  const mobileInspectorStyle = await darkFixture.locator('.inspector').evaluate((node) => ({
+  await mobileThemeToggle.click();
+  await mobile.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  await mobile.locator('[data-action="mobile-open-settings"]').click();
+  await mobile.waitForFunction(() => document.body.classList.contains('mobile-sheet-open'));
+  const mobileInspectorStyle = await mobile.locator('.inspector').evaluate((node) => ({
     color: getComputedStyle(node).color,
     backgroundImage: getComputedStyle(node).backgroundImage
   }));
