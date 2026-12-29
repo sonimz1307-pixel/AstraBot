@@ -24,6 +24,7 @@ from safe_errors import redact_secrets, public_error_text, safe_print as print, 
 
 install_secret_log_redaction()
 
+from nano_pro_queue import NanoProEnqueueUnknown, enqueue_nano_pro
 from queue_redis import (
     acquire_generation_lock,
     claim_reliable_submission,
@@ -105,6 +106,7 @@ from free_plan_limits import (
 )
 from nano_banana import run_nano_banana
 from nano_banana_pro_new_kie import nano_banana_pro_new_cost
+from app.services import nano_banana_pro_billing
 from nano_banana_2_lite_kie import nano_banana_2_lite_cost, normalize_nano_banana_2_lite_aspect_ratio
 from gpt_image_2_kie import (
     KIE_GPT_IMAGE_2_MAX_INPUT_MB,
@@ -2986,11 +2988,20 @@ def _nano_banana_pro_aspect_inline_kb(current: str = "9:16") -> dict:
     return {"inline_keyboard": [row]}
 
 
+def _nano_banana_pro_new_tariff_label(resolution: str, refs_count: int = 0) -> str:
+    if nano_banana_pro_billing.pricing_enabled() and refs_count == 0:
+        if resolution == "1K":
+            return "1 изображение из пакета"
+        if resolution == "2K":
+            return "0,6 ток."
+    return f"{nano_banana_pro_new_cost(resolution)} ток."
+
+
 def _nano_banana_pro_new_inline_kb(current_aspect: str = "9:16", current_resolution: str = "2K", refs_count: int = 0) -> dict:
-    res_values = (("2K", "1 ток."), ("4K", "2 ток."))
+    resolutions = ("1K", "2K", "4K") if nano_banana_pro_billing.pricing_enabled() and not refs_count else ("2K", "4K")
     res_row = []
-    for value, price in res_values:
-        label = f"{value} • {price}"
+    for value in resolutions:
+        label = f"{value} • {_nano_banana_pro_new_tariff_label(value, refs_count)}"
         text = f"✅ {label}" if value == current_resolution else label
         res_row.append({"text": text, "callback_data": f"nbpn:res:{value}"})
 
@@ -11675,7 +11686,8 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
 
         if chat_id and user_id and data.startswith("nbpn:res:"):
             resolution = data.split(":", 2)[2].strip().upper()
-            if resolution not in ("2K", "4K"):
+            available = ("1K", "2K", "4K") if nano_banana_pro_billing.pricing_enabled() else ("2K", "4K")
+            if resolution not in available:
                 return {"ok": True}
 
             st = _ensure_state(chat_id, user_id)
@@ -11694,7 +11706,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             refs_count = len([x for x in (nbpn.get("photo_file_ids") or []) if str(x or "").strip()])
             await tg_send_message(
                 chat_id,
-                f"✅ Nano Banana Pro - NEW: {resolution} • {nano_banana_pro_new_cost(resolution)} ток.\nФормат: {nbpn.get('aspect_ratio') or '9:16'}\nФото: {refs_count}/8\nМожно прислать до 8 фото. Когда закончишь — нажми «Готово» или просто отправь prompt текстом.",
+                f"✅ Nano Banana Pro - NEW: {resolution} • {_nano_banana_pro_new_tariff_label(resolution, refs_count)}\nФормат: {nbpn.get('aspect_ratio') or '9:16'}\nФото: {refs_count}/8\nМожно прислать до 8 фото. Когда закончишь — нажми «Готово» или просто отправь prompt текстом.",
                 reply_markup=_nano_banana_pro_new_inline_kb(nbpn.get("aspect_ratio") or "9:16", resolution, refs_count),
             )
             return {"ok": True}
@@ -11721,7 +11733,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             refs_count = len([x for x in (nbpn.get("photo_file_ids") or []) if str(x or "").strip()])
             await tg_send_message(
                 chat_id,
-                f"✅ Формат Nano Banana Pro - NEW: {aspect_ratio}\nResolution: {current_resolution} • {nano_banana_pro_new_cost(current_resolution)} ток.\nФото: {refs_count}/8\nМожно прислать до 8 фото. Когда закончишь — нажми «Готово» или просто отправь prompt текстом.",
+                f"✅ Формат Nano Banana Pro - NEW: {aspect_ratio}\nResolution: {current_resolution} • {_nano_banana_pro_new_tariff_label(current_resolution, refs_count)}\nФото: {refs_count}/8\nМожно прислать до 8 фото. Когда закончишь — нажми «Готово» или просто отправь prompt текстом.",
                 reply_markup=_nano_banana_pro_new_inline_kb(aspect_ratio, current_resolution, refs_count),
             )
             return {"ok": True}
@@ -19400,6 +19412,16 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             cost = nano_banana_pro_new_cost(selected_resolution)
             photo_ids = [str(item or "").strip() for item in (nbpn.get("photo_file_ids") or []) if str(item or "").strip()]
             has_refs = bool(photo_ids or str(nbpn.get("photo_file_id") or "").strip() or nbpn.get("photo_bytes"))
+            nbp_custom_price = (
+                not has_refs and selected_resolution in {"1K", "2K"}
+                and nano_banana_pro_billing.pricing_enabled()
+            )
+            if has_refs and selected_resolution == "1K" and nano_banana_pro_billing.pricing_enabled():
+                await tg_send_message(
+                    chat_id, "1K из пакета доступно в Telegram для генерации по тексту. Для фото выбери 2K или 4K.",
+                    reply_markup=_nano_banana_pro_new_inline_kb(current_resolution="1K", refs_count=max(1, len(photo_ids))),
+                )
+                return {"ok": True}
 
             if step != "need_prompt" and not has_refs:
                 if (not nav_text) or _is_nav_or_menu_text(nav_text):
@@ -19409,7 +19431,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         "• Пришли фото (для редактирования)\n"
                         "ИЛИ\n"
                         "• Пришли текст (для генерации картинки без фото).\n\n"
-                        f"Текущий resolution: {selected_resolution} • {cost} ток.",
+                        f"Разрешение: {selected_resolution} • {_nano_banana_pro_new_tariff_label(selected_resolution)}",
                         reply_markup=_photo_future_menu_keyboard(),
                     )
                     return {"ok": True}
@@ -19421,7 +19443,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                 except Exception:
                     bal = 0
 
-                if bal < cost:
+                if not nbp_custom_price and bal < cost:
                     await tg_send_message(
                         chat_id,
                         f"Недостаточно токенов 😕\nНужно: {cost} токен(а) для Nano Banana Pro - NEW ({selected_resolution}).",
@@ -19430,13 +19452,19 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     return {"ok": True}
 
                 nano_banana_pro_new_charged = False
+                nbp_billing_user_id = None
                 job_id = uuid4().hex
                 try:
-                    try:
-                        add_tokens(user_id, -cost, reason="nano_banana_pro_new")
-                    except TypeError:
-                        add_tokens(user_id, -int(cost), reason="nano_banana_pro_new")
-                    nano_banana_pro_new_charged = True
+                    if nbp_custom_price:
+                        nbp_billing_user_id = await asyncio.to_thread(
+                            nano_banana_pro_billing.reserve, user_id, job_id, selected_resolution,
+                        )
+                    else:
+                        try:
+                            add_tokens(user_id, -cost, reason="nano_banana_pro_new")
+                        except TypeError:
+                            add_tokens(user_id, -int(cost), reason="nano_banana_pro_new")
+                        nano_banana_pro_new_charged = True
 
                     await tg_send_message(
                         chat_id,
@@ -19444,7 +19472,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         reply_markup=_photo_future_menu_keyboard(),
                     )
 
-                    await enqueue_job({
+                    await (enqueue_nano_pro if nbp_custom_price else enqueue_job)({
                         "job_id": job_id,
                         "type": "nano_banana_pro_new",
                         "chat_id": int(chat_id),
@@ -19453,11 +19481,26 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                         "photo_file_id": "",
                         "resolution": selected_resolution,
                         "aspect_ratio": (nbpn.get("aspect_ratio") or "9:16"),
-                        "output_format": "jpg",
+                        "output_format": "png" if nbp_custom_price else "jpg",
                         "cost": cost,
+                        "nbp_billing_user_id": nbp_billing_user_id,
                     }, queue_name="gen")
+                except NanoProEnqueueUnknown:
+                    await tg_send_message(chat_id, "Проверяем постановку задачи Nano Banana Pro в очередь.")
+                    return {"ok": True}
+                except nano_banana_pro_billing.InsufficientNanoBananaProBalance:
+                    if selected_resolution == "1K":
+                        await tg_send_message(
+                            chat_id, "Для 1K нужен пакет из 10 изображений за 49,70 ₽.",
+                            reply_markup={"inline_keyboard": [[{"text": "Открыть Workspace", "url": "https://nabex.ru/?nbp-pack=1#workspace"}]]},
+                        )
+                    else:
+                        await tg_send_message(chat_id, "Для 2K нужно 0,6 токена.", reply_markup=_topup_packs_kb())
+                    return {"ok": True}
                 except Exception as e:
-                    if nano_banana_pro_new_charged:
+                    if nbp_billing_user_id:
+                        await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, job_id, unclaimed_only=True)
+                    elif nano_banana_pro_new_charged:
                         try:
                             try:
                                 add_tokens(user_id, cost, reason="nano_banana_pro_new_refund")
@@ -19468,7 +19511,7 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
                     try:
                         await tg_send_message(
                             chat_id,
-                            f"❌ Не удалось запустить Nano Banana Pro - NEW: {e}\nТокены возвращены.",
+                            f"❌ Не удалось запустить Nano Banana Pro - NEW: {e}",
                             reply_markup=_photo_future_menu_keyboard(),
                         )
                     except Exception:
