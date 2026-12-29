@@ -15,6 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import ReadError
 
+import billing_db
 from app.routers import trend_marketplace_api as workshop
 from app.routers import web_workspace_api as workspace
 from app.services import workspace_account_service as accounts
@@ -26,7 +27,7 @@ BOT_TOKEN = "123456:workspace-profile-test"
 ACCOUNT_ID = 42001
 TELEGRAM_ID = 31001
 ACCOUNT = {"id": ACCOUNT_ID, "telegram_user_id": TELEGRAM_ID}
-PROFILE = {"workspace_user_id": ACCOUNT_ID, "linked_telegram_user_id": TELEGRAM_ID}
+PROFILE = {"workspace_user_id": ACCOUNT_ID, "linked_telegram_user_id": TELEGRAM_ID, "balance_tokens": 0}
 DRAFT = {"id": "fixture-draft", "title": "Workspace draft"}
 
 
@@ -61,7 +62,9 @@ class WorkspaceProfileReadRetryTests(unittest.TestCase):
             patch.object(workspace, "get_or_create_workspace_account_for_telegram", return_value=ACCOUNT)
         )
         self.track_activity = mocks.enter_context(patch.object(accounts, "track_user_activity"))
-        mocks.enter_context(patch.object(workspace, "account_to_workspace_user_payload", return_value=PROFILE))
+        self.account_payload = mocks.enter_context(
+            patch.object(workspace, "account_to_workspace_user_payload", return_value=PROFILE)
+        )
         mocks.enter_context(patch.object(workspace, "get_balance", return_value=0))
         mocks.enter_context(patch.object(workspace, "_workspace_subscription_payload", return_value={}))
         mocks.enter_context(patch.object(workspace, "_workspace_kling45_capabilities", return_value={}))
@@ -149,6 +152,58 @@ class WorkspaceProfileReadRetryTests(unittest.TestCase):
         self.track_activity.assert_not_called()
         self.sync_balance.assert_not_called()
         self.ensure_balance.assert_not_called()
+
+    def stub_balance_reads(self, *outcomes):
+        self.account_payload.side_effect = accounts.account_to_workspace_user_payload
+        db = self.enterContext(patch.object(billing_db, "supabase"))
+        linked_accounts = Mock()
+        linked_accounts.select.return_value.eq.return_value.limit.return_value.execute.return_value = (
+            SimpleNamespace(data=[{"id": ACCOUNT_ID}])
+        )
+        balance = Mock()
+        db.table.side_effect = {"workspace_accounts": linked_accounts, "bot_user_balance": balance}.__getitem__
+        read = balance.select.return_value.eq.return_value.limit.return_value.execute
+        read.side_effect = outcomes
+        return balance, read
+
+    def test_telegram_login_recovers_after_balance_read_failure(self):
+        updates = self.lose_telegram_update_responses(0)
+        balance, read = self.stub_balance_reads(
+            ReadError("lost balance response"),
+            SimpleNamespace(data=[{"balance_tokens": 37}]),
+            SimpleNamespace(data=[{"balance_tokens": 37}]),
+        )
+
+        headers = self.login()
+        self.assertEqual(len(updates), 1)
+        self.assertEqual(read.call_count, 2)
+        balance.insert.assert_called_once()
+        balance.select.return_value.eq.assert_called_once_with("telegram_user_id", ACCOUNT_ID)
+
+        profile = self.client.get("/api/workspace/me", headers=headers)
+        self.assertEqual(profile.status_code, 200, profile.text)
+        self.assertEqual(profile.json()["user"]["workspace_user_id"], ACCOUNT_ID)
+        self.assertEqual(profile.json()["balance_tokens"], 37)
+        self.assertEqual(profile.json()["user"]["balance_tokens"], 37)
+        self.assertEqual(read.call_count, 3)
+
+        trends = self.client.get("/api/creator/trends", headers=headers)
+        self.assertEqual(trends.status_code, 200, trends.text)
+        self.assertEqual(trends.json()["items"], [DRAFT])
+        self.creator_cards.assert_called_once_with("creator_cards", user_id=ACCOUNT_ID)
+
+    def test_telegram_login_returns_503_when_balance_stays_unavailable(self):
+        updates = self.lose_telegram_update_responses(0)
+        balance, read = self.stub_balance_reads(*[ReadError("balance unavailable") for _ in range(3)])
+
+        response = self.telegram_login()
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(response.headers["Retry-After"], "1")
+        self.assertNotIn("set-cookie", response.headers)
+        self.assertNotIn("access_token", response.json())
+        self.assertEqual(len(updates), 1)
+        self.assertEqual(read.call_count, 3)
+        balance.insert.assert_called_once()
 
     def test_profile_recovers_after_two_transport_errors(self):
         headers = self.login()

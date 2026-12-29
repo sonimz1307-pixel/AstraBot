@@ -271,8 +271,19 @@ def _require_existing_session_legal(*, user: Dict[str, Any]) -> Dict[str, Any]:
     return account
 
 
+def _workspace_auth_user(account: Dict[str, Any]) -> Dict[str, Any]:
+    try:
+        return account_to_workspace_user_payload(account)
+    except httpx.TransportError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Не удалось прочитать баланс. Попробуйте ещё раз.",
+            headers={"Retry-After": "1"},
+        ) from exc
+
+
 def _workspace_auth_payload(response: Response, *, account: Dict[str, Any]) -> Dict[str, Any]:
-    token_user = account_to_workspace_user_payload(account)
+    token_user = _workspace_auth_user(account)
     access_token = create_access_token(user=token_user)
     _set_workspace_session_cookie(response, access_token)
     return {
@@ -285,7 +296,7 @@ def _workspace_auth_payload(response: Response, *, account: Dict[str, Any]) -> D
             **_workspace_kling45_capabilities(token_user.get("linked_telegram_user_id")),
             **magi2_workspace.capabilities(),
         },
-        "balance_tokens": int(get_balance(int(account["id"])) or 0),
+        "balance_tokens": token_user["balance_tokens"],
         "subscription": _workspace_subscription_payload(int(account["id"])),
     }
 
@@ -303,7 +314,7 @@ def _workspace_pending_legal_payload(
     V5: после успешной проверки email/Telegram/MAX/Google пользователь НЕ теряет
     авторизацию и может нажать одну кнопку «Подтвердить документы и продолжить».
     """
-    token_user = account_to_workspace_user_payload(account)
+    token_user = _workspace_auth_user(account)
     access_token = create_access_token(user=token_user)
     _set_workspace_session_cookie(response, access_token)
     if legal_status is None:

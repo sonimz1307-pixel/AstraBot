@@ -5,9 +5,11 @@ import json
 import os
 import uuid
 from datetime import datetime, timezone
+from time import sleep
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
+from httpx import TransportError
 from supabase import create_client
 
 SUPABASE_URL = os.getenv("SUPABASE_URL")
@@ -105,17 +107,24 @@ def _ensure_user_row_raw(uid: int) -> None:
         pass
 
 
-def _read_balance_raw(uid: int) -> int:
+def _read_balance_raw(uid: int, *, retry_delays: tuple[float, ...] = ()) -> int:
     """Читает баланс строго по указанному ID, без alias/resolve."""
     _require_client()
     raw_uid = _coerce_positive_user_id(uid)
-    r = (
+    query = (
         supabase.table("bot_user_balance")
         .select("balance_tokens")
         .eq("telegram_user_id", raw_uid)
         .limit(1)
-        .execute()
     )
+    for delay in retry_delays:
+        try:
+            r = query.execute()
+            break
+        except TransportError:
+            sleep(delay)
+    else:
+        r = query.execute()
     if not getattr(r, "data", None):
         return 0
     try:
@@ -152,13 +161,13 @@ def ensure_user_row(telegram_user_id: int) -> None:
     _maybe_merge_linked_balance(raw_uid, uid)
 
 
-def get_balance(telegram_user_id: int) -> int:
+def get_balance(telegram_user_id: int, *, read_retry_delays: tuple[float, ...] = ()) -> int:
     _require_client()
     raw_uid = _coerce_positive_user_id(telegram_user_id)
     uid = resolve_billing_user_id(raw_uid)
     _ensure_user_row_raw(uid)
     _maybe_merge_linked_balance(raw_uid, uid)
-    return _read_balance_raw(uid)
+    return _read_balance_raw(uid, retry_delays=read_retry_delays)
 
 
 

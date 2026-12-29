@@ -286,7 +286,9 @@ def account_to_workspace_user_payload(row: Dict[str, Any]) -> Dict[str, Any]:
         payload["auth_methods"].append("google")
     if payload.get("max_user_id"):
         payload["auth_methods"].append("max")
-    payload["balance_tokens"] = int(get_balance(int(payload["workspace_user_id"])) or 0)
+    payload["balance_tokens"] = get_balance(
+        int(payload["workspace_user_id"]), read_retry_delays=_PROFILE_READ_RETRY_DELAYS
+    )
     return payload
 
 
