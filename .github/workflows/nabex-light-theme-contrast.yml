@@ -1,6 +1,7 @@
 name: NABEX light theme contrast regression
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - "web_workspace_frontend/premium-theme.css"
