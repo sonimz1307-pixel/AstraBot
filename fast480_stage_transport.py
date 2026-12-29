@@ -1,10 +1,11 @@
 """Offline ToAPIs transport installed exclusively by the verified staging worker."""
+import base64
 import json
 import os
 import re
 from io import BytesIO
 from hashlib import sha256
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from PIL import Image
@@ -31,9 +32,20 @@ async def fixture(request):
                 if len(urls) != 1 or payload.get("video_generation_mode") != "first_frame_image_to_video":
                     return httpx.Response(422)
                 url = urlsplit(urls[0])
-                if (url.scheme != "https" or url.netloc != DATABASE_HOST or url.query or url.fragment
-                        or not re.fullmatch(r"/storage/v1/object/public/nabex-stage-nano-pro-fixtures/"
+                if (url.scheme != "https" or url.netloc != DATABASE_HOST or url.fragment
+                        or not re.fullmatch(r"/storage/v1/object/sign/workspace-videos/"
                                             r"workspace_image_inputs/\d+/\d{4}/\d{2}/\d{2}/magi2_first_frame_[a-f0-9]{32}\.png", url.path)):
+                    return httpx.Response(422)
+                query = parse_qs(url.query)
+                if set(query) != {"token"} or len(query["token"]) != 1:
+                    return httpx.Response(422)
+                try:
+                    segment = query["token"][0].split(".")[1]
+                    claims = json.loads(base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4)))
+                    ttl = claims["exp"] - claims["iat"]
+                except (IndexError, ValueError, KeyError, TypeError):
+                    return httpx.Response(422)
+                if ttl != 86400:
                     return httpx.Response(422)
                 async with httpx.AsyncClient(timeout=20, follow_redirects=False) as storage:
                     frame = await storage.get(urls[0])
@@ -46,7 +58,7 @@ async def fixture(request):
                         image.verify()
                 except (OSError, ValueError, SyntaxError):
                     return httpx.Response(422)
-                print(f"MAGI_STAGE_FRAME status=200 bytes={len(frame.content)} sha256={sha256(frame.content).hexdigest()} "
+                print(f"MAGI_STAGE_FRAME status=200 ttl={ttl} bytes={len(frame.content)} sha256={sha256(frame.content).hexdigest()} "
                       f"job={payload['client_business_id']}", flush=True)
         elif ((payload.get("model"), payload.get("resolution")) not in {("seedance-2-fast", "480p"), ("seedance-2", "1080p"), ("seedance-2-5", "480p"), ("seedance-2-5", "720p")}
                 or payload.get("duration") != 4 or prompt not in {*TRIAL_PROMPTS, FAILURE_PROMPT}):
