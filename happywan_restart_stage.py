@@ -126,7 +126,8 @@ async def run():
                HAPPYWAN_STAGING_CONFIRMATION="I_CONFIRM_HAPPYWAN_STAGING_ONLY",
                HAPPYWAN_STAGING_SUPABASE_HOST=DATABASE,HAPPYWAN_STAGING_REDIS_HOST=REDIS,
                HAPPYWAN_GENERATION_ENABLED="true", HAPPYWAN_STANDARD_BACKEND="kie",
-               HAPPYWAN_CONCURRENCY="2", TOAPIS_HAPPYWAN_KEY="fixture", PYTHONUNBUFFERED="1")
+               HAPPYWAN_CONCURRENCY="2", HAPPYWAN_RELIABLE_STALE_SEC="120",
+               TOAPIS_HAPPYWAN_KEY="fixture", PYTHONUNBUFFERED="1")
     for phase in ("after",):
         proc = await asyncio.create_subprocess_exec(sys.executable, "-m", "happywan_restart_stage", phase, env=env)
         try:

@@ -45,7 +45,7 @@ def gen_destination_25(backend, channel_queue):
 
 
 API_URL = "https://api.toapis.com/v1/videos/generations"
-MEDIA_HOSTS = {"files.toapis.com", "files.toapis.xyz"}
+MEDIA_HOSTS = {"files.toapis.com", "files.toapis.xyz", "files2.toapis.xyz"}
 
 
 class ToAPIsPending(RuntimeError):
