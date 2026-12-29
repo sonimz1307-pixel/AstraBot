@@ -22,6 +22,7 @@ from queue_redis import get_redis
 
 from nano_banana_pro import handle_nano_banana_pro
 from nano_banana_pro_new_kie import handle_nano_banana_pro_new
+from app.services import nano_banana_pro_billing
 from nano_banana_2_piapi import handle_nano_banana_2
 from billing_db import add_tokens, record_seedance_kie_task_id
 from seedance_kie import SeedanceKieTaskFailed, StagedReference, run_seedance_kie_image_to_video, run_seedance_kie_omni_reference, run_seedance_kie_text_to_video
@@ -1263,7 +1264,29 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
         if not prompt:
             raise RuntimeError("nano_banana_pro_new job missing prompt")
 
-        msg_id = await tg_send_message(chat_id, "⏳ Nano Banana Pro - NEW: начинаю обработку…")
+        nbp_billing_user_id = job.get("nbp_billing_user_id")
+        nbp_request_id = str(job.get("job_id") or "")
+        if nbp_billing_user_id:
+            if resolution not in {"1K", "2K"}:
+                raise RuntimeError("Invalid Nano Banana Pro billing evidence")
+            try:
+                claimed = await asyncio.to_thread(
+                    nano_banana_pro_billing.claim, nbp_billing_user_id, nbp_request_id, resolution,
+                )
+            except nano_banana_pro_billing.NanoBananaProPackRevoked:
+                if await asyncio.to_thread(
+                    nano_banana_pro_billing.refund, nbp_billing_user_id, nbp_request_id, unclaimed_only=True,
+                ):
+                    await tg_send_message(chat_id, "За пакет 1K вернули оплату. Генерация отменена.")
+                return
+            if not claimed:
+                return
+        try:
+            msg_id = await tg_send_message(chat_id, "⏳ Nano Banana Pro - NEW: начинаю обработку…")
+        except Exception:
+            if nbp_billing_user_id:
+                await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, nbp_request_id)
+            raise
 
         stop = asyncio.Event()
 
@@ -1295,6 +1318,7 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                 resolution=resolution,
                 output_format=output_format,
                 aspect_ratio=aspect_ratio,
+                require_toapis=bool(nbp_billing_user_id),
             )
 
             stop.set()
@@ -1350,7 +1374,10 @@ async def handle_job(job: Dict[str, Any], *, nano_pro_receipt=None) -> None:
                 pass
 
             try:
-                add_tokens(user_id, cost, reason="nano_banana_pro_new_refund")
+                if nbp_billing_user_id:
+                    await asyncio.to_thread(nano_banana_pro_billing.refund, nbp_billing_user_id, nbp_request_id)
+                else:
+                    add_tokens(user_id, cost, reason="nano_banana_pro_new_refund")
             except Exception:
                 pass
 
