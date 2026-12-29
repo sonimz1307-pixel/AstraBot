@@ -29,6 +29,13 @@
       padding: 18px 16px 88px;
     }
     .wrap{ max-width: 520px; margin: 0 auto; }
+    .videoActions{ margin: 0 0 12px; }
+    .videoActions:has(button[hidden]){ display:none; }
+    .videoActions button{
+      background:transparent; border:1px solid #75501e; border-radius:12px;
+      color:inherit; cursor:pointer; font:inherit; font-weight:700;
+      padding:11px 14px; text-align:left; width:100%;
+    }
     .title{
       display:flex; align-items:center; gap:10px;
       font-weight:800; letter-spacing:.2px;
@@ -561,6 +568,10 @@
 </head>
 <body>
   <div class="wrap">
+
+    <nav class="videoActions" aria-label="Видео будущего">
+      <button id="videoDubbingBtn" hidden type="button">Перевести видео</button>
+    </nav>
 
     <!-- Provider compact tabs -->
     <div class="card providerCard" style="padding:12px 12px 10px;">
@@ -1458,7 +1469,6 @@
       </div>
     </div>
 
-    <button class="btn" id="videoDubbingBtn" hidden type="button">Перевести видео</button>
     <div class="debug" id="debug"></div>
   </div>
 
