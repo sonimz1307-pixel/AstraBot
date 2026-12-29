@@ -64,7 +64,8 @@ async def run_worker():
     configure("srv-d8md6pjtqb8s73bugts0")
     import seedance_standard_toapis as adapter
     from fast480_stage_transport import install
-    from worker_gen import GenQueueControl, WorkerActivity, consume_toapis_queues, MAX_CONCURRENCY
+    from worker_gen import GenQueueControl, WorkerActivity, consume_toapis_queues, MAX_CONCURRENCY, _handle_dubbing_job
+    from video_dubbing import QUEUE_NAME as dubbing_queue
 
     install()
     from queue_redis import _queue_key, get_redis
@@ -82,6 +83,7 @@ async def run_worker():
         consume_ui("site"), consume_ui("telegram"), consume_ui("dedicated"),
         consume_toapis_queues(GenQueueControl(redis, "gen"), WorkerActivity(),
                               asyncio.Semaphore(MAX_CONCURRENCY)),
+        adapter.consume(dubbing_queue, _handle_dubbing_job),
         _seedance25_worker_slot(1),
     )
 
@@ -90,6 +92,7 @@ def create_app():
     magi2_trial_key = os.getenv("TOAPIS_TRIAL_KEY", "")
     configure(STAGING_SERVICE)
     os.environ["NABEX_MAGI2_WORKSPACE_ENABLED"] = "1"
+    os.environ["NABEX_VIDEO_DUBBING_ENABLED"] = "1"
     from fastapi import HTTPException, Request
     from pathlib import Path
     from fastapi.responses import FileResponse, HTMLResponse, JSONResponse

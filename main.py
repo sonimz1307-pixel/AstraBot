@@ -306,6 +306,7 @@ from app.routers.prompts_admin import router as prompts_admin_router
 from app.routers.songwriter import router as songwriter_router
 from app.routers.web_workspace_api import router as workspace_router
 from app.routers.video_editor_v2 import router as video_editor_v2_router, page_router as video_editor_v2_page_router
+from app.routers.video_dubbing import router as video_dubbing_router
 from app.routers.site_builder_api import router as site_builder_router
 from app.routers.partner_program_api import router as partner_program_router
 from app.services.partner_program import (
@@ -341,6 +342,7 @@ app.include_router(partner_program_router)
 app.include_router(site_builder_router)
 app.include_router(video_editor_v2_router)
 app.include_router(video_editor_v2_page_router)
+app.include_router(video_dubbing_router)
 # Workshop routes are isolated; feature flags default to OFF in SQL.
 from app.routers.trend_marketplace_api import router as trend_marketplace_router, page_router as trend_marketplace_pages
 app.include_router(trend_marketplace_router)
@@ -1840,9 +1842,14 @@ from fastapi.responses import HTMLResponse
 
 @app.get("/webapp/kling", response_class=HTMLResponse)
 async def webapp_kling():
+    from video_dubbing import enabled as dubbing_enabled
+
     with open(os.path.join(BASE_DIR, "webapp_kling.html"), "r", encoding="utf-8") as f:
+        content = f.read()
+        if dubbing_enabled():
+            content = content.replace('id="videoDubbingBtn" hidden', 'id="videoDubbingBtn"', 1)
         return HTMLResponse(
-            content=f.read(),
+            content=content,
             headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
         )
 
@@ -10967,6 +10974,12 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
             except Exception:
                 pass
 
+        if data.startswith("dub:"):
+            from video_dubbing_telegram import handle_callback
+
+            await handle_callback(callback_query, tg_send_message)
+            return {"ok": True}
+
         if chat_id and user_id and data.startswith("partner_payout:"):
             if str(chat.get("type") or "").strip().lower() != "private":
                 await tg_send_message(chat_id, "🔒 Выплаты оформляются только в личном чате с ботом.")
@@ -12985,6 +12998,14 @@ async def _process_telegram_update_impl(update: Dict[str, Any]):
         # V6: reset must also remove a draft created by another Render process.
         await _seedance25_clear_shared_draft(chat_id, user_id)
         await tg_send_message(chat_id, "✅ Сброс выполнен. Возвращаю в главное меню.", reply_markup=_main_menu_for(user_id))
+        return {"ok": True}
+
+    from video_dubbing_telegram import handle_message as handle_dubbing_message
+
+    async def download_dubbing_video(file_id):
+        return await tg_download_file_bytes(await tg_get_file_path(file_id))
+
+    if await handle_dubbing_message(message, tg_send_message, download_dubbing_video):
         return {"ok": True}
 
     if await _handle_kling45_entry_message(message):

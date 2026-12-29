@@ -2002,6 +2002,21 @@ async def run_generation_worker() -> None:
         await asyncio.gather(recovery, reporter, *([toapis] if toapis else []), return_exceptions=True)
 
 
+async def _handle_dubbing_job(job: Dict[str, Any], queue_name: str) -> None:
+    from seed_audio_toapis import read_subtitles
+    from video_dubbing import JOB_KIND, process
+    from video_dubbing_telegram import deliver
+
+    async def send_subtitles(chat_id, url):
+        return await tg_send_document_bytes(chat_id, await read_subtitles(url), filename="subtitles.srt")
+
+    async def deliver_files(row):
+        await deliver(row, tg_send_message, tg_send_video_from_url, send_subtitles)
+
+    if job.get("kind") == JOB_KIND:
+        await process(job["job_id"], deliver_files)
+
+
 async def _handle_toapis_job(job: Dict[str, Any], queue_name: str) -> None:
     if queue_name == seedance_standard_toapis.WEB_QUEUE and job.get("kind") == "workspace_magi2_video_run":
         from magi2_workspace import process
