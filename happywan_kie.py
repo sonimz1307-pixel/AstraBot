@@ -365,6 +365,7 @@ async def _notify_task_id(callback: Optional[Callable[[str], Any]], task_id: str
 
 async def run_happywan_video(
     *,
+    backend: str = "kie",
     user_id: int,
     job_id: str,
     charge_ref_id: str,
@@ -400,14 +401,19 @@ async def run_happywan_video(
         raise HappyWanKieError("HappyWan generation is disabled pending safety verification")
     if tier != "standard":
         raise HappyWanKieError("HappyWan Prime is disabled until its separate input/output rates are verified")
-    if not KIE_API_TOKEN:
+    if backend not in {"kie", "toapis"}:
+        raise HappyWanTaskPendingError("Unknown stored HappyWan backend")
+    token = os.getenv("TOAPIS_HAPPYWAN_KEY", "").strip() if backend == "toapis" else KIE_API_TOKEN
+    if backend == "toapis" and not token:
+        raise HappyWanTaskPendingError("HappyWan ToAPIs credentials unavailable")
+    if not token:
         raise HappyWanKieError("KIE API token is not configured")
     if not str(job_id or "").strip() or not str(charge_ref_id or "").strip():
         raise HappyWanKieError("HappyWan job ID and charge reference are required")
 
     import httpx
     timeout = httpx.Timeout(max(60.0, HAPPYWAN_TIMEOUT_SECONDS + 120.0), connect=60.0)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=timeout, follow_redirects=backend == "kie") as client:
         if task_id:
             await _notify_task_id(on_task_id, task_id)
         else:
@@ -438,6 +444,9 @@ async def run_happywan_video(
                 output_format=output_format, return_last_frame=bool(return_last_frame),
             )
             from happywan_billing import mark_happywan_submission_started
+            if backend == "toapis":
+                from happywan_transport import toapis_request
+                request = toapis_request(request, str(job_id))
             can_create = await asyncio.to_thread(
                 mark_happywan_submission_started, charge_ref_id, job_id=str(job_id)
             ) if initial_submission else False
@@ -445,7 +454,7 @@ async def run_happywan_video(
             journal = RedisHappyWanJournal(await get_redis())
             task_id = await submit_happywan(
                 client=client, journal=journal, job_id=str(job_id),
-                payload=request, token=KIE_API_TOKEN, initial_submission=bool(can_create),
+                payload=request, token=token, initial_submission=bool(can_create),
             )
             await _notify_task_id(on_task_id, task_id)
 
@@ -453,7 +462,11 @@ async def run_happywan_video(
         last_error = ""
         while True:
             try:
-                result = await poll_happywan(client=client, task_id=task_id, token=KIE_API_TOKEN)
+                if backend == "toapis":
+                    from happywan_transport import poll_toapis
+                    result = await poll_toapis(client=client, task_id=task_id, token=token)
+                else:
+                    result = await poll_happywan(client=client, task_id=task_id, token=token)
                 if result:
                     urls = result.get("result_urls") or []
                     if urls:

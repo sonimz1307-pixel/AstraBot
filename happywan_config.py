@@ -139,3 +139,9 @@ def happywan_worker_startup_allowed(env=None) -> bool:
     if _env_enabled(values.get("HAPPYWAN_PRODUCTION_MODE")):
         return _production_worker_environment_allowed(values)
     return False
+
+
+def new_happywan_backend():
+    """Read the switch only when assembling a new queue payload."""
+    return "toapis" if os.getenv("HAPPYWAN_STANDARD_BACKEND", "").strip().lower() == "toapis" else "kie"
+

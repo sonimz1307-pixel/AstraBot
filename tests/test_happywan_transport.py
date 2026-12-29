@@ -48,6 +48,40 @@ class Client:
 
 
 class HappyWanTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_accepted_toapis_job_recovers_after_routing_rollback(self):
+        import os
+        from unittest.mock import patch
+        import httpx
+        from happywan_config import new_happywan_backend
+        from happywan_kie import build_happywan_request
+        from happywan_transport import TOAPIS_URL, poll_toapis, toapis_request
+
+        with patch.dict(os.environ, {"HAPPYWAN_STANDARD_BACKEND": "toapis"}):
+            job = {"happywan_backend": new_happywan_backend()}
+        payload = toapis_request(build_happywan_request(prompt="NABEX robot"), "job-1")
+        calls = []
+        task = "tsk_vid_123"
+        def provider(request):
+            calls.append(request.method)
+            if request.method == "POST":
+                self.assertEqual(str(request.url), TOAPIS_URL)
+                return httpx.Response(200, json={"id": task})
+            self.assertEqual(str(request.url), TOAPIS_URL + "/" + task)
+            return httpx.Response(200, json={"id": task, "status": "completed",
+                "result": {"data": [{"url": "https://files2.toapis.xyz/test.mp4"}]}})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+            args = dict(self.args, client=client, payload=payload)
+            original = await submit_happywan(**args, initial_submission=True)
+            with patch.dict(os.environ, {"HAPPYWAN_STANDARD_BACKEND": "kie"}):
+                self.assertEqual(new_happywan_backend(), "kie")
+                self.assertEqual(job["happywan_backend"], "toapis")
+                restored = await submit_happywan(**args)
+                self.assertEqual(restored, original)
+                result = await poll_toapis(client=client, task_id=restored, token="test")
+            self.assertEqual(result["result_urls"], ["https://files2.toapis.xyz/test.mp4"])
+            self.assertEqual(calls, ["POST", "GET"])
+
     async def asyncSetUp(self):
         self.client = Client()
         self.journal = Journal()
