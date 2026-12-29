@@ -8,6 +8,8 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import HTTPException
 
+from app.services.magi2_generation_lookup import read_magi2_generation
+
 import magi2_toapis as magi2
 import seedance_standard_toapis as transport
 
@@ -54,7 +56,7 @@ async def submit(form, uid):
         raise HTTPException(422, str(exc)) from None
 
     generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:magi2:{uid}:{request_id}"))
-    existing = ww.get_workspace_generation_row(uid, generation_id)
+    existing = await read_magi2_generation(ww.get_workspace_generation_row, uid, generation_id)
     if existing:
         from queue_redis import reliable_job_was_enqueued
         if existing["status"] != "queued" or await reliable_job_was_enqueued(
@@ -102,7 +104,7 @@ async def submit(form, uid):
         try:
             ww._insert_workspace_generation(row)
         except Exception:
-            existing = ww.get_workspace_generation_row(uid, generation_id)
+            existing = await read_magi2_generation(ww.get_workspace_generation_row, uid, generation_id)
             if existing:
                 return ww._workspace_video_idempotent_replay(uid, existing, provider_label="MAGI-2")
             raise
