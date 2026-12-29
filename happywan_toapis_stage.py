@@ -13,7 +13,7 @@ from nano_pro_stage import API, WORKER, guard
 from queue_redis import ack_reliable_job, dequeue_reliable_job, enqueue_reliable_job, get_redis
 from billing_db import add_tokens, resolve_billing_user_id, supabase
 
-QUEUE = "stage_happywan_toapis_v1"
+QUEUE = "stage_happywan_toapis_ui_v2"
 ENDPOINT = "https://api.toapis.com/v1/videos/generations"
 BASE = "https://nabex-backend-stage.onrender.com"
 FIXTURE = "/staging/fixtures/robot-stage25-720p.mp4"
