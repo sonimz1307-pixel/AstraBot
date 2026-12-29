@@ -251,6 +251,7 @@ async def handle_nano_banana_pro_new(
     resolution: Any = "2K",
     output_format: Any = "png",
     aspect_ratio: Any = None,
+    require_toapis: bool = False,
 ) -> Tuple[bytes, str]:
     clean_prompt = str(prompt or "").strip()
     if not clean_prompt:
@@ -258,6 +259,13 @@ async def handle_nano_banana_pro_new(
 
     normalized_resolution = normalize_nano_banana_pro_new_resolution(resolution)
     normalized_output_format = normalize_nano_banana_pro_new_output_format(output_format)
+    use_toapis = (
+        os.getenv("NANO_BANANA_PRO_NEW_PROVIDER", "kie").strip().lower() == "toapis"
+        and not (telegram_file_id or telegram_file_ids)
+        and normalized_output_format == "png"
+    )
+    if require_toapis and not use_toapis:
+        raise NanoBananaProNewError("ToAPIs is required for this tariff")
     source_urls = await _resolve_source_urls(source_image_urls=source_image_urls, source_image_url=source_image_url, telegram_file_ids=telegram_file_ids, telegram_file_id=telegram_file_id)
 
     if source_urls:
@@ -267,8 +275,7 @@ async def handle_nano_banana_pro_new(
 
     # Telegram download URLs contain the bot token. Keep these edits on their
     # existing route until references can be staged at a provider-safe URL.
-    use_toapis = os.getenv("NANO_BANANA_PRO_NEW_PROVIDER", "kie").strip().lower() == "toapis"
-    if use_toapis and not (telegram_file_id or telegram_file_ids) and normalized_output_format == "png":
+    if use_toapis:
         from nano_banana_pro_toapis import submit, read_result
 
         key = os.getenv("TOAPIS_NANO_BANANA_PRO_KEY", "").strip()

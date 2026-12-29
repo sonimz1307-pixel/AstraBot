@@ -27,6 +27,8 @@ TABLE = "nabex_tbank_orders"
 TAXATION = {"osn", "usn_income", "usn_income_outcome", "esn", "patent"}
 VAT = {"none", "vat0", "vat5", "vat7", "vat10", "vat22", "vat105", "vat107", "vat110", "vat122"}
 CANCELED = {"CANCELED", "REJECTED", "DEADLINE_EXPIRED", "REVERSED", "REFUNDED", "PARTIAL_REFUNDED"}
+NBP_1K_PACK_PRICE_KOPECKS = 4970
+NBP_1K_PACK_IMAGES = 10
 log = logging.getLogger(__name__)
 
 
@@ -170,7 +172,7 @@ def matches_order(data, order, *, refund_audit=False):
 
 async def create_payment(*, amount_rub, description, user_id, tokens, customer_email, return_url,
                          payment_account, authenticated_user, payment_metadata=None, receipt_item_description=None,
-                         telegram_checkout=False, return_to_chat=False):
+                         telegram_checkout=False, return_to_chat=False, nbp_1k_pack=False):
     if payment_account != "tbank" or not authenticated_user or not checkout_available():
         raise ValueError("Оплата через Т-Банк сейчас недоступна.")
     email = customer_email.strip()
@@ -178,11 +180,19 @@ async def create_payment(*, amount_rub, description, user_id, tokens, customer_e
         raise ValueError("Для чека нужен email длиной до 64 символов.")
     # Prices, tariff and quantities come from the server's catalogue.
     metadata = payment_metadata or {}
+    if nbp_1k_pack:
+        if amount_rub is not None or tokens != 0 or metadata.get("plan_code") or metadata.get("duration_days"):
+            raise ValueError("Неверные параметры пакета Nano Banana Pro 1K.")
+        amount_kopecks = NBP_1K_PACK_PRICE_KOPECKS
+    else:
+        if type(amount_rub) is not int or amount_rub <= 0 or tokens <= 0:
+            raise ValueError("Неверная стоимость покупки.")
+        amount_kopecks = amount_rub * 100
     order = {"id": str(uuid4()), "user_id": await asyncio.to_thread(resolve_billing_user_id, user_id),
-             "terminal_key": env("TBANK_TERMINAL_KEY"), "tokens": tokens, "amount_kopecks": amount_rub * 100,
+             "terminal_key": env("TBANK_TERMINAL_KEY"), "tokens": tokens, "amount_kopecks": amount_kopecks,
              "plan_code": metadata.get("plan_code"), "duration_days": metadata.get("duration_days")}
-    if type(amount_rub) is not int or amount_rub <= 0 or tokens <= 0:
-        raise ValueError("Неверная стоимость покупки.")
+    if nbp_1k_pack:
+        order["nbp_1k_pack"] = True
     item = {"Name": (receipt_item_description or description)[:128], "Price": order["amount_kopecks"],
             "Amount": order["amount_kopecks"], "Quantity": 1, "Tax": env("TBANK_VAT"),
             "PaymentMethod": "full_payment", "PaymentObject": "service", "MeasurementUnit": "шт"}
@@ -224,6 +234,16 @@ def apply_confirmed(order):
     finally:
         if order["plan_code"]:
             release_yookassa_subscription_user_lock(uid, oid)
+
+
+def apply_nbp_pack(order, *, refunded):
+    result = supabase.rpc("nabex_apply_nbp_tbank_pack", {
+        "p_order_id": order["id"], "p_terminal_key": order["terminal_key"],
+        "p_bank_payment_id": order["bank_payment_id"], "p_amount_kopecks": order["amount_kopecks"],
+        "p_refunded": refunded,
+    }).execute().data
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        raise RuntimeError("Не удалось сверить пакет Nano Banana Pro 1K.")
 
 
 def deliver_partner(order):
@@ -294,6 +314,21 @@ async def reconcile(order, *, confirmed_notice=False):
         if not matches_order(proof, order):
             raise RuntimeError("Ответ Т-Банка не совпадает с заказом.")
         status = proof.get("Status")
+        if order.get("nbp_1k_pack"):
+            if status == "CONFIRMED":
+                await asyncio.to_thread(apply_nbp_pack, order, refunded=False)
+                state = "applied"
+            elif state == "applied" and status in {"REFUNDED", "REVERSED"}:
+                await asyncio.to_thread(apply_nbp_pack, order, refunded=True)
+                state = "refunded"
+            elif state == "applied":
+                raise RuntimeError("Требуется сверка возврата пакета Nano Banana Pro 1K.")
+            elif status in CANCELED:
+                await asyncio.to_thread(cancel_pending, order)
+                state = "canceled"
+            elif confirmed_notice:
+                raise RuntimeError("Ожидаем подтверждение списания от Т-Банка.")
+            return {"ok": True, "payment_id": "tb-" + order["id"], "status": state}
         if state == "applied":
             if status != "CONFIRMED":
                 # Never silently mutate credited token balances here. A refund or
@@ -337,7 +372,10 @@ async def buyer_status(payment_id, user_id):
         raise PermissionError("Неизвестный заказ.")
     result = await reconcile(order)
     if result["status"] == "applied":
-        result["tokens"] = order["tokens"]
+        if order.get("nbp_1k_pack"):
+            result["images_purchased"] = NBP_1K_PACK_IMAGES
+        else:
+            result["tokens"] = order["tokens"]
     return result
 
 
