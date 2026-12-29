@@ -6,6 +6,7 @@ import json
 import os
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
+import httpx
 from fastapi import HTTPException
 
 import magi2_toapis as magi2
@@ -14,6 +15,18 @@ import seedance_standard_toapis as transport
 
 def enabled() -> bool:
     return os.getenv("NABEX_MAGI2_WORKSPACE_ENABLED", "").strip() == "1"
+
+
+async def _read_generation(ww, uid, generation_id):
+    # A transport error on this SELECT is safe to retry before any write or charge.
+    for delay in (0.0, 0.2, 0.5):
+        if delay:
+            await asyncio.sleep(delay)
+        try:
+            return await asyncio.to_thread(ww.get_workspace_generation_row, uid, generation_id)
+        except httpx.ReadError as exc:
+            last_error = exc
+    raise HTTPException(503, "Не удалось проверить заявку MAGI-2. Нажмите «Запустить» ещё раз.") from last_error
 
 
 async def submit(form, uid):
@@ -45,7 +58,7 @@ async def submit(form, uid):
         raise HTTPException(422, str(exc)) from None
 
     generation_id = str(uuid5(NAMESPACE_URL, f"nabex:workspace:magi2:{uid}:{request_id}"))
-    existing = ww.get_workspace_generation_row(uid, generation_id)
+    existing = await _read_generation(ww, uid, generation_id)
     if existing:
         from queue_redis import reliable_job_was_enqueued
         if existing["status"] != "queued" or await reliable_job_was_enqueued(
@@ -93,7 +106,7 @@ async def submit(form, uid):
         try:
             ww._insert_workspace_generation(row)
         except Exception:
-            existing = ww.get_workspace_generation_row(uid, generation_id)
+            existing = await _read_generation(ww, uid, generation_id)
             if existing:
                 return ww._workspace_video_idempotent_replay(uid, existing, provider_label="MAGI-2")
             raise

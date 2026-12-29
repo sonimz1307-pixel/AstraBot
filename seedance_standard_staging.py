@@ -91,6 +91,9 @@ async def run_worker():
 def create_app():
     magi2_trial_key = os.getenv("TOAPIS_TRIAL_KEY", "")
     configure(STAGING_SERVICE)
+    # Run mocked checks in a separate interpreter before accepting staging traffic.
+    import subprocess
+    subprocess.run([sys.executable, "-m", "unittest", "-v", "test_stage_magi2_read_recovery"], check=True)
     os.environ["NABEX_MAGI2_WORKSPACE_ENABLED"] = "1"
     os.environ["NABEX_VIDEO_DUBBING_ENABLED"] = "1"
     from fastapi import HTTPException, Request
