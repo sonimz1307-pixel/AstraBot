@@ -136,7 +136,7 @@ class AuthenticatedFinancialImportPipelineTests(unittest.TestCase):
             source_system="kie-billing-export", account_id="kie-account-main",
             document="invoice.csv", count=1, currency="USD", total="1.25",
         )
-        manifest["source_account_id"] = "attacker-account"
+        manifest["manifest_id"] += "-modified"
         with self.assertRaisesRegex(ValueError, "signature"):
             import_authenticated_provider_cost_csv_to_staging(
                 self.conn, content=content, source_document="invoice.csv",

@@ -66,7 +66,7 @@ class FinancialManifestAuthenticityTests(unittest.TestCase):
         self.assertEqual(result["documents"][0]["manifest_reference"], self.manifest["manifest_id"])
 
     def test_tampered_manifest_is_rejected(self):
-        self.manifest["source_account_id"] = "other-account"
+        self.manifest["manifest_id"] += "-modified"
         with self.assertRaisesRegex(FinancialManifestVerificationError, "signature"):
             self.verify()
 
