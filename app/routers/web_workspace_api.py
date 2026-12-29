@@ -107,6 +107,7 @@ from wan3_billing import (
     Wan3InsufficientBalanceError, charge_wan3_once, mark_wan3_refund_pending, refund_wan3_once,
 )
 from wan3_queue_guard import wan3_queue_conflicts
+import magi2_workspace
 from happywan_config import HAPPYWAN_QUEUE_NAME, happywan_queue_redis_url_allowed
 from happywan_queue_guard import happywan_queue_conflicts
 from happywan_billing import (
@@ -284,6 +285,7 @@ def _workspace_auth_payload(response: Response, *, account: Dict[str, Any]) -> D
         "user": {
             **token_user,
             **_workspace_kling45_capabilities(token_user.get("linked_telegram_user_id")),
+            "magi2_workspace_enabled": magi2_workspace.enabled(),
         },
         "balance_tokens": int(get_balance(int(account["id"])) or 0),
         "subscription": _workspace_subscription_payload(int(account["id"])),
@@ -1404,6 +1406,7 @@ def _workspace_user_payload(user: Dict[str, Any]) -> Dict[str, Any]:
         linked_tg = None
     return {
         **_workspace_kling45_capabilities(linked_tg),
+        "magi2_workspace_enabled": magi2_workspace.enabled(),
         "workspace_user_id": account_id,
         "telegram_user_id": account_id,
         "linked_telegram_user_id": linked_tg,
@@ -6739,6 +6742,8 @@ async def workspace_video_run(
     form = await request.form()
 
     provider = str(form.get("provider") or "").strip().lower()
+    if provider == "magi2":
+        return await magi2_workspace.submit(form, uid)
     if provider == "kling45" and not KLING45_WORKSPACE_GENERATION_ENABLED:
         raise HTTPException(
             status_code=503,
