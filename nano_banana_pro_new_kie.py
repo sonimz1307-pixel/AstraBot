@@ -18,7 +18,7 @@ KIE_NBP_NEW_MAX_WAIT_SECONDS = float(os.getenv("KIE_NANO_BANANA_PRO_NEW_MAX_WAIT
 TELEGRAM_BOT_TOKEN = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
 TELEGRAM_API_BASE = (os.getenv("TELEGRAM_API_BASE") or "https://api.telegram.org").rstrip("/")
 
-_ALLOWED_RESOLUTIONS = {"2K", "4K"}
+_ALLOWED_RESOLUTIONS = {"1K", "2K", "4K"}
 _ALLOWED_ASPECT_RATIOS = {"1:1", "4:5", "9:16", "16:9"}
 _ALLOWED_OUTPUT_FORMATS = {"png", "jpg", "jpeg"}
 _POLLING_STATES = {"waiting", "queuing", "generating", "processing", "pending", "submitted"}
@@ -264,6 +264,28 @@ async def handle_nano_banana_pro_new(
         normalized_aspect = normalize_nano_banana_pro_new_aspect_ratio(aspect_ratio, default="match_input_image") if aspect_ratio is not None else "match_input_image"
     else:
         normalized_aspect = normalize_nano_banana_pro_new_aspect_ratio(aspect_ratio, default="16:9")
+
+    # Telegram download URLs contain the bot token. Keep these edits on their
+    # existing route until references can be staged at a provider-safe URL.
+    use_toapis = os.getenv("NANO_BANANA_PRO_NEW_PROVIDER", "kie").strip().lower() == "toapis"
+    if use_toapis and not (telegram_file_id or telegram_file_ids) and normalized_output_format == "png":
+        from nano_banana_pro_toapis import submit, read_result
+
+        key = os.getenv("TOAPIS_NANO_BANANA_PRO_KEY", "").strip()
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            task_id = await submit(client, key, clean_prompt, normalized_resolution,
+                                   normalized_aspect, tuple(source_urls))
+            deadline = time.monotonic() + KIE_NBP_NEW_MAX_WAIT_SECONDS
+            while time.monotonic() < deadline:
+                result_url = await read_result(client, key, task_id)
+                if result_url:
+                    image = await _download_bytes(result_url)
+                    ext = _detect_ext(image, fallback="")
+                    if not ext:
+                        raise NanoBananaProNewError("ToAPIs returned an invalid image")
+                    return image, ext
+                await asyncio.sleep(3)
+            raise NanoBananaProNewError("ToAPIs Nano Banana Pro timeout")
 
     input_payload: Dict[str, Any] = {
         "prompt": clean_prompt,
